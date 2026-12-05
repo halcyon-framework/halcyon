@@ -9,16 +9,8 @@
 use halcyon::widgets::tabular_view::row::{RowId, RowModel};
 
 fn assert_sync(rm: &RowModel) {
-    assert_eq!(
-        rm.rows().len(),
-        rm.heights().len(),
-        "RowModel/RowHeights desync"
-    );
-    assert_eq!(
-        rm.len(),
-        rm.heights().len(),
-        "len() disagrees with heights().len()"
-    );
+    assert_eq!(rm.rows().len(), rm.heights().len(), "RowModel/RowHeights desync");
+    assert_eq!(rm.len(), rm.heights().len(), "len() disagrees with heights().len()");
 }
 
 fn exercise_read_paths(rm: &RowModel) {

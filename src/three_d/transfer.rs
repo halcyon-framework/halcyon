@@ -5,22 +5,27 @@
 //! owner lends publication authority during one traversal and completes cutoff
 //! after widget borrows end, before Layout. This is not a semantic event bus.
 
-use std::fmt;
-use std::num::NonZeroUsize;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use crate::core::frame_realization::AppFrameAttemptId;
-use crate::core::widget_tree::{WidgetMountToken, WidgetTree};
-use crate::utils::id::TreeWidgetId;
-
-use super::{
-    ModelState, RenderSnapshot, SampleCount3D, ViewDescriptor3, Viewport3D, Viewport3DError,
-    Viewport3DViewRevision,
+use std::{
+    fmt,
+    num::NonZeroUsize,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
+use crate::{
+    core::{
+        frame_realization::AppFrameAttemptId,
+        widget_tree::{WidgetMountToken, WidgetTree},
+    },
+    utils::id::TreeWidgetId,
+};
+
+use super::{ModelState, RenderSnapshot, SampleCount3D, ViewDescriptor3, Viewport3D, Viewport3DError, Viewport3DViewRevision};
+
 struct WriterState {
-    active: AtomicBool,
+    active:       AtomicBool,
     source_mount: WidgetMountToken,
     target_mount: WidgetMountToken,
 }
@@ -39,9 +44,7 @@ impl FlatViewport3DWriterAuthority {
     }
 
     pub(crate) fn is_active(&self) -> bool {
-        self.0.active.load(Ordering::Acquire)
-            && self.0.source_mount.is_live()
-            && self.0.target_mount.is_live()
+        self.0.active.load(Ordering::Acquire) && self.0.source_mount.is_live() && self.0.target_mount.is_live()
     }
 
     pub(crate) fn retire(&self) {
@@ -71,13 +74,13 @@ impl fmt::Debug for FlatViewport3DWriterAuthority {
 /// confer peer access or publication authority outside the source's engine Update.
 #[derive(Clone)]
 pub struct FlatViewport3DLinkId {
-    application: Arc<()>,
-    sequence: u64,
-    source: TreeWidgetId,
-    target: TreeWidgetId,
+    application:  Arc<()>,
+    sequence:     u64,
+    source:       TreeWidgetId,
+    target:       TreeWidgetId,
     source_mount: WidgetMountToken,
     target_mount: WidgetMountToken,
-    writer: FlatViewport3DWriterAuthority,
+    writer:       FlatViewport3DWriterAuthority,
 }
 
 impl FlatViewport3DLinkId {
@@ -174,13 +177,13 @@ pub enum FlatViewport3DTransferStage {
 /// boundary and requalified by the application before semantic use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlatViewport3DLinkResult {
-    pub link: FlatViewport3DLinkId,
-    pub source: TreeWidgetId,
-    pub target: TreeWidgetId,
-    pub correlation: u64,
+    pub link:          FlatViewport3DLinkId,
+    pub source:        TreeWidgetId,
+    pub target:        TreeWidgetId,
+    pub correlation:   u64,
     pub view_revision: Viewport3DViewRevision,
-    pub stage: FlatViewport3DTransferStage,
-    pub cutoff_frame: Option<AppFrameAttemptId>,
+    pub stage:         FlatViewport3DTransferStage,
+    pub cutoff_frame:  Option<AppFrameAttemptId>,
 }
 
 /// Typed admission/readback refusals; none erase an earlier admitted result.
@@ -215,28 +218,23 @@ impl fmt::Display for FlatViewport3DTransferError {
 impl std::error::Error for FlatViewport3DTransferError {}
 
 struct PendingRequest {
-    correlation: u64,
+    correlation:   u64,
     view_revision: Viewport3DViewRevision,
-    view: ViewDescriptor3,
-    snapshot: RenderSnapshot,
-    model: ModelState,
-    sample_count: SampleCount3D,
+    view:          ViewDescriptor3,
+    snapshot:      RenderSnapshot,
+    model:         ModelState,
+    sample_count:  SampleCount3D,
 }
 
 struct LinkEntry {
-    id: FlatViewport3DLinkId,
+    id:      FlatViewport3DLinkId,
     pending: Option<PendingRequest>,
-    result: Option<FlatViewport3DLinkResult>,
+    result:  Option<FlatViewport3DLinkResult>,
     retired: bool,
 }
 
 impl LinkEntry {
-    fn receipt(
-        &self,
-        candidate: &PendingRequest,
-        stage: FlatViewport3DTransferStage,
-        cutoff_frame: Option<AppFrameAttemptId>,
-    ) -> FlatViewport3DLinkResult {
+    fn receipt(&self, candidate: &PendingRequest, stage: FlatViewport3DTransferStage, cutoff_frame: Option<AppFrameAttemptId>) -> FlatViewport3DLinkResult {
         FlatViewport3DLinkResult {
             link: self.id.clone(),
             source: self.id.source,
@@ -248,22 +246,14 @@ impl LinkEntry {
         }
     }
 
-    fn retire(
-        &mut self,
-        outcome: FlatViewport3DTransferOutcome,
-        cutoff_frame: Option<AppFrameAttemptId>,
-    ) -> bool {
+    fn retire(&mut self, outcome: FlatViewport3DTransferOutcome, cutoff_frame: Option<AppFrameAttemptId>) -> bool {
         let was_active = !self.retired;
         self.retired = true;
         self.id.writer.retire();
         if let Some(candidate) = self.pending.take() {
             // INV-354-G1-SETTLEMENT: pending and unconsumed are exclusive.
             debug_assert!(self.result.is_none());
-            self.result = Some(self.receipt(
-                &candidate,
-                FlatViewport3DTransferStage::Settled(outcome),
-                cutoff_frame,
-            ));
+            self.result = Some(self.receipt(&candidate, FlatViewport3DTransferStage::Settled(outcome), cutoff_frame));
         }
         was_active
     }
@@ -279,11 +269,11 @@ impl LinkEntry {
 /// Retired links keep that same slot until their terminal receipt is consumed;
 /// there is no retired-link history or tombstone collection.
 pub(crate) struct FlatViewport3DTransfers {
-    application: Arc<()>,
-    slots: Vec<Option<LinkEntry>>,
+    application:   Arc<()>,
+    slots:         Vec<Option<LinkEntry>>,
     next_sequence: Option<u64>,
-    active_links: usize,
-    shutdown: bool,
+    active_links:  usize,
+    shutdown:      bool,
 }
 
 impl FlatViewport3DTransfers {
@@ -308,18 +298,20 @@ impl FlatViewport3DTransfers {
 
     pub(crate) fn has_active_for_tree(&self, tree: &WidgetTree) -> bool {
         self.has_active()
-            && self.slots.iter().flatten().any(|entry| {
-                !entry.retired
-                    && entry.id.writer.is_active()
-                    && tree.owns_mount_tree(&entry.id.source_mount)
-            })
+            && self
+                .slots
+                .iter()
+                .flatten()
+                .any(|entry| !entry.retired && entry.id.writer.is_active() && tree.owns_mount_tree(&entry.id.source_mount))
     }
 
     pub(crate) fn contains_source(&self, source: TreeWidgetId) -> bool {
         self.has_active()
-            && self.slots.iter().flatten().any(|entry| {
-                !entry.retired && entry.id.source == source && entry.id.writer.is_active()
-            })
+            && self
+                .slots
+                .iter()
+                .flatten()
+                .any(|entry| !entry.retired && entry.id.source == source && entry.id.writer.is_active())
     }
 
     pub(crate) fn admit(
@@ -335,18 +327,9 @@ impl FlatViewport3DTransfers {
         if source == target {
             return Err(FlatViewport3DTransferError::SameEndpoint);
         }
-        let source_mount = tree
-            .concrete_mount(source)
-            .ok_or(FlatViewport3DTransferError::MissingSource)?;
-        let target_mount = tree
-            .concrete_mount(target)
-            .ok_or(FlatViewport3DTransferError::MissingTarget)?;
-        if self
-            .slots
-            .iter()
-            .flatten()
-            .any(|entry| !entry.retired && entry.id.target_mount == target_mount)
-        {
+        let source_mount = tree.concrete_mount(source).ok_or(FlatViewport3DTransferError::MissingSource)?;
+        let target_mount = tree.concrete_mount(target).ok_or(FlatViewport3DTransferError::MissingTarget)?;
+        if self.slots.iter().flatten().any(|entry| !entry.retired && entry.id.target_mount == target_mount) {
             return Err(FlatViewport3DTransferError::WriterConflict);
         }
         let index = self
@@ -354,12 +337,8 @@ impl FlatViewport3DTransfers {
             .iter()
             .position(Option::is_none)
             .ok_or(FlatViewport3DTransferError::CapacityExhausted)?;
-        let sequence = self
-            .next_sequence
-            .ok_or(FlatViewport3DTransferError::IdentityExhausted)?;
-        let target_node = tree
-            .find_by_id(target)
-            .ok_or(FlatViewport3DTransferError::MissingTarget)?;
+        let sequence = self.next_sequence.ok_or(FlatViewport3DTransferError::IdentityExhausted)?;
+        let target_node = tree.find_by_id(target).ok_or(FlatViewport3DTransferError::MissingTarget)?;
         let viewport = tree
             .node_mut(target_node)
             .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Viewport3D>())
@@ -383,31 +362,23 @@ impl FlatViewport3DTransfers {
         };
         self.next_sequence = sequence.checked_add(1);
         self.slots[index] = Some(LinkEntry {
-            id: id.clone(),
+            id:      id.clone(),
             pending: None,
-            result: None,
+            result:  None,
             retired: false,
         });
         self.active_links += 1;
         Ok(id)
     }
 
-    pub(crate) fn retire(
-        &mut self,
-        id: &FlatViewport3DLinkId,
-    ) -> Result<(), FlatViewport3DTransferError> {
+    pub(crate) fn retire(&mut self, id: &FlatViewport3DLinkId) -> Result<(), FlatViewport3DTransferError> {
         self.settle_lifetimes();
         let index = self.index(id)?;
-        let entry = self.slots[index]
-            .as_mut()
-            .ok_or(FlatViewport3DTransferError::UnknownLink)?;
+        let entry = self.slots[index].as_mut().ok_or(FlatViewport3DTransferError::UnknownLink)?;
         if entry.retired {
             return Err(FlatViewport3DTransferError::Retired);
         }
-        if entry.retire(
-            FlatViewport3DTransferOutcome::Retired(FlatViewport3DRetirementReason::Explicit),
-            None,
-        ) {
+        if entry.retire(FlatViewport3DTransferOutcome::Retired(FlatViewport3DRetirementReason::Explicit), None) {
             self.active_links -= 1;
         }
         if entry.can_release() {
@@ -416,35 +387,22 @@ impl FlatViewport3DTransfers {
         Ok(())
     }
 
-    pub(crate) fn result(
-        &mut self,
-        id: &FlatViewport3DLinkId,
-    ) -> Result<Option<FlatViewport3DLinkResult>, FlatViewport3DTransferError> {
+    pub(crate) fn result(&mut self, id: &FlatViewport3DLinkId) -> Result<Option<FlatViewport3DLinkResult>, FlatViewport3DTransferError> {
         self.settle_lifetimes();
         let index = self.index(id)?;
-        let entry = self.slots[index]
-            .as_ref()
-            .ok_or(FlatViewport3DTransferError::UnknownLink)?;
+        let entry = self.slots[index].as_ref().ok_or(FlatViewport3DTransferError::UnknownLink)?;
         Ok(entry.result.clone().or_else(|| {
-            entry.pending.as_ref().map(|candidate| {
-                entry.receipt(
-                    candidate,
-                    FlatViewport3DTransferStage::AcceptedForCutoff,
-                    None,
-                )
-            })
+            entry
+                .pending
+                .as_ref()
+                .map(|candidate| entry.receipt(candidate, FlatViewport3DTransferStage::AcceptedForCutoff, None))
         }))
     }
 
-    pub(crate) fn take_result(
-        &mut self,
-        id: &FlatViewport3DLinkId,
-    ) -> Result<Option<FlatViewport3DLinkResult>, FlatViewport3DTransferError> {
+    pub(crate) fn take_result(&mut self, id: &FlatViewport3DLinkId) -> Result<Option<FlatViewport3DLinkResult>, FlatViewport3DTransferError> {
         self.settle_lifetimes();
         let index = self.index(id)?;
-        let entry = self.slots[index]
-            .as_mut()
-            .ok_or(FlatViewport3DTransferError::UnknownLink)?;
+        let entry = self.slots[index].as_mut().ok_or(FlatViewport3DTransferError::UnknownLink)?;
         let result = entry.result.take();
         if entry.can_release() {
             self.slots[index] = None;
@@ -470,9 +428,7 @@ impl FlatViewport3DTransfers {
             return Err(FlatViewport3DTransferError::ApplicationShutdown);
         }
         let index = self.index(id)?;
-        let entry = self.slots[index]
-            .as_mut()
-            .ok_or(FlatViewport3DTransferError::UnknownLink)?;
+        let entry = self.slots[index].as_mut().ok_or(FlatViewport3DTransferError::UnknownLink)?;
         if entry.retired || !entry.id.writer.is_active() {
             return Err(FlatViewport3DTransferError::Retired);
         }
@@ -485,12 +441,8 @@ impl FlatViewport3DTransfers {
         if current_owner != entry.id.source {
             return Err(FlatViewport3DTransferError::WrongSource);
         }
-        if !current_source
-            .is_some_and(|source| source.is_live() && *source == entry.id.source_mount)
-        {
-            return Err(FlatViewport3DTransferError::Stale(
-                FlatViewport3DStaleReason::SourceQualificationChanged,
-            ));
+        if !current_source.is_some_and(|source| source.is_live() && *source == entry.id.source_mount) {
+            return Err(FlatViewport3DTransferError::Stale(FlatViewport3DStaleReason::SourceQualificationChanged));
         }
         entry.pending = Some(PendingRequest {
             correlation,
@@ -520,12 +472,9 @@ impl FlatViewport3DTransfers {
             let Some(candidate) = entry.pending.take() else {
                 continue;
             };
-            let qualification = if tree.concrete_mount(entry.id.source).as_ref()
-                != Some(&entry.id.source_mount)
-            {
+            let qualification = if tree.concrete_mount(entry.id.source).as_ref() != Some(&entry.id.source_mount) {
                 Some(FlatViewport3DStaleReason::SourceQualificationChanged)
-            } else if tree.concrete_mount(entry.id.target).as_ref() != Some(&entry.id.target_mount)
-            {
+            } else if tree.concrete_mount(entry.id.target).as_ref() != Some(&entry.id.target_mount) {
                 Some(FlatViewport3DStaleReason::TargetQualificationChanged)
             } else if !entry.id.writer.is_active() {
                 Some(FlatViewport3DStaleReason::WriterAuthorityEnded)
@@ -562,26 +511,18 @@ impl FlatViewport3DTransfers {
                     entry.retired = true;
                     entry.id.writer.retire();
                     self.active_links -= 1;
-                    FlatViewport3DTransferOutcome::Stale(
-                        FlatViewport3DStaleReason::RecipientTypeChanged,
-                    )
+                    FlatViewport3DTransferOutcome::Stale(FlatViewport3DStaleReason::RecipientTypeChanged)
                 }
             } else {
                 entry.retired = true;
                 entry.id.writer.retire();
                 self.active_links -= 1;
-                FlatViewport3DTransferOutcome::Stale(
-                    FlatViewport3DStaleReason::TargetQualificationChanged,
-                )
+                FlatViewport3DTransferOutcome::Stale(FlatViewport3DStaleReason::TargetQualificationChanged)
             };
             // The synchronous checked Result is definitive. It is never
             // converted to Indeterminate, a renderer commit or a display claim.
             debug_assert!(entry.result.is_none());
-            entry.result = Some(entry.receipt(
-                &candidate,
-                FlatViewport3DTransferStage::Settled(outcome),
-                frame,
-            ));
+            entry.result = Some(entry.receipt(&candidate, FlatViewport3DTransferStage::Settled(outcome), frame));
             if let Some(target_node) = changed_target {
                 tree.mark_paint_dirty(target_node);
             }
@@ -598,12 +539,7 @@ impl FlatViewport3DTransfers {
         self.shutdown = true;
         for slot in &mut self.slots {
             if let Some(entry) = slot.as_mut() {
-                entry.retire(
-                    FlatViewport3DTransferOutcome::Retired(
-                        FlatViewport3DRetirementReason::ApplicationShutdown,
-                    ),
-                    None,
-                );
+                entry.retire(FlatViewport3DTransferOutcome::Retired(FlatViewport3DRetirementReason::ApplicationShutdown), None);
                 if entry.can_release() {
                     *slot = None;
                 }
@@ -636,10 +572,7 @@ impl FlatViewport3DTransfers {
                 continue;
             };
             if !entry.retired {
-                let reason = stale_reason(&entry.id).or_else(|| {
-                    (!entry.id.writer.is_active())
-                        .then_some(FlatViewport3DStaleReason::WriterAuthorityEnded)
-                });
+                let reason = stale_reason(&entry.id).or_else(|| (!entry.id.writer.is_active()).then_some(FlatViewport3DStaleReason::WriterAuthorityEnded));
                 if let Some(reason) = reason {
                     if entry.retire(FlatViewport3DTransferOutcome::Stale(reason), None) {
                         self.active_links -= 1;

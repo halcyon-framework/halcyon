@@ -41,9 +41,13 @@ fn optical_y_bias_phys() -> f32 {
     // Tune if needed after visual verification
     0.0
 }
-use crate::core::text_engine::{Glyph, TextMetrics};
-use crate::core::text_shaper::ShapedCluster;
-use crate::renderer::glyph_atlas::AtlasEntry;
+use crate::{
+    core::{
+        text_engine::{Glyph, TextMetrics},
+        text_shaper::ShapedCluster,
+    },
+    renderer::glyph_atlas::AtlasEntry,
+};
 
 /// A positioned glyph quad ready for GPU rendering.
 ///
@@ -52,19 +56,19 @@ use crate::renderer::glyph_atlas::AtlasEntry;
 #[derive(Debug, Clone, Copy)]
 pub struct GlyphQuad {
     /// Top-left X position in logical pixels
-    pub x: f32,
+    pub x:            f32,
     /// Top-left Y position in logical pixels
-    pub y: f32,
+    pub y:            f32,
     /// Width in logical pixels
-    pub width: f32,
+    pub width:        f32,
     /// Height in logical pixels
-    pub height: f32,
+    pub height:       f32,
     /// UV min coordinates in atlas space (0..1)
-    pub uv_min: [f32; 2],
+    pub uv_min:       [f32; 2],
     /// UV max coordinates in atlas space (0..1)
-    pub uv_max: [f32; 2],
+    pub uv_max:       [f32; 2],
     /// Text color (RGBA, 0.0-1.0)
-    pub color: [f32; 4],
+    pub color:        [f32; 4],
     /// R-010B FIX: Per-glyph downsample offset in UV space
     pub downsample_u: f32,
 }
@@ -83,10 +87,7 @@ impl GlyphQuad {
             width: entry.size.width / entry.oversample,
             height: entry.size.height / entry.oversample,
             uv_min: [entry.uv_rect.x, entry.uv_rect.y],
-            uv_max: [
-                entry.uv_rect.x + entry.uv_rect.width,
-                entry.uv_rect.y + entry.uv_rect.height,
-            ],
+            uv_max: [entry.uv_rect.x + entry.uv_rect.width, entry.uv_rect.y + entry.uv_rect.height],
             color: [color.r, color.g, color.b, color.a],
             downsample_u: downsample_offset_u,
         }
@@ -97,15 +98,15 @@ impl GlyphQuad {
 #[derive(Debug, Clone)]
 pub struct RunToQuadParams {
     /// Origin X position for the text run (logical pixels)
-    pub origin_x: f32,
+    pub origin_x:     f32,
     /// Origin Y position for the text run (logical pixels, top of text box)
-    pub origin_y: f32,
+    pub origin_y:     f32,
     /// Font ascent in logical pixels (baseline offset from top)
-    pub ascent: f32,
+    pub ascent:       f32,
     /// Device scale factor (logical → physical conversion)
     pub scale_factor: f32,
     /// Text color
-    pub color: Color,
+    pub color:        Color,
 }
 
 /// Result of processing a single shaped cluster.
@@ -114,7 +115,7 @@ pub struct RunToQuadParams {
 #[derive(Debug)]
 pub struct ProcessedCluster {
     /// The atlas key to look up or insert this glyph
-    pub glyph_key: crate::renderer::glyph_atlas::GlyphKey,
+    pub glyph_key:  crate::renderer::glyph_atlas::GlyphKey,
     /// Pen X after this cluster (for accumulation)
     pub next_pen_x: f32,
 }
@@ -131,12 +132,7 @@ pub struct ProcessedCluster {
 ///
 /// # Returns
 /// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
-pub fn build_quad_from_cluster(
-    cluster: &ShapedCluster,
-    entry: &AtlasEntry,
-    params: &RunToQuadParams,
-    pen_x_px: f32,
-) -> Option<GlyphQuad> {
+pub fn build_quad_from_cluster(cluster: &ShapedCluster, entry: &AtlasEntry, params: &RunToQuadParams, pen_x_px: f32) -> Option<GlyphQuad> {
     // Skip empty glyphs (spaces)
     if entry.size.width == 0.0 || entry.size.height == 0.0 {
         return None;
@@ -187,21 +183,13 @@ pub fn build_quad_from_cluster(
     let downsample_offset_u = glyph_texel_u * 0.25; // 0.5 subpixel / oversample(=2)
 
     Some(GlyphQuad {
-        x: x_logical,
-        y: y_logical,
-        width: w_logical,
-        height: h_logical,
-        uv_min: [entry.uv_rect.x, entry.uv_rect.y],
-        uv_max: [
-            entry.uv_rect.x + entry.uv_rect.width,
-            entry.uv_rect.y + entry.uv_rect.height,
-        ],
-        color: [
-            params.color.r,
-            params.color.g,
-            params.color.b,
-            params.color.a,
-        ],
+        x:            x_logical,
+        y:            y_logical,
+        width:        w_logical,
+        height:       h_logical,
+        uv_min:       [entry.uv_rect.x, entry.uv_rect.y],
+        uv_max:       [entry.uv_rect.x + entry.uv_rect.width, entry.uv_rect.y + entry.uv_rect.height],
+        color:        [params.color.r, params.color.g, params.color.b, params.color.a],
         downsample_u: downsample_offset_u,
     })
 }
@@ -217,11 +205,11 @@ pub struct GlyphToQuadParams {
     /// Text origin Y in physical pixels, before baseline snapping
     pub origin_phys_y: f32,
     /// Font metrics for baseline calculation
-    pub metrics: TextMetrics,
+    pub metrics:       TextMetrics,
     /// Device scale factor (logical → physical)
-    pub scale_factor: f32,
+    pub scale_factor:  f32,
     /// Text color
-    pub color: Color,
+    pub color:         Color,
 }
 
 /// Build a glyph quad from a Glyph and atlas entry.
@@ -239,11 +227,7 @@ pub struct GlyphToQuadParams {
 ///
 /// # Returns
 /// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
-pub fn build_quad_from_glyph(
-    glyph: &Glyph,
-    entry: &AtlasEntry,
-    params: &GlyphToQuadParams,
-) -> Option<GlyphQuad> {
+pub fn build_quad_from_glyph(glyph: &Glyph, entry: &AtlasEntry, params: &GlyphToQuadParams) -> Option<GlyphQuad> {
     // Skip empty glyphs (spaces)
     if entry.size.width == 0.0 || entry.size.height == 0.0 {
         return None;
@@ -311,21 +295,13 @@ pub fn build_quad_from_glyph(
     debug_assert!(h_logical >= 0.0, "Quad height must be non-negative");
 
     Some(GlyphQuad {
-        x: x_logical,
-        y: y_logical,
-        width: w_logical,
-        height: h_logical,
-        uv_min: [entry.uv_rect.x, entry.uv_rect.y],
-        uv_max: [
-            entry.uv_rect.x + entry.uv_rect.width,
-            entry.uv_rect.y + entry.uv_rect.height,
-        ],
-        color: [
-            params.color.r,
-            params.color.g,
-            params.color.b,
-            params.color.a,
-        ],
+        x:            x_logical,
+        y:            y_logical,
+        width:        w_logical,
+        height:       h_logical,
+        uv_min:       [entry.uv_rect.x, entry.uv_rect.y],
+        uv_max:       [entry.uv_rect.x + entry.uv_rect.width, entry.uv_rect.y + entry.uv_rect.height],
+        color:        [params.color.r, params.color.g, params.color.b, params.color.a],
         downsample_u: downsample_offset_u,
     })
 }
@@ -378,11 +354,11 @@ mod tests {
         let cluster = make_cluster(65, 0.0, 0.0, 10.0);
         let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
         let params = RunToQuadParams {
-            origin_x: 100.0,
-            origin_y: 50.0,
-            ascent: 12.0,
+            origin_x:     100.0,
+            origin_y:     50.0,
+            ascent:       12.0,
             scale_factor: 1.0,
-            color: Color::WHITE,
+            color:        Color::WHITE,
         };
 
         // pen_x_px is f32 for subpixel precision
@@ -399,11 +375,11 @@ mod tests {
         let cluster = make_cluster(32, 0.0, 0.0, 5.0); // space
         let entry = make_entry(5.0, 0.0, 0.0, 0.0, 0.0); // empty size
         let params = RunToQuadParams {
-            origin_x: 0.0,
-            origin_y: 0.0,
-            ascent: 12.0,
+            origin_x:     0.0,
+            origin_y:     0.0,
+            ascent:       12.0,
             scale_factor: 1.0,
-            color: Color::WHITE,
+            color:        Color::WHITE,
         };
 
         // pen_x_px is f32 for subpixel precision
@@ -429,9 +405,9 @@ mod tests {
 
     fn make_metrics() -> TextMetrics {
         TextMetrics {
-            ascent: 12.0,
-            descent: 4.0,
-            line_gap: 2.0,
+            ascent:      12.0,
+            descent:     4.0,
+            line_gap:    2.0,
             line_height: 18.0,
         }
     }
@@ -444,9 +420,9 @@ mod tests {
         let params = GlyphToQuadParams {
             origin_phys_x: 100.0,
             origin_phys_y: 50.0,
-            metrics: make_metrics(),
-            scale_factor: 1.0,
-            color: Color::WHITE,
+            metrics:       make_metrics(),
+            scale_factor:  1.0,
+            color:         Color::WHITE,
         };
 
         let quad = build_quad_from_glyph(&glyph, &entry, &params);
@@ -464,9 +440,9 @@ mod tests {
         let params = GlyphToQuadParams {
             origin_phys_x: 0.0,
             origin_phys_y: 0.0,
-            metrics: make_metrics(),
-            scale_factor: 1.0,
-            color: Color::WHITE,
+            metrics:       make_metrics(),
+            scale_factor:  1.0,
+            color:         Color::WHITE,
         };
 
         let quad = build_quad_from_glyph(&glyph, &entry, &params);
@@ -481,9 +457,9 @@ mod tests {
         let params = GlyphToQuadParams {
             origin_phys_x: 200.0,
             origin_phys_y: 100.0,
-            metrics: make_metrics(),
-            scale_factor: 2.0,
-            color: Color::WHITE,
+            metrics:       make_metrics(),
+            scale_factor:  2.0,
+            color:         Color::WHITE,
         };
 
         let quad = build_quad_from_glyph(&glyph, &entry, &params);
@@ -504,9 +480,9 @@ mod tests {
         let params = GlyphToQuadParams {
             origin_phys_x: 100.0, // pre-snapped
             origin_phys_y: 50.0,  // pre-snapped
-            metrics: make_metrics(),
-            scale_factor: 1.0,
-            color: Color::WHITE,
+            metrics:       make_metrics(),
+            scale_factor:  1.0,
+            color:         Color::WHITE,
         };
 
         let quad = build_quad_from_glyph(&glyph, &entry, &params);
@@ -522,13 +498,11 @@ mod tests {
 
     #[test]
     fn oversampled_glyph_bearings_preserve_the_run_baseline() {
-        use crate::core::text_engine::TextEngine;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::{core::text_engine::TextEngine, platform::font_manager_text_engine::FontManagerTextEngine};
 
         let data = FontManagerTextEngine::legacy_inter_data();
         let font_id = FontManagerTextEngine::compute_font_id_for_inter(&data);
-        let mut text = FontManagerTextEngine::with_font_id(data, font_id)
-            .expect("the admitted embedded Inter face");
+        let mut text = FontManagerTextEngine::with_font_id(data, font_id).expect("the admitted embedded Inter face");
         for scale in [1.0, 1.25, 2.0] {
             text.set_scale(scale);
             let run = text.shape("Completed Today gyp", 13.0);
@@ -564,9 +538,9 @@ mod tests {
             let params = GlyphToQuadParams {
                 origin_phys_x: 17.0,
                 origin_phys_y: 23.375,
-                metrics: make_metrics(),
-                scale_factor: scale,
-                color: Color::WHITE,
+                metrics:       make_metrics(),
+                scale_factor:  scale,
+                color:         Color::WHITE,
             };
             let baseline = (params.origin_phys_y + params.metrics.ascent * scale).round();
             for y in [-2.125, 0.0, 1.375] {

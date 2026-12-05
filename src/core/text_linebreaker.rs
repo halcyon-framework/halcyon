@@ -20,12 +20,12 @@ pub use crate::core::paragraph::TextAlign;
 #[derive(Debug, Clone)]
 pub struct LineModel {
     /// Byte range into original text
-    pub start: usize,
-    pub end: usize,
+    pub start:       usize,
+    pub end:         usize,
     /// Shaped glyph run for this line
-    pub run: GlyphRun,
+    pub run:         GlyphRun,
     /// Measured width of this line
-    pub width: f32,
+    pub width:       f32,
     /// Line height from metrics
     pub line_height: f32,
 }
@@ -43,12 +43,7 @@ impl LineBreaker {
     /// 4. If single token > max_width, break by characters
     ///
     /// Each line gets its own metrics from the shaped run.
-    pub fn break_lines(
-        text: &str,
-        max_width: f32,
-        font_size: f32,
-        text_engine: &mut dyn TextEngine,
-    ) -> Vec<LineModel> {
+    pub fn break_lines(text: &str, max_width: f32, font_size: f32, text_engine: &mut dyn TextEngine) -> Vec<LineModel> {
         let mut lines = Vec::new();
 
         // Handle empty text
@@ -70,30 +65,14 @@ impl LineBreaker {
         for (i, c) in text.char_indices() {
             if c == '\n' {
                 // Process paragraph up to this point
-                Self::break_paragraph(
-                    text,
-                    paragraph_start,
-                    i,
-                    max_width,
-                    font_size,
-                    text_engine,
-                    &mut lines,
-                );
+                Self::break_paragraph(text, paragraph_start, i, max_width, font_size, text_engine, &mut lines);
                 paragraph_start = i + 1;
             }
         }
 
         // Process final paragraph
         if paragraph_start <= text.len() {
-            Self::break_paragraph(
-                text,
-                paragraph_start,
-                text.len(),
-                max_width,
-                font_size,
-                text_engine,
-                &mut lines,
-            );
+            Self::break_paragraph(text, paragraph_start, text.len(), max_width, font_size, text_engine, &mut lines);
         }
 
         lines
@@ -158,15 +137,7 @@ impl LineBreaker {
 
             // Handle token that's wider than max_width (break by characters)
             if token_width > max_width && line_tokens.is_empty() {
-                Self::break_long_token(
-                    text,
-                    para_start + line_start,
-                    token,
-                    max_width,
-                    font_size,
-                    text_engine,
-                    lines,
-                );
+                Self::break_long_token(text, para_start + line_start, token, max_width, font_size, text_engine, lines);
                 line_start += token.len();
                 continue;
             }
@@ -253,11 +224,7 @@ impl LineBreaker {
     fn tokenize(text: &str) -> Vec<&str> {
         let mut tokens = Vec::new();
         let mut start = 0;
-        let mut in_whitespace = text
-            .chars()
-            .next()
-            .map(|c| c.is_whitespace())
-            .unwrap_or(false);
+        let mut in_whitespace = text.chars().next().map(|c| c.is_whitespace()).unwrap_or(false);
 
         for (i, c) in text.char_indices() {
             let is_ws = c.is_whitespace();

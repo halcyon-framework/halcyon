@@ -10,13 +10,13 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewState {
     /// X-axis minimum (time, quantity, or arbitrary f64).
-    pub x_min: f64,
+    pub x_min:         f64,
     /// X-axis maximum.
-    pub x_max: f64,
+    pub x_max:         f64,
     /// Y-axis minimum (price, volume, indicator value, or arbitrary f64).
-    pub y_min: f64,
+    pub y_min:         f64,
     /// Y-axis maximum.
-    pub y_max: f64,
+    pub y_max:         f64,
     /// Auto-follow mode (scroll X to track latest data point).
     pub follow_latest: bool,
 }
@@ -111,11 +111,7 @@ impl ViewState {
         if (data_max - data_min).abs() < 1e-15 {
             // Degenerate range — create synthetic span
             let mid = (data_max + data_min) / 2.0;
-            let epsilon = if mid.abs() > 1e-15 {
-                mid.abs() * 0.01
-            } else {
-                1.0
-            };
+            let epsilon = if mid.abs() > 1e-15 { mid.abs() * 0.01 } else { 1.0 };
             self.y_min = mid - epsilon;
             self.y_max = mid + epsilon;
         } else {
@@ -131,11 +127,7 @@ impl ViewState {
     pub fn fit_x_to_range(&mut self, data_min: f64, data_max: f64, padding_fraction: f64) {
         if (data_max - data_min).abs() < 1e-15 {
             let mid = (data_max + data_min) / 2.0;
-            let epsilon = if mid.abs() > 1e-15 {
-                mid.abs() * 0.01
-            } else {
-                1.0
-            };
+            let epsilon = if mid.abs() > 1e-15 { mid.abs() * 0.01 } else { 1.0 };
             self.x_min = mid - epsilon;
             self.x_max = mid + epsilon;
         } else {

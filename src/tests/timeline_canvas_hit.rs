@@ -1,15 +1,18 @@
 // SPEC-HAL-336 §6 invariant tests: identity hit-testing (PM-009-R3 parity
 // with paint via the shared interval_paint_rect) + Primary-window selection.
 
-use crate::core::ordered_selection::{OrderedSelectionAction, SelectionMode};
-use crate::core::paint::Color;
-use crate::engines::temporal::{
-    IntervalDescriptor, IntervalId, IntervalLayer, IntervalProjection, IntervalSource,
-    IntervalStyle, LaneLayoutEngine, LanePolicy, TemporalDescriptors, TemporalInvalidationEvent,
-    TemporalSubstrate, TimeGeometryEngine, TimeScale,
+use crate::{
+    core::{
+        ordered_selection::{OrderedSelectionAction, SelectionMode},
+        paint::Color,
+    },
+    engines::temporal::{
+        IntervalDescriptor, IntervalId, IntervalLayer, IntervalProjection, IntervalSource, IntervalStyle, LaneLayoutEngine, LanePolicy, TemporalDescriptors,
+        TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
+    },
+    model::time::{TimeRange, Timestamp},
+    widgets::timeline_canvas::{BAR_MARGIN, HitZone, RESIZE_GRIP, hit_test_primary},
 };
-use crate::model::time::{TimeRange, Timestamp};
-use crate::widgets::timeline_canvas::{BAR_MARGIN, HitZone, RESIZE_GRIP, hit_test_primary};
 
 const S: i64 = 1_000_000;
 
@@ -51,9 +54,7 @@ impl IntervalSource for Src {
 }
 
 /// 16 px/s, viewport 160 px → visible [0 s, 10 s). Row 7 at y=0, height 28.
-fn fixture(
-    data: TemporalDescriptors,
-) -> (IntervalProjection, LaneLayoutEngine, TimeGeometryEngine) {
+fn fixture(data: TemporalDescriptors) -> (IntervalProjection, LaneLayoutEngine, TimeGeometryEngine) {
     let geometry = TimeGeometryEngine::new(Timestamp(0), TimeScale::Seconds, 16.0, 160.0);
     let mut projection = IntervalProjection::new();
     let src = Src(data);
@@ -94,14 +95,7 @@ fn lane_gap_between_stacked_bars_misses() {
     // lane_h = (28 − 4) / 2 = 12; lane 0 occupies y 2..13 (gap at 13..14).
     let (top, _) = hit_test_primary(p.snapshot(), &lanes, &g, row, (40.0, 6.0), false);
     assert_eq!(top, Some((IntervalId(1), HitZone::Body)));
-    let (gap, _) = hit_test_primary(
-        p.snapshot(),
-        &lanes,
-        &g,
-        row,
-        (40.0, BAR_MARGIN + 12.0 - 0.5),
-        false,
-    );
+    let (gap, _) = hit_test_primary(p.snapshot(), &lanes, &g, row, (40.0, BAR_MARGIN + 12.0 - 0.5), false);
     assert_eq!(gap, None);
     let (bottom, _) = hit_test_primary(p.snapshot(), &lanes, &g, row, (40.0, 20.0), false);
     assert_eq!(bottom, Some((IntervalId(2), HitZone::Body)));

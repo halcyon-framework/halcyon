@@ -1,25 +1,28 @@
 // Linear Gauge Demo — Horizontal + Vertical bar gauges with spring-damped tracking
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::linear_gauge::{
-    GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone, LinearGauge, LinearGaugeConfig,
-    LinearGaugeOrientation, TickSide,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        layout::FlexParams,
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::linear_gauge::{GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone, LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, TickSide},
 };
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 // ─── Random target generator ─────────────────────────────
 
 struct JumpGenerator {
-    value: f64,
-    min: f64,
-    max: f64,
-    seed: u64,
-    interval: Duration,
+    value:     f64,
+    min:       f64,
+    max:       f64,
+    seed:      u64,
+    interval:  Duration,
     last_jump: Instant,
 }
 
@@ -39,10 +42,7 @@ impl JumpGenerator {
         let now = Instant::now();
         if now.duration_since(self.last_jump) >= self.interval {
             self.last_jump = now;
-            self.seed = self
-                .seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let rand_norm = ((self.seed >> 33) as f64) / (u32::MAX as f64);
             self.value = self.min + rand_norm * (self.max - self.min);
             Some(self.value)
@@ -57,7 +57,7 @@ impl JumpGenerator {
 struct SpringDamper {
     position: f64,
     velocity: f64,
-    target: f64,
+    target:   f64,
 }
 
 impl SpringDamper {
@@ -65,7 +65,7 @@ impl SpringDamper {
         Self {
             position: initial,
             velocity: 0.0,
-            target: initial,
+            target:   initial,
         }
     }
 
@@ -105,16 +105,16 @@ fn main() {
 
 struct LinearGaugeScreen {
     placeholder: Label,
-    generators: [JumpGenerator; 9],
-    springs: [SpringDamper; 9],
-    last_time: Instant,
+    generators:  [JumpGenerator; 9],
+    springs:     [SpringDamper; 9],
+    last_time:   Instant,
 }
 
 impl LinearGaugeScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            generators: [
+            generators:  [
                 // 0-4: horizontal gauges
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xDEAD_BEEF, 800),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xCAFE_BABE, 1200),
@@ -127,7 +127,7 @@ impl LinearGaugeScreen {
                 JumpGenerator::new(0.0, -50.0, 50.0, 0xE0E0_F0F0, 550),
                 JumpGenerator::new(70.0, 0.0, 100.0, 0x1010_2020, 850),
             ],
-            springs: [
+            springs:     [
                 SpringDamper::new(50.0),
                 SpringDamper::new(50.0),
                 SpringDamper::new(0.0),
@@ -138,7 +138,7 @@ impl LinearGaugeScreen {
                 SpringDamper::new(0.0),
                 SpringDamper::new(70.0),
             ],
-            last_time: Instant::now(),
+            last_time:   Instant::now(),
         }
     }
 }
@@ -159,24 +159,13 @@ impl Screen for LinearGaugeScreen {
 
         // Root: row with horizontal (left, flex=1) + vertical (right)
         let bg_node = cx.mount_child(Box::new(Label::new("")));
-        let root_row =
-            cx.tree
-                .add_child(bg_node, Box::new(Flex::row().with_spacing(16.0)), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            bg_node,
-            Container::new(root_row, 16.0).with_background(cx.app.theme.colors.surfaces.base0)
-        );
+        let root_row = cx.tree.add_child(bg_node, Box::new(Flex::row().with_spacing(16.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, bg_node, Container::new(root_row, 16.0).with_background(cx.app.theme.colors.surfaces.base0));
 
         let theme = &cx.app.theme;
 
         // ─── Left: horizontal gauges in a column ─────────
-        let col_id = cx.tree.add_child(
-            root_row,
-            Box::new(Flex::column().with_spacing(24.0)),
-            None,
-            0,
-        );
+        let col_id = cx.tree.add_child(root_row, Box::new(Flex::column().with_spacing(24.0)), None, 0);
         cx.tree.set_flex(col_id, FlexParams::flexible(1.0));
 
         // 1. Simple — Solid fill, tick marks + pointer
@@ -190,9 +179,9 @@ impl Screen for LinearGaugeScreen {
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
                 minor_per_major: 4,
-                show_labels: true,
-                major_length: 0.5,
-                minor_length: 0.25,
+                show_labels:     true,
+                major_length:    0.5,
+                minor_length:    0.25,
             },
             show_pointer: true,
             corner_radius: 0.0,
@@ -209,17 +198,17 @@ impl Screen for LinearGaugeScreen {
             zones: vec![
                 GaugeZone {
                     start: 0.0,
-                    end: 60.0,
+                    end:   60.0,
                     color: theme.colors.semantic.success,
                 },
                 GaugeZone {
                     start: 60.0,
-                    end: 80.0,
+                    end:   80.0,
                     color: theme.colors.semantic.warning,
                 },
                 GaugeZone {
                     start: 80.0,
-                    end: 100.0,
+                    end:   100.0,
                     color: theme.colors.semantic.error,
                 },
             ],
@@ -230,9 +219,9 @@ impl Screen for LinearGaugeScreen {
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
                 minor_per_major: 1,
-                show_labels: true,
-                major_length: 0.4,
-                minor_length: 0.2,
+                show_labels:     true,
+                major_length:    0.4,
+                minor_length:    0.2,
             },
             corner_radius: 0.0,
             ..Default::default()
@@ -252,9 +241,9 @@ impl Screen for LinearGaugeScreen {
             tick_marks: GaugeTickMarks {
                 major_divisions: 4,
                 minor_per_major: 4,
-                show_labels: true,
-                major_length: 0.5,
-                minor_length: 0.25,
+                show_labels:     true,
+                major_length:    0.5,
+                minor_length:    0.25,
             },
             show_pointer: true,
             corner_radius: 0.0,
@@ -275,9 +264,9 @@ impl Screen for LinearGaugeScreen {
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
                 minor_per_major: 4,
-                show_labels: true,
-                major_length: 0.5,
-                minor_length: 0.25,
+                show_labels:     true,
+                major_length:    0.5,
+                minor_length:    0.25,
             },
             corner_radius: 0.0,
             ..Default::default()
@@ -301,9 +290,7 @@ impl Screen for LinearGaugeScreen {
         cx.tree.add_child(col_id, Box::new(g5), None, 4);
 
         // ─── Right: vertical gauges in a row ─────────────
-        let vert_row =
-            cx.tree
-                .add_child(root_row, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+        let vert_row = cx.tree.add_child(root_row, Box::new(Flex::row().with_spacing(8.0)), None, 1);
 
         // V1. Simple vertical — solid fill + ticks
         let vg1 = LinearGauge::new(LinearGaugeConfig {
@@ -315,9 +302,9 @@ impl Screen for LinearGaugeScreen {
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
                 minor_per_major: 1,
-                show_labels: true,
-                major_length: 0.4,
-                minor_length: 0.2,
+                show_labels:     true,
+                major_length:    0.4,
+                minor_length:    0.2,
             },
             corner_radius: 0.0,
             ..Default::default()
@@ -335,17 +322,17 @@ impl Screen for LinearGaugeScreen {
             zones: vec![
                 GaugeZone {
                     start: 0.0,
-                    end: 60.0,
+                    end:   60.0,
                     color: theme.colors.semantic.success,
                 },
                 GaugeZone {
                     start: 60.0,
-                    end: 80.0,
+                    end:   80.0,
                     color: theme.colors.semantic.warning,
                 },
                 GaugeZone {
                     start: 80.0,
-                    end: 100.0,
+                    end:   100.0,
                     color: theme.colors.semantic.error,
                 },
             ],
@@ -384,9 +371,9 @@ impl Screen for LinearGaugeScreen {
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
                 minor_per_major: 0,
-                show_labels: true,
-                major_length: 0.4,
-                minor_length: 0.2,
+                show_labels:     true,
+                major_length:    0.4,
+                minor_length:    0.2,
             },
             corner_radius: 0.0,
             ..Default::default()

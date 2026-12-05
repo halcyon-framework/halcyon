@@ -16,16 +16,17 @@
 //! for all text layout needs. The legacy `LineBreaker` in `text_linebreaker.rs`
 //! is deprecated.
 
-use crate::core::paint::Color;
-use crate::core::text_engine::{
-    GlyphRun, ResolvedTextStyle, TextBinding, TextEngine, TextInputError, TextMetrics,
-    bound_glyph_run_from_shape,
+use crate::{
+    core::{
+        paint::Color,
+        text_engine::{GlyphRun, ResolvedTextStyle, TextBinding, TextEngine, TextInputError, TextMetrics, bound_glyph_run_from_shape},
+        text_shaper::{ShapedCluster, TextDirection, TextShaper},
+    },
+    platform::{
+        font_manager::{CatalogFace, FontFaceCatalog, FontFamily as FmFontFamily, FontManager, FontStack, FontWeight},
+        font_resolver::FontResolver,
+    },
 };
-use crate::core::text_shaper::{ShapedCluster, TextDirection, TextShaper};
-use crate::platform::font_manager::{
-    CatalogFace, FontFaceCatalog, FontFamily as FmFontFamily, FontManager, FontStack, FontWeight,
-};
-use crate::platform::font_resolver::FontResolver;
 use std::ops::Range;
 
 // ============================================================================
@@ -115,10 +116,10 @@ impl From<String> for FontFamily {
 pub struct TextStyle {
     pub cluster_gap: crate::core::text_shaper::ClusterGap,
     pub font_family: FontFamily,
-    pub font_size: f32,
-    pub weight: FontWeight,
-    pub italic: bool,
-    pub color: Color,
+    pub font_size:   f32,
+    pub weight:      FontWeight,
+    pub italic:      bool,
+    pub color:       Color,
 }
 
 impl Default for TextStyle {
@@ -126,19 +127,16 @@ impl Default for TextStyle {
         Self {
             cluster_gap: crate::core::text_shaper::ClusterGap::default(),
             font_family: FontFamily::default(),
-            font_size: 16.0,
-            weight: FontWeight::Regular,
-            italic: false,
-            color: Color::WHITE,
+            font_size:   16.0,
+            weight:      FontWeight::Regular,
+            italic:      false,
+            color:       Color::WHITE,
         }
     }
 }
 
 impl TextStyle {
-    pub fn with_cluster_gap(
-        mut self,
-        gap: f32,
-    ) -> Result<Self, crate::core::text_shaper::TextInputError> {
+    pub fn with_cluster_gap(mut self, gap: f32) -> Result<Self, crate::core::text_shaper::TextInputError> {
         self.cluster_gap = crate::core::text_shaper::ClusterGap::new(gap)?;
         Ok(self)
     }
@@ -220,7 +218,7 @@ impl Span {
 #[derive(Debug, Clone)]
 pub struct Paragraph {
     /// The full text content
-    pub text: String,
+    pub text:  String,
     /// Styled spans (must cover entire text)
     pub spans: Vec<Span>,
 }
@@ -240,16 +238,13 @@ impl Paragraph {
     ///
     /// Spans must cover the entire text without gaps or overlaps.
     pub fn with_spans(text: impl Into<String>, spans: Vec<Span>) -> Self {
-        Self {
-            text: text.into(),
-            spans,
-        }
+        Self { text: text.into(), spans }
     }
 
     /// Create an empty paragraph.
     pub fn empty() -> Self {
         Self {
-            text: String::new(),
+            text:  String::new(),
             spans: Vec::new(),
         }
     }
@@ -275,9 +270,9 @@ pub struct ShapedGlyph {
     /// Y offset from baseline in logical pixels
     pub y_offset: f32,
     /// Horizontal advance in logical pixels
-    pub advance: f32,
+    pub advance:  f32,
     /// Original cluster index (byte offset in source text)
-    pub cluster: u32,
+    pub cluster:  u32,
 }
 
 impl ShapedGlyph {
@@ -287,8 +282,8 @@ impl ShapedGlyph {
             glyph_id: cluster.glyph_id,
             x_offset: cluster.x_offset_phys / scale,
             y_offset: cluster.y_offset_phys / scale,
-            advance: cluster.advance_phys / scale,
-            cluster: cluster.cluster,
+            advance:  cluster.advance_phys / scale,
+            cluster:  cluster.cluster,
         }
     }
 }
@@ -299,17 +294,17 @@ impl ShapedGlyph {
 #[derive(Debug, Clone)]
 pub struct Run {
     /// Byte range into paragraph text
-    pub range: Range<usize>,
+    pub range:   Range<usize>,
     /// Style for this run
-    pub style: TextStyle,
+    pub style:   TextStyle,
     /// Font identifier (from FontManager)
     pub font_id: u64,
     /// Shaped glyphs in visual order (logical coordinates)
-    pub glyphs: Vec<ShapedGlyph>,
+    pub glyphs:  Vec<ShapedGlyph>,
     /// Font metrics for this run (logical units)
     pub metrics: TextMetrics,
     /// Total advance width in logical pixels
-    pub width: f32,
+    pub width:   f32,
 }
 
 /// A laid-out line of text.
@@ -318,15 +313,15 @@ pub struct Run {
 #[derive(Debug, Clone)]
 pub struct Line {
     /// Runs in this line (in visual order)
-    pub runs: Vec<Run>,
+    pub runs:     Vec<Run>,
     /// Total width in logical pixels
-    pub width: f32,
+    pub width:    f32,
     /// Maximum ascent among all runs
-    pub ascent: f32,
+    pub ascent:   f32,
     /// Maximum descent among all runs
-    pub descent: f32,
+    pub descent:  f32,
     /// Line height (ascent + descent)
-    pub height: f32,
+    pub height:   f32,
     /// Baseline offset from line top
     pub baseline: f32,
 }
@@ -338,11 +333,11 @@ impl Line {
     /// assemble_line() which uses the same formula for lines with content.
     pub fn empty(metrics: TextMetrics) -> Self {
         Self {
-            runs: Vec::new(),
-            width: 0.0,
-            ascent: metrics.ascent,
-            descent: metrics.descent,
-            height: metrics.ascent + metrics.descent,
+            runs:     Vec::new(),
+            width:    0.0,
+            ascent:   metrics.ascent,
+            descent:  metrics.descent,
+            height:   metrics.ascent + metrics.descent,
             baseline: metrics.ascent,
         }
     }
@@ -350,7 +345,7 @@ impl Line {
 
 /// A line box and its first logical source insertion position.
 pub(crate) struct LineWithSource {
-    pub line: Line,
+    pub line:         Line,
     pub source_start: usize,
 }
 
@@ -375,9 +370,9 @@ impl LineWithSource {
 #[derive(Debug, Clone)]
 pub struct LayoutParams {
     /// Maximum width for line breaking (logical pixels)
-    pub max_width: f32,
+    pub max_width:         f32,
     /// Device scale factor (logical to physical)
-    pub scale: f32,
+    pub scale:             f32,
     /// L2.INV1: Canonical font metrics for ALL line boxes (empty and non-empty).
     /// This is the single source of truth for vertical metrics.
     /// Line height = canonical_metrics.ascent + canonical_metrics.descent.
@@ -387,12 +382,12 @@ pub struct LayoutParams {
 impl Default for LayoutParams {
     fn default() -> Self {
         Self {
-            max_width: f32::INFINITY,
-            scale: 1.0,
+            max_width:         f32::INFINITY,
+            scale:             1.0,
             canonical_metrics: TextMetrics {
-                ascent: 14.0,
-                descent: 4.0,
-                line_gap: 0.0,
+                ascent:      14.0,
+                descent:     4.0,
+                line_gap:    0.0,
                 line_height: 18.0,
             },
         }
@@ -424,11 +419,7 @@ impl ParagraphLayoutEngine {
     ///
     /// # Returns
     /// Vector of laid-out lines ready for rendering.
-    pub fn layout_with_fonts(
-        paragraph: &Paragraph,
-        font_manager: &FontManager,
-        params: &LayoutParams,
-    ) -> Vec<Line> {
+    pub fn layout_with_fonts(paragraph: &Paragraph, font_manager: &FontManager, params: &LayoutParams) -> Vec<Line> {
         Self::try_layout_catalog(paragraph, &font_manager.face_catalog(), None, params)
             .map(LineWithSource::into_lines)
             .expect("UI-TYPOGRAPHY-INPUT: registered paragraph layout failed")
@@ -441,8 +432,7 @@ impl ParagraphLayoutEngine {
         default_font_id: u64,
         params: &LayoutParams,
     ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
-        Self::try_layout_catalog(paragraph, catalog, Some(default_font_id), params)
-            .map(LineWithSource::into_lines)
+        Self::try_layout_catalog(paragraph, catalog, Some(default_font_id), params).map(LineWithSource::into_lines)
     }
 
     /// Reproduce one final face run from catalog layout.
@@ -452,21 +442,12 @@ impl ParagraphLayoutEngine {
     /// current scale. Keep the original line's width, baseline, and visual run
     /// order. Paint at the original run X and
     /// `line_top + line.baseline - glyph_run.ascent`.
-    pub fn shape_laid_out_run(
-        paragraph: &Paragraph,
-        run: &Run,
-        text_engine: &mut dyn TextEngine,
-    ) -> Result<GlyphRun, TextInputError> {
+    pub fn shape_laid_out_run(paragraph: &Paragraph, run: &Run, text_engine: &mut dyn TextEngine) -> Result<GlyphRun, TextInputError> {
         text_engine.shape_laid_out_paragraph_run(paragraph, run)
     }
 
     /// Resolve the same whole face run admitted by canonical paragraph layout.
-    pub(crate) fn reconstruct_bound_run(
-        paragraph: &Paragraph,
-        original: &Run,
-        engine: &mut dyn TextEngine,
-        scale: f32,
-    ) -> Result<GlyphRun, TextInputError> {
+    pub(crate) fn reconstruct_bound_run(paragraph: &Paragraph, original: &Run, engine: &mut dyn TextEngine, scale: f32) -> Result<GlyphRun, TextInputError> {
         let spans = Self::catalog_spans(paragraph)?;
         let origin = Self::originating_span(&spans, &original.range)
             .filter(|span| span.style.same_as(&original.style))
@@ -477,21 +458,15 @@ impl ParagraphLayoutEngine {
             .filter(|text| !text.is_empty())
             .ok_or(TextInputError::PositionOverflow)?;
         let direction = TextDirection::detect(&paragraph.text[origin.range.clone()]);
-        let catalog = engine
-            .font_face_catalog()
-            .ok_or(TextInputError::FontUnavailable)?;
+        let catalog = engine.font_face_catalog().ok_or(TextInputError::FontUnavailable)?;
         let (face, binding) = Self::bind_catalog_run(&catalog, original, direction)?;
         let style = ResolvedTextStyle {
             binding,
             font_size: original.style.font_size,
         };
-        let shaped = face.shaper.shape_with_gap_direction(
-            source,
-            style.font_size,
-            scale,
-            original.style.cluster_gap,
-            direction,
-        )?;
+        let shaped = face
+            .shaper
+            .shape_with_gap_direction(source, style.font_size, scale, original.style.cluster_gap, direction)?;
         Self::catalog_shape_ranges(source, &shaped)?;
         let design = Self::catalog_run_metrics(face, style.font_size)?;
         if shaped.width != original.width
@@ -500,18 +475,14 @@ impl ParagraphLayoutEngine {
             || design.line_gap != original.metrics.line_gap
             || design.line_height != original.metrics.line_height
             || shaped.glyphs.len() != original.glyphs.len()
-            || shaped
-                .glyphs
-                .iter()
-                .zip(&original.glyphs)
-                .any(|(glyph, expected)| {
-                    let actual = ShapedGlyph::from_cluster(glyph, scale);
-                    actual.glyph_id != expected.glyph_id
-                        || actual.cluster != expected.cluster
-                        || actual.x_offset != expected.x_offset
-                        || actual.y_offset != expected.y_offset
-                        || actual.advance != expected.advance
-                })
+            || shaped.glyphs.iter().zip(&original.glyphs).any(|(glyph, expected)| {
+                let actual = ShapedGlyph::from_cluster(glyph, scale);
+                actual.glyph_id != expected.glyph_id
+                    || actual.cluster != expected.cluster
+                    || actual.x_offset != expected.x_offset
+                    || actual.y_offset != expected.y_offset
+                    || actual.advance != expected.advance
+            })
         {
             return Err(TextInputError::UnsupportedTypography);
         }
@@ -521,30 +492,16 @@ impl ParagraphLayoutEngine {
         bound_glyph_run_from_shape(source, &style, shaped, metrics, scale)
     }
 
-    fn bind_catalog_run<'a>(
-        catalog: &'a FontFaceCatalog,
-        run: &Run,
-        direction: TextDirection,
-    ) -> Result<(&'a CatalogFace, TextBinding), TextInputError> {
-        let face = catalog
-            .get(run.font_id)
-            .ok_or(TextInputError::FontUnavailable)?;
-        let binding =
-            TextBinding::new(face.binding.clone(), run.style.cluster_gap).with_direction(direction);
+    fn bind_catalog_run<'a>(catalog: &'a FontFaceCatalog, run: &Run, direction: TextDirection) -> Result<(&'a CatalogFace, TextBinding), TextInputError> {
+        let face = catalog.get(run.font_id).ok_or(TextInputError::FontUnavailable)?;
+        let binding = TextBinding::new(face.binding.clone(), run.style.cluster_gap).with_direction(direction);
         Ok((face, binding))
     }
 
     /// Bind the existing uniform widget paragraph to its cached catalog.
     /// Widget layout owns logical geometry and the engine owns paint resampling.
-    pub(crate) fn shape_uniform_run(
-        text: &str,
-        run: &Run,
-        catalog: Option<&FontFaceCatalog>,
-        engine: &mut dyn TextEngine,
-    ) -> Result<GlyphRun, TextInputError> {
-        let source = text
-            .get(run.range.clone())
-            .ok_or(TextInputError::PositionOverflow)?;
+    pub(crate) fn shape_uniform_run(text: &str, run: &Run, catalog: Option<&FontFaceCatalog>, engine: &mut dyn TextEngine) -> Result<GlyphRun, TextInputError> {
+        let source = text.get(run.range.clone()).ok_or(TextInputError::PositionOverflow)?;
         let Some(catalog) = catalog else {
             return Ok(engine.shape(source, run.style.font_size));
         };
@@ -582,15 +539,7 @@ impl ParagraphLayoutEngine {
         if let Some(id) = default_font_id {
             catalog.get(id).ok_or(TextInputError::FontUnavailable)?;
         }
-        let runs = Self::catalog_runs(
-            &paragraph.text,
-            &spans,
-            &spans,
-            catalog,
-            default_font_id,
-            params,
-            false,
-        )?;
+        let runs = Self::catalog_runs(&paragraph.text, &spans, &spans, catalog, default_font_id, params, false)?;
         let mut lines = Self::break_and_assemble(&paragraph.text, runs, params);
         // A line boundary changes shaping context. Reproduce each final complete
         // face run before committing its width/geometry; a newly required wrap
@@ -614,15 +563,7 @@ impl ParagraphLayoutEngine {
                         (a < b).then(|| Span::new(a..b, span.style.clone()))
                     })
                     .collect();
-                let runs = Self::catalog_runs(
-                    &paragraph.text,
-                    &pieces,
-                    &spans,
-                    catalog,
-                    default_font_id,
-                    params,
-                    true,
-                )?;
+                let runs = Self::catalog_runs(&paragraph.text, &pieces, &spans, catalog, default_font_id, params, true)?;
                 let final_line = if runs.is_empty() {
                     LineWithSource::empty(params.canonical_metrics, start)
                 } else {
@@ -666,7 +607,8 @@ impl ParagraphLayoutEngine {
     }
 
     fn originating_span<'a>(spans: &'a [Span], range: &Range<usize>) -> Option<&'a Span> {
-        spans.get(spans.partition_point(|span| span.range.end <= range.start))
+        spans
+            .get(spans.partition_point(|span| span.range.end <= range.start))
             .filter(|span| span.range.start <= range.start && span.range.end >= range.end)
     }
 
@@ -680,15 +622,10 @@ impl ParagraphLayoutEngine {
     /// # Returns
     /// Vector of laid-out lines ready for rendering.
     pub fn layout(paragraph: &Paragraph, shaper: &TextShaper, params: &LayoutParams) -> Vec<Line> {
-        Self::try_layout(paragraph, shaper, params)
-            .expect("UI-TYPOGRAPHY-INPUT: paragraph layout failed")
+        Self::try_layout(paragraph, shaper, params).expect("UI-TYPOGRAPHY-INPUT: paragraph layout failed")
     }
 
-    pub fn try_layout(
-        paragraph: &Paragraph,
-        shaper: &TextShaper,
-        params: &LayoutParams,
-    ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
+    pub fn try_layout(paragraph: &Paragraph, shaper: &TextShaper, params: &LayoutParams) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
         Self::try_layout_with_line_sources(paragraph, shaper, params).map(LineWithSource::into_lines)
     }
 
@@ -755,19 +692,11 @@ impl ParagraphLayoutEngine {
 
             // Shape the span text
             let clusters = shaper
-                .shape_with_gap(
-                    span_text,
-                    span.style.font_size,
-                    params.scale,
-                    span.style.cluster_gap,
-                )?
+                .shape_with_gap(span_text, span.style.font_size, params.scale, span.style.cluster_gap)?
                 .glyphs;
 
             // Convert to logical coordinates
-            let glyphs: Vec<ShapedGlyph> = clusters
-                .iter()
-                .map(|c| ShapedGlyph::from_cluster(c, params.scale))
-                .collect();
+            let glyphs: Vec<ShapedGlyph> = clusters.iter().map(|c| ShapedGlyph::from_cluster(c, params.scale)).collect();
 
             // Calculate metrics
             let width: f32 = glyphs.iter().map(|g| g.advance).sum();
@@ -789,10 +718,7 @@ impl ParagraphLayoutEngine {
     }
 
     /// Validate logical source coverage without sorting the actual visual glyphs.
-    fn catalog_shape_ranges(
-        text: &str,
-        shape: &crate::core::text_shaper::SpacedShape,
-    ) -> Result<Vec<Range<usize>>, crate::core::text_engine::TextInputError> {
+    fn catalog_shape_ranges(text: &str, shape: &crate::core::text_shaper::SpacedShape) -> Result<Vec<Range<usize>>, crate::core::text_engine::TextInputError> {
         use crate::core::text_engine::TextInputError;
         let mut ranges: Vec<_> = shape.clusters.iter().map(|c| c.source.clone()).collect();
         ranges.sort_by_key(|r| r.start);
@@ -805,12 +731,7 @@ impl ParagraphLayoutEngine {
             end = range.end;
         }
         let starts: std::collections::HashSet<_> = ranges.iter().map(|range| range.start).collect();
-        if end != text.len()
-            || shape
-                .glyphs
-                .iter()
-                .any(|glyph| !starts.contains(&(glyph.cluster as usize)))
-        {
+        if end != text.len() || shape.glyphs.iter().any(|glyph| !starts.contains(&(glyph.cluster as usize))) {
             return Err(TextInputError::UnsupportedTypography);
         }
         Ok(ranges)
@@ -826,37 +747,24 @@ impl ParagraphLayoutEngine {
         direction: crate::core::text_shaper::TextDirection,
     ) -> Result<Run, crate::core::text_engine::TextInputError> {
         use crate::core::text_engine::TextInputError;
-        let source = text
-            .get(range.clone())
-            .ok_or(TextInputError::PositionOverflow)?;
-        let face = catalog
-            .get(font_id)
-            .ok_or(TextInputError::FontUnavailable)?;
-        let shape = face.shaper.shape_with_gap_direction(
-            source,
-            style.font_size,
-            params.scale,
-            style.cluster_gap,
-            direction,
-        )?;
+        let source = text.get(range.clone()).ok_or(TextInputError::PositionOverflow)?;
+        let face = catalog.get(font_id).ok_or(TextInputError::FontUnavailable)?;
+        let shape = face
+            .shaper
+            .shape_with_gap_direction(source, style.font_size, params.scale, style.cluster_gap, direction)?;
         Self::catalog_shape_ranges(source, &shape)?;
         Ok(Run {
             range,
             style: style.clone(),
             font_id,
-            glyphs: shape
-                .glyphs
-                .iter()
-                .map(|g| ShapedGlyph::from_cluster(g, params.scale))
-                .collect(),
+            glyphs: shape.glyphs.iter().map(|g| ShapedGlyph::from_cluster(g, params.scale)).collect(),
             metrics: Self::catalog_run_metrics(face, style.font_size)?,
             width: shape.width,
         })
     }
 
     fn catalog_run_metrics(face: &CatalogFace, font_size: f32) -> Result<TextMetrics, TextInputError> {
-        let parsed = ttf_parser::Face::parse(face.binding.data(), 0)
-            .map_err(|_| TextInputError::FontUnavailable)?;
+        let parsed = ttf_parser::Face::parse(face.binding.data(), 0).map_err(|_| TextInputError::FontUnavailable)?;
         let unit = font_size / f32::from(parsed.units_per_em());
         let ascent = f32::from(parsed.ascender()) * unit;
         let descent = -f32::from(parsed.descender()) * unit;
@@ -883,38 +791,24 @@ impl ParagraphLayoutEngine {
         let resolver = FontResolver::with_catalog(catalog);
         let mut result = Vec::new();
         for span in spans {
-            let source = text
-                .get(span.range.clone())
-                .ok_or(TextInputError::PositionOverflow)?;
+            let source = text.get(span.range.clone()).ok_or(TextInputError::PositionOverflow)?;
             if source.is_empty() {
                 continue;
             }
-            let original = Self::originating_span(origins, &span.range)
-                .ok_or(TextInputError::PositionOverflow)?;
-            let direction =
-                crate::core::text_shaper::TextDirection::detect(&text[original.range.clone()]);
+            let original = Self::originating_span(origins, &span.range).ok_or(TextInputError::PositionOverflow)?;
+            let direction = crate::core::text_shaper::TextDirection::detect(&text[original.range.clone()]);
             let primary = if let Some(id) = default_id {
                 catalog.resolve(id, &span.style)?.binding.face().font_id()
             } else {
                 resolver
-                    .resolve(
-                        &span.style.font_family.to_font_stack(),
-                        span.style.weight,
-                        span.style.italic,
-                    )
+                    .resolve(&span.style.font_family.to_font_stack(), span.style.weight, span.style.italic)
                     .ok_or(TextInputError::FontUnavailable)?
                     .font_id
             };
-            let face = catalog
-                .get(primary)
-                .ok_or(TextInputError::FontUnavailable)?;
-            let shape = face.shaper.shape_with_gap_direction(
-                source,
-                span.style.font_size,
-                params.scale,
-                span.style.cluster_gap,
-                direction,
-            )?;
+            let face = catalog.get(primary).ok_or(TextInputError::FontUnavailable)?;
+            let shape = face
+                .shaper
+                .shape_with_gap_direction(source, span.style.font_size, params.scale, span.style.cluster_gap, direction)?;
             let ranges = Self::catalog_shape_ranges(source, &shape)?;
             let missing_offsets: HashSet<_> = shape
                 .glyphs
@@ -922,20 +816,10 @@ impl ParagraphLayoutEngine {
                 .filter(|glyph| glyph.glyph_id == 0)
                 .map(|glyph| glyph.cluster as usize)
                 .collect();
-            let missing: Vec<_> = ranges
-                .iter()
-                .map(|range| missing_offsets.contains(&range.start))
-                .collect();
-            let candidates = resolver.fallback_candidates_for_cluster(
-                source,
-                span.style.weight,
-                span.style.italic,
-            );
+            let missing: Vec<_> = ranges.iter().map(|range| missing_offsets.contains(&range.start)).collect();
+            let candidates = resolver.fallback_candidates_for_cluster(source, span.style.weight, span.style.italic);
             let mut rejected = vec![HashSet::new(); ranges.len()];
-            let limit = ranges
-                .len()
-                .checked_mul(candidates.len())
-                .ok_or(TextInputError::PositionOverflow)?;
+            let limit = ranges.len().checked_mul(candidates.len()).ok_or(TextInputError::PositionOverflow)?;
             let mut completed = None;
             for _ in 0..=limit {
                 let mut chosen = vec![primary; ranges.len()];
@@ -951,16 +835,11 @@ impl ParagraphLayoutEngine {
                         {
                             continue;
                         }
-                        let candidate_face = catalog
-                            .get(candidate.font_id)
-                            .ok_or(TextInputError::FontUnavailable)?;
-                        let trial = candidate_face.shaper.shape_with_gap_direction(
-                            cluster,
-                            span.style.font_size,
-                            params.scale,
-                            span.style.cluster_gap,
-                            direction,
-                        )?;
+                        let candidate_face = catalog.get(candidate.font_id).ok_or(TextInputError::FontUnavailable)?;
+                        let trial =
+                            candidate_face
+                                .shaper
+                                .shape_with_gap_direction(cluster, span.style.font_size, params.scale, span.style.cluster_gap, direction)?;
                         Self::catalog_shape_ranges(cluster, &trial)?;
                         if trial.glyphs.iter().all(|g| g.glyph_id != 0) {
                             chosen[i] = candidate.font_id;
@@ -978,17 +857,8 @@ impl ParagraphLayoutEngine {
                     while i < ranges.len() && chosen[i] == id {
                         i += 1;
                     }
-                    let range = (span.range.start + ranges[start].start)
-                        ..(span.range.start + ranges[i - 1].end);
-                    let run = Self::catalog_run(
-                        text,
-                        range,
-                        &span.style,
-                        id,
-                        catalog,
-                        params,
-                        direction,
-                    )?;
+                    let range = (span.range.start + ranges[start].start)..(span.range.start + ranges[i - 1].end);
+                    let run = Self::catalog_run(text, range, &span.style, id, catalog, params, direction)?;
                     if id != primary && run.glyphs.iter().any(|g| g.glyph_id == 0) {
                         // Each failed coalesced candidate permanently removes
                         // one finite trial for each affected source cluster.
@@ -1056,13 +926,7 @@ impl ParagraphLayoutEngine {
         let mut last_break_opportunity: Option<BreakOpportunity> = None;
 
         for run in runs {
-            let run_result = Self::process_run_for_line(
-                &run,
-                text,
-                params,
-                &mut current_line_width,
-                &mut last_break_opportunity,
-            );
+            let run_result = Self::process_run_for_line(&run, text, params, &mut current_line_width, &mut last_break_opportunity);
 
             match run_result {
                 RunLineResult::FitsEntirely(processed_run) => {
@@ -1076,10 +940,7 @@ impl ParagraphLayoutEngine {
                         current_line_open = true;
                     }
                     if !current_line_runs.is_empty() {
-                        lines.push(Self::assemble_line(
-                            current_line_runs,
-                            params.canonical_metrics,
-                        ));
+                        lines.push(Self::assemble_line(current_line_runs, params.canonical_metrics));
                         current_line_runs = Vec::new();
                         current_line_open = false;
                         current_line_width = 0.0;
@@ -1090,8 +951,7 @@ impl ParagraphLayoutEngine {
                     if let Some(after) = after_break {
                         // Recursively process remaining run
                         let remaining_runs = vec![after];
-                        let mut remaining_lines =
-                            Self::break_and_assemble(text, remaining_runs, params);
+                        let mut remaining_lines = Self::break_and_assemble(text, remaining_runs, params);
                         if let Some(last) = remaining_lines.pop() {
                             // Completed recursive lines keep their source order.
                             // Retain only the last line so a following run can
@@ -1146,8 +1006,7 @@ impl ParagraphLayoutEngine {
                     // post-break line remains open for a following styled run.
                     if let Some(after) = after_break {
                         let remaining_runs = vec![after];
-                        let mut remaining_lines =
-                            Self::break_and_assemble(text, remaining_runs, params);
+                        let mut remaining_lines = Self::break_and_assemble(text, remaining_runs, params);
                         if let Some(last) = remaining_lines.pop() {
                             lines.extend(remaining_lines);
                             open_line_start = last.source_start;
@@ -1166,10 +1025,7 @@ impl ParagraphLayoutEngine {
 
         // Emit final line
         if !current_line_runs.is_empty() {
-            lines.push(Self::assemble_line(
-                current_line_runs,
-                params.canonical_metrics,
-            ));
+            lines.push(Self::assemble_line(current_line_runs, params.canonical_metrics));
         } else if current_line_open {
             lines.push(LineWithSource::empty(params.canonical_metrics, open_line_start));
         }
@@ -1197,11 +1053,7 @@ impl ParagraphLayoutEngine {
             let byte_offset = run.range.start + newline_pos;
 
             // Split run at newline
-            let before = if newline_pos > 0 {
-                Some(Self::slice_run(run, run.range.start..byte_offset))
-            } else {
-                None
-            };
+            let before = if newline_pos > 0 { Some(Self::slice_run(run, run.range.start..byte_offset)) } else { None };
 
             let after_start = byte_offset + 1; // Skip the newline
             let after = if after_start < run.range.end {
@@ -1224,9 +1076,7 @@ impl ParagraphLayoutEngine {
         }
 
         // Need to break this run - find cluster-aware break point
-        if let Some((before, after)) =
-            Self::find_break_in_run(run, text, params.max_width - *current_width)
-        {
+        if let Some((before, after)) = Self::find_break_in_run(run, text, params.max_width - *current_width) {
             RunLineResult::NeedsBreak(Some(before), Some(after))
         } else if *current_width > 0.0 {
             // Can't break within run, but we have content - break before this run
@@ -1269,30 +1119,19 @@ impl ParagraphLayoutEngine {
         for (range, advance, last) in Self::logical_cluster_measures(run) {
             width += advance;
             last_visual = last_visual.max(last);
-            let terminal_gap = if last_visual + 1 < run.glyphs.len() {
-                run.style.cluster_gap.value()
-            } else {
-                0.0
-            };
+            let terminal_gap = if last_visual + 1 < run.glyphs.len() { run.style.cluster_gap.value() } else { 0.0 };
             if width - terminal_gap > available_width {
                 let at = soft?;
                 if at == run.range.end {
                     return None;
                 }
-                return Some((
-                    Self::slice_run(run, run.range.start..at),
-                    Self::slice_run(run, at..run.range.end),
-                ));
+                return Some((Self::slice_run(run, run.range.start..at), Self::slice_run(run, at..run.range.end)));
             }
             // A soft boundary includes its separator's actual advance. Never
             // select an overflowing separator: reshaping that over-wide prefix
             // would otherwise force the separator onto a line of its own.
             let start = run.range.start + range.start;
-            if text
-                .get(start..)
-                .and_then(|s| s.chars().next())
-                .is_some_and(|ch| ch == ' ' || ch == '\t')
-            {
+            if text.get(start..).and_then(|s| s.chars().next()).is_some_and(|ch| ch == ' ' || ch == '\t') {
                 soft = Some(run.range.start + range.end);
             }
         }
@@ -1302,25 +1141,16 @@ impl ParagraphLayoutEngine {
     fn force_break_in_run(run: &Run, max_width: f32) -> Option<(Run, Run)> {
         let mut width = 0.0;
         let mut last_visual = 0;
-        for (index, (range, advance, last)) in
-            Self::logical_cluster_measures(run).into_iter().enumerate()
-        {
+        for (index, (range, advance, last)) in Self::logical_cluster_measures(run).into_iter().enumerate() {
             width += advance;
             last_visual = last_visual.max(last);
-            let terminal_gap = if last_visual + 1 < run.glyphs.len() {
-                run.style.cluster_gap.value()
-            } else {
-                0.0
-            };
+            let terminal_gap = if last_visual + 1 < run.glyphs.len() { run.style.cluster_gap.value() } else { 0.0 };
             if width - terminal_gap > max_width {
                 let at = run.range.start + if index == 0 { range.end } else { range.start };
                 if at == run.range.end {
                     return None;
                 }
-                return Some((
-                    Self::slice_run(run, run.range.start..at),
-                    Self::slice_run(run, at..run.range.end),
-                ));
+                return Some((Self::slice_run(run, run.range.start..at), Self::slice_run(run, at..run.range.end)));
             }
         }
         None
@@ -1354,9 +1184,7 @@ impl ParagraphLayoutEngine {
             let cluster = glyph.cluster as usize;
             cluster >= range_start && cluster < range_end
         }) {
-            if last + 1 < run.glyphs.len()
-                && run.glyphs[last].cluster != run.glyphs[last + 1].cluster
-            {
+            if last + 1 < run.glyphs.len() && run.glyphs[last].cluster != run.glyphs[last + 1].cluster {
                 if let Some(glyph) = glyphs.last_mut() {
                     glyph.advance -= run.style.cluster_gap.value();
                 }
@@ -1405,13 +1233,13 @@ impl ParagraphLayoutEngine {
 struct BreakOpportunity {
     /// Glyph index in current run
     #[allow(dead_code)]
-    glyph_idx: usize,
+    glyph_idx:   usize,
     /// Byte offset in text
     #[allow(dead_code)]
     byte_offset: usize,
     /// Accumulated width up to this point
     #[allow(dead_code)]
-    width: f32,
+    width:       f32,
 }
 
 /// Result of processing a run for line breaking.
@@ -1422,9 +1250,9 @@ enum RunLineResult {
     NeedsBreak(Option<Run>, Option<Run>),
     /// The consumed LF and the content on either side of it.
     HardBreak {
-        before: Option<Run>,
+        before:  Option<Run>,
         newline: usize,
-        after: Option<Run>,
+        after:   Option<Run>,
     },
 }
 
@@ -1435,18 +1263,15 @@ enum RunLineResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::text_engine::TextEngine;
-    use crate::platform::font_manager::FontWeight as FmFontWeight;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::{
+        core::text_engine::TextEngine,
+        platform::{font_manager::FontWeight as FmFontWeight, font_manager_text_engine::FontManagerTextEngine},
+    };
 
     const SOFT_WRAP_CASES: [(&str, f32, f32); 3] = [
         ("Получите ранний доступ к платформе", 22.0, 270.0),
         ("ИИ-арбитраж и маржа для дилеров", 17.0, 216.0),
-        (
-            "One platform bringing together vehicle listings from sellers across the EU. For dealers, importers, exporters and businesses.",
-            20.0,
-            296.0,
-        ),
+        ("One platform bringing together vehicle listings from sellers across the EU. For dealers, importers, exporters and businesses.", 20.0, 296.0),
     ];
 
     #[test]
@@ -1474,37 +1299,18 @@ mod tests {
                         line_height: ascent + descent + gap,
                     },
                 };
-                let lines = ParagraphLayoutEngine::try_layout_with_catalog(
-                    &paragraph, &catalog, font_id, &params,
-                )
-                .unwrap();
+                let lines = ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, &catalog, font_id, &params).unwrap();
                 let describe = |lines: &[Line]| {
                     lines
                         .iter()
-                        .map(|line| {
-                            (
-                                line.runs
-                                    .iter()
-                                    .map(|run| &source[run.range.clone()])
-                                    .collect::<String>(),
-                                line.width,
-                            )
-                        })
+                        .map(|line| (line.runs.iter().map(|run| &source[run.range.clone()]).collect::<String>(), line.width))
                         .collect::<Vec<_>>()
                 };
                 let actual = describe(&lines);
                 if actual.iter().any(|(text, _)| text.trim().is_empty()) {
-                    failures.push(format!(
-                        "source={source:?}, scale={scale}, max={width}, lines={actual:?}"
-                    ));
+                    failures.push(format!("source={source:?}, scale={scale}, max={width}, lines={actual:?}"));
                 }
-                assert_eq!(
-                    actual
-                        .iter()
-                        .map(|(text, _)| text.as_str())
-                        .collect::<String>(),
-                    source
-                );
+                assert_eq!(actual.iter().map(|(text, _)| text.as_str()).collect::<String>(), source);
                 let mut end = 0;
                 for line in &lines {
                     assert!(line.width <= width);
@@ -1515,12 +1321,7 @@ mod tests {
                         assert_eq!(run.font_id, font_id);
                         let shaped = face
                             .shaper
-                            .shape_with_gap(
-                                &source[run.range.clone()],
-                                size,
-                                scale,
-                                run.style.cluster_gap,
-                            )
+                            .shape_with_gap(&source[run.range.clone()], size, scale, run.style.cluster_gap)
                             .unwrap();
                         assert_eq!(run.width, shaped.width);
                         assert_eq!(run.glyphs.len(), shaped.glyphs.len());
@@ -1543,15 +1344,11 @@ mod tests {
     fn paragraph_soft_wrap_preserves_real_hard_break_empty_lines() {
         let (fonts, font_id) = make_test_font_manager().expect("existing registered Inter asset");
         let catalog = fonts.face_catalog();
-        let mut engine =
-            FontManagerTextEngine::with_face_catalog(catalog.clone(), font_id).unwrap();
+        let mut engine = FontManagerTextEngine::with_face_catalog(catalog.clone(), font_id).unwrap();
         for scale in [1.0, 2.0] {
             engine.set_scale(scale);
             for (source, expected) in [
-                (
-                    "\nПолучите ранний доступ к платформе\n\nTail\n",
-                    vec!["", "Получите ранний ", "доступ к платформе", "", "Tail", ""],
-                ),
+                ("\nПолучите ранний доступ к платформе\n\nTail\n", vec!["", "Получите ранний ", "доступ к платформе", "", "Tail", ""]),
                 ("a\n \nb\n\n", vec!["a", " ", "b", "", ""]),
             ] {
                 let params = LayoutParams {
@@ -1560,26 +1357,15 @@ mod tests {
                     canonical_metrics: engine.metrics("", 22.0),
                 };
                 let paragraph = Paragraph::new(source, TextStyle::default().with_size(22.0));
-                let lines = ParagraphLayoutEngine::try_layout_with_catalog(
-                    &paragraph, &catalog, font_id, &params,
-                )
-                .unwrap();
+                let lines = ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, &catalog, font_id, &params).unwrap();
                 let actual: Vec<_> = lines
                     .iter()
-                    .map(|line| {
-                        line.runs
-                            .iter()
-                            .map(|run| &source[run.range.clone()])
-                            .collect::<String>()
-                    })
+                    .map(|line| line.runs.iter().map(|run| &source[run.range.clone()]).collect::<String>())
                     .collect();
                 assert_eq!(actual, expected);
                 let mut covered = vec![false; source.len()];
                 for line in &lines {
-                    assert_eq!(
-                        line.height,
-                        params.canonical_metrics.ascent + params.canonical_metrics.descent
-                    );
+                    assert_eq!(line.height, params.canonical_metrics.ascent + params.canonical_metrics.descent);
                     assert_eq!(line.baseline, params.canonical_metrics.ascent);
                     assert!(line.width <= params.max_width);
                     for run in &line.runs {
@@ -1598,25 +1384,28 @@ mod tests {
 
     #[test]
     fn paragraph_soft_wrap_reaches_textblock_scene_at_exact_measured_height() {
-        use crate::core::animation::Timeline;
-        use crate::core::event::KeyboardAuthorityMode;
-        use crate::core::icon::IconRegistry;
-        use crate::core::layout::Constraints;
-        use crate::core::layout_transition::InterpolatedVisualRects;
-        use crate::core::math::RectF;
-        use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
-        use crate::core::scene::{SceneBuilder, SceneNode};
-        use crate::core::theme::Theme;
-        use crate::core::widget::{LayoutContext, PaintContext, Widget};
-        use crate::core::widget_tree::WidgetTree;
-        use crate::widgets::text_block::TextBlock;
+        use crate::{
+            core::{
+                animation::Timeline,
+                event::KeyboardAuthorityMode,
+                icon::IconRegistry,
+                layout::Constraints,
+                layout_transition::InterpolatedVisualRects,
+                math::RectF,
+                rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
+                scene::{SceneBuilder, SceneNode},
+                theme::Theme,
+                widget::{LayoutContext, PaintContext, Widget},
+                widget_tree::WidgetTree,
+            },
+            widgets::text_block::TextBlock,
+        };
 
         let (fonts, font_id) = make_test_font_manager().expect("existing registered Inter asset");
         let catalog = fonts.face_catalog();
         for scale in [1.0, 2.0] {
             for (source, size, width) in SOFT_WRAP_CASES {
-                let mut engine =
-                    FontManagerTextEngine::with_face_catalog(catalog.clone(), font_id).unwrap();
+                let mut engine = FontManagerTextEngine::with_face_catalog(catalog.clone(), font_id).unwrap();
                 engine.set_scale(scale);
                 let mut block = TextBlock::new(source).with_size(size);
                 let mut tree = WidgetTree::new();
@@ -1624,39 +1413,21 @@ mod tests {
                 let measured = {
                     let _layout = LayoutAuthorityGuard::enter();
                     block
-                        .layout(
-                            &mut LayoutContext::new(&mut tree, &mut engine, &theme),
-                            Constraints::new(0.0, width, 0.0, f32::INFINITY),
-                            &[],
-                        )
+                        .layout(&mut LayoutContext::new(&mut tree, &mut engine, &theme), Constraints::new(0.0, width, 0.0, f32::INFINITY), &[])
                         .size
                 };
                 let params = LayoutParams {
-                    max_width: width,
-                    scale: 1.0,
+                    max_width:         width,
+                    scale:             1.0,
                     canonical_metrics: engine.metrics("", size),
                 };
                 let paragraph = Paragraph::new(source, TextStyle::default().with_size(size));
-                let lines = ParagraphLayoutEngine::try_layout_with_catalog(
-                    &paragraph, &catalog, font_id, &params,
-                )
-                .unwrap();
+                let lines = ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, &catalog, font_id, &params).unwrap();
                 assert!(lines.len() > 1);
                 assert_eq!(measured.width, width);
-                assert_eq!(
-                    measured.height,
-                    lines.iter().map(|line| line.height).sum::<f32>()
-                );
-                let first_line = lines[0]
-                    .runs
-                    .iter()
-                    .map(|run| &source[run.range.clone()])
-                    .collect::<String>();
-                for (height, expected) in [
-                    (measured.height, source),
-                    (lines[0].height, first_line.as_str()),
-                    (0.0, ""),
-                ] {
+                assert_eq!(measured.height, lines.iter().map(|line| line.height).sum::<f32>());
+                let first_line = lines[0].runs.iter().map(|run| &source[run.range.clone()]).collect::<String>();
+                for (height, expected) in [(measured.height, source), (lines[0].height, first_line.as_str()), (0.0, "")] {
                     let icons = IconRegistry::new(&[]);
                     let timeline = Timeline::default();
                     let transitions = InterpolatedVisualRects::default();
@@ -1695,24 +1466,16 @@ mod tests {
                         })
                         .collect();
                     assert_eq!(
-                        nodes
-                            .iter()
-                            .map(|node| node.text.as_str())
-                            .collect::<String>(),
+                        nodes.iter().map(|node| node.text.as_str()).collect::<String>(),
                         expected,
                         "complete real TextBlock output at scale={scale}, height={height}"
                     );
                     assert!(nodes.iter().all(|node| !node.text.trim().is_empty()));
-                    assert!(nodes.iter().all(|node| {
-                        node.binding.as_ref().unwrap().face().font_id() == font_id
-                    }));
+                    assert!(nodes.iter().all(|node| { node.binding.as_ref().unwrap().face().font_id() == font_id }));
                     let mut line_top = 0.0;
                     for (line, node) in lines.iter().zip(&nodes) {
                         let shaped = engine.shape(&node.text, size);
-                        assert_eq!(
-                            node.position.y,
-                            3.5 + line_top + line.baseline - shaped.ascent
-                        );
+                        assert_eq!(node.position.y, 3.5 + line_top + line.baseline - shaped.ascent);
                         line_top += line.height;
                     }
                 }
@@ -1723,10 +1486,7 @@ mod tests {
     #[test]
     fn ui_typography_wrapped_line_has_no_terminal_gap() {
         let shaper = make_test_shaper().expect("existing Inter asset");
-        let style = TextStyle::default()
-            .with_size(24.0)
-            .with_cluster_gap(3.0)
-            .unwrap();
+        let style = TextStyle::default().with_size(24.0).with_cluster_gap(3.0).unwrap();
         let paragraph = Paragraph::new("office Привет e\u{301} alpha beta gamma", style.clone());
         let mut params = LayoutParams::default();
         params.max_width = 150.0;
@@ -1737,22 +1497,11 @@ mod tests {
             for line in lines {
                 for run in &line.runs {
                     let shaped = shaper
-                        .shape_with_gap(
-                            &paragraph.text[run.range.clone()],
-                            style.font_size,
-                            scale,
-                            style.cluster_gap,
-                        )
+                        .shape_with_gap(&paragraph.text[run.range.clone()], style.font_size, scale, style.cluster_gap)
                         .unwrap();
-                    assert!(
-                        (run.width - shaped.width).abs() < 0.01,
-                        "wrapped run has no terminal cluster gap: {:?}",
-                        run.range
-                    );
+                    assert!((run.width - shaped.width).abs() < 0.01, "wrapped run has no terminal cluster gap: {:?}", run.range);
                 }
-                assert!(
-                    (line.width - line.runs.iter().map(|run| run.width).sum::<f32>()).abs() < 0.001
-                );
+                assert!((line.width - line.runs.iter().map(|run| run.width).sum::<f32>()).abs() < 0.001);
             }
         }
     }
@@ -1762,14 +1511,9 @@ mod tests {
         let shaper = make_test_shaper().expect("existing Inter asset");
         for scale in [1.0, 1.25, 2.0] {
             for gap in [0.0, 3.0] {
-                let style = TextStyle::default()
-                    .with_size(24.0)
-                    .with_cluster_gap(gap)
-                    .unwrap();
+                let style = TextStyle::default().with_size(24.0).with_cluster_gap(gap).unwrap();
                 for source in ["HHH", "ffiHH", "H\u{301}HH"] {
-                    let shaped = shaper
-                        .shape_with_gap(source, 24.0, scale, style.cluster_gap)
-                        .unwrap();
+                    let shaped = shaper.shape_with_gap(source, 24.0, scale, style.cluster_gap).unwrap();
                     let terminal = match source {
                         "HHH" => 1,
                         "ffiHH" => shaped.clusters.len() - 2,
@@ -1780,8 +1524,7 @@ mod tests {
                     params.scale = scale;
                     params.max_width = shaped.clusters[terminal].x_end;
                     let paragraph = Paragraph::new(source, style.clone());
-                    let lines =
-                        ParagraphLayoutEngine::try_layout(&paragraph, &shaper, &params).unwrap();
+                    let lines = ParagraphLayoutEngine::try_layout(&paragraph, &shaper, &params).unwrap();
                     assert!(lines.len() > 1);
                     assert_eq!(lines[0].runs[0].range, 0..first_end);
                     if source == "HHH" {
@@ -1792,14 +1535,7 @@ mod tests {
                     }
                     if source == "H\u{301}HH" {
                         assert_eq!(first_end, "H\u{301}".len());
-                        assert!(
-                            shaped
-                                .glyphs
-                                .iter()
-                                .filter(|glyph| glyph.cluster == 0)
-                                .count()
-                                > 1
-                        );
+                        assert!(shaped.glyphs.iter().filter(|glyph| glyph.cluster == 0).count() > 1);
                     }
                     let mut cursor = 0;
                     for line in &lines {
@@ -1814,10 +1550,7 @@ mod tests {
                             let groups = shaped
                                 .clusters
                                 .iter()
-                                .filter(|group| {
-                                    group.source.start < run.range.end
-                                        && group.source.end > run.range.start
-                                })
+                                .filter(|group| group.source.start < run.range.end && group.source.end > run.range.start)
                                 .collect::<Vec<_>>();
                             assert!(!groups.is_empty());
                             for group in &groups {
@@ -1834,10 +1567,7 @@ mod tests {
                             assert_eq!(run.glyphs.len(), original.len());
                             for (glyph, original) in run.glyphs.iter().zip(original) {
                                 assert_eq!(glyph.glyph_id, original.glyph_id);
-                                assert_eq!(
-                                    glyph.cluster as usize + run.range.start,
-                                    original.cluster as usize
-                                );
+                                assert_eq!(glyph.cluster as usize + run.range.start, original.cluster as usize);
                             }
                             cursor = run.range.end;
                         }
@@ -1863,12 +1593,7 @@ mod tests {
         let font_data = std::sync::Arc::new(font_data);
 
         let mut font_manager = FontManager::new();
-        let font_id = font_manager.load_font_bytes(
-            font_data,
-            "Inter".to_string(),
-            FmFontWeight::Regular,
-            false,
-        );
+        let font_id = font_manager.load_font_bytes(font_data, "Inter".to_string(), FmFontWeight::Regular, false);
         Some((font_manager, font_id))
     }
 
@@ -1891,19 +1616,13 @@ mod tests {
         let style2 = TextStyle::default().with_size(20.0);
 
         // Same style - should merge
-        let spans = vec![
-            Span::new(0..5, style1.clone()),
-            Span::new(5..10, style1.clone()),
-        ];
+        let spans = vec![Span::new(0..5, style1.clone()), Span::new(5..10, style1.clone())];
         let merged = ParagraphLayoutEngine::merge_spans(&spans);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].range, 0..10);
 
         // Different styles - should not merge
-        let spans2 = vec![
-            Span::new(0..5, style1.clone()),
-            Span::new(5..10, style2.clone()),
-        ];
+        let spans2 = vec![Span::new(0..5, style1.clone()), Span::new(5..10, style2.clone())];
         let merged2 = ParagraphLayoutEngine::merge_spans(&spans2);
         assert_eq!(merged2.len(), 2);
     }
@@ -1946,9 +1665,7 @@ mod tests {
         const TEXT: &str = "The left half of the image is visible. Its right half is covered by an orange rectangle.";
 
         let text_engine = FontManagerTextEngine::new();
-        let shaper = text_engine
-            .shaper()
-            .expect("the production text engine must expose its canonical shaper");
+        let shaper = text_engine.shaper().expect("the production text engine must expose its canonical shaper");
         let para = Paragraph::new(TEXT, TextStyle::default().with_size(23.0));
         let params = LayoutParams {
             max_width: 371.0,
@@ -1962,10 +1679,7 @@ mod tests {
             .map(|line| {
                 let mut ranges: Vec<_> = line.runs.iter().map(|run| run.range.clone()).collect();
                 ranges.sort_by_key(|range| range.start);
-                ranges
-                    .into_iter()
-                    .map(|range| &TEXT[range])
-                    .collect::<String>()
+                ranges.into_iter().map(|range| &TEXT[range]).collect::<String>()
             })
             .collect();
 
@@ -2009,7 +1723,7 @@ mod tests {
     fn test_paragraph_with_spans() {
         let text = "Hello World";
         let spans = vec![
-            Span::new(0..6, TextStyle::default()), // "Hello "
+            Span::new(0..6, TextStyle::default()),                                // "Hello "
             Span::new(6..11, TextStyle::default().with_weight(FontWeight::Bold)), // "World"
         ];
 
@@ -2038,10 +1752,7 @@ mod tests {
 
         // SPEC-049/051: All runs should have the registered font_id
         for run in &lines[0].runs {
-            assert_eq!(
-                run.font_id, expected_font_id,
-                "Run font_id must match FontManager's registered font_id"
-            );
+            assert_eq!(run.font_id, expected_font_id, "Run font_id must match FontManager's registered font_id");
         }
     }
 
@@ -2069,11 +1780,7 @@ mod tests {
                 );
 
                 // Verify the font_id exists in FontManager
-                assert!(
-                    font_manager.get_face(run.font_id).is_some(),
-                    "font_id {} should exist in FontManager",
-                    run.font_id
-                );
+                assert!(font_manager.get_face(run.font_id).is_some(), "font_id {} should exist in FontManager", run.font_id);
             }
         }
     }
@@ -2155,29 +1862,14 @@ mod tests {
         let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
 
         // Must have 3 lines
-        assert_eq!(
-            lines.len(),
-            3,
-            "L1.INV1: Should have 3 lines for '\\n\\nabc'"
-        );
+        assert_eq!(lines.len(), 3, "L1.INV1: Should have 3 lines for '\\n\\nabc'");
 
         // First two lines are empty but MUST have positive height
-        assert!(
-            lines[0].height > 0.0,
-            "L1.INV1: Empty line 0 must have positive height, got {}",
-            lines[0].height
-        );
-        assert!(
-            lines[1].height > 0.0,
-            "L1.INV1: Empty line 1 must have positive height, got {}",
-            lines[1].height
-        );
+        assert!(lines[0].height > 0.0, "L1.INV1: Empty line 0 must have positive height, got {}", lines[0].height);
+        assert!(lines[1].height > 0.0, "L1.INV1: Empty line 1 must have positive height, got {}", lines[1].height);
 
         // Third line has content
-        assert!(
-            !lines[2].runs.is_empty(),
-            "L1.INV1: Line 2 should have runs for 'abc'"
-        );
+        assert!(!lines[2].runs.is_empty(), "L1.INV1: Line 2 should have runs for 'abc'");
     }
 
     /// L1.INV1: Only empty lines must produce line boxes with proper height.
@@ -2194,20 +1886,11 @@ mod tests {
         let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
 
         // Must have 4 lines (each \n produces a line, plus trailing empty line)
-        assert_eq!(
-            lines.len(),
-            4,
-            "L1.INV1: Should have 4 lines for '\\n\\n\\n'"
-        );
+        assert_eq!(lines.len(), 4, "L1.INV1: Should have 4 lines for '\\n\\n\\n'");
 
         // ALL lines must have positive height
         for (i, line) in lines.iter().enumerate() {
-            assert!(
-                line.height > 0.0,
-                "L1.INV1: Line {} must have positive height, got {}",
-                i,
-                line.height
-            );
+            assert!(line.height > 0.0, "L1.INV1: Line {} must have positive height, got {}", i, line.height);
         }
     }
 
@@ -2228,17 +1911,10 @@ mod tests {
         assert_eq!(lines.len(), 2, "L1.INV1: Should have 2 lines for 'abc\\n'");
 
         // First line has content
-        assert!(
-            !lines[0].runs.is_empty(),
-            "L1.INV1: Line 0 should have runs for 'abc'"
-        );
+        assert!(!lines[0].runs.is_empty(), "L1.INV1: Line 0 should have runs for 'abc'");
 
         // Second line is empty but MUST have positive height
-        assert!(
-            lines[1].height > 0.0,
-            "L1.INV1: Trailing empty line must have positive height, got {}",
-            lines[1].height
-        );
+        assert!(lines[1].height > 0.0, "L1.INV1: Trailing empty line must have positive height, got {}", lines[1].height);
     }
 
     /// L2.INV2: Empty line height MUST equal non-empty line height (exact).
@@ -2295,20 +1971,11 @@ mod tests {
         let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
 
         // Must have 4 lines: "a", "", "", "b"
-        assert_eq!(
-            lines.len(),
-            4,
-            "L1.INV1: Should have 4 lines for 'a\\n\\n\\nb'"
-        );
+        assert_eq!(lines.len(), 4, "L1.INV1: Should have 4 lines for 'a\\n\\n\\nb'");
 
         // All lines must have positive height
         for (i, line) in lines.iter().enumerate() {
-            assert!(
-                line.height > 0.0,
-                "L1.INV1: Line {} must have positive height, got {}",
-                i,
-                line.height
-            );
+            assert!(line.height > 0.0, "L1.INV1: Line {} must have positive height, got {}", i, line.height);
         }
 
         // First and last lines have runs
@@ -2380,11 +2047,7 @@ mod tests {
         let lines_content = ParagraphLayoutEngine::layout(&para_content, &shaper, &params);
 
         // Both should have same number of lines
-        assert_eq!(
-            lines_empty.len(),
-            lines_content.len(),
-            "Line count must match"
-        );
+        assert_eq!(lines_empty.len(), lines_content.len(), "Line count must match");
 
         // Total content height must be identical
         let height_empty: f32 = lines_empty.iter().map(|l| l.height).sum();

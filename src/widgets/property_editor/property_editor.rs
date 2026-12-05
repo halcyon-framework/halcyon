@@ -14,37 +14,39 @@
 // reserved header strip. Header paint, keyboard handling, column resize,
 // and any filter/footer come in O2/O3/O4.
 
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc};
 
-use crate::core::event::{CursorIcon, Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::{
-    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
+use crate::{
+    core::{
+        event::{CursorIcon, Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode},
+        scene::LAYER_CONTENT,
+        scroll_container::HorizontalScrollLink,
+        text_engine::compute_control_text_baseline_y,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+    },
+    engines::{
+        cell_mechanics::CellMechanicsSubstrate,
+        cell_source::CellSource,
+        hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, SharedHts},
+    },
+    model::tabular::column::{Column, ColumnScrollDomain},
+    utils::id::WidgetInternalId,
+    widgets::{
+        cell_editor_factory::DefaultCellEditorFactory,
+        tabular_view::{column::ColumnId, header::shape_stock_data_caption},
+    },
 };
-use crate::core::scene::LAYER_CONTENT;
-use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
-};
-use crate::engines::cell_mechanics::CellMechanicsSubstrate;
-use crate::engines::cell_source::CellSource;
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, SharedHts};
-use crate::model::tabular::column::{Column, ColumnScrollDomain};
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::header::shape_stock_data_caption;
 
-use super::body::PropertyEditorBody;
-use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
-use super::footer::PropertyEditorFooter;
-use super::policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd};
-use super::types::{ColumnKind, PropertyDataSource};
+use super::{
+    body::PropertyEditorBody,
+    core::{ColumnIntent, PEIntent, PropertyEditorCore},
+    footer::PropertyEditorFooter,
+    policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd},
+    types::{ColumnKind, PropertyDataSource},
+};
 
 /// Default row height for PE rows (pixels). Matches the old PE baseline.
 const DEFAULT_ROW_HEIGHT: f32 = 24.0;
@@ -75,13 +77,13 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 enum ResizeState {
     Idle,
     Armed {
-        column_id: ColumnId,
-        start_x: f32,
+        column_id:     ColumnId,
+        start_x:       f32,
         initial_width: f32,
     },
     Dragging {
-        column_id: ColumnId,
-        start_x: f32,
+        column_id:     ColumnId,
+        start_x:       f32,
         initial_width: f32,
     },
 }
@@ -137,11 +139,7 @@ fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
     if slots.is_empty() {
         return None;
     }
-    let current_idx = core
-        .cms
-        .focus()
-        .col_id()
-        .and_then(|c| slots.iter().position(|s| s.column_id == c));
+    let current_idx = core.cms.focus().col_id().and_then(|c| slots.iter().position(|s| s.column_id == c));
     let target_idx = match (current_idx, direction) {
         (None, d) if d > 0 => Some(0),
         (None, _) => Some(slots.len() - 1),
@@ -161,27 +159,27 @@ fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
 /// inside a `ScrollArea` between this PE and the body, set up by the
 /// consumer).
 pub struct PropertyEditor {
-    id: WidgetInternalId,
-    core: Rc<RefCell<PropertyEditorCore>>,
+    id:            WidgetInternalId,
+    core:          Rc<RefCell<PropertyEditorCore>>,
     /// SPEC-HAL-337 §2: who constructed the topology this widget projects.
-    ownership: HtsOwnership,
+    ownership:     HtsOwnership,
     /// Reserved height for the header strip. O2 paints into this region.
     header_height: f32,
     /// Cached body height from the last layout pass. Used by row-axis
     /// keyboard handling (PageUp/PageDown page size).
-    body_height: f32,
+    body_height:   f32,
     /// O4: column resize state machine. `Idle` between drags; `Armed`
     /// from PointerDown on a separator until first PointerMove;
     /// `Dragging` while the pointer is captured streaming width
     /// updates. See `ResizeState` doc above.
-    resize_state: ResizeState,
+    resize_state:  ResizeState,
     /// I1: reserved height for the optional footer strip. `0.0` (the
     /// default) means no footer; the second child slot is ignored by
     /// layout. Set via `set_footer_height` before `create_footer_widget`.
     footer_height: f32,
     /// I1: guard against double-creation of the footer child. Mirrors
     /// `tree_view::TreeView::footer_taken`.
-    footer_taken: bool,
+    footer_taken:  bool,
 }
 
 impl PropertyEditor {
@@ -339,10 +337,7 @@ impl PropertyEditor {
     /// column; PE supports exactly one tree column per §7.1.
     pub fn add_name_column(&mut self, title: impl Into<String>) -> ColumnId {
         let mut core = self.core.borrow_mut();
-        debug_assert!(
-            core.name_column_id.is_none(),
-            "add_name_column called more than once (SPEC-HAL-260A §7.2)"
-        );
+        debug_assert!(core.name_column_id.is_none(), "add_name_column called more than once (SPEC-HAL-260A §7.2)");
         let column = Column::new(200.0).with_min_width(100.0);
         let column_id = core.cms.hts_mut().add_column(column);
         core.column_kinds.insert(column_id, ColumnKind::NonData);
@@ -426,19 +421,14 @@ impl PropertyEditor {
     pub fn set_column_elastic(&mut self, column_id: ColumnId) -> bool {
         let core = self.core.borrow_mut();
 
-        let known = core.name_column_id == Some(column_id)
-            || core.value_column_ids.iter().any(|&id| id == column_id);
+        let known = core.name_column_id == Some(column_id) || core.value_column_ids.iter().any(|&id| id == column_id);
         if !known {
             return false;
         }
 
         // Collect every registered column ID, then clear flex on each.
         // Vec to avoid aliasing the borrow on `core` across `hts.set_column_flex`.
-        let all_ids: Vec<ColumnId> = core
-            .name_column_id
-            .into_iter()
-            .chain(core.value_column_ids.iter().copied())
-            .collect();
+        let all_ids: Vec<ColumnId> = core.name_column_id.into_iter().chain(core.value_column_ids.iter().copied()).collect();
         for id in &all_ids {
             core.cms.hts_mut().set_column_flex(*id, None);
         }
@@ -516,10 +506,7 @@ impl PropertyEditor {
             }
         }
 
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         let slots: Vec<_> = core.cms.hts().try_column_layout()?.header_slots().collect();
         drop(core);
 
@@ -529,11 +516,7 @@ impl PropertyEditor {
 
         for slot in &slots[..slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                local_x + scroll_x
-            } else {
-                local_x
-            };
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable { local_x + scroll_x } else { local_x };
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return Some(slot.column_id);
             }
@@ -547,11 +530,7 @@ impl PropertyEditor {
     /// `TreeView::get_column_width` (tree_view.rs:408–414).
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.cms
-            .hts()
-            .try_column_layout()?
-            .get(column_id)
-            .map(|s| s.width)
+        core.cms.hts().try_column_layout()?.get(column_id).map(|s| s.width)
     }
 
     /// Apply a user-initiated column resize via HTS.
@@ -565,11 +544,7 @@ impl PropertyEditor {
     /// that path is for programmatic configuration that must not override
     /// elastic behavior.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
-        self.core
-            .borrow_mut()
-            .cms
-            .hts_mut()
-            .commit_user_resize(column_id, width);
+        self.core.borrow_mut().cms.hts_mut().commit_user_resize(column_id, width);
     }
 
     /// Commit current resize state: width sticks, all transient
@@ -598,10 +573,7 @@ impl PropertyEditor {
     ///
     /// Panics if called more than once.
     pub fn create_footer_widget(&mut self) -> PropertyEditorFooter {
-        assert!(
-            !self.footer_taken,
-            "create_footer_widget() called more than once"
-        );
+        assert!(!self.footer_taken, "create_footer_widget() called more than once");
         self.footer_taken = true;
         PropertyEditorFooter::new(self.core.clone())
     }
@@ -641,12 +613,7 @@ impl Widget for PropertyEditor {
         }
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[crate::core::widget_tree::NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
@@ -686,12 +653,7 @@ impl Widget for PropertyEditor {
         LayoutResult::new(size, size)
     }
 
-    fn paint(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {
         // SPEC-HAL-260A §14.5: header paint — background fill, column
         // titles (vertically centered, per-slot clipped), column
         // separators (1px subtle / 2px hover / 2px focus-colored
@@ -715,34 +677,19 @@ impl Widget for PropertyEditor {
             cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, LAYER_CONTENT, None);
             let px = cx.one_px();
             if header_h > px {
-                cx.scene.push_rect(
-                    RectF::new(rect.x, rect.y, rect.width, px),
-                    recipe.header_highlight,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(rect.x, rect.y, rect.width, px), recipe.header_highlight, LAYER_CONTENT + 1, None);
             }
         } else {
-            cx.scene.push_rect(
-                header_rect,
-                theme.colors.list.header_background,
-                LAYER_CONTENT,
-                None,
-            );
+            cx.scene.push_rect(header_rect, theme.colors.list.header_background, LAYER_CONTENT, None);
         }
 
         // Collect slots, titles, scroll_x, and separator state in a
         // single core borrow.
         let core = self.core.borrow();
         let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
-        let titles: Vec<_> = slots
-            .iter()
-            .map(|s| core.column_titles.get(&s.column_id).cloned())
-            .collect();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let titles: Vec<_> = slots.iter().map(|s| core.column_titles.get(&s.column_id).cloned()).collect();
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
         drop(core);
@@ -794,33 +741,18 @@ impl Widget for PropertyEditor {
             // adjacent columns. Right edge aligns with the separator X
             // so the title text never overlaps the separator pixel.
             let cell_clip_w = (sep_x - visual_x).max(0.0);
-            cx.scene
-                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
+            cx.scene.begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
-                let run = shape_stock_data_caption(cx.text_engine, title, title_style.as_ref())
-                    .unwrap_or_else(|| cx.text_engine.shape(title, font_size));
+                let run = shape_stock_data_caption(cx.text_engine, title, title_style.as_ref()).unwrap_or_else(|| cx.text_engine.shape(title, font_size));
                 // SPEC-HAL-092 §8A: canonical baseline placement. Header
                 // height differs from row height but the rule is the same
                 // — use ascent+descent, not run.height.
                 let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        header_h,
-                        metrics.ascent,
-                        metrics.descent,
-                        theme.typography.baseline_offset,
-                    );
+                let baseline_y = rect.y + compute_control_text_baseline_y(header_h, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let text_y = baseline_y - if title_style.is_some() { run.ascent } else { metrics.ascent };
                 let text_x = visual_x + text_padding;
-                cx.text_engine.draw(
-                    &run,
-                    text_x,
-                    text_y,
-                    header_text_color,
-                    header_text_layer,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, text_x, text_y, header_text_color, header_text_layer, cx.scene);
             }
 
             cx.scene.end_clip();
@@ -840,12 +772,8 @@ impl Widget for PropertyEditor {
                 } else {
                     (1.0, separator_color)
                 };
-                cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y, sep_width, header_h),
-                    sep_color,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(sep_x, rect.y, sep_width, header_h), sep_color, LAYER_CONTENT + 1, None);
             }
         }
 
@@ -854,12 +782,8 @@ impl Widget for PropertyEditor {
         // Header bottom border — outside the header clip; full PE
         // width.
         let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
-        cx.scene.push_rect(
-            RectF::new(rect.x, border_y, rect.width, 1.0),
-            separator_color,
-            LAYER_CONTENT + 1,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(rect.x, border_y, rect.width, 1.0), separator_color, LAYER_CONTENT + 1, None);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -1114,19 +1038,15 @@ impl Widget for PropertyEditor {
                 let snap = {
                     let core = self.core.borrow_mut();
                     let visible = core.cms.hts_mut().visible_rows();
-                    visible
-                        .iter()
-                        .position(|vr| vr.node_id == focus_id)
-                        .map(|vi| {
-                            let vr = &visible[vi];
-                            let child_id =
-                                if vr.has_children && vr.expanded && vi + 1 < visible.len() {
-                                    Some(visible[vi + 1].node_id)
-                                } else {
-                                    None
-                                };
-                            (vr.has_children, vr.expanded, child_id)
-                        })
+                    visible.iter().position(|vr| vr.node_id == focus_id).map(|vi| {
+                        let vr = &visible[vi];
+                        let child_id = if vr.has_children && vr.expanded && vi + 1 < visible.len() {
+                            Some(visible[vi + 1].node_id)
+                        } else {
+                            None
+                        };
+                        (vr.has_children, vr.expanded, child_id)
+                    })
                 };
                 if let Some((has_children, expanded, child_id)) = snap {
                     if has_children && !expanded {
@@ -1160,22 +1080,16 @@ impl Widget for PropertyEditor {
                 let snap = {
                     let core = self.core.borrow_mut();
                     let visible = core.cms.hts_mut().visible_rows();
-                    visible
-                        .iter()
-                        .position(|vr| vr.node_id == focus_id)
-                        .map(|vi| {
-                            let vr = &visible[vi];
-                            let parent_id = if vr.depth > 0 {
-                                let target_depth = vr.depth - 1;
-                                (0..vi)
-                                    .rev()
-                                    .find(|&j| visible[j].depth == target_depth)
-                                    .map(|j| visible[j].node_id)
-                            } else {
-                                None
-                            };
-                            (vr.expanded, parent_id)
-                        })
+                    visible.iter().position(|vr| vr.node_id == focus_id).map(|vi| {
+                        let vr = &visible[vi];
+                        let parent_id = if vr.depth > 0 {
+                            let target_depth = vr.depth - 1;
+                            (0..vi).rev().find(|&j| visible[j].depth == target_depth).map(|j| visible[j].node_id)
+                        } else {
+                            None
+                        };
+                        (vr.expanded, parent_id)
+                    })
                 };
                 if let Some((expanded, parent_id)) = snap {
                     if expanded {
@@ -1221,9 +1135,7 @@ impl Widget for PropertyEditor {
                 next_column(&core, direction)
             };
             if let Some(column_id) = target_col {
-                self.core
-                    .borrow_mut()
-                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id }));
+                self.core.borrow_mut().dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id }));
                 cx.invalidate_layout();
                 return true;
             }
@@ -1239,15 +1151,12 @@ impl Widget for PropertyEditor {
         // framework can route the key elsewhere. Escape is NOT handled
         // here — SPEC §10.5 + FORBID-KBD-ESCAPE-SEMANTICS reserve it
         // for the framework.
-        let is_activate = matches!(key.key_code, KeyCode::Enter)
-            || matches!(key.key_code, KeyCode::Character('i'));
+        let is_activate = matches!(key.key_code, KeyCode::Enter) || matches!(key.key_code, KeyCode::Character('i'));
         if is_activate {
             let Some(row_id) = self.core.borrow().selection.focus_key else {
                 return false;
             };
-            self.core
-                .borrow_mut()
-                .dispatch_intent(PEIntent::Activate { row_id });
+            self.core.borrow_mut().dispatch_intent(PEIntent::Activate { row_id });
             cx.invalidate_layout();
             return true;
         }
@@ -1292,22 +1201,12 @@ impl Widget for PropertyEditor {
                 let core = self.core.borrow();
                 let focus_key = core.selection.focus_key;
                 let current_col = core.cms.focus().col_id();
-                let nav_cols = focus_key
-                    .map(|rk| core.navigable_columns_for_row(rk))
-                    .unwrap_or_default();
+                let nav_cols = focus_key.map(|rk| core.navigable_columns_for_row(rk)).unwrap_or_default();
                 let total_rows = core.cms.hts().len();
                 let cur_row_idx = focus_key.and_then(|k| core.cms.hts().index_of(k));
                 let p_row_end = core.policy.tab_at_row_end;
                 let p_last_cell = core.policy.tab_at_last_cell;
-                (
-                    focus_key,
-                    current_col,
-                    nav_cols,
-                    cur_row_idx,
-                    total_rows,
-                    p_row_end,
-                    p_last_cell,
-                )
+                (focus_key, current_col, nav_cols, cur_row_idx, total_rows, p_row_end, p_last_cell)
             };
 
             // No focus or no navigable columns: consume Tab (INV-F8
@@ -1327,31 +1226,17 @@ impl Widget for PropertyEditor {
             let col_pos = current_col.and_then(|c| nav_cols.iter().position(|x| *x == c));
 
             if col_pos.is_none() {
-                let target = if direction > 0 {
-                    nav_cols[0]
-                } else {
-                    nav_cols[nav_cols.len() - 1]
-                };
-                self.core
-                    .borrow_mut()
-                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: target }));
+                let target = if direction > 0 { nav_cols[0] } else { nav_cols[nav_cols.len() - 1] };
+                self.core.borrow_mut().dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: target }));
                 cx.invalidate_layout();
                 return true;
             }
             let col_pos = col_pos.unwrap();
 
             // Within-row column step?
-            let can_step_within_row = if direction > 0 {
-                col_pos + 1 < nav_cols.len()
-            } else {
-                col_pos > 0
-            };
+            let can_step_within_row = if direction > 0 { col_pos + 1 < nav_cols.len() } else { col_pos > 0 };
             if can_step_within_row {
-                let new_col = if direction > 0 {
-                    nav_cols[col_pos + 1]
-                } else {
-                    nav_cols[col_pos - 1]
-                };
+                let new_col = if direction > 0 { nav_cols[col_pos + 1] } else { nav_cols[col_pos - 1] };
                 self.core
                     .borrow_mut()
                     .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: new_col }));
@@ -1378,9 +1263,7 @@ impl Widget for PropertyEditor {
                         } else {
                             OrderedSelectionAction::FocusPrevious
                         };
-                        self.core
-                            .borrow_mut()
-                            .dispatch_intent(PEIntent::Selection(action));
+                        self.core.borrow_mut().dispatch_intent(PEIntent::Selection(action));
                         // Re-read focus_key to discover the new row,
                         // then column-reset.
                         let (new_row, new_col) = {
@@ -1388,19 +1271,13 @@ impl Widget for PropertyEditor {
                             let new_row = core.selection.focus_key;
                             let new_col = new_row.and_then(|r| {
                                 let nc = core.navigable_columns_for_row(r);
-                                if direction > 0 {
-                                    nc.first().copied()
-                                } else {
-                                    nc.last().copied()
-                                }
+                                if direction > 0 { nc.first().copied() } else { nc.last().copied() }
                             });
                             (new_row, new_col)
                         };
                         if new_row.is_some() {
                             if let Some(c) = new_col {
-                                self.core.borrow_mut().dispatch_intent(PEIntent::Column(
-                                    ColumnIntent::To { column_id: c },
-                                ));
+                                self.core.borrow_mut().dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: c }));
                             }
                             let mut core = self.core.borrow_mut();
                             request_scroll_to_focus(&mut core);
@@ -1437,19 +1314,13 @@ impl Widget for PropertyEditor {
                     let new_col = {
                         let core = self.core.borrow();
                         let nc = core.navigable_columns_for_row(target_row);
-                        if direction > 0 {
-                            nc.first().copied()
-                        } else {
-                            nc.last().copied()
-                        }
+                        if direction > 0 { nc.first().copied() } else { nc.last().copied() }
                     };
-                    self.core.borrow_mut().dispatch_intent(PEIntent::Selection(
-                        OrderedSelectionAction::Select { key: target_row },
-                    ));
+                    self.core
+                        .borrow_mut()
+                        .dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select { key: target_row }));
                     if let Some(c) = new_col {
-                        self.core
-                            .borrow_mut()
-                            .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: c }));
+                        self.core.borrow_mut().dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: c }));
                     }
                     let mut core = self.core.borrow_mut();
                     request_scroll_to_focus(&mut core);
@@ -1491,37 +1362,25 @@ impl Widget for PropertyEditor {
         //   Ctrl/Meta → MoveFocus*   (move focus only, keep selection)
         let action: OrderedSelectionAction<u64> = match key.key_code {
             KeyCode::Up if key.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
-            KeyCode::Up if key.modifiers.ctrl || key.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusPrevious
-            }
+            KeyCode::Up if key.modifiers.ctrl || key.modifiers.meta => OrderedSelectionAction::MoveFocusPrevious,
             KeyCode::Up => OrderedSelectionAction::FocusPrevious,
 
             KeyCode::Down if key.modifiers.shift => OrderedSelectionAction::ExtendNext,
-            KeyCode::Down if key.modifiers.ctrl || key.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusNext
-            }
+            KeyCode::Down if key.modifiers.ctrl || key.modifiers.meta => OrderedSelectionAction::MoveFocusNext,
             KeyCode::Down => OrderedSelectionAction::FocusNext,
 
             KeyCode::Home if key.modifiers.shift => OrderedSelectionAction::ExtendFirst,
-            KeyCode::Home if key.modifiers.ctrl || key.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusFirst
-            }
+            KeyCode::Home if key.modifiers.ctrl || key.modifiers.meta => OrderedSelectionAction::MoveFocusFirst,
             KeyCode::Home => OrderedSelectionAction::FocusFirst,
 
             KeyCode::End if key.modifiers.shift => OrderedSelectionAction::ExtendLast,
-            KeyCode::End if key.modifiers.ctrl || key.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusLast
-            }
+            KeyCode::End if key.modifiers.ctrl || key.modifiers.meta => OrderedSelectionAction::MoveFocusLast,
             KeyCode::End => OrderedSelectionAction::FocusLast,
 
-            KeyCode::PageUp if key.modifiers.shift => {
-                OrderedSelectionAction::ExtendPage { delta: -page_size }
-            }
+            KeyCode::PageUp if key.modifiers.shift => OrderedSelectionAction::ExtendPage { delta: -page_size },
             KeyCode::PageUp => OrderedSelectionAction::FocusPage { delta: -page_size },
 
-            KeyCode::PageDown if key.modifiers.shift => {
-                OrderedSelectionAction::ExtendPage { delta: page_size }
-            }
+            KeyCode::PageDown if key.modifiers.shift => OrderedSelectionAction::ExtendPage { delta: page_size },
             KeyCode::PageDown => OrderedSelectionAction::FocusPage { delta: page_size },
 
             _ => return false,
@@ -1559,9 +1418,7 @@ impl Widget for PropertyEditor {
         core.dispatch_intent(PEIntent::Selection(action));
         if was_plain_focus {
             if let Some(new_focus) = core.selection.focus_key {
-                core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select {
-                    key: new_focus,
-                }));
+                core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select { key: new_focus }));
             }
         }
         request_scroll_to_focus(&mut core);

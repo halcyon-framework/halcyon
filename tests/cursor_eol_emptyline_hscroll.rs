@@ -7,8 +7,10 @@
 //
 // These tests must FAIL before fixes and PASS after.
 
-use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, move_right_collapse};
-use halcyon::core::paragraph::Line;
+use halcyon::core::{
+    editing::{ClusterBoundary, Selection, TextCursor, move_right_collapse},
+    paragraph::Line,
+};
 
 // ============================================================================
 // Helper: Create boundaries with explicit line structure
@@ -24,21 +26,21 @@ fn make_single_line_a_dot() -> (String, Vec<ClusterBoundary>) {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // sentinel
     ];
     (text, boundaries)
@@ -57,39 +59,39 @@ fn make_multiline_with_empty() -> (String, Vec<ClusterBoundary>) {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // '.'
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // '\n' on line 0
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // '\n' on line 1 (empty line sentinel)
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // sentinel
     ];
     (text, boundaries)
@@ -113,19 +115,11 @@ fn t1_eol_after_last_reachable_by_arrow_right() {
 
     // After 1st ArrowRight: caret between 'a' and '.'
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 1,
-        "After 1st ArrowRight: caret must be at position 1 (between 'a' and '.'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 1, "After 1st ArrowRight: caret must be at position 1 (between 'a' and '.'), got {}", cursor.pos);
 
     // After 2nd ArrowRight: caret is AFTER '.', same line (this is the sentinel stop)
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 2,
-        "After 2nd ArrowRight: caret must be at position 2 (sentinel, after '.'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 2, "After 2nd ArrowRight: caret must be at position 2 (sentinel, after '.'), got {}", cursor.pos);
 
     // Verify caret is still on line 0 (sentinel belongs to line 0)
     let sentinel = &boundaries[2];
@@ -135,11 +129,7 @@ fn t1_eol_after_last_reachable_by_arrow_right() {
     // After 3rd ArrowRight: caret stays (no next line) - this is a no-op
     let pos_before = cursor.pos;
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, pos_before,
-        "After 3rd ArrowRight at sentinel: caret must stay at {} (no next line), got {}",
-        pos_before, cursor.pos
-    );
+    assert_eq!(cursor.pos, pos_before, "After 3rd ArrowRight at sentinel: caret must stay at {} (no next line), got {}", pos_before, cursor.pos);
 }
 
 #[test]
@@ -197,11 +187,7 @@ fn t2_empty_line_not_skipped() {
     );
 
     // The empty line (line 1) has only its sentinel ('\n' at position 3)
-    assert_eq!(
-        cursor.pos, 3,
-        "Cursor must be at position 3 (empty line sentinel), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 3, "Cursor must be at position 3 (empty line sentinel), got {}", cursor.pos);
 }
 
 #[test]
@@ -220,16 +206,8 @@ fn t2_arrow_right_from_empty_line_goes_to_next_content_line() {
         .find(|b| b.byte_start == cursor.pos)
         .expect("Cursor must land on a valid boundary");
 
-    assert_eq!(
-        landing.line_index, 2,
-        "ArrowRight from empty line should go to line 2, got line {}",
-        landing.line_index
-    );
-    assert_eq!(
-        cursor.pos, 4,
-        "Cursor must be at position 4 ('b'), got {}",
-        cursor.pos
-    );
+    assert_eq!(landing.line_index, 2, "ArrowRight from empty line should go to line 2, got line {}", landing.line_index);
+    assert_eq!(cursor.pos, 4, "Cursor must be at position 4 ('b'), got {}", cursor.pos);
 }
 
 #[test]
@@ -257,18 +235,9 @@ fn t2_sequential_arrow_right_visits_empty_line() {
     }
 
     // Must have visited lines 0, 1, 2 in order
-    assert!(
-        visited_lines.contains(&1),
-        "GI-4 violated: Sequential ArrowRight skipped line 1 (empty line). Visited lines: {:?}",
-        visited_lines
-    );
+    assert!(visited_lines.contains(&1), "GI-4 violated: Sequential ArrowRight skipped line 1 (empty line). Visited lines: {:?}", visited_lines);
 
-    assert_eq!(
-        visited_lines,
-        vec![0, 1, 2],
-        "Sequential ArrowRight must visit lines in order 0, 1, 2. Got: {:?}",
-        visited_lines
-    );
+    assert_eq!(visited_lines, vec![0, 1, 2], "Sequential ArrowRight must visit lines in order 0, 1, 2. Got: {:?}", visited_lines);
 }
 
 // ============================================================================
@@ -292,8 +261,10 @@ fn t2_sequential_arrow_right_visits_empty_line() {
 
 mod t_boundary_builder {
     use super::*;
-    use halcyon::core::paragraph::{Run, ShapedGlyph, TextStyle};
-    use halcyon::core::text_engine::TextMetrics;
+    use halcyon::core::{
+        paragraph::{Run, ShapedGlyph, TextStyle},
+        text_engine::TextMetrics,
+    };
 
     /// Create a minimal Line with no runs (empty visual line).
     fn make_empty_line(height: f32) -> Line {
@@ -313,8 +284,8 @@ mod t_boundary_builder {
         for i in 0..glyph_count {
             glyphs.push(ShapedGlyph {
                 glyph_id: (i + 65) as u32, // A, B, C, ...
-                cluster: i as u32,
-                advance: 10.0,
+                cluster:  i as u32,
+                advance:  10.0,
                 x_offset: 0.0,
                 y_offset: 0.0,
             });
@@ -326,20 +297,20 @@ mod t_boundary_builder {
             font_id: 0,
             glyphs,
             metrics: TextMetrics {
-                ascent: 12.8,
-                descent: 3.2,
-                line_gap: 0.0,
+                ascent:      12.8,
+                descent:     3.2,
+                line_gap:    0.0,
                 line_height: 16.0,
             },
             width: glyph_count as f32 * 10.0,
         };
 
         Line {
-            runs: vec![run],
-            width: glyph_count as f32 * 10.0,
-            ascent: 12.8,
-            descent: 3.2,
-            height: 16.0,
+            runs:     vec![run],
+            width:    glyph_count as f32 * 10.0,
+            ascent:   12.8,
+            descent:  3.2,
+            height:   16.0,
             baseline: 12.8,
         }
     }
@@ -368,16 +339,11 @@ mod t_boundary_builder {
             !line1_boundaries.is_empty(),
             "GI-4 violated: build_from_lines produced no boundary for empty line 1. \
              All boundaries: {:?}",
-            boundaries
-                .iter()
-                .map(|b| (b.byte_start, b.line_index))
-                .collect::<Vec<_>>()
+            boundaries.iter().map(|b| (b.byte_start, b.line_index)).collect::<Vec<_>>()
         );
 
         // The empty line should have a boundary at byte position 2 (the second '\n')
-        let has_empty_line_boundary = line1_boundaries
-            .iter()
-            .any(|b| b.byte_start == 2 || b.byte_start == 3);
+        let has_empty_line_boundary = line1_boundaries.iter().any(|b| b.byte_start == 2 || b.byte_start == 3);
 
         assert!(
             has_empty_line_boundary,
@@ -391,11 +357,7 @@ mod t_boundary_builder {
     fn build_from_lines_contiguous_line_indices() {
         // Verify GI-4: Visual line indices are contiguous 0..N-1
         let text = "a\n\nb";
-        let lines = vec![
-            make_line_with_content(0..1, 1),
-            make_empty_line(16.0),
-            make_line_with_content(3..4, 1),
-        ];
+        let lines = vec![make_line_with_content(0..1, 1), make_empty_line(16.0), make_line_with_content(3..4, 1)];
 
         let boundaries = ClusterBoundary::build_from_lines(&lines, text);
 
@@ -405,23 +367,14 @@ mod t_boundary_builder {
         line_indices.dedup();
 
         // Should have lines 0, 1, 2
-        assert_eq!(
-            line_indices,
-            vec![0, 1, 2],
-            "Line indices must be contiguous 0..N-1. Got: {:?}",
-            line_indices
-        );
+        assert_eq!(line_indices, vec![0, 1, 2], "Line indices must be contiguous 0..N-1. Got: {:?}", line_indices);
     }
 
     #[test]
     fn movement_through_build_from_lines_boundaries() {
         // Use actual build_from_lines boundaries and verify movement
         let text = "a\n\nb";
-        let lines = vec![
-            make_line_with_content(0..1, 1),
-            make_empty_line(16.0),
-            make_line_with_content(3..4, 1),
-        ];
+        let lines = vec![make_line_with_content(0..1, 1), make_empty_line(16.0), make_line_with_content(3..4, 1)];
 
         let boundaries = ClusterBoundary::build_from_lines(&lines, text);
 
@@ -454,10 +407,7 @@ mod t_boundary_builder {
              Visited lines: {:?}, positions: {:?}, boundaries: {:?}",
             visited_lines,
             positions,
-            boundaries
-                .iter()
-                .map(|b| (b.byte_start, b.line_index))
-                .collect::<Vec<_>>()
+            boundaries.iter().map(|b| (b.byte_start, b.line_index)).collect::<Vec<_>>()
         );
     }
 }
@@ -471,10 +421,14 @@ mod t_boundary_builder {
 
 #[cfg(feature = "test-harness")]
 mod t_trailing_caret_geometry {
-    use halcyon::core::editing::ClusterBoundary;
-    use halcyon::core::paragraph::{Line, Run, ShapedGlyph, TextStyle};
-    use halcyon::core::text_engine::TextMetrics;
-    use halcyon::widgets::text_layout_cache::TextLayoutCache;
+    use halcyon::{
+        core::{
+            editing::ClusterBoundary,
+            paragraph::{Line, Run, ShapedGlyph, TextStyle},
+            text_engine::TextMetrics,
+        },
+        widgets::text_layout_cache::TextLayoutCache,
+    };
 
     /// Create a Line with specified content for testing.
     fn make_line_with_glyphs(range: std::ops::Range<usize>, glyphs: &[(u32, f32)]) -> Line {
@@ -483,8 +437,8 @@ mod t_trailing_caret_geometry {
             .enumerate()
             .map(|(i, (glyph_id, advance))| ShapedGlyph {
                 glyph_id: *glyph_id,
-                cluster: i as u32,
-                advance: *advance,
+                cluster:  i as u32,
+                advance:  *advance,
                 x_offset: 0.0,
                 y_offset: 0.0,
             })
@@ -498,9 +452,9 @@ mod t_trailing_caret_geometry {
             font_id: 0,
             glyphs: shaped_glyphs,
             metrics: TextMetrics {
-                ascent: 12.8,
-                descent: 3.2,
-                line_gap: 0.0,
+                ascent:      12.8,
+                descent:     3.2,
+                line_gap:    0.0,
                 line_height: 16.0,
             },
             width,
@@ -530,9 +484,9 @@ mod t_trailing_caret_geometry {
         let boundaries: Vec<ClusterBoundary> = (0..=doc_len)
             .map(|i| ClusterBoundary {
                 byte_start: i,
-                byte_end: if i < doc_len { i + 1 } else { i },
+                byte_end:   if i < doc_len { i + 1 } else { i },
                 line_index: 0,
-                x_logical: i as f32 * 10.0, // 10px per char
+                x_logical:  i as f32 * 10.0, // 10px per char
             })
             .collect();
 
@@ -563,10 +517,7 @@ mod t_trailing_caret_geometry {
         );
 
         // Also verify absolute values
-        assert_eq!(
-            x_last, 80.0,
-            "EOL caret x should be 80.0 (8 chars * 10px each)"
-        );
+        assert_eq!(x_last, 80.0, "EOL caret x should be 80.0 (8 chars * 10px each)");
         assert_eq!(x_prev, 70.0, "Last char caret x should be 70.0");
     }
 

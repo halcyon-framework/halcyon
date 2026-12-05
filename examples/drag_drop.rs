@@ -3,23 +3,23 @@
 // DraggableItem widgets produce drag payloads and accept drops,
 // communicating reorder events via FormBinder.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, PointerButton, PointerEventKind,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::LAYER_CONTENT,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::form_binder::{ChangeWriter, FormBinder},
+    prelude::*,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::LAYER_CONTENT;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::form_binder::{ChangeWriter, FormBinder};
-use halcyon::prelude::*;
-use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Drag & Drop Demo (SPEC-HAL-241) ===");
     println!("Drag items to reorder | Close the window to exit");
@@ -34,11 +34,11 @@ fn main() {
 // ---------------------------------------------------------------------------
 
 struct DraggableItem {
-    id: WidgetInternalId,
-    index: usize,
-    label: String,
+    id:             WidgetInternalId,
+    index:          usize,
+    label:          String,
     drag_highlight: bool,
-    writer: ChangeWriter,
+    writer:         ChangeWriter,
 }
 
 impl DraggableItem {
@@ -63,12 +63,7 @@ impl WidgetDowncast for DraggableItem {
 }
 
 impl Widget for DraggableItem {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
         let (text_w, _) = cx.text_engine.measure(&self.label, font_size);
         let height = 36.0_f32;
@@ -89,8 +84,7 @@ impl Widget for DraggableItem {
 
         // Bottom border
         let border_rect = RectF::new(rect.x, rect.y + rect.height - 1.0, rect.width, 1.0);
-        cx.scene
-            .push_rect(border_rect, cx.theme.colors.controls.border, 1, None);
+        cx.scene.push_rect(border_rect, cx.theme.colors.controls.border, 1, None);
 
         // Label text
         let font_size = cx.theme.typography.font_size;
@@ -98,14 +92,8 @@ impl Widget for DraggableItem {
         let metrics = cx.text_engine.font_metrics(font_size);
         let text_y = rect.y + (rect.height - metrics.ascent - metrics.descent) * 0.5;
         let text_x = rect.x + 12.0;
-        cx.text_engine.draw(
-            &run,
-            text_x,
-            text_y,
-            cx.theme.colors.typography.primary,
-            LAYER_CONTENT,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, text_x, text_y, cx.theme.colors.typography.primary, LAYER_CONTENT, cx.scene);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -146,13 +134,8 @@ impl Widget for DraggableItem {
 
         // Semi-transparent background
         let bg = cx.theme.colors.surfaces.level3.with_alpha(0.85 * alpha);
-        cx.scene.push_rounded_rect(
-            rect,
-            bg,
-            paint::RoundedCorners::uniform(4.0),
-            LAYER_OVERLAY + 10,
-            None,
-        );
+        cx.scene
+            .push_rounded_rect(rect, bg, paint::RoundedCorners::uniform(4.0), LAYER_OVERLAY + 10, None);
 
         // Drop shadow
         cx.scene.push_shadow(
@@ -173,14 +156,8 @@ impl Widget for DraggableItem {
         let metrics = cx.text_engine.font_metrics(font_size);
         let text_y = rect.y + (rect.height - metrics.ascent - metrics.descent) * 0.5;
         let text_x = rect.x + 12.0;
-        cx.text_engine.draw(
-            &run,
-            text_x,
-            text_y,
-            cx.theme.colors.typography.primary.with_alpha(0.9 * alpha),
-            LAYER_OVERLAY + 11,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, text_x, text_y, cx.theme.colors.typography.primary.with_alpha(0.9 * alpha), LAYER_OVERLAY + 11, cx.scene);
     }
 
     // SPEC-HAL-241: Accept drops of usize (item index)
@@ -215,17 +192,17 @@ impl Widget for DraggableItem {
 
 struct DragDropScreen {
     needs_rebuild: bool,
-    placeholder: Label,
-    items: Vec<String>,
-    binder: FormBinder,
+    placeholder:   Label,
+    items:         Vec<String>,
+    binder:        FormBinder,
 }
 
 impl DragDropScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            items: vec![
+            placeholder:   Label::new(""),
+            items:         vec![
                 "Apple".to_string(),
                 "Banana".to_string(),
                 "Cherry".to_string(),
@@ -235,7 +212,7 @@ impl DragDropScreen {
                 "Grape".to_string(),
                 "Honeydew".to_string(),
             ],
-            binder: FormBinder::new(),
+            binder:        FormBinder::new(),
         }
     }
 }
@@ -247,46 +224,27 @@ impl Screen for DragDropScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(0.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
 
         // Title
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Drag & Drop Demo (SPEC-HAL-241)")),
-            None,
-            1,
-        );
+        cx.tree.add_child(root, Box::new(Label::new("Drag & Drop Demo (SPEC-HAL-241)")), None, 1);
 
         // Help text
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Drag items to reorder | Close the window to exit")),
-            None,
-            2,
-        );
-
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(12.0)), None, 3);
+            .add_child(root, Box::new(Label::new("Drag items to reorder | Close the window to exit")), None, 2);
+
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(12.0)), None, 3);
 
         // Item list
         for (i, item) in self.items.iter().enumerate() {
             let label = format!("  {}. {}", i + 1, item);
-            cx.tree.add_child(
-                root,
-                Box::new(DraggableItem::new(i, label, writer.clone())),
-                None,
-                (4 + i) as i16,
-            );
+            cx.tree
+                .add_child(root, Box::new(DraggableItem::new(i, label, writer.clone())), None, (4 + i) as i16);
         }
 
         // Bottom padding
-        cx.tree.add_child(
-            root,
-            Box::new(FixedSpacer::vertical(16.0)),
-            None,
-            (4 + self.items.len()) as i16,
-        );
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, (4 + self.items.len()) as i16);
 
         &mut self.placeholder
     }

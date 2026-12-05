@@ -13,12 +13,16 @@
 // stores only the result here. ScreenHost does not import or depend on any
 // navigation types — only compositor-native ProjectedSurfaceView.
 
-use crate::compositor::ProjectedSurfaceView;
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    compositor::ProjectedSurfaceView,
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 /// SPEC-HAL-018 Stage 4: Host widget for screen and modal subtrees.
 /// SPEC-HAL-248: Sole runtime consumer of navigation projection data.
@@ -49,7 +53,7 @@ use crate::utils::id::WidgetInternalId;
 /// Children ordering: base screen, modals (bottom-to-top), root overlays
 /// (toast), and — when in-window — the menu bar (registered by NodeId).
 pub struct ScreenHost {
-    id: WidgetInternalId,
+    id:             WidgetInternalId,
     /// SPEC-HAL-248: Current frame's projected surface view.
     /// Set by guarded runtime glue after resolving the complete frame through
     /// Compositor::apply_frame_projection(). None until first successful pull.
@@ -63,7 +67,7 @@ pub struct ScreenHost {
 impl ScreenHost {
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
+            id:             WidgetInternalId::new(),
             projected_view: None,
             menu_bar_child: None,
         }
@@ -110,12 +114,7 @@ impl WidgetDowncast for ScreenHost {
 }
 
 impl Widget for ScreenHost {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // =======================================================================
         // INV-SCREENHOST-NO-INSET: ScreenHost MUST NOT apply root_inset.
         // =======================================================================
@@ -173,10 +172,7 @@ impl Widget for ScreenHost {
                 continue;
             }
             let child_size = cx.layout_child(child_id, child_constraints);
-            cx.set_child_rect(
-                child_id,
-                RectF::new(0.0, strip_height, child_size.width, child_size.height),
-            );
+            cx.set_child_rect(child_id, RectF::new(0.0, strip_height, child_size.width, child_size.height));
         }
 
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)

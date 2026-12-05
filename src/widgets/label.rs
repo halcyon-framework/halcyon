@@ -1,43 +1,41 @@
 // SPEC-HAL-011: Label (Text Display)
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::event::{KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
-use crate::core::text_selection::{
-    ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans,
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::Color,
+        text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
 };
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
 
 /// Text label widget
 pub struct Label {
-    id: WidgetInternalId,
-    pub text: String,
+    id:                 WidgetInternalId,
+    pub text:           String,
     /// Font size override. None = use theme.typography.font_size (default).
-    pub size: Option<f32>,
+    pub size:           Option<f32>,
     /// Text color. None = use theme.colors.typography.primary (default).
-    pub color: Option<Color>,
-    typography: Option<crate::core::paragraph::TextStyle>,
-    paint_disabled: bool,
+    pub color:          Option<Color>,
+    typography:         Option<crate::core::paragraph::TextStyle>,
+    paint_disabled:     bool,
     /// Resolved font size from last layout (for text_info() which lacks theme access)
     resolved_font_size: f32,
     /// SPEC-HAL-315: Optional read-only text selection.
     /// None = no selection (default, zero overhead). Some = opt-in selectable.
-    text_selection: Option<ReadOnlyTextSelection>,
+    text_selection:     Option<ReadOnlyTextSelection>,
     /// Optional ref/for target: when set, clicking the label dispatches a
     /// synthetic primary-button press to the target widget so a Label can
     /// activate a sibling Switch/Checkbox/Button.
-    for_widget_id: Option<u64>,
+    for_widget_id:      Option<u64>,
 }
 
 impl Label {
-    pub fn with_typography(
-        mut self,
-        style: crate::core::paragraph::TextStyle,
-    ) -> Result<Self, crate::core::text_engine::TextInputError> {
+    pub fn with_typography(mut self, style: crate::core::paragraph::TextStyle) -> Result<Self, crate::core::text_engine::TextInputError> {
         style.validate()?;
         self.typography = Some(style);
         Ok(self)
@@ -65,15 +63,15 @@ impl Label {
 
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            text: text.into(),
-            size: None,  // Default: use theme.typography.font_size
-            color: None, // Default: use theme.colors.typography.primary
-            typography: None,
-            paint_disabled: false,
+            id:                 WidgetInternalId::new(),
+            text:               text.into(),
+            size:               None, // Default: use theme.typography.font_size
+            color:              None, // Default: use theme.colors.typography.primary
+            typography:         None,
+            paint_disabled:     false,
             resolved_font_size: 13.0, // EnterpriseGrid baseline (synced in layout)
-            text_selection: None,
-            for_widget_id: None,
+            text_selection:     None,
+            for_widget_id:      None,
         }
     }
 
@@ -117,8 +115,7 @@ impl Label {
             match &mut self.text_selection {
                 Some(sel) => sel.set_policy(policy),
                 None => {
-                    self.text_selection =
-                        Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
+                    self.text_selection = Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
                 }
             }
         }
@@ -140,17 +137,12 @@ impl WidgetDowncast for Label {
 }
 
 impl Widget for Label {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Resolve font size: explicit override or theme default
-        let font_size = self.typography.as_ref().map_or_else(
-            || self.size.unwrap_or(cx.theme.typography.font_size),
-            |style| style.font_size,
-        );
+        let font_size = self
+            .typography
+            .as_ref()
+            .map_or_else(|| self.size.unwrap_or(cx.theme.typography.font_size), |style| style.font_size);
         // Cache for text_info() which lacks theme access
         self.resolved_font_size = font_size;
 
@@ -209,15 +201,8 @@ impl Widget for Label {
                 let (start, end) = sel.range();
                 let highlight_color = cx.theme.text_selection_color();
                 let spans = selection_spans(&run, start, end, run.height, 0.0, highlight_color);
-                cx.text_engine.draw_with_backgrounds(
-                    &run,
-                    rect.x,
-                    rect.y,
-                    color,
-                    spans,
-                    crate::core::paint::LAYER_CONTENT,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw_with_backgrounds(&run, rect.x, rect.y, color, spans, crate::core::paint::LAYER_CONTENT, cx.scene);
                 if needs_clip {
                     cx.scene.end_clip();
                 }
@@ -225,14 +210,7 @@ impl Widget for Label {
             }
         }
 
-        cx.text_engine.draw(
-            &run,
-            rect.x,
-            rect.y,
-            color,
-            crate::core::paint::LAYER_CONTENT,
-            cx.scene,
-        );
+        cx.text_engine.draw(&run, rect.x, rect.y, color, crate::core::paint::LAYER_CONTENT, cx.scene);
 
         if needs_clip {
             cx.scene.end_clip();
@@ -253,12 +231,12 @@ impl Widget for Label {
                     {
                         let target = crate::utils::id::TreeWidgetId(target_raw);
                         let synthetic = Event::Pointer(crate::core::event::PointerEvent {
-                            id: crate::core::event::PointerId::MOUSE,
-                            global_pos: pe.global_pos,
-                            local_pos: (1.0, 1.0),
-                            kind: PointerEventKind::Down,
-                            button: Some(PointerButton::Primary),
-                            modifiers: pe.modifiers,
+                            id:           crate::core::event::PointerId::MOUSE,
+                            global_pos:   pe.global_pos,
+                            local_pos:    (1.0, 1.0),
+                            kind:         PointerEventKind::Down,
+                            button:       Some(PointerButton::Primary),
+                            modifiers:    pe.modifiers,
                             pointer_type: crate::core::event::PointerType::Mouse,
                         });
                         cx.dispatch_to_child(target, &synthetic, EventPhase::Target);
@@ -332,11 +310,7 @@ impl Widget for Label {
             }
 
             // ── PointerMove: extend drag selection ──
-            Event::Pointer(pe)
-                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                    && pe.kind == PointerEventKind::Move
-                    && sel.is_dragging() =>
-            {
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == PointerEventKind::Move && sel.is_dragging() => {
                 let run = cx
                     .text_engine()
                     .shape_styled(&self.text, self.typography.as_ref(), font_size)
@@ -361,9 +335,7 @@ impl Widget for Label {
             }
 
             // ── Keyboard: Escape clears selection ──
-            Event::Key(ke)
-                if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape =>
-            {
+            Event::Key(ke) if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape => {
                 if sel.has_selection() {
                     sel.clear();
                     return true;
@@ -461,11 +433,7 @@ impl Widget for Label {
 
     fn text_info(&self) -> Option<(&str, f32, Color)> {
         // Returns resolved font size from last layout (theme-aware)
-        Some((
-            &self.text,
-            self.resolved_font_size,
-            self.color.unwrap_or(Color::WHITE),
-        ))
+        Some((&self.text, self.resolved_font_size, self.color.unwrap_or(Color::WHITE)))
     }
 
     fn set_paint_disabled(&mut self, disabled: bool) {
@@ -474,9 +442,9 @@ impl Widget for Label {
 
     fn text_presentation(&self) -> Option<crate::core::widget::WidgetTextPresentation<'_>> {
         Some(crate::core::widget::WidgetTextPresentation {
-            text: &self.text,
-            font_size: self.resolved_font_size,
-            color: self.color.unwrap_or(Color::WHITE),
+            text:       &self.text,
+            font_size:  self.resolved_font_size,
+            color:      self.color.unwrap_or(Color::WHITE),
             typography: self.typography.as_ref(),
         })
     }
@@ -485,18 +453,19 @@ impl Widget for Label {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::event::{
-        CancellationReason, FusedInputEvent, InteractionDomainState, PointerButtonsState,
-        PointerDevice, PointerId, WindowId,
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            event::{CancellationReason, FusedInputEvent, InteractionDomainState, PointerButtonsState, PointerDevice, PointerId, WindowId},
+            event_router::EventRouter,
+            icon::IconRegistry,
+            math::Point,
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
     };
-    use crate::core::event_router::EventRouter;
-    use crate::core::icon::IconRegistry;
-    use crate::core::math::Point;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::runtime::binding_registry::BindingRegistry;
     use std::time::Instant;
 
     fn selection(tree: &WidgetTree, node: NodeId) -> &ReadOnlyTextSelection {
@@ -516,8 +485,7 @@ mod tests {
         use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
 
         for (theme, expected) in text_selection_palette_cases() {
-            let mut label = Label::new("selected label")
-                .with_selection_policy(TextSelectionPolicy::Enabled);
+            let mut label = Label::new("selected label").with_selection_policy(TextSelectionPolicy::Enabled);
             label.text_selection.as_mut().unwrap().select_all();
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(label), None, 0);
@@ -536,47 +504,24 @@ mod tests {
     #[test]
     fn gesture_audit_label_pointer_cancel_ends_drag_preserves_selection() {
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(
-                Label::new("hello world")
-                    .with_size(20.0)
-                    .with_selection_policy(TextSelectionPolicy::Enabled),
-            ),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Label::new("hello world").with_size(20.0).with_selection_policy(TextSelectionPolicy::Enabled)), None, 0);
         let mut text = FontManagerTextEngine::new();
-        RetainedSceneTestHarness::new().frame(
-            &mut tree,
-            root,
-            Constraints::loose(Size::new(300.0, 100.0)),
-            &Theme::dark(),
-            &mut text,
-            &IconRegistry::new(&[]),
-        );
+        RetainedSceneTestHarness::new().frame(&mut tree, root, Constraints::loose(Size::new(300.0, 100.0)), &Theme::dark(), &mut text, &IconRegistry::new(&[]));
         let mut router = EventRouter::new();
         let mut state = InteractionDomainState::new();
         let mut bindings = BindingRegistry::new();
         let mut route = |tree: &mut WidgetTree, state: &mut InteractionDomainState, event| {
-            router.route_input_event(
-                tree,
-                event,
-                Some(root),
-                &mut text,
-                None,
-                state,
-                &mut bindings,
-            );
+            router.route_input_event(tree, event, Some(root), &mut text, None, state, &mut bindings);
         };
         route(
             &mut tree,
             &mut state,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(1.0, 5.0),
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         Point::new(1.0, 5.0),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
                 click_count: 1,
             },
         );
@@ -585,59 +530,39 @@ mod tests {
             &mut state,
             FusedInputEvent::PointerMove {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(40.0, 5.0),
-                delta: (39.0, 0.0),
-                device: PointerDevice::Mouse,
-                buttons: PointerButtonsState::new(),
+                time:      Instant::now(),
+                pos:       Point::new(40.0, 5.0),
+                delta:     (39.0, 0.0),
+                device:    PointerDevice::Mouse,
+                buttons:   PointerButtonsState::new(),
             },
         );
         drop(route);
         let owner = tree.widget_id_for_node(root).unwrap();
-        assert_eq!(
-            state
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(owner)
-        );
+        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
         assert!(selection(&tree, root).is_dragging());
         assert!(selection(&tree, root).has_selection());
         let selected = selection(&tree, root).range();
         let focused = state.focus_manager.focused();
         let keyboard_mode = state.keyboard_mode;
 
-        router.cancel_pointer_session_with_tree(
-            &mut tree,
-            PointerId::MOUSE,
-            CancellationReason::OverlayTakeover,
-            &mut state,
-        );
-        assert_eq!(
-            state
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            None
-        );
+        router.cancel_pointer_session_with_tree(&mut tree, PointerId::MOUSE, CancellationReason::OverlayTakeover, &mut state);
+        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), None);
         assert!(!selection(&tree, root).is_dragging());
         assert_eq!(selection(&tree, root).range(), selected);
         assert_eq!(state.focus_manager.focused(), focused);
         assert_eq!(state.keyboard_mode, keyboard_mode);
 
-        router.cancel_pointer_session_with_tree(
-            &mut tree,
-            PointerId::MOUSE,
-            CancellationReason::OverlayTakeover,
-            &mut state,
-        );
+        router.cancel_pointer_session_with_tree(&mut tree, PointerId::MOUSE, CancellationReason::OverlayTakeover, &mut state);
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerMove {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(85.0, 5.0),
-                delta: (45.0, 0.0),
-                device: PointerDevice::Mouse,
-                buttons: PointerButtonsState::new(),
+                time:      Instant::now(),
+                pos:       Point::new(85.0, 5.0),
+                delta:     (45.0, 0.0),
+                device:    PointerDevice::Mouse,
+                buttons:   PointerButtonsState::new(),
             },
             Some(root),
             &mut text,
@@ -647,9 +572,6 @@ mod tests {
         );
         assert!(!selection(&tree, root).is_dragging());
         assert_eq!(selection(&tree, root).range(), selected);
-        assert_eq!(
-            selection(&tree, root).policy(),
-            TextSelectionPolicy::Enabled
-        );
+        assert_eq!(selection(&tree, root).policy(), TextSelectionPolicy::Enabled);
     }
 }

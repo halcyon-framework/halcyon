@@ -1,19 +1,17 @@
 use super::document::{BlockKind, CellAlign, InlineSpan, InlineStyle, MarkdownDocument};
-use crate::core::{
-    event::{Event, EventPhase, PointerButton, PointerEventKind},
-    layout::{Constraints, LayoutResult},
-    math::{RectF, Size},
-    paint::{Color, LAYER_CONTENT},
-    paragraph::{
-        LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, Span, TextAlign, TextStyle,
-    },
-    text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError},
-    text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
-    text_shaper::TextDirection,
-    widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
-    widget_tree::NodeId,
-};
 use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT},
+        paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, Span, TextAlign, TextStyle},
+        text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError},
+        text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
+        text_shaper::TextDirection,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
     platform::font_manager::{FontFaceCatalog, FontWeight},
     utils::id::WidgetInternalId,
 };
@@ -22,8 +20,8 @@ use std::{fmt, ops::Range, sync::Arc};
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkdownStyle {
     prose: String,
-    code: String,
-    size: Option<f32>,
+    code:  String,
+    size:  Option<f32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkdownStyleError {
@@ -37,23 +35,13 @@ impl fmt::Display for MarkdownStyleError {
 }
 impl std::error::Error for MarkdownStyleError {}
 impl MarkdownStyle {
-    pub fn new(
-        prose_family: impl Into<String>,
-        code_family: impl Into<String>,
-    ) -> Result<Self, MarkdownStyleError> {
+    pub fn new(prose_family: impl Into<String>, code_family: impl Into<String>) -> Result<Self, MarkdownStyleError> {
         let prose = prose_family.into();
         let code = code_family.into();
-        if [&prose, &code]
-            .iter()
-            .any(|s| s.trim().is_empty() || s.chars().any(char::is_control))
-        {
+        if [&prose, &code].iter().any(|s| s.trim().is_empty() || s.chars().any(char::is_control)) {
             return Err(MarkdownStyleError::InvalidFamily);
         }
-        Ok(Self {
-            prose,
-            code,
-            size: None,
-        })
+        Ok(Self { prose, code, size: None })
     }
     pub fn with_size(mut self, size: f32) -> Result<Self, MarkdownStyleError> {
         if !size.is_finite() || size <= 0.0 {
@@ -95,8 +83,8 @@ pub enum MarkdownSelectionRetention {
 #[derive(Clone)]
 pub struct MarkdownReadHandoff {
     document: Arc<MarkdownDocument>,
-    anchor: usize,
-    head: usize,
+    anchor:   usize,
+    head:     usize,
 }
 impl fmt::Debug for MarkdownReadHandoff {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -141,32 +129,25 @@ pub enum MarkdownReadHandoffStatus {
 }
 
 struct VisualMap {
-    visual: Range<usize>,
+    visual:  Range<usize>,
     reading: Range<usize>,
-    exact: bool,
+    exact:   bool,
 }
 struct LaidText {
-    paragraph: Paragraph,
-    map: Vec<VisualMap>,
-    lines: Vec<Line>,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    align: TextAlign,
-    strike: Vec<Range<usize>>,
+    paragraph:   Paragraph,
+    map:         Vec<VisualMap>,
+    lines:       Vec<Line>,
+    x:           f32,
+    y:           f32,
+    width:       f32,
+    height:      f32,
+    align:       TextAlign,
+    strike:      Vec<Range<usize>>,
     inline_code: Vec<Range<usize>>,
 }
 impl LaidText {
-    fn shape(
-        &self,
-        run: &Run,
-        catalog: &FontFaceCatalog,
-        engine: &mut dyn TextEngine,
-    ) -> Result<GlyphRun, TextInputError> {
-        let face = catalog
-            .get(run.font_id)
-            .ok_or(TextInputError::FontUnavailable)?;
+    fn shape(&self, run: &Run, catalog: &FontFaceCatalog, engine: &mut dyn TextEngine) -> Result<GlyphRun, TextInputError> {
+        let face = catalog.get(run.font_id).ok_or(TextInputError::FontUnavailable)?;
         // Paragraph detects direction over each original merged style span, not
         // over a visual substring or a later default-font reconstruction.
         let origin = self
@@ -176,13 +157,8 @@ impl LaidText {
             .find(|s| s.range.start <= run.range.start && s.range.end >= run.range.end)
             .ok_or(TextInputError::PositionOverflow)?;
         let direction = TextDirection::detect(&self.paragraph.text[origin.range.clone()]);
-        let binding =
-            TextBinding::new(face.binding.clone(), run.style.cluster_gap).with_direction(direction);
-        engine.shape_bound_text(
-            &self.paragraph.text[run.range.clone()],
-            run.style.font_size,
-            &binding,
-        )
+        let binding = TextBinding::new(face.binding.clone(), run.style.cluster_gap).with_direction(direction);
+        engine.shape_bound_text(&self.paragraph.text[run.range.clone()], run.style.font_size, &binding)
     }
     fn reading_offset(&self, offset: usize) -> usize {
         let Some(m) = self
@@ -208,8 +184,7 @@ impl LaidText {
                 continue;
             }
             let r = if m.exact {
-                (m.visual.start + range.0.max(m.reading.start) - m.reading.start)
-                    ..(m.visual.start + range.1.min(m.reading.end) - m.reading.start)
+                (m.visual.start + range.0.max(m.reading.start) - m.reading.start)..(m.visual.start + range.1.min(m.reading.end) - m.reading.start)
             } else {
                 m.visual.clone()
             };
@@ -230,42 +205,39 @@ enum Role {
     Task,
 }
 struct Decoration {
-    rect: RectF,
-    role: Role,
+    rect:  RectF,
+    role:  Role,
     above: bool,
 }
 struct Cache {
-    catalog: FontFaceCatalog,
-    texts: Vec<LaidText>,
+    catalog:     FontFaceCatalog,
+    texts:       Vec<LaidText>,
     decorations: Vec<Decoration>,
-    content: Size,
-    width: f32,
-    key: Vec<u32>,
-    boundaries: Vec<usize>,
+    content:     Size,
+    width:       f32,
+    key:         Vec<u32>,
+    boundaries:  Vec<usize>,
 }
 
 /// One native read-only document leaf. It owns no scroll state or parser/runtime.
 pub struct MarkdownView {
-    id: WidgetInternalId,
-    document: Arc<MarkdownDocument>,
-    style: MarkdownStyle,
-    selection: ReadOnlyTextSelection,
-    cache: Option<Cache>,
-    failure: Option<MarkdownLayoutError>,
-    size: Size,
-    word_drag: Option<(usize, usize)>,
-    selection_retention: MarkdownSelectionRetention,
+    id:                   WidgetInternalId,
+    document:             Arc<MarkdownDocument>,
+    style:                MarkdownStyle,
+    selection:            ReadOnlyTextSelection,
+    cache:                Option<Cache>,
+    failure:              Option<MarkdownLayoutError>,
+    size:                 Size,
+    word_drag:            Option<(usize, usize)>,
+    selection_retention:  MarkdownSelectionRetention,
     pending_read_handoff: Option<MarkdownReadHandoff>,
-    read_handoff_status: MarkdownReadHandoffStatus,
-    handoff_mounted: bool,
-    handoff_used: bool,
+    read_handoff_status:  MarkdownReadHandoffStatus,
+    handoff_mounted:      bool,
+    handoff_used:         bool,
 }
 impl MarkdownView {
     pub fn new(document: Arc<MarkdownDocument>, style: MarkdownStyle) -> Self {
-        let selection = ReadOnlyTextSelection::new(
-            TextSelectionPolicy::Disabled,
-            document.reading_text().to_owned(),
-        );
+        let selection = ReadOnlyTextSelection::new(TextSelectionPolicy::Disabled, document.reading_text().to_owned());
         Self {
             id: WidgetInternalId::new(),
             document,
@@ -300,22 +272,15 @@ impl MarkdownView {
         if self.selection.is_dragging() || self.word_drag.is_some() {
             return Err(Error::SelectionInProgress);
         }
-        if !matches!(
-            self.read_handoff_status,
-            MarkdownReadHandoffStatus::NotRequested | MarkdownReadHandoffStatus::Applied
-        ) {
+        if !matches!(self.read_handoff_status, MarkdownReadHandoffStatus::NotRequested | MarkdownReadHandoffStatus::Applied) {
             return Err(Error::UnsupportedTarget);
         }
-        let cache = self
-            .cache
-            .as_ref()
-            .filter(|_| self.failure.is_none())
-            .ok_or(Error::LayoutUnavailable)?;
+        let cache = self.cache.as_ref().filter(|_| self.failure.is_none()).ok_or(Error::LayoutUnavailable)?;
         let selection = self.selection.selection();
         let handoff = MarkdownReadHandoff {
             document: self.document.clone(),
-            anchor: selection.anchor,
-            head: selection.head,
+            anchor:   selection.anchor,
+            head:     selection.head,
         };
         self.validate_read_handoff(&handoff)?;
         if [handoff.anchor, handoff.head]
@@ -328,10 +293,7 @@ impl MarkdownView {
     }
 
     /// Success is inert Pending; only the tree's existing deferred cut applies it.
-    pub fn try_stage_read_handoff(
-        &mut self,
-        handoff: &MarkdownReadHandoff,
-    ) -> Result<(), MarkdownReadHandoffError> {
+    pub fn try_stage_read_handoff(&mut self, handoff: &MarkdownReadHandoff) -> Result<(), MarkdownReadHandoffError> {
         use MarkdownReadHandoffError as Error;
         if self.selection.policy() != TextSelectionPolicy::Enabled {
             return Err(Error::SelectionDisabled);
@@ -353,14 +315,9 @@ impl MarkdownView {
         self.read_handoff_status
     }
 
-    fn validate_read_handoff(
-        &self,
-        handoff: &MarkdownReadHandoff,
-    ) -> Result<(), MarkdownReadHandoffError> {
+    fn validate_read_handoff(&self, handoff: &MarkdownReadHandoff) -> Result<(), MarkdownReadHandoffError> {
         use MarkdownReadHandoffError as Error;
-        if !Arc::ptr_eq(&self.document, &handoff.document)
-            || self.selection.text() != handoff.document.reading_text()
-        {
+        if !Arc::ptr_eq(&self.document, &handoff.document) || self.selection.text() != handoff.document.reading_text() {
             return Err(Error::DocumentMismatch);
         }
         if [handoff.anchor, handoff.head]
@@ -383,10 +340,7 @@ impl MarkdownView {
         };
         let result = if self.selection.policy() != TextSelectionPolicy::Enabled {
             Err(MarkdownReadHandoffError::SelectionDisabled)
-        } else if !self.handoff_mounted
-            || self.handoff_used
-            || self.selection_retention != MarkdownSelectionRetention::RetainOnBlur
-        {
+        } else if !self.handoff_mounted || self.handoff_used || self.selection_retention != MarkdownSelectionRetention::RetainOnBlur {
             Err(MarkdownReadHandoffError::UnsupportedTarget)
         } else {
             self.validate_read_handoff(&handoff)
@@ -396,13 +350,11 @@ impl MarkdownView {
             return false;
         }
         // Validation and publication are atomic; no partial selection is visible.
-        if !self.selection.restore_markdown_read_handoff(
-            self.document.reading_text(),
-            handoff.anchor,
-            handoff.head,
-        ) {
-            self.read_handoff_status =
-                MarkdownReadHandoffStatus::Rejected(MarkdownReadHandoffError::InvalidBoundary);
+        if !self
+            .selection
+            .restore_markdown_read_handoff(self.document.reading_text(), handoff.anchor, handoff.head)
+        {
+            self.read_handoff_status = MarkdownReadHandoffStatus::Rejected(MarkdownReadHandoffError::InvalidBoundary);
             return false;
         }
         self.word_drag = None;
@@ -419,46 +371,20 @@ impl MarkdownView {
         self.selection.policy() != TextSelectionPolicy::Disabled
     }
 
-    fn text_style(
-        &self,
-        format: InlineStyle,
-        heading: u8,
-        header: bool,
-        em: f32,
-        color: Color,
-    ) -> TextStyle {
+    fn text_style(&self, format: InlineStyle, heading: u8, header: bool, em: f32, color: Color) -> TextStyle {
         // INV-MD-GEOMETRY: all multipliers are adopted HAL390 §14.4.
-        let multiple = if heading == 0 {
-            1.0
-        } else {
-            [1.75, 1.5, 1.25, 1.125, 1.0, 1.0][usize::from(heading - 1)]
-        };
+        let multiple = if heading == 0 { 1.0 } else { [1.75, 1.5, 1.25, 1.125, 1.0, 1.0][usize::from(heading - 1)] };
         TextStyle::default()
-            .with_family(if format.code {
-                self.style.code.as_str()
-            } else {
-                self.style.prose.as_str()
-            })
+            .with_family(if format.code { self.style.code.as_str() } else { self.style.prose.as_str() })
             .with_size(em * multiple)
             .with_color(color)
-            .with_weight(if format.bold || heading != 0 || header {
-                FontWeight::Bold
-            } else {
-                FontWeight::Regular
-            })
+            .with_weight(if format.bold || heading != 0 || header { FontWeight::Bold } else { FontWeight::Regular })
             .with_italic(format.italic)
     }
-    fn qualify(
-        style: &TextStyle,
-        catalog: &FontFaceCatalog,
-    ) -> Result<TextBinding, MarkdownLayoutError> {
+    fn qualify(style: &TextStyle, catalog: &FontFaceCatalog) -> Result<TextBinding, MarkdownLayoutError> {
         let face = catalog
             .find(style.font_family.name(), style.weight, style.italic)
-            .filter(|f| {
-                f.family_name == style.font_family.name()
-                    && f.weight == style.weight
-                    && f.italic == style.italic
-            })
+            .filter(|f| f.family_name == style.font_family.name() && f.weight == style.weight && f.italic == style.italic)
             .and_then(|f| catalog.get(f.font_id))
             .ok_or(MarkdownLayoutError::RequiredFaceUnavailable)?;
         Ok(TextBinding::new(face.binding.clone(), style.cluster_gap))
@@ -491,8 +417,7 @@ impl MarkdownView {
             let style = self.text_style(span.style, heading, header, em, color);
             let binding = Self::qualify(&style, catalog)?;
             if span.style.code {
-                let parsed = ttf_parser::Face::parse(binding.face().data(), 0)
-                    .map_err(|_| MarkdownLayoutError::RequiredFaceUnavailable)?;
+                let parsed = ttf_parser::Face::parse(binding.face().data(), 0).map_err(|_| MarkdownLayoutError::RequiredFaceUnavailable)?;
                 if !parsed.is_monospaced() {
                     return Err(MarkdownLayoutError::RequiredFaceUnavailable);
                 }
@@ -506,17 +431,14 @@ impl MarkdownView {
             let visual_start = text.len();
             let mut current = a;
             while current < b {
-                let ch = self.document.reading_text()[current..b]
-                    .chars()
-                    .next()
-                    .unwrap();
+                let ch = self.document.reading_text()[current..b].chars().next().unwrap();
                 if let Some((r, _)) = task.filter(|(r, _)| r.start == current) {
                     let start = text.len();
                     text.push_str("    ");
                     map.push(VisualMap {
-                        visual: start..text.len(),
+                        visual:  start..text.len(),
                         reading: r.clone(),
-                        exact: false,
+                        exact:   false,
                     });
                     current = r.end;
                     column += 4;
@@ -527,22 +449,17 @@ impl MarkdownView {
                     let start = text.len();
                     text.extend(std::iter::repeat_n(' ', count));
                     map.push(VisualMap {
-                        visual: start..text.len(),
+                        visual:  start..text.len(),
                         reading: current..current + 1,
-                        exact: false,
+                        exact:   false,
                     });
                     column += count;
                     current += 1;
                 } else {
                     let begin = current;
                     while current < b {
-                        let c = self.document.reading_text()[current..b]
-                            .chars()
-                            .next()
-                            .unwrap();
-                        if (c == '\t' && span.style.code)
-                            || task.is_some_and(|(r, _)| r.start == current)
-                        {
+                        let c = self.document.reading_text()[current..b].chars().next().unwrap();
+                        if (c == '\t' && span.style.code) || task.is_some_and(|(r, _)| r.start == current) {
                             break;
                         }
                         current += c.len_utf8();
@@ -555,9 +472,9 @@ impl MarkdownView {
                     let start = text.len();
                     text.push_str(&self.document.reading_text()[begin..current]);
                     map.push(VisualMap {
-                        visual: start..text.len(),
+                        visual:  start..text.len(),
                         reading: begin..current,
-                        exact: true,
+                        exact:   true,
                     });
                 }
             }
@@ -568,20 +485,14 @@ impl MarkdownView {
             if span.style.code {
                 inline_code.push(r.clone());
             }
-            if let Some(previous) = styles
-                .last_mut()
-                .filter(|s| s.range.end == r.start && s.style.same_as(&style))
-            {
+            if let Some(previous) = styles.last_mut().filter(|s| s.range.end == r.start && s.style.same_as(&style)) {
                 previous.range.end = r.end;
             } else {
                 styles.push(Span::new(r, style));
             }
         }
         if styles.is_empty() {
-            styles.push(Span::new(
-                0..0,
-                self.text_style(InlineStyle::default(), heading, header, em, color),
-            ));
+            styles.push(Span::new(0..0, self.text_style(InlineStyle::default(), heading, header, em, color)));
         }
         let primary = Self::qualify(&styles[0].style, catalog)?;
         let mut canonical = engine.metrics_bound_text(styles[0].style.font_size, &primary)?;
@@ -595,16 +506,11 @@ impl MarkdownView {
         canonical.line_height = canonical.ascent + canonical.descent + canonical.line_gap;
         let paragraph = Paragraph::with_spans(text, styles);
         let params = LayoutParams {
-            max_width: width,
-            scale: 1.0,
+            max_width:         width,
+            scale:             1.0,
             canonical_metrics: canonical,
         };
-        let mut lines = ParagraphLayoutEngine::try_layout_with_catalog(
-            &paragraph,
-            catalog,
-            primary.face().font_id(),
-            &params,
-        )?;
+        let mut lines = ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, catalog, primary.face().font_id(), &params)?;
         for line in &mut lines {
             // HAL390 line boxes include every actual fallback/styled run while
             // preserving the canonical ascent as their minimum baseline.
@@ -639,14 +545,7 @@ impl MarkdownView {
         }
         Ok(laid)
     }
-    fn build_cache(
-        &self,
-        width: f32,
-        em: f32,
-        key: Vec<u32>,
-        catalog: FontFaceCatalog,
-        cx: &mut LayoutContext,
-    ) -> Result<Cache, MarkdownLayoutError> {
+    fn build_cache(&self, width: f32, em: f32, key: Vec<u32>, catalog: FontFaceCatalog, cx: &mut LayoutContext) -> Result<Cache, MarkdownLayoutError> {
         let color = cx.theme.colors.typography.primary;
         let border = cx.theme.borders.b1;
         let mut texts = Vec::new();
@@ -654,11 +553,7 @@ impl MarkdownView {
         let mut y = 0.0_f32;
         let mut extent = width;
         for (index, block) in self.document.blocks.iter().enumerate() {
-            let heading = if let BlockKind::Text { heading } = block.kind {
-                heading
-            } else {
-                0
-            };
+            let heading = if let BlockKind::Text { heading } = block.kind { heading } else { 0 };
             if index != 0 {
                 y += if heading != 0 { em } else { 0.75 * em };
             }
@@ -673,18 +568,7 @@ impl MarkdownView {
                     range: r.clone(),
                     style: InlineStyle::default(),
                 }];
-                let mut laid = self.layout_text(
-                    r,
-                    &spans,
-                    None,
-                    0,
-                    false,
-                    f32::INFINITY,
-                    em,
-                    color,
-                    &catalog,
-                    cx.text_engine,
-                )?;
+                let mut laid = self.layout_text(r, &spans, None, 0, false, f32::INFINITY, em, color, &catalog, cx.text_engine)?;
                 laid.x = (x - laid.width).max(0.0);
                 laid.y = y;
                 texts.push(laid);
@@ -692,8 +576,8 @@ impl MarkdownView {
             match &block.kind {
                 BlockKind::Rule => {
                     decorations.push(Decoration {
-                        rect: RectF::new(x, y + em * 0.5, available, border),
-                        role: Role::Rule,
+                        rect:  RectF::new(x, y + em * 0.5, available, border),
+                        role:  Role::Rule,
                         above: false,
                     });
                     y += em;
@@ -707,18 +591,8 @@ impl MarkdownView {
                     let mut cluster = vec![0.0_f32; n];
                     for row in rows {
                         for (i, cell) in row.iter().enumerate() {
-                            let probe = self.layout_text(
-                                cell.range.clone(),
-                                &cell.spans,
-                                None,
-                                0,
-                                cell.header,
-                                f32::INFINITY,
-                                em,
-                                color,
-                                &catalog,
-                                cx.text_engine,
-                            )?;
+                            let probe =
+                                self.layout_text(cell.range.clone(), &cell.spans, None, 0, cell.header, f32::INFINITY, em, color, &catalog, cx.text_engine)?;
                             preferred[i] = preferred[i].max(probe.width + em);
                             for line in &probe.lines {
                                 for run in &line.runs {
@@ -730,11 +604,7 @@ impl MarkdownView {
                             }
                         }
                     }
-                    let minimum: Vec<_> = preferred
-                        .iter()
-                        .zip(&cluster)
-                        .map(|(p, c)| p.min((6.0 * em).max(c + em)))
-                        .collect();
+                    let minimum: Vec<_> = preferred.iter().zip(&cluster).map(|(p, c)| p.min((6.0 * em).max(c + em))).collect();
                     let columns = table_columns(&preferred, &minimum, available)?;
                     let total = columns.iter().sum::<f32>();
                     extent = extent.max(x + total);
@@ -769,8 +639,8 @@ impl MarkdownView {
                         for (laid, header, cell_x, cell_w) in cells {
                             if header {
                                 decorations.push(Decoration {
-                                    rect: RectF::new(cell_x, y, cell_w, row_h),
-                                    role: Role::Surface,
+                                    rect:  RectF::new(cell_x, y, cell_w, row_h),
+                                    role:  Role::Surface,
                                     above: false,
                                 });
                             }
@@ -781,8 +651,8 @@ impl MarkdownView {
                                 RectF::new(cell_x + cell_w - border, y, border, row_h),
                             ] {
                                 decorations.push(Decoration {
-                                    rect: r,
-                                    role: Role::Rule,
+                                    rect:  r,
+                                    role:  Role::Rule,
                                     above: false,
                                 });
                             }
@@ -800,11 +670,7 @@ impl MarkdownView {
                         block.task.as_ref(),
                         heading,
                         false,
-                        if code {
-                            f32::INFINITY
-                        } else {
-                            (available - 2.0 * padding).max(0.0)
-                        },
+                        if code { f32::INFINITY } else { (available - 2.0 * padding).max(0.0) },
                         em,
                         color,
                         &catalog,
@@ -812,16 +678,12 @@ impl MarkdownView {
                     )?;
                     laid.x = x + padding;
                     laid.y = y + padding;
-                    let block_w = if code {
-                        available.max(laid.width + 2.0 * padding)
-                    } else {
-                        available
-                    };
+                    let block_w = if code { available.max(laid.width + 2.0 * padding) } else { available };
                     let block_h = laid.height + 2.0 * padding;
                     if code {
                         decorations.push(Decoration {
-                            rect: RectF::new(x, y, block_w, block_h),
-                            role: Role::Surface,
+                            rect:  RectF::new(x, y, block_w, block_h),
+                            role:  Role::Surface,
                             above: false,
                         });
                         laid.inline_code.clear();
@@ -832,14 +694,9 @@ impl MarkdownView {
                             // an interactive Checkbox. Text remains selectable.
                             for line in &laid.lines {
                                 for run in &line.runs {
-                                    if run.range.start <= m.visual.start
-                                        && m.visual.start < run.range.end
-                                    {
+                                    if run.range.start <= m.visual.start && m.visual.start < run.range.end {
                                         let glyph = laid.shape(run, &catalog, cx.text_engine)?;
-                                        let advance = crate::core::text_selection::x_for_offset(
-                                            &glyph,
-                                            m.visual.start - run.range.start,
-                                        );
+                                        let advance = crate::core::text_selection::x_for_offset(&glyph, m.visual.start - run.range.start);
                                         let tx = laid.x + advance;
                                         let ty = laid.y;
                                         let side = em * 0.75;
@@ -850,20 +707,15 @@ impl MarkdownView {
                                             RectF::new(tx + side - border, ty, border, side),
                                         ] {
                                             decorations.push(Decoration {
-                                                rect: r,
-                                                role: Role::Task,
+                                                rect:  r,
+                                                role:  Role::Task,
                                                 above: false,
                                             });
                                         }
                                         if *checked {
                                             decorations.push(Decoration {
-                                                rect: RectF::new(
-                                                    tx + side * 0.25,
-                                                    ty + side * 0.25,
-                                                    side * 0.5,
-                                                    side * 0.5,
-                                                ),
-                                                role: Role::Task,
+                                                rect:  RectF::new(tx + side * 0.25, ty + side * 0.25, side * 0.5, side * 0.5),
+                                                role:  Role::Task,
                                                 above: false,
                                             });
                                         }
@@ -872,22 +724,15 @@ impl MarkdownView {
                             }
                         }
                     }
-                    extent = extent.max(
-                        laid.x + laid.lines.iter().map(|l| l.width).fold(0.0, f32::max) + padding,
-                    );
+                    extent = extent.max(laid.x + laid.lines.iter().map(|l| l.width).fold(0.0, f32::max) + padding);
                     y += block_h;
                     texts.push(laid);
                 }
             }
             for depth in 0..block.quote_depth {
                 decorations.push(Decoration {
-                    rect: RectF::new(
-                        block.list_depth as f32 * 1.5 * em + depth as f32 * em,
-                        top,
-                        border,
-                        (y - top).max(0.0),
-                    ),
-                    role: Role::Rule,
+                    rect:  RectF::new(block.list_depth as f32 * 1.5 * em + depth as f32 * em, top, border, (y - top).max(0.0)),
+                    role:  Role::Rule,
                     above: false,
                 });
             }
@@ -901,8 +746,7 @@ impl MarkdownView {
                 for run in &line.runs {
                     let glyph = text.shape(run, &catalog, cx.text_engine)?;
                     for cluster in &glyph.clusters {
-                        boundaries
-                            .push(text.reading_offset(run.range.start + cluster.source.start));
+                        boundaries.push(text.reading_offset(run.range.start + cluster.source.start));
                         boundaries.push(text.reading_offset(run.range.start + cluster.source.end));
                     }
                 }
@@ -910,10 +754,7 @@ impl MarkdownView {
         }
         boundaries.sort_unstable();
         boundaries.dedup();
-        if boundaries
-            .iter()
-            .any(|offset| !self.document.reading_text().is_char_boundary(*offset))
-        {
+        if boundaries.iter().any(|offset| !self.document.reading_text().is_char_boundary(*offset)) {
             return Err(MarkdownLayoutError::InvalidGeometry);
         }
         Ok(Cache {
@@ -929,16 +770,9 @@ impl MarkdownView {
 
     fn safe_word(&self, offset: usize) -> Option<(usize, usize)> {
         let cache = self.cache.as_ref()?;
-        let (start, end) =
-            crate::core::text_selection::find_word_boundaries(self.document.reading_text(), offset);
-        let a = cache
-            .boundaries
-            .partition_point(|v| *v <= start)
-            .saturating_sub(1);
-        let b = cache
-            .boundaries
-            .partition_point(|v| *v < end)
-            .min(cache.boundaries.len() - 1);
+        let (start, end) = crate::core::text_selection::find_word_boundaries(self.document.reading_text(), offset);
+        let a = cache.boundaries.partition_point(|v| *v <= start).saturating_sub(1);
+        let b = cache.boundaries.partition_point(|v| *v < end).min(cache.boundaries.len() - 1);
         Some((cache.boundaries[a], cache.boundaries[b]))
     }
 
@@ -988,32 +822,16 @@ impl MarkdownView {
     }
 }
 
-fn table_columns(
-    preferred: &[f32],
-    minimum: &[f32],
-    width: f32,
-) -> Result<Vec<f32>, MarkdownLayoutError> {
+fn table_columns(preferred: &[f32], minimum: &[f32], width: f32) -> Result<Vec<f32>, MarkdownLayoutError> {
     let p = preferred.iter().sum::<f32>();
     let m = minimum.iter().sum::<f32>();
-    if preferred.is_empty()
-        || preferred.len() != minimum.len()
-        || !p.is_finite()
-        || !m.is_finite()
-        || !width.is_finite()
-    {
+    if preferred.is_empty() || preferred.len() != minimum.len() || !p.is_finite() || !m.is_finite() || !width.is_finite() {
         return Err(MarkdownLayoutError::InvalidGeometry);
     }
     Ok(if p <= width {
-        preferred
-            .iter()
-            .map(|v| v + (width - p) / preferred.len() as f32)
-            .collect()
+        preferred.iter().map(|v| v + (width - p) / preferred.len() as f32).collect()
     } else if m <= width && p > m {
-        minimum
-            .iter()
-            .zip(preferred)
-            .map(|(a, b)| a + (width - m) * (b - a) / (p - m))
-            .collect()
+        minimum.iter().zip(preferred).map(|(a, b)| a + (width - m) * (b - a) / (p - m)).collect()
     } else {
         minimum.to_vec()
     })
@@ -1033,12 +851,7 @@ impl Widget for MarkdownView {
     fn debug_type_name(&self) -> &'static str {
         "MarkdownView"
     }
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        c: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, c: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.handoff_used = true;
         let em = self.style.size.unwrap_or(cx.theme.typography.font_size);
         let valid = c.max_width.is_finite()
@@ -1056,10 +869,7 @@ impl Widget for MarkdownView {
             if !valid {
                 return Err(MarkdownLayoutError::InvalidGeometry);
             }
-            let catalog = cx
-                .text_engine
-                .font_face_catalog()
-                .ok_or(MarkdownLayoutError::UnsupportedTypography)?;
+            let catalog = cx.text_engine.font_face_catalog().ok_or(MarkdownLayoutError::UnsupportedTypography)?;
             let metrics = cx.text_engine.metrics("", em);
             // Layout is logical scale 1, exactly as Paragraph/TextBlock. Native
             // metric changes, catalog generation and theme inputs invalidate it;
@@ -1077,18 +887,13 @@ impl Widget for MarkdownView {
                 cx.theme.colors.surfaces.level1,
                 cx.theme.colors.borders.subtle,
             ] {
-                key.extend([
-                    color.r.to_bits(),
-                    color.g.to_bits(),
-                    color.b.to_bits(),
-                    color.a.to_bits(),
-                ]);
+                key.extend([color.r.to_bits(), color.g.to_bits(), color.b.to_bits(), color.a.to_bits()]);
             }
-            if !self.cache.as_ref().is_some_and(|cache| {
-                cache.width == c.max_width
-                    && cache.key == key
-                    && cache.catalog.same_generation(&catalog)
-            }) {
+            if !self
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.width == c.max_width && cache.key == key && cache.catalog.same_generation(&catalog))
+            {
                 let cache = self.build_cache(c.max_width, em, key, catalog, cx)?;
                 self.cache = Some(cache);
             }
@@ -1099,33 +904,19 @@ impl Widget for MarkdownView {
             self.cache.as_ref().unwrap().content
         } else {
             self.cache = None;
-            let run = cx
-                .text_engine
-                .shape("Markdown layout unavailable", cx.theme.typography.font_size);
+            let run = cx.text_engine.shape("Markdown layout unavailable", cx.theme.typography.font_size);
             Size::new(run.width, run.height)
         };
-        let size = if valid {
-            c.constrain(Size::new(c.max_width, content.height))
-        } else {
-            Size::zero()
-        };
+        let size = if valid { c.constrain(Size::new(c.max_width, content.height)) } else { Size::zero() };
         self.size = size;
         LayoutResult::new(size, content)
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let Some(cache) = &self.cache else {
             if self.failure.is_some() {
-                let run = cx
-                    .text_engine
-                    .shape("Markdown layout unavailable", cx.theme.typography.font_size);
-                cx.text_engine.draw(
-                    &run,
-                    rect.x,
-                    rect.y,
-                    cx.theme.colors.typography.primary,
-                    LAYER_CONTENT,
-                    cx.scene,
-                );
+                let run = cx.text_engine.shape("Markdown layout unavailable", cx.theme.typography.font_size);
+                cx.text_engine
+                    .draw(&run, rect.x, rect.y, cx.theme.colors.typography.primary, LAYER_CONTENT, cx.scene);
             }
             return;
         };
@@ -1135,27 +926,10 @@ impl Widget for MarkdownView {
                 Role::Rule => cx.theme.colors.borders.subtle,
                 Role::Task => cx.theme.colors.typography.primary,
             };
-            let r = RectF::new(
-                rect.x + d.rect.x,
-                rect.y + d.rect.y,
-                d.rect.width,
-                d.rect.height,
-            );
-            cx.scene.push_rect(
-                r,
-                color,
-                if d.above {
-                    LAYER_CONTENT + 1
-                } else {
-                    LAYER_CONTENT - 1
-                },
-                None,
-            );
+            let r = RectF::new(rect.x + d.rect.x, rect.y + d.rect.y, d.rect.width, d.rect.height);
+            cx.scene.push_rect(r, color, if d.above { LAYER_CONTENT + 1 } else { LAYER_CONTENT - 1 }, None);
         }
-        let selection = self
-            .selection
-            .has_selection()
-            .then(|| self.selection.range());
+        let selection = self.selection.has_selection().then(|| self.selection.range());
         let highlight = cx.theme.text_selection_color();
         for text in &cache.texts {
             let visual_selection = selection.and_then(|r| text.visual_selection(r));
@@ -1166,18 +940,9 @@ impl Widget for MarkdownView {
                     let glyph = match text.shape(face_run, &cache.catalog, cx.text_engine) {
                         Ok(glyph) => glyph,
                         Err(_) => {
-                            let diagnostic = cx.text_engine.shape(
-                                "Markdown layout unavailable",
-                                cx.theme.typography.font_size,
-                            );
-                            cx.text_engine.draw(
-                                &diagnostic,
-                                rect.x,
-                                rect.y,
-                                cx.theme.colors.typography.primary,
-                                LAYER_CONTENT,
-                                cx.scene,
-                            );
+                            let diagnostic = cx.text_engine.shape("Markdown layout unavailable", cx.theme.typography.font_size);
+                            cx.text_engine
+                                .draw(&diagnostic, rect.x, rect.y, cx.theme.colors.typography.primary, LAYER_CONTENT, cx.scene);
                             return;
                         }
                     };
@@ -1211,34 +976,15 @@ impl Widget for MarkdownView {
                             ));
                         }
                     }
-                    cx.text_engine.draw_with_backgrounds(
-                        &glyph,
-                        x,
-                        top,
-                        face_run.style.color,
-                        backgrounds,
-                        LAYER_CONTENT,
-                        cx.scene,
-                    );
+                    cx.text_engine
+                        .draw_with_backgrounds(&glyph, x, top, face_run.style.color, backgrounds, LAYER_CONTENT, cx.scene);
                     for strike in &text.strike {
                         let a = strike.start.max(face_run.range.start);
                         let b = strike.end.min(face_run.range.end);
                         if a < b {
-                            for span in selection_spans(
-                                &glyph,
-                                a - face_run.range.start,
-                                b - face_run.range.start,
-                                line.height,
-                                0.0,
-                                face_run.style.color,
-                            ) {
+                            for span in selection_spans(&glyph, a - face_run.range.start, b - face_run.range.start, line.height, 0.0, face_run.style.color) {
                                 cx.scene.push_rect(
-                                    RectF::new(
-                                        x + span.x_offset,
-                                        y + line.baseline - glyph.ascent * 0.5,
-                                        span.width,
-                                        cx.theme.borders.b1,
-                                    ),
+                                    RectF::new(x + span.x_offset, y + line.baseline - glyph.ascent * 0.5, span.width, cx.theme.borders.b1),
                                     face_run.style.color,
                                     LAYER_CONTENT + 1,
                                     None,
@@ -1262,13 +1008,8 @@ impl Widget for MarkdownView {
         match event {
             Event::Pointer(p) if matches!(phase, EventPhase::Target | EventPhase::Bubble) => {
                 match p.kind {
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick
-                        if p.button == Some(PointerButton::Primary) =>
-                    {
-                        let Some(offset) = self.hit(p.local_pos.0, p.local_pos.1, cx.text_engine())
-                        else {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick if p.button == Some(PointerButton::Primary) => {
+                        let Some(offset) = self.hit(p.local_pos.0, p.local_pos.1, cx.text_engine()) else {
                             return false;
                         };
                         let count = match p.kind {
@@ -1276,23 +1017,14 @@ impl Widget for MarkdownView {
                             PointerEventKind::TripleClick => 3,
                             _ => cx.click_count(),
                         };
-                        if self.selection.pointer_down(
-                            offset,
-                            count,
-                            p.modifiers.shift,
-                            cx.has_pointer_capture(),
-                            p.modifiers.shift,
-                        ) {
+                        if self
+                            .selection
+                            .pointer_down(offset, count, p.modifiers.shift, cx.has_pointer_capture(), p.modifiers.shift)
+                        {
                             self.word_drag = None;
                             if count == 2 {
                                 if let Some((a, b)) = self.safe_word(offset) {
-                                    self.selection.pointer_down(
-                                        a,
-                                        1,
-                                        false,
-                                        cx.has_pointer_capture(),
-                                        p.modifiers.shift,
-                                    );
+                                    self.selection.pointer_down(a, 1, false, cx.has_pointer_capture(), p.modifiers.shift);
                                     self.selection.pointer_move(b);
                                     self.word_drag = Some((a, b));
                                 }
@@ -1303,23 +1035,11 @@ impl Widget for MarkdownView {
                         }
                     }
                     PointerEventKind::Move if self.selection.is_dragging() => {
-                        if let Some(offset) =
-                            self.hit(p.local_pos.0, p.local_pos.1, cx.text_engine())
-                        {
+                        if let Some(offset) = self.hit(p.local_pos.0, p.local_pos.1, cx.text_engine()) {
                             if let Some((anchor_start, anchor_end)) = self.word_drag {
                                 if let Some((a, b)) = self.safe_word(offset) {
-                                    let (anchor, head) = if offset < anchor_start {
-                                        (anchor_end, a)
-                                    } else {
-                                        (anchor_start, b)
-                                    };
-                                    self.selection.pointer_down(
-                                        anchor,
-                                        1,
-                                        false,
-                                        cx.has_pointer_capture(),
-                                        p.modifiers.shift,
-                                    );
+                                    let (anchor, head) = if offset < anchor_start { (anchor_end, a) } else { (anchor_start, b) };
+                                    self.selection.pointer_down(anchor, 1, false, cx.has_pointer_capture(), p.modifiers.shift);
                                     self.selection.pointer_move(head);
                                 }
                             } else {
@@ -1329,10 +1049,7 @@ impl Widget for MarkdownView {
                             return true;
                         }
                     }
-                    PointerEventKind::Up
-                        if self.selection.is_dragging()
-                            && p.button == Some(PointerButton::Primary) =>
-                    {
+                    PointerEventKind::Up if self.selection.is_dragging() && p.button == Some(PointerButton::Primary) => {
                         self.selection.pointer_up();
                         self.word_drag = None;
                         cx.release_pointer();
@@ -1394,9 +1111,7 @@ impl Widget for MarkdownView {
         self.word_drag = None;
     }
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        if self.selection.policy() == TextSelectionPolicy::Enabled
-            && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur
-        {
+        if self.selection.policy() == TextSelectionPolicy::Enabled && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur {
             self.selection.pointer_up();
         } else {
             self.selection.clear();
@@ -1407,9 +1122,7 @@ impl Widget for MarkdownView {
         if self.selection.policy() == TextSelectionPolicy::OnCapture {
             self.selection.clear();
             self.word_drag = None;
-        } else if self.selection.policy() == TextSelectionPolicy::Enabled
-            && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur
-        {
+        } else if self.selection.policy() == TextSelectionPolicy::Enabled && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur {
             self.selection.pointer_up();
             self.word_drag = None;
         }
@@ -1424,9 +1137,7 @@ impl Widget for MarkdownView {
     }
     fn clear_read_only_text_selection_on_outside_down(&mut self) -> bool {
         // INV-MD-CLEAR-REASON: retention changes only implicit outside-down.
-        if self.selection.policy() == TextSelectionPolicy::Enabled
-            && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur
-        {
+        if self.selection.policy() == TextSelectionPolicy::Enabled && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur {
             false
         } else {
             self.clear_read_only_text_selection()
@@ -1438,116 +1149,62 @@ impl Widget for MarkdownView {
 mod tests {
     use super::*;
     fn handoff_target(document: Arc<MarkdownDocument>) -> MarkdownView {
-        MarkdownView::new(
-            document,
-            MarkdownStyle::new("Arial", "Courier New").unwrap(),
-        )
-        .with_selection_policy(TextSelectionPolicy::Enabled)
-        .with_selection_retention(MarkdownSelectionRetention::RetainOnBlur)
+        MarkdownView::new(document, MarkdownStyle::new("Arial", "Courier New").unwrap())
+            .with_selection_policy(TextSelectionPolicy::Enabled)
+            .with_selection_retention(MarkdownSelectionRetention::RetainOnBlur)
     }
 
     #[test]
     fn markdown_read_handoff_rejects_invalid_targets_and_private_snapshots_atomically() {
         use MarkdownReadHandoffError as Error;
         use MarkdownReadHandoffStatus as Status;
-        let doc =
-            MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default())
-                .unwrap();
+        let doc = MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default()).unwrap();
         // Private construction here supplies negative cases only. Positive
         // capture/application proof uses real routed selection in markdown_view.
         let saved = MarkdownReadHandoff {
             document: doc.clone(),
-            anchor: 3,
-            head: 0,
+            anchor:   3,
+            head:     0,
         };
         let mut target = handoff_target(doc.clone());
-        assert_eq!(
-            target.capture_read_handoff().unwrap_err(),
-            Error::LayoutUnavailable
-        );
-        let empty = handoff_target(
-            MarkdownDocument::parse("".into(), super::super::MarkdownLimits::default()).unwrap(),
-        );
-        assert_eq!(
-            empty.capture_read_handoff().unwrap_err(),
-            Error::LayoutUnavailable
-        );
-        let mut disabled = MarkdownView::new(
-            doc.clone(),
-            MarkdownStyle::new("Arial", "Courier New").unwrap(),
-        );
-        assert_eq!(
-            disabled.capture_read_handoff().unwrap_err(),
-            Error::SelectionDisabled
-        );
-        assert_eq!(
-            disabled.try_stage_read_handoff(&saved),
-            Err(Error::SelectionDisabled)
-        );
-        let mut default_retention = MarkdownView::new(
-            doc.clone(),
-            MarkdownStyle::new("Arial", "Courier New").unwrap(),
-        )
-        .with_selection_policy(TextSelectionPolicy::Enabled);
-        assert_eq!(
-            default_retention.try_stage_read_handoff(&saved),
-            Err(Error::UnsupportedTarget)
-        );
-        let other =
-            MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default())
-                .unwrap();
+        assert_eq!(target.capture_read_handoff().unwrap_err(), Error::LayoutUnavailable);
+        let empty = handoff_target(MarkdownDocument::parse("".into(), super::super::MarkdownLimits::default()).unwrap());
+        assert_eq!(empty.capture_read_handoff().unwrap_err(), Error::LayoutUnavailable);
+        let mut disabled = MarkdownView::new(doc.clone(), MarkdownStyle::new("Arial", "Courier New").unwrap());
+        assert_eq!(disabled.capture_read_handoff().unwrap_err(), Error::SelectionDisabled);
+        assert_eq!(disabled.try_stage_read_handoff(&saved), Err(Error::SelectionDisabled));
+        let mut default_retention =
+            MarkdownView::new(doc.clone(), MarkdownStyle::new("Arial", "Courier New").unwrap()).with_selection_policy(TextSelectionPolicy::Enabled);
+        assert_eq!(default_retention.try_stage_read_handoff(&saved), Err(Error::UnsupportedTarget));
+        let other = MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default()).unwrap();
         assert!(!Arc::ptr_eq(&doc, &other));
-        assert_eq!(
-            handoff_target(other).try_stage_read_handoff(&saved),
-            Err(Error::DocumentMismatch)
-        );
+        assert_eq!(handoff_target(other).try_stage_read_handoff(&saved), Err(Error::DocumentMismatch));
         for (anchor, head) in [(1, 0), (0, 2), (usize::MAX, 0)] {
             let invalid = MarkdownReadHandoff {
                 document: doc.clone(),
                 anchor,
                 head,
             };
-            assert_eq!(
-                target.try_stage_read_handoff(&invalid),
-                Err(Error::InvalidBoundary)
-            );
+            assert_eq!(target.try_stage_read_handoff(&invalid), Err(Error::InvalidBoundary));
             assert_eq!(target.read_handoff_status(), Status::NotRequested);
             assert_eq!(target.selection.range(), (0, 0));
         }
         target.try_stage_read_handoff(&saved).unwrap();
         assert_eq!(target.read_handoff_status(), Status::Pending);
-        assert_eq!(
-            target.capture_read_handoff().unwrap_err(),
-            Error::UnsupportedTarget
-        );
-        assert_eq!(
-            target.try_stage_read_handoff(&saved),
-            Err(Error::UnsupportedTarget)
-        );
-        assert!(Arc::ptr_eq(
-            target.pending_read_handoff.as_ref().unwrap().document(),
-            &doc
-        ));
+        assert_eq!(target.capture_read_handoff().unwrap_err(), Error::UnsupportedTarget);
+        assert_eq!(target.try_stage_read_handoff(&saved), Err(Error::UnsupportedTarget));
+        assert!(Arc::ptr_eq(target.pending_read_handoff.as_ref().unwrap().document(), &doc));
         assert_eq!(target.pending_read_handoff.as_ref().unwrap().anchor, 3);
         assert_eq!(target.selection.range(), (0, 0));
         let mut mounted = handoff_target(doc.clone());
         mounted.on_mount();
-        assert_eq!(
-            mounted.try_stage_read_handoff(&saved),
-            Err(Error::UnsupportedTarget)
-        );
+        assert_eq!(mounted.try_stage_read_handoff(&saved), Err(Error::UnsupportedTarget));
         let mut used = handoff_target(doc.clone());
         used.handoff_used = true;
-        assert_eq!(
-            used.try_stage_read_handoff(&saved),
-            Err(Error::UnsupportedTarget)
-        );
+        assert_eq!(used.try_stage_read_handoff(&saved), Err(Error::UnsupportedTarget));
         let mut dragging = handoff_target(doc.clone());
         assert!(dragging.selection.pointer_down(3, 2, false, true, false));
-        assert_eq!(
-            dragging.capture_read_handoff().unwrap_err(),
-            Error::SelectionInProgress
-        );
+        assert_eq!(dragging.capture_read_handoff().unwrap_err(), Error::SelectionInProgress);
         // Revalidation refuses changed policy, document, backing string or an
         // invalid pending interval. None publishes a partial logical range.
         for mode in 0..5 {
@@ -1564,11 +1221,7 @@ mod tests {
                     Error::UnsupportedTarget
                 }
                 2 => {
-                    view.document = MarkdownDocument::parse(
-                        "看alpha".into(),
-                        super::super::MarkdownLimits::default(),
-                    )
-                    .unwrap();
+                    view.document = MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default()).unwrap();
                     Error::DocumentMismatch
                 }
                 3 => {
@@ -1590,20 +1243,11 @@ mod tests {
     }
     #[test]
     fn markdown_exact_column_distribution() {
-        assert_eq!(
-            table_columns(&[100.0, 200.0], &[60.0, 80.0], 340.0).unwrap(),
-            [120.0, 220.0]
-        );
+        assert_eq!(table_columns(&[100.0, 200.0], &[60.0, 80.0], 340.0).unwrap(), [120.0, 220.0]);
         let mid = table_columns(&[100.0, 200.0], &[60.0, 80.0], 220.0).unwrap();
         assert_eq!(mid, [80.0, 140.0]);
-        assert_eq!(
-            table_columns(&[100.0, 200.0], &[60.0, 80.0], 100.0).unwrap(),
-            [60.0, 80.0]
-        );
-        assert_eq!(
-            table_columns(&[0.0, 0.0], &[0.0, 0.0], 20.0).unwrap(),
-            [10.0, 10.0]
-        );
+        assert_eq!(table_columns(&[100.0, 200.0], &[60.0, 80.0], 100.0).unwrap(), [60.0, 80.0]);
+        assert_eq!(table_columns(&[0.0, 0.0], &[0.0, 0.0], 20.0).unwrap(), [10.0, 10.0]);
     }
 
     #[cfg(target_os = "macos")]
@@ -1614,23 +1258,18 @@ mod tests {
             let id = fonts.register_font_asset(asset).unwrap();
             first.get_or_insert(id);
         }
-        crate::platform::font_manager_text_engine::FontManagerTextEngine::with_face_catalog(
-            fonts.face_catalog(),
-            first.unwrap(),
-        )
-        .unwrap()
+        crate::platform::font_manager_text_engine::FontManagerTextEngine::with_face_catalog(fonts.face_catalog(), first.unwrap()).unwrap()
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn text_selection_palette_markdown_keeps_inline_code_decoration() {
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::icons::builtin_registry;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+        use crate::{
+            core::{app::RetainedSceneTestHarness, icons::builtin_registry, widget_tree::WidgetTree},
+            tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases},
+        };
 
-        let doc = MarkdownDocument::parse("`selected`".into(), super::super::MarkdownLimits::default())
-            .unwrap();
+        let doc = MarkdownDocument::parse("`selected`".into(), super::super::MarkdownLimits::default()).unwrap();
         let mut text_engine = engine();
         for (theme, expected) in text_selection_palette_cases() {
             let mut tree = WidgetTree::new();
@@ -1639,21 +1278,11 @@ mod tests {
             let constraints = Constraints::loose(Size::new(360.0, 100.0));
             let icons = builtin_registry();
             harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
-            let view = tree
-                .node_mut(root)
-                .unwrap()
-                .widget
-                .as_any_mut()
-                .downcast_mut::<MarkdownView>()
-                .unwrap();
+            let view = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<MarkdownView>().unwrap();
             view.selection.select_all();
             tree.mark_paint_dirty(root);
             let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
-            assert_painted_text_backgrounds(
-                &frame.scene_root,
-                "selected",
-                &[theme.colors.surfaces.level1, expected],
-            );
+            assert_painted_text_backgrounds(&frame.scene_root, "selected", &[theme.colors.surfaces.level1, expected]);
         }
     }
 
@@ -1666,13 +1295,8 @@ mod tests {
             widget_tree::WidgetTree,
         };
         let source = "# **Heading**\n\nA *styled* é and אבג 看龍.\n\n```\na\tb\n```";
-        let doc = MarkdownDocument::parse(source.into(), super::super::MarkdownLimits::default())
-            .unwrap();
-        let mut view = MarkdownView::new(
-            doc.clone(),
-            MarkdownStyle::new("Arial", "Courier New").unwrap(),
-        )
-        .with_selection_policy(TextSelectionPolicy::Enabled);
+        let doc = MarkdownDocument::parse(source.into(), super::super::MarkdownLimits::default()).unwrap();
+        let mut view = MarkdownView::new(doc.clone(), MarkdownStyle::new("Arial", "Courier New").unwrap()).with_selection_policy(TextSelectionPolicy::Enabled);
         let mut tree = WidgetTree::new();
         let mut engine = engine();
         let theme = Theme::default();
@@ -1685,52 +1309,25 @@ mod tests {
         assert!(initial.content_size.height > 0.0);
         let identity = view.cache.as_ref().unwrap().texts.as_ptr();
         layout(&mut view, 360.0, &mut engine);
-        assert_eq!(
-            identity,
-            view.cache.as_ref().unwrap().texts.as_ptr(),
-            "same cache: no repeated paragraph layout"
-        );
-        let code = view
-            .cache
-            .as_ref()
-            .unwrap()
-            .texts
-            .iter()
-            .find(|t| t.paragraph.text.contains("a   b"))
-            .unwrap();
+        assert_eq!(identity, view.cache.as_ref().unwrap().texts.as_ptr(), "same cache: no repeated paragraph layout");
+        let code = view.cache.as_ref().unwrap().texts.iter().find(|t| t.paragraph.text.contains("a   b")).unwrap();
         let tab = doc.reading_text().find('\t').unwrap();
-        let mapping = code
-            .map
-            .iter()
-            .find(|m| m.reading == (tab..tab + 1))
-            .unwrap();
+        let mapping = code.map.iter().find(|m| m.reading == (tab..tab + 1)).unwrap();
         assert!(!mapping.exact);
         assert_eq!(&code.paragraph.text[mapping.visual.clone()], "   ");
-        assert_eq!(
-            code.visual_selection((tab, tab + 1)),
-            Some(mapping.visual.clone())
-        );
+        assert_eq!(code.visual_selection((tab, tab + 1)), Some(mapping.visual.clone()));
         let combined = doc.reading_text().find("é").unwrap();
         let (a, b) = view.safe_word(combined).unwrap();
-        assert!(
-            a <= combined && b >= combined + "é".len(),
-            "word cannot bisect the shaped combining cluster"
-        );
+        assert!(a <= combined && b >= combined + "é".len(), "word cannot bisect the shaped combining cluster");
         for text in &view.cache.as_ref().unwrap().texts {
             let mut y = text.y;
             for line in &text.lines {
                 let mut x = text.x;
                 for run in &line.runs {
-                    let glyph = text
-                        .shape(run, &view.cache.as_ref().unwrap().catalog, &mut engine)
-                        .unwrap();
+                    let glyph = text.shape(run, &view.cache.as_ref().unwrap().catalog, &mut engine).unwrap();
                     for cluster in &glyph.clusters {
                         let offset = view
-                            .hit(
-                                x + (cluster.x_start + cluster.x_end) * 0.5,
-                                y + line.height * 0.5,
-                                &mut engine,
-                            )
+                            .hit(x + (cluster.x_start + cluster.x_end) * 0.5, y + line.height * 0.5, &mut engine)
                             .unwrap();
                         assert!(doc.reading_text().is_char_boundary(offset));
                         assert!(view.cache.as_ref().unwrap().boundaries.contains(&offset));
@@ -1758,11 +1355,7 @@ mod tests {
         let mut tree = WidgetTree::new();
         let tree_ptr = &mut tree as *mut WidgetTree;
         let _phase2 = crate::core::rect_authority::UpdateAuthorityGuard::enter();
-        for (text, shift, expected) in [
-            ("a", false, None),
-            ("c", false, Some(doc.reading_text())),
-            ("C", true, Some(source)),
-        ] {
+        for (text, shift, expected) in [("a", false, None), ("c", false, Some(doc.reading_text())), ("C", true, Some(source))] {
             let mut cx = EventContext::new(
                 crate::utils::id::TreeWidgetId(1),
                 tree_ptr,
@@ -1775,7 +1368,7 @@ mod tests {
                 KeyboardAuthorityMode::Capture,
             );
             let event = Event::Text(TextInputEvent {
-                text: text.into(),
+                text:      text.into(),
                 modifiers: Modifiers {
                     meta: true,
                     ctrl: true,
@@ -1790,55 +1383,28 @@ mod tests {
             }
         }
         view.on_mount();
-        assert!(
-            !view.selection.has_selection(),
-            "a fresh concrete mount cannot retain old selection"
-        );
+        assert!(!view.selection.has_selection(), "a fresh concrete mount cannot retain old selection");
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn markdown_required_real_styles_and_fixed_pitch_refuse_explicitly() {
         use crate::core::{theme::Theme, widget_tree::WidgetTree};
-        let doc = MarkdownDocument::parse(
-            "**bold** `code`".into(),
-            super::super::MarkdownLimits::default(),
-        )
-        .unwrap();
+        let doc = MarkdownDocument::parse("**bold** `code`".into(), super::super::MarkdownLimits::default()).unwrap();
         let mut tree = WidgetTree::new();
         let theme = Theme::default();
         let mut native = engine();
         for (family, code, expected) in [
-            (
-                "Absent",
-                "Courier New",
-                MarkdownLayoutError::RequiredFaceUnavailable,
-            ),
-            (
-                "Arial",
-                "Arial",
-                MarkdownLayoutError::RequiredFaceUnavailable,
-            ),
+            ("Absent", "Courier New", MarkdownLayoutError::RequiredFaceUnavailable),
+            ("Arial", "Arial", MarkdownLayoutError::RequiredFaceUnavailable),
         ] {
-            let mut view =
-                MarkdownView::new(doc.clone(), MarkdownStyle::new(family, code).unwrap());
-            view.layout(
-                &mut LayoutContext::new(&mut tree, &mut native, &theme),
-                Constraints::loose(Size::new(200.0, 300.0)),
-                &[],
-            );
+            let mut view = MarkdownView::new(doc.clone(), MarkdownStyle::new(family, code).unwrap());
+            view.layout(&mut LayoutContext::new(&mut tree, &mut native, &theme), Constraints::loose(Size::new(200.0, 300.0)), &[]);
             assert_eq!(view.layout_failure(), Some(&expected));
             assert!(view.cache.is_none());
         }
         let mut view = MarkdownView::new(doc, MarkdownStyle::new("Arial", "Courier New").unwrap());
-        view.layout(
-            &mut LayoutContext::new(&mut tree, &mut native, &theme),
-            Constraints::unbounded(),
-            &[],
-        );
-        assert_eq!(
-            view.layout_failure(),
-            Some(&MarkdownLayoutError::InvalidGeometry)
-        );
+        view.layout(&mut LayoutContext::new(&mut tree, &mut native, &theme), Constraints::unbounded(), &[]);
+        assert_eq!(view.layout_failure(), Some(&MarkdownLayoutError::InvalidGeometry));
     }
 }

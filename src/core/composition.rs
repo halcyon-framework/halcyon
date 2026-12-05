@@ -26,18 +26,21 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use crate::core::layout::FlexParams;
-use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget::Widget;
-use crate::core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree};
-use crate::widgets::flex::Flex;
-use crate::widgets::list_view::{ListView, ListViewBody};
-use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::data_adapter::DataSource;
-use std::cell::Cell;
-use std::fmt;
-use std::marker::PhantomData;
-use std::rc::Rc;
+use crate::{
+    core::{
+        layout::FlexParams,
+        scroll_container::HorizontalScrollLink,
+        widget::Widget,
+        widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
+    },
+    widgets::{
+        flex::Flex,
+        list_view::{ListView, ListViewBody},
+        scroll_area::ScrollArea,
+        tabular_view::data_adapter::DataSource,
+    },
+};
+use std::{cell::Cell, fmt, marker::PhantomData, rc::Rc};
 
 /// A consumed, sealed construction recipe with an owned result.
 ///
@@ -72,7 +75,7 @@ pub trait Children: private::SealedChildren {
 /// })));
 /// ```
 pub struct MountScope<'a> {
-    tree: &'a mut WidgetTree,
+    tree:   &'a mut WidgetTree,
     parent: NodeId,
 }
 
@@ -88,7 +91,7 @@ impl MountScope<'_> {
 /// This implements [`Children`], not [`Mount`], and installs no extra root.
 pub struct BuildChildren<F, O> {
     children: F,
-    output: PhantomData<fn() -> O>,
+    output:   PhantomData<fn() -> O>,
 }
 
 /// Prepare synchronous scoped child construction for an actual Flex.
@@ -101,16 +104,13 @@ pub fn build<F, O>(children: F) -> BuildChildren<F, O>
 where
     F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
 {
-    BuildChildren {
-        children,
-        output: PhantomData,
-    }
+    BuildChildren { children, output: PhantomData }
 }
 
 /// One owned ordinary Widget, without implicit handle capture.
 pub struct WidgetRecipe<W: Widget> {
-    widget: W,
-    params: Option<FlexParams>,
+    widget:  W,
+    params:  Option<FlexParams>,
     z_order: i16,
 }
 
@@ -121,10 +121,10 @@ pub struct CapturedWidgetRecipe<W: Widget> {
 
 /// An existing configured Flex and its ordered child recipes.
 pub struct FlexRecipe<C: Children> {
-    layout: Flex,
+    layout:   Flex,
     children: C,
-    params: Option<FlexParams>,
-    z_order: i16,
+    params:   Option<FlexParams>,
+    z_order:  i16,
 }
 
 /// A Flex recipe returning its own typed handle and its children's outputs.
@@ -135,10 +135,10 @@ pub struct CapturedFlexRecipe<C: Children> {
 /// A configured, unassembled ListView and its ordinary closed assembly.
 /// The supplied source, columns, policy and other configuration stay authoritative.
 pub struct ListViewRecipe<S: DataSource + 'static> {
-    list: ListView<S>,
+    list:                 ListView<S>,
     horizontal_scrollbar: bool,
-    params: Option<FlexParams>,
-    z_order: i16,
+    params:               Option<FlexParams>,
+    z_order:              i16,
 }
 
 /// A closed ListView recipe returning qualified host/body identity metadata.
@@ -363,22 +363,14 @@ impl std::error::Error for MountError {
 /// is not a durable identity. Resolve a retained handle immediately before use.
 /// On a returned capture/child error, ordinary removal retires exactly this
 /// candidate and its descendants. Existing siblings remain installed.
-pub fn mount<R: Mount>(
-    tree: &mut WidgetTree,
-    parent: NodeId,
-    recipe: R,
-) -> Result<R::Output, MountError> {
-    if crate::core::rect_authority::is_layout_authority_active()
-        || crate::core::rect_authority::is_paint_phase_active()
-    {
+pub fn mount<R: Mount>(tree: &mut WidgetTree, parent: NodeId, recipe: R) -> Result<R::Output, MountError> {
+    if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
         return Err(MountError::WrongPhase);
     }
     if tree.node(parent).is_none() {
         return Err(MountError::ParentMissing { parent });
     }
-    recipe
-        .install(private::Install { tree, parent })
-        .map(|installed| installed.output)
+    recipe.install(private::Install { tree, parent }).map(|installed| installed.output)
 }
 
 // Neither the installer nor an installed-root result can be constructed or
@@ -388,12 +380,12 @@ mod private {
     use super::*;
 
     pub struct Install<'a> {
-        pub(super) tree: &'a mut WidgetTree,
+        pub(super) tree:   &'a mut WidgetTree,
         pub(super) parent: NodeId,
     }
 
     pub struct Installed<O> {
-        pub(super) node: NodeId,
+        pub(super) node:   NodeId,
         pub(super) output: O,
     }
 
@@ -404,36 +396,23 @@ mod private {
     }
 
     pub trait SealedChildren: Sized {
-        fn install_children(
-            self,
-            cx: Install<'_>,
-        ) -> Result<<Self as Children>::Output, MountError>
+        fn install_children(self, cx: Install<'_>) -> Result<<Self as Children>::Output, MountError>
         where
             Self: Children;
     }
 
-    pub(super) fn insert<W: Widget>(
-        cx: &mut Install<'_>,
-        widget: W,
-        params: Option<FlexParams>,
-        z_order: i16,
-    ) -> NodeId {
-        let node = cx
-            .tree
-            .add_child(cx.parent, Box::new(widget), None, z_order);
+    pub(super) fn insert<W: Widget>(cx: &mut Install<'_>, widget: W, params: Option<FlexParams>, z_order: i16) -> NodeId {
+        let node = cx.tree.add_child(cx.parent, Box::new(widget), None, z_order);
         if let Some(params) = params {
             cx.tree.set_flex(node, params);
         }
         node
     }
 
-    pub(super) fn capture<W: Widget, O>(
-        cx: &mut Install<'_>,
-        installed: Installed<O>,
-    ) -> Result<Installed<(WidgetHandle<W>, O)>, MountError> {
+    pub(super) fn capture<W: Widget, O>(cx: &mut Install<'_>, installed: Installed<O>) -> Result<Installed<(WidgetHandle<W>, O)>, MountError> {
         match cx.tree.widget_handle::<W>(installed.node) {
             Ok(handle) => Ok(Installed {
-                node: installed.node,
+                node:   installed.node,
                 output: (handle, installed.output),
             }),
             Err(error) => {
@@ -443,10 +422,7 @@ mod private {
         }
     }
 
-    pub(super) fn install_list_view<S: DataSource + 'static>(
-        cx: &mut Install<'_>,
-        recipe: ListViewRecipe<S>,
-    ) -> Installed<NodeId> {
+    pub(super) fn install_list_view<S: DataSource + 'static>(cx: &mut Install<'_>, recipe: ListViewRecipe<S>) -> Installed<NodeId> {
         let mut list = recipe.list;
         let link = HorizontalScrollLink::new();
         let freeze = Rc::new(Cell::new(false));
@@ -460,7 +436,15 @@ mod private {
         let footer = list.create_footer_widget();
         let root = insert(cx, list, recipe.params, recipe.z_order);
         let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
-        let body = insert(&mut Install { tree: cx.tree, parent: scroll }, body, None, 0);
+        let body = insert(
+            &mut Install {
+                tree:   cx.tree,
+                parent: scroll,
+            },
+            body,
+            None,
+            0,
+        );
         insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
         cx.tree
             .node_mut(scroll)
@@ -494,23 +478,21 @@ impl<S: DataSource + 'static> Mount for CapturedListViewRecipe<S> {
 }
 
 impl<S: DataSource + 'static> private::Sealed for ListViewRecipe<S> {
-    fn install(
-        self,
-        mut cx: private::Install<'_>,
-    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = private::install_list_view(&mut cx, self);
-        Ok(private::Installed { node: installed.node, output: () })
+        Ok(private::Installed {
+            node:   installed.node,
+            output: (),
+        })
     }
 }
 
 impl<S: DataSource + 'static> private::Sealed for CapturedListViewRecipe<S> {
-    fn install(
-        self,
-        mut cx: private::Install<'_>,
-    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = private::install_list_view(&mut cx, self.recipe);
         let output = cx.tree.widget_handle::<ListView<S>>(installed.node).and_then(|host| {
-            cx.tree.widget_handle::<ListViewBody<S>>(installed.output)
+            cx.tree
+                .widget_handle::<ListViewBody<S>>(installed.output)
                 .map(|body| ListViewMount { host, body })
         });
         match output {
@@ -525,41 +507,29 @@ impl<S: DataSource + 'static> private::Sealed for CapturedListViewRecipe<S> {
 }
 
 impl<W: Widget> private::Sealed for WidgetRecipe<W> {
-    fn install(
-        self,
-        mut cx: private::Install<'_>,
-    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let node = private::insert(&mut cx, self.widget, self.params, self.z_order);
         Ok(private::Installed { node, output: () })
     }
 }
 
 impl<W: Widget> private::Sealed for CapturedWidgetRecipe<W> {
-    fn install(
-        self,
-        mut cx: private::Install<'_>,
-    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = self.recipe.install(private::Install {
-            tree: cx.tree,
+            tree:   cx.tree,
             parent: cx.parent,
         })?;
         private::capture::<W, _>(&mut cx, installed).map(|installed| private::Installed {
-            node: installed.node,
+            node:   installed.node,
             output: installed.output.0,
         })
     }
 }
 
 impl<C: Children> private::Sealed for FlexRecipe<C> {
-    fn install(
-        self,
-        mut cx: private::Install<'_>,
-    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let node = private::insert(&mut cx, self.layout, self.params, self.z_order);
-        match self.children.install_children(private::Install {
-            tree: cx.tree,
-            parent: node,
-        }) {
+        match self.children.install_children(private::Install { tree: cx.tree, parent: node }) {
             Ok(output) => Ok(private::Installed { node, output }),
             Err(error) => {
                 cx.tree.remove_node(node);
@@ -570,12 +540,9 @@ impl<C: Children> private::Sealed for FlexRecipe<C> {
 }
 
 impl<C: Children> private::Sealed for CapturedFlexRecipe<C> {
-    fn install(
-        self,
-        mut cx: private::Install<'_>,
-    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = self.recipe.install(private::Install {
-            tree: cx.tree,
+            tree:   cx.tree,
             parent: cx.parent,
         })?;
         private::capture::<Flex, _>(&mut cx, installed)
@@ -597,21 +564,15 @@ impl<F, O> private::SealedChildren for BuildChildren<F, O>
 where
     F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
 {
-    fn install_children(
-        self,
-        cx: private::Install<'_>,
-    ) -> Result<<Self as Children>::Output, MountError> {
+    fn install_children(self, cx: private::Install<'_>) -> Result<<Self as Children>::Output, MountError> {
         (self.children)(&mut MountScope {
-            tree: cx.tree,
+            tree:   cx.tree,
             parent: cx.parent,
         })
     }
 }
 impl private::SealedChildren for () {
-    fn install_children(
-        self,
-        _: private::Install<'_>,
-    ) -> Result<<Self as Children>::Output, MountError> {
+    fn install_children(self, _: private::Install<'_>) -> Result<<Self as Children>::Output, MountError> {
         Ok(())
     }
 }

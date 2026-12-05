@@ -1,11 +1,7 @@
 use super::*;
 
-pub fn run_ui_loop<F>(
-    config: UiThreadConfig,
-    builder: F,
-    input_rx: Receiver<RawInputEvent>,
-    scene_swapchain: Arc<SceneSwapchain>,
-) where
+pub fn run_ui_loop<F>(config: UiThreadConfig, builder: F, input_rx: Receiver<RawInputEvent>, scene_swapchain: Arc<SceneSwapchain>)
+where
     F: FnOnce() -> (WidgetTree, NodeId),
 {
     run_ui_loop_with_cursor_output(config, builder, input_rx, scene_swapchain, None);
@@ -73,13 +69,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         &mut compositor,
         Box::new(IncrementalSceneKeyAllocator::new()),
     );
-    let overlay_domains = OverlayDomainCoordinator::new()
-        .expect("primary overlay-domain coordinator identity must be available");
+    let overlay_domains = OverlayDomainCoordinator::new().expect("primary overlay-domain coordinator identity must be available");
     overlay_domains
-        .register_domain(
-            &interaction_domains,
-            crate::core::event::InteractionDomainId::PRIMARY,
-        )
+        .register_domain(&interaction_domains, crate::core::event::InteractionDomainId::PRIMARY)
         .expect("primary interaction domain must admit frame projection");
     let focus_resolver = FocusResolver::new();
     let mut projection_bindings = FrameProjectionBindingRegistry::new(&overlay_domains);
@@ -93,17 +85,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             .expect("primary projection binding guard must be available");
         projection_bindings
             .install_or_replace(
-                FrameProjectionAuthorityAccess::new(
-                    &interaction_domains,
-                    &overlay_domains,
-                    &focus_resolver,
-                ),
-                FrameProjectionWindowAccess::new(
-                    WindowId::PRIMARY,
-                    crate::core::event::InteractionDomainId::PRIMARY,
-                    &compositor,
-                    &mut widget_tree,
-                ),
+                FrameProjectionAuthorityAccess::new(&interaction_domains, &overlay_domains, &focus_resolver),
+                FrameProjectionWindowAccess::new(WindowId::PRIMARY, crate::core::event::InteractionDomainId::PRIMARY, &compositor, &mut widget_tree),
                 screen_host_key,
                 FrameProjectionBinding::new(
                     crate::core::event::InteractionDomainId::PRIMARY,
@@ -118,12 +101,11 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
     }
 
     // SPEC-HAL-226A: Framework-level tooltip manager
-    let mut tooltip_manager =
-        crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
-            show_delay_ms: theme.tooltip.show_delay_ms,
-            hide_delay_ms: theme.tooltip.hide_delay_ms,
-            reshow_window_ms: theme.tooltip.reshow_window_ms,
-        });
+    let mut tooltip_manager = crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
+        show_delay_ms:    theme.tooltip.show_delay_ms,
+        hide_delay_ms:    theme.tooltip.hide_delay_ms,
+        reshow_window_ms: theme.tooltip.reshow_window_ms,
+    });
     let mut last_pointer_pos = crate::core::math::Point::zero();
 
     loop {
@@ -144,13 +126,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                         compositor.set_viewport(new_viewport);
                     }
                     // SPEC-HAL-266: Track scale factor changes for scene build
-                    if let RawInputEvent::ScaleFactorChanged {
-                        scale_factor: sf, ..
-                    } = &raw_event
-                    {
-                        if EventRouter::relative_ingress_gate(interaction_domains.primary_state())
-                            .is_some()
-                        {
+                    if let RawInputEvent::ScaleFactorChanged { scale_factor: sf, .. } = &raw_event {
+                        if EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some() {
                             event_router.cancel_active_relative_with_tree(
                                 &mut widget_tree,
                                 interaction_domains.primary_state_mut(),
@@ -161,8 +138,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                         }
                         scale_factor = *sf;
                     }
-                    let gate =
-                        EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+                    let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
                     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
                     input_fusion.process_raw_with_gesture_sessions(
                         raw_event,
@@ -273,25 +249,14 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         }
 
         // SPEC-HAL-241: Update drag ghost smoothing
-        if let Some(session) = interaction_domains
-            .primary_state_mut()
-            .drag_drop
-            .session_mut()
-        {
+        if let Some(session) = interaction_domains.primary_state_mut().drag_drop.session_mut() {
             session.update(dt_secs);
             ticker.notify_reason(FrameReason::Animation);
         }
-        interaction_domains
-            .primary_state_mut()
-            .drag_drop
-            .cleanup_if_faded();
+        interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
 
         // 5. Process input fusion (flush coalesced events)
-        input_fusion.process_frame_with_gesture_sessions(
-            &frame_time,
-            &mut ticker,
-            &mut fused_events,
-        );
+        input_fusion.process_frame_with_gesture_sessions(&frame_time, &mut ticker, &mut fused_events);
 
         // 6. Route fused events through AppRoot then widgets.
         //    Active overlays bypass base-screen input before widget-tree routing.
@@ -309,17 +274,16 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             app_root.publish_action_exposures(&mut widget_tree);
             if app_root.has_pending_semantic_actions(&widget_tree) {
                 app_root.flush_pending_actions_with_composite_editors(
-                    &mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(),
+                    &mut widget_tree,
+                    &mut event_router,
+                    interaction_domains.primary_state_mut(),
                     text_engine.as_mut(),
                 );
-                app_root.process_nav_queue_with_actions(
-                    &mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(),
-                    text_engine.as_mut(),
-                );
+                app_root.process_nav_queue_with_actions(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut());
             }
-            let Some(qualified) =
-                next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events)
-            else { break; };
+            let Some(qualified) = next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events) else {
+                break;
+            };
             publish_ui_cursor(
                 cursor_output.as_ref(),
                 &mut event_router,
@@ -331,9 +295,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             let event = qualified.event().clone();
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
-                FusedInputEvent::PointerMove { pos, .. }
-                | FusedInputEvent::PointerDown { pos, .. }
-                | FusedInputEvent::PointerUp { pos, .. } => {
+                FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::PointerDown { pos, .. } | FusedInputEvent::PointerUp { pos, .. } => {
                     last_pointer_pos = *pos;
                 }
                 _ => {}
@@ -348,13 +310,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 }
             }
 
-            if let Some(snapshot) = app_root.capture_blueprint_shortcut(
-                &event,
-                &mut widget_tree,
-                &mut interaction_domains,
-                &mut event_router,
-                text_engine.as_mut(),
-            ) {
+            if let Some(snapshot) =
+                app_root.capture_blueprint_shortcut(&event, &mut widget_tree, &mut interaction_domains, &mut event_router, text_engine.as_mut())
+            {
                 write_blueprint_shortcut_snapshot(&snapshot);
                 qualified.finish_delivery(true);
                 continue;
@@ -371,44 +329,24 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             }
 
             let event_window_id = event.window_id();
-            let relative_facts = interaction_domains.domain_for_window(event_window_id).map(
-                |interaction_domain_id| RelativePointerWindowFacts {
+            let relative_facts = interaction_domains
+                .domain_for_window(event_window_id)
+                .map(|interaction_domain_id| RelativePointerWindowFacts {
                     window_id: event_window_id,
                     interaction_domain_id,
                     focused_window_id: interaction_domains.active_window(),
                     client_bounds: compositor.viewport(),
-                },
-            );
-            if let FusedInputEvent::FocusChanged {
-                window_id,
-                focused: false,
-                ..
-            } = &event
-            {
+                });
+            if let FusedInputEvent::FocusChanged { window_id, focused: false, .. } = &event {
                 if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
-                    event_router.cancel_active_relative_with_tree(
-                        &mut widget_tree,
-                        state,
-                        RelativePointerCancellationReason::FocusLost,
-                        None,
-                    );
+                    event_router.cancel_active_relative_with_tree(&mut widget_tree, state, RelativePointerCancellationReason::FocusLost, None);
                     input_fusion.discard_pending_relative_pointer();
                 }
             }
 
             // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
-            let domain_state = if let FusedInputEvent::FocusChanged {
-                window_id, focused, ..
-            } = &event
-            {
-                match handle_window_focus_changed(
-                    &mut interaction_domains,
-                    &mut event_router,
-                    &mut widget_tree,
-                    *window_id,
-                    *focused,
-                    text_engine.as_mut(),
-                ) {
+            let domain_state = if let FusedInputEvent::FocusChanged { window_id, focused, .. } = &event {
+                match handle_window_focus_changed(&mut interaction_domains, &mut event_router, &mut widget_tree, *window_id, *focused, text_engine.as_mut()) {
                     Some(state) => state,
                     None => {
                         tracing::debug!(target: "halcyon::core::app",
@@ -433,18 +371,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 }
             };
 
-            if !prepare_session_input_for_app(
-                &mut widget_tree,
-                &mut event_router,
-                domain_state,
-                &qualified,
-            ) {
+            if !prepare_session_input_for_app(&mut widget_tree, &mut event_router, domain_state, &qualified) {
                 continue;
             }
-            default_cursor_event = cursor_default_event(
-                &event,
-                domain_state.pointer_capture_manager.is_any_captured(),
-            );
+            default_cursor_event = cursor_default_event(&event, domain_state.pointer_capture_manager.is_any_captured());
             if matches!(
                 &event,
                 FusedInputEvent::KeyDown {
@@ -461,12 +391,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     input_fusion.discard_pending_relative_pointer();
                 }
             }
-            cancel_relative_overlay_takeover(
-                &app_root,
-                &mut widget_tree,
-                &mut event_router,
-                domain_state,
-            );
+            cancel_relative_overlay_takeover(&app_root, &mut widget_tree, &mut event_router, domain_state);
             if EventRouter::claims_relative_event(&event, domain_state) {
                 let input_root = app_root.active_input_root_node();
                 event_router.route_session_input_event_with_relative_facts(
@@ -495,16 +420,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 Some(transition_layer.animation_context()),
                 relative_facts,
             );
-            cancel_relative_overlay_takeover(
-                &app_root,
-                &mut widget_tree,
-                &mut event_router,
-                domain_state,
-            );
+            cancel_relative_overlay_takeover(&app_root, &mut widget_tree, &mut event_router, domain_state);
             if app_dispatch.handled {
-                if app_dispatch.captured_key
-                    != crate::core::event_router::CapturedAppKeyOutcome::NotEligible
-                {
+                if app_dispatch.captured_key != crate::core::event_router::CapturedAppKeyOutcome::NotEligible {
                     let pending_focus = event_router.geometry_pending_focus_reveal();
                     geometry_effect_checkpoint(
                         &mut widget_tree,
@@ -522,12 +440,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 
             let input_root = app_root.active_input_root_node();
             if let Some(modal_root) = app_root.active_modal_input_root_node() {
-                event_router.enforce_modal_input_boundary_with_text_engine(
-                    &mut widget_tree,
-                    modal_root,
-                    domain_state,
-                    Some(text_engine.as_mut()),
-                );
+                event_router.enforce_modal_input_boundary_with_text_engine(&mut widget_tree, modal_root, domain_state, Some(text_engine.as_mut()));
             }
 
             // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct animation
@@ -553,13 +466,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 animation,
             ) {
                 qualified.finish_delivery(true);
-                geometry_effect_checkpoint(
-                    &mut widget_tree,
-                    &mut event_router,
-                    domain_state,
-                    None,
-                    None,
-                );
+                geometry_effect_checkpoint(&mut widget_tree, &mut event_router, domain_state, None, None);
                 continue;
             }
 
@@ -594,13 +501,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 );
             }
             let pending_focus = event_router.geometry_pending_focus_reveal();
-            geometry_effect_checkpoint(
-                &mut widget_tree,
-                &mut event_router,
-                domain_state,
-                Some((&active_layout_transitions, &transition_layer)),
-                pending_focus,
-            );
+            geometry_effect_checkpoint(&mut widget_tree, &mut event_router, domain_state, Some((&active_layout_transitions, &transition_layer)), pending_focus);
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
@@ -623,35 +524,18 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // 7. SPEC-HAL-018 Stage 9: Process queued navigation commands
         //    Screens/modals can queue navigation via ScreenContext helpers (nav_push_screen, etc.)
         //    Commands are processed here, after input but before rebuild.
-        app_root.process_nav_queue_with_actions(
-            &mut widget_tree,
-            &mut event_router,
-            interaction_domains.primary_state_mut(),
-            text_engine.as_mut(),
-        );
+        app_root.process_nav_queue_with_actions(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut());
 
         // 7.5 SPEC-HAL-248: Pull navigation projection into ScreenHost.
         //     Pull projection and apply to compositor.
         //     ScreenHost is the sole runtime consumer of projection data.
-        debug_assert_eq!(
-            nav_orchestrator.compositor_identity(),
-            compositor.identity()
-        );
+        debug_assert_eq!(nav_orchestrator.compositor_identity(), compositor.identity());
         let _ = pull_navigation_frame_projection(
             FrameProjectionRuntimeAccess::new(
                 &mut projection_bindings,
-                FrameProjectionAuthorityAccess::new(
-                    &interaction_domains,
-                    &overlay_domains,
-                    &focus_resolver,
-                ),
+                FrameProjectionAuthorityAccess::new(&interaction_domains, &overlay_domains, &focus_resolver),
                 &compositor,
-                FrameProjectionWindowAccess::new(
-                    WindowId::PRIMARY,
-                    crate::core::event::InteractionDomainId::PRIMARY,
-                    &compositor,
-                    &mut widget_tree,
-                ),
+                FrameProjectionWindowAccess::new(WindowId::PRIMARY, crate::core::event::InteractionDomainId::PRIMARY, &compositor, &mut widget_tree),
             ),
             screen_host_key,
         );
@@ -668,16 +552,13 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
         // Multi-window requires per-window widget trees (not yet implemented).
         debug_assert!(
-            interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                || interaction_domains.active_window().is_none(),
+            interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
         );
         let removed_widget_ids = widget_tree.drain_pending_removals();
         if !removed_widget_ids.is_empty() {
             for widget_id in &removed_widget_ids {
-                transition_layer.cancel_animation_owner(
-                    crate::core::animation::AnimationOwnerId::new(widget_id.0),
-                );
+                transition_layer.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(widget_id.0));
             }
             let domain_state = interaction_domains.primary_state_mut();
             event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
@@ -689,18 +570,12 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 if removed_widget_ids.contains(&focused_id) {
                     let old_index = domain_state.focus_manager.focus_chain_index(focused_id);
                     event_router.clear_focus(&mut widget_tree, domain_state);
-                    domain_state
-                        .focus_manager
-                        .rebuild_focus_chain(&widget_tree, active_root);
+                    domain_state.focus_manager.rebuild_focus_chain(&widget_tree, active_root);
                     let target = old_index
                         .and_then(|idx| domain_state.focus_manager.focus_chain_at(idx))
                         .or_else(|| domain_state.focus_manager.focus_chain_at(0));
                     if let Some(target_id) = target {
-                        event_router.request_focus_for_widget(
-                            &mut widget_tree,
-                            target_id,
-                            domain_state,
-                        );
+                        event_router.request_focus_for_widget(&mut widget_tree, target_id, domain_state);
                     }
                 }
             }
@@ -715,27 +590,15 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             });
         {
             let domain_state = interaction_domains.primary_state_mut();
-            event_router.drain_relative_pointer_semantic_cancels(
-                &mut widget_tree,
-                domain_state,
-                relative_facts,
-            );
+            event_router.drain_relative_pointer_semantic_cancels(&mut widget_tree, domain_state, relative_facts);
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
-        publish_ui_cursor(
-            cursor_output.as_ref(),
-            &mut event_router,
-            false,
-            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
-        );
+        publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
         // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
         if !removed_node_ids.is_empty() {
-            app_root
-                .context
-                .signals
-                .remove_subscribers(&removed_node_ids);
+            app_root.context.signals.remove_subscribers(&removed_node_ids);
         }
 
         // 8.5 SPEC-HAL-038 Stage 3: Sync focus scopes with modal state
@@ -744,8 +607,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //
         // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
         debug_assert!(
-            interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                || interaction_domains.active_window().is_none(),
+            interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
         );
         let modal_nodes = app_root.modal_mounted_nodes();
@@ -756,12 +618,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         }
 
         let composite_frame_time = event_router.frame_time_ms();
-        widget_tree.process_composite_choice_work(
-            &mut event_router,
-            interaction_domains.primary_state_mut(),
-            text_engine.as_mut(),
-            composite_frame_time,
-        );
+        widget_tree.process_composite_choice_work(&mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut(), composite_frame_time);
 
         app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
         app_root.publish_action_exposures(&mut widget_tree);
@@ -836,34 +693,16 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             pending_focus_reveal,
         );
         let active_drag = None;
-        let active_drag_present = interaction_domains
-            .primary_state()
-            .drag_drop
-            .session()
-            .is_some();
+        let active_drag_present = interaction_domains.primary_state().drag_drop.session().is_some();
         let focused_widget = interaction_domains.primary_state().focus_manager.focused();
         let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
-        let any_pointer_captured = interaction_domains
-            .primary_state()
-            .pointer_capture_manager
-            .is_any_captured();
-        let tooltip_suppressed = should_suppress_tooltips(
-            &widget_tree,
-            keyboard_mode,
-            any_pointer_captured,
-            active_drag_present,
-        );
-        let visible_tooltip_target = advance_tooltip_manager(
-            &mut tooltip_manager,
-            last_pointer_pos,
-            frame_dt,
-            frame_time_ms,
-            tooltip_suppressed,
-        );
+        let any_pointer_captured = interaction_domains.primary_state().pointer_capture_manager.is_any_captured();
+        let tooltip_suppressed = should_suppress_tooltips(&widget_tree, keyboard_mode, any_pointer_captured, active_drag_present);
+        let visible_tooltip_target = advance_tooltip_manager(&mut tooltip_manager, last_pointer_pos, frame_dt, frame_time_ms, tooltip_suppressed);
         let tooltip_render = TooltipSceneInput::Managed {
             visible_target: visible_tooltip_target.as_ref(),
-            pointer: last_pointer_pos,
-            viewport: RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
+            pointer:        last_pointer_pos,
+            viewport:       RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
         };
 
         let mut tooltip_triggers = Vec::new();
@@ -898,45 +737,27 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             &mut frame_retained_cache,
             Some(GestureSceneAccess {
                 domains: &mut interaction_domains,
-                window: WindowId::PRIMARY,
-                router: &mut event_router,
-                fusion: &mut input_fusion,
+                window:  WindowId::PRIMARY,
+                router:  &mut event_router,
+                fusion:  &mut input_fusion,
             }),
         );
-        publish_ui_cursor(
-            cursor_output.as_ref(),
-            &mut event_router,
-            false,
-            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
-        );
+        publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
         if scene_outcome.needs_next_frame {
             ticker.notify_reason(FrameReason::Animation);
             continue;
         }
-        let scene = scene_outcome
-            .scene
-            .expect("fresh build_scene must produce a scene");
+        let scene = scene_outcome.scene.expect("fresh build_scene must produce a scene");
 
         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
-        apply_deferred_focus_requests(
-            &mut widget_tree,
-            &mut event_router,
-            interaction_domains.primary_state_mut(),
-            text_engine.as_mut(),
-        );
-        publish_ui_cursor(
-            cursor_output.as_ref(),
-            &mut event_router,
-            false,
-            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
-        );
+        apply_deferred_focus_requests(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut());
+        publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
         // Deferred focus or layout-owned scroll changes may need another frame.
         if widget_tree.any_widget_needs_update() || widget_tree.any_scroll_needs_animation() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        let tooltip_hover_pending =
-            publish_tooltip_triggers(&mut tooltip_manager, tooltip_triggers, last_pointer_pos);
+        let tooltip_hover_pending = publish_tooltip_triggers(&mut tooltip_manager, tooltip_triggers, last_pointer_pos);
         if !tooltip_suppressed && (tooltip_hover_pending || tooltip_manager.needs_tick()) {
             ticker.notify_reason(FrameReason::Timer);
         }

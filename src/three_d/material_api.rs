@@ -20,13 +20,9 @@
 use std::sync::Arc;
 
 use super::{
-    Context3D, Context3DError, GeometryIndices, Math3DError, ModelPlacement3, ModelRevision,
-    Orientation3, RasterMode, SamplerAddressMode, SamplerFilterMode, SamplerHandle,
-    StructuralRevision, TextureFormat3D, TextureHandle, WorldPoint3,
-};
-use super::{
-    context, direct_shadow as d, geometry as g, hdr, indirect as i, mip_sampling as m, pbr as p,
-    snapshot as s,
+    Context3D, Context3DError, GeometryIndices, Math3DError, ModelPlacement3, ModelRevision, Orientation3, RasterMode, SamplerAddressMode, SamplerFilterMode,
+    SamplerHandle, StructuralRevision, TextureFormat3D, TextureHandle, WorldPoint3, context, direct_shadow as d, geometry as g, hdr, indirect as i,
+    mip_sampling as m, pbr as p, snapshot as s,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,20 +58,11 @@ pub enum PbrSourceError3D {
     #[error("required {0:?} source role is absent")]
     RequiredRole(PbrTextureRole3D),
     #[error("{role:?}: {cause}")]
-    Role {
-        role: PbrTextureRole3D,
-        cause: &'static str,
-    },
+    Role { role: PbrTextureRole3D, cause: &'static str },
     #[error("source {field}: {cause}")]
-    Source {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Source { field: &'static str, cause: &'static str },
     #[error("R028 {field}: {cause}")]
-    Sampling {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Sampling { field: &'static str, cause: &'static str },
     /// Attributable R028 numeric refusal. None for `shadow_face` denotes the main
     /// scene; Some identifies the actual R025 face. Triangle is original when a
     /// certified source exists, otherwise the original legacy-input element
@@ -83,56 +70,47 @@ pub enum PbrSourceError3D {
     /// All *_bits endpoints are exact IEEE binary64; packed inputs are binary32.
     #[error("R028 UV/gradient packet {packet} ordinal {ordinal} original {original:?} triangle {triangle:?} render {render_triangle:?} shadow_face {shadow_face:?}: {operation}; bounds={} determinant={} helper_q_min={}", p::uv_bound_text(.bounds_bits), p::uv_bound_text(.determinant_bits), p::uv_bound_text(.helper_q_min_bits))]
     UvGradient {
-        packet: usize,
-        ordinal: u64,
-        original: Option<PbrOriginalIdentity3D>,
-        triangle: Option<usize>,
-        render_triangle: Option<usize>,
-        shadow_face: Option<u32>,
-        operation: &'static str,
-        corner: Option<u8>,
-        axis: Option<u8>,
-        bounds_bits: Option<[u64; 2]>,
-        determinant_bits: Option<[u64; 2]>,
+        packet:            usize,
+        ordinal:           u64,
+        original:          Option<PbrOriginalIdentity3D>,
+        triangle:          Option<usize>,
+        render_triangle:   Option<usize>,
+        shadow_face:       Option<u32>,
+        operation:         &'static str,
+        corner:            Option<u8>,
+        axis:              Option<u8>,
+        bounds_bits:       Option<[u64; 2]>,
+        determinant_bits:  Option<[u64; 2]>,
         helper_q_min_bits: Option<[u64; 2]>,
-        extent: [u32; 2],
-        role_extent: [u32; 2],
-        object_bits: [[u32; 4]; 4],
-        projection_bits: [[u32; 4]; 4],
-        position_bits: [Option<[u32; 3]>; 3],
-        uv_bits: [Option<[u32; 2]>; 3],
-        clip_bits: [Option<[[u64; 2]; 4]>; 3],
-        q_plane_bits: Option<[[u64; 2]; 3]>,
-        uv_plane_bits: Option<[[u64; 2]; 3]>,
+        extent:            [u32; 2],
+        role_extent:       [u32; 2],
+        object_bits:       [[u32; 4]; 4],
+        projection_bits:   [[u32; 4]; 4],
+        position_bits:     [Option<[u32; 3]>; 3],
+        uv_bits:           [Option<[u32; 2]>; 3],
+        clip_bits:         [Option<[[u64; 2]; 4]>; 3],
+        q_plane_bits:      Option<[[u64; 2]; 3]>,
+        uv_plane_bits:     Option<[[u64; 2]; 3]>,
     },
     #[error("R025 {field}: {cause}")]
-    Direct {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Direct { field: &'static str, cause: &'static str },
     #[error("R026 {field}: {cause}")]
-    Indirect {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Indirect { field: &'static str, cause: &'static str },
     #[error("triangle {triangle}: {cause}")]
-    Geometry {
-        triangle: usize,
-        cause: &'static str,
-    },
+    Geometry { triangle: usize, cause: &'static str },
     #[error("triangle {triangle} N{normal_corner:?}/T{tangent_corner:?}: {cause}")]
     Frame {
-        triangle: usize,
-        normal_corner: Option<u8>,
+        triangle:       usize,
+        normal_corner:  Option<u8>,
         tangent_corner: Option<u8>,
-        cause: &'static str,
+        cause:          &'static str,
     },
     #[error("normal domain {levels:?} cell{cell:?} MAG{mag}: {cause}")]
     NormalDomain {
         levels: [u32; 2],
-        cell: [u32; 4],
-        mag: bool,
-        cause: &'static str,
+        cell:   [u32; 4],
+        mag:    bool,
+        cause:  &'static str,
     },
     #[error("source association: {0}")]
     Association(&'static str),
@@ -148,66 +126,49 @@ pub enum PbrSourceError3D {
 impl From<p::PbrError3D> for PbrSourceError3D {
     fn from(v: p::PbrError3D) -> Self {
         match v {
-            p::PbrError3D::GeometryCpuCancelled => {
-                Self::Association("geometry CPU operation cancelled")
-            }
+            p::PbrError3D::GeometryCpuCancelled => Self::Association("geometry CPU operation cancelled"),
             p::PbrError3D::UvGradient(e) => Self::UvGradient {
-                packet: e.packet,
-                ordinal: e.ordinal,
-                original: e.original.map(|v| PbrOriginalIdentity3D {
-                    source: v.source,
-                    revision: v.revision,
-                    node: v.node,
-                    mesh: v.mesh,
+                packet:            e.packet,
+                ordinal:           e.ordinal,
+                original:          e.original.map(|v| PbrOriginalIdentity3D {
+                    source:    v.source,
+                    revision:  v.revision,
+                    node:      v.node,
+                    mesh:      v.mesh,
                     primitive: v.primitive,
                 }),
-                triangle: e.triangle,
-                render_triangle: e.render_triangle,
-                shadow_face: e.shadow_face,
-                operation: e.operation,
-                corner: e.corner,
-                axis: e.axis,
-                bounds_bits: e.bounds_bits,
-                determinant_bits: e.determinant_bits,
+                triangle:          e.triangle,
+                render_triangle:   e.render_triangle,
+                shadow_face:       e.shadow_face,
+                operation:         e.operation,
+                corner:            e.corner,
+                axis:              e.axis,
+                bounds_bits:       e.bounds_bits,
+                determinant_bits:  e.determinant_bits,
                 helper_q_min_bits: e.helper_q_min_bits,
-                extent: e.extent,
-                role_extent: e.role_extent,
-                object_bits: e.object_bits,
-                projection_bits: e.projection_bits,
-                position_bits: e.position_bits,
-                uv_bits: e.uv_bits,
-                clip_bits: e.clip_bits,
-                q_plane_bits: e.q_plane_bits,
-                uv_plane_bits: e.uv_plane_bits,
+                extent:            e.extent,
+                role_extent:       e.role_extent,
+                object_bits:       e.object_bits,
+                projection_bits:   e.projection_bits,
+                position_bits:     e.position_bits,
+                uv_bits:           e.uv_bits,
+                clip_bits:         e.clip_bits,
+                q_plane_bits:      e.q_plane_bits,
+                uv_plane_bits:     e.uv_plane_bits,
             },
             p::PbrError3D::Context(e) => Self::Context(e),
             p::PbrError3D::Math(e) => Self::Math(e),
             p::PbrError3D::Resource(e) => match e {
                 context::ControlledResourceError3D::Context(e) => Self::Context(e),
-                context::ControlledResourceError3D::Stale { slot, generation } => {
-                    Self::Stale { slot, generation }
-                }
+                context::ControlledResourceError3D::Stale { slot, generation } => Self::Stale { slot, generation },
                 _ => Self::ResourceKind,
             },
             p::PbrError3D::Sampling { field, cause } => Self::Sampling { field, cause },
-            p::PbrError3D::NormalCertificate {
-                levels,
-                cell,
-                mag,
-                cause,
-            } => Self::NormalDomain {
-                levels,
-                cell,
-                mag,
-                cause,
-            },
+            p::PbrError3D::NormalCertificate { levels, cell, mag, cause } => Self::NormalDomain { levels, cell, mag, cause },
             p::PbrError3D::Indirect { field, cause } => Self::Indirect { field, cause },
             p::PbrError3D::Source { field, cause } => Self::Source { field, cause },
             p::PbrError3D::RequiredRole(r) => Self::RequiredRole(r.into()),
-            p::PbrError3D::Role { role, cause } => Self::Role {
-                role: role.into(),
-                cause,
-            },
+            p::PbrError3D::Role { role, cause } => Self::Role { role: role.into(), cause },
             p::PbrError3D::Geometry { triangle, cause } => Self::Geometry { triangle, cause },
             p::PbrError3D::FrameCertificate {
                 triangle,
@@ -234,9 +195,7 @@ fn conversion_bytes(parts: &[(usize, usize)]) -> PbrSourceResult3D<u64> {
         (count as u64)
             .checked_mul(size as u64)
             .and_then(|v| bytes.checked_add(v))
-            .ok_or(PbrSourceError3D::Association(
-                "source adapter storage size overflow",
-            ))
+            .ok_or(PbrSourceError3D::Association("source adapter storage size overflow"))
     })
 }
 
@@ -255,27 +214,27 @@ fn convert_slice<T, U>(input: &[T], convert: impl FnMut(&T) -> U) -> PbrSourceRe
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PbrVertex3D {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub uv0: [f32; 2],
-    pub color: [u8; 4],
-    pub tangent: [f32; 4],
+    pub normal:   [f32; 3],
+    pub uv0:      [f32; 2],
+    pub color:    [u8; 4],
+    pub tangent:  [f32; 4],
 }
 const _: [(); 52] = [(); std::mem::size_of::<PbrVertex3D>()];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbrOriginalIdentity3D {
-    pub source: u64,
-    pub revision: u64,
-    pub node: u32,
-    pub mesh: u32,
+    pub source:    u64,
+    pub revision:  u64,
+    pub node:      u32,
+    pub mesh:      u32,
     pub primitive: u32,
 }
 impl From<PbrOriginalIdentity3D> for g::PbrOriginalIdentity3D {
     fn from(v: PbrOriginalIdentity3D) -> Self {
         Self {
-            source: v.source,
-            revision: v.revision,
-            node: v.node,
-            mesh: v.mesh,
+            source:    v.source,
+            revision:  v.revision,
+            node:      v.node,
+            mesh:      v.mesh,
             primitive: v.primitive,
         }
     }
@@ -283,49 +242,45 @@ impl From<PbrOriginalIdentity3D> for g::PbrOriginalIdentity3D {
 #[derive(Debug, Clone)]
 pub struct PbrOriginalVertex3D {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub uv0: Option<[f32; 2]>,
-    pub color: Option<[u8; 4]>,
+    pub normal:   [f32; 3],
+    pub uv0:      Option<[f32; 2]>,
+    pub color:    Option<[u8; 4]>,
 }
 #[derive(Debug, Clone)]
 pub enum PbrTangentProvenance3D {
     Authored,
-    DefaultMikk {
-        producer: u64,
-        revision: u64,
-        version: [u32; 3],
-    },
+    DefaultMikk { producer: u64, revision: u64, version: [u32; 3] },
 }
 #[derive(Debug, Clone)]
 pub struct PbrOriginalGeometry3D {
-    pub identity: PbrOriginalIdentity3D,
-    pub vertices: Arc<[PbrOriginalVertex3D]>,
-    pub indices: GeometryIndices,
+    pub identity:           PbrOriginalIdentity3D,
+    pub vertices:           Arc<[PbrOriginalVertex3D]>,
+    pub indices:            GeometryIndices,
     /// Exactly one original signed tangent per ORIGINAL element/corner.
-    pub signed_tangents: Arc<[[f32; 4]]>,
+    pub signed_tangents:    Arc<[[f32; 4]]>,
     pub tangent_provenance: PbrTangentProvenance3D,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrSmoothSingularity3D {
     VertexInCone {
         normal_vertex: bool,
-        vertex: u8,
-        basis: [u8; 3],
-        count: u8,
-        antiparallel: bool,
+        vertex:        u8,
+        basis:         [u8; 3],
+        count:         u8,
+        antiparallel:  bool,
     },
     EdgePlanes {
-        normals: [u8; 2],
-        tangents: [u8; 2],
-        reverse_ray: bool,
+        normals:      [u8; 2],
+        tangents:     [u8; 2],
+        reverse_ray:  bool,
         antiparallel: bool,
     },
     /// Indices0..2 select original NORMAL;3..5 select original tangent corners.
     /// Strictly positive exact alternating cofactors prove the mixed dependence.
     MixedCone {
-        generators: [u8; 4],
+        generators:           [u8; 4],
         reverse_coefficients: bool,
-        antiparallel: bool,
+        antiparallel:         bool,
     },
 }
 impl From<PbrSmoothSingularity3D> for g::PbrSmoothSingularity3D {
@@ -375,37 +330,37 @@ pub enum PbrFrameCertificate3D {
     /// independently checks original normalization, packing and correspondence.
     AuthoredSmooth {
         separator: [f64; 3],
-        lower: [f64; 9],
+        lower:     [f64; 9],
     },
     SourceGeometric {
         singularity: PbrSmoothSingularity3D,
-        separator: [f64; 3],
-        lower: [f64; 9],
+        separator:   [f64; 3],
+        lower:       [f64; 9],
     },
     NormalOnly {
         separator: [f64; 3],
-        lower: [f64; 3],
+        lower:     [f64; 3],
     },
 }
 #[derive(Debug, Clone)]
 pub struct PbrTriangleCertificate3D {
-    pub original: PbrOriginalIdentity3D,
-    pub triangle: usize,
+    pub original:             PbrOriginalIdentity3D,
+    pub triangle:             usize,
     pub certificate_identity: u64,
     pub certificate_revision: u64,
-    pub frame: PbrFrameCertificate3D,
+    pub frame:                PbrFrameCertificate3D,
 }
 #[derive(Debug, Clone)]
 pub struct PbrGeometryDescriptor3D {
-    pub original: PbrOriginalGeometry3D,
-    pub render: Arc<[PbrVertex3D]>,
-    pub render_indices: GeometryIndices,
+    pub original:                   PbrOriginalGeometry3D,
+    pub render:                     Arc<[PbrVertex3D]>,
+    pub render_indices:             GeometryIndices,
     /// ORIGINAL vertex index for each render vertex. Ordered triangle elements
     /// and original positions/UVs must agree, including duplicated seam corners.
-    pub render_vertex_sources: Arc<[u32]>,
-    pub triangles: Arc<[PbrTriangleCertificate3D]>,
-    pub mapped: bool,
-    pub maximum_certificate_bytes: u64,
+    pub render_vertex_sources:      Arc<[u32]>,
+    pub triangles:                  Arc<[PbrTriangleCertificate3D]>,
+    pub mapped:                     bool,
+    pub maximum_certificate_bytes:  u64,
     pub maximum_verification_items: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,37 +371,17 @@ impl PbrGeometry3D {
     }
 }
 impl Context3D {
-    pub fn admit_pbr_geometry(
-        &self,
-        input: PbrGeometryDescriptor3D,
-        previous: Option<&PbrGeometry3D>,
-    ) -> PbrSourceResult3D<PbrGeometry3D> {
-        p::budget(
-            self,
-            super::PolicyBudget3D::MeshVertices,
-            input.render.len() as u64,
-            u64::from(self.limits().policy.max_vertices_per_mesh),
-        )?;
+    pub fn admit_pbr_geometry(&self, input: PbrGeometryDescriptor3D, previous: Option<&PbrGeometry3D>) -> PbrSourceResult3D<PbrGeometry3D> {
+        p::budget(self, super::PolicyBudget3D::MeshVertices, input.render.len() as u64, u64::from(self.limits().policy.max_vertices_per_mesh))?;
         let temporary = conversion_bytes(&[
-            (
-                input.original.vertices.len(),
-                std::mem::size_of::<g::PbrOriginalVertex3D>(),
-            ),
-            (
-                input.triangles.len(),
-                std::mem::size_of::<g::PbrTriangleCertificate3D>(),
-            ),
-            (
-                input.render.len(),
-                std::mem::size_of::<g::PbrVertex52>() + std::mem::size_of::<g::PbrVertexSource3D>(),
-            ),
+            (input.original.vertices.len(), std::mem::size_of::<g::PbrOriginalVertex3D>()),
+            (input.triangles.len(), std::mem::size_of::<g::PbrTriangleCertificate3D>()),
+            (input.render.len(), std::mem::size_of::<g::PbrVertex52>() + std::mem::size_of::<g::PbrVertexSource3D>()),
         ])?;
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
         let (render, indices, source) = convert_geometry_input(input, &mut || Ok(()))?;
         let source = g::PbrGeometrySource3D::try_new_certified(render, indices, source)?;
-        Ok(PbrGeometry3D(
-            self.register_pbr_geometry(source, previous.map(|h| &h.0))?,
-        ))
+        Ok(PbrGeometry3D(self.register_pbr_geometry(source, previous.map(|h| &h.0))?))
     }
     pub fn retire_pbr_geometry_source(&self, handle: &PbrGeometry3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_pbr_geometry(&handle.0)?)
@@ -477,82 +412,66 @@ pub(super) fn convert_geometry_input<F: FnMut() -> Result<(), p::PbrError3D>>(
     check()?;
     let original = input.original;
     let source = g::PbrCertifiedInput3D {
-        original: g::PbrOriginalGeometry3D {
-            identity: original.identity.into(),
-            vertices: convert_geometry_slice(
+        original:                   g::PbrOriginalGeometry3D {
+            identity:        original.identity.into(),
+            vertices:        convert_geometry_slice(
                 &original.vertices,
                 |v| g::PbrOriginalVertex3D {
                     position: v.position,
-                    normal: v.normal,
-                    uv0: v.uv0,
-                    color: v.color,
+                    normal:   v.normal,
+                    uv0:      v.uv0,
+                    color:    v.color,
                 },
                 check,
             )?
             .into(),
-            indices: original.indices,
+            indices:         original.indices,
             signed_tangents: original.signed_tangents,
-            tangent_origin: match original.tangent_provenance {
+            tangent_origin:  match original.tangent_provenance {
                 PbrTangentProvenance3D::Authored => g::PbrTangentOrigin3D::Authored,
-                PbrTangentProvenance3D::DefaultMikk {
-                    producer,
-                    revision,
-                    version,
-                } => g::PbrTangentOrigin3D::DefaultMikk {
-                    producer,
-                    revision,
-                    version,
-                },
+                PbrTangentProvenance3D::DefaultMikk { producer, revision, version } => g::PbrTangentOrigin3D::DefaultMikk { producer, revision, version },
             },
         },
-        render_vertex_sources: input.render_vertex_sources,
-        triangles: convert_geometry_slice(
+        render_vertex_sources:      input.render_vertex_sources,
+        triangles:                  convert_geometry_slice(
             &input.triangles,
             |t| g::PbrTriangleCertificate3D {
-                original: t.original.into(),
-                triangle: t.triangle,
+                original:             t.original.into(),
+                triangle:             t.triangle,
                 certificate_identity: t.certificate_identity,
                 certificate_revision: t.certificate_revision,
-                frame: match &t.frame {
+                frame:                match &t.frame {
                     PbrFrameCertificate3D::OldCone => g::PbrFrameCertificate3D::OldCone,
-                    PbrFrameCertificate3D::AuthoredSmooth { separator, lower } => {
-                        g::PbrFrameCertificate3D::AuthoredSmooth {
-                            separator: *separator,
-                            lower: *lower,
-                        }
-                    }
-                    PbrFrameCertificate3D::SourceGeometric {
-                        singularity,
-                        separator,
-                        lower,
-                    } => g::PbrFrameCertificate3D::SourceGeometric {
-                        singularity: (*singularity).into(),
+                    PbrFrameCertificate3D::AuthoredSmooth { separator, lower } => g::PbrFrameCertificate3D::AuthoredSmooth {
                         separator: *separator,
-                        lower: *lower,
+                        lower:     *lower,
                     },
-                    PbrFrameCertificate3D::NormalOnly { separator, lower } => {
-                        g::PbrFrameCertificate3D::NormalOnly {
-                            separator: *separator,
-                            lower: *lower,
-                        }
-                    }
+                    PbrFrameCertificate3D::SourceGeometric { singularity, separator, lower } => g::PbrFrameCertificate3D::SourceGeometric {
+                        singularity: (*singularity).into(),
+                        separator:   *separator,
+                        lower:       *lower,
+                    },
+                    PbrFrameCertificate3D::NormalOnly { separator, lower } => g::PbrFrameCertificate3D::NormalOnly {
+                        separator: *separator,
+                        lower:     *lower,
+                    },
                 },
             },
             check,
         )?
         .into(),
-        mapped: input.mapped,
-        maximum_certificate_bytes: input.maximum_certificate_bytes,
+        mapped:                     input.mapped,
+        maximum_certificate_bytes:  input.maximum_certificate_bytes,
         maximum_verification_items: input.maximum_verification_items,
     };
     let render = convert_geometry_slice(
         &input.render,
         |v| g::PbrVertex52 {
             position: v.position,
-            normal: v.normal,
-            uv0: v.uv0,
-            color: v.color,
-            tangent: v.tangent,
+            normal:   v.normal,
+            uv0:      v.uv0,
+            color:    v.color,
+            tangent:  v.tangent,
         },
         check,
     )?;
@@ -618,41 +537,38 @@ pub enum PbrMipGenerator3D {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbrMipLevel3D {
-    pub width: u32,
+    pub width:  u32,
     pub height: u32,
     pub offset: u64,
-    pub bytes: u64,
+    pub bytes:  u64,
 }
 #[derive(Debug, Clone)]
 pub struct PbrMipProvenance3D {
-    pub image_identity: u64,
-    pub content_revision: u64,
-    pub producer_identity: u64,
-    pub producer_revision: u64,
+    pub image_identity:     u64,
+    pub content_revision:   u64,
+    pub producer_identity:  u64,
+    pub producer_revision:  u64,
     pub generator_identity: u64,
     pub generator_revision: u64,
-    pub generator: PbrMipGenerator3D,
-    pub origin: PbrImageOrigin3D,
-    pub uv_set: u32,
-    pub work: u64,
-    pub error_bound: f64,
-    pub original: Arc<[u8]>,
+    pub generator:          PbrMipGenerator3D,
+    pub origin:             PbrImageOrigin3D,
+    pub uv_set:             u32,
+    pub work:               u64,
+    pub error_bound:        f64,
+    pub original:           Arc<[u8]>,
     /// The actual finished producer buffer; pointer identity must match texels.
-    pub derived: std::sync::Weak<[u8]>,
+    pub derived:            std::sync::Weak<[u8]>,
 }
 #[derive(Debug, Clone)]
 pub struct PbrMipChainDescriptor3D {
-    pub role: PbrMipRole3D,
-    pub format: TextureFormat3D,
-    pub levels: Arc<[PbrMipLevel3D]>,
-    pub texels: Arc<[u8]>,
+    pub role:       PbrMipRole3D,
+    pub format:     TextureFormat3D,
+    pub levels:     Arc<[PbrMipLevel3D]>,
+    pub texels:     Arc<[u8]>,
     pub provenance: PbrMipProvenance3D,
 }
 impl PbrMipChainDescriptor3D {
-    fn private_reusing(
-        &self,
-        prior: Option<&m::MipChainSource3D>,
-    ) -> PbrSourceResult3D<m::MipChainSource3D> {
+    fn private_reusing(&self, prior: Option<&m::MipChainSource3D>) -> PbrSourceResult3D<m::MipChainSource3D> {
         self.private_reusing_cpu(prior, &m::NormalCpuControl3D::synchronous())
             .map_err(|e| e.synchronous().into())
     }
@@ -674,9 +590,7 @@ impl PbrMipChainDescriptor3D {
             if same_levels {
                 for (x, y) in old.levels.iter().zip(self.levels.iter()) {
                     control.checkpoint()?;
-                    if (x.width, x.height, x.offset, x.bytes)
-                        != (y.width, y.height, y.offset, y.bytes)
-                    {
+                    if (x.width, x.height, x.offset, x.bytes) != (y.width, y.height, y.offset, y.bytes) {
                         same_levels = false;
                         break;
                     }
@@ -716,80 +630,74 @@ impl PbrMipChainDescriptor3D {
         self.private_cpu(control)
     }
     fn private(&self) -> PbrSourceResult3D<m::MipChainSource3D> {
-        self.private_cpu(&m::NormalCpuControl3D::synchronous())
-            .map_err(|e| e.synchronous().into())
+        self.private_cpu(&m::NormalCpuControl3D::synchronous()).map_err(|e| e.synchronous().into())
     }
-    fn private_cpu(
-        &self,
-        control: &m::NormalCpuControl3D<'_>,
-    ) -> Result<m::MipChainSource3D, m::NormalCpuFailure3D> {
+    fn private_cpu(&self, control: &m::NormalCpuControl3D<'_>) -> Result<m::MipChainSource3D, m::NormalCpuFailure3D> {
         let mut levels = Vec::new();
-        levels.try_reserve_exact(self.levels.len()).map_err(|_| {
-            p::PbrError3D::Association("bounded source adapter storage unavailable")
-        })?;
+        levels
+            .try_reserve_exact(self.levels.len())
+            .map_err(|_| p::PbrError3D::Association("bounded source adapter storage unavailable"))?;
         for l in self.levels.iter() {
             control.checkpoint()?;
             levels.push(m::MipLevel3D {
-                width: l.width,
+                width:  l.width,
                 height: l.height,
                 offset: l.offset,
-                bytes: l.bytes,
+                bytes:  l.bytes,
             });
         }
         let p = &self.provenance;
         Ok(m::MipChainSource3D {
-            role: self.role.into(),
-            format: self.format,
-            texels: self.texels.clone(),
-            levels: levels.into(),
+            role:       self.role.into(),
+            format:     self.format,
+            texels:     self.texels.clone(),
+            levels:     levels.into(),
             provenance: Arc::new(m::ChainProvenance3D {
-                image_identity: p.image_identity,
-                content_revision: p.content_revision,
-                producer_identity: p.producer_identity,
-                producer_revision: p.producer_revision,
+                image_identity:     p.image_identity,
+                content_revision:   p.content_revision,
+                producer_identity:  p.producer_identity,
+                producer_revision:  p.producer_revision,
                 generator_identity: p.generator_identity,
                 generator_revision: p.generator_revision,
-                generator: Some(match p.generator {
-                    PbrMipGenerator3D::RecursiveStoredAreaR028V1 => {
-                        m::ChainGenerator3D::RecursiveStoredAreaR028V1
-                    }
+                generator:          Some(match p.generator {
+                    PbrMipGenerator3D::RecursiveStoredAreaR028V1 => m::ChainGenerator3D::RecursiveStoredAreaR028V1,
                 }),
-                origin: Some(match p.origin {
+                origin:             Some(match p.origin {
                     PbrImageOrigin3D::TopLeft => m::ImageOrigin3D::TopLeft,
                 }),
-                uv_set: p.uv_set,
-                work: p.work,
-                error_bound: p.error_bound,
-                original: p.original.clone(),
-                derived: p.derived.clone(),
+                uv_set:             p.uv_set,
+                work:               p.work,
+                error_bound:        p.error_bound,
+                original:           p.original.clone(),
+                derived:            p.derived.clone(),
             }),
         })
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbrMipSamplerDescriptor3D {
-    pub identity: u64,
-    pub revision: u64,
+    pub identity:       u64,
+    pub revision:       u64,
     pub image_identity: u64,
     pub image_revision: u64,
-    pub u: SamplerAddressMode,
-    pub v: SamplerAddressMode,
-    pub mag: SamplerFilterMode,
-    pub min: PbrMipMin3D,
-    pub extent: [u32; 2],
+    pub u:              SamplerAddressMode,
+    pub v:              SamplerAddressMode,
+    pub mag:            SamplerFilterMode,
+    pub min:            PbrMipMin3D,
+    pub extent:         [u32; 2],
 }
 impl From<PbrMipSamplerDescriptor3D> for m::MipSamplerSource3D {
     fn from(v: PbrMipSamplerDescriptor3D) -> Self {
         Self {
-            identity: v.identity,
-            revision: v.revision,
+            identity:       v.identity,
+            revision:       v.revision,
             image_identity: v.image_identity,
             image_revision: v.image_revision,
-            u: v.u,
-            v: v.v,
-            mag: v.mag,
-            min: v.min.into(),
-            extent: v.extent,
+            u:              v.u,
+            v:              v.v,
+            mag:            v.mag,
+            min:            v.min.into(),
+            extent:         v.extent,
         }
     }
 }
@@ -823,12 +731,12 @@ impl PbrMipSampler3D {
 /// from a different UV location may be assigned independent blending weights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PbrNormalCell3D {
-    pub mag: bool,
-    pub linear: bool,
-    pub lower: u32,
-    pub upper: u32,
-    pub u: u32,
-    pub v: u32,
+    pub mag:      bool,
+    pub linear:   bool,
+    pub lower:    u32,
+    pub upper:    u32,
+    pub u:        u32,
+    pub v:        u32,
     pub u_choice: u8,
     pub v_choice: u8,
 }
@@ -839,7 +747,7 @@ pub struct PbrNormalWitness3D {
     pub direction: [f64; 3],
     /// Claimed projection bound on every real response corner, strictly above
     /// binary64 1/510 by at least its next representable value.
-    pub lower: f64,
+    pub lower:     f64,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct PbrNormalBox3D {
@@ -847,13 +755,13 @@ pub struct PbrNormalBox3D {
     /// bit1 for v, bit2 for fractional LOD, with the root octant most significant.
     /// The depth0 whole-domain box has path0. Coordinates are dyadic subdivisions
     /// of this SAME cell, not independent per-mip UV coordinates.
-    pub path: u64,
-    pub depth: u8,
+    pub path:    u64,
+    pub depth:   u8,
     pub witness: PbrNormalWitness3D,
 }
 #[derive(Debug, Clone)]
 pub struct PbrNormalException3D {
-    pub cell: PbrNormalCell3D,
+    pub cell:   PbrNormalCell3D,
     /// Sorted, prefix-free leaves covering the entire cell. At depth d, each
     /// leaf occupies [path << (60-3*d), (path+1) << (60-3*d)) in Morton order;
     /// these intervals must partition [0,2^60) exactly without gaps/overlap.
@@ -868,49 +776,34 @@ pub struct PbrNormalException3D {
 /// generation, policy and exact material scale bits must all agree.
 #[derive(Debug, Clone)]
 pub struct PbrNormalCertificate3D {
-    pub identity: u64,
-    pub revision: u64,
-    pub source: Arc<PbrMipChainDescriptor3D>,
-    pub sampler: PbrMipSampler3D,
-    pub policy: PbrMipSamplerDescriptor3D,
-    pub normal_scale_bits: u32,
-    pub cells: u64,
-    pub maximum_work: u64,
+    pub identity:               u64,
+    pub revision:               u64,
+    pub source:                 Arc<PbrMipChainDescriptor3D>,
+    pub sampler:                PbrMipSampler3D,
+    pub policy:                 PbrMipSamplerDescriptor3D,
+    pub normal_scale_bits:      u32,
+    pub cells:                  u64,
+    pub maximum_work:           u64,
     pub maximum_metadata_bytes: u64,
-    pub default: PbrNormalWitness3D,
-    pub exceptions: Arc<[PbrNormalException3D]>,
+    pub default:                PbrNormalWitness3D,
+    pub exceptions:             Arc<[PbrNormalException3D]>,
 }
 impl From<PbrNormalWitness3D> for m::NormalWitness3D {
     fn from(v: PbrNormalWitness3D) -> Self {
         Self {
             direction: v.direction,
-            lower: v.lower,
+            lower:     v.lower,
         }
     }
 }
 impl Context3D {
-    pub fn admit_pbr_mip_sampler(
-        &self,
-        input: PbrMipSamplerDescriptor3D,
-        previous: Option<&PbrMipSampler3D>,
-    ) -> PbrSourceResult3D<PbrMipSampler3D> {
-        Ok(PbrMipSampler3D(self.register_mip_sampler(
-            input.into(),
-            previous.map(|h| &h.0),
-        )?))
+    pub fn admit_pbr_mip_sampler(&self, input: PbrMipSamplerDescriptor3D, previous: Option<&PbrMipSampler3D>) -> PbrSourceResult3D<PbrMipSampler3D> {
+        Ok(PbrMipSampler3D(self.register_mip_sampler(input.into(), previous.map(|h| &h.0))?))
     }
-    pub fn admit_pbr_mip_chain(
-        &self,
-        input: Arc<PbrMipChainDescriptor3D>,
-        previous: Option<&PbrMipChain3D>,
-    ) -> PbrSourceResult3D<PbrMipChain3D> {
-        let temporary =
-            conversion_bytes(&[(input.levels.len(), std::mem::size_of::<m::MipLevel3D>())])?;
+    pub fn admit_pbr_mip_chain(&self, input: Arc<PbrMipChainDescriptor3D>, previous: Option<&PbrMipChain3D>) -> PbrSourceResult3D<PbrMipChain3D> {
+        let temporary = conversion_bytes(&[(input.levels.len(), std::mem::size_of::<m::MipLevel3D>())])?;
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
-        Ok(PbrMipChain3D(self.register_mip_chain(
-            input.private()?,
-            previous.map(|h| &h.0),
-        )?))
+        Ok(PbrMipChain3D(self.register_mip_chain(input.private()?, previous.map(|h| &h.0))?))
     }
     pub fn admit_pbr_certified_normal_chain(
         &self,
@@ -921,26 +814,16 @@ impl Context3D {
         previous: Option<&PbrMipChain3D>,
     ) -> PbrSourceResult3D<PbrMipChain3D> {
         if !Arc::ptr_eq(&input, &proof.source) {
-            return Err(PbrSourceError3D::Association(
-                "normal proof does not capture the supplied source referent",
-            ));
+            return Err(PbrSourceError3D::Association("normal proof does not capture the supplied source referent"));
         }
         let mut temporary = conversion_bytes(&[
             (input.levels.len(), std::mem::size_of::<m::MipLevel3D>()),
-            (
-                proof.exceptions.len(),
-                std::mem::size_of::<m::NormalException3D>(),
-            ),
+            (proof.exceptions.len(), std::mem::size_of::<m::NormalException3D>()),
         ])?;
         for e in proof.exceptions.iter() {
             temporary = temporary
-                .checked_add(conversion_bytes(&[(
-                    e.leaves.len(),
-                    std::mem::size_of::<m::NormalBox3D>(),
-                )])?)
-                .ok_or(PbrSourceError3D::Association(
-                    "normal adapter storage overflow",
-                ))?;
+                .checked_add(conversion_bytes(&[(e.leaves.len(), std::mem::size_of::<m::NormalBox3D>())])?)
+                .ok_or(PbrSourceError3D::Association("normal adapter storage overflow"))?;
         }
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
         let prior = previous.map(|h| self.lease_mip_chain(&h.0)).transpose()?;
@@ -948,53 +831,45 @@ impl Context3D {
         let mut exceptions = Vec::new();
         exceptions
             .try_reserve_exact(proof.exceptions.len())
-            .map_err(|_| {
-                PbrSourceError3D::Association("bounded normal adapter storage unavailable")
-            })?;
+            .map_err(|_| PbrSourceError3D::Association("bounded normal adapter storage unavailable"))?;
         for e in proof.exceptions.iter() {
             exceptions.push(m::NormalException3D {
-                cell: m::NormalCell3D {
-                    mag: e.cell.mag,
-                    linear: e.cell.linear,
-                    lower: e.cell.lower,
-                    upper: e.cell.upper,
-                    u: e.cell.u,
-                    v: e.cell.v,
+                cell:   m::NormalCell3D {
+                    mag:      e.cell.mag,
+                    linear:   e.cell.linear,
+                    lower:    e.cell.lower,
+                    upper:    e.cell.upper,
+                    u:        e.cell.u,
+                    v:        e.cell.v,
                     u_choice: e.cell.u_choice,
                     v_choice: e.cell.v_choice,
                 },
                 leaves: convert_slice(&e.leaves, |l| m::NormalBox3D {
-                    path: l.path,
-                    depth: l.depth,
+                    path:    l.path,
+                    depth:   l.depth,
                     witness: l.witness.into(),
                 })?
                 .into(),
             });
         }
         let mut certificate = m::NormalDomainCertificate3D {
-            identity: proof.identity,
-            revision: proof.revision,
-            source: Arc::new(source.clone()),
-            sampler: proof.sampler.0,
-            policy: proof.policy.into(),
-            normal_scale_bits: proof.normal_scale_bits,
-            cells: proof.cells,
-            maximum_work: proof.maximum_work,
+            identity:               proof.identity,
+            revision:               proof.revision,
+            source:                 Arc::new(source.clone()),
+            sampler:                proof.sampler.0,
+            policy:                 proof.policy.into(),
+            normal_scale_bits:      proof.normal_scale_bits,
+            cells:                  proof.cells,
+            maximum_work:           proof.maximum_work,
             maximum_metadata_bytes: proof.maximum_metadata_bytes,
-            default: proof.default.into(),
-            exceptions: exceptions.into(),
-            digest: [0; 32],
+            default:                proof.default.into(),
+            exceptions:             exceptions.into(),
+            digest:                 [0; 32],
         };
         // This is the private owner's canonical body checksum, not a proof or
         // preintegrator. Every supplied corner inequality is independently checked.
         certificate.digest = certificate.computed_digest();
-        Ok(PbrMipChain3D(self.register_certified_normal_chain(
-            source,
-            &sampler.0,
-            normal_scale,
-            Arc::new(certificate),
-            previous.map(|h| &h.0),
-        )?))
+        Ok(PbrMipChain3D(self.register_certified_normal_chain(source, &sampler.0, normal_scale, Arc::new(certificate), previous.map(|h| &h.0))?))
     }
     pub fn retire_pbr_mip_chain(&self, h: &PbrMipChain3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_mip_chain(&h.0)?)
@@ -1011,47 +886,41 @@ pub enum PbrAlphaMode3D {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PbrRoleBinding3D {
-    V1 {
-        texture: TextureHandle,
-        sampler: SamplerHandle,
-    },
-    V2 {
-        texture: PbrMipChain3D,
-        sampler: PbrMipSampler3D,
-    },
+    V1 { texture: TextureHandle, sampler: SamplerHandle },
+    V2 { texture: PbrMipChain3D, sampler: PbrMipSampler3D },
 }
 #[derive(Debug, Clone, Default)]
 pub struct PbrMaterialRoles3D {
-    pub base: Option<PbrRoleBinding3D>,
-    pub normal: Option<PbrRoleBinding3D>,
+    pub base:               Option<PbrRoleBinding3D>,
+    pub normal:             Option<PbrRoleBinding3D>,
     pub metallic_roughness: Option<PbrRoleBinding3D>,
-    pub occlusion: Option<PbrRoleBinding3D>,
-    pub emissive: Option<PbrRoleBinding3D>,
+    pub occlusion:          Option<PbrRoleBinding3D>,
+    pub emissive:           Option<PbrRoleBinding3D>,
 }
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PbrRequiredRoles3D {
-    pub base: bool,
-    pub normal: bool,
+    pub base:               bool,
+    pub normal:             bool,
     pub metallic_roughness: bool,
-    pub occlusion: bool,
-    pub emissive: bool,
+    pub occlusion:          bool,
+    pub emissive:           bool,
 }
 #[derive(Debug, Clone)]
 pub struct PbrMaterialDescriptor3D {
-    pub identity: u64,
-    pub revision: u64,
-    pub base_rgba: [f32; 4],
-    pub emissive_rgb: [f32; 3],
-    pub normal_scale: f32,
-    pub metallic: f32,
-    pub roughness: f32,
+    pub identity:           u64,
+    pub revision:           u64,
+    pub base_rgba:          [f32; 4],
+    pub emissive_rgb:       [f32; 3],
+    pub normal_scale:       f32,
+    pub metallic:           f32,
+    pub roughness:          f32,
     pub occlusion_strength: f32,
-    pub cutoff: f32,
-    pub alpha_mode: PbrAlphaMode3D,
-    pub double_sided: bool,
-    pub roles: PbrMaterialRoles3D,
-    pub required: PbrRequiredRoles3D,
-    pub sampling: PbrSamplingFamily3D,
+    pub cutoff:             f32,
+    pub alpha_mode:         PbrAlphaMode3D,
+    pub double_sided:       bool,
+    pub roles:              PbrMaterialRoles3D,
+    pub required:           PbrRequiredRoles3D,
+    pub sampling:           PbrSamplingFamily3D,
 }
 impl PbrMaterialDescriptor3D {
     /// R-024's exact genuinely absent-role factors; no light/source is invented.
@@ -1082,51 +951,32 @@ impl PbrMaterial3D {
     }
 }
 impl Context3D {
-    pub fn admit_pbr_material(
-        &self,
-        input: PbrMaterialDescriptor3D,
-        previous: Option<&PbrMaterial3D>,
-    ) -> PbrSourceResult3D<PbrMaterial3D> {
+    pub fn admit_pbr_material(&self, input: PbrMaterialDescriptor3D, previous: Option<&PbrMaterial3D>) -> PbrSourceResult3D<PbrMaterial3D> {
         let roles = input.roles;
         let req = input.required;
         let source = p::PbrMaterialSource3D {
-            identity: input.identity,
-            revision: input.revision,
-            base_rgba: input.base_rgba,
-            emissive_rgb: input.emissive_rgb,
-            normal_scale: input.normal_scale,
-            metallic: input.metallic,
-            roughness: input.roughness,
+            identity:           input.identity,
+            revision:           input.revision,
+            base_rgba:          input.base_rgba,
+            emissive_rgb:       input.emissive_rgb,
+            normal_scale:       input.normal_scale,
+            metallic:           input.metallic,
+            roughness:          input.roughness,
             occlusion_strength: input.occlusion_strength,
-            cutoff: input.cutoff,
-            double_sided: input.double_sided,
-            alpha_mode: match input.alpha_mode {
+            cutoff:             input.cutoff,
+            double_sided:       input.double_sided,
+            alpha_mode:         match input.alpha_mode {
                 PbrAlphaMode3D::Opaque => p::PbrAlphaMode3D::Opaque,
                 PbrAlphaMode3D::Mask => p::PbrAlphaMode3D::Mask,
             },
-            sampling: match input.sampling {
+            sampling:           match input.sampling {
                 PbrSamplingFamily3D::V1 => m::SamplingFamily3D::V1,
                 PbrSamplingFamily3D::V2 => m::SamplingFamily3D::V2,
             },
-            required: [
-                req.base,
-                req.normal,
-                req.metallic_roughness,
-                req.occlusion,
-                req.emissive,
-            ],
-            roles: [
-                roles.base,
-                roles.normal,
-                roles.metallic_roughness,
-                roles.occlusion,
-                roles.emissive,
-            ]
-            .map(|r| {
+            required:           [req.base, req.normal, req.metallic_roughness, req.occlusion, req.emissive],
+            roles:              [roles.base, roles.normal, roles.metallic_roughness, roles.occlusion, roles.emissive].map(|r| {
                 r.map(|r| match r {
-                    PbrRoleBinding3D::V1 { texture, sampler } => {
-                        p::PbrRoleBinding3D::V1 { texture, sampler }
-                    }
+                    PbrRoleBinding3D::V1 { texture, sampler } => p::PbrRoleBinding3D::V1 { texture, sampler },
                     PbrRoleBinding3D::V2 { texture, sampler } => p::PbrRoleBinding3D::V2 {
                         texture: texture.0,
                         sampler: sampler.0,
@@ -1134,9 +984,7 @@ impl Context3D {
                 })
             }),
         };
-        Ok(PbrMaterial3D(
-            self.register_pbr_material(source, previous.map(|h| &h.0))?,
-        ))
+        Ok(PbrMaterial3D(self.register_pbr_material(source, previous.map(|h| &h.0))?))
     }
     pub fn retire_pbr_material_source(&self, h: &PbrMaterial3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_pbr_material(&h.0)?)
@@ -1145,9 +993,9 @@ impl Context3D {
 
 #[derive(Debug, Clone)]
 pub struct PbrDrawPacket3D {
-    pub geometry: PbrGeometry3D,
-    pub material: PbrMaterial3D,
-    pub raster: RasterMode,
+    pub geometry:       PbrGeometry3D,
+    pub material:       PbrMaterial3D,
+    pub raster:         RasterMode,
     pub stable_ordinal: u64,
 }
 #[derive(Clone)]
@@ -1193,99 +1041,67 @@ impl PbrModelState3D {
     }
 }
 impl Context3D {
-    pub fn admit_pbr_snapshot(
-        &self,
-        revision: StructuralRevision,
-        packets: Vec<PbrDrawPacket3D>,
-    ) -> PbrSourceResult3D<PbrSnapshot3D> {
-        p::budget(
-            self,
-            super::PolicyBudget3D::DrawPacketsPerSnapshot,
-            packets.len() as u64,
-            u64::from(self.limits().policy.max_draw_packets_per_snapshot),
-        )?;
-        let _conversion = self.reserve_dynamic_storage(
-            0,
-            0,
-            0,
-            conversion_bytes(&[(
-                packets.len(),
-                std::mem::size_of::<s::MaterialPacketSource3D>(),
-            )])?,
-        )?;
+    pub fn admit_pbr_snapshot(&self, revision: StructuralRevision, packets: Vec<PbrDrawPacket3D>) -> PbrSourceResult3D<PbrSnapshot3D> {
+        p::budget(self, super::PolicyBudget3D::DrawPacketsPerSnapshot, packets.len() as u64, u64::from(self.limits().policy.max_draw_packets_per_snapshot))?;
+        let _conversion = self.reserve_dynamic_storage(0, 0, 0, conversion_bytes(&[(packets.len(), std::mem::size_of::<s::MaterialPacketSource3D>())])?)?;
         let packets = convert_slice(&packets, |p| s::MaterialPacketSource3D::PbrMaterial {
-            geometry: p.geometry.0.clone(),
-            material: p.material.0.clone(),
-            raster: p.raster,
+            geometry:       p.geometry.0.clone(),
+            material:       p.material.0.clone(),
+            raster:         p.raster,
             stable_ordinal: p.stable_ordinal,
         })?;
-        Ok(PbrSnapshot3D(
-            self.admit_material_snapshot(revision, packets)?,
-        ))
+        Ok(PbrSnapshot3D(self.admit_material_snapshot(revision, packets)?))
     }
-    pub fn admit_pbr_model(
-        &self,
-        snapshot: &PbrSnapshot3D,
-        revision: ModelRevision,
-        placements: Vec<ModelPlacement3>,
-    ) -> PbrSourceResult3D<PbrModelState3D> {
-        Ok(PbrModelState3D(self.admit_material_model(
-            snapshot.0.clone(),
-            revision,
-            placements,
-        )?))
+    pub fn admit_pbr_model(&self, snapshot: &PbrSnapshot3D, revision: ModelRevision, placements: Vec<ModelPlacement3>) -> PbrSourceResult3D<PbrModelState3D> {
+        Ok(PbrModelState3D(self.admit_material_model(snapshot.0.clone(), revision, placements)?))
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct PbrDirectionalLight3D {
     pub surface_to_source: [f64; 3],
-    pub irradiance: [f32; 3],
-    pub shadow_far_m: f64,
+    pub irradiance:        [f32; 3],
+    pub shadow_far_m:      f64,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct PbrPointLight3D {
-    pub position: WorldPoint3,
+    pub position:  WorldPoint3,
     pub intensity: [f32; 3],
-    pub radius_m: f64,
-    pub range_m: f64,
+    pub radius_m:  f64,
+    pub range_m:   f64,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct PbrSpotLight3D {
-    pub point: PbrPointLight3D,
+    pub point:            PbrPointLight3D,
     pub emitter_to_scene: [f64; 3],
-    pub inner_radians: f64,
-    pub outer_radians: f64,
+    pub inner_radians:    f64,
+    pub outer_radians:    f64,
 }
 impl From<PbrPointLight3D> for d::PointLight3D {
     fn from(v: PbrPointLight3D) -> Self {
         Self {
-            position: v.position,
+            position:  v.position,
             intensity: v.intensity,
-            radius_m: v.radius_m,
-            range_m: v.range_m,
+            radius_m:  v.radius_m,
+            range_m:   v.range_m,
         }
     }
 }
 #[derive(Debug, Clone)]
 pub struct PbrDirectDescriptor3D {
-    pub identity: u64,
-    pub revision: u64,
+    pub identity:              u64,
+    pub revision:              u64,
     pub meters_per_scene_unit: f64,
-    pub directional: Option<PbrDirectionalLight3D>,
-    pub points: Arc<[PbrPointLight3D]>,
-    pub spots: Arc<[PbrSpotLight3D]>,
+    pub directional:           Option<PbrDirectionalLight3D>,
+    pub points:                Arc<[PbrPointLight3D]>,
+    pub spots:                 Arc<[PbrSpotLight3D]>,
 }
 /// Immutable captured direct input. Complete scene admission performs the R-025
 /// validation against the exact captured geometry/model and complete HDR bound.
 #[derive(Clone)]
 pub struct PbrDirectSource3D(Arc<d::DirectSource3D>);
 impl PbrDirectSource3D {
-    pub fn capture(
-        input: PbrDirectDescriptor3D,
-        snapshot: &PbrSnapshot3D,
-        model: &PbrModelState3D,
-    ) -> PbrSourceResult3D<Self> {
+    pub fn capture(input: PbrDirectDescriptor3D, snapshot: &PbrSnapshot3D, model: &PbrModelState3D) -> PbrSourceResult3D<Self> {
         if input.points.len() > 4 || input.spots.len() > 4 {
             return Err(PbrSourceError3D::Direct {
                 field: "source slots",
@@ -1293,24 +1109,24 @@ impl PbrDirectSource3D {
             });
         }
         Ok(Self(Arc::new(d::DirectSource3D {
-            identity: input.identity,
-            revision: input.revision,
+            identity:              input.identity,
+            revision:              input.revision,
             meters_per_scene_unit: input.meters_per_scene_unit,
-            directional: input.directional.map(|v| d::Directional3D {
+            directional:           input.directional.map(|v| d::Directional3D {
                 surface_to_source: v.surface_to_source,
-                irradiance: v.irradiance,
-                shadow_far_m: v.shadow_far_m,
+                irradiance:        v.irradiance,
+                shadow_far_m:      v.shadow_far_m,
             }),
-            points: convert_slice(&input.points, |v| (*v).into())?.into(),
-            spots: convert_slice(&input.spots, |v| d::SpotLight3D {
-                point: v.point.into(),
+            points:                convert_slice(&input.points, |v| (*v).into())?.into(),
+            spots:                 convert_slice(&input.spots, |v| d::SpotLight3D {
+                point:            v.point.into(),
                 emitter_to_scene: v.emitter_to_scene,
-                inner_radians: v.inner_radians,
-                outer_radians: v.outer_radians,
+                inner_radians:    v.inner_radians,
+                outer_radians:    v.outer_radians,
             })?
             .into(),
-            snapshot: snapshot.0.clone(),
-            model: model.0.clone(),
+            snapshot:              snapshot.0.clone(),
+            model:                 model.0.clone(),
         })))
     }
     pub fn identity(&self) -> (u64, u64) {
@@ -1323,8 +1139,8 @@ impl PbrDirectSource3D {
 
 #[derive(Debug, Clone, Copy)]
 pub struct PbrHdrSource3D {
-    pub identity: u64,
-    pub revision: u64,
+    pub identity:    u64,
+    pub revision:    u64,
     pub exposure_ev: f32,
     /// Producer's complete material+direct+emission+E/G nonnegative RGB envelope.
     pub maximum_rgb: [f32; 3],
@@ -1332,10 +1148,10 @@ pub struct PbrHdrSource3D {
 #[derive(Clone)]
 pub struct PbrSceneDescriptor3D {
     pub snapshot: PbrSnapshot3D,
-    pub model: PbrModelState3D,
-    pub hdr: PbrHdrSource3D,
-    pub samples: super::SampleCount3D,
-    pub direct: Option<PbrDirectSource3D>,
+    pub model:    PbrModelState3D,
+    pub hdr:      PbrHdrSource3D,
+    pub samples:  super::SampleCount3D,
+    pub direct:   Option<PbrDirectSource3D>,
     pub indirect: Option<PbrIndirectSource3D>,
 }
 #[derive(Debug, Clone)]
@@ -1343,8 +1159,8 @@ pub struct PbrScene3D(pub(crate) Arc<p::MaterialSceneSource3D>);
 impl PbrScene3D {
     pub fn hdr(&self) -> PbrHdrSource3D {
         PbrHdrSource3D {
-            identity: self.0.hdr.identity,
-            revision: self.0.hdr.revision,
+            identity:    self.0.hdr.identity,
+            revision:    self.0.hdr.revision,
             exposure_ev: self.0.hdr.exposure_ev,
             maximum_rgb: self.0.hdr.maximum_rgb,
         }
@@ -1353,10 +1169,7 @@ impl PbrScene3D {
         self.0.direct.as_ref().map(|s| PbrDirectSource3D(s.clone()))
     }
     pub fn indirect(&self) -> Option<PbrIndirectSource3D> {
-        self.0
-            .indirect
-            .as_ref()
-            .map(|s| PbrIndirectSource3D(s.clone()))
+        self.0.indirect.as_ref().map(|s| PbrIndirectSource3D(s.clone()))
     }
     pub fn identity(&self) -> (u64, u64) {
         (self.0.hdr.identity, self.0.hdr.revision)
@@ -1371,14 +1184,7 @@ impl PbrScene3D {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub fn presence(&self) -> (bool, bool, bool) {
-        (
-            self.0.direct.is_some(),
-            self.0
-                .indirect
-                .as_ref()
-                .is_some_and(|i| i.environment.is_some()),
-            self.0.indirect.as_ref().is_some_and(|i| i.gi.is_some()),
-        )
+        (self.0.direct.is_some(), self.0.indirect.as_ref().is_some_and(|i| i.environment.is_some()), self.0.indirect.as_ref().is_some_and(|i| i.gi.is_some()))
     }
     pub fn samples(&self) -> u32 {
         self.0.samples
@@ -1387,19 +1193,19 @@ impl PbrScene3D {
 impl Context3D {
     pub fn admit_pbr_scene(&self, input: PbrSceneDescriptor3D) -> PbrSourceResult3D<PbrScene3D> {
         let source = p::MaterialSceneSource3D {
-            snapshot: input.snapshot.0,
-            model: input.model.0,
-            hdr: hdr::HdrSource3D {
-                identity: input.hdr.identity,
-                revision: input.hdr.revision,
+            snapshot:             input.snapshot.0,
+            model:                input.model.0,
+            hdr:                  hdr::HdrSource3D {
+                identity:    input.hdr.identity,
+                revision:    input.hdr.revision,
                 exposure_ev: input.hdr.exposure_ev,
                 maximum_rgb: input.hdr.maximum_rgb,
             },
-            samples: input.samples.value(),
-            direct: input.direct.map(|v| v.0),
-            indirect: input.indirect.map(|v| v.0),
+            samples:              input.samples.value(),
+            direct:               input.direct.map(|v| v.0),
+            indirect:             input.indirect.map(|v| v.0),
             #[cfg(test)]
-            observe: false,
+            observe:              false,
         };
         source.validate(self)?;
         Ok(PbrScene3D(Arc::new(source)))
@@ -1419,28 +1225,28 @@ pub enum PbrSourceReflectionAxis3D {
 }
 #[derive(Debug, Clone)]
 pub struct PbrProducerEvidence3D {
-    pub original_identity: u64,
-    pub original_revision: u64,
-    pub producer_identity: u64,
-    pub producer_revision: u64,
-    pub evidence_identity: u64,
-    pub world_identity: u64,
-    pub original_handedness: Option<PbrOriginalHandedness3D>,
+    pub original_identity:     u64,
+    pub original_revision:     u64,
+    pub producer_identity:     u64,
+    pub producer_revision:     u64,
+    pub evidence_identity:     u64,
+    pub world_identity:        u64,
+    pub original_handedness:   Option<PbrOriginalHandedness3D>,
     pub handedness_correction: Option<PbrSourceReflectionAxis3D>,
-    pub original_to_world: Option<Orientation3>,
-    pub integration_work: u64,
-    pub absolute_error_bound: f64,
+    pub original_to_world:     Option<Orientation3>,
+    pub integration_work:      u64,
+    pub absolute_error_bound:  f64,
 }
 impl PbrProducerEvidence3D {
     fn private(self, derivation: i::SourceDerivation3D) -> Arc<i::ProducerEvidence3D> {
         Arc::new(i::ProducerEvidence3D {
-            original_identity: self.original_identity,
-            original_revision: self.original_revision,
-            producer_identity: self.producer_identity,
-            producer_revision: self.producer_revision,
-            evidence_identity: self.evidence_identity,
-            world_identity: self.world_identity,
-            original_handedness: self.original_handedness.map(|h| match h {
+            original_identity:     self.original_identity,
+            original_revision:     self.original_revision,
+            producer_identity:     self.producer_identity,
+            producer_revision:     self.producer_revision,
+            evidence_identity:     self.evidence_identity,
+            world_identity:        self.world_identity,
+            original_handedness:   self.original_handedness.map(|h| match h {
                 PbrOriginalHandedness3D::Right => i::OriginalHandedness3D::Right,
                 PbrOriginalHandedness3D::Left => i::OriginalHandedness3D::Left,
             }),
@@ -1449,10 +1255,10 @@ impl PbrProducerEvidence3D {
                 PbrSourceReflectionAxis3D::Y => i::SourceReflectionAxis3D::Y,
                 PbrSourceReflectionAxis3D::Z => i::SourceReflectionAxis3D::Z,
             }),
-            original_to_world: self.original_to_world,
-            integration_work: self.integration_work,
-            absolute_error_bound: self.absolute_error_bound,
-            derivation: Arc::new(derivation),
+            original_to_world:     self.original_to_world,
+            integration_work:      self.integration_work,
+            absolute_error_bound:  self.absolute_error_bound,
+            derivation:            Arc::new(derivation),
         })
     }
 }
@@ -1461,7 +1267,7 @@ impl PbrProducerEvidence3D {
 #[derive(Clone)]
 pub struct PbrEnvironmentInput3D {
     evidence: Arc<i::ProducerEvidence3D>,
-    bits: [Arc<[u16]>; 3],
+    bits:     [Arc<[u16]>; 3],
 }
 impl PbrEnvironmentInput3D {
     pub fn capture(
@@ -1477,10 +1283,7 @@ impl PbrEnvironmentInput3D {
             reference_observations,
             derived: derived.each_ref().map(Arc::downgrade),
         });
-        Self {
-            evidence,
-            bits: derived,
-        }
+        Self { evidence, bits: derived }
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1536,14 +1339,7 @@ impl Context3D {
         assets: [Option<PbrEnvironmentAsset3D>; 3],
         sampler: Option<SamplerHandle>,
     ) -> PbrSourceResult3D<PbrEnvironment3D> {
-        Ok(PbrEnvironment3D(Arc::new(
-            i::EnvironmentSource3D::from_handles(
-                self,
-                input.evidence.clone(),
-                assets.map(|v| v.map(|v| v.0)),
-                sampler,
-            )?,
-        )))
+        Ok(PbrEnvironment3D(Arc::new(i::EnvironmentSource3D::from_handles(self, input.evidence.clone(), assets.map(|v| v.map(|v| v.0)), sampler)?)))
     }
     pub fn retire_pbr_environment_asset(&self, h: &PbrEnvironmentAsset3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_environment_asset(&h.0)?)
@@ -1571,25 +1367,25 @@ impl PbrTransportInput3D {
 }
 #[derive(Clone)]
 pub struct PbrGiDependencies3D {
-    pub snapshot: PbrSnapshot3D,
-    pub model: PbrModelState3D,
-    pub direct: Option<PbrDirectSource3D>,
-    pub environment: Option<PbrEnvironment3D>,
+    pub snapshot:            PbrSnapshot3D,
+    pub model:               PbrModelState3D,
+    pub direct:              Option<PbrDirectSource3D>,
+    pub environment:         Option<PbrEnvironment3D>,
     pub visibility_revision: u64,
 }
 #[derive(Clone)]
 pub struct PbrGiDescriptor3D {
-    pub identity: u64,
-    pub revision: u64,
-    pub packet: u64,
-    pub patch: u64,
-    pub evidence: PbrTransportInput3D,
-    pub dependencies: PbrGiDependencies3D,
+    pub identity:         u64,
+    pub revision:         u64,
+    pub packet:           u64,
+    pub patch:            u64,
+    pub evidence:         PbrTransportInput3D,
+    pub dependencies:     PbrGiDependencies3D,
     pub transport_source: u64,
-    pub first_transport: u64,
+    pub first_transport:  u64,
     pub second_transport: u64,
     /// WORLD +X,-X,+Y,-Y,+Z,-Z RGB, excluding L0.
-    pub lobes: [[f32; 3]; 6],
+    pub lobes:            [[f32; 3]; 6],
 }
 #[derive(Debug, Clone)]
 pub struct PbrGi3D(i::GiHandle3D);
@@ -1597,11 +1393,11 @@ pub struct PbrGi3D(i::GiHandle3D);
 pub struct PbrIndirectSource3D(Arc<i::IndirectSource3D>);
 #[derive(Clone)]
 pub struct PbrIndirectDescriptor3D {
-    pub identity: u64,
-    pub revision: u64,
-    pub world_identity: u64,
-    pub environment: Option<PbrEnvironment3D>,
-    pub gi: Option<Arc<[Option<PbrGi3D>]>>,
+    pub identity:            u64,
+    pub revision:            u64,
+    pub world_identity:      u64,
+    pub environment:         Option<PbrEnvironment3D>,
+    pub gi:                  Option<Arc<[Option<PbrGi3D>]>>,
     pub visibility_revision: u64,
 }
 impl PbrIndirectSource3D {
@@ -1612,10 +1408,7 @@ impl PbrIndirectSource3D {
         self.0.visibility_revision
     }
     pub fn environment(&self) -> Option<PbrEnvironment3D> {
-        self.0
-            .environment
-            .as_ref()
-            .map(|s| PbrEnvironment3D(s.clone()))
+        self.0.environment.as_ref().map(|s| PbrEnvironment3D(s.clone()))
     }
     pub fn identity(&self) -> (u64, u64) {
         (self.0.identity, self.0.revision)
@@ -1625,40 +1418,31 @@ impl PbrIndirectSource3D {
     }
 }
 impl Context3D {
-    pub fn admit_pbr_gi(
-        &self,
-        input: PbrGiDescriptor3D,
-        previous: Option<&PbrGi3D>,
-    ) -> PbrSourceResult3D<PbrGi3D> {
+    pub fn admit_pbr_gi(&self, input: PbrGiDescriptor3D, previous: Option<&PbrGi3D>) -> PbrSourceResult3D<PbrGi3D> {
         let deps = input.dependencies;
         let source = i::GiSource3D {
-            identity: input.identity,
-            revision: input.revision,
-            packet: input.packet,
-            patch: input.patch,
-            evidence: input.evidence.0,
-            dependencies: i::GiDependencies3D {
-                snapshot: deps.snapshot.0,
-                model: deps.model.0,
-                direct: deps.direct.map(|v| v.0),
-                environment: deps.environment.map(|v| v.0),
+            identity:         input.identity,
+            revision:         input.revision,
+            packet:           input.packet,
+            patch:            input.patch,
+            evidence:         input.evidence.0,
+            dependencies:     i::GiDependencies3D {
+                snapshot:            deps.snapshot.0,
+                model:               deps.model.0,
+                direct:              deps.direct.map(|v| v.0),
+                environment:         deps.environment.map(|v| v.0),
                 visibility_revision: deps.visibility_revision,
             },
             transport_source: input.transport_source,
-            first_transport: input.first_transport,
+            first_transport:  input.first_transport,
             second_transport: input.second_transport,
-            lobes: input.lobes,
+            lobes:            input.lobes,
         };
-        Ok(PbrGi3D(
-            self.register_gi_source(source, previous.map(|h| &h.0))?,
-        ))
+        Ok(PbrGi3D(self.register_gi_source(source, previous.map(|h| &h.0))?))
     }
     /// Captures concrete leases; complete scene admission checks all independent
     /// geometry/material/model/light/E/visibility dependencies and the full bound.
-    pub fn capture_pbr_indirect(
-        &self,
-        input: PbrIndirectDescriptor3D,
-    ) -> PbrSourceResult3D<PbrIndirectSource3D> {
+    pub fn capture_pbr_indirect(&self, input: PbrIndirectDescriptor3D) -> PbrSourceResult3D<PbrIndirectSource3D> {
         let gi = input
             .gi
             .map(|items| {
@@ -1668,25 +1452,13 @@ impl Context3D {
                     items.len() as u64,
                     u64::from(self.limits().policy.max_draw_packets_per_snapshot),
                 )?;
-                let _conversion = self.reserve_dynamic_storage(
-                    0,
-                    0,
-                    0,
-                    conversion_bytes(&[(
-                        items.len(),
-                        std::mem::size_of::<Option<i::GiLease3D>>(),
-                    )])?,
-                )?;
+                let _conversion = self.reserve_dynamic_storage(0, 0, 0, conversion_bytes(&[(items.len(), std::mem::size_of::<Option<i::GiLease3D>>())])?)?;
                 let mut leases = Vec::new();
-                leases.try_reserve_exact(items.len()).map_err(|_| {
-                    PbrSourceError3D::Association("bounded indirect adapter storage unavailable")
-                })?;
+                leases
+                    .try_reserve_exact(items.len())
+                    .map_err(|_| PbrSourceError3D::Association("bounded indirect adapter storage unavailable"))?;
                 for item in items.iter() {
-                    leases.push(
-                        item.as_ref()
-                            .map(|v| self.lease_gi_source(&v.0))
-                            .transpose()?,
-                    );
+                    leases.push(item.as_ref().map(|v| self.lease_gi_source(&v.0)).transpose()?);
                 }
                 Ok::<Arc<[_]>, PbrSourceError3D>(leases.into())
             })

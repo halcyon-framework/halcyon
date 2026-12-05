@@ -14,8 +14,7 @@
 //! Each sample must produce at least one glyph and no glyph ID zero.
 
 use halcyon::core::text_shaper::{ShapedCluster, TextDirection, TextShaper};
-use std::process::ExitCode;
-use std::sync::Arc;
+use std::{process::ExitCode, sync::Arc};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -35,22 +34,12 @@ fn main() -> ExitCode {
         "hebrew" => (
             "assets/fonts/Noto/NotoSansHebrew-Regular.ttf",
             "NotoSansHebrew-Regular",
-            vec![
-                ("שלום", "Hello"),
-                ("עולם", "World"),
-                ("עברית", "Hebrew"),
-                ("מה שלומך", "How are you"),
-            ],
+            vec![("שלום", "Hello"), ("עולם", "World"), ("עברית", "Hebrew"), ("מה שלומך", "How are you")],
         ),
         "devanagari" => (
             "assets/fonts/Noto/NotoSansDevanagari-Regular.ttf",
             "NotoSansDevanagari-Regular",
-            vec![
-                ("नमस्ते", "Hello"),
-                ("हिंदी", "Hindi"),
-                ("देवनागरी", "Devanagari"),
-                ("भारत", "India"),
-            ],
+            vec![("नमस्ते", "Hello"), ("हिंदी", "Hindi"), ("देवनागरी", "Devanagari"), ("भारत", "India")],
         ),
         "latin" => (
             "assets/fonts/Noto/NotoSans-Regular.ttf",
@@ -63,10 +52,7 @@ fn main() -> ExitCode {
             ],
         ),
         _ => {
-            eprintln!(
-                "Unknown font: {}. Use: arabic, hebrew, devanagari, latin",
-                font_choice
-            );
+            eprintln!("Unknown font: {}. Use: arabic, hebrew, devanagari, latin", font_choice);
             return ExitCode::FAILURE;
         }
     };
@@ -141,35 +127,17 @@ fn print_shaping_result(text: &str, direction: TextDirection, clusters: &[Shaped
 
     println!();
     println!("Glyph details:");
-    println!(
-        "  {:>4}  {:>6}  {:>8}  {:>8}  {:>8}  {}",
-        "idx", "glyph", "x_off", "y_off", "advance", "cluster"
-    );
-    println!(
-        "  {:─>4}  {:─>6}  {:─>8}  {:─>8}  {:─>8}  {:─>7}",
-        "", "", "", "", "", ""
-    );
+    println!("  {:>4}  {:>6}  {:>8}  {:>8}  {:>8}  {}", "idx", "glyph", "x_off", "y_off", "advance", "cluster");
+    println!("  {:─>4}  {:─>6}  {:─>8}  {:─>8}  {:─>8}  {:─>7}", "", "", "", "", "", "");
 
     for (i, c) in clusters.iter().enumerate() {
         let glyph_marker = if c.glyph_id == 0 { "⚠" } else { " " };
-        println!(
-            "  {:>4}  {:>5}{} {:>8.2}  {:>8.2}  {:>8.2}  {:>7}",
-            i,
-            c.glyph_id,
-            glyph_marker,
-            c.x_offset_phys,
-            c.y_offset_phys,
-            c.advance_phys,
-            c.cluster
-        );
+        println!("  {:>4}  {:>5}{} {:>8.2}  {:>8.2}  {:>8.2}  {:>7}", i, c.glyph_id, glyph_marker, c.x_offset_phys, c.y_offset_phys, c.advance_phys, c.cluster);
     }
 
     if missing_count > 0 {
         println!();
-        println!(
-            "ERROR: {} glyphs with glyph_id=0 (missing/unsupported)",
-            missing_count
-        );
+        println!("ERROR: {} glyphs with glyph_id=0 (missing/unsupported)", missing_count);
         return false;
     }
 

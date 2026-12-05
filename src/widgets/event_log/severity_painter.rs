@@ -1,19 +1,23 @@
 // SPEC-HAL-312 §8.1: Severity Column Rendering
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::math::RectF;
-use crate::core::paint::Color;
-use crate::core::text_engine::GlyphRun;
-use crate::core::widget::PaintContext;
-use crate::widgets::list_view::{CellPainter, DefaultCellPainter};
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::data_adapter::{CellValue, ValueState};
-use crate::widgets::tabular_view::row::RowId;
+use crate::{
+    core::{math::RectF, paint::Color, text_engine::GlyphRun, widget::PaintContext},
+    widgets::{
+        list_view::{CellPainter, DefaultCellPainter},
+        tabular_view::{
+            column::ColumnId,
+            data_adapter::{CellValue, ValueState},
+            row::RowId,
+        },
+    },
+};
 
-use super::data_source::{EventLogDataSource, SeverityLookup};
-use super::types::EventLogLevel;
+use super::{
+    data_source::{EventLogDataSource, SeverityLookup},
+    types::EventLogLevel,
+};
 
 /// Paints all EventLog cells.
 ///
@@ -23,12 +27,12 @@ use super::types::EventLogLevel;
 /// in the expansion region.
 /// FORBID-312A-PAINT-TIME-STATE: Only reads from the source — never mutates.
 pub struct EventLogCellPainter {
-    severity_column: ColumnId,
+    severity_column:  ColumnId,
     timestamp_column: ColumnId,
-    source_column: ColumnId,
-    message_column: ColumnId,
-    source: Rc<RefCell<EventLogDataSource>>,
-    default: DefaultCellPainter,
+    source_column:    ColumnId,
+    message_column:   ColumnId,
+    source:           Rc<RefCell<EventLogDataSource>>,
+    default:          DefaultCellPainter,
 }
 
 impl EventLogCellPainter {
@@ -51,11 +55,11 @@ impl EventLogCellPainter {
 
     fn level_color(level: EventLogLevel) -> Color {
         match level {
-            EventLogLevel::Trace => Color::from_hex(0x7F8C8D), // muted gray
-            EventLogLevel::Debug => Color::from_hex(0x95A5A6), // lighter gray
-            EventLogLevel::Info => Color::from_hex(0x3498DB),  // blue
-            EventLogLevel::Warning => Color::from_hex(0xF39C12), // amber
-            EventLogLevel::Error => Color::from_hex(0xE74C3C), // red
+            EventLogLevel::Trace => Color::from_hex(0x7F8C8D),    // muted gray
+            EventLogLevel::Debug => Color::from_hex(0x95A5A6),    // lighter gray
+            EventLogLevel::Info => Color::from_hex(0x3498DB),     // blue
+            EventLogLevel::Warning => Color::from_hex(0xF39C12),  // amber
+            EventLogLevel::Error => Color::from_hex(0xE74C3C),    // red
             EventLogLevel::Critical => Color::from_hex(0xE74C3C), // red (filled + bold in later phase)
         }
     }
@@ -101,32 +105,14 @@ impl CellPainter for EventLogCellPainter {
             if let Some(level) = level {
                 self.paint_severity_indicator(cx, rect, level);
             }
-        } else if column_id == self.timestamp_column
-            || column_id == self.source_column
-            || column_id == self.message_column
-        {
+        } else if column_id == self.timestamp_column || column_id == self.source_column || column_id == self.message_column {
             drop(source);
-            self.default.paint_cell(
-                cx,
-                rect,
-                row_id,
-                column_id,
-                value,
-                shaped,
-                selected,
-                font_size,
-                text_padding,
-            );
+            self.default
+                .paint_cell(cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding);
         }
     }
 
-    fn paint_expansion(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        row_id: RowId,
-        column_id: ColumnId,
-    ) {
+    fn paint_expansion(&self, cx: &mut PaintContext, rect: RectF, row_id: RowId, column_id: ColumnId) {
         // Severity column: paint a vertical colored band spanning the expansion height.
         if column_id == self.severity_column {
             let source = self.source.borrow();

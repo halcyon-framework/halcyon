@@ -1,17 +1,13 @@
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::order_book::{BookLevel, BookSide, LevelClassification};
-use halcyon::plot::{
-    BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    MarketDetailLink, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotPath, PlotRegion,
-    PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor,
-    TagLine, ViewState,
+use halcyon::{
+    core::{app::ScreenFrameContext, layout::FlexParams, paint::Color, widget_tree::NodeId},
+    model::order_book::{BookLevel, BookSide, LevelClassification},
+    plot::{
+        BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries, MarketDetailLink, Plot, PlotBezier, PlotCircle, PlotLine,
+        PlotLineStyle, PlotPath, PlotRegion, PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor, TagLine, ViewState,
+    },
+    widgets::{AlignedOrderBook, AlignedOrderBookRowLayout},
 };
-use halcyon::widgets::{AlignedOrderBook, AlignedOrderBookRowLayout};
-use std::sync::Arc;
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::*;
 
@@ -39,12 +35,12 @@ fn rand_f64(state: &mut u64) -> f64 {
 }
 
 struct LiveState {
-    candles: Vec<RenderCandle>,
-    volumes: Vec<BarPoint>,
-    ema: Vec<halcyon::plot::LinePoint>,
-    rng: u64,
+    candles:     Vec<RenderCandle>,
+    volumes:     Vec<BarPoint>,
+    ema:         Vec<halcyon::plot::LinePoint>,
+    rng:         u64,
     last_candle: Instant,
-    price: f64,
+    price:       f64,
 }
 
 impl LiveState {
@@ -102,16 +98,12 @@ impl LiveState {
             .enumerate()
             .map(|(i, c)| {
                 let idx = i as u64;
-                let mut z1 = idx
-                    .wrapping_mul(0x9E3779B97F4A7C15)
-                    .wrapping_add(0x6A09E667F3BCC908);
+                let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
                 z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z1 = z1 ^ (z1 >> 31);
 
-                let mut z2 = idx
-                    .wrapping_mul(0x517CC1B727220A95)
-                    .wrapping_add(0x9E3779B97F4A7C15);
+                let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
                 z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z2 = z2 ^ (z2 >> 31);
@@ -119,11 +111,7 @@ impl LiveState {
                 let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
                 let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
                 let vol = 0.1 + rand_vol * 0.9;
-                let buy_ratio = if c.is_up {
-                    0.4 + rand_ratio * 0.5
-                } else {
-                    0.1 + rand_ratio * 0.5
-                };
+                let buy_ratio = if c.is_up { 0.4 + rand_ratio * 0.5 } else { 0.1 + rand_ratio * 0.5 };
 
                 let (r, g, b) = if buy_ratio >= 0.5 {
                     let t = (buy_ratio - 0.5) * 2.0;
@@ -135,14 +123,9 @@ impl LiveState {
 
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 BarPoint {
-                    x: mid_x,
-                    y: vol,
-                    color: Some(Color::from_linear(
-                        r as f32,
-                        g as f32,
-                        b as f32,
-                        VOLUME_BAR_ALPHA,
-                    )),
+                    x:     mid_x,
+                    y:     vol,
+                    color: Some(Color::from_linear(r as f32, g as f32, b as f32, VOLUME_BAR_ALPHA)),
                 }
             })
             .collect()
@@ -170,23 +153,13 @@ impl LiveState {
     fn view_state_for_latest(&self) -> ViewState {
         let visible_count = 100usize;
         let n = self.candles.len();
-        let start = if n > visible_count {
-            n - visible_count
-        } else {
-            0
-        };
+        let start = if n > visible_count { n - visible_count } else { 0 };
 
         let x_min = self.candles[start].x_open;
         let x_max = self.candles.last().unwrap().x_close + CANDLE_INTERVAL * 2.0;
 
-        let y_min = self.candles[start..]
-            .iter()
-            .map(|c| c.low)
-            .fold(f64::INFINITY, f64::min);
-        let y_max = self.candles[start..]
-            .iter()
-            .map(|c| c.high)
-            .fold(f64::NEG_INFINITY, f64::max);
+        let y_min = self.candles[start..].iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
+        let y_max = self.candles[start..].iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
         let y_pad = (y_max - y_min) * 0.08;
 
         let mut vs = ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad);
@@ -195,17 +168,11 @@ impl LiveState {
     }
 
     fn data_x_max(&self) -> f64 {
-        self.candles
-            .last()
-            .map(|c| c.x_close)
-            .unwrap_or(CANDLE_INTERVAL)
+        self.candles.last().map(|c| c.x_close).unwrap_or(CANDLE_INTERVAL)
     }
 }
 
-fn spawn_ticker(
-    tx: crossbeam_channel::Sender<DataUpdate>,
-    initial_state: LiveState,
-) -> std::thread::JoinHandle<()> {
+fn spawn_ticker(tx: crossbeam_channel::Sender<DataUpdate>, initial_state: LiveState) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("live-ticker".into())
         .spawn(move || {
@@ -238,7 +205,7 @@ fn spawn_ticker(
                     if tx
                         .send(DataUpdate::AppendCandle {
                             series_index: SERIES_CANDLE,
-                            candle: new_candle,
+                            candle:       new_candle,
                         })
                         .is_err()
                     {
@@ -246,9 +213,7 @@ fn spawn_ticker(
                     }
 
                     let bar_idx = state.candles.len() as u64 - 1;
-                    let mut z1 = bar_idx
-                        .wrapping_mul(0x9E3779B97F4A7C15)
-                        .wrapping_add(0x6A09E667F3BCC908);
+                    let mut z1 = bar_idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
                     z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                     z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
                     z1 = z1 ^ (z1 >> 31);
@@ -256,15 +221,15 @@ fn spawn_ticker(
                     let vol = 0.1 + rand_vol * 0.9;
                     let mid_x = (x_open + x_close) / 2.0;
                     let new_vol = BarPoint {
-                        x: mid_x,
-                        y: vol,
+                        x:     mid_x,
+                        y:     vol,
                         color: Some(Color::from_linear(0.3, 0.4, 0.1, VOLUME_BAR_ALPHA)),
                     };
                     state.volumes.push(new_vol);
                     if tx
                         .send(DataUpdate::AppendBarPoint {
                             series_index: SERIES_VOL,
-                            point: new_vol,
+                            point:        new_vol,
                         })
                         .is_err()
                     {
@@ -281,7 +246,7 @@ fn spawn_ticker(
                     if tx
                         .send(DataUpdate::AppendLinePoint {
                             series_index: SERIES_EMA,
-                            point: ema_point,
+                            point:        ema_point,
                         })
                         .is_err()
                     {
@@ -294,11 +259,7 @@ fn spawn_ticker(
                 state.price += step;
 
                 let candle = state.candles.last_mut().unwrap();
-                let open = if candle.is_up {
-                    candle.body_bottom
-                } else {
-                    candle.body_top
-                };
+                let open = if candle.is_up { candle.body_bottom } else { candle.body_top };
                 let close = state.price;
                 let body_top = open.max(close);
                 let body_bottom = open.min(close);
@@ -320,7 +281,7 @@ fn spawn_ticker(
                 if tx
                     .send(DataUpdate::UpdateLastCandle {
                         series_index: SERIES_CANDLE,
-                        candle: candle_snapshot,
+                        candle:       candle_snapshot,
                     })
                     .is_err()
                 {
@@ -328,18 +289,12 @@ fn spawn_ticker(
                 }
 
                 if let Some(vol) = state.volumes.last_mut() {
-                    let mut z2 = bar_idx
-                        .wrapping_mul(0x517CC1B727220A95)
-                        .wrapping_add(0x9E3779B97F4A7C15);
+                    let mut z2 = bar_idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
                     z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                     z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
                     z2 = z2 ^ (z2 >> 31);
                     let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
-                    let buy_ratio = if candle_is_up {
-                        0.4 + rand_ratio * 0.5
-                    } else {
-                        0.1 + rand_ratio * 0.5
-                    };
+                    let buy_ratio = if candle_is_up { 0.4 + rand_ratio * 0.5 } else { 0.1 + rand_ratio * 0.5 };
                     let (rv, gv, bv) = if buy_ratio >= 0.5 {
                         let t = (buy_ratio - 0.5) * 2.0;
                         (0.4 * (1.0 - t), 0.3 + 0.5 * t, 0.4 * (1.0 - t) * 0.3)
@@ -347,16 +302,11 @@ fn spawn_ticker(
                         let t = buy_ratio * 2.0;
                         (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
                     };
-                    vol.color = Some(Color::from_linear(
-                        rv as f32,
-                        gv as f32,
-                        bv as f32,
-                        VOLUME_BAR_ALPHA,
-                    ));
+                    vol.color = Some(Color::from_linear(rv as f32, gv as f32, bv as f32, VOLUME_BAR_ALPHA));
                     if tx
                         .send(DataUpdate::UpdateLastBarPoint {
                             series_index: SERIES_VOL,
-                            point: *vol,
+                            point:        *vol,
                         })
                         .is_err()
                     {
@@ -364,18 +314,14 @@ fn spawn_ticker(
                     }
                 }
 
-                let previous_ema = if state.ema.len() > 1 {
-                    state.ema[state.ema.len() - 2].y
-                } else {
-                    candle_body_bottom
-                };
+                let previous_ema = if state.ema.len() > 1 { state.ema[state.ema.len() - 2].y } else { candle_body_bottom };
                 if let Some(current_ema) = state.ema.last_mut() {
                     let k = 2.0 / (EMA_PERIOD as f64 + 1.0);
                     current_ema.y = close * k + previous_ema * (1.0 - k);
                     if tx
                         .send(DataUpdate::UpdateLastLinePoint {
                             series_index: SERIES_EMA,
-                            point: *current_ema,
+                            point:        *current_ema,
                         })
                         .is_err()
                     {
@@ -403,11 +349,7 @@ fn spawn_ticker(
 
 impl ShowcaseScreen {
     pub(super) fn build_plot(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let gpu = cx
-            .app
-            .gpu_resources()
-            .expect("GpuResources not available")
-            .clone();
+        let gpu = cx.app.gpu_resources().expect("GpuResources not available").clone();
         let render_pool = self
             .plot_render_pool
             .get_or_insert_with(|| Arc::new(halcyon::plot::PlotRenderPool::new()))
@@ -422,24 +364,24 @@ impl ShowcaseScreen {
         let bids = BookSide {
             levels: (0..24)
                 .map(|index| BookLevel {
-                    price: book_mid - book_tick * (index + 1) as f64,
-                    quantity: 0.05 + ((index * 37 % 101) as f64 / 33.0),
-                    cumulative: 0.0,
-                    order_count: None,
+                    price:          book_mid - book_tick * (index + 1) as f64,
+                    quantity:       0.05 + ((index * 37 % 101) as f64 / 33.0),
+                    cumulative:     0.0,
+                    order_count:    None,
                     classification: LevelClassification::Normal,
-                    metadata: vec![format!("bid source level {}", index + 1)],
+                    metadata:       vec![format!("bid source level {}", index + 1)],
                 })
                 .collect(),
         };
         let asks = BookSide {
             levels: (0..24)
                 .map(|index| BookLevel {
-                    price: book_mid + book_tick * (index + 1) as f64,
-                    quantity: 0.05 + ((index * 53 % 97) as f64 / 31.0),
-                    cumulative: 0.0,
-                    order_count: None,
+                    price:          book_mid + book_tick * (index + 1) as f64,
+                    quantity:       0.05 + ((index * 53 % 97) as f64 / 31.0),
+                    cumulative:     0.0,
+                    order_count:    None,
                     classification: LevelClassification::Normal,
-                    metadata: vec![format!("ask source level {}", index + 1)],
+                    metadata:       vec![format!("ask source level {}", index + 1)],
                 })
                 .collect(),
         };
@@ -447,10 +389,7 @@ impl ShowcaseScreen {
         let mut candle_series = CandleSeries::new();
         candle_series.set_candles(live.candles.clone());
 
-        let mut vol_bars = BarSeries::new()
-            .with_viewport_fraction(0.12)
-            .with_z_order(50)
-            .with_auto_scale_y(false);
+        let mut vol_bars = BarSeries::new().with_viewport_fraction(0.12).with_z_order(50).with_auto_scale_y(false);
         vol_bars.set_points(live.volumes.clone());
 
         let mut ema_line = LineSeries::new().with_z_order(10);
@@ -466,11 +405,7 @@ impl ShowcaseScreen {
                 let total_mins = (val / 60.0) as i64;
                 let hours = total_mins / 60;
                 let mins = total_mins % 60;
-                if hours > 0 {
-                    format!("{}h{:02}", hours, mins)
-                } else {
-                    format!("{}m", mins)
-                }
+                if hours > 0 { format!("{}h{:02}", hours, mins) } else { format!("{}m", mins) }
             })),
             ..LabelConfig::default()
         };
@@ -491,18 +426,13 @@ impl ShowcaseScreen {
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
             .with_label_config(Some(label_config))
-            .with_title(
-                "MOCK \u{00b7} 1s \u{00b7} Drag: time pan \u{00b7} Space+drag: time/price pan",
-            )
+            .with_title("MOCK \u{00b7} 1s \u{00b7} Drag: time pan \u{00b7} Space+drag: time/price pan")
             .with_price_level(PriceLevel {
                 id: 1,
                 y: 101.0,
                 color: Color::from_hex(0x2ECC71).with_alpha(0.85),
                 line_style: PriceLevelLine::Dashed,
-                tag: vec![
-                    TagLine::new("BUY 101.00"),
-                    TagLine::new("Grid-A #1").dimmed(),
-                ],
+                tag: vec![TagLine::new("BUY 101.00"), TagLine::new("Grid-A #1").dimmed()],
                 draggable: true,
                 ..Default::default()
             })
@@ -511,10 +441,7 @@ impl ShowcaseScreen {
                 y: 98.5,
                 color: Color::from_hex(0xF05454).with_alpha(0.85),
                 line_style: PriceLevelLine::Solid,
-                tag: vec![
-                    TagLine::new("SELL 98.50"),
-                    TagLine::new("Stop Loss").dimmed(),
-                ],
+                tag: vec![TagLine::new("SELL 98.50"), TagLine::new("Stop Loss").dimmed()],
                 draggable: true,
                 ..Default::default()
             })
@@ -527,31 +454,31 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_tag(PlotTag {
-                id: 100,
-                x: 5400.0,
-                y: 100.5,
-                tag: vec![TagLine::new("Entry"), TagLine::new("100.50").dimmed()],
-                color: Color::from_hex(0x2ECC71).with_alpha(0.9),
+                id:     100,
+                x:      5400.0,
+                y:      100.5,
+                tag:    vec![TagLine::new("Entry"), TagLine::new("100.50").dimmed()],
+                color:  Color::from_hex(0x2ECC71).with_alpha(0.9),
                 anchor: TagAnchor::Above,
             })
             .with_tag(PlotTag {
-                id: 101,
-                x: 9000.0,
-                y: 99.0,
-                tag: vec![TagLine::new("Signal: RSI Div")],
-                color: Color::from_hex(0xE6B422).with_alpha(0.9),
+                id:     101,
+                x:      9000.0,
+                y:      99.0,
+                tag:    vec![TagLine::new("Signal: RSI Div")],
+                color:  Color::from_hex(0xE6B422).with_alpha(0.9),
                 anchor: TagAnchor::Below,
             })
             .with_region(PlotRegion {
-                id: 1000,
-                x_min: None,
-                x_max: None,
-                y_min: Some(99.0),
-                y_max: Some(101.0),
-                fill_color: Color::from_srgb(0.3, 0.5, 1.0, 0.06),
+                id:           1000,
+                x_min:        None,
+                x_max:        None,
+                y_min:        Some(99.0),
+                y_max:        Some(101.0),
+                fill_color:   Color::from_srgb(0.3, 0.5, 1.0, 0.06),
                 border_color: Some(Color::from_srgb(0.3, 0.5, 1.0, 0.15)),
-                label: Some("Active Range".into()),
-                group: Some("ranges".into()),
+                label:        Some("Active Range".into()),
+                group:        Some("ranges".into()),
             })
             .with_circle(PlotCircle {
                 id: 1,
@@ -579,10 +506,7 @@ impl ShowcaseScreen {
                 y2: 101.0,
                 color: Color::from_hex(0xF1C40F).with_alpha(0.8),
                 width: 1.5,
-                line_style: PlotLineStyle::Dashed {
-                    dash: 6.0,
-                    gap: 3.0,
-                },
+                line_style: PlotLineStyle::Dashed { dash: 6.0, gap: 3.0 },
                 arrow_end: true,
                 ..PlotLine::default()
             })
@@ -614,41 +538,38 @@ impl ShowcaseScreen {
                 b
             })
             .with_styled_path(PlotStyledPath {
-                id: 300,
+                id:       300,
                 segments: vec![
                     StyledSegment {
-                        x: 250.0,
-                        y: 100.5,
-                        color: Color::from_hex(0x888888).with_alpha(0.6),
-                        width: 1.0,
-                        line_style: PlotLineStyle::Dashed {
-                            dash: 4.0,
-                            gap: 2.0,
-                        },
+                        x:          250.0,
+                        y:          100.5,
+                        color:      Color::from_hex(0x888888).with_alpha(0.6),
+                        width:      1.0,
+                        line_style: PlotLineStyle::Dashed { dash: 4.0, gap: 2.0 },
                     },
                     StyledSegment {
-                        x: 400.0,
-                        y: 100.8,
-                        color: Color::from_hex(0x3498DB).with_alpha(0.8),
-                        width: 1.5,
+                        x:          400.0,
+                        y:          100.8,
+                        color:      Color::from_hex(0x3498DB).with_alpha(0.8),
+                        width:      1.5,
                         line_style: PlotLineStyle::Solid,
                     },
                     StyledSegment {
-                        x: 550.0,
-                        y: 101.2,
-                        color: Color::from_hex(0x2ECC71).with_alpha(0.9),
-                        width: 2.0,
+                        x:          550.0,
+                        y:          101.2,
+                        color:      Color::from_hex(0x2ECC71).with_alpha(0.9),
+                        width:      2.0,
                         line_style: PlotLineStyle::Solid,
                     },
                     StyledSegment {
-                        x: 700.0,
-                        y: 100.0,
-                        color: Color::from_hex(0x555555).with_alpha(0.4),
-                        width: 1.0,
+                        x:          700.0,
+                        y:          100.0,
+                        color:      Color::from_hex(0x555555).with_alpha(0.4),
+                        width:      1.0,
                         line_style: PlotLineStyle::Dotted { dot: 2.0, gap: 2.0 },
                     },
                 ],
-                group: Some("orders".into()),
+                group:    Some("orders".into()),
             })
             .with_path(PlotPath {
                 id: 400,
@@ -667,9 +588,7 @@ impl ShowcaseScreen {
         self._plot_data_tx = Some(data_tx);
         self._plot_ticker_handle = Some(ticker_handle);
 
-        let row_id = cx
-            .tree
-            .add_child(parent, Box::new(Flex::row().with_spacing(1.0)), None, 0);
+        let row_id = cx.tree.add_child(parent, Box::new(Flex::row().with_spacing(1.0)), None, 0);
         cx.tree.set_flex(row_id, FlexParams::flexible(1.0));
 
         let plot_id = cx.tree.add_child(row_id, Box::new(plot), None, 0);

@@ -23,10 +23,7 @@ fn caret_position_exact_match(boundaries: &[ClusterBoundary], byte_pos: usize) -
         }
     }
     // Fallback to last boundary
-    boundaries
-        .last()
-        .map(|b| (b.line_index, b.x_logical))
-        .unwrap_or((0, 0.0))
+    boundaries.last().map(|b| (b.line_index, b.x_logical)).unwrap_or((0, 0.0))
 }
 
 /// TextArea's current x_for_byte logic (exact-match only)
@@ -54,40 +51,40 @@ fn make_hello_boundaries() -> Vec<ClusterBoundary> {
     vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         // Sentinel at end
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 50.0,
+            x_logical:  50.0,
         },
     ]
 }
@@ -98,47 +95,47 @@ fn make_two_line_boundaries() -> Vec<ClusterBoundary> {
         // Line 0: "abc"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Line 1: "def" (byte 3 is newline, consumed)
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
     ]
 }
@@ -179,15 +176,8 @@ fn test_i2_boundary_mapping_all_valid_positions() {
         // The mapping must be deterministic (not fallback to wrong position)
         // For "hello", position i should map to x = i * 10
         let expected_x = pos as f32 * 10.0;
-        assert_eq!(
-            x, expected_x,
-            "Position {} should map to x={}, got x={}",
-            pos, expected_x, x
-        );
-        assert_eq!(
-            line, 0,
-            "All positions in single-line text should be on line 0"
-        );
+        assert_eq!(x, expected_x, "Position {} should map to x={}, got x={}", pos, expected_x, x);
+        assert_eq!(line, 0, "All positions in single-line text should be on line 0");
     }
 }
 
@@ -210,11 +200,7 @@ fn test_i2_boundary_mapping_newline_position() {
 
     // This test documents the bug - it will pass showing current (broken) behavior
     // After fix, update expected values
-    assert!(
-        line == 0 || line == 1,
-        "Newline position should map to line 0 or 1, got line {}",
-        line
-    );
+    assert!(line == 0 || line == 1, "Newline position should map to line 0 or 1, got line {}", line);
 }
 
 // ============================================================================
@@ -354,10 +340,7 @@ fn test_i4_coupling_after_shift_right() {
 
     move_right_select(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, selection.head,
-        "cursor.pos must equal selection.head after Shift+Right"
-    );
+    assert_eq!(cursor.pos, selection.head, "cursor.pos must equal selection.head after Shift+Right");
     assert_eq!(selection.anchor, 2, "anchor must stay at original position");
 }
 
@@ -373,10 +356,7 @@ fn test_i4_coupling_after_shift_down() {
 
     move_down_select(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, selection.head,
-        "cursor.pos must equal selection.head after Shift+Down"
-    );
+    assert_eq!(cursor.pos, selection.head, "cursor.pos must equal selection.head after Shift+Down");
     assert_eq!(selection.anchor, 1, "anchor must stay at original position");
 }
 
@@ -398,10 +378,7 @@ fn test_i4_coupling_after_drag() {
     selection.head = head;
     cursor.pos = head;
 
-    assert_eq!(
-        cursor.pos, selection.head,
-        "cursor.pos must equal selection.head after drag"
-    );
+    assert_eq!(cursor.pos, selection.head, "cursor.pos must equal selection.head after drag");
 }
 
 // ============================================================================
@@ -422,11 +399,7 @@ fn test_i5_vertical_nav_lands_on_valid_cluster() {
 
     // cursor.pos must be a valid byte_start in boundaries
     let is_valid = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-    assert!(
-        is_valid,
-        "After move_down, cursor.pos={} must be a valid cluster boundary",
-        cursor.pos
-    );
+    assert!(is_valid, "After move_down, cursor.pos={} must be a valid cluster boundary", cursor.pos);
 }
 
 /// I-5: preferred_x must be preserved across multiple vertical moves
@@ -440,84 +413,84 @@ fn test_i5_preferred_x_preserved() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         // Line 1 (short)
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         // Line 2
         ClusterBoundary {
             byte_start: 9,
-            byte_end: 10,
+            byte_end:   10,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 10,
-            byte_end: 11,
+            byte_end:   11,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 11,
-            byte_end: 12,
+            byte_end:   12,
             line_index: 2,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 12,
-            byte_end: 13,
+            byte_end:   13,
             line_index: 2,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 13,
-            byte_end: 14,
+            byte_end:   14,
             line_index: 2,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 14,
-            byte_end: 14,
+            byte_end:   14,
             line_index: 2,
-            x_logical: 50.0,
+            x_logical:  50.0,
         },
     ];
 
@@ -529,29 +502,17 @@ fn test_i5_preferred_x_preserved() {
     // Line 1 is short - should land at rightmost position (x=10)
     // preferred_x should be set to 40
 
-    assert_eq!(
-        cursor.preferred_x,
-        Some(40.0),
-        "preferred_x should be set after first move_down"
-    );
+    assert_eq!(cursor.preferred_x, Some(40.0), "preferred_x should be set after first move_down");
 
     move_down(&mut cursor, &mut selection, &boundaries);
     // Line 2 has x=40 - should return to x=40 due to preferred_x
 
-    assert_eq!(
-        cursor.preferred_x,
-        Some(40.0),
-        "preferred_x should be preserved"
-    );
+    assert_eq!(cursor.preferred_x, Some(40.0), "preferred_x should be preserved");
 
     // Verify cursor landed at x=40 on line 2
     let landed_boundary = boundaries.iter().find(|b| b.byte_start == cursor.pos);
     assert!(landed_boundary.is_some());
-    assert_eq!(
-        landed_boundary.unwrap().x_logical,
-        40.0,
-        "Should land at x=40 on line 2"
-    );
+    assert_eq!(landed_boundary.unwrap().x_logical, 40.0, "Should land at x=40 on line 2");
 }
 
 /// I-5: Cursor must stay drawable after vertical navigation

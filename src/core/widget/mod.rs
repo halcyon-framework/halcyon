@@ -7,26 +7,28 @@ pub mod guard;
 
 // ============================================================================
 
-use crate::core::appearance::{FrameworkAppearanceFacts, FrameworkAppearanceSnapshot};
-use crate::core::authority::AuthorityOwner;
-use crate::core::event::{Event, EventPhase, KeyboardAuthorityMode};
-use crate::core::icon::IconRegistry;
-use crate::core::layout::{
-    Constraints, ControlPartColumns, ControlPartsRequest, ControlPartsRequirements, LayoutResult,
+use crate::{
+    core::{
+        appearance::{FrameworkAppearanceFacts, FrameworkAppearanceSnapshot},
+        authority::AuthorityOwner,
+        event::{Event, EventPhase, KeyboardAuthorityMode},
+        icon::IconRegistry,
+        layout::{Constraints, ControlPartColumns, ControlPartsRequest, ControlPartsRequirements, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, PaintSink, RoundedCorners},
+        scene_identity::SceneNodeKey,
+        scroll_container::ScrollContainer,
+        text_engine::TextEngine,
+        theme::Theme,
+        widget_tree::{ComboPopupInputGeometry, OverlayHitEntry, OverlayHitRegion, WidgetTree},
+    },
+    engines::cell_mechanics::CompositeChoiceOwner,
+    model::{
+        signal_store::{SignalHandle, SignalStore},
+        tooltip::{TooltipPayload, TooltipPlacement, TooltipTrigger},
+    },
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, PaintSink, RoundedCorners};
-use crate::core::scene_identity::SceneNodeKey;
-use crate::core::scroll_container::ScrollContainer;
-use crate::core::text_engine::TextEngine;
-use crate::core::theme::Theme;
-use crate::core::widget_tree::{
-    ComboPopupInputGeometry, OverlayHitEntry, OverlayHitRegion, WidgetTree,
-};
-use crate::engines::cell_mechanics::CompositeChoiceOwner;
-use crate::model::signal_store::{SignalHandle, SignalStore};
-use crate::model::tooltip::{TooltipPayload, TooltipPlacement, TooltipTrigger};
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::any::Any;
 
 // ============================================================================
@@ -57,9 +59,9 @@ pub struct WidgetContentKey(pub u64);
 
 /// Ephemeral text presentation; the child remains the request owner.
 pub struct WidgetTextPresentation<'a> {
-    pub text: &'a str,
-    pub font_size: f32,
-    pub color: Color,
+    pub text:       &'a str,
+    pub font_size:  f32,
+    pub color:      Color,
     pub typography: Option<&'a crate::core::paragraph::TextStyle>,
 }
 
@@ -67,7 +69,7 @@ pub struct WidgetTextPresentation<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbsoluteDragGeometryDependency {
     pub viewport_owner: crate::core::widget_tree::NodeId,
-    pub reflow_root: crate::core::widget_tree::NodeId,
+    pub reflow_root:    crate::core::widget_tree::NodeId,
 }
 
 /// How a changed ScrollArea sync affects a descendant widget.
@@ -81,29 +83,26 @@ pub enum ScrollSyncInvalidation {
 
 /// Context provided during layout phase
 pub struct LayoutContext<'a> {
-    pub tree: &'a mut WidgetTree,
-    pub text_engine: &'a mut dyn TextEngine,
-    pub theme: &'a Theme,
+    pub tree:                           &'a mut WidgetTree,
+    pub text_engine:                    &'a mut dyn TextEngine,
+    pub theme:                          &'a Theme,
     /// SPEC-HAL-190: Current node being laid out, for authority lookup.
-    current_node: Option<crate::core::widget_tree::NodeId>,
+    current_node:                       Option<crate::core::widget_tree::NodeId>,
     content_owned_vertical_translation: Option<crate::core::widget_tree::NodeId>,
-    control_parts_request: Option<ControlPartsRequest>,
-    control_parts_reply: Option<ControlPartsRequirements>,
+    control_parts_request:              Option<ControlPartsRequest>,
+    control_parts_reply:                Option<ControlPartsRequirements>,
     /// SPEC-HAL-031: Signal store for reactive subscriptions.
-    signals: Option<&'a mut SignalStore>,
+    signals:                            Option<&'a mut SignalStore>,
 }
 
 impl<'a> LayoutContext<'a> {
     pub(crate) fn cell_editor_presentation(&self) -> crate::core::appearance::CellEditorPresentation {
-        self.current_node.and_then(|id| self.tree.node(id))
+        self.current_node
+            .and_then(|id| self.tree.node(id))
             .map_or(Default::default(), |node| node.cell_editor_presentation)
     }
 
-    pub fn new(
-        tree: &'a mut WidgetTree,
-        text_engine: &'a mut dyn TextEngine,
-        theme: &'a Theme,
-    ) -> Self {
+    pub fn new(tree: &'a mut WidgetTree, text_engine: &'a mut dyn TextEngine, theme: &'a Theme) -> Self {
         Self {
             tree,
             text_engine,
@@ -116,12 +115,7 @@ impl<'a> LayoutContext<'a> {
         }
     }
 
-    pub fn new_with_signals(
-        tree: &'a mut WidgetTree,
-        text_engine: &'a mut dyn TextEngine,
-        theme: &'a Theme,
-        signals: &'a mut SignalStore,
-    ) -> Self {
+    pub fn new_with_signals(tree: &'a mut WidgetTree, text_engine: &'a mut dyn TextEngine, theme: &'a Theme, signals: &'a mut SignalStore) -> Self {
         Self {
             tree,
             text_engine,
@@ -169,10 +163,7 @@ impl<'a> LayoutContext<'a> {
 
     /// Publish pure desired-role data; the next ordinary deferred owner cut
     /// qualifies and applies structure. Layout never installs an editor.
-    pub(crate) fn publish_composite_choice_manifest(
-        &mut self,
-        manifest: crate::engines::cell_mechanics::CompositeChoiceManifest,
-    ) {
+    pub(crate) fn publish_composite_choice_manifest(&mut self, manifest: crate::engines::cell_mechanics::CompositeChoiceManifest) {
         if let Some(owner) = self.current_node {
             self.tree.record_composite_choice_manifest(owner, manifest);
         }
@@ -201,9 +192,7 @@ impl<'a> LayoutContext<'a> {
     /// The current widget node is automatically subscribed to receive
     /// targeted invalidation when the signal value changes.
     pub fn watch<T: 'static + Clone>(&mut self, signal: SignalHandle<T>) -> T {
-        let node_id = self
-            .current_node
-            .expect("watch() called outside layout traversal (no current node)");
+        let node_id = self.current_node.expect("watch() called outside layout traversal (no current node)");
         self.signals
             .as_mut()
             .expect("watch() called without SignalStore wired into LayoutContext")
@@ -222,9 +211,7 @@ impl<'a> LayoutContext<'a> {
     ///
     /// - `Some(Projection<A>)` if an ancestor provides authority A
     /// - `None` if no ancestor provides authority A or current node not set
-    pub fn authority<A: crate::core::authority::Authority + 'static>(
-        &self,
-    ) -> Option<crate::core::authority::Projection<'_, A>> {
+    pub fn authority<A: crate::core::authority::Authority + 'static>(&self) -> Option<crate::core::authority::Projection<'_, A>> {
         let node_id = self.current_node?;
         self.tree.lookup_authority::<A>(node_id)
     }
@@ -236,16 +223,9 @@ impl<'a> LayoutContext<'a> {
 
     /// Reports owned natural metrics during Measure, without borrowing foreign state.
     pub fn report_control_parts(&mut self, requirements: ControlPartsRequirements) {
-        assert_eq!(
-            self.control_parts_request,
-            Some(ControlPartsRequest::Measure),
-            "parts reply requires scoped Measure"
-        );
+        assert_eq!(self.control_parts_request, Some(ControlPartsRequest::Measure), "parts reply requires scoped Measure");
         requirements.validate();
-        assert!(
-            self.control_parts_reply.replace(requirements).is_none(),
-            "duplicate parts reply"
-        );
+        assert!(self.control_parts_reply.replace(requirements).is_none(), "duplicate parts reply");
     }
 
     fn dispatch_control_parts(
@@ -264,10 +244,7 @@ impl<'a> LayoutContext<'a> {
         (result, reply)
     }
 
-    pub(crate) fn measure_control_row(
-        &mut self,
-        child: crate::core::widget_tree::NodeId,
-    ) -> LayoutResult {
+    pub(crate) fn measure_control_row(&mut self, child: crate::core::widget_tree::NodeId) -> LayoutResult {
         if let Some(result) = self
             .tree
             .node(child)
@@ -280,18 +257,13 @@ impl<'a> LayoutContext<'a> {
         let result = self.layout_child_full(child, Constraints::unbounded());
         let node = self.tree.node_mut(child).unwrap();
         let owner = node.widget.id();
-        let cache = node
-            .control_parts_cache
-            .get_or_insert_with(Default::default);
+        let cache = node.control_parts_cache.get_or_insert_with(Default::default);
         cache.owner = Some(owner);
         cache.ordinary_natural = Some(result);
         result
     }
 
-    pub(crate) fn measure_control_parts(
-        &mut self,
-        child: crate::core::widget_tree::NodeId,
-    ) -> ControlPartsRequirements {
+    pub(crate) fn measure_control_parts(&mut self, child: crate::core::widget_tree::NodeId) -> ControlPartsRequirements {
         if let Some(req) = self
             .tree
             .node(child)
@@ -301,17 +273,11 @@ impl<'a> LayoutContext<'a> {
         {
             return req;
         }
-        let (_, reply) = self.dispatch_control_parts(
-            child,
-            Constraints::unbounded(),
-            ControlPartsRequest::Measure,
-        );
+        let (_, reply) = self.dispatch_control_parts(child, Constraints::unbounded(), ControlPartsRequest::Measure);
         let req = reply.expect("explicit control alignment member did not report natural parts");
         let node = self.tree.node_mut(child).unwrap();
         let owner = node.widget.id();
-        let cache = node
-            .control_parts_cache
-            .get_or_insert_with(Default::default);
+        let cache = node.control_parts_cache.get_or_insert_with(Default::default);
         cache.owner = Some(owner);
         cache.natural = Some(req);
         req
@@ -334,37 +300,24 @@ impl<'a> LayoutContext<'a> {
                 return result;
             }
         }
-        let result = self
-            .dispatch_control_parts(child, constraints, ControlPartsRequest::Arrange(columns))
-            .0;
+        let result = self.dispatch_control_parts(child, constraints, ControlPartsRequest::Arrange(columns)).0;
         let node = self.tree.node_mut(child).unwrap();
         let owner = node.widget.id();
-        let cache = node
-            .control_parts_cache
-            .get_or_insert_with(Default::default);
+        let cache = node.control_parts_cache.get_or_insert_with(Default::default);
         cache.owner = Some(owner);
         cache.arranged = Some((constraints, columns, result));
         result
     }
 
     /// Forwards only an explicitly admitted identity single-child layout boundary.
-    pub fn forward_control_parts(
-        &mut self,
-        child: crate::core::widget_tree::NodeId,
-        constraints: Constraints,
-    ) -> LayoutResult {
+    pub fn forward_control_parts(&mut self, child: crate::core::widget_tree::NodeId, constraints: Constraints) -> LayoutResult {
         match self.control_parts_request {
             Some(ControlPartsRequest::Measure) => {
                 let req = self.measure_control_parts(child);
                 self.report_control_parts(req);
-                LayoutResult::fit(Size::new(
-                    req.leading.width() + req.body_width + req.trailing.width(),
-                    req.height,
-                ))
+                LayoutResult::fit(Size::new(req.leading.width() + req.body_width + req.trailing.width(), req.height))
             }
-            Some(ControlPartsRequest::Arrange(columns)) => {
-                self.arrange_control_parts(child, constraints, columns)
-            }
+            Some(ControlPartsRequest::Arrange(columns)) => self.arrange_control_parts(child, constraints, columns),
             None => self.layout_child_full(child, constraints),
         }
     }
@@ -373,20 +326,11 @@ impl<'a> LayoutContext<'a> {
     /// Returns the size the child wants to be
     /// SPEC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
     /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult, returns .size for compatibility
-    pub fn layout_child(
-        &mut self,
-        child_id: crate::core::widget_tree::NodeId,
-        constraints: Constraints,
-    ) -> Size {
+    pub fn layout_child(&mut self, child_id: crate::core::widget_tree::NodeId, constraints: Constraints) -> Size {
         // SPEC-HAL-026: Check if we can skip layout (clean widget with same constraints)
         // SPEC-HAL-141: Use getter for private geometry field
         let skip_result = self.tree.node(child_id).and_then(|node| {
-            if !node.dirty_layout
-                && node
-                    .control_parts_cache
-                    .as_ref()
-                    .is_none_or(|c| c.arranged.is_none())
-            {
+            if !node.dirty_layout && node.control_parts_cache.as_ref().is_none_or(|c| c.arranged.is_none()) {
                 if let Some(last) = node.last_constraints {
                     if constraints == last {
                         return self.tree.get_cached_size(child_id);
@@ -437,25 +381,18 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
-        let previous_parts = (
-            self.control_parts_request.take(),
-            self.control_parts_reply.take(),
-        );
+        let previous_parts = (self.control_parts_request.take(), self.control_parts_reply.take());
 
         // SPEC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         #[cfg(debug_assertions)]
-        let hal_pass_probe = crate::core::app::hal_pass_probe::is_enabled()
-            .then(|| (widget.debug_type_name(), web_time::Instant::now()));
+        let hal_pass_probe = crate::core::app::hal_pass_probe::is_enabled().then(|| (widget.debug_type_name(), web_time::Instant::now()));
         #[cfg(debug_assertions)]
         let result = widget.layout(self, constraints, &children);
         #[cfg(not(debug_assertions))]
         let result = widget.layout(self, constraints, &children);
         #[cfg(debug_assertions)]
         if let Some((hal_pass_name, hal_pass_t)) = hal_pass_probe {
-            crate::core::app::hal_pass_probe::record(
-                hal_pass_name,
-                hal_pass_t.elapsed().as_micros() as u64,
-            );
+            crate::core::app::hal_pass_probe::record(hal_pass_name, hal_pass_t.elapsed().as_micros() as u64);
         }
         let size = result.size;
 
@@ -464,31 +401,21 @@ impl<'a> LayoutContext<'a> {
         // The parent is temporarily out of the tree, so take its type from `widget`.
         #[cfg(debug_assertions)]
         if tracing::enabled!(tracing::Level::DEBUG) {
-            use std::collections::HashSet;
-            use std::sync::{Mutex, OnceLock};
-            type Pair = (
-                crate::core::widget_tree::NodeId,
-                crate::core::widget_tree::NodeId,
-            );
+            use std::{
+                collections::HashSet,
+                sync::{Mutex, OnceLock},
+            };
+            type Pair = (crate::core::widget_tree::NodeId, crate::core::widget_tree::NodeId);
             static REPORTED: OnceLock<Mutex<HashSet<Pair>>> = OnceLock::new();
             let reported = REPORTED.get_or_init(|| Mutex::new(HashSet::new()));
 
-            let mut new_leftover: Vec<(crate::core::widget_tree::NodeId, &'static str)> =
-                Vec::new();
+            let mut new_leftover: Vec<(crate::core::widget_tree::NodeId, &'static str)> = Vec::new();
             {
                 let mut set = reported.lock().expect("REPORTED mutex poisoned");
                 for &grandchild_id in &children {
-                    if self
-                        .tree
-                        .node(grandchild_id)
-                        .is_some_and(|c| c.dirty_layout)
-                    {
+                    if self.tree.node(grandchild_id).is_some_and(|c| c.dirty_layout) {
                         if set.insert((child_id, grandchild_id)) {
-                            let child_type = self
-                                .tree
-                                .node(grandchild_id)
-                                .map(|n| n.widget.debug_type_name())
-                                .unwrap_or("<missing>");
+                            let child_type = self.tree.node(grandchild_id).map(|n| n.widget.debug_type_name()).unwrap_or("<missing>");
                             new_leftover.push((grandchild_id, child_type));
                         }
                     }
@@ -497,21 +424,14 @@ impl<'a> LayoutContext<'a> {
 
             if !new_leftover.is_empty() {
                 let parent_type = widget.debug_type_name();
-                tracing::debug!(
-                    "[LC-LEFTOVER] parent={:?} parent_type={} leftover={:?}",
-                    child_id, parent_type, new_leftover
-                );
+                tracing::debug!("[LC-LEFTOVER] parent={:?} parent_type={} leftover={:?}", child_id, parent_type, new_leftover);
             }
         }
 
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
-        if let Some(cache) = self
-            .tree
-            .node_mut(child_id)
-            .and_then(|n| n.control_parts_cache.as_mut())
-        {
+        if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
 
@@ -534,8 +454,7 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree
-            .set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
 
         size
@@ -547,14 +466,8 @@ impl<'a> LayoutContext<'a> {
     /// Used by ScrollArea to access `content_size` for virtualized scroll extent.
     ///
     /// INV-PHASE-TRANSITION-1: pre_layout() is called by this helper, not by the caller.
-    pub fn layout_child_full(
-        &mut self,
-        child_id: crate::core::widget_tree::NodeId,
-        constraints: Constraints,
-    ) -> LayoutResult {
-        self.layout_child_full_with(child_id, constraints, |widget, cx, children| {
-            widget.layout(cx, constraints, children)
-        })
+    pub fn layout_child_full(&mut self, child_id: crate::core::widget_tree::NodeId, constraints: Constraints) -> LayoutResult {
+        self.layout_child_full_with(child_id, constraints, |widget, cx, children| widget.layout(cx, constraints, children))
     }
 
     pub(crate) fn layout_child_full_with_scroll_settlement(
@@ -567,15 +480,9 @@ impl<'a> LayoutContext<'a> {
             let mut admitted_extent = None;
             let result = {
                 let mut settle_once = |extent: Size| {
+                    assert!(admitted_extent.is_none(), "INIT-OWNER-SETTLES-ONCE: second settlement invocation");
                     assert!(
-                        admitted_extent.is_none(),
-                        "INIT-OWNER-SETTLES-ONCE: second settlement invocation"
-                    );
-                    assert!(
-                        extent.width.is_finite()
-                            && extent.width >= 0.0
-                            && extent.height.is_finite()
-                            && extent.height >= 0.0,
+                        extent.width.is_finite() && extent.width >= 0.0 && extent.height.is_finite() && extent.height >= 0.0,
                         "INIT-SNAPSHOT-COHERENCE: invalid logical content extent"
                     );
                     admitted_extent = Some(extent);
@@ -586,10 +493,7 @@ impl<'a> LayoutContext<'a> {
             match (result, admitted_extent) {
                 (None, None) => widget.layout(cx, constraints, children),
                 (Some(result), Some(extent)) => {
-                    assert_eq!(
-                        result.content_size, extent,
-                        "INIT-SNAPSHOT-COHERENCE: layout returned a different extent"
-                    );
+                    assert_eq!(result.content_size, extent, "INIT-SNAPSHOT-COHERENCE: layout returned a different extent");
                     result
                 }
                 (None, Some(_)) => {
@@ -606,11 +510,7 @@ impl<'a> LayoutContext<'a> {
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
         constraints: Constraints,
-        layout: impl FnOnce(
-            &mut dyn Widget,
-            &mut Self,
-            &[crate::core::widget_tree::NodeId],
-        ) -> LayoutResult,
+        layout: impl FnOnce(&mut dyn Widget, &mut Self, &[crate::core::widget_tree::NodeId]) -> LayoutResult,
     ) -> LayoutResult {
         // HAL_PROFILE_RESIZE: Count layout_child_full calls
         crate::core::app::profiler_inc_layout_child_call();
@@ -650,10 +550,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
-        let previous_parts = (
-            self.control_parts_request.take(),
-            self.control_parts_reply.take(),
-        );
+        let previous_parts = (self.control_parts_request.take(), self.control_parts_reply.take());
 
         // Call layout on child, returns full LayoutResult
         let result = layout(widget.as_mut(), self, &children);
@@ -661,11 +558,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
-        if let Some(cache) = self
-            .tree
-            .node_mut(child_id)
-            .and_then(|n| n.control_parts_cache.as_mut())
-        {
+        if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
 
@@ -688,8 +581,7 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree
-            .set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
 
         result
@@ -705,11 +597,7 @@ impl<'a> LayoutContext<'a> {
     /// This preserves x/y position, only recomputes internal layout of child
     /// SPEC-HAL-026: Updates cache after relayout
     /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult
-    pub fn relayout_child_with_size(
-        &mut self,
-        child_id: crate::core::widget_tree::NodeId,
-        size: crate::core::math::Size,
-    ) {
+    pub fn relayout_child_with_size(&mut self, child_id: crate::core::widget_tree::NodeId, size: crate::core::math::Size) {
         // HAL_PROFILE_RESIZE: Count relayout calls
         crate::core::app::profiler_inc_relayout_child_call();
 
@@ -736,10 +624,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
-        let previous_parts = (
-            self.control_parts_request.take(),
-            self.control_parts_reply.take(),
-        );
+        let previous_parts = (self.control_parts_request.take(), self.control_parts_reply.take());
 
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
@@ -748,11 +633,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
-        if let Some(cache) = self
-            .tree
-            .node_mut(child_id)
-            .and_then(|n| n.control_parts_cache.as_mut())
-        {
+        if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
 
@@ -775,8 +656,7 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree
-            .set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
     }
 
@@ -785,11 +665,7 @@ impl<'a> LayoutContext<'a> {
     /// This preserves x/y position from the old rect
     /// SPEC-HAL-026: Updates cache after relayout
     /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult
-    pub fn relayout_child_with_constraints(
-        &mut self,
-        child_id: crate::core::widget_tree::NodeId,
-        constraints: Constraints,
-    ) {
+    pub fn relayout_child_with_constraints(&mut self, child_id: crate::core::widget_tree::NodeId, constraints: Constraints) {
         // HAL_PROFILE_RESIZE: Count relayout calls
         crate::core::app::profiler_inc_relayout_child_call();
 
@@ -816,10 +692,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
-        let previous_parts = (
-            self.control_parts_request.take(),
-            self.control_parts_reply.take(),
-        );
+        let previous_parts = (self.control_parts_request.take(), self.control_parts_reply.take());
 
         // SPEC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
         let result = widget.layout(self, constraints, &children);
@@ -828,11 +701,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
-        if let Some(cache) = self
-            .tree
-            .node_mut(child_id)
-            .and_then(|n| n.control_parts_cache.as_mut())
-        {
+        if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
 
@@ -855,8 +724,7 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree
-            .set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
     }
 
@@ -870,17 +738,17 @@ impl<'a> LayoutContext<'a> {
 /// Engine-owned CPU projection; no GPU handle or resource preparation capability.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ButtonSdfPaintInput {
-    pub(crate) key: crate::renderer::sdf_material_status::SdfMaterialKey,
+    pub(crate) key:                crate::renderer::sdf_material_status::SdfMaterialKey,
     /// Current prospective input; key still names the actual committed material.
     pub(crate) requested_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
-    pub(crate) image: Option<ButtonSdfPaintImage>,
+    pub(crate) image:              Option<ButtonSdfPaintImage>,
 }
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct ButtonSdfPaintImage {
-    pub(crate) binding: crate::renderer::image_binding::ImageBinding,
+    pub(crate) binding:  crate::renderer::image_binding::ImageBinding,
     pub(crate) coverage: RectF,
-    pub(crate) uv: RectF,
+    pub(crate) uv:       RectF,
 }
 
 pub(crate) enum OverlayHitOutput<'a> {
@@ -892,9 +760,9 @@ pub(crate) enum OverlayHitOutput<'a> {
 pub(crate) struct ListViewRowCursor {
     bounds: RectF,
     scroll: (f32, f32),
-    scale: f32,
+    scale:  f32,
     // Top, bottom, left, right. Corners belong to the horizontal strokes.
-    sides: [Vec<RectF>; 4],
+    sides:  [Vec<RectF>; 4],
 }
 
 impl ListViewRowCursor {
@@ -907,19 +775,9 @@ impl ListViewRowCursor {
             strokes.extend(
                 [
                     RectF::new(rect.x, rect.y, rect.width, overlap.y - rect.y),
-                    RectF::new(
-                        rect.x,
-                        overlap.bottom(),
-                        rect.width,
-                        rect.bottom() - overlap.bottom(),
-                    ),
+                    RectF::new(rect.x, overlap.bottom(), rect.width, rect.bottom() - overlap.bottom()),
                     RectF::new(rect.x, overlap.y, overlap.x - rect.x, overlap.height),
-                    RectF::new(
-                        overlap.right(),
-                        overlap.y,
-                        rect.right() - overlap.right(),
-                        overlap.height,
-                    ),
+                    RectF::new(overlap.right(), overlap.y, rect.right() - overlap.right(), overlap.height),
                 ]
                 .into_iter()
                 .filter(|part| part.width > 0.0 && part.height > 0.0),
@@ -927,14 +785,7 @@ impl ListViewRowCursor {
         }
     }
 
-    fn resolve_edge(
-        &mut self,
-        stroke: RectF,
-        clip: Option<RectF>,
-        horizontal: bool,
-        fixed: f32,
-        active: bool,
-    ) -> Option<Vec<RectF>> {
+    fn resolve_edge(&mut self, stroke: RectF, clip: Option<RectF>, horizontal: bool, fixed: f32, active: bool) -> Option<Vec<RectF>> {
         use crate::core::math::snap_to_physical;
         let visible = match clip {
             Some(clip) => stroke.intersection(&clip)?,
@@ -946,10 +797,7 @@ impl ListViewRowCursor {
             (self.scroll.0, [self.bounds.x, self.bounds.right()], 2)
         };
         let fixed = snap_to_physical(fixed - offset, self.scale) + offset;
-        let coincident = limits
-            .iter()
-            .position(|edge| (*edge - fixed).abs() < 0.0001)
-            .map(|side| first_side + side);
+        let coincident = limits.iter().position(|edge| (*edge - fixed).abs() < 0.0001).map(|side| first_side + side);
         // Coincident shared edges may be drawn on opposite sides of the same
         // grid line. Resolve them once even when the two strokes do not overlap.
         let project = |span: RectF, target: RectF| {
@@ -961,11 +809,7 @@ impl ListViewRowCursor {
         };
         if active {
             for (side, strips) in self.sides.iter_mut().enumerate() {
-                let cut = if coincident == Some(side) {
-                    project(visible, self.bounds)
-                } else {
-                    visible
-                };
+                let cut = if coincident == Some(side) { project(visible, self.bounds) } else { visible };
                 Self::subtract(strips, cut);
             }
             return None;
@@ -974,11 +818,7 @@ impl ListViewRowCursor {
         let mut pieces = None;
         for (side, strips) in self.sides.iter().enumerate() {
             for &strip in strips {
-                let cut = if coincident == Some(side) {
-                    project(strip, visible)
-                } else {
-                    strip
-                };
+                let cut = if coincident == Some(side) { project(strip, visible) } else { strip };
                 if let Some(cut) = visible.intersection(&cut) {
                     Self::subtract(pieces.get_or_insert_with(|| vec![stroke]), cut);
                 }
@@ -990,19 +830,19 @@ impl ListViewRowCursor {
 
 /// Context provided during paint phase
 pub struct PaintContext<'a> {
-    pub tree: &'a WidgetTree,
-    pub scene: &'a mut dyn PaintSink,
-    pub theme: &'a Theme,
-    pub text_engine: &'a mut dyn TextEngine,
-    pub icon_registry: &'a IconRegistry,
+    pub tree:            &'a WidgetTree,
+    pub scene:           &'a mut dyn PaintSink,
+    pub theme:           &'a Theme,
+    pub text_engine:     &'a mut dyn TextEngine,
+    pub icon_registry:   &'a IconRegistry,
     /// SPEC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
-    frame_time_ms: u64,
+    frame_time_ms:       u64,
     /// SPEC-HAL-021: Animation timeline for reading interpolated values
-    timeline: &'a crate::core::animation::Timeline,
+    timeline:            &'a crate::core::animation::Timeline,
     /// SPEC-HAL-145: Pre-computed interpolated rects from the transition phase.
     /// Computed under TransitionAuthority BEFORE paint begins.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
-    interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
+    interpolated_rects:  &'a crate::core::layout_transition::InterpolatedVisualRects,
     /// Overlay hit regions collected during paint (scrollbars, etc.)
     /// Widgets register these directly instead of extracting from scene.
     overlay_hit_regions: OverlayHitOutput<'a>,
@@ -1019,26 +859,26 @@ pub struct PaintContext<'a> {
     // ========================================================================
     /// SPEC-HAL-083: Current scene node key for identity plumbing.
     /// Set by widgets via `with_scene_key`, default is `None`.
-    pub scene_key: Option<SceneNodeKey>,
+    pub scene_key:       Option<SceneNodeKey>,
     /// SPEC-HAL-083 Phase-10: Guard against nested `with_scene_key` calls (debug-only).
     #[cfg(debug_assertions)]
-    scene_key_active: bool,
+    scene_key_active:    bool,
     /// SPEC-HAL-190: Current node being painted, for authority lookup.
-    current_node: Option<crate::core::widget_tree::NodeId>,
+    current_node:        Option<crate::core::widget_tree::NodeId>,
     /// SPEC-HAL-226A: Tooltip trigger regions registered during this paint frame.
-    tooltip_triggers: &'a mut Vec<TooltipTrigger>,
+    tooltip_triggers:    &'a mut Vec<TooltipTrigger>,
     /// SPEC-HAL-093 v3: Display DPI scale factor (1.0 = 100%, 1.5 = 150%, 2.0 = 200%).
     /// Used by widgets to snap paint rects to the physical pixel grid.
-    pub scale_factor: f32,
+    pub scale_factor:    f32,
     /// SPEC-HAL-328 §12.6: TreeWidgetId of the focused widget at paint time,
     /// as projected by the engine from `FocusManager::focused()`. None when no
     /// widget is focused. Consumed by `PaintContext::is_focused`.
-    focused_widget: Option<TreeWidgetId>,
+    focused_widget:      Option<TreeWidgetId>,
     /// SPEC-HAL-328 §12.6: Keyboard authority mode at paint time, projected by
     /// the engine from `InteractionDomainState::keyboard_mode`. Consumed by
     /// `PaintContext::has_capture`.
-    keyboard_mode: KeyboardAuthorityMode,
-    appearance: Option<&'a FrameworkAppearanceSnapshot>,
+    keyboard_mode:       KeyboardAuthorityMode,
+    appearance:          Option<&'a FrameworkAppearanceSnapshot>,
     button_sdf_material: Option<&'a ButtonSdfPaintInput>,
 }
 
@@ -1126,16 +966,10 @@ impl<'a> PaintContext<'a> {
         self.button_sdf_material = input;
     }
 
-    pub(crate) fn button_sdf_material(
-        &self,
-        revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
-    ) -> Option<&ButtonSdfPaintInput> {
+    pub(crate) fn button_sdf_material(&self, revision: crate::renderer::sdf_material_status::SdfMaterialRevision) -> Option<&ButtonSdfPaintInput> {
         let input = self.button_sdf_material?;
         let owner = self.tree.widget_id_for_node(self.current_node?)?;
-        (input.key.owner() == owner
-            && input.requested_revision == revision
-            && self.tree.is_live_mount(input.key.tree_lifetime(), owner))
-        .then_some(input)
+        (input.key.owner() == owner && input.requested_revision == revision && self.tree.is_live_mount(input.key.tree_lifetime(), owner)).then_some(input)
     }
 
     /// SPEC-HAL-078B §7: Clipping uses completed layout geometry, without
@@ -1145,12 +979,7 @@ impl<'a> PaintContext<'a> {
     }
 
     pub(crate) fn own_presentation_geometry(&self) -> Option<OwnedWidgetPresentationGeometry> {
-        Self::presentation_geometry_for_node(
-            self.tree,
-            self.current_node?,
-            self.scale_factor,
-            self.interpolated_rects,
-        )
+        Self::presentation_geometry_for_node(self.tree, self.current_node?, self.scale_factor, self.interpolated_rects)
     }
 
     pub(crate) fn presentation_geometry_for_node(
@@ -1175,9 +1004,7 @@ impl<'a> PaintContext<'a> {
     }
 
     pub(crate) fn cumulative_scroll_offset_for_paint(&self) -> (f32, f32) {
-        self.current_node
-            .map(|node| self.tree.cumulative_scroll_offset(node))
-            .unwrap_or((0.0, 0.0))
+        self.current_node.map(|node| self.tree.cumulative_scroll_offset(node)).unwrap_or((0.0, 0.0))
     }
 
     /// Framework facts for the current consumer, from the same publication
@@ -1188,69 +1015,98 @@ impl<'a> PaintContext<'a> {
     }
 
     pub(crate) fn cell_editor_presentation(&self) -> crate::core::appearance::CellEditorPresentation {
-        self.current_node.and_then(|id| self.tree.node(id))
+        self.current_node
+            .and_then(|id| self.tree.node(id))
             .map_or(Default::default(), |node| node.cell_editor_presentation)
     }
 
     /// HAL391 §19: consume only the current closed ListView row publication.
     pub(crate) fn cell_editor_row_hovered(&self) -> bool {
-        let Some(node) = self.current_node.and_then(|id| self.tree.node(id)) else { return false; };
+        let Some(node) = self.current_node.and_then(|id| self.tree.node(id)) else {
+            return false;
+        };
         if node.cell_editor_presentation != crate::core::appearance::CellEditorPresentation::CellIntegrated {
             return false;
         }
-        let Some(consumer) = node.parent.and_then(|id| self.tree.widget_id_for_node(id)) else { return false; };
-        let Some(projection) = self.tree.list_view_cell_edges.get(&consumer) else { return false; };
-        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(node.id)) else { return false; };
-        projection.declaration.header.is_live() && projection.declaration.scroll.is_live()
-            && projection.declaration.body.is_live() && projection.window == facts.window()
+        let Some(consumer) = node.parent.and_then(|id| self.tree.widget_id_for_node(id)) else {
+            return false;
+        };
+        let Some(projection) = self.tree.list_view_cell_edges.get(&consumer) else {
+            return false;
+        };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(node.id)) else {
+            return false;
+        };
+        projection.declaration.header.is_live()
+            && projection.declaration.scroll.is_live()
+            && projection.declaration.body.is_live()
+            && projection.window == facts.window()
             && projection.domain == facts.interaction_domain()
             && projection.row_hovered_editors.get(&node.id).is_some_and(|mount| mount.is_live())
     }
 
     /// HAL391: only this consumer's current editor or neutral date segments.
-    pub(crate) fn has_cell_editor_edge(
-        &self, row: u64, column: crate::model::tabular::column::ColumnId,
-    ) -> bool {
+    pub(crate) fn has_cell_editor_edge(&self, row: u64, column: crate::model::tabular::column::ColumnId) -> bool {
         self.prepared_cell_edge_state(row, column).is_some()
     }
 
-    fn prepared_cell_edge_state(&self, row: u64, column: crate::model::tabular::column::ColumnId)
-        -> Option<crate::core::theme::ControlChromeState> {
+    fn prepared_cell_edge_state(&self, row: u64, column: crate::model::tabular::column::ColumnId) -> Option<crate::core::theme::ControlChromeState> {
         let owner = self.tree.widget_id_for_node(self.current_node?)?;
         let facts = self.appearance?.for_owner(owner);
-        if let Some(edge) = self.tree.cell_edges.get(&owner).and_then(|edges| edges.get(&(row, column))).filter(|edge| {
-            edge.consumer.is_live() && edge.editor.is_live()
-                && edge.window == facts.window() && edge.domain == facts.interaction_domain()
-        }) { return Some(edge.state); }
+        if let Some(edge) = self
+            .tree
+            .cell_edges
+            .get(&owner)
+            .and_then(|edges| edges.get(&(row, column)))
+            .filter(|edge| edge.consumer.is_live() && edge.editor.is_live() && edge.window == facts.window() && edge.domain == facts.interaction_domain())
+        {
+            return Some(edge.state);
+        }
         let projection = self.tree.list_view_cell_edges.get(&owner)?;
-        (projection.declaration.body.is_live() && projection.declaration.header.is_live()
-            && projection.declaration.scroll.is_live() && projection.window == facts.window()
+        (projection.declaration.body.is_live()
+            && projection.declaration.header.is_live()
+            && projection.declaration.scroll.is_live()
+            && projection.window == facts.window()
             && projection.domain == facts.interaction_domain()
             && projection.display_only_dates.contains(&(row, column)))
-            .then_some(crate::core::theme::ControlChromeState::Idle)
+        .then_some(crate::core::theme::ControlChromeState::Idle)
     }
 
     /// Allocations are ephemeral paint inputs from the consumer's current
     /// geometry projection. No child/widget lookup or stored rect is involved.
-    pub(crate) fn list_view_cell_edge_allocations(&self, pinned: bool)
-        -> Option<Vec<(u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>> {
-        Some(self.prepared_list_view_cell_edges()?.allocations.iter().filter(|a| a.pinned == pinned)
-            .map(|a| (a.row, a.column, a.rect, a.selected, a.hovered)).collect())
+    pub(crate) fn list_view_cell_edge_allocations(&self, pinned: bool) -> Option<Vec<(u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>> {
+        Some(
+            self.prepared_list_view_cell_edges()?
+                .allocations
+                .iter()
+                .filter(|a| a.pinned == pinned)
+                .map(|a| (a.row, a.column, a.rect, a.selected, a.hovered))
+                .collect(),
+        )
     }
 
     fn prepared_list_view_cell_edges(&self) -> Option<&crate::core::appearance::ListViewCellEdgeProjection> {
         let owner = self.tree.widget_id_for_node(self.current_node?)?;
         let projection = self.tree.list_view_cell_edges.get(&owner)?;
         let facts = self.appearance?.for_owner(owner);
-        if !projection.declaration.body.is_live() || !projection.declaration.header.is_live()
-            || !projection.declaration.scroll.is_live() || projection.window != facts.window()
-            || projection.domain != facts.interaction_domain() { return None; }
+        if !projection.declaration.body.is_live()
+            || !projection.declaration.header.is_live()
+            || !projection.declaration.scroll.is_live()
+            || projection.window != facts.window()
+            || projection.domain != facts.interaction_domain()
+        {
+            return None;
+        }
         Some(projection)
     }
 
     fn list_view_side_strokes(rect: RectF, width: f32) -> Vec<RectF> {
-        if rect.width <= 0.0 || rect.height <= 0.0 { return Vec::new(); }
-        if rect.width <= 2.0 * width { return vec![rect]; }
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return Vec::new();
+        }
+        if rect.width <= 2.0 * width {
+            return vec![rect];
+        }
         vec![
             RectF::new(rect.x, rect.y, width, rect.height),
             RectF::new(rect.right() - width, rect.y, width, rect.height),
@@ -1258,8 +1114,12 @@ impl<'a> PaintContext<'a> {
     }
 
     pub(crate) fn list_view_body_side_strokes(&self) -> Vec<RectF> {
-        let Some(projection) = self.prepared_list_view_cell_edges() else { return Vec::new(); };
-        let Some(mut rect) = projection.exterior_body else { return Vec::new(); };
+        let Some(projection) = self.prepared_list_view_cell_edges() else {
+            return Vec::new();
+        };
+        let Some(mut rect) = projection.exterior_body else {
+            return Vec::new();
+        };
         rect.x += projection.body_scroll.0;
         rect.y += projection.body_scroll.1;
         Self::list_view_side_strokes(rect, self.one_px())
@@ -1286,7 +1146,9 @@ impl<'a> PaintContext<'a> {
     pub(crate) fn list_view_row_cursor(&self, row: RectF) -> Option<ListViewRowCursor> {
         use crate::core::math::snap_to_physical;
         let projection = self.prepared_list_view_cell_edges()?;
-        if projection.allocations.is_empty() && projection.exterior_body.is_none() { return None; }
+        if projection.allocations.is_empty() && projection.exterior_body.is_none() {
+            return None;
+        }
         let sf = self.scale_factor;
         let (sx, sy) = projection.body_scroll;
         // Match the existing snapped, one-logical-pixel BorderRect perimeter.
@@ -1304,52 +1166,75 @@ impl<'a> PaintContext<'a> {
         if let Some((start, end)) = projection.row_cursor_at_header {
             ListViewRowCursor::subtract(&mut sides[0], RectF::new(start + sx, y, end - start, width));
         }
-        Some(ListViewRowCursor { bounds: RectF::new(x, y, right - x, bottom - y),
-            scroll: (sx, sy), scale: sf, sides })
+        Some(ListViewRowCursor {
+            bounds: RectF::new(x, y, right - x, bottom - y),
+            scroll: (sx, sy),
+            scale: sf,
+            sides,
+        })
     }
 
     pub(crate) fn paint_list_view_row_cursor(&mut self, cursor: ListViewRowCursor, exterior: &mut Vec<RectF>) {
         for rect in cursor.sides.into_iter().flatten() {
             if rect.width > 0.0 && rect.height > 0.0 {
                 ListViewRowCursor::subtract(exterior, rect);
-                self.scene.push_rect(rect, self.theme.colors.borders.focus,
-                    crate::core::paint::LAYER_FOCUS + 1, None);
+                self.scene
+                    .push_rect(rect, self.theme.colors.borders.focus, crate::core::paint::LAYER_FOCUS + 1, None);
             }
         }
     }
 
     pub(crate) fn list_view_full_surface_bool_rects(&self, row: u64) -> Vec<RectF> {
-        let Some(owner) = self.current_node.and_then(|node| self.tree.widget_id_for_node(node)) else { return Vec::new(); };
-        let Some(projection) = self.tree.list_view_cell_edges.get(&owner) else { return Vec::new(); };
-        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return Vec::new(); };
-        if !projection.declaration.body.is_live() || !projection.declaration.header.is_live()
-            || !projection.declaration.scroll.is_live() || projection.window != facts.window()
-            || projection.domain != facts.interaction_domain() { return Vec::new(); }
-        projection.allocations.iter().filter(|a| a.row == row && a.full_surface_bool)
-            .filter_map(|a| a.rect.intersection(&a.clip)).collect()
+        let Some(owner) = self.current_node.and_then(|node| self.tree.widget_id_for_node(node)) else {
+            return Vec::new();
+        };
+        let Some(projection) = self.tree.list_view_cell_edges.get(&owner) else {
+            return Vec::new();
+        };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else {
+            return Vec::new();
+        };
+        if !projection.declaration.body.is_live()
+            || !projection.declaration.header.is_live()
+            || !projection.declaration.scroll.is_live()
+            || projection.window != facts.window()
+            || projection.domain != facts.interaction_domain()
+        {
+            return Vec::new();
+        }
+        projection
+            .allocations
+            .iter()
+            .filter(|a| a.row == row && a.full_surface_bool)
+            .filter_map(|a| a.rect.intersection(&a.clip))
+            .collect()
     }
 
     /// HAL391 §17.1: the fixed header is the sole common-boundary emitter.
     /// Its peer contribution is only the already admitted immutable partition.
-    pub(crate) fn paint_list_view_header_boundary(&mut self,
-        body: Option<crate::utils::id::TreeWidgetId>, rect: RectF, layer: u32, exterior_edges: bool) {
-        use crate::core::appearance::ListViewHeaderEdge as Edge;
-        use crate::core::theme::ControlChromeState as State;
+    pub(crate) fn paint_list_view_header_boundary(&mut self, body: Option<crate::utils::id::TreeWidgetId>, rect: RectF, layer: u32, exterior_edges: bool) {
+        use crate::core::{appearance::ListViewHeaderEdge as Edge, theme::ControlChromeState as State};
         let sf = self.scale_factor;
         let boundary = crate::core::math::snap_to_physical(rect.bottom(), sf);
         let owner = self.current_node.and_then(|node| self.tree.widget_id_for_node(node));
         let scroll = self.current_node.map_or((0.0, 0.0), |node| self.tree.cumulative_scroll_offset(node));
-        let projection = body.and_then(|body| self.tree.list_view_cell_edges.get(&body))
-            .filter(|p| Some(p.declaration.header.owner()) == owner
-                && p.declaration.header.is_live() && p.declaration.body.is_live()
-                && p.declaration.scroll.is_live() && p.scale_factor == sf
+        let projection = body.and_then(|body| self.tree.list_view_cell_edges.get(&body)).filter(|p| {
+            Some(p.declaration.header.owner()) == owner
+                && p.declaration.header.is_live()
+                && p.declaration.body.is_live()
+                && p.declaration.scroll.is_live()
+                && p.scale_factor == sf
                 && p.boundary.is_some_and(|b| (b + scroll.1 - boundary).abs() < 0.0001)
-                && owner.and_then(|id| self.appearance.map(|a| a.for_owner(id)))
-                    .is_some_and(|facts| p.window == facts.window() && p.domain == facts.interaction_domain()));
+                && owner
+                    .and_then(|id| self.appearance.map(|a| a.for_owner(id)))
+                    .is_some_and(|facts| p.window == facts.window() && p.domain == facts.interaction_domain())
+        });
         let mut start = rect.x;
         let mut sides = if exterior_edges { self.list_view_fixed_side_strokes(rect) } else { Vec::new() };
         let mut emit = |left: f32, right: f32, edge: Edge| {
-            if right <= left { return; }
+            if right <= left {
+                return;
+            }
             let (width, color) = match edge {
                 Edge::RowCursor => (sf.round().max(1.0) / sf, self.theme.colors.borders.focus),
                 Edge::Cell(State::Idle) => (1.0 / sf, self.theme.colors.borders.strong),
@@ -1357,7 +1242,9 @@ impl<'a> PaintContext<'a> {
                     let chrome = self.theme.input_chrome(state).chrome;
                     let width = if matches!(state, State::Focused | State::Captured) {
                         (chrome.border_width * sf).round().max(1.0) / sf
-                    } else { 1.0 / sf };
+                    } else {
+                        1.0 / sf
+                    };
                     (width, chrome.border_color)
                 }
             };
@@ -1369,7 +1256,9 @@ impl<'a> PaintContext<'a> {
             for span in &projection.spans {
                 let left = (span.start + scroll.0).max(rect.x);
                 let right = (span.end + scroll.0).min(rect.right());
-                if right <= left { continue; }
+                if right <= left {
+                    continue;
+                }
                 emit(start, left, Edge::Cell(State::Idle));
                 emit(left, right, span.edge);
                 start = right;
@@ -1379,10 +1268,7 @@ impl<'a> PaintContext<'a> {
         self.paint_list_view_side_strokes(sides, layer);
     }
 
-    pub(crate) fn paint_cell_editor_edges(
-        &mut self,
-        allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>,
-    ) {
+    pub(crate) fn paint_cell_editor_edges(&mut self, allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>) {
         self.paint_cell_editor_edges_with_row_cursor(allocations, None, None);
     }
 
@@ -1393,15 +1279,22 @@ impl<'a> PaintContext<'a> {
         mut exterior: Option<(&mut Vec<RectF>, Option<RectF>)>,
     ) {
         use crate::core::theme::ControlChromeState as State;
-        let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else { return; };
-        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return; };
+        let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else {
+            return;
+        };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else {
+            return;
+        };
         // Each physical grid segment has one owner, including shared row edges.
         // The selected state precedence also determines intersections deterministically.
         let mut segments = std::collections::BTreeMap::<[u32; 4], (u8, u8, State)>::new();
         for (row, column, rect, selected, hovered) in allocations {
-            let Some(state) = self.prepared_cell_edge_state(row, column) else { continue; };
-            if ![rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite())
-                || rect.width <= 0.0 || rect.height <= 0.0 { continue; }
+            let Some(state) = self.prepared_cell_edge_state(row, column) else {
+                continue;
+            };
+            if ![rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite()) || rect.width <= 0.0 || rect.height <= 0.0 {
+                continue;
+            }
             let state = crate::core::appearance::cell_edge_state(state, selected, hovered);
             let priority = crate::core::appearance::cell_edge_priority(state);
             let sf = self.scale_factor;
@@ -1409,7 +1302,9 @@ impl<'a> PaintContext<'a> {
             let y0 = crate::core::math::snap_to_physical(rect.y, sf);
             let x1 = crate::core::math::snap_to_physical(rect.right(), sf);
             let y1 = crate::core::math::snap_to_physical(rect.bottom(), sf);
-            if x1 <= x0 || y1 <= y0 { continue; }
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
             for (key, side) in [
                 ([0, y0.to_bits(), x0.to_bits(), x1.to_bits()], 1),
                 ([0, y1.to_bits(), x0.to_bits(), x1.to_bits()], 2),
@@ -1418,7 +1313,10 @@ impl<'a> PaintContext<'a> {
             ] {
                 let entry = segments.entry(key).or_insert((0, priority, state));
                 entry.0 |= side;
-                if priority > entry.1 { entry.1 = priority; entry.2 = state; }
+                if priority > entry.1 {
+                    entry.1 = priority;
+                    entry.2 = state;
+                }
             }
         }
         let mut segments: Vec<_> = segments.into_iter().collect();
@@ -1427,7 +1325,9 @@ impl<'a> PaintContext<'a> {
             let chrome = self.theme.input_chrome(state).chrome;
             let width = if matches!(state, State::Captured | State::Focused) {
                 (chrome.border_width * self.scale_factor).round().max(1.0) / self.scale_factor
-            } else { self.one_px() };
+            } else {
+                self.one_px()
+            };
             let color = if state == State::Idle { self.theme.colors.borders.subtle } else { chrome.border_color };
             let fixed = f32::from_bits(key[1]);
             let start = f32::from_bits(key[2]);
@@ -1435,16 +1335,20 @@ impl<'a> PaintContext<'a> {
             let position = if sides == 1 { fixed } else { fixed - width };
             let rect = if key[0] == 0 {
                 RectF::new(start, position, end - start, width)
-            } else { RectF::new(position, start, width, end - start) };
-            let boundary = self.tree.list_view_cell_edges.get(&owner).filter(|p|
-                p.declaration.header.is_live() && p.declaration.body.is_live()
-                    && p.declaration.scroll.is_live() && p.window == facts.window()
-                    && p.domain == facts.interaction_domain());
+            } else {
+                RectF::new(position, start, width, end - start)
+            };
+            let boundary = self.tree.list_view_cell_edges.get(&owner).filter(|p| {
+                p.declaration.header.is_live()
+                    && p.declaration.body.is_live()
+                    && p.declaration.scroll.is_live()
+                    && p.window == facts.window()
+                    && p.domain == facts.interaction_domain()
+            });
             let mut emit = |piece| {
-                let resolved = cursor.as_mut().and_then(|(cursor, clip)| cursor.resolve_edge(
-                    piece, *clip, key[0] == 0, fixed,
-                    priority >= crate::core::appearance::cell_edge_priority(State::Focused),
-                ));
+                let resolved = cursor.as_mut().and_then(|(cursor, clip)| {
+                    cursor.resolve_edge(piece, *clip, key[0] == 0, fixed, priority >= crate::core::appearance::cell_edge_priority(State::Focused))
+                });
                 let layer = crate::core::paint::LAYER_FOCUS + 1;
                 let mut paint = |part: RectF| {
                     if let Some((strokes, clip)) = exterior.as_mut() {
@@ -1467,11 +1371,16 @@ impl<'a> PaintContext<'a> {
             if key[0] == 1 && sides == 1 && state == State::Idle {
                 if let Some(boundary) = boundary {
                     let mut cursor = rect.y;
-                    for span in boundary.leading_idle_spans.iter().filter(|s|
-                        (s.position + boundary.body_scroll.0 - fixed).abs() < 0.0001) {
+                    for span in boundary
+                        .leading_idle_spans
+                        .iter()
+                        .filter(|s| (s.position + boundary.body_scroll.0 - fixed).abs() < 0.0001)
+                    {
                         let top = (span.start + boundary.body_scroll.1).max(rect.y);
                         let bottom = (span.end + boundary.body_scroll.1).min(rect.bottom());
-                        if bottom <= top { continue; }
+                        if bottom <= top {
+                            continue;
+                        }
                         if top > cursor {
                             emit(RectF::new(rect.x, cursor, rect.width, top - cursor));
                         }
@@ -1484,13 +1393,16 @@ impl<'a> PaintContext<'a> {
                 }
             }
             if key[0] == 0 {
-                if let Some(boundary) = boundary.filter(|p| p.boundary.is_some_and(|b|
-                    (b + p.body_scroll.1 - fixed).abs() < 0.0001)) {
+                if let Some(boundary) = boundary.filter(|p| p.boundary.is_some_and(|b| (b + p.body_scroll.1 - fixed).abs() < 0.0001)) {
                     for span in &boundary.spans {
                         let left = (span.start + boundary.body_scroll.0).max(rect.x);
                         let right = (span.end + boundary.body_scroll.0).min(rect.right());
-                        if right <= left { continue; }
-                        if left > start { emit(RectF::new(start, rect.y, left - start, rect.height)); }
+                        if right <= left {
+                            continue;
+                        }
+                        if left > start {
+                            emit(RectF::new(start, rect.y, left - start, rect.height));
+                        }
                         start = start.max(right);
                     }
                 }
@@ -1512,13 +1424,17 @@ impl<'a> PaintContext<'a> {
     ) {
         let mut gaps = Vec::new();
         for &(row, column, cell, _, _) in allocations {
-            if !self.has_cell_editor_edge(row, column) { continue; }
+            if !self.has_cell_editor_edge(row, column) {
+                continue;
+            }
             let left = crate::core::math::snap_to_physical(cell.x, self.scale_factor);
             let right = crate::core::math::snap_to_physical(cell.right(), self.scale_factor);
             if [left, right].into_iter().any(|x| rect.x <= x && rect.right() >= x) {
                 let top = crate::core::math::snap_to_physical(cell.y, self.scale_factor).max(rect.y);
                 let bottom = crate::core::math::snap_to_physical(cell.bottom(), self.scale_factor).min(rect.bottom());
-                if bottom > top { gaps.push((top, bottom)); }
+                if bottom > top {
+                    gaps.push((top, bottom));
+                }
             }
         }
         gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1530,21 +1446,17 @@ impl<'a> PaintContext<'a> {
             top = top.max(end);
         }
         if rect.bottom() > top {
-            self.scene.push_rect(RectF::new(rect.x, top, rect.width, rect.bottom() - top), color, layer, None);
+            self.scene
+                .push_rect(RectF::new(rect.x, top, rect.width, rect.bottom() - top), color, layer, None);
         }
     }
 
-    pub(crate) fn composite_delegation(
-        &self,
-    ) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
+    pub(crate) fn composite_delegation(&self) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
         let child = self.tree.widget_id_for_node(self.current_node?)?;
         self.tree.composite_delegation(child, self.appearance?)
     }
 
-    pub(crate) fn set_appearance_snapshot(
-        &mut self,
-        appearance: Option<&'a FrameworkAppearanceSnapshot>,
-    ) {
+    pub(crate) fn set_appearance_snapshot(&mut self, appearance: Option<&'a FrameworkAppearanceSnapshot>) {
         self.appearance = appearance;
     }
 
@@ -1564,10 +1476,7 @@ impl<'a> PaintContext<'a> {
         let Some(focused) = self.focused_widget else {
             return false;
         };
-        self.tree
-            .node(node_id)
-            .map(|n| n.id == focused)
-            .unwrap_or(false)
+        self.tree.node(node_id).map(|n| n.id == focused).unwrap_or(false)
     }
 
     /// SPEC-HAL-328 §12.6: Whether the widget currently being painted is
@@ -1586,24 +1495,15 @@ impl<'a> PaintContext<'a> {
 
     /// Whether the current focus has an eligible navigation or actual Capture cue.
     pub fn has_focus_cue(&self) -> bool {
-        self.appearance_facts()
-            .map_or_else(|| self.is_focused(), |facts| facts.focus_cue_visible())
+        self.appearance_facts().map_or_else(|| self.is_focused(), |facts| facts.focus_cue_visible())
     }
 
     pub fn navigation_cue_eligible(&self) -> bool {
-        self.appearance_facts()
-            .is_none_or(|facts| facts.navigation_cue_eligible())
+        self.appearance_facts().is_none_or(|facts| facts.navigation_cue_eligible())
     }
 
     /// Paint an already qualified focus cue inside the control's own perimeter.
-    pub(crate) fn paint_control_focus(
-        &mut self,
-        indicator: RectF,
-        radius: f32,
-        glyph_clearance: f32,
-        captured: bool,
-        layer: crate::core::paint::ZIndex,
-    ) {
+    pub(crate) fn paint_control_focus(&mut self, indicator: RectF, radius: f32, glyph_clearance: f32, captured: bool, layer: crate::core::paint::ZIndex) {
         use crate::core::math::snap_to_physical;
         let scale = self.scale_factor;
         let x = snap_to_physical(indicator.x, scale);
@@ -1651,18 +1551,11 @@ impl<'a> PaintContext<'a> {
     /// - INV-FC-WIDTHS: width comes from `theme.focus_ring.focused_width` or
     ///   `captured_width`, never from a widget.
     /// - INV-FC-COLOR: color is `theme.colors.borders.focus` for both states.
-    pub(crate) fn paint_focus_indicator_for(
-        &mut self,
-        widget_id: crate::utils::id::TreeWidgetId,
-        visual_rect: crate::core::math::RectF,
-    ) {
+    pub(crate) fn paint_focus_indicator_for(&mut self, widget_id: crate::utils::id::TreeWidgetId, visual_rect: crate::core::math::RectF) {
         if self.focused_widget != Some(widget_id) {
             return;
         }
-        if self
-            .appearance
-            .is_some_and(|snapshot| !snapshot.for_owner(widget_id).focus_cue_visible())
-        {
+        if self.appearance.is_some_and(|snapshot| !snapshot.for_owner(widget_id).focus_cue_visible()) {
             return;
         }
         let Some(node_id) = self.tree.find_node_by_widget_id(widget_id) else {
@@ -1685,22 +1578,10 @@ impl<'a> PaintContext<'a> {
         let color = self.theme.colors.borders.focus;
         if geom.radius > 0.0 {
             let corners = crate::core::paint::RoundedCorners::uniform(geom.radius);
-            self.scene.push_border_rounded_rect(
-                geom.rect,
-                color,
-                width,
-                corners,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
+            self.scene
+                .push_border_rounded_rect(geom.rect, color, width, corners, crate::core::paint::LAYER_FOCUS, None);
         } else {
-            self.scene.push_border_rect(
-                geom.rect,
-                color,
-                width,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
+            self.scene.push_border_rect(geom.rect, color, width, crate::core::paint::LAYER_FOCUS, None);
         }
     }
 
@@ -1714,9 +1595,7 @@ impl<'a> PaintContext<'a> {
     /// Root viewport size (window content area, in logical pixels).
     /// Falls back to (0.0, 0.0) if the tree has no root rect yet.
     pub fn viewport_size(&self) -> (f32, f32) {
-        if let Some(root_id) = self.current_node
-            .and_then(|node| self.tree.allocated_host(node))
-            .or(self.tree.root) {
+        if let Some(root_id) = self.current_node.and_then(|node| self.tree.allocated_host(node)).or(self.tree.root) {
             if let Some(rect) = self.tree.get_rect(root_id) {
                 return (rect.width, rect.height);
             }
@@ -1736,9 +1615,7 @@ impl<'a> PaintContext<'a> {
     ///
     /// - `Some(Projection<A>)` if an ancestor provides authority A
     /// - `None` if no ancestor provides authority A or current node not set
-    pub fn authority<A: crate::core::authority::Authority + 'static>(
-        &self,
-    ) -> Option<crate::core::authority::Projection<'_, A>> {
+    pub fn authority<A: crate::core::authority::Authority + 'static>(&self) -> Option<crate::core::authority::Projection<'_, A>> {
         let node_id = self.current_node?;
         self.tree.lookup_authority::<A>(node_id)
     }
@@ -1754,22 +1631,11 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    pub(crate) fn register_combo_popup_hit(
-        &mut self,
-        region: OverlayHitRegion,
-        popup_revision: u64,
-        geometry: ComboPopupInputGeometry,
-    ) {
+    pub(crate) fn register_combo_popup_hit(&mut self, region: OverlayHitRegion, popup_revision: u64, geometry: ComboPopupInputGeometry) {
         let viewport = self.viewport_size();
         match &mut self.overlay_hit_regions {
             OverlayHitOutput::Regions(regions) => regions.push(region),
-            OverlayHitOutput::Retained(entries) => entries.push(self.tree.combo_popup_hit_entry(
-                region,
-                popup_revision,
-                viewport,
-                self.scale_factor,
-                geometry,
-            )),
+            OverlayHitOutput::Retained(entries) => entries.push(self.tree.combo_popup_hit_entry(region, popup_revision, viewport, self.scale_factor, geometry)),
         }
     }
 
@@ -1780,12 +1646,7 @@ impl<'a> PaintContext<'a> {
         self.register_tooltip_at(trigger_rect, content, TooltipPlacement::Auto);
     }
 
-    pub fn register_tooltip_at(
-        &mut self,
-        trigger_rect: RectF,
-        content: TooltipPayload,
-        placement: TooltipPlacement,
-    ) {
+    pub fn register_tooltip_at(&mut self, trigger_rect: RectF, content: TooltipPayload, placement: TooltipPlacement) {
         if let Some(node_id) = self.current_node {
             if let Some(node) = self.tree.node(node_id) {
                 self.tooltip_triggers.push(TooltipTrigger {
@@ -1859,10 +1720,7 @@ impl<'a> PaintContext<'a> {
     ///
     /// Returns the current interpolated value for the given handle, or None
     /// if the animation has completed or was cancelled.
-    pub fn get_animation<T: crate::core::animation::Interpolatable>(
-        &self,
-        handle: crate::core::animation::TransitionHandle,
-    ) -> Option<T> {
+    pub fn get_animation<T: crate::core::animation::Interpolatable>(&self, handle: crate::core::animation::TransitionHandle) -> Option<T> {
         self.timeline.get(handle)
     }
 
@@ -1885,11 +1743,7 @@ impl<'a> PaintContext<'a> {
     /// LT-INV-30: Layout remains authoritative - this only affects paint.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
     /// LT-INV-34: Falls back to authoritative rect if no interpolation.
-    pub(crate) fn visual_rect_for_paint(
-        &self,
-        widget_id: TreeWidgetId,
-        authoritative_rect: RectF,
-    ) -> RectF {
+    pub(crate) fn visual_rect_for_paint(&self, widget_id: TreeWidgetId, authoritative_rect: RectF) -> RectF {
         // SPEC-HAL-145: Look up pre-computed interpolated rect from transition phase.
         // If not found, use the authoritative rect (no active transition).
         let interpolated = self.interpolated_rects.get(&widget_id).copied();
@@ -1898,27 +1752,11 @@ impl<'a> PaintContext<'a> {
 
     /// SPEC-R-013-v2: Emit a drop shadow behind a rect/rounded rect.
     /// Shadow is drawn at z_index - 1 (below the shape).
-    pub fn paint_drop_shadow(
-        &mut self,
-        shape_rect: RectF,
-        shape_radius: f32,
-        offset: (f32, f32),
-        blur_radius: f32,
-        color: crate::core::paint::Color,
-    ) {
+    pub fn paint_drop_shadow(&mut self, shape_rect: RectF, shape_radius: f32, offset: (f32, f32), blur_radius: f32, color: crate::core::paint::Color) {
         use crate::core::paint::ShadowMode;
         // z_index 1 = below typical widget content (z=2+)
-        self.scene.push_shadow(
-            shape_rect,
-            shape_radius,
-            ShadowMode::Drop,
-            offset,
-            0.0,
-            blur_radius,
-            color,
-            1,
-            None,
-        );
+        self.scene
+            .push_shadow(shape_rect, shape_radius, ShadowMode::Drop, offset, 0.0, blur_radius, color, 1, None);
     }
 
     /// SPEC-R-013-v2: Emit a drop shadow with spread.
@@ -1933,17 +1771,8 @@ impl<'a> PaintContext<'a> {
         z_index: crate::core::paint::ZIndex,
     ) {
         use crate::core::paint::ShadowMode;
-        self.scene.push_shadow(
-            shape_rect,
-            shape_radius,
-            ShadowMode::Drop,
-            offset,
-            spread,
-            blur_radius,
-            color,
-            z_index,
-            None,
-        );
+        self.scene
+            .push_shadow(shape_rect, shape_radius, ShadowMode::Drop, offset, spread, blur_radius, color, z_index, None);
     }
 
     /// SPEC-R-013-v2: Emit an inner shadow inside a rect.
@@ -1956,17 +1785,8 @@ impl<'a> PaintContext<'a> {
         z_index: crate::core::paint::ZIndex,
     ) {
         use crate::core::paint::ShadowMode;
-        self.scene.push_shadow(
-            shape_rect,
-            shape_radius,
-            ShadowMode::Inner,
-            (0.0, 0.0),
-            0.0,
-            blur_radius,
-            color,
-            z_index,
-            None,
-        );
+        self.scene
+            .push_shadow(shape_rect, shape_radius, ShadowMode::Inner, (0.0, 0.0), 0.0, blur_radius, color, z_index, None);
     }
 
     /// SPEC-R-012-v2: Emit a linear gradient rectangle.
@@ -1984,10 +1804,10 @@ impl<'a> PaintContext<'a> {
             rect,
             radius,
             &GradientDef {
-                kind: GradientKind::Linear,
+                kind:  GradientKind::Linear,
                 stops: stops.to_vec(),
-                p0: from,
-                p1: to,
+                p0:    from,
+                p1:    to,
             },
             z_index,
             None,
@@ -2009,19 +1829,10 @@ impl<'a> PaintContext<'a> {
             rect,
             radius,
             &GradientDef {
-                kind: GradientKind::Linear,
-                stops: vec![
-                    ColorStop {
-                        offset: 0.0,
-                        color: top,
-                    },
-                    ColorStop {
-                        offset: 1.0,
-                        color: bottom,
-                    },
-                ],
-                p0: (0.0, 0.0),
-                p1: (0.0, 1.0),
+                kind:  GradientKind::Linear,
+                stops: vec![ColorStop { offset: 0.0, color: top }, ColorStop { offset: 1.0, color: bottom }],
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
             },
             z_index,
             scene_key,
@@ -2043,10 +1854,10 @@ impl<'a> PaintContext<'a> {
             rect,
             radius,
             &GradientDef {
-                kind: GradientKind::Radial,
+                kind:  GradientKind::Radial,
                 stops: stops.to_vec(),
-                p0: center,
-                p1: edge,
+                p0:    center,
+                p1:    edge,
             },
             z_index,
             None,
@@ -2054,15 +1865,8 @@ impl<'a> PaintContext<'a> {
     }
 
     /// SPEC-HAL-272: Emit a color picker saturation/value area.
-    pub fn paint_color_picker_sv(
-        &mut self,
-        rect: RectF,
-        hue: f32,
-        radius: f32,
-        z_index: crate::core::paint::ZIndex,
-    ) {
-        self.scene
-            .push_color_picker_sv(rect, hue, radius, z_index, self.scene_key);
+    pub fn paint_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: crate::core::paint::ZIndex) {
+        self.scene.push_color_picker_sv(rect, hue, radius, z_index, self.scene_key);
     }
 
     /// SPEC-R-013-v2: Emit a multi-layered elevation shadow.
@@ -2134,24 +1938,10 @@ impl<'a> PaintContext<'a> {
 
         // Darken the background color by 60% and increase saturation slightly
         // This produces a shadow that "belongs" to the surface
-        let shadow_color = crate::core::paint::Color::from_linear(
-            bg_color.r * 0.4,
-            bg_color.g * 0.4,
-            bg_color.b * 0.4,
-            alpha,
-        );
+        let shadow_color = crate::core::paint::Color::from_linear(bg_color.r * 0.4, bg_color.g * 0.4, bg_color.b * 0.4, alpha);
 
-        self.scene.push_shadow(
-            shape_rect,
-            shape_radius,
-            ShadowMode::Drop,
-            offset,
-            0.0,
-            blur_radius,
-            shadow_color,
-            1,
-            None,
-        );
+        self.scene
+            .push_shadow(shape_rect, shape_radius, ShadowMode::Drop, offset, 0.0, blur_radius, shadow_color, 1, None);
     }
 
     /// Paint a standard focus ring around a rect.
@@ -2166,13 +1956,7 @@ impl<'a> PaintContext<'a> {
     /// whose fill can equal `borders.focus` (e.g. a checked Checkbox, whose box
     /// fills with `accents.primary` — identical to `borders.focus` in the dark
     /// theme), where the default ring would be invisible against the fill.
-    pub fn paint_focus_ring_colored(
-        &mut self,
-        rect: RectF,
-        focus_t: f32,
-        radius: f32,
-        color: crate::core::paint::Color,
-    ) {
+    pub fn paint_focus_ring_colored(&mut self, rect: RectF, focus_t: f32, radius: f32, color: crate::core::paint::Color) {
         if focus_t < 0.001 {
             return;
         }
@@ -2184,17 +1968,10 @@ impl<'a> PaintContext<'a> {
         // radius. Mirrors paint_focus_indicator_for.
         if radius > 0.0 {
             let corners = crate::core::paint::RoundedCorners::uniform(radius);
-            self.scene.push_border_rounded_rect(
-                rect,
-                color,
-                two_px,
-                corners,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-        } else {
             self.scene
-                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+                .push_border_rounded_rect(rect, color, two_px, corners, crate::core::paint::LAYER_FOCUS, None);
+        } else {
+            self.scene.push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
         }
     }
 }
@@ -2203,34 +1980,33 @@ impl<'a> PaintContext<'a> {
 /// Allows widgets to request pointer capture and keyboard focus
 #[derive(Clone, Copy)]
 pub(crate) struct EventContextEffects {
-    pub(crate) capture_requested: Option<crate::core::event::PointerButton>,
-    pub(crate) capture_mode: crate::core::event::CaptureMode,
-    pub(crate) focus_requested: bool,
-    pub(crate) focus_redirect: Option<TreeWidgetId>,
-    pub(crate) keyboard_capture_requested: bool,
+    pub(crate) capture_requested:                  Option<crate::core::event::PointerButton>,
+    pub(crate) capture_mode:                       crate::core::event::CaptureMode,
+    pub(crate) focus_requested:                    bool,
+    pub(crate) focus_redirect:                     Option<TreeWidgetId>,
+    pub(crate) keyboard_capture_requested:         bool,
     pub(crate) keyboard_capture_release_requested: bool,
-    pub(crate) release_capture: bool,
-    pub(crate) retire_descendant_pointer_capture:
-        Option<(crate::core::event::PointerId, TreeWidgetId)>,
-    pub(crate) gesture_commit: bool,
-    pub(crate) continuous_frames: bool,
-    pub(crate) cursor: Option<crate::core::event::CursorIcon>,
+    pub(crate) release_capture:                    bool,
+    pub(crate) retire_descendant_pointer_capture:  Option<(crate::core::event::PointerId, TreeWidgetId)>,
+    pub(crate) gesture_commit:                     bool,
+    pub(crate) continuous_frames:                  bool,
+    pub(crate) cursor:                             Option<crate::core::event::CursorIcon>,
 }
 
 impl EventContextEffects {
     pub(crate) fn empty() -> Self {
         Self {
-            capture_requested: None,
-            capture_mode: crate::core::event::CaptureMode::Hard,
-            focus_requested: false,
-            focus_redirect: None,
-            keyboard_capture_requested: false,
+            capture_requested:                  None,
+            capture_mode:                       crate::core::event::CaptureMode::Hard,
+            focus_requested:                    false,
+            focus_redirect:                     None,
+            keyboard_capture_requested:         false,
             keyboard_capture_release_requested: false,
-            release_capture: false,
-            retire_descendant_pointer_capture: None,
-            gesture_commit: false,
-            continuous_frames: false,
-            cursor: None,
+            release_capture:                    false,
+            retire_descendant_pointer_capture:  None,
+            gesture_commit:                     false,
+            continuous_frames:                  false,
+            cursor:                             None,
         }
     }
 
@@ -2258,30 +2034,30 @@ impl EventContextEffects {
 }
 
 pub struct EventContext<'a> {
-    composite_request: Option<crate::core::composite_text_edit::CompositeEditRequest>,
-    composite_authority: Option<crate::core::composite_text_edit::CompositeEditorId>,
-    composite_origin: Option<crate::core::composite_text_edit::CompositeEditOrigin>,
-    composite_host_capture: bool,
-    composite_local_position: Option<(f32, f32)>,
-    availability_transition: bool,
-    availability_owner: TreeWidgetId,
-    pub widget_id: TreeWidgetId,
-    capture_requested: Option<crate::core::event::PointerButton>,
+    composite_request:                  Option<crate::core::composite_text_edit::CompositeEditRequest>,
+    composite_authority:                Option<crate::core::composite_text_edit::CompositeEditorId>,
+    composite_origin:                   Option<crate::core::composite_text_edit::CompositeEditOrigin>,
+    composite_host_capture:             bool,
+    composite_local_position:           Option<(f32, f32)>,
+    availability_transition:            bool,
+    availability_owner:                 TreeWidgetId,
+    pub widget_id:                      TreeWidgetId,
+    capture_requested:                  Option<crate::core::event::PointerButton>,
     /// SPEC-HAL-079: Capture mode for requested capture.
     /// Defaults to Hard if not specified.
-    capture_mode_requested: crate::core::event::CaptureMode,
-    focus_requested: bool,
+    capture_mode_requested:             crate::core::event::CaptureMode,
+    focus_requested:                    bool,
     /// Focus redirect: transfer focus to a different widget.
     /// Processed by dispatch_to_widget post-dispatch instead of
     /// setting focus to self.
-    focus_redirect: Option<TreeWidgetId>,
-    keyboard_capture_requested: bool,
+    focus_redirect:                     Option<TreeWidgetId>,
+    keyboard_capture_requested:         bool,
     keyboard_capture_release_requested: bool,
-    release_capture: bool,
-    retire_descendant_pointer_capture: Option<(crate::core::event::PointerId, TreeWidgetId)>,
+    release_capture:                    bool,
+    retire_descendant_pointer_capture:  Option<(crate::core::event::PointerId, TreeWidgetId)>,
     /// SPEC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
-    tree: *mut WidgetTree,
-    _phantom: std::marker::PhantomData<&'a ()>,
+    tree:                               *mut WidgetTree,
+    _phantom:                           std::marker::PhantomData<&'a ()>,
 
     /// SPEC-HAL-101 Stage-4: Frame time in milliseconds from EngineTicker
     frame_time_ms: u64,
@@ -2314,11 +2090,11 @@ pub struct EventContext<'a> {
     /// Engine-resolved provenance for the pointer event currently being routed.
     /// Overlay routes remain logically parented in the widget tree, but ancestors
     /// must not reinterpret their coordinates as underlay interaction.
-    pointer_route_origin: crate::core::event::PointerRouteOrigin,
-    combo_popup_hit: Option<ComboPopupInputGeometry>,
-    scrollbar_rail_point: Option<crate::core::math::Point>,
-    touch_gesture_press: Option<crate::core::event::TouchPressIdentity>,
-    touch_scroll_motion: Option<crate::core::event::TouchScrollMotion>,
+    pointer_route_origin:     crate::core::event::PointerRouteOrigin,
+    combo_popup_hit:          Option<ComboPopupInputGeometry>,
+    scrollbar_rail_point:     Option<crate::core::math::Point>,
+    touch_gesture_press:      Option<crate::core::event::TouchPressIdentity>,
+    touch_scroll_motion:      Option<crate::core::event::TouchScrollMotion>,
     kinetic_scroll_requested: bool,
 
     /// Stage 42G: Request continuous redraws.
@@ -2335,14 +2111,14 @@ pub struct EventContext<'a> {
     /// INV-CURSOR-EPHEMERAL: Cursor requests are per-event, not persistent.
     /// Widgets set this during hover to show resize/text/pointer cursors.
     /// The event router collects the last request and applies it after dispatch.
-    cursor_requested: Option<crate::core::event::CursorIcon>,
+    cursor_requested:       Option<crate::core::event::CursorIcon>,
     /// SPEC-HAL-268: True when Ctrl was double-tapped and is held
     ctrl_double_tap_active: bool,
     /// SPEC-HAL-176: Current keyboard authority mode.
     /// Widgets check this to decide whether arrow keys should
     /// change values (Capture) or be ignored for navigation
     /// (Navigation).
-    pub keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+    pub keyboard_mode:      crate::core::event::KeyboardAuthorityMode,
 
     /// SPEC-HAL-326 §12.x INV-F9: When focus is changing via directional
     /// keyboard navigation (Up/Down/Left/Right arrows or hjkl aliases),
@@ -2423,32 +2199,27 @@ impl<'a> EventContext<'a> {
         if self.composite_request.is_some() || self.composite_authority.is_some() {
             return Err(crate::core::composite_text_edit::CompositeEditOutcome::Reentrant);
         }
-        self.composite_request = Some(crate::core::composite_text_edit::CompositeEditRequest {
-            operation,
-            continuation,
-        });
+        self.composite_request = Some(crate::core::composite_text_edit::CompositeEditRequest { operation, continuation });
         Ok(())
     }
 
-    pub(crate) fn take_composite_edit(
-        &mut self,
-    ) -> Option<crate::core::composite_text_edit::CompositeEditRequest> {
+    pub(crate) fn take_composite_edit(&mut self) -> Option<crate::core::composite_text_edit::CompositeEditRequest> {
         self.composite_request.take()
     }
 
     pub(crate) fn take_dispatch_effects(&mut self) -> EventContextEffects {
         EventContextEffects {
-            capture_requested: self.capture_requested,
-            capture_mode: self.capture_mode_requested,
-            focus_requested: self.focus_requested,
-            focus_redirect: self.focus_redirect,
-            keyboard_capture_requested: self.keyboard_capture_requested,
+            capture_requested:                  self.capture_requested,
+            capture_mode:                       self.capture_mode_requested,
+            focus_requested:                    self.focus_requested,
+            focus_redirect:                     self.focus_redirect,
+            keyboard_capture_requested:         self.keyboard_capture_requested,
             keyboard_capture_release_requested: self.keyboard_capture_release_requested,
-            release_capture: self.release_capture,
-            retire_descendant_pointer_capture: self.retire_descendant_pointer_capture.take(),
-            gesture_commit: self.take_pending_gesture_commit(),
-            continuous_frames: self.request_continuous_frames,
-            cursor: self.cursor_requested,
+            release_capture:                    self.release_capture,
+            retire_descendant_pointer_capture:  self.retire_descendant_pointer_capture.take(),
+            gesture_commit:                     self.take_pending_gesture_commit(),
+            continuous_frames:                  self.request_continuous_frames,
+            cursor:                             self.cursor_requested,
         }
     }
 
@@ -2465,21 +2236,11 @@ impl<'a> EventContext<'a> {
 
     pub(crate) fn composite_edit_authority(
         &self,
-    ) -> Option<(
-        &crate::core::composite_text_edit::CompositeEditorId,
-        crate::core::composite_text_edit::CompositeEditOrigin,
-        bool,
-    )> {
-        Some((
-            self.composite_authority.as_ref()?,
-            self.composite_origin?,
-            self.composite_host_capture,
-        ))
+    ) -> Option<(&crate::core::composite_text_edit::CompositeEditorId, crate::core::composite_text_edit::CompositeEditOrigin, bool)> {
+        Some((self.composite_authority.as_ref()?, self.composite_origin?, self.composite_host_capture))
     }
 
-    pub(crate) fn composite_edit_origin(
-        &self,
-    ) -> Option<crate::core::composite_text_edit::CompositeEditOrigin> {
+    pub(crate) fn composite_edit_origin(&self) -> Option<crate::core::composite_text_edit::CompositeEditOrigin> {
         self.composite_origin
     }
 
@@ -2504,11 +2265,7 @@ impl<'a> EventContext<'a> {
     /// SPEC-HAL-079: Request pointer capture with explicit mode.
     ///
     /// INV-PC-MODE-EXPLICIT: Capture mode is explicitly specified.
-    pub fn capture_pointer_with_mode(
-        &mut self,
-        button: crate::core::event::PointerButton,
-        mode: crate::core::event::CaptureMode,
-    ) {
+    pub fn capture_pointer_with_mode(&mut self, button: crate::core::event::PointerButton, mode: crate::core::event::CaptureMode) {
         self.capture_requested = Some(button);
         self.capture_mode_requested = mode;
     }
@@ -2525,11 +2282,7 @@ impl<'a> EventContext<'a> {
 
     /// HAL371: request engine-authenticated retirement of a captured descendant.
     /// The lifecycle owner cannot release or impersonate that widget itself.
-    pub(crate) fn retire_descendant_pointer_capture(
-        &mut self,
-        pointer: crate::core::event::PointerId,
-        capture_owner: TreeWidgetId,
-    ) {
+    pub(crate) fn retire_descendant_pointer_capture(&mut self, pointer: crate::core::event::PointerId, capture_owner: TreeWidgetId) {
         self.retire_descendant_pointer_capture = Some((pointer, capture_owner));
     }
 
@@ -2571,10 +2324,7 @@ impl<'a> EventContext<'a> {
         self.availability_transition = true;
     }
 
-    pub fn request_enabled(
-        &mut self,
-        enabled: bool,
-    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+    pub fn request_enabled(&mut self, enabled: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         if self.tree.is_null() {
             return Err(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable);
         }
@@ -2583,10 +2333,7 @@ impl<'a> EventContext<'a> {
         tree.request_owner_availability(self.availability_owner, Some(enabled), None)
     }
 
-    pub fn request_read_only(
-        &mut self,
-        read_only: bool,
-    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+    pub fn request_read_only(&mut self, read_only: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         if self.tree.is_null() {
             return Err(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable);
         }
@@ -2610,8 +2357,7 @@ impl<'a> EventContext<'a> {
         // Safety: tree pointer is valid for duration of event dispatch.
         unsafe {
             if let Some(tree) = self.tree.as_ref() {
-                if let Some(root_id) = tree.find_by_id(self.widget_id)
-                    .and_then(|node| tree.allocated_host(node)).or(tree.root) {
+                if let Some(root_id) = tree.find_by_id(self.widget_id).and_then(|node| tree.allocated_host(node)).or(tree.root) {
                     if let Some(rect) = tree.get_rect(root_id) {
                         return (rect.width, rect.height);
                     }
@@ -2630,12 +2376,7 @@ impl<'a> EventContext<'a> {
     ///
     /// Used by container widgets that keep focus but need to forward
     /// key/text events to an active child editor.
-    pub fn dispatch_to_child(
-        &mut self,
-        target_id: TreeWidgetId,
-        event: &Event,
-        phase: EventPhase,
-    ) -> bool {
+    pub fn dispatch_to_child(&mut self, target_id: TreeWidgetId, event: &Event, phase: EventPhase) -> bool {
         let tree = unsafe { &mut *self.tree };
         let node_id = match tree.find_node_by_widget_id(target_id) {
             Some(id) => id,
@@ -2706,10 +2447,7 @@ impl<'a> EventContext<'a> {
         self.pointer_route_origin == crate::core::event::PointerRouteOrigin::Overlay
     }
 
-    pub(crate) fn set_pointer_route_origin(
-        &mut self,
-        origin: crate::core::event::PointerRouteOrigin,
-    ) {
+    pub(crate) fn set_pointer_route_origin(&mut self, origin: crate::core::event::PointerRouteOrigin) {
         self.pointer_route_origin = origin;
     }
 
@@ -2741,17 +2479,11 @@ impl<'a> EventContext<'a> {
         self.touch_scroll_motion
     }
 
-    pub(crate) fn set_touch_gesture_press(
-        &mut self,
-        press: Option<crate::core::event::TouchPressIdentity>,
-    ) {
+    pub(crate) fn set_touch_gesture_press(&mut self, press: Option<crate::core::event::TouchPressIdentity>) {
         self.touch_gesture_press = press;
     }
 
-    pub(crate) fn set_touch_scroll_motion(
-        &mut self,
-        motion: crate::core::event::TouchScrollMotion,
-    ) {
+    pub(crate) fn set_touch_scroll_motion(&mut self, motion: crate::core::event::TouchScrollMotion) {
         self.touch_gesture_press = Some(motion.press);
         self.touch_scroll_motion = Some(motion);
     }
@@ -2904,42 +2636,28 @@ impl<'a> EventContext<'a> {
     pub fn try_start_animation<T: crate::core::animation::Interpolatable>(
         &mut self,
         animation: crate::core::animation::Animation<T>,
-    ) -> Result<
-        Option<crate::core::animation::TransitionHandle>,
-        crate::core::animation::AnimationStartError,
-    > {
+    ) -> Result<Option<crate::core::animation::TransitionHandle>, crate::core::animation::AnimationStartError> {
         let Some(owner) = self.animation_owner_for_start() else {
             return Ok(None);
         };
-        self.animation
-            .as_mut()
-            .map(|ctx| ctx.start_for_owner(owner, animation))
-            .transpose()
+        self.animation.as_mut().map(|ctx| ctx.start_for_owner(owner, animation)).transpose()
     }
 
     /// Start an animation with explicit Once/Loop/Alternate playback.
     pub fn start_animation_descriptor<T: crate::core::animation::Interpolatable>(
         &mut self,
         descriptor: crate::core::animation::AnimationDescriptor<T>,
-    ) -> Result<
-        Option<crate::core::animation::TransitionHandle>,
-        crate::core::animation::AnimationStartError,
-    > {
+    ) -> Result<Option<crate::core::animation::TransitionHandle>, crate::core::animation::AnimationStartError> {
         let Some(owner) = self.animation_owner_for_start() else {
             return Ok(None);
         };
-        self.animation
-            .as_mut()
-            .map(|ctx| ctx.start_descriptor_for_owner(owner, descriptor))
-            .transpose()
+        self.animation.as_mut().map(|ctx| ctx.start_descriptor_for_owner(owner, descriptor)).transpose()
     }
 
     fn animation_owner_for_start(&self) -> Option<crate::core::animation::AnimationOwnerId> {
         self.animation.as_ref()?;
         if self.tree.is_null() {
-            return Some(crate::core::animation::AnimationOwnerId::new(
-                self.widget_id.0,
-            ));
+            return Some(crate::core::animation::AnimationOwnerId::new(self.widget_id.0));
         }
         // The existing routed context owns this scoped tree access. Only the
         // current concrete instance's disjoint lifetime metadata is observed.
@@ -3117,7 +2835,8 @@ impl<'a> EventContext<'a> {
     pub(crate) fn cell_editor_presentation(&self) -> crate::core::appearance::CellEditorPresentation {
         // The current mounted role is engine-owned, not a widget-local mirror.
         unsafe {
-            self.tree.as_ref()
+            self.tree
+                .as_ref()
                 .and_then(|tree| tree.find_by_id(self.widget_id).and_then(|node| tree.node(node)))
                 .map_or(Default::default(), |node| node.cell_editor_presentation)
         }
@@ -3145,12 +2864,7 @@ impl<'a> EventContext<'a> {
     /// Returns true if successful, false otherwise.
     pub fn clipboard_set_text(&mut self, text: &str) -> bool {
         // Safety: clipboard pointer is valid for duration of event dispatch
-        unsafe {
-            self.clipboard
-                .as_mut()
-                .map(|c| c.set_text(text))
-                .unwrap_or(false)
-        }
+        unsafe { self.clipboard.as_mut().map(|c| c.set_text(text)).unwrap_or(false) }
     }
 
     // ========================================================================
@@ -3169,9 +2883,7 @@ impl<'a> EventContext<'a> {
     ///
     /// - `Some(Projection<A>)` if an ancestor provides authority A
     /// - `None` if no ancestor provides authority A
-    pub fn authority<A: crate::core::authority::Authority + 'static>(
-        &self,
-    ) -> Option<crate::core::authority::Projection<'_, A>> {
+    pub fn authority<A: crate::core::authority::Authority + 'static>(&self) -> Option<crate::core::authority::Projection<'_, A>> {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
             let tree = self.tree.as_ref()?;
@@ -3181,31 +2893,22 @@ impl<'a> EventContext<'a> {
     }
 
     /// Buffer one accepted control activation for AppRoot's ordinary post-route settlement.
-    pub(crate) fn emit_action_activation(
-        &mut self,
-        activation: crate::runtime::actions::ActionActivationToken,
-    ) {
+    pub(crate) fn emit_action_activation(&mut self, activation: crate::runtime::actions::ActionActivationToken) {
         // The existing event-context tree pointer is valid during dispatch.
         if let Some(tree) = unsafe { self.tree.as_mut() } {
             tree.push_action_activation(self.widget_id, activation, None);
         }
     }
 
-    pub(crate) fn emit_action_menu_activation(
-        &mut self, activation: crate::runtime::actions::ActionActivationToken, session: u64,
-    ) {
+    pub(crate) fn emit_action_menu_activation(&mut self, activation: crate::runtime::actions::ActionActivationToken, session: u64) {
         if let Some(tree) = unsafe { self.tree.as_mut() } {
             tree.push_action_activation(self.widget_id, activation, Some(session));
         }
     }
 
     /// Request a command after this component's existing routed key admission.
-    pub fn request_local_action(
-        &mut self, request: crate::runtime::actions::ActionRequest,
-        subject: crate::runtime::actions::ActionSubject,
-    ) -> bool {
-        unsafe { self.tree.as_mut() }
-            .is_some_and(|tree| tree.queue_component_action(self.widget_id, request, subject))
+    pub fn request_local_action(&mut self, request: crate::runtime::actions::ActionRequest, subject: crate::runtime::actions::ActionSubject) -> bool {
+        unsafe { self.tree.as_mut() }.is_some_and(|tree| tree.queue_component_action(self.widget_id, request, subject))
     }
 
     pub fn invalidate_actions(&mut self) {
@@ -3234,13 +2937,7 @@ impl<'a> EventContext<'a> {
     ///
     /// - INV-INTENT-EMIT-1: May only be called during event handling phase.
     /// - INV-INTENT-EMIT-2: Child has no visibility into buffer contents or owner identity.
-    pub fn emit_intent<
-        A: crate::core::authority::Authority + 'static,
-        I: crate::core::authority::Intent + 'static,
-    >(
-        &mut self,
-        intent: I,
-    ) -> bool {
+    pub fn emit_intent<A: crate::core::authority::Authority + 'static, I: crate::core::authority::Intent + 'static>(&mut self, intent: I) -> bool {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
             let tree = self.tree.as_mut();
@@ -3257,9 +2954,7 @@ impl<'a> EventContext<'a> {
             };
 
             // Push to the owner's intent buffer
-            tree.intent_buffers_mut()
-                .buffer_for(owner_id)
-                .push(Box::new(intent));
+            tree.intent_buffers_mut().buffer_for(owner_id).push(Box::new(intent));
             true
         }
     }
@@ -3278,21 +2973,21 @@ impl<'a> EventContext<'a> {
 pub(crate) use crate::core::widget_tree::OwnedWidgetPresentationGeometry;
 
 pub struct UpdateContext<'a> {
-    composite_delegation: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
+    composite_delegation:      Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
     /// Animation capability — start/cancel transitions.
-    animation: Option<crate::core::animation::AnimationContext<'a>>,
-    animation_owner: Option<crate::core::animation::AnimationOwnerId>,
-    animation_mount: Option<crate::core::widget_tree::WidgetAnimationMount<'a>>,
-    own_geometry: Option<OwnedWidgetPresentationGeometry>,
+    animation:                 Option<crate::core::animation::AnimationContext<'a>>,
+    animation_owner:           Option<crate::core::animation::AnimationOwnerId>,
+    animation_mount:           Option<crate::core::widget_tree::WidgetAnimationMount<'a>>,
+    own_geometry:              Option<OwnedWidgetPresentationGeometry>,
     flat_viewport3d_transfers: Option<&'a mut crate::three_d::transfer::FlatViewport3DTransfers>,
-    flat_viewport3d_owner: Option<TreeWidgetId>,
-    flat_viewport3d_source: Option<crate::core::widget_tree::WidgetMountToken>,
+    flat_viewport3d_owner:     Option<TreeWidgetId>,
+    flat_viewport3d_source:    Option<crate::core::widget_tree::WidgetMountToken>,
     /// Active theme for this frame. Present for engine-driven updates.
-    theme: Option<&'a Theme>,
-    appearance: Option<FrameworkAppearanceFacts>,
-    paint_invalidated: bool,
+    theme:                     Option<&'a Theme>,
+    appearance:                Option<FrameworkAppearanceFacts>,
+    paint_invalidated:         bool,
     subtree_paint_invalidated: bool,
-    layout_invalidated: bool,
+    layout_invalidated:        bool,
 }
 
 impl<'a> UpdateContext<'a> {
@@ -3314,10 +3009,7 @@ impl<'a> UpdateContext<'a> {
         }
     }
 
-    pub(crate) fn with_theme(
-        animation: Option<crate::core::animation::AnimationContext<'a>>,
-        theme: &'a Theme,
-    ) -> Self {
+    pub(crate) fn with_theme(animation: Option<crate::core::animation::AnimationContext<'a>>, theme: &'a Theme) -> Self {
         Self {
             composite_delegation: None,
             animation,
@@ -3337,28 +3029,21 @@ impl<'a> UpdateContext<'a> {
 
     /// Reborrow frame authority only for this concrete Widget's one Update.
     /// Mount liveness is allocated lazily by an actual animation start.
-    pub(crate) fn for_widget_update<'b>(
-        &'b mut self,
-        owner: TreeWidgetId,
-        mount: crate::core::widget_tree::WidgetAnimationMount<'b>,
-    ) -> UpdateContext<'b> {
+    pub(crate) fn for_widget_update<'b>(&'b mut self, owner: TreeWidgetId, mount: crate::core::widget_tree::WidgetAnimationMount<'b>) -> UpdateContext<'b> {
         UpdateContext {
-            composite_delegation: self.composite_delegation,
-            animation: self
-                .animation
-                .as_mut()
-                .map(|animation| animation.reborrow()),
-            animation_owner: self.animation_owner.clone(),
-            animation_mount: Some(mount),
-            own_geometry: self.own_geometry,
+            composite_delegation:      self.composite_delegation,
+            animation:                 self.animation.as_mut().map(|animation| animation.reborrow()),
+            animation_owner:           self.animation_owner.clone(),
+            animation_mount:           Some(mount),
+            own_geometry:              self.own_geometry,
             flat_viewport3d_transfers: self.flat_viewport3d_transfers.as_deref_mut(),
-            flat_viewport3d_owner: Some(owner),
-            flat_viewport3d_source: self.flat_viewport3d_source.clone(),
-            theme: self.theme,
-            appearance: self.appearance,
-            paint_invalidated: false,
+            flat_viewport3d_owner:     Some(owner),
+            flat_viewport3d_source:    self.flat_viewport3d_source.clone(),
+            theme:                     self.theme,
+            appearance:                self.appearance,
+            paint_invalidated:         false,
             subtree_paint_invalidated: false,
-            layout_invalidated: false,
+            layout_invalidated:        false,
         }
     }
 
@@ -3366,33 +3051,20 @@ impl<'a> UpdateContext<'a> {
         self.own_geometry
     }
 
-    pub(crate) fn set_composite_delegation(
-        &mut self,
-        facts: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
-    ) {
+    pub(crate) fn set_composite_delegation(&mut self, facts: Option<crate::core::composite_text_edit::CompositeDelegationFacts>) {
         self.composite_delegation = facts;
     }
 
-    pub(crate) fn composite_delegation(
-        &self,
-    ) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
+    pub(crate) fn composite_delegation(&self) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
         self.composite_delegation
     }
 
-    pub(crate) fn set_own_presentation_geometry(
-        &mut self,
-        geometry: Option<OwnedWidgetPresentationGeometry>,
-    ) {
+    pub(crate) fn set_own_presentation_geometry(&mut self, geometry: Option<OwnedWidgetPresentationGeometry>) {
         self.own_geometry = geometry;
     }
 
-    pub(crate) fn animation_is_active(
-        &self,
-        handle: crate::core::animation::TransitionHandle,
-    ) -> bool {
-        self.animation
-            .as_ref()
-            .is_some_and(|animation| animation.is_active(handle))
+    pub(crate) fn animation_is_active(&self, handle: crate::core::animation::TransitionHandle) -> bool {
+        self.animation.as_ref().is_some_and(|animation| animation.is_active(handle))
     }
 
     fn animation_owner_for_start(&self) -> Option<crate::core::animation::AnimationOwnerId> {
@@ -3401,18 +3073,11 @@ impl<'a> UpdateContext<'a> {
             .or_else(|| self.animation_owner.clone())
     }
 
-    pub(crate) fn set_flat_viewport3d_transfers(
-        &mut self,
-        owner: Option<&'a mut crate::three_d::transfer::FlatViewport3DTransfers>,
-    ) {
+    pub(crate) fn set_flat_viewport3d_transfers(&mut self, owner: Option<&'a mut crate::three_d::transfer::FlatViewport3DTransfers>) {
         self.flat_viewport3d_transfers = owner;
     }
 
-    pub(crate) fn prepare_flat_viewport3d_source(
-        &mut self,
-        tree: &crate::core::widget_tree::WidgetTree,
-        owner: TreeWidgetId,
-    ) {
+    pub(crate) fn prepare_flat_viewport3d_source(&mut self, tree: &crate::core::widget_tree::WidgetTree, owner: TreeWidgetId) {
         self.flat_viewport3d_source = self
             .flat_viewport3d_transfers
             .as_ref()
@@ -3435,28 +3100,13 @@ impl<'a> UpdateContext<'a> {
         snapshot: crate::three_d::RenderSnapshot,
         model: crate::three_d::ModelState,
         sample_count: crate::three_d::SampleCount3D,
-    ) -> Result<
-        crate::three_d::FlatViewport3DPublicationStatus,
-        crate::three_d::FlatViewport3DTransferError,
-    > {
-        let owner = self
-            .flat_viewport3d_owner
-            .ok_or(crate::three_d::FlatViewport3DTransferError::NotEngineUpdate)?;
+    ) -> Result<crate::three_d::FlatViewport3DPublicationStatus, crate::three_d::FlatViewport3DTransferError> {
+        let owner = self.flat_viewport3d_owner.ok_or(crate::three_d::FlatViewport3DTransferError::NotEngineUpdate)?;
         let transfers = self
             .flat_viewport3d_transfers
             .as_deref_mut()
             .ok_or(crate::three_d::FlatViewport3DTransferError::Disabled)?;
-        transfers.publish(
-            owner,
-            self.flat_viewport3d_source.as_ref(),
-            link,
-            correlation,
-            view_revision,
-            view,
-            snapshot,
-            model,
-            sample_count,
-        )
+        transfers.publish(owner, self.flat_viewport3d_source.as_ref(), link, correlation, view_revision, view, snapshot, model, sample_count)
     }
 
     /// Active application theme for engine-driven updates.
@@ -3491,14 +3141,8 @@ impl<'a> UpdateContext<'a> {
     pub fn try_start_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
         &mut self,
         animation: crate::core::animation::Animation<T>,
-    ) -> Result<
-        Option<crate::core::animation::TransitionHandle>,
-        crate::core::animation::AnimationStartError,
-    > {
-        let owner = self
-            .animation
-            .as_ref()
-            .and_then(|_| self.animation_owner_for_start());
+    ) -> Result<Option<crate::core::animation::TransitionHandle>, crate::core::animation::AnimationStartError> {
+        let owner = self.animation.as_ref().and_then(|_| self.animation_owner_for_start());
         self.animation
             .as_mut()
             .map(|ctx| match owner {
@@ -3508,19 +3152,11 @@ impl<'a> UpdateContext<'a> {
             .transpose()
     }
 
-    pub fn start_animation_descriptor<
-        T: crate::core::animation::Interpolatable + Copy + 'static,
-    >(
+    pub fn start_animation_descriptor<T: crate::core::animation::Interpolatable + Copy + 'static>(
         &mut self,
         descriptor: crate::core::animation::AnimationDescriptor<T>,
-    ) -> Result<
-        Option<crate::core::animation::TransitionHandle>,
-        crate::core::animation::AnimationStartError,
-    > {
-        let owner = self
-            .animation
-            .as_ref()
-            .and_then(|_| self.animation_owner_for_start());
+    ) -> Result<Option<crate::core::animation::TransitionHandle>, crate::core::animation::AnimationStartError> {
+        let owner = self.animation.as_ref().and_then(|_| self.animation_owner_for_start());
         self.animation
             .as_mut()
             .map(|ctx| match owner {
@@ -3546,9 +3182,7 @@ impl<'a> UpdateContext<'a> {
     }
 
     pub(crate) fn animation_frame_timestamp_secs(&self) -> Option<f64> {
-        self.animation
-            .as_ref()
-            .and_then(|ctx| ctx.frame_timestamp_secs())
+        self.animation.as_ref().and_then(|ctx| ctx.frame_timestamp_secs())
     }
 
     /// SPEC-HAL-354: Request local paint regeneration after this update.
@@ -3598,11 +3232,7 @@ impl<'a> UpdateContext<'a> {
     }
 
     pub(crate) fn take_widget_invalidations(&mut self) -> (bool, bool, bool) {
-        let invalidations = (
-            self.paint_invalidated,
-            self.subtree_paint_invalidated,
-            self.layout_invalidated,
-        );
+        let invalidations = (self.paint_invalidated, self.subtree_paint_invalidated, self.layout_invalidated);
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;
@@ -3631,7 +3261,7 @@ impl<'a> UpdateContext<'a> {
 pub struct FocusIndicatorGeometry {
     /// Rect to outline, in the same coordinate space as the widget's paint
     /// rect (scene-coordinate, post-layout).
-    pub rect: RectF,
+    pub rect:   RectF,
     /// Corner radius applied to the indicator. 0.0 for square corners.
     pub radius: f32,
 }
@@ -3667,29 +3297,33 @@ impl<'a> CompositeChoiceOwnerHandle<'a> {
 /// automatic blanket implementation of this prerequisite.
 pub trait Widget: Any + sealed::WidgetDowncast {
     /// Definitions offered by this concrete component.
-    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &[] }
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
+        &[]
+    }
 
-    fn default_action_request(
-        &self, id: crate::runtime::actions::ActionId,
-    ) -> Option<crate::runtime::actions::ActionRequest> {
+    fn default_action_request(&self, id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::ActionRequest> {
         self.action_definitions().iter().find(|definition| definition.id == id)?.unit_request()
     }
 
-    fn action_binding(
-        &self, _id: crate::runtime::actions::ActionId,
-    ) -> Option<crate::runtime::actions::Shortcut> { None }
+    fn action_binding(&self, _id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::Shortcut> {
+        None
+    }
 
-    fn action_revision(&self) -> u64 { 0 }
+    fn action_revision(&self) -> u64 {
+        0
+    }
 
     fn evaluate_action(
-        &self, _request: &crate::runtime::actions::ActionRequest,
+        &self,
+        _request: &crate::runtime::actions::ActionRequest,
         _subject: Option<&crate::runtime::actions::ActionSubject>,
     ) -> crate::runtime::actions::ActionClaim {
         crate::runtime::actions::ActionClaim::Absent
     }
 
     fn execute_action(
-        &mut self, _cx: &mut EventContext<'_>,
+        &mut self,
+        _cx: &mut EventContext<'_>,
         _request: &crate::runtime::actions::ActionRequest,
         _subject: &crate::runtime::actions::ActionSubject,
     ) -> crate::runtime::actions::ActionOutcome {
@@ -3710,12 +3344,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ///
     /// For non-scrollable widgets, use `LayoutResult::fit(size)` where content_size == size.
     /// children: NodeIds of this widget's children from the tree
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[crate::core::widget_tree::NodeId],
-    ) -> LayoutResult;
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult;
 
     /// SPEC-HAL-367: optionally supply current logical metrics before realization.
     /// A supporting layout invokes `settle` exactly once, consumes its presented Y,
@@ -3735,12 +3364,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Paint this widget into the scene graph
     /// Called after layout, with final rect position
     /// children: NodeIds of this widget's children from the tree
-    fn paint(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        children: &[crate::core::widget_tree::NodeId],
-    );
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
 
     /// Paint overlay elements after children have been painted
     /// Used for elements that must render on top of children (e.g., scrollbars)
@@ -3972,9 +3596,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// SPEC-HAL-131C: Return reference to InputProjectionProvider if this widget virtualizes content.
     /// Used by the engine to build input projection during layout.
-    fn as_input_projection_provider(
-        &self,
-    ) -> Option<&dyn crate::core::input_projection::InputProjectionProvider> {
+    fn as_input_projection_provider(&self) -> Option<&dyn crate::core::input_projection::InputProjectionProvider> {
         None
     }
 
@@ -3986,13 +3608,12 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     fn text_presentation(&self) -> Option<WidgetTextPresentation<'_>> {
-        self.text_info()
-            .map(|(text, font_size, color)| WidgetTextPresentation {
-                text,
-                font_size,
-                color,
-                typography: None,
-            })
+        self.text_info().map(|(text, font_size, color)| WidgetTextPresentation {
+            text,
+            font_size,
+            color,
+            typography: None,
+        })
     }
 
     /// Disable painting for this widget (used when parent handles rendering)
@@ -4208,12 +3829,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Settle uncommitted response work before an observed interruption releases
     /// authority. This notification does not undo already committed values.
-    fn on_keyboard_capture_interrupted(
-        &mut self,
-        _interruption: &crate::core::event::KeyboardCaptureInterruption,
-        _cx: &mut EventContext,
-    ) {
-    }
+    fn on_keyboard_capture_interrupted(&mut self, _interruption: &crate::core::event::KeyboardCaptureInterruption, _cx: &mut EventContext) {}
 
     /// SPEC-HAL-176: Whether this widget defines a focus scope boundary.
     ///
@@ -4299,9 +3915,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    fn touch_drag_axis(
-        &self, _target: crate::core::event::TouchTarget,
-    ) -> Option<crate::core::event::GestureAxis> {
+    fn touch_drag_axis(&self, _target: crate::core::event::TouchTarget) -> Option<crate::core::event::GestureAxis> {
         None
     }
 
@@ -4319,11 +3933,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Request the registered Scroll candidate for a qualified motion sample.
     /// The router owns the movement threshold, axis choice and arbitration.
-    fn touch_scroll_intent(
-        &self,
-        _motion: crate::core::event::QualifiedTouchMotion,
-        _axis: crate::core::event::GestureAxis,
-    ) -> bool {
+    fn touch_scroll_intent(&self, _motion: crate::core::event::QualifiedTouchMotion, _axis: crate::core::event::GestureAxis) -> bool {
         false
     }
 
@@ -4343,10 +3953,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     /// Static motion representation for one declared gesture kind.
-    fn pointer_motion_policy(
-        &self,
-        _kind: crate::core::event::GestureKind,
-    ) -> crate::core::relative_pointer::PointerMotionPolicy {
+    fn pointer_motion_policy(&self, _kind: crate::core::event::GestureKind) -> crate::core::relative_pointer::PointerMotionPolicy {
         crate::core::relative_pointer::PointerMotionPolicy::Absolute
     }
 
@@ -4356,11 +3963,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     /// Settle only a revoked geometry-dependent capture's cached presentation.
-    fn settle_absolute_drag_geometry_appearance(
-        &mut self,
-        _facts: crate::core::appearance::FrameworkAppearanceFacts,
-    ) {
-    }
+    fn settle_absolute_drag_geometry_appearance(&mut self, _facts: crate::core::appearance::FrameworkAppearanceFacts) {}
 
     /// SPEC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.
     ///
@@ -4375,12 +3978,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ///
     /// # Arguments
     /// * `kind` - The gesture kind that was committed
-    fn on_gesture_commit(
-        &mut self,
-        _cx: &mut EventContext,
-        _kind: crate::core::event::GestureKind,
-    ) {
-    }
+    fn on_gesture_commit(&mut self, _cx: &mut EventContext, _kind: crate::core::event::GestureKind) {}
 
     /// SPEC-HAL-128 Stage 8 INV-GS9: Called when a gesture candidate is cancelled.
     ///
@@ -4402,12 +4000,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ///
     /// # Arguments
     /// * `kind` - The gesture kind that was cancelled
-    fn on_gesture_cancel(
-        &mut self,
-        _cx: &mut EventContext,
-        _kind: crate::core::event::GestureKind,
-    ) {
-    }
+    fn on_gesture_cancel(&mut self, _cx: &mut EventContext, _kind: crate::core::event::GestureKind) {}
 
     /// SPEC-HAL-128 INV-PC5: Terminal notification to the actual capture owner,
     /// including owners with no gesture candidate. Capture is already revoked.
@@ -4431,10 +4024,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         kind: crate::core::event::GestureKind,
         outcome: crate::core::relative_pointer::RelativePointerTerminalOutcome,
     ) {
-        if !matches!(
-            outcome,
-            crate::core::relative_pointer::RelativePointerTerminalOutcome::Completed { .. }
-        ) {
+        if !matches!(outcome, crate::core::relative_pointer::RelativePointerTerminalOutcome::Completed { .. }) {
             self.on_gesture_cancel(cx, kind);
         }
     }
@@ -4491,9 +4081,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Widgets MUST NOT call `seal()` themselves anymore (engine owns lifecycle).
     ///
     /// Default: None (widget does not use deferred wiring)
-    fn deferred_wiring_mut(
-        &mut self,
-    ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+    fn deferred_wiring_mut(&mut self) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
         None
     }
 
@@ -4520,9 +4108,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     /// Return the participant-local GPU cache/lifecycle hook.
-    fn custom_render_participant_mut(
-        &mut self,
-    ) -> Option<&mut dyn crate::renderer::CustomRenderParticipant> {
+    fn custom_render_participant_mut(&mut self) -> Option<&mut dyn crate::renderer::CustomRenderParticipant> {
         None
     }
 
@@ -4683,9 +4269,6 @@ mod layout_invariant_tests {
 
         // take_widget should return None for invalid node
         let result = tree.take_widget(invalid_node_id);
-        assert!(
-            result.is_none(),
-            "take_widget must return None for invalid NodeId"
-        );
+        assert!(result.is_none(), "take_widget must return None for invalid NodeId");
     }
 }

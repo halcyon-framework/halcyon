@@ -10,12 +10,10 @@
 //
 // Stage 7 scope: pointer-type-aware gesture registration and arbitration.
 
-use halcyon::core::event::PointerId;
-use halcyon::core::event::{
-    GestureArbiter, GestureCandidate, GestureCandidateId, GestureKind, GestureRegistry,
-    GestureSessionId, PointerType,
+use halcyon::{
+    core::event::{GestureArbiter, GestureCandidate, GestureCandidateId, GestureKind, GestureRegistry, GestureSessionId, PointerId, PointerType},
+    utils::id::TreeWidgetId,
 };
-use halcyon::utils::id::TreeWidgetId;
 
 // ============================================================================
 // Test: INV-PT3 - Illegal gesture rejected silently (Mouse cannot register Pinch)
@@ -32,27 +30,17 @@ fn mouse_cannot_register_pinch() {
     registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     // Try to register Pinch (should fail silently - Pinch is Touch-only)
-    let registered =
-        registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Pinch, None);
+    let registered = registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Pinch, None);
 
     // INV-PT3: Returns false, no panic
-    assert!(
-        !registered,
-        "INV-PT3: Mouse should NOT be able to register Pinch gesture"
-    );
+    assert!(!registered, "INV-PT3: Mouse should NOT be able to register Pinch gesture");
 
     // INV-PT3: Session remains valid after rejection
-    assert!(
-        registry.has_session(PointerId::MOUSE),
-        "INV-PT3: Session should remain valid after illegal registration attempt"
-    );
+    assert!(registry.has_session(PointerId::MOUSE), "INV-PT3: Session should remain valid after illegal registration attempt");
 
     // INV-PT3: No side effects - no candidate registered
     let candidates = registry.candidates(PointerId::MOUSE);
-    assert!(
-        candidates.is_empty(),
-        "INV-PT3: No candidates should exist after illegal registration attempt"
-    );
+    assert!(candidates.is_empty(), "INV-PT3: No candidates should exist after illegal registration attempt");
 }
 
 // ============================================================================
@@ -71,27 +59,17 @@ fn touch_cannot_register_resize() {
     registry.begin_session(touch_pointer, PointerType::Touch);
 
     // Try to register Resize (should fail silently - Resize is Mouse-only)
-    let registered =
-        registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Resize, None);
+    let registered = registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Resize, None);
 
     // INV-PT3: Returns false, no panic
-    assert!(
-        !registered,
-        "INV-PT3: Touch should NOT be able to register Resize gesture"
-    );
+    assert!(!registered, "INV-PT3: Touch should NOT be able to register Resize gesture");
 
     // INV-PT3: Session remains valid
-    assert!(
-        registry.has_session(touch_pointer),
-        "INV-PT3: Session should remain valid after rejection"
-    );
+    assert!(registry.has_session(touch_pointer), "INV-PT3: Session should remain valid after rejection");
 
     // INV-PT3: No candidates registered
     let candidates = registry.candidates(touch_pointer);
-    assert!(
-        candidates.is_empty(),
-        "INV-PT3: No candidates should exist after illegal registration attempt"
-    );
+    assert!(candidates.is_empty(), "INV-PT3: No candidates should exist after illegal registration attempt");
 }
 
 // ============================================================================
@@ -110,27 +88,17 @@ fn pen_cannot_register_scroll() {
     registry.begin_session(pen_pointer, PointerType::Pen);
 
     // Try to register Scroll (should fail silently - Scroll is Mouse/Touch, not Pen)
-    let registered =
-        registry.register_candidate_request(pen_pointer, widget_id, GestureKind::Scroll, None);
+    let registered = registry.register_candidate_request(pen_pointer, widget_id, GestureKind::Scroll, None);
 
     // INV-PT3: Returns false, no panic
-    assert!(
-        !registered,
-        "INV-PT3: Pen should NOT be able to register Scroll gesture"
-    );
+    assert!(!registered, "INV-PT3: Pen should NOT be able to register Scroll gesture");
 
     // INV-PT3: Session remains valid
-    assert!(
-        registry.has_session(pen_pointer),
-        "INV-PT3: Session should remain valid after rejection"
-    );
+    assert!(registry.has_session(pen_pointer), "INV-PT3: Session should remain valid after rejection");
 
     // INV-PT3: No candidates registered
     let candidates = registry.candidates(pen_pointer);
-    assert!(
-        candidates.is_empty(),
-        "INV-PT3: No candidates should exist after illegal registration attempt"
-    );
+    assert!(candidates.is_empty(), "INV-PT3: No candidates should exist after illegal registration attempt");
 }
 
 // ============================================================================
@@ -149,45 +117,19 @@ fn session_continues_after_multiple_rejections() {
     registry.begin_session(touch_pointer, PointerType::Touch);
 
     // Try multiple illegal gestures
-    assert!(!registry.register_candidate_request(
-        touch_pointer,
-        widget_id,
-        GestureKind::Resize,
-        None
-    ));
-    assert!(!registry.register_candidate_request(
-        touch_pointer,
-        widget_id,
-        GestureKind::Select,
-        None
-    ));
-    assert!(!registry.register_candidate_request(
-        touch_pointer,
-        widget_id,
-        GestureKind::Draw,
-        None
-    ));
+    assert!(!registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Resize, None));
+    assert!(!registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Select, None));
+    assert!(!registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Draw, None));
 
     // Session still valid
-    assert!(
-        registry.has_session(touch_pointer),
-        "Session should remain valid after multiple rejections"
-    );
+    assert!(registry.has_session(touch_pointer), "Session should remain valid after multiple rejections");
 
     // Now register a legal gesture - should succeed
-    let registered =
-        registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Scroll, None);
-    assert!(
-        registered,
-        "Legal gesture should register after previous rejections"
-    );
+    let registered = registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Scroll, None);
+    assert!(registered, "Legal gesture should register after previous rejections");
 
     let candidates = registry.candidates(touch_pointer);
-    assert_eq!(
-        candidates.len(),
-        1,
-        "Exactly one candidate should exist (the legal one)"
-    );
+    assert_eq!(candidates.len(), 1, "Exactly one candidate should exist (the legal one)");
 }
 
 // ============================================================================
@@ -206,7 +148,7 @@ fn arbiter_assumes_legal_candidates() {
     let scroll = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 0,
+            local:   0,
         },
         widget_a,
         GestureKind::Scroll,
@@ -215,7 +157,7 @@ fn arbiter_assumes_legal_candidates() {
     let drag = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 1,
+            local:   1,
         },
         widget_b,
         GestureKind::Drag,
@@ -227,11 +169,7 @@ fn arbiter_assumes_legal_candidates() {
 
     assert!(winner.is_some());
     // Mouse primary is Drag
-    assert_eq!(
-        winner.unwrap().kind,
-        GestureKind::Drag,
-        "INV-PT4: Arbiter correctly resolves legal candidates"
-    );
+    assert_eq!(winner.unwrap().kind, GestureKind::Drag, "INV-PT4: Arbiter correctly resolves legal candidates");
 }
 
 // ============================================================================
@@ -248,21 +186,13 @@ fn mouse_custom_gesture_always_allowed() {
     registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     // Register Custom gesture - should succeed (INV-PT5)
-    let registered =
-        registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Custom, None);
+    let registered = registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Custom, None);
 
-    assert!(
-        registered,
-        "INV-PT5: Custom gesture should always be allowed for Mouse"
-    );
+    assert!(registered, "INV-PT5: Custom gesture should always be allowed for Mouse");
 
     let candidates = registry.candidates(PointerId::MOUSE);
     assert_eq!(candidates.len(), 1);
-    assert_eq!(
-        candidates[0].kind,
-        GestureKind::Custom,
-        "INV-PT5: Custom gesture registered for Mouse"
-    );
+    assert_eq!(candidates[0].kind, GestureKind::Custom, "INV-PT5: Custom gesture registered for Mouse");
 }
 
 /// INV-PT5: Verify Custom is NOT allowed for Touch (only Mouse has Custom).
@@ -276,13 +206,9 @@ fn touch_custom_gesture_not_allowed() {
     registry.begin_session(touch_pointer, PointerType::Touch);
 
     // Try to register Custom - should fail (not in Touch's legal set)
-    let registered =
-        registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Custom, None);
+    let registered = registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Custom, None);
 
-    assert!(
-        !registered,
-        "INV-PT5: Custom gesture should NOT be allowed for Touch"
-    );
+    assert!(!registered, "INV-PT5: Custom gesture should NOT be allowed for Touch");
 }
 
 // ============================================================================
@@ -340,34 +266,15 @@ fn pointer_type_is_session_scoped() {
     registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     // Mouse-legal gestures work
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Drag,
-        None
-    ));
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Resize,
-        None
-    ));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Drag, None));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Resize, None));
 
     // Mouse-illegal gestures rejected
-    assert!(!registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Pinch,
-        None
-    ));
+    assert!(!registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Pinch, None));
 
     // Pointer type was set at begin_session and governs all registrations
     let candidates = registry.candidates(PointerId::MOUSE);
-    assert_eq!(
-        candidates.len(),
-        2,
-        "INV-PT1: Only gestures legal for session's PointerType were registered"
-    );
+    assert_eq!(candidates.len(), 2, "INV-PT1: Only gestures legal for session's PointerType were registered");
 }
 
 // ============================================================================
@@ -384,7 +291,7 @@ fn mouse_primary_gesture_drag_wins() {
     let scroll = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 0,
+            local:   0,
         },
         widget_a,
         GestureKind::Scroll,
@@ -393,7 +300,7 @@ fn mouse_primary_gesture_drag_wins() {
     let drag = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 1,
+            local:   1,
         },
         widget_b,
         GestureKind::Drag,
@@ -403,11 +310,7 @@ fn mouse_primary_gesture_drag_wins() {
     let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
 
     assert!(winner.is_some());
-    assert_eq!(
-        winner.unwrap().kind,
-        GestureKind::Drag,
-        "Mouse primary gesture (Drag) should win over Scroll"
-    );
+    assert_eq!(winner.unwrap().kind, GestureKind::Drag, "Mouse primary gesture (Drag) should win over Scroll");
 }
 
 // ============================================================================
@@ -424,7 +327,7 @@ fn touch_primary_gesture_scroll_wins() {
     let drag = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 0,
+            local:   0,
         },
         widget_a,
         GestureKind::Drag,
@@ -433,7 +336,7 @@ fn touch_primary_gesture_scroll_wins() {
     let scroll = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 1,
+            local:   1,
         },
         widget_b,
         GestureKind::Scroll,
@@ -443,11 +346,7 @@ fn touch_primary_gesture_scroll_wins() {
     let winner = arbiter.resolve_priority(&candidates, PointerType::Touch);
 
     assert!(winner.is_some());
-    assert_eq!(
-        winner.unwrap().kind,
-        GestureKind::Scroll,
-        "Touch primary gesture (Scroll) should win over Drag"
-    );
+    assert_eq!(winner.unwrap().kind, GestureKind::Scroll, "Touch primary gesture (Scroll) should win over Drag");
 }
 
 // ============================================================================
@@ -464,7 +363,7 @@ fn pen_primary_gesture_draw_wins() {
     let drag = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 0,
+            local:   0,
         },
         widget_a,
         GestureKind::Drag,
@@ -473,7 +372,7 @@ fn pen_primary_gesture_draw_wins() {
     let draw = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 1,
+            local:   1,
         },
         widget_b,
         GestureKind::Draw,
@@ -483,11 +382,7 @@ fn pen_primary_gesture_draw_wins() {
     let winner = arbiter.resolve_priority(&candidates, PointerType::Pen);
 
     assert!(winner.is_some());
-    assert_eq!(
-        winner.unwrap().kind,
-        GestureKind::Draw,
-        "Pen primary gesture (Draw) should win over Drag"
-    );
+    assert_eq!(winner.unwrap().kind, GestureKind::Draw, "Pen primary gesture (Draw) should win over Drag");
 }
 
 // ============================================================================
@@ -504,7 +399,7 @@ fn same_input_produces_identical_result() {
     let resize = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 0,
+            local:   0,
         },
         widget_a,
         GestureKind::Resize,
@@ -513,7 +408,7 @@ fn same_input_produces_identical_result() {
     let drag = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 1,
+            local:   1,
         },
         widget_b,
         GestureKind::Drag,
@@ -522,7 +417,7 @@ fn same_input_produces_identical_result() {
     let scroll = GestureCandidate::new_with_id(
         GestureCandidateId {
             session: GestureSessionId(1),
-            local: 2,
+            local:   2,
         },
         widget_c,
         GestureKind::Scroll,
@@ -535,11 +430,7 @@ fn same_input_produces_identical_result() {
         let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
 
         assert!(winner.is_some());
-        assert_eq!(
-            winner.unwrap().kind,
-            GestureKind::Drag,
-            "Same input must produce same result (Drag wins for Mouse)"
-        );
+        assert_eq!(winner.unwrap().kind, GestureKind::Drag, "Same input must produce same result (Drag wins for Mouse)");
     }
 }
 
@@ -556,43 +447,14 @@ fn legal_gestures_are_registered() {
     // Mouse session - Drag, Scroll, Resize, Select, Custom are legal
     registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Drag,
-        None
-    ));
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Scroll,
-        None
-    ));
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Resize,
-        None
-    ));
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Select,
-        None
-    ));
-    assert!(registry.register_candidate_request(
-        PointerId::MOUSE,
-        widget_id,
-        GestureKind::Custom,
-        None
-    ));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Drag, None));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Scroll, None));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Resize, None));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Select, None));
+    assert!(registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Custom, None));
 
     let candidates = registry.candidates(PointerId::MOUSE);
-    assert_eq!(
-        candidates.len(),
-        5,
-        "All 5 legal Mouse gestures should be registered"
-    );
+    assert_eq!(candidates.len(), 5, "All 5 legal Mouse gestures should be registered");
 
     registry.clear_candidates(PointerId::MOUSE);
 
@@ -600,32 +462,13 @@ fn legal_gestures_are_registered() {
     let touch_pointer = PointerId(1);
     registry.begin_session(touch_pointer, PointerType::Touch);
 
-    assert!(registry.register_candidate_request(
-        touch_pointer,
-        widget_id,
-        GestureKind::Scroll,
-        None
-    ));
+    assert!(registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Scroll, None));
     assert!(registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Drag, None));
-    assert!(registry.register_candidate_request(
-        touch_pointer,
-        widget_id,
-        GestureKind::Pinch,
-        None
-    ));
-    assert!(registry.register_candidate_request(
-        touch_pointer,
-        widget_id,
-        GestureKind::Swipe,
-        None
-    ));
+    assert!(registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Pinch, None));
+    assert!(registry.register_candidate_request(touch_pointer, widget_id, GestureKind::Swipe, None));
 
     let touch_candidates = registry.candidates(touch_pointer);
-    assert_eq!(
-        touch_candidates.len(),
-        4,
-        "All 4 legal Touch gestures should be registered"
-    );
+    assert_eq!(touch_candidates.len(), 4, "All 4 legal Touch gestures should be registered");
 
     registry.clear_candidates(touch_pointer);
 
@@ -638,11 +481,7 @@ fn legal_gestures_are_registered() {
     assert!(registry.register_candidate_request(pen_pointer, widget_id, GestureKind::Select, None));
 
     let pen_candidates = registry.candidates(pen_pointer);
-    assert_eq!(
-        pen_candidates.len(),
-        3,
-        "All 3 legal Pen gestures should be registered"
-    );
+    assert_eq!(pen_candidates.len(), 3, "All 3 legal Pen gestures should be registered");
 }
 
 // ============================================================================
@@ -653,21 +492,9 @@ fn legal_gestures_are_registered() {
 #[test]
 fn pointer_isolation_different_primaries() {
     // Verify each pointer type has its own primary
-    assert_eq!(
-        PointerType::Mouse.primary_gesture(),
-        GestureKind::Drag,
-        "Mouse primary should be Drag"
-    );
-    assert_eq!(
-        PointerType::Touch.primary_gesture(),
-        GestureKind::Scroll,
-        "Touch primary should be Scroll"
-    );
-    assert_eq!(
-        PointerType::Pen.primary_gesture(),
-        GestureKind::Draw,
-        "Pen primary should be Draw"
-    );
+    assert_eq!(PointerType::Mouse.primary_gesture(), GestureKind::Drag, "Mouse primary should be Drag");
+    assert_eq!(PointerType::Touch.primary_gesture(), GestureKind::Scroll, "Touch primary should be Scroll");
+    assert_eq!(PointerType::Pen.primary_gesture(), GestureKind::Draw, "Pen primary should be Draw");
 
     // Verify is_gesture_legal differs between pointer types
     assert!(PointerType::Mouse.is_gesture_legal(GestureKind::Resize));

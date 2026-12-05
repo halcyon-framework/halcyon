@@ -1,23 +1,23 @@
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use std::time::Instant;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
-use crate::core::event::{
-    GestureCandidateId, GestureSessionId, InteractionDomainId, PointerButton, PointerId,
-    RawInputEvent, WindowId,
+use crate::{
+    core::{
+        event::{GestureCandidateId, GestureSessionId, InteractionDomainId, PointerButton, PointerId, RawInputEvent, WindowId},
+        math::Point,
+        relative_pointer::{
+            CursorRestorePolicy, RelativePointerIngressGate, RelativePointerLeaseBinding, RelativePointerLeaseIdAllocator, RelativePointerNormalizationEpoch,
+        },
+    },
+    platform::{
+        relative_pointer::{RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport},
+        relative_pointer_macos::{MacOsRelativePointerPlatform, MacOsRelativePointerWindowOps, relative_motion_from_device_event},
+    },
+    utils::id::TreeWidgetId,
 };
-use crate::core::math::Point;
-use crate::core::relative_pointer::{
-    CursorRestorePolicy, RelativePointerIngressGate, RelativePointerLeaseBinding,
-    RelativePointerLeaseIdAllocator, RelativePointerNormalizationEpoch,
-};
-use crate::platform::relative_pointer::{
-    RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport,
-};
-use crate::platform::relative_pointer_macos::{
-    MacOsRelativePointerPlatform, MacOsRelativePointerWindowOps, relative_motion_from_device_event,
-};
-use crate::utils::id::TreeWidgetId;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Call {
@@ -28,19 +28,15 @@ enum Call {
 
 #[derive(Clone, Default)]
 struct FakeWindow {
-    calls: Rc<RefCell<Vec<Call>>>,
-    deny_lock: Rc<Cell<bool>>,
+    calls:        Rc<RefCell<Vec<Call>>>,
+    deny_lock:    Rc<Cell<bool>>,
     fail_restore: Rc<Cell<bool>>,
 }
 
 impl MacOsRelativePointerWindowOps for FakeWindow {
     fn set_locked(&self, locked: bool) -> Result<(), RelativePointerPlatformError> {
         self.calls.borrow_mut().push(Call::Lock(locked));
-        if locked && self.deny_lock.get() {
-            Err(RelativePointerPlatformError::Denied)
-        } else {
-            Ok(())
-        }
+        if locked && self.deny_lock.get() { Err(RelativePointerPlatformError::Denied) } else { Ok(()) }
     }
 
     fn set_visible(&self, visible: bool) {
@@ -69,10 +65,7 @@ fn native_adapter_reports_pinned_point_normalization_and_down_anchor() {
             restore_down_anchor: true,
         }
     );
-    assert_eq!(
-        platform.support(WindowId(8)),
-        RelativePointerPlatformSupport::Unsupported
-    );
+    assert_eq!(platform.support(WindowId(8)), RelativePointerPlatformSupport::Unsupported);
     assert!(window.calls.borrow().is_empty());
 }
 
@@ -106,30 +99,18 @@ fn native_adapter_restores_while_hidden_then_releases_and_shows_once() {
 fn native_adapter_rejects_denied_lock_and_cleans_up_after_restore_failure() {
     let window = FakeWindow::default();
     let mut platform = MacOsRelativePointerPlatform::new(WindowId::PRIMARY, window.clone());
-    assert_eq!(
-        platform.acquire(WindowId(8)),
-        Err(RelativePointerPlatformError::Unsupported)
-    );
+    assert_eq!(platform.acquire(WindowId(8)), Err(RelativePointerPlatformError::Unsupported));
     assert!(window.calls.borrow().is_empty());
 
     window.deny_lock.set(true);
-    assert_eq!(
-        platform.acquire(WindowId::PRIMARY),
-        Err(RelativePointerPlatformError::Denied)
-    );
-    assert_eq!(
-        platform.hide_cursor(WindowId::PRIMARY),
-        Err(RelativePointerPlatformError::Denied)
-    );
+    assert_eq!(platform.acquire(WindowId::PRIMARY), Err(RelativePointerPlatformError::Denied));
+    assert_eq!(platform.hide_cursor(WindowId::PRIMARY), Err(RelativePointerPlatformError::Denied));
 
     window.deny_lock.set(false);
     window.fail_restore.set(true);
     platform.acquire(WindowId::PRIMARY).unwrap();
     platform.hide_cursor(WindowId::PRIMARY).unwrap();
-    assert_eq!(
-        platform.restore_cursor(WindowId::PRIMARY, Point::new(20.0, 30.0)),
-        Err(RelativePointerPlatformError::FailedPlatformOperation)
-    );
+    assert_eq!(platform.restore_cursor(WindowId::PRIMARY, Point::new(20.0, 30.0)), Err(RelativePointerPlatformError::FailedPlatformOperation));
     platform.release(WindowId::PRIMARY).unwrap();
     platform.show_cursor(WindowId::PRIMARY).unwrap();
     assert_eq!(
@@ -168,14 +149,7 @@ fn gate() -> RelativePointerIngressGate {
 fn native_device_motion_is_identity_normalized_and_lease_bound() {
     let gate = gate();
     let time = Instant::now();
-    let raw = relative_motion_from_device_event(
-        Some(gate),
-        Some(WindowId::PRIMARY),
-        WindowId::PRIMARY,
-        (2.25, -3.5),
-        time,
-    )
-    .unwrap();
+    let raw = relative_motion_from_device_event(Some(gate), Some(WindowId::PRIMARY), WindowId::PRIMARY, (2.25, -3.5), time).unwrap();
     assert!(matches!(
         raw,
         RawInputEvent::RelativePointerMotion {
@@ -191,58 +165,10 @@ fn native_device_motion_is_identity_normalized_and_lease_bound() {
             && pointer_id == gate.pointer_id()
             && event_time == time
     ));
-    assert!(
-        relative_motion_from_device_event(
-            None,
-            Some(WindowId::PRIMARY),
-            WindowId::PRIMARY,
-            (1.0, 2.0),
-            time
-        )
-        .is_none()
-    );
-    assert!(
-        relative_motion_from_device_event(Some(gate), None, WindowId::PRIMARY, (1.0, 2.0), time)
-            .is_none()
-    );
-    assert!(
-        relative_motion_from_device_event(
-            Some(gate),
-            Some(WindowId(8)),
-            WindowId::PRIMARY,
-            (1.0, 2.0),
-            time
-        )
-        .is_none()
-    );
-    assert!(
-        relative_motion_from_device_event(
-            Some(gate),
-            Some(WindowId::PRIMARY),
-            WindowId(8),
-            (1.0, 2.0),
-            time
-        )
-        .is_none()
-    );
-    assert!(
-        relative_motion_from_device_event(
-            Some(gate),
-            Some(WindowId::PRIMARY),
-            WindowId::PRIMARY,
-            (f64::INFINITY, 2.0),
-            time
-        )
-        .is_none()
-    );
-    assert!(
-        relative_motion_from_device_event(
-            Some(gate),
-            Some(WindowId::PRIMARY),
-            WindowId::PRIMARY,
-            (f64::MAX, 2.0),
-            time
-        )
-        .is_none()
-    );
+    assert!(relative_motion_from_device_event(None, Some(WindowId::PRIMARY), WindowId::PRIMARY, (1.0, 2.0), time).is_none());
+    assert!(relative_motion_from_device_event(Some(gate), None, WindowId::PRIMARY, (1.0, 2.0), time).is_none());
+    assert!(relative_motion_from_device_event(Some(gate), Some(WindowId(8)), WindowId::PRIMARY, (1.0, 2.0), time).is_none());
+    assert!(relative_motion_from_device_event(Some(gate), Some(WindowId::PRIMARY), WindowId(8), (1.0, 2.0), time).is_none());
+    assert!(relative_motion_from_device_event(Some(gate), Some(WindowId::PRIMARY), WindowId::PRIMARY, (f64::INFINITY, 2.0), time).is_none());
+    assert!(relative_motion_from_device_event(Some(gate), Some(WindowId::PRIMARY), WindowId::PRIMARY, (f64::MAX, 2.0), time).is_none());
 }

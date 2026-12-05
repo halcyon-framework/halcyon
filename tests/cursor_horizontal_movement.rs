@@ -8,10 +8,7 @@
 
 #![allow(non_snake_case)]
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, move_left_collapse, move_left_select,
-    move_right_collapse, move_right_select,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, move_left_collapse, move_left_select, move_right_collapse, move_right_select};
 
 // ============================================================================
 // Helper: Create minimal boundaries for ASCII text (one boundary per byte)
@@ -22,17 +19,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -43,17 +40,17 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (byte_idx, ch) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: byte_idx,
-            byte_end: byte_idx + ch.len_utf8(),
+            byte_end:   byte_idx + ch.len_utf8(),
             line_index: 0,
-            x_logical: boundaries.len() as f32 * 10.0,
+            x_logical:  boundaries.len() as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -75,11 +72,7 @@ fn move_left_goes_to_previous_boundary_SPEC_107_3_1() {
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor moved to position 2
-    assert_eq!(
-        cursor.pos, 2,
-        "move_left must move to previous boundary (2), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 2, "move_left must move to previous boundary (2), got {}", cursor.pos);
 }
 
 #[test]
@@ -95,11 +88,7 @@ fn move_right_goes_to_next_boundary_SPEC_107_3_1() {
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor moved to position 3
-    assert_eq!(
-        cursor.pos, 3,
-        "move_right must move to next boundary (3), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 3, "move_right must move to next boundary (3), got {}", cursor.pos);
 }
 
 #[test]
@@ -117,11 +106,7 @@ fn move_left_never_skips_boundaries_SPEC_107_3_1() {
 
     for expected in expected_positions {
         move_left_collapse(&mut cursor, &mut selection, &boundaries);
-        assert_eq!(
-            cursor.pos, expected,
-            "Sequential left movement must hit every boundary. Expected {}, got {}",
-            expected, cursor.pos
-        );
+        assert_eq!(cursor.pos, expected, "Sequential left movement must hit every boundary. Expected {}, got {}", expected, cursor.pos);
     }
 }
 
@@ -140,11 +125,7 @@ fn move_right_never_skips_boundaries_SPEC_107_3_1() {
 
     for expected in expected_positions {
         move_right_collapse(&mut cursor, &mut selection, &boundaries);
-        assert_eq!(
-            cursor.pos, expected,
-            "Sequential right movement must hit every boundary. Expected {}, got {}",
-            expected, cursor.pos
-        );
+        assert_eq!(cursor.pos, expected, "Sequential right movement must hit every boundary. Expected {}, got {}", expected, cursor.pos);
     }
 }
 
@@ -182,10 +163,7 @@ fn move_right_at_end_is_noop_SPEC_107_3_2() {
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor unchanged
-    assert_eq!(
-        cursor.pos, end_pos,
-        "move_right at end must not change cursor"
-    );
+    assert_eq!(cursor.pos, end_pos, "move_right at end must not change cursor");
 }
 
 #[test]
@@ -201,10 +179,7 @@ fn move_left_select_at_start_is_noop_SPEC_107_3_2() {
     move_left_select(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor unchanged
-    assert_eq!(
-        cursor.pos, 0,
-        "move_left_select at start must not move cursor"
-    );
+    assert_eq!(cursor.pos, 0, "move_left_select at start must not move cursor");
 }
 
 #[test]
@@ -221,10 +196,7 @@ fn move_right_select_at_end_is_noop_SPEC_107_3_2() {
     move_right_select(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor unchanged
-    assert_eq!(
-        cursor.pos, end_pos,
-        "move_right_select at end must not move cursor"
-    );
+    assert_eq!(cursor.pos, end_pos, "move_right_select at end must not move cursor");
 }
 
 // ============================================================================
@@ -244,14 +216,8 @@ fn move_left_collapse_collapses_selection_SPEC_107_3_3() {
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: selection collapsed to cursor
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "Collapse mode: anchor must equal cursor"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Collapse mode: head must equal cursor"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "Collapse mode: anchor must equal cursor");
+    assert_eq!(selection.head, cursor.pos, "Collapse mode: head must equal cursor");
     assert!(selection.is_empty(), "Selection must be collapsed (empty)");
 }
 
@@ -268,14 +234,8 @@ fn move_right_collapse_collapses_selection_SPEC_107_3_3() {
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: selection collapsed to cursor
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "Collapse mode: anchor must equal cursor"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Collapse mode: head must equal cursor"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "Collapse mode: anchor must equal cursor");
+    assert_eq!(selection.head, cursor.pos, "Collapse mode: head must equal cursor");
     assert!(selection.is_empty(), "Selection must be collapsed (empty)");
 }
 
@@ -296,22 +256,13 @@ fn move_left_select_extends_selection_SPEC_107_3_3() {
     assert_eq!(cursor.pos, 2, "Cursor must move left");
 
     // Assert: anchor unchanged
-    assert_eq!(
-        selection.anchor, original_anchor,
-        "Select mode: anchor must remain fixed"
-    );
+    assert_eq!(selection.anchor, original_anchor, "Select mode: anchor must remain fixed");
 
     // Assert: head follows cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Select mode: head must follow cursor"
-    );
+    assert_eq!(selection.head, cursor.pos, "Select mode: head must follow cursor");
 
     // Assert: selection is non-empty
-    assert!(
-        !selection.is_empty(),
-        "Selection must be non-empty after select"
-    );
+    assert!(!selection.is_empty(), "Selection must be non-empty after select");
 }
 
 #[test]
@@ -331,22 +282,13 @@ fn move_right_select_extends_selection_SPEC_107_3_3() {
     assert_eq!(cursor.pos, 3, "Cursor must move right");
 
     // Assert: anchor unchanged
-    assert_eq!(
-        selection.anchor, original_anchor,
-        "Select mode: anchor must remain fixed"
-    );
+    assert_eq!(selection.anchor, original_anchor, "Select mode: anchor must remain fixed");
 
     // Assert: head follows cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Select mode: head must follow cursor"
-    );
+    assert_eq!(selection.head, cursor.pos, "Select mode: head must follow cursor");
 
     // Assert: selection is non-empty
-    assert!(
-        !selection.is_empty(),
-        "Selection must be non-empty after select"
-    );
+    assert!(!selection.is_empty(), "Selection must be non-empty after select");
 }
 
 #[test]
@@ -364,10 +306,7 @@ fn move_left_collapse_with_selection_collapses_to_start_SPEC_107_3_3() {
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor collapses to selection start
-    assert_eq!(
-        cursor.pos, 1,
-        "Collapse with selection must move cursor to selection start"
-    );
+    assert_eq!(cursor.pos, 1, "Collapse with selection must move cursor to selection start");
     assert!(selection.is_empty(), "Selection must be collapsed");
 }
 
@@ -386,10 +325,7 @@ fn move_right_collapse_with_selection_collapses_to_end_SPEC_107_3_3() {
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
     // Assert: cursor collapses to selection end
-    assert_eq!(
-        cursor.pos, 4,
-        "Collapse with selection must move cursor to selection end"
-    );
+    assert_eq!(cursor.pos, 4, "Collapse with selection must move cursor to selection end");
     assert!(selection.is_empty(), "Selection must be collapsed");
 }
 
@@ -409,16 +345,10 @@ fn move_left_select_preserves_anchor_through_multiple_moves_SPEC_107_3_3() {
 
     // Subsequent moves must preserve anchor
     move_left_select(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        selection.anchor, anchor_after_first,
-        "Anchor must remain fixed through multiple select moves"
-    );
+    assert_eq!(selection.anchor, anchor_after_first, "Anchor must remain fixed through multiple select moves");
 
     move_left_select(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        selection.anchor, anchor_after_first,
-        "Anchor must remain fixed through multiple select moves"
-    );
+    assert_eq!(selection.anchor, anchor_after_first, "Anchor must remain fixed through multiple select moves");
 }
 
 #[test]
@@ -437,16 +367,10 @@ fn move_right_select_preserves_anchor_through_multiple_moves_SPEC_107_3_3() {
 
     // Subsequent moves must preserve anchor
     move_right_select(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        selection.anchor, anchor_after_first,
-        "Anchor must remain fixed through multiple select moves"
-    );
+    assert_eq!(selection.anchor, anchor_after_first, "Anchor must remain fixed through multiple select moves");
 
     move_right_select(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        selection.anchor, anchor_after_first,
-        "Anchor must remain fixed through multiple select moves"
-    );
+    assert_eq!(selection.anchor, anchor_after_first, "Anchor must remain fixed through multiple select moves");
 }
 
 // ============================================================================
@@ -510,21 +434,13 @@ fn cursor_lands_on_valid_boundary_through_full_traversal_SPEC_107_3_4() {
 
     while cursor.pos < text.len() {
         let is_valid = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-        assert!(
-            is_valid,
-            "Every cursor position must be valid boundary during traversal. pos={}",
-            cursor.pos
-        );
+        assert!(is_valid, "Every cursor position must be valid boundary during traversal. pos={}", cursor.pos);
         move_right_collapse(&mut cursor, &mut selection, &boundaries);
     }
 
     // Final position must also be valid
     let is_valid = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-    assert!(
-        is_valid,
-        "Final cursor position must be valid boundary. pos={}",
-        cursor.pos
-    );
+    assert!(is_valid, "Final cursor position must be valid boundary. pos={}", cursor.pos);
 }
 
 // ============================================================================
@@ -545,12 +461,7 @@ fn move_left_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
 
     while cursor.pos > 0 {
         move_left_collapse(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_left in {:?}",
-            cursor.pos,
-            text
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_left in {:?}", cursor.pos, text);
     }
 }
 
@@ -568,12 +479,7 @@ fn move_right_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
 
     while cursor.pos < text.len() {
         move_right_collapse(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_right in {:?}",
-            cursor.pos,
-            text
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_right in {:?}", cursor.pos, text);
     }
 }
 
@@ -589,11 +495,7 @@ fn move_left_select_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
 
     while cursor.pos > 0 {
         move_left_select(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_left_select",
-            cursor.pos
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_left_select", cursor.pos);
     }
 }
 
@@ -609,11 +511,7 @@ fn move_right_select_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
 
     while cursor.pos < text.len() {
         move_right_select(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_right_select",
-            cursor.pos
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_right_select", cursor.pos);
     }
 }
 
@@ -637,11 +535,7 @@ fn utf8_movement_visits_correct_byte_positions_SPEC_107_3_5() {
         visited.push(cursor.pos);
     }
 
-    assert_eq!(
-        visited, expected,
-        "UTF-8 movement must visit exact byte positions. Expected {:?}, got {:?}",
-        expected, visited
-    );
+    assert_eq!(visited, expected, "UTF-8 movement must visit exact byte positions. Expected {:?}, got {:?}", expected, visited);
 }
 
 // ============================================================================
@@ -658,59 +552,59 @@ fn make_multiline_boundaries() -> Vec<ClusterBoundary> {
         // Line 0: A, B, \n
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // \n sentinel for line 0
         // Line 1: C, D, \n
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // \n sentinel for line 1
         // Line 2: E, F, sentinel
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 8,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 2,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // sentinel
     ]
 }
@@ -727,22 +621,11 @@ fn cursor_left_moves_to_previous_boundary_SPEC_107_7_1() {
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, 3,
-        "SPEC-HAL-107 §7.1: Left must move to previous boundary on same line. Expected 3 (C), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 3, "SPEC-HAL-107 §7.1: Left must move to previous boundary on same line. Expected 3 (C), got {}", cursor.pos);
 
     // Verify we stayed on line 1
-    let landing_boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == cursor.pos)
-        .unwrap();
-    assert_eq!(
-        landing_boundary.line_index, 1,
-        "SPEC-HAL-107 §7.1: Left must not cross line boundary. Expected line 1, got {}",
-        landing_boundary.line_index
-    );
+    let landing_boundary = boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap();
+    assert_eq!(landing_boundary.line_index, 1, "SPEC-HAL-107 §7.1: Left must not cross line boundary. Expected line 1, got {}", landing_boundary.line_index);
 }
 
 #[test]
@@ -757,22 +640,11 @@ fn cursor_right_moves_to_next_boundary_SPEC_107_7_1() {
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, 4,
-        "SPEC-HAL-107 §7.1: Right must move to next boundary on same line. Expected 4 (D), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 4, "SPEC-HAL-107 §7.1: Right must move to next boundary on same line. Expected 4 (D), got {}", cursor.pos);
 
     // Verify we stayed on line 1
-    let landing_boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == cursor.pos)
-        .unwrap();
-    assert_eq!(
-        landing_boundary.line_index, 1,
-        "SPEC-HAL-107 §7.1: Right must not cross line boundary. Expected line 1, got {}",
-        landing_boundary.line_index
-    );
+    let landing_boundary = boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap();
+    assert_eq!(landing_boundary.line_index, 1, "SPEC-HAL-107 §7.1: Right must not cross line boundary. Expected line 1, got {}", landing_boundary.line_index);
 }
 
 #[test]
@@ -788,11 +660,7 @@ fn cursor_left_at_line_start_crosses_to_prev_line_newline_k2_inv3() {
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, 2,
-        "K2.INV3: Left at line start must move to previous line's newline. Expected 2, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 2, "K2.INV3: Left at line start must move to previous line's newline. Expected 2, got {}", cursor.pos);
 }
 
 #[test]
@@ -808,9 +676,5 @@ fn cursor_right_at_newline_crosses_to_next_line_k2_inv3() {
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, 6,
-        "K2.INV3: Right at newline must move to next line start. Expected 6, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 6, "K2.INV3: Right at newline must move to next line start. Expected 6, got {}", cursor.pos);
 }

@@ -6,10 +6,7 @@
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
-    Column, ColumnId, NullComparator, RowComparator, SortDirection, SortIntent, SortState,
-    TabularIntent, TabularSubstrate,
-};
+use halcyon::widgets::tabular_view::{Column, ColumnId, NullComparator, RowComparator, SortDirection, SortIntent, SortState, TabularIntent, TabularSubstrate};
 use std::cmp::Ordering;
 
 // =============================================================================
@@ -111,11 +108,7 @@ fn test_sort_state_clear() {
 
 #[test]
 fn test_null_comparator_preserves_order() {
-    let order = halcyon::widgets::tabular_view::sort::compute_sorted_order(
-        5,
-        &SortState::new(),
-        &NullComparator,
-    );
+    let order = halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &SortState::new(), &NullComparator);
     assert_eq!(order, vec![0, 1, 2, 3, 4]);
 }
 
@@ -136,8 +129,7 @@ fn test_sorted_order_with_comparator() {
         direction: None,
     });
 
-    let order =
-        halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &state, &ReverseComparator);
+    let order = halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &state, &ReverseComparator);
     assert_eq!(order, vec![4, 3, 2, 1, 0]);
 }
 
@@ -157,8 +149,7 @@ fn test_sorted_order_descending() {
         direction: Some(SortDirection::Descending),
     });
 
-    let order =
-        halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &state, &NaturalComparator);
+    let order = halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &state, &NaturalComparator);
     assert_eq!(order, vec![4, 3, 2, 1, 0]);
 }
 
@@ -179,16 +170,8 @@ fn test_sorted_order_determinism() {
         direction: None,
     });
 
-    let order1 = halcyon::widgets::tabular_view::sort::compute_sorted_order(
-        6,
-        &state,
-        &DeterministicComparator,
-    );
-    let order2 = halcyon::widgets::tabular_view::sort::compute_sorted_order(
-        6,
-        &state,
-        &DeterministicComparator,
-    );
+    let order1 = halcyon::widgets::tabular_view::sort::compute_sorted_order(6, &state, &DeterministicComparator);
+    let order2 = halcyon::widgets::tabular_view::sort::compute_sorted_order(6, &state, &DeterministicComparator);
 
     assert_eq!(order1, order2);
 }
@@ -216,20 +199,14 @@ fn test_tabular_view_sort_toggle_direction_same_column() {
         direction: None,
     }));
     assert_eq!(view.sort_state().active_column(), Some(col_id));
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Ascending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Ascending));
 
     // Second sort: toggle to descending
     view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
         column_id: col_id,
         direction: None,
     }));
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Descending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Descending));
 }
 
 #[test]
@@ -245,10 +222,7 @@ fn test_tabular_view_sort_switch_column_resets_direction() {
         column_id: col1,
         direction: Some(SortDirection::Descending),
     }));
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Descending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Descending));
 
     // Switch to col2: resets to ascending
     view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
@@ -256,10 +230,7 @@ fn test_tabular_view_sort_switch_column_resets_direction() {
         direction: None,
     }));
     assert_eq!(view.sort_state().active_column(), Some(col2));
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Ascending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Ascending));
 }
 
 #[test]
@@ -276,8 +247,6 @@ fn test_tabular_view_sort_clear() {
     assert!(view.sort_state().is_active());
 
     // Clear sort
-    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort {
-        column_id: col_id,
-    }));
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort { column_id: col_id }));
     assert!(!view.sort_state().is_active());
 }

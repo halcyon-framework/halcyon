@@ -3,40 +3,32 @@ use super::*;
 impl AppRoot {
     pub(super) fn attach_ordinary_menu_host(&mut self, tree: &mut WidgetTree) {
         let screen_host = self.root_node;
-    match crate::platform::menu_host::resolve_menu_host_kind() {
-        crate::platform::menu_host::MenuHostKind::MacOsNative => {
-            #[cfg(target_os = "macos")]
-            {
-                self.set_menu_host(
-                    Box::new(crate::platform::native_menu_macos::MacOsMenuHost::new()),
-                    None,
-                );
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                unreachable!("macOS native menu host selected on a non-macOS target");
-            }
-        }
-        crate::platform::menu_host::MenuHostKind::InWindow => {
-            use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
-            let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
-            let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
-            // z_order 100: above base content in sibling ordering,
-            // below the toast overlay (200).
-            let node = tree.add_child(screen_host, Box::new(bar), None, 100);
-            if let Some(n) = tree.node_mut(screen_host) {
-                if let Some(sh) = n
-                    .widget
-                    .as_any_mut()
-                    .downcast_mut::<crate::widgets::screen_host::ScreenHost>()
+        match crate::platform::menu_host::resolve_menu_host_kind() {
+            crate::platform::menu_host::MenuHostKind::MacOsNative => {
+                #[cfg(target_os = "macos")]
                 {
-                    sh.set_menu_bar_child(Some(node));
+                    self.set_menu_host(Box::new(crate::platform::native_menu_macos::MacOsMenuHost::new()), None);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    unreachable!("macOS native menu host selected on a non-macOS target");
                 }
             }
-            self.set_menu_host(Box::new(InWindowMenuHost::new(mailbox)), Some(node));
+            crate::platform::menu_host::MenuHostKind::InWindow => {
+                use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+                let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
+                let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
+                // z_order 100: above base content in sibling ordering,
+                // below the toast overlay (200).
+                let node = tree.add_child(screen_host, Box::new(bar), None, 100);
+                if let Some(n) = tree.node_mut(screen_host) {
+                    if let Some(sh) = n.widget.as_any_mut().downcast_mut::<crate::widgets::screen_host::ScreenHost>() {
+                        sh.set_menu_bar_child(Some(node));
+                    }
+                }
+                self.set_menu_host(Box::new(InWindowMenuHost::new(mailbox)), Some(node));
+            }
         }
-    }
-
     }
 
     /// Create a new AppRoot with the given context and initial root node.
@@ -88,8 +80,7 @@ impl AppRoot {
     /// SPEC-HAL-137 INV-OVL-INPUT-1: base content is the input root only
     /// when no mounted modal exists.
     pub fn active_input_root_node(&self) -> NodeId {
-        self.active_modal_input_root_node()
-            .unwrap_or_else(|| self.active_root_node())
+        self.active_modal_input_root_node().unwrap_or_else(|| self.active_root_node())
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
@@ -120,12 +111,12 @@ impl AppRoot {
         if let Some(mut old_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&old_top.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&old_top.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: None,
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              None,
                 };
                 old_top.screen.on_leave(&mut cx);
                 old_top.entered = false;
@@ -141,12 +132,12 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&new_top.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&new_top.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: None,
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              None,
                 };
                 new_top.screen.on_enter(&mut cx);
                 new_top.entered = true;
@@ -165,12 +156,12 @@ impl AppRoot {
         let mut popped = self.screens.pop_entry()?;
         {
             let mut cx = ScreenContext {
-                window_binding: self.window_context_binding(&popped.action_lifetime, false),
+                window_binding:    self.window_context_binding(&popped.action_lifetime, false),
                 composite_editors: None,
-                app: &mut self.context,
-                screens: &mut self.screens,
-                modals: &mut self.modals,
-                tree: None,
+                app:               &mut self.context,
+                screens:           &mut self.screens,
+                modals:            &mut self.modals,
+                tree:              None,
             };
             popped.screen.on_leave(&mut cx);
             popped.entered = false;
@@ -180,12 +171,12 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&new_top.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&new_top.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: None,
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              None,
                 };
                 new_top.screen.on_enter(&mut cx);
                 new_top.entered = true;
@@ -209,12 +200,12 @@ impl AppRoot {
         let old = if let Some(mut old_screen) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&old_screen.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&old_screen.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: None,
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              None,
                 };
                 old_screen.screen.on_leave(&mut cx);
                 old_screen.entered = false;
@@ -231,12 +222,12 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&new_top.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&new_top.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: None,
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              None,
                 };
                 new_top.screen.on_enter(&mut cx);
                 new_top.entered = true;
@@ -254,12 +245,12 @@ impl AppRoot {
     pub fn clear_screens(&mut self) {
         for mut entry in std::mem::take(&mut self.screens.stack).into_iter().rev() {
             let mut cx = ScreenContext {
-                window_binding: self.window_context_binding(&entry.action_lifetime, false),
+                window_binding:    self.window_context_binding(&entry.action_lifetime, false),
                 composite_editors: None,
-                app: &mut self.context,
-                screens: &mut self.screens,
-                modals: &mut self.modals,
-                tree: None,
+                app:               &mut self.context,
+                screens:           &mut self.screens,
+                modals:            &mut self.modals,
+                tree:              None,
             };
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
@@ -282,12 +273,12 @@ impl AppRoot {
         // 1. Call on_enter before adding to stack
         {
             let mut cx = ScreenContext {
-                window_binding: self.window_context_binding(&entry.action_lifetime, true),
+                window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                 composite_editors: None,
-                app: &mut self.context,
-                screens: &mut self.screens,
-                modals: &mut self.modals,
-                tree: None,
+                app:               &mut self.context,
+                screens:           &mut self.screens,
+                modals:            &mut self.modals,
+                tree:              None,
             };
             entry.screen.on_enter(&mut cx);
             entry.entered = true;
@@ -320,12 +311,12 @@ impl AppRoot {
             self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
-                window_binding: self.window_context_binding(&entry.action_lifetime, true),
+                window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                 composite_editors: None,
-                app: &mut self.context,
-                screens: &mut self.screens,
-                modals: &mut self.modals,
-                tree: None,
+                app:               &mut self.context,
+                screens:           &mut self.screens,
+                modals:            &mut self.modals,
+                tree:              None,
             };
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
@@ -357,22 +348,19 @@ impl AppRoot {
             self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
-                window_binding: self.window_context_binding(&entry.action_lifetime, true),
+                window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                 composite_editors: None,
-                app: &mut self.context,
-                screens: &mut self.screens,
-                modals: &mut self.modals,
-                tree: None,
+                app:               &mut self.context,
+                screens:           &mut self.screens,
+                modals:            &mut self.modals,
+                tree:              None,
             };
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
         }
 
         // S2.INV1: Both stacks should now be empty
-        debug_assert!(
-            self.modals.is_empty(),
-            "S2.INV1.a violation: ModalStack not empty after close_all_modals"
-        );
+        debug_assert!(self.modals.is_empty(), "S2.INV1.a violation: ModalStack not empty after close_all_modals");
         self.overlay_root.assert_in_sync(self.modals.len());
     }
 
@@ -397,12 +385,12 @@ impl AppRoot {
         if let Some(mut screen) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&screen.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&screen.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: None,
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              None,
                 };
                 screen.screen.on_enter(&mut cx);
                 screen.entered = true;
@@ -446,9 +434,7 @@ impl AppRoot {
         // Use pop_entry to get the entry with rebuild flag, not just the screen.
         // Stage 15: OR entry.needs_rebuild with screen.take_rebuild_flag() so screens
         // can trigger rebuild purely via their internal flag.
-        if self.screens.stack.last().is_some_and(|entry| entry.needs_rebuild)
-            || self.modals.top_entry().is_some_and(|entry| entry.needs_rebuild)
-        {
+        if self.screens.stack.last().is_some_and(|entry| entry.needs_rebuild) || self.modals.top_entry().is_some_and(|entry| entry.needs_rebuild) {
             self.index_screen_actions();
         }
         if let Some(mut entry) = self.screens.pop_entry() {
@@ -484,16 +470,8 @@ impl AppRoot {
                 // derived from the exact insertion delta, not root child position:
                 // root overlays such as ToastWidget may already be mounted.
                 let after_children = tree.children(self.root_node);
-                let mounted_children: Vec<NodeId> = after_children
-                    .iter()
-                    .copied()
-                    .filter(|node| !before_children.contains(node))
-                    .collect();
-                assert_eq!(
-                    mounted_children.len(),
-                    1,
-                    "INV-REBUILD-ROOT: base Screen::mount must mount exactly one root widget"
-                );
+                let mounted_children: Vec<NodeId> = after_children.iter().copied().filter(|node| !before_children.contains(node)).collect();
+                assert_eq!(mounted_children.len(), 1, "INV-REBUILD-ROOT: base Screen::mount must mount exactly one root widget");
                 self.base_screen_node = mounted_children.first().copied();
                 entry.mounted_node = self.base_screen_node;
 
@@ -560,19 +538,10 @@ impl AppRoot {
 
                     // Store the mounted node by exact insertion delta, not sibling order.
                     let after_children = tree.children(self.root_node);
-                    let mounted_children: Vec<NodeId> = after_children
-                        .iter()
-                        .copied()
-                        .filter(|node| !before_children.contains(node))
-                        .collect();
-                    assert_eq!(
-                        mounted_children.len(),
-                        1,
-                        "INV-REBUILD-MODAL: modal[{idx}] Screen::mount must mount exactly one root widget"
-                    );
+                    let mounted_children: Vec<NodeId> = after_children.iter().copied().filter(|node| !before_children.contains(node)).collect();
+                    assert_eq!(mounted_children.len(), 1, "INV-REBUILD-MODAL: modal[{idx}] Screen::mount must mount exactly one root widget");
                     entry.mounted_node = mounted_children.first().copied();
-                    self.overlay_root.iter_mut().nth(idx)
-                        .expect("INV-359-MODAL-OVERLAY-PARITY").mounted_node = entry.mounted_node;
+                    self.overlay_root.iter_mut().nth(idx).expect("INV-359-MODAL-OVERLAY-PARITY").mounted_node = entry.mounted_node;
 
                     // Modal subtrees must be hit-tested BEFORE the base screen.
                     // hit_test_node sorts children by z_order descending, so a higher
@@ -613,9 +582,7 @@ impl AppRoot {
         // SPEC-HAL-269: Mount/unmount ToastWidget based on queue state.
         let has_active_toasts = self.context.toast_manager.borrow().has_active();
         if let Some(node) = self.toast_widget_node {
-            let node_valid = tree
-                .node(node)
-                .is_some_and(|stored| stored.parent == Some(self.root_node));
+            let node_valid = tree.node(node).is_some_and(|stored| stored.parent == Some(self.root_node));
             if !node_valid {
                 self.toast_widget_node = None;
             }
@@ -642,11 +609,7 @@ impl AppRoot {
 
     /// SPEC-HAL-333 Rev 4 INV-G1: install the menu host. Called once by
     /// App::run after window creation and host resolution.
-    pub fn set_menu_host(
-        &mut self,
-        mut host: Box<dyn crate::platform::menu_host::MenuHost>,
-        bar_node: Option<NodeId>,
-    ) {
+    pub fn set_menu_host(&mut self, mut host: Box<dyn crate::platform::menu_host::MenuHost>, bar_node: Option<NodeId>) {
         host.initialize_application_roles(self.context.ui_waker());
         self.menu_host = Some(host);
         self.menu_bar_node = bar_node;
@@ -677,11 +640,17 @@ impl AppRoot {
         }
         self.publish_menu_host(tree);
         let action_window = self.action_window_is_admitted();
-        let Some(host) = self.menu_host.as_mut() else { return; };
+        let Some(host) = self.menu_host.as_mut() else {
+            return;
+        };
         let activations = host.drain_qualified_activations();
         for activation in activations {
-            if !action_window { break; }
-            let Some(model) = self.context.menu_model.as_ref() else { break; };
+            if !action_window {
+                break;
+            }
+            let Some(model) = self.context.menu_model.as_ref() else {
+                break;
+            };
             if !model.admits_activation(activation) {
                 continue;
             }
@@ -690,7 +659,9 @@ impl AppRoot {
     }
 
     pub(super) fn publish_menu_host(&mut self, tree: &mut WidgetTree) {
-        if self.context.exit_requested() { return; }
+        if self.context.exit_requested() {
+            return;
+        }
         let (native_allowed, native_changed) = self.native_action_bindings_view();
         let Some(host) = self.menu_host.as_mut() else {
             return;
@@ -720,11 +691,7 @@ impl AppRoot {
         if let Some(node) = self.menu_bar_node {
             let applied = tree
                 .node_mut(node)
-                .and_then(|n| {
-                    n.widget
-                        .as_any_mut()
-                        .downcast_mut::<crate::widgets::menu_bar::MenuBar>()
-                })
+                .and_then(|n| n.widget.as_any_mut().downcast_mut::<crate::widgets::menu_bar::MenuBar>())
                 .map(|bar| bar.apply_mailbox())
                 .unwrap_or(false);
             if applied {
@@ -778,19 +745,9 @@ impl AppRoot {
         router: &mut EventRouter,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) -> Option<TreeSnapshot> {
-        use crate::core::event::{
-            KeyCode, KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason,
-        };
+        use crate::core::event::{KeyCode, KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason};
 
-        if !self.context.developer_shortcuts_enabled
-            || !matches!(
-                event,
-                FusedInputEvent::KeyDown {
-                    key_code: KeyCode::F9,
-                    ..
-                }
-            )
-        {
+        if !self.context.developer_shortcuts_enabled || !matches!(event, FusedInputEvent::KeyDown { key_code: KeyCode::F9, .. }) {
             return None;
         }
         if domains.should_route_event(event)
@@ -801,7 +758,7 @@ impl AppRoot {
                 state,
                 KeyboardCaptureInterruption {
                     reason: KeyboardCaptureInterruptionReason::AppConsumed,
-                    key: event.key_event(),
+                    key:    event.key_event(),
                 },
                 text_engine,
             );
@@ -828,10 +785,7 @@ impl AppRoot {
                 .registry
                 .binding_registry
                 .lookup_key(key.key_code, key.physical_key, key.modifiers)
-                .is_some_and(|id| {
-                    !id.is_engine_action() && self.action_shortcut_claims(tree, id)
-                        && self.action_shortcut_is_admitted(id, key.modifiers)
-                })
+                .is_some_and(|id| !id.is_engine_action() && self.action_shortcut_claims(tree, id) && self.action_shortcut_is_admitted(id, key.modifiers))
     }
 
     pub(super) fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
@@ -847,18 +801,19 @@ impl AppRoot {
         {
             // 1. Global shortcuts get first crack
             let mut cx = ScreenContext {
-                window_binding: self.screens.stack.last().and_then(|entry| self.window_context_binding(&entry.action_lifetime, false)),
+                window_binding:    self
+                    .screens
+                    .stack
+                    .last()
+                    .and_then(|entry| self.window_context_binding(&entry.action_lifetime, false)),
                 composite_editors: None,
-                app: &mut self.context,
-                screens: &mut self.screens,
-                modals: &mut self.modals,
-                tree: None,
+                app:               &mut self.context,
+                screens:           &mut self.screens,
+                modals:            &mut self.modals,
+                tree:              None,
             };
 
-            if self
-                .shortcuts
-                .try_handle_key(*key_code, *physical_key, *modifiers, &mut cx)
-            {
+            if self.shortcuts.try_handle_key(*key_code, *physical_key, *modifiers, &mut cx) {
                 return true;
             }
 
@@ -867,11 +822,7 @@ impl AppRoot {
             // S4.INV2: Modal code must not decide dismissal
             if *key_code == KeyCode::Escape && !self.overlay_root.is_empty() {
                 // S4.INV1: Check dismiss policy from OverlayRoot
-                let should_dismiss = self
-                    .overlay_root
-                    .top()
-                    .map(|entry| entry.dismiss_policy.on_escape)
-                    .unwrap_or(false);
+                let should_dismiss = self.overlay_root.top().map(|entry| entry.dismiss_policy.on_escape).unwrap_or(false);
                 if should_dismiss {
                     self.close_modal();
                     return true;
@@ -883,18 +834,12 @@ impl AppRoot {
         false
     }
 
-    pub(super) fn handle_overlay_pointer_shielding(
-        &mut self,
-        event: &crate::core::event::FusedInputEvent,
-    ) -> bool {
+    pub(super) fn handle_overlay_pointer_shielding(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
         use crate::core::event::FusedInputEvent;
 
         if let Some(identity) = touch_contact_identity(event) {
             if self.modal_dismiss_touch_sequences.contains(&identity) {
-                if matches!(
-                    event,
-                    FusedInputEvent::TouchUp { .. } | FusedInputEvent::TouchCancel { .. }
-                ) {
+                if matches!(event, FusedInputEvent::TouchUp { .. } | FusedInputEvent::TouchCancel { .. }) {
                     self.modal_dismiss_touch_sequences.remove(&identity);
                 }
                 return true;
@@ -908,10 +853,7 @@ impl AppRoot {
                 | FusedInputEvent::DragStart { .. }
                 | FusedInputEvent::DragUpdate { .. }
                 | FusedInputEvent::DragEnd { .. } => {
-                    if matches!(
-                        event,
-                        FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { .. }
-                    ) {
+                    if matches!(event, FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { .. }) {
                         self.modal_dismiss_pointer_sequence_active = false;
                     }
                     return true;
@@ -929,21 +871,16 @@ impl AppRoot {
         // S3.INV3: No ModalStack mutation during shielding checks.
         // S3.INV4: Same path for pointer and scroll events.
         // S4.INV1: OverlayRoot owns dismissal policy (outside click).
-        let (pointer_pos, is_pointer_down): (Option<Point>, bool) =
-            match event {
-                FusedInputEvent::PointerMove { pos, .. }
-                | FusedInputEvent::TouchMove { pos, .. } => (Some(*pos), false),
-                FusedInputEvent::PointerDown { pos, .. }
-                | FusedInputEvent::TouchDown { pos, .. } => (Some(*pos), true),
-                FusedInputEvent::PointerUp { pos, .. }
-                | FusedInputEvent::TouchUp { pos, .. }
-                | FusedInputEvent::TouchCancel { pos, .. } => (Some(*pos), false),
-                FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
-                FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
-                FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
-                FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
-                _ => (None, false),
-            };
+        let (pointer_pos, is_pointer_down): (Option<Point>, bool) = match event {
+            FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::TouchMove { pos, .. } => (Some(*pos), false),
+            FusedInputEvent::PointerDown { pos, .. } | FusedInputEvent::TouchDown { pos, .. } => (Some(*pos), true),
+            FusedInputEvent::PointerUp { pos, .. } | FusedInputEvent::TouchUp { pos, .. } | FusedInputEvent::TouchCancel { pos, .. } => (Some(*pos), false),
+            FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
+            FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
+            FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
+            FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
+            _ => (None, false),
+        };
 
         let Some(pos) = pointer_pos else {
             return false;
@@ -953,11 +890,7 @@ impl AppRoot {
             if !entry.covers_point(pos) {
                 // S4.INV4: One dismissal decision per event.
                 if is_pointer_down {
-                    let should_dismiss = self
-                        .overlay_root
-                        .top()
-                        .map(|e| e.dismiss_policy.on_outside_click)
-                        .unwrap_or(false);
+                    let should_dismiss = self.overlay_root.top().map(|e| e.dismiss_policy.on_outside_click).unwrap_or(false);
                     if should_dismiss {
                         self.close_modal();
                         if let Some(identity) = touch_contact_identity(event) {
@@ -990,23 +923,19 @@ impl AppRoot {
     /// 6. Otherwise falls through to widget tree
     ///
     /// Stage 44: tree is now passed to ScreenContext for directive polling.
-    pub fn handle_fused_input_modal_first(
-        &mut self,
-        event: &crate::core::event::FusedInputEvent,
-        tree: &mut WidgetTree,
-    ) -> bool {
+    pub fn handle_fused_input_modal_first(&mut self, event: &crate::core::event::FusedInputEvent, tree: &mut WidgetTree) -> bool {
         // 1. Top modal gets first crack (if any)
         //    Use pop-modify-push pattern to avoid borrow conflicts
         //    Stage 12: Use pop_entry/open_entry to preserve mounted_node
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                 };
                 entry.screen.handle_input(event, &mut cx)
             };
@@ -1039,12 +968,12 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                 };
                 entry.screen.handle_input(event, &mut cx)
             };
@@ -1142,11 +1071,7 @@ impl AppRoot {
         );
     }
 
-    pub(super) fn flush_pending_actions_inner(
-        &mut self,
-        tree: &mut WidgetTree,
-        mut resources: Option<CompositeEditorScreenResources<'_>>,
-    ) {
+    pub(super) fn flush_pending_actions_inner(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         if let Some(resources) = resources.as_ref() {
             self.observe_action_route(tree, resources.domain);
         }
@@ -1160,21 +1085,17 @@ impl AppRoot {
         self.sync_toast_widget(tree);
     }
 
-    pub(super) fn flush_screen_action_reducers(
-        &mut self,
-        tree: &mut WidgetTree,
-        mut resources: Option<CompositeEditorScreenResources<'_>>,
-    ) {
+    pub(super) fn flush_screen_action_reducers(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         // 1. Modal flush (if any)
         self.begin_action_settlement(true);
         if let Some(mut entry) = self.modals.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, true),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
                 entry.screen.flush_pending_actions(&mut cx);
@@ -1193,11 +1114,11 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, false),
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, false),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
                 entry.screen.flush_pending_actions(&mut cx);
@@ -1210,23 +1131,18 @@ impl AppRoot {
             }
         }
         self.end_action_settlement();
-
     }
 
-    pub(super) fn flush_pending_startup_modal_actions_inner(
-        &mut self,
-        tree: &mut WidgetTree,
-        mut resources: Option<CompositeEditorScreenResources<'_>>,
-    ) {
+    pub(super) fn flush_pending_startup_modal_actions_inner(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         for index in (0..self.modals.stack.len().saturating_sub(1)).rev() {
             let mut entry = self.modals.stack.remove(index);
             {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, true),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
                 entry.screen.flush_pending_actions(&mut cx);
@@ -1253,20 +1169,16 @@ impl AppRoot {
     ///
     /// Order matches input ownership: top modal first, then base screen. Signal
     /// handling remains outside widget-tree routing and before layout.
-    pub(super) fn deliver_signal_modal_first(
-        &mut self,
-        signal: &crate::core::signal_bus::SignalEnvelope,
-        tree: &mut WidgetTree,
-    ) -> bool {
+    pub(super) fn deliver_signal_modal_first(&mut self, signal: &crate::core::signal_bus::SignalEnvelope, tree: &mut WidgetTree) -> bool {
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                 };
                 entry.screen.handle_signal(signal, &mut cx)
             };
@@ -1284,12 +1196,12 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
-                    window_binding: self.window_context_binding(&entry.action_lifetime, false),
+                    window_binding:    self.window_context_binding(&entry.action_lifetime, false),
                     composite_editors: None,
-                    app: &mut self.context,
-                    screens: &mut self.screens,
-                    modals: &mut self.modals,
-                    tree: Some(tree),
+                    app:               &mut self.context,
+                    screens:           &mut self.screens,
+                    modals:            &mut self.modals,
+                    tree:              Some(tree),
                 };
                 entry.screen.handle_signal(signal, &mut cx)
             };
@@ -1368,14 +1280,22 @@ impl AppRoot {
     }
 
     pub(super) fn process_nav_queue_with_actions(
-        &mut self, tree: &mut WidgetTree, router: &mut EventRouter,
+        &mut self,
+        tree: &mut WidgetTree,
+        router: &mut EventRouter,
         domain: &mut crate::core::event::InteractionDomainState,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
         self.process_nav_queue_inner(Some(tree));
-        self.settle_chooser_action(tree, CompositeEditorScreenResources {
-            frame_time_ms: router.frame_time_ms(), router, domain, text_engine,
-        });
+        self.settle_chooser_action(
+            tree,
+            CompositeEditorScreenResources {
+                frame_time_ms: router.frame_time_ms(),
+                router,
+                domain,
+                text_engine,
+            },
+        );
         self.process_nav_queue_inner(Some(tree));
         self.observe_action_route(tree, domain);
         self.publish_action_exposures(tree);
@@ -1385,7 +1305,9 @@ impl AppRoot {
         // Take queued commands from AppContext
         let cmds = if self.composition_window == WindowId::PRIMARY {
             self.context.take_nav_queue()
-        } else { Vec::new() };
+        } else {
+            Vec::new()
+        };
         for cmd in cmds {
             self.process_navigation_command(cmd, tree);
         }
@@ -1397,46 +1319,40 @@ impl AppRoot {
     }
 
     fn process_navigation_command(&mut self, cmd: NavCommand, tree: Option<&WidgetTree>) {
-            #[cfg(target_arch = "wasm32")]
-            if self.context.web_navigation.is_some()
-                && matches!(
-                    &cmd,
-                    NavCommand::PushScreen(_)
-                        | NavCommand::PopScreen
-                        | NavCommand::ReplaceScreen(_)
-                        | NavCommand::ClearScreens
-                )
-            {
-                tracing::warn!("a Web route Screen must submit typed navigation intents");
-                return;
+        #[cfg(target_arch = "wasm32")]
+        if self.context.web_navigation.is_some()
+            && matches!(&cmd, NavCommand::PushScreen(_) | NavCommand::PopScreen | NavCommand::ReplaceScreen(_) | NavCommand::ClearScreens)
+        {
+            tracing::warn!("a Web route Screen must submit typed navigation intents");
+            return;
+        }
+        match cmd {
+            NavCommand::PushScreen(screen) => {
+                self.push_screen(screen);
             }
-            match cmd {
-                NavCommand::PushScreen(screen) => {
-                    self.push_screen(screen);
-                }
-                NavCommand::PopScreen => {
-                    self.pop_screen();
-                }
-                NavCommand::ReplaceScreen(screen) => {
-                    self.replace_screen(screen);
-                }
-                NavCommand::ClearScreens => {
-                    self.clear_screens();
-                }
-                NavCommand::OpenModal(mut modal) => {
-                    if let Some(tree) = tree {
-                        self.prepare_action_chooser(tree, modal.as_mut());
-                    }
-                    self.open_modal(modal);
-                    self.finish_opening_action_chooser();
-                }
-                NavCommand::CloseModal => {
-                    self.close_modal();
-                }
-                NavCommand::CloseAllModals => {
-                    self.close_all_modals();
-                }
+            NavCommand::PopScreen => {
+                self.pop_screen();
             }
+            NavCommand::ReplaceScreen(screen) => {
+                self.replace_screen(screen);
+            }
+            NavCommand::ClearScreens => {
+                self.clear_screens();
+            }
+            NavCommand::OpenModal(mut modal) => {
+                if let Some(tree) = tree {
+                    self.prepare_action_chooser(tree, modal.as_mut());
+                }
+                self.open_modal(modal);
+                self.finish_opening_action_chooser();
+            }
+            NavCommand::CloseModal => {
+                self.close_modal();
+            }
+            NavCommand::CloseAllModals => {
+                self.close_all_modals();
+            }
+        }
     }
 
     // ========================================================================

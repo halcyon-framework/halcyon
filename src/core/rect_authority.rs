@@ -117,11 +117,7 @@ thread_local! {
 pub fn enter_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
         let current = a.get();
-        assert!(
-            current == RectAuthority::None,
-            "SPEC-HAL-141 VIOLATION: Cannot enter layout authority while another authority is active: {:?}",
-            current
-        );
+        assert!(current == RectAuthority::None, "SPEC-HAL-141 VIOLATION: Cannot enter layout authority while another authority is active: {:?}", current);
         a.set(RectAuthority::Layout);
     });
 }
@@ -135,11 +131,7 @@ pub fn enter_layout_authority() {
 pub fn exit_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
         let current = a.get();
-        assert!(
-            current == RectAuthority::Layout,
-            "SPEC-HAL-141 VIOLATION: Cannot exit layout authority when not in layout: {:?}",
-            current
-        );
+        assert!(current == RectAuthority::Layout, "SPEC-HAL-141 VIOLATION: Cannot exit layout authority when not in layout: {:?}", current);
         a.set(RectAuthority::None);
     });
 }
@@ -189,11 +181,7 @@ pub fn enter_transition_authority() {
 pub fn exit_transition_authority() {
     CURRENT_AUTHORITY.with(|a| {
         let current = a.get();
-        assert!(
-            current == RectAuthority::Transition,
-            "SPEC-HAL-145 VIOLATION: Cannot exit transition authority when not in transition: {:?}",
-            current
-        );
+        assert!(current == RectAuthority::Transition, "SPEC-HAL-145 VIOLATION: Cannot exit transition authority when not in transition: {:?}", current);
         a.set(RectAuthority::None);
     });
 }
@@ -399,10 +387,7 @@ thread_local! {
 pub fn enter_update_authority() {
     #[cfg(debug_assertions)]
     UPDATE_PHASE_ACTIVE.with(|a| {
-        assert!(
-            !a.get(),
-            "SPEC-HAL-146 VIOLATION: Cannot enter Update phase while already in Update phase"
-        );
+        assert!(!a.get(), "SPEC-HAL-146 VIOLATION: Cannot enter Update phase while already in Update phase");
         a.set(true);
     });
 }
@@ -416,10 +401,7 @@ pub fn enter_update_authority() {
 pub fn exit_update_authority() {
     #[cfg(debug_assertions)]
     UPDATE_PHASE_ACTIVE.with(|a| {
-        assert!(
-            a.get(),
-            "SPEC-HAL-146 VIOLATION: Cannot exit Update phase when not in Update phase"
-        );
+        assert!(a.get(), "SPEC-HAL-146 VIOLATION: Cannot exit Update phase when not in Update phase");
         a.set(false);
     });
 }
@@ -538,10 +520,7 @@ thread_local! {
 pub fn enter_paint_authority() {
     PAINT_PHASE_DEPTH.with(|a| {
         #[cfg(debug_assertions)]
-        assert!(
-            a.get() == 0,
-            "SPEC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
-        );
+        assert!(a.get() == 0, "SPEC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase");
         a.set(a.get().checked_add(1).expect("Paint phase depth overflow"));
     });
     // Default deny: mutation not allowed until explicitly opened.
@@ -703,15 +682,9 @@ impl AllowPaintMutationGuard {
     pub fn enter() -> Self {
         #[cfg(debug_assertions)]
         {
-            assert!(
-                is_paint_phase_active(),
-                "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active"
-            );
+            assert!(is_paint_phase_active(), "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active");
             PAINT_MUTATION_ALLOWED.with(|a| {
-                assert!(
-                    !a.get(),
-                    "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard cannot nest (already allowed)"
-                );
+                assert!(!a.get(), "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard cannot nest (already allowed)");
                 a.set(true);
             });
         }

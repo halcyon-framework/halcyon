@@ -13,22 +13,27 @@ pub(crate) fn prefix_admission(backing_minimum: u64, checkpoints: u64, resident_
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PrefixWitness {
     pub cutoff: usize,
-    pub size: (u32, u32),
+    pub size:   (u32, u32),
     pub format: wgpu::TextureFormat,
     pub images: Box<[(u64, std::num::NonZeroU64)]>,
-    bytes: Box<[u8]>,
-    keys: Box<[DrawBatchKey]>,
+    bytes:      Box<[u8]>,
+    keys:       Box<[DrawBatchKey]>,
 }
 
 pub(crate) struct WitnessBuilder {
-    bytes: Vec<u8>,
-    keys: Vec<DrawBatchKey>,
+    bytes:  Vec<u8>,
+    keys:   Vec<DrawBatchKey>,
     images: Vec<(u64, std::num::NonZeroU64)>,
     charge: usize,
 }
 impl WitnessBuilder {
     pub fn new() -> Self {
-        Self { bytes: Vec::new(), keys: Vec::new(), images: Vec::new(), charge: std::mem::size_of::<PrefixWitness>() }
+        Self {
+            bytes:  Vec::new(),
+            keys:   Vec::new(),
+            images: Vec::new(),
+            charge: std::mem::size_of::<PrefixWitness>(),
+        }
     }
     fn reserve(&mut self, bytes: usize) -> Option<()> {
         self.charge = self.charge.checked_add(bytes)?;
@@ -40,15 +45,17 @@ impl WitnessBuilder {
         self.bytes.extend_from_slice(value);
         Some(())
     }
-    pub fn u64(&mut self, value: u64) -> Option<()> { self.bytes(&value.to_le_bytes()) }
+    pub fn u64(&mut self, value: u64) -> Option<()> {
+        self.bytes(&value.to_le_bytes())
+    }
     pub fn floats(&mut self, values: &[f32]) -> Option<()> {
-        if !values.iter().all(|v| v.is_finite()) { return None; }
+        if !values.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         self.bytes(bytemuck::cast_slice(values))
     }
     pub fn key(&mut self, key: &DrawBatchKey) -> Option<()> {
-        self.reserve(std::mem::size_of::<DrawBatchKey>().checked_add(
-            key.control_subtree_order.as_ref().map_or(0, |m| std::mem::size_of_val(m.as_ref()))
-        )?)?;
+        self.reserve(std::mem::size_of::<DrawBatchKey>().checked_add(key.control_subtree_order.as_ref().map_or(0, |m| std::mem::size_of_val(m.as_ref())))?)?;
         self.keys.push(key.clone());
         Some(())
     }
@@ -59,7 +66,14 @@ impl WitnessBuilder {
         self.u64(generation.get())
     }
     pub fn finish(self, cutoff: usize, size: (u32, u32), format: wgpu::TextureFormat) -> PrefixWitness {
-        PrefixWitness { cutoff, size, format, images: self.images.into_boxed_slice(), bytes: self.bytes.into_boxed_slice(), keys: self.keys.into_boxed_slice() }
+        PrefixWitness {
+            cutoff,
+            size,
+            format,
+            images: self.images.into_boxed_slice(),
+            bytes: self.bytes.into_boxed_slice(),
+            keys: self.keys.into_boxed_slice(),
+        }
     }
 }
 
@@ -69,7 +83,11 @@ pub(crate) enum PrefixAction {
     Restore(usize),
 }
 impl PrefixAction {
-    pub fn cutoff(self) -> usize { match self { Self::Capture(end) | Self::Restore(end) => end } }
+    pub fn cutoff(self) -> usize {
+        match self {
+            Self::Capture(end) | Self::Restore(end) => end,
+        }
+    }
 }
 
 #[cfg(test)]

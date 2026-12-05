@@ -42,13 +42,7 @@ fn backspace_deletes_previous_character() {
     let mut cursor = TextCursor::at(2);
     let mut selection = Selection::at(2);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     assert_eq!(text, "acd");
     assert_eq!(cursor.pos, 1);
@@ -63,13 +57,7 @@ fn delete_deletes_next_character() {
     let mut cursor = TextCursor::at(1);
     let mut selection = Selection::at(1);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
     assert_eq!(text, "acd");
     assert_eq!(cursor.pos, 1);
@@ -84,13 +72,7 @@ fn deleting_selection_removes_exact_range() {
     let mut cursor = TextCursor::at(5);
     let mut selection = Selection { anchor: 2, head: 5 };
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     assert_eq!(text, "abf");
     assert_eq!(cursor.pos, 2);
@@ -105,13 +87,7 @@ fn deleting_newline_merges_lines() {
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     assert_eq!(text, "abcd");
     assert_eq!(cursor.pos, 2);
@@ -124,13 +100,7 @@ fn deletion_never_reorders_text() {
     let mut cursor = TextCursor::at(4);
     let mut selection = Selection { anchor: 2, head: 4 };
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
     assert_eq!(text, "abef");
     assert!(text.starts_with("ab"));

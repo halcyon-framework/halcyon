@@ -3,9 +3,9 @@
 // Stage 2: Action Handlers & Execution
 // ============================================================================
 
-use crate::core::event::{KeyCode, Modifiers};
-use crate::runtime::binding_registry::{
-    Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
+use crate::{
+    core::event::{KeyCode, Modifiers},
+    runtime::binding_registry::{Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern},
 };
 use std::collections::HashMap;
 
@@ -134,11 +134,11 @@ pub type ActionHandler = fn(&mut crate::core::app::AppContext);
 /// This is a data-only struct - no parsing logic or helpers in Stage 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shortcut {
-    pub key: crate::core::event::BindingKey,
-    pub ctrl: bool,
-    pub alt: bool,
+    pub key:   crate::core::event::BindingKey,
+    pub ctrl:  bool,
+    pub alt:   bool,
     pub shift: bool,
-    pub meta: bool,
+    pub meta:  bool,
 }
 
 impl Shortcut {
@@ -149,8 +149,7 @@ impl Shortcut {
     ) -> Result<Self, crate::core::event::PhysicalBindingUnavailable> {
         crate::core::event::physical_binding_support(observation, reservation)?;
         let key = observation.expect("physical response admission requires an observation");
-        Self::from_physical_key_and_modifiers(key.physical_key, key.modifiers)
-            .map_err(|_| crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey)
+        Self::from_physical_key_and_modifiers(key.physical_key, key.modifiers).map_err(|_| crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey)
     }
 
     pub fn from_physical_key_and_modifiers(
@@ -161,11 +160,11 @@ impl Shortcut {
             return Err(crate::core::event::UnknownPhysicalKey);
         }
         Ok(Self {
-            key: crate::core::event::BindingKey::Physical(key),
-            ctrl: modifiers.ctrl,
-            alt: modifiers.alt,
+            key:   crate::core::event::BindingKey::Physical(key),
+            ctrl:  modifiers.ctrl,
+            alt:   modifiers.alt,
             shift: modifiers.shift,
-            meta: modifiers.meta,
+            meta:  modifiers.meta,
         })
     }
 
@@ -191,11 +190,11 @@ impl Shortcut {
     /// Create a shortcut with no modifiers.
     pub fn key_only(key: KeyCode) -> Self {
         Self {
-            key: key.into(),
-            ctrl: false,
-            alt: false,
+            key:   key.into(),
+            ctrl:  false,
+            alt:   false,
             shift: false,
-            meta: false,
+            meta:  false,
         }
     }
 
@@ -205,11 +204,11 @@ impl Shortcut {
     /// and the action system's Shortcut representation.
     pub fn from_key_and_modifiers(key: KeyCode, modifiers: Modifiers) -> Self {
         Self {
-            key: key.into(),
-            ctrl: modifiers.ctrl,
-            alt: modifiers.alt,
+            key:   key.into(),
+            ctrl:  modifiers.ctrl,
+            alt:   modifiers.alt,
             shift: modifiers.shift,
-            meta: modifiers.meta,
+            meta:  modifiers.meta,
         }
     }
 
@@ -218,11 +217,11 @@ impl Shortcut {
     /// Convenience helper for registering common shortcut patterns.
     pub fn ctrl_shift(key: KeyCode) -> Self {
         Self {
-            key: key.into(),
-            ctrl: true,
-            alt: false,
+            key:   key.into(),
+            ctrl:  true,
+            alt:   false,
             shift: true,
-            meta: false,
+            meta:  false,
         }
     }
 
@@ -354,14 +353,14 @@ pub enum ActionScope {
 ///
 /// Stage 2: Includes handler function for execution.
 pub struct Action {
-    pub id: ActionId,
-    pub name: &'static str,
+    pub id:          ActionId,
+    pub name:        &'static str,
     pub description: &'static str,
-    pub category: &'static str,
-    pub shortcut: Option<Shortcut>,
-    pub scope: ActionScope,
+    pub category:    &'static str,
+    pub shortcut:    Option<Shortcut>,
+    pub scope:       ActionScope,
     /// Stage 2: Handler function that executes this action's logic.
-    pub handler: ActionHandler,
+    pub handler:     ActionHandler,
 }
 
 // ============================================================================
@@ -370,16 +369,16 @@ pub struct Action {
 
 struct RegisteredAction {
     definition: ActionDefinition,
-    legacy: Option<Action>,
-    app: Option<std::sync::Arc<dyn AppOperation>>,
+    legacy:     Option<Action>,
+    app:        Option<std::sync::Arc<dyn AppOperation>>,
 }
 
 /// Canonical definition index and owner of the application's binding tables.
 pub struct ActionRegistry {
-    actions: HashMap<ActionId, RegisteredAction>,
-    order: Vec<ActionId>,
-    app_order: Vec<ActionId>,
-    revision: usize,
+    actions:              HashMap<ActionId, RegisteredAction>,
+    order:                Vec<ActionId>,
+    app_order:            Vec<ActionId>,
+    revision:             usize,
     pub binding_registry: BindingRegistry,
 }
 
@@ -391,10 +390,10 @@ impl ActionRegistry {
     /// Create a new empty registry.
     pub fn new() -> Self {
         Self {
-            actions: HashMap::new(),
-            order: Vec::new(),
-            app_order: Vec::new(),
-            revision: 0,
+            actions:          HashMap::new(),
+            order:            Vec::new(),
+            app_order:        Vec::new(),
+            revision:         0,
             binding_registry: BindingRegistry::new(),
         }
     }
@@ -423,22 +422,27 @@ impl ActionRegistry {
         let id = action.id;
         if let Some(previous) = self.actions.get(&id) {
             return match &previous.legacy {
-                Some(legacy) if legacy.name == action.name
-                    && legacy.description == action.description
-                    && legacy.category == action.category && legacy.shortcut == action.shortcut
-                    && legacy.scope == action.scope && std::ptr::fn_addr_eq(legacy.handler, action.handler)
-                    => Ok(()),
+                Some(legacy)
+                    if legacy.name == action.name
+                        && legacy.description == action.description
+                        && legacy.category == action.category
+                        && legacy.shortcut == action.shortcut
+                        && legacy.scope == action.scope
+                        && std::ptr::fn_addr_eq(legacy.handler, action.handler) =>
+                {
+                    Ok(())
+                }
                 _ => Err(ActionRefusal::InvalidRequest),
             };
         }
 
         if let Some(shortcut) = action.shortcut {
             self.binding_registry.add(Binding {
-                pattern: InputPattern::from(&shortcut),
+                pattern:   InputPattern::from(&shortcut),
                 action_id: id,
-                layer: BindingLayer::System,
-                priority: BindingPriority::Normal,
-                tag: None,
+                layer:     BindingLayer::System,
+                priority:  BindingPriority::Normal,
+                tag:       None,
             });
         }
 
@@ -446,7 +450,14 @@ impl ActionRegistry {
         if action.scope == ActionScope::Global && !id.is_engine_action() {
             self.app_order.push(id);
         }
-        self.actions.insert(id, RegisteredAction { definition, legacy: Some(action), app: None });
+        self.actions.insert(
+            id,
+            RegisteredAction {
+                definition,
+                legacy: Some(action),
+                app: None,
+            },
+        );
         self.order.push(id);
         self.revision += 1;
         Ok(())
@@ -464,7 +475,14 @@ impl ActionRegistry {
                 Err(ActionRefusal::InvalidRequest)
             };
         }
-        self.actions.insert(id, RegisteredAction { definition, legacy: None, app: None });
+        self.actions.insert(
+            id,
+            RegisteredAction {
+                definition,
+                legacy: None,
+                app: None,
+            },
+        );
         self.order.push(id);
         self.revision += 1;
         Ok(())
@@ -472,14 +490,19 @@ impl ActionRegistry {
 
     /// Install a typed operation in the canonical application definition index.
     pub fn register_app_action<P>(&mut self, operation: AppAction<P>) -> Result<(), ActionRefusal>
-    where P: Eq + serde::Serialize + serde::de::DeserializeOwned + Send + Sync + 'static {
+    where
+        P: Eq + serde::Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+    {
         let definition = operation.definition;
         if let Some(previous) = self.actions.get(&definition.id).and_then(|entry| entry.app.as_ref()) {
             return if previous.equivalent(&operation) { Ok(()) } else { Err(ActionRefusal::InvalidRequest) };
         }
         if definition.id != operation.key.id()
             || definition.signature_differs(operation.key)
-            || self.actions.get(&definition.id).is_some_and(|entry| entry.legacy.is_some() || entry.app.is_some())
+            || self
+                .actions
+                .get(&definition.id)
+                .is_some_and(|entry| entry.legacy.is_some() || entry.app.is_some())
         {
             return Err(ActionRefusal::InvalidRequest);
         }
@@ -515,13 +538,10 @@ impl ActionRegistry {
         (!id.is_engine_action() && action.scope == ActionScope::Global).then_some(action.handler)
     }
 
-    pub fn load_binding_configuration(
-        &mut self, json: &str,
-    ) -> Result<(), crate::runtime::binding_registry::BindingConfigurationError> {
+    pub fn load_binding_configuration(&mut self, json: &str) -> Result<(), crate::runtime::binding_registry::BindingConfigurationError> {
         let actions = &self.actions;
-        self.binding_registry.load_configuration_json(json, |id| {
-            !id.is_engine_action() && actions.contains_key(&id)
-        })
+        self.binding_registry
+            .load_configuration_json(json, |id| !id.is_engine_action() && actions.contains_key(&id))
     }
 
     /// Stage 2: Find an action ID by its keyboard shortcut.
@@ -548,11 +568,7 @@ impl ActionRegistry {
     /// If no action is bound to this shortcut, returns false.
     ///
     /// This is the primary entry point for keyboard shortcut dispatch.
-    pub fn try_execute_shortcut(
-        &self,
-        shortcut: &Shortcut,
-        cx: &mut crate::core::app::AppContext,
-    ) -> bool {
+    pub fn try_execute_shortcut(&self, shortcut: &Shortcut, cx: &mut crate::core::app::AppContext) -> bool {
         if let Some(handler) = self.find_action_by_shortcut(shortcut).and_then(|id| self.app_handler(id)) {
             handler(cx);
             true
@@ -752,7 +768,10 @@ mod tests {
 
     #[test]
     fn managed_action_definitions_validate_typed_requests_and_registration() {
-        const SCHEMA: ActionSchema = ActionSchema { name: "test.flag", version: 1 };
+        const SCHEMA: ActionSchema = ActionSchema {
+            name:    "test.flag",
+            version: 1,
+        };
         const KEY: ActionKey<bool> = ActionKey::parameterized(ActionId(8100), SCHEMA);
         const DEFINITION: ActionDefinition = KEY.definition("test.flag", "Flag", "Set flag", "Test");
         let mut registry = ActionRegistry::new();
@@ -775,9 +794,13 @@ mod tests {
 
         fn handle(_: &mut crate::core::app::AppContext) {}
         let legacy = || Action {
-            id: ActionId(8101), name: "Legacy", description: "", category: "Test",
-            shortcut: Some(Shortcut::ctrl_shift(KeyCode::Character('a'))),
-            scope: ActionScope::Global, handler: handle,
+            id:          ActionId(8101),
+            name:        "Legacy",
+            description: "",
+            category:    "Test",
+            shortcut:    Some(Shortcut::ctrl_shift(KeyCode::Character('a'))),
+            scope:       ActionScope::Global,
+            handler:     handle,
         };
         registry.try_add(legacy()).unwrap();
         registry.try_add(legacy()).unwrap();

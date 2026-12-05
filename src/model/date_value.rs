@@ -5,9 +5,9 @@
 /// All fields are pub for read access; mutation only via succ/pred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DateValue {
-    pub year: i32,
+    pub year:  i32,
     pub month: u8, // 1–12
-    pub day: u8,   // 1–N
+    pub day:   u8, // 1–N
 }
 
 /// Returns true if the given year is a leap year per Gregorian rules.

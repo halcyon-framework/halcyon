@@ -6,12 +6,18 @@
 //! Per SPEC-HAL-066, the atlas supports both grayscale (R8) and subpixel (RGBA8)
 //! glyph formats, keyed by (font_id, glyph_id, px_size, format).
 
-use crate::core::math::{RectF, Size};
-use crate::platform::native_font_backend::GlyphFormat;
-use crate::renderer::FrameEpoch;
-use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::{
+    core::math::{RectF, Size},
+    platform::native_font_backend::GlyphFormat,
+    renderer::{
+        FrameEpoch,
+        gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind},
+    },
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.
 const WGPU_COPY_BYTES_PER_ROW_ALIGNMENT: u32 = 256;
@@ -26,8 +32,7 @@ const ATLAS_PAD_BOTTOM: u32 = 2; // extra descender headroom
 /// Align a value to the next multiple of 256.
 #[inline]
 fn align_to_copy_row(x: u32) -> u32 {
-    ((x + WGPU_COPY_BYTES_PER_ROW_ALIGNMENT - 1) / WGPU_COPY_BYTES_PER_ROW_ALIGNMENT)
-        * WGPU_COPY_BYTES_PER_ROW_ALIGNMENT
+    ((x + WGPU_COPY_BYTES_PER_ROW_ALIGNMENT - 1) / WGPU_COPY_BYTES_PER_ROW_ALIGNMENT) * WGPU_COPY_BYTES_PER_ROW_ALIGNMENT
 }
 
 // ============================================================================
@@ -91,17 +96,17 @@ impl SubpixelBinX {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
     /// Font face identifier (0 for default)
-    pub font_id: u64,
+    pub font_id:          u64,
     /// Font size in logical pixels (scaled by 100 for precision)
     pub font_size_scaled: u32,
     /// Glyph ID from the font
-    pub glyph_id: u32,
+    pub glyph_id:         u32,
     /// DPI scaling factor (scaled by 100)
-    pub dpi_scaled: u16,
+    pub dpi_scaled:       u16,
     /// Glyph format (grayscale or subpixel RGB)
-    pub format: GlyphFormat,
+    pub format:           GlyphFormat,
     /// SPEC-HAL-104: Horizontal subpixel phase bin
-    pub subpixel_bin_x: SubpixelBinX,
+    pub subpixel_bin_x:   SubpixelBinX,
 }
 
 impl GlyphKey {
@@ -121,13 +126,7 @@ impl GlyphKey {
     }
 
     /// Create a key with explicit format (for future subpixel support).
-    pub fn with_format(
-        font_id: u64,
-        font_size: f32,
-        glyph_id: u32,
-        dpi: f32,
-        format: GlyphFormat,
-    ) -> Self {
+    pub fn with_format(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32, format: GlyphFormat) -> Self {
         Self {
             font_id,
             font_size_scaled: (font_size * 100.0) as u32,
@@ -143,13 +142,7 @@ impl GlyphKey {
     /// This is the preferred constructor for pixel-stable rendering.
     /// The subpixel_bin should be computed from the glyph's final X position
     /// using `SubpixelBinX::from_x()`.
-    pub fn with_subpixel_bin(
-        font_id: u64,
-        font_size: f32,
-        glyph_id: u32,
-        dpi: f32,
-        subpixel_bin_x: SubpixelBinX,
-    ) -> Self {
+    pub fn with_subpixel_bin(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32, subpixel_bin_x: SubpixelBinX) -> Self {
         Self {
             font_id,
             font_size_scaled: (font_size * 100.0) as u32,
@@ -169,19 +162,19 @@ impl GlyphKey {
 #[derive(Debug, Clone, Copy)]
 pub struct GlyphMetrics {
     /// Horizontal advance to next glyph
-    pub advance: f32,
+    pub advance:     f32,
     /// Horizontal bearing (offset from origin to left edge of bitmap)
-    pub bearing_x: f32,
+    pub bearing_x:   f32,
     /// Vertical bearing (offset from baseline to top edge of bitmap)
-    pub bearing_y: f32,
+    pub bearing_y:   f32,
     /// Width of the glyph bitmap in pixels
-    pub width: u32,
+    pub width:       u32,
     /// Height of the glyph bitmap in pixels
-    pub height: u32,
+    pub height:      u32,
     /// Font ascender (reserved for future use)
-    pub ascender: f32,
+    pub ascender:    f32,
     /// Font descender (reserved for future use)
-    pub descender: f32,
+    pub descender:   f32,
     /// Line height (reserved for future use)
     pub line_height: f32,
 }
@@ -194,28 +187,28 @@ pub struct GlyphMetrics {
 #[derive(Debug, Clone, Copy)]
 pub struct AtlasEntry {
     /// UV rectangle in atlas space (0..1)
-    pub uv_rect: RectF,
+    pub uv_rect:     RectF,
     /// Horizontal advance to next glyph
-    pub advance: f32,
+    pub advance:     f32,
     /// Horizontal bearing
-    pub bearing_x: f32,
+    pub bearing_x:   f32,
     /// Vertical bearing
-    pub bearing_y: f32,
+    pub bearing_y:   f32,
     /// Size of the glyph in pixels (at oversample resolution)
-    pub size: Size,
+    pub size:        Size,
     /// Font ascender (reserved for future use)
-    pub ascender: f32,
+    pub ascender:    f32,
     /// Font descender (reserved for future use)
-    pub descender: f32,
+    pub descender:   f32,
     /// Line height (reserved for future use)
     pub line_height: f32,
     /// R-010B: Oversample factor (bitmap is this many times larger than display size)
-    pub oversample: f32,
+    pub oversample:  f32,
 }
 
 #[derive(Debug)]
 struct CachedAtlasEntry {
-    entry: AtlasEntry,
+    entry:     AtlasEntry,
     last_used: AtomicU64,
 }
 
@@ -248,7 +241,7 @@ impl AtlasSlot {
 
 #[derive(Debug, Clone, Copy)]
 struct GlyphLocation {
-    key: GlyphKey,
+    key:  GlyphKey,
     slot: AtlasSlot,
 }
 
@@ -260,15 +253,7 @@ fn glyph_format_rank(format: GlyphFormat) -> u8 {
 }
 
 fn glyph_eviction_sort_key(key: GlyphKey, last_used: u64) -> (u64, u64, u32, u32, u16, u8, u8) {
-    (
-        last_used,
-        key.font_id,
-        key.font_size_scaled,
-        key.glyph_id,
-        key.dpi_scaled,
-        glyph_format_rank(key.format),
-        key.subpixel_bin_x as u8,
-    )
+    (last_used, key.font_id, key.font_size_scaled, key.glyph_id, key.dpi_scaled, glyph_format_rank(key.format), key.subpixel_bin_x as u8)
 }
 
 // ============================================================================
@@ -281,9 +266,9 @@ fn glyph_eviction_sort_key(key: GlyphKey, last_used: u64) -> (u64, u64, u32, u32
 /// but still efficient for typical glyph sizes.
 pub struct SkylinePacker {
     /// Width of the atlas in pixels
-    width: u32,
+    width:   u32,
     /// Height of the atlas in pixels
-    height: u32,
+    height:  u32,
     /// Skyline segments: (x, y, width) - y is the height at position x
     skyline: Vec<(u32, u32, u32)>,
 }
@@ -426,31 +411,31 @@ impl SkylinePacker {
 /// or {gray, gray, gray, 255} for grayscale glyphs.
 pub struct GlyphAtlas {
     /// GPU texture holding glyph bitmaps (RGBA8 format for LCD subpixel)
-    pub texture: wgpu::Texture,
+    pub texture:     wgpu::Texture,
     /// Texture view for shader binding
-    pub view: wgpu::TextureView,
+    pub view:        wgpu::TextureView,
     /// Sampler for texture filtering
-    pub sampler: wgpu::Sampler,
+    pub sampler:     wgpu::Sampler,
     /// SPEC-HAL-040 Stage 5: Arena ID for the current atlas texture.
     /// Used for lifetime tracking and scheduled destruction on growth.
-    pub texture_id: GpuResourceId,
+    pub texture_id:  GpuResourceId,
     /// Bin packer for allocation
-    packer: SkylinePacker,
+    packer:          SkylinePacker,
     /// Cached glyph entries
-    entries: HashMap<GlyphKey, CachedAtlasEntry>,
+    entries:         HashMap<GlyphKey, CachedAtlasEntry>,
     /// Monotonic access counter for deterministic LRU eviction
-    access_tick: AtomicU64,
+    access_tick:     AtomicU64,
     /// Current atlas width
-    width: u32,
+    width:           u32,
     /// Current atlas height
-    height: u32,
+    height:          u32,
     /// CPU-side bitmap data for repacking on grow
-    cpu_data: Vec<u8>,
+    cpu_data:        Vec<u8>,
     /// Locations of glyphs in cpu_data for growth repack and eviction reuse
     glyph_locations: Vec<GlyphLocation>,
     /// Freed atlas rectangles available for max-size eviction reuse
-    free_slots: Vec<AtlasSlot>,
-    max_size: u32,
+    free_slots:      Vec<AtlasSlot>,
+    max_size:        u32,
 }
 
 impl GlyphAtlas {
@@ -472,13 +457,7 @@ impl GlyphAtlas {
     ///
     /// SPEC-HAL-040 Stage 5: The atlas texture is registered in the GPU arena
     /// for lifetime tracking.
-    pub fn new(
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-        arena: &mut GpuResourceArena,
-        epoch: FrameEpoch,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, width: u32, height: u32, arena: &mut GpuResourceArena, epoch: FrameEpoch) -> Self {
         let (texture, view) = Self::create_texture(device, width, height);
 
         // SPEC-HAL-040 Stage 5: Register texture in arena for lifetime tracking
@@ -514,26 +493,22 @@ impl GlyphAtlas {
         }
     }
 
-    fn create_texture(
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
+    fn create_texture(device: &wgpu::Device, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
         // SPEC-HAL-064 Phase 2: Use RGBA8 linear for LCD subpixel coverage
         // R-010: Linear format (not sRGB) for correct gamma-aware blending in shader
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Glyph Atlas Texture"),
-            size: wgpu::Extent3d {
+            label:           Some("Glyph Atlas Texture"),
+            size:            wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+            sample_count:    1,
+            dimension:       wgpu::TextureDimension::D2,
+            format:          wgpu::TextureFormat::Rgba8Unorm,
+            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:    &[],
         });
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -544,18 +519,14 @@ impl GlyphAtlas {
     /// Get an existing glyph entry from the cache.
     pub fn get(&self, key: &GlyphKey) -> Option<AtlasEntry> {
         let cached = self.entries.get(key)?;
-        cached
-            .last_used
-            .store(self.next_access_tick(), Ordering::Relaxed);
+        cached.last_used.store(self.next_access_tick(), Ordering::Relaxed);
         Some(cached.entry)
     }
 
     /// Check if a glyph is already cached.
     pub fn contains(&self, key: &GlyphKey) -> bool {
         if let Some(cached) = self.entries.get(key) {
-            cached
-                .last_used
-                .store(self.next_access_tick(), Ordering::Relaxed);
+            cached.last_used.store(self.next_access_tick(), Ordering::Relaxed);
             true
         } else {
             false
@@ -563,9 +534,7 @@ impl GlyphAtlas {
     }
 
     fn next_access_tick(&self) -> u64 {
-        self.access_tick
-            .fetch_add(1, Ordering::Relaxed)
-            .saturating_add(1)
+        self.access_tick.fetch_add(1, Ordering::Relaxed).saturating_add(1)
     }
 
     fn allocate_slot(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
@@ -578,14 +547,7 @@ impl GlyphAtlas {
             .copied()
             .enumerate()
             .filter(|(_, slot)| slot.fits(w, h))
-            .min_by_key(|(_, slot)| {
-                (
-                    slot.area().saturating_sub(w.saturating_mul(h)),
-                    slot.area(),
-                    slot.y,
-                    slot.x,
-                )
-            })?;
+            .min_by_key(|(_, slot)| (slot.area().saturating_sub(w.saturating_mul(h)), slot.area(), slot.y, slot.x))?;
 
         free_slots.swap_remove(best_idx);
 
@@ -611,26 +573,15 @@ impl GlyphAtlas {
         Some((slot.x, slot.y))
     }
 
-    fn coldest_glyph_key(
-        entries: &HashMap<GlyphKey, CachedAtlasEntry>,
-        protected: &HashSet<GlyphKey>,
-    ) -> Option<GlyphKey> {
+    fn coldest_glyph_key(entries: &HashMap<GlyphKey, CachedAtlasEntry>, protected: &HashSet<GlyphKey>) -> Option<GlyphKey> {
         entries
             .iter()
             .filter(|(key, _)| !protected.contains(key))
-            .min_by_key(|(key, cached)| {
-                glyph_eviction_sort_key(**key, cached.last_used.load(Ordering::Relaxed))
-            })
+            .min_by_key(|(key, cached)| glyph_eviction_sort_key(**key, cached.last_used.load(Ordering::Relaxed)))
             .map(|(key, _)| *key)
     }
 
-    fn evict_lru_until_slot(
-        &mut self,
-        w: u32,
-        h: u32,
-        queue: &wgpu::Queue,
-        protected: &HashSet<GlyphKey>,
-    ) -> Option<(u32, u32)> {
+    fn evict_lru_until_slot(&mut self, w: u32, h: u32, queue: &wgpu::Queue, protected: &HashSet<GlyphKey>) -> Option<(u32, u32)> {
         loop {
             if let Some(pos) = Self::take_reusable_slot(&mut self.free_slots, w, h) {
                 return Some(pos);
@@ -655,11 +606,7 @@ impl GlyphAtlas {
             return false;
         };
 
-        let Some(location_idx) = self
-            .glyph_locations
-            .iter()
-            .position(|location| location.key == key)
-        else {
+        let Some(location_idx) = self.glyph_locations.iter().position(|location| location.key == key) else {
             self.entries.remove(&key);
             tracing::warn!("Glyph atlas entry had no location during eviction");
             return true;
@@ -671,14 +618,7 @@ impl GlyphAtlas {
         self.free_slots.push(location.slot);
         Self::coalesce_free_slots(&mut self.free_slots);
 
-        tracing::debug!(
-            "Evicted glyph {:?} from atlas slot {}x{} at {},{}",
-            key,
-            location.slot.w,
-            location.slot.h,
-            location.slot.x,
-            location.slot.y
-        );
+        tracing::debug!("Evicted glyph {:?} from atlas slot {}x{} at {},{}", key, location.slot.w, location.slot.h, location.slot.x, location.slot.y);
 
         true
     }
@@ -701,24 +641,20 @@ impl GlyphAtlas {
 
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
+                texture:   &self.texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: slot.x,
-                    y: slot.y,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
+                origin:    wgpu::Origin3d { x: slot.x, y: slot.y, z: 0 },
+                aspect:    wgpu::TextureAspect::All,
             },
             &zeroed,
             wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(row_pitch),
+                offset:         0,
+                bytes_per_row:  Some(row_pitch),
                 rows_per_image: Some(slot.h),
             },
             wgpu::Extent3d {
-                width: slot.w,
-                height: slot.h,
+                width:                 slot.w,
+                height:                slot.h,
                 depth_or_array_layers: 1,
             },
         );
@@ -818,18 +754,7 @@ impl GlyphAtlas {
         arena: &mut GpuResourceArena,
         epoch: FrameEpoch,
     ) -> Option<AtlasEntry> {
-        self.insert_glyph_protected(
-            key,
-            bitmap,
-            bitmap_format,
-            metrics,
-            oversample,
-            device,
-            queue,
-            arena,
-            epoch,
-            &HashSet::new(),
-        )
+        self.insert_glyph_protected(key, bitmap, bitmap_format, metrics, oversample, device, queue, arena, epoch, &HashSet::new())
     }
 
     pub(crate) fn insert_glyph_protected(
@@ -847,9 +772,7 @@ impl GlyphAtlas {
     ) -> Option<AtlasEntry> {
         // Check if already cached
         if let Some(cached) = self.entries.get(&key) {
-            cached
-                .last_used
-                .store(self.next_access_tick(), Ordering::Relaxed);
+            cached.last_used.store(self.next_access_tick(), Ordering::Relaxed);
             return Some(cached.entry);
         }
 
@@ -926,20 +849,20 @@ impl GlyphAtlas {
 
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &self.texture,
+                    texture:   &self.texture,
                     mip_level: 0,
-                    origin: wgpu::Origin3d { x, y, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
+                    origin:    wgpu::Origin3d { x, y, z: 0 },
+                    aspect:    wgpu::TextureAspect::All,
                 },
                 &padded_buf,
                 wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row_pitch),
+                    offset:         0,
+                    bytes_per_row:  Some(row_pitch),
                     rows_per_image: Some(dst_h),
                 },
                 wgpu::Extent3d {
-                    width: dst_w,
-                    height: dst_h,
+                    width:                 dst_w,
+                    height:                dst_h,
                     depth_or_array_layers: 1,
                 },
             );
@@ -961,12 +884,7 @@ impl GlyphAtlas {
             // Store padded dimensions for growth repack and eviction reuse
             self.glyph_locations.push(GlyphLocation {
                 key,
-                slot: AtlasSlot {
-                    x,
-                    y,
-                    w: dst_w,
-                    h: dst_h,
-                },
+                slot: AtlasSlot { x, y, w: dst_w, h: dst_h },
             });
         }
 
@@ -1000,8 +918,7 @@ impl GlyphAtlas {
         };
 
         let access_tick = self.next_access_tick();
-        self.entries
-            .insert(key, CachedAtlasEntry::new(entry, access_tick));
+        self.entries.insert(key, CachedAtlasEntry::new(entry, access_tick));
         Some(entry)
     }
 
@@ -1011,13 +928,7 @@ impl GlyphAtlas {
     ///
     /// SPEC-HAL-040 Stage 5: On growth, the old texture is scheduled for destruction
     /// and the new texture is registered in the arena.
-    fn grow(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        arena: &mut GpuResourceArena,
-        epoch: FrameEpoch,
-    ) -> bool {
+    fn grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, arena: &mut GpuResourceArena, epoch: FrameEpoch) -> bool {
         let new_width = (self.width * 2).min(self.max_size);
         let new_height = (self.height * 2).min(self.max_size);
 
@@ -1026,13 +937,7 @@ impl GlyphAtlas {
             return false;
         }
 
-        tracing::info!(
-            "Growing glyph atlas from {}x{} to {}x{}",
-            self.width,
-            self.height,
-            new_width,
-            new_height
-        );
+        tracing::info!("Growing glyph atlas from {}x{} to {}x{}", self.width, self.height, new_width, new_height);
 
         // Create new texture
         let (new_texture, new_view) = Self::create_texture(device, new_width, new_height);
@@ -1048,12 +953,7 @@ impl GlyphAtlas {
         // Re-pack all glyphs
         for location in &self.glyph_locations {
             let key = location.key;
-            let AtlasSlot {
-                x: old_x,
-                y: old_y,
-                w,
-                h,
-            } = location.slot;
+            let AtlasSlot { x: old_x, y: old_y, w, h } = location.slot;
 
             if let Some((new_x, new_y)) = new_packer.alloc(w, h) {
                 // Copy from old CPU data to new CPU data (4 bytes per pixel)
@@ -1087,21 +987,10 @@ impl GlyphAtlas {
                         uv_rect: new_uv_rect,
                         ..old_entry.entry
                     };
-                    new_entries.insert(
-                        key,
-                        CachedAtlasEntry::new(
-                            new_entry,
-                            old_entry.last_used.load(Ordering::Relaxed),
-                        ),
-                    );
+                    new_entries.insert(key, CachedAtlasEntry::new(new_entry, old_entry.last_used.load(Ordering::Relaxed)));
                     new_locations.push(GlyphLocation {
                         key,
-                        slot: AtlasSlot {
-                            x: new_x,
-                            y: new_y,
-                            w,
-                            h,
-                        },
+                        slot: AtlasSlot { x: new_x, y: new_y, w, h },
                     });
                 }
             } else {
@@ -1116,26 +1005,23 @@ impl GlyphAtlas {
         // Upload entire new CPU data to GPU
         // Note: atlas dimensions are always powers of 2 >= 1024, so new_width * 4 is always
         // a multiple of 256 and no padding is needed here.
-        debug_assert!(
-            (new_width * 4) % WGPU_COPY_BYTES_PER_ROW_ALIGNMENT == 0,
-            "Atlas width * 4 must be aligned to 256 bytes"
-        );
+        debug_assert!((new_width * 4) % WGPU_COPY_BYTES_PER_ROW_ALIGNMENT == 0, "Atlas width * 4 must be aligned to 256 bytes");
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &new_texture,
+                texture:   &new_texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                origin:    wgpu::Origin3d::ZERO,
+                aspect:    wgpu::TextureAspect::All,
             },
             &new_cpu_data,
             wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(new_width * 4), // 4 bytes per pixel
+                offset:         0,
+                bytes_per_row:  Some(new_width * 4), // 4 bytes per pixel
                 rows_per_image: Some(new_height),
             },
             wgpu::Extent3d {
-                width: new_width,
-                height: new_height,
+                width:                 new_width,
+                height:                new_height,
                 depth_or_array_layers: 1,
             },
         );
@@ -1190,20 +1076,20 @@ impl GlyphAtlas {
         let zeroed = vec![0u8; (self.width * self.height * 4) as usize];
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
+                texture:   &self.texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                origin:    wgpu::Origin3d::ZERO,
+                aspect:    wgpu::TextureAspect::All,
             },
             &zeroed,
             wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(self.width * 4), // 4 bytes per pixel
+                offset:         0,
+                bytes_per_row:  Some(self.width * 4), // 4 bytes per pixel
                 rows_per_image: Some(self.height),
             },
             wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
+                width:                 self.width,
+                height:                self.height,
                 depth_or_array_layers: 1,
             },
         );
@@ -1308,24 +1194,20 @@ mod tests {
 
         // With 1px padding, 9x9 effective size
         // 64/9 = 7 per row, 7 rows = 49 glyphs approximately
-        assert!(
-            count >= 30,
-            "Should fit at least 30 8x8 glyphs, got {}",
-            count
-        );
+        assert!(count >= 30, "Should fit at least 30 8x8 glyphs, got {}", count);
     }
 
     fn dummy_entry() -> AtlasEntry {
         AtlasEntry {
-            uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
-            advance: 0.0,
-            bearing_x: 0.0,
-            bearing_y: 0.0,
-            size: Size::new(1.0, 1.0),
-            ascender: 0.0,
-            descender: 0.0,
+            uv_rect:     RectF::new(0.0, 0.0, 1.0, 1.0),
+            advance:     0.0,
+            bearing_x:   0.0,
+            bearing_y:   0.0,
+            size:        Size::new(1.0, 1.0),
+            ascender:    0.0,
+            descender:   0.0,
             line_height: 0.0,
-            oversample: 1.0,
+            oversample:  1.0,
         }
     }
 
@@ -1340,88 +1222,34 @@ mod tests {
         entries.insert(newer, CachedAtlasEntry::new(dummy_entry(), 20));
         entries.insert(tie_lower_key, CachedAtlasEntry::new(dummy_entry(), 10));
 
-        assert_eq!(
-            GlyphAtlas::coldest_glyph_key(&entries, &HashSet::new()),
-            Some(tie_lower_key)
-        );
+        assert_eq!(GlyphAtlas::coldest_glyph_key(&entries, &HashSet::new()), Some(tie_lower_key));
         let mut protected = HashSet::from([tie_lower_key, older]);
-        assert_eq!(
-            GlyphAtlas::coldest_glyph_key(&entries, &protected),
-            Some(newer)
-        );
+        assert_eq!(GlyphAtlas::coldest_glyph_key(&entries, &protected), Some(newer));
         protected.insert(newer);
         assert_eq!(GlyphAtlas::coldest_glyph_key(&entries, &protected), None);
     }
 
     #[test]
     fn test_take_reusable_slot_best_fit_and_split() {
-        let mut free_slots = vec![
-            AtlasSlot {
-                x: 0,
-                y: 0,
-                w: 64,
-                h: 64,
-            },
-            AtlasSlot {
-                x: 128,
-                y: 0,
-                w: 20,
-                h: 20,
-            },
-        ];
+        let mut free_slots = vec![AtlasSlot { x: 0, y: 0, w: 64, h: 64 }, AtlasSlot { x: 128, y: 0, w: 20, h: 20 }];
 
         let pos = GlyphAtlas::take_reusable_slot(&mut free_slots, 16, 16);
 
         assert_eq!(pos, Some((128, 0)));
-        assert!(free_slots.iter().any(|slot| *slot
-            == AtlasSlot {
-                x: 144,
-                y: 0,
-                w: 4,
-                h: 16,
-            }));
-        assert!(free_slots.iter().any(|slot| *slot
-            == AtlasSlot {
-                x: 128,
-                y: 16,
-                w: 20,
-                h: 4,
-            }));
+        assert!(free_slots.iter().any(|slot| *slot == AtlasSlot { x: 144, y: 0, w: 4, h: 16 }));
+        assert!(free_slots.iter().any(|slot| *slot == AtlasSlot { x: 128, y: 16, w: 20, h: 4 }));
     }
 
     #[test]
     fn test_coalesce_free_slots_merges_adjacent_rectangles() {
         let mut free_slots = vec![
-            AtlasSlot {
-                x: 10,
-                y: 0,
-                w: 10,
-                h: 10,
-            },
-            AtlasSlot {
-                x: 0,
-                y: 0,
-                w: 10,
-                h: 10,
-            },
-            AtlasSlot {
-                x: 0,
-                y: 10,
-                w: 20,
-                h: 10,
-            },
+            AtlasSlot { x: 10, y: 0, w: 10, h: 10 },
+            AtlasSlot { x: 0, y: 0, w: 10, h: 10 },
+            AtlasSlot { x: 0, y: 10, w: 20, h: 10 },
         ];
 
         GlyphAtlas::coalesce_free_slots(&mut free_slots);
 
-        assert_eq!(
-            free_slots,
-            vec![AtlasSlot {
-                x: 0,
-                y: 0,
-                w: 20,
-                h: 20,
-            }]
-        );
+        assert_eq!(free_slots, vec![AtlasSlot { x: 0, y: 0, w: 20, h: 20 }]);
     }
 }

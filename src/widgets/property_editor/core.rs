@@ -19,19 +19,25 @@
 // `apply_*_intent` helpers are stubs in this task; bodies land with their
 // call sites in B/O.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-
-use crate::core::ordered_selection::{
-    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
 };
-use crate::core::scroll_container::HorizontalScrollLink;
-use crate::engines::cell_mechanics::{CellMechanicsSubstrate, PeFocus};
-use crate::engines::cell_source::PropertyValue;
-use crate::engines::hierarchical::NodeMeta;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::tabular_view::column::ColumnId;
+
+use crate::{
+    core::{
+        ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection},
+        scroll_container::HorizontalScrollLink,
+    },
+    engines::{
+        cell_mechanics::{CellMechanicsSubstrate, PeFocus},
+        cell_source::PropertyValue,
+        hierarchical::NodeMeta,
+    },
+    utils::id::TreeWidgetId,
+    widgets::tabular_view::column::ColumnId,
+};
 
 use super::policy::PropertyEditorPolicy;
 use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult};
@@ -76,20 +82,20 @@ impl ColumnIntent {
 /// edit-cycle phases (begin / commit / cancel / commit-and-advance).
 pub enum EditIntent {
     Begin {
-        row_id: u64,
+        row_id:    u64,
         column_id: ColumnId,
     },
     Commit {
-        row_id: u64,
+        row_id:    u64,
         column_id: ColumnId,
         new_value: PropertyValue,
     },
     Cancel {
-        row_id: u64,
+        row_id:    u64,
         column_id: ColumnId,
     },
     CommitAndAdvance {
-        row_id: u64,
+        row_id:    u64,
         column_id: ColumnId,
         new_value: PropertyValue,
         direction: AdvanceDirection,
@@ -144,17 +150,17 @@ pub enum DataLayerIntent {}
 /// declared in §8.2.
 pub(crate) struct PropertyEditorCore {
     // --- Topology + geometry (HTS owned by CMS) ---
-    pub(crate) cms: CellMechanicsSubstrate,
-    pub(crate) column_kinds: HashMap<ColumnId, ColumnKind>,
-    pub(crate) name_column_id: Option<ColumnId>,
-    pub(crate) tree_column_id: Option<ColumnId>,
+    pub(crate) cms:              CellMechanicsSubstrate,
+    pub(crate) column_kinds:     HashMap<ColumnId, ColumnKind>,
+    pub(crate) name_column_id:   Option<ColumnId>,
+    pub(crate) tree_column_id:   Option<ColumnId>,
     pub(crate) value_column_ids: Vec<ColumnId>,
-    pub(crate) column_titles: HashMap<ColumnId, String>,
+    pub(crate) column_titles:    HashMap<ColumnId, String>,
 
     // --- Property data (consumer-provided) ---
-    pub(crate) data_source: Option<Rc<RefCell<dyn PropertyDataSource>>>,
+    pub(crate) data_source:    Option<Rc<RefCell<dyn PropertyDataSource>>>,
     pub(crate) property_nodes: HashMap<u64, PropertyNode>,
-    pub(crate) data_revision: u64,
+    pub(crate) data_revision:  u64,
 
     // --- Row-axis selection / focus (reducer-managed) ---
     pub(crate) selection: OrderedSelectionState<u64>,
@@ -163,10 +169,10 @@ pub(crate) struct PropertyEditorCore {
     pub(crate) selection_drag_anchor: Option<u64>,
     pub(crate) selection_drag_active: bool,
     /// Last node during drag (for change detection).
-    pub(crate) selection_drag_last: Option<u64>,
+    pub(crate) selection_drag_last:   Option<u64>,
 
     // --- Column resize (outer-managed; TreeView pattern) ---
-    pub(crate) hovered_separator: Option<ColumnId>,
+    pub(crate) hovered_separator:       Option<ColumnId>,
     pub(crate) active_resize_separator: Option<ColumnId>,
 
     // --- Hover (paint affordance) ---
@@ -180,13 +186,13 @@ pub(crate) struct PropertyEditorCore {
     /// Data row. Mutually exclusive with `hovered_cell` — the
     /// PointerMove seam guarantees at most one of the two is `Some`
     /// at a time.
-    pub(crate) hovered_row: Option<u64>,
+    pub(crate) hovered_row:  Option<u64>,
 
     // --- Body ↔ outer signaling ---
-    pub(crate) body_widget_id: Option<TreeWidgetId>,
-    pub(crate) requested_scroll_y: Option<f32>,
-    pub(crate) focused: bool,
-    pub(crate) scale_factor: f32,
+    pub(crate) body_widget_id:         Option<TreeWidgetId>,
+    pub(crate) requested_scroll_y:     Option<f32>,
+    pub(crate) focused:                bool,
+    pub(crate) scale_factor:           f32,
     pub(crate) horizontal_scroll_link: Option<HorizontalScrollLink>,
 
     // --- Interaction policy ---
@@ -263,38 +269,38 @@ impl PropertyEditorCore {
     fn build_permission_query(&self, intent: &PEIntent) -> PermissionQuery {
         match intent {
             PEIntent::Selection(action) => PermissionQuery {
-                row_id: extract_row_from_action(action).unwrap_or(0),
+                row_id:       extract_row_from_action(action).unwrap_or(0),
                 column_index: None,
-                action: match action {
+                action:       match action {
                     OrderedSelectionAction::DragSelect { .. } => PermissionAction::DragExtend,
                     _ => PermissionAction::Select,
                 },
             },
             PEIntent::Column(c) => PermissionQuery {
-                row_id: self.selection.focus_key.unwrap_or(0),
+                row_id:       self.selection.focus_key.unwrap_or(0),
                 column_index: Some(self.column_index_of(c.target_column())),
-                action: PermissionAction::Focus,
+                action:       PermissionAction::Focus,
             },
             PEIntent::Edit(e) => PermissionQuery {
-                row_id: e.row_id(),
+                row_id:       e.row_id(),
                 column_index: Some(self.column_index_of(e.column_id())),
-                action: PermissionAction::Edit,
+                action:       PermissionAction::Edit,
             },
             PEIntent::Tree(t) => PermissionQuery {
-                row_id: self.node_id_for_index(t.row_index()),
+                row_id:       self.node_id_for_index(t.row_index()),
                 column_index: None,
-                action: PermissionAction::Tree,
+                action:       PermissionAction::Tree,
             },
             PEIntent::Activate { row_id } => PermissionQuery {
-                row_id: *row_id,
+                row_id:       *row_id,
                 column_index: None,
-                action: PermissionAction::Activate,
+                action:       PermissionAction::Activate,
             },
             PEIntent::DataLayer(_) => PermissionQuery {
                 // Future port supplies query shape per variant.
-                row_id: 0,
+                row_id:       0,
                 column_index: None,
-                action: PermissionAction::Select,
+                action:       PermissionAction::Select,
             },
         }
     }
@@ -310,10 +316,7 @@ impl PropertyEditorCore {
     /// valid index" sentinel — gate consumers should treat that as
     /// "not cell-specific" and degrade gracefully.
     fn column_index_of(&self, column_id: ColumnId) -> usize {
-        self.value_column_ids
-            .iter()
-            .position(|&id| id == column_id)
-            .unwrap_or(usize::MAX)
+        self.value_column_ids.iter().position(|&id| id == column_id).unwrap_or(usize::MAX)
     }
 
     /// Map a sorted-enumeration row index → node_id for the gate's
@@ -329,11 +332,7 @@ impl PropertyEditorCore {
     /// policy; the matched `enqueue_tree_intent` call additionally
     /// bound-checks and silently no-ops on the same stale index.
     fn node_id_for_index(&self, row_index: usize) -> u64 {
-        if row_index < self.cms.hts().len() {
-            self.cms.hts().key_at(row_index)
-        } else {
-            0
-        }
+        if row_index < self.cms.hts().len() { self.cms.hts().key_at(row_index) } else { 0 }
     }
 
     /// SPEC-HAL-260A §5.5.1: predicate `true` when the row is a band
@@ -347,12 +346,9 @@ impl PropertyEditorCore {
     /// callers using `navigable_columns_for_row` will see the full
     /// column list, which is the safe default.
     pub(crate) fn is_section_row(&self, row_id: u64) -> bool {
-        self.property_nodes.get(&row_id).map_or(false, |n| {
-            matches!(
-                n.kind,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection
-            )
-        })
+        self.property_nodes
+            .get(&row_id)
+            .map_or(false, |n| matches!(n.kind, PropertyNodeKind::Section | PropertyNodeKind::SubSection))
     }
 
     /// SPEC-HAL-260A §5.5: look up the archetype of a row by id. Returns
@@ -460,10 +456,7 @@ impl PropertyEditorCore {
                 if !self.navigable_columns_for_row(row_id).contains(&column_id) {
                     return;
                 }
-                self.cms.set_focus(PeFocus::Cell {
-                    row_id,
-                    col_id: column_id,
-                });
+                self.cms.set_focus(PeFocus::Cell { row_id, col_id: column_id });
                 if self.is_data_column(column_id) {
                     self.cms.set_last_data_column(Some(column_id));
                 }
@@ -507,12 +500,10 @@ impl PropertyEditorCore {
                     }
                     PeFocus::Band { row_id }
                 }
-                Some(PropertyNodeKind::Data) => {
-                    match self.resolve_cell_focus_column(row_id, prior) {
-                        Some(col_id) => PeFocus::Cell { row_id, col_id },
-                        None => PeFocus::None,
-                    }
-                }
+                Some(PropertyNodeKind::Data) => match self.resolve_cell_focus_column(row_id, prior) {
+                    Some(col_id) => PeFocus::Cell { row_id, col_id },
+                    None => PeFocus::None,
+                },
             },
         };
         self.cms.set_focus(next);
@@ -540,10 +531,7 @@ impl PropertyEditorCore {
                 return Some(cc);
             }
         }
-        self.value_column_ids
-            .first()
-            .copied()
-            .or(self.tree_column_id)
+        self.value_column_ids.first().copied().or(self.tree_column_id)
     }
 
     /// Apply an edit-cycle intent. B5 fills the Commit case (drives the
@@ -553,11 +541,7 @@ impl PropertyEditorCore {
     /// enforced once Begin lands.
     fn apply_edit_intent(&mut self, intent: EditIntent) {
         match intent {
-            EditIntent::Commit {
-                row_id,
-                column_id,
-                new_value,
-            } => {
+            EditIntent::Commit { row_id, column_id, new_value } => {
                 if let Some(ds) = &self.data_source {
                     let mut ds_mut = ds.borrow_mut();
                     let accepted = ds_mut.commit_cell(row_id, column_id, new_value.clone());
@@ -568,16 +552,13 @@ impl PropertyEditorCore {
                         // is a no-op for Bool but active for inline-editor
                         // commits.
                         self.validation_error = None;
-                        if self.cms.edit_session().map(|s| (s.row_id, s.column_id))
-                            == Some((row_id, column_id))
-                        {
+                        if self.cms.edit_session().map(|s| (s.row_id, s.column_id)) == Some((row_id, column_id)) {
                             self.cms.set_edit_session(None);
                         }
                     } else {
                         // Commit rejected per SPEC §5.3 — capture the
                         // `validate` error message.
-                        self.validation_error =
-                            ds_mut.validate(row_id, column_id, &new_value).err();
+                        self.validation_error = ds_mut.validate(row_id, column_id, &new_value).err();
                     }
                 }
             }
@@ -594,14 +575,10 @@ impl PropertyEditorCore {
             EditIntent::Begin { row_id, column_id } => {
                 let cell = {
                     let ds = self.data_source.clone();
-                    ds.as_ref()
-                        .and_then(|ds| ds.borrow().cell(row_id, column_id))
+                    ds.as_ref().and_then(|ds| ds.borrow().cell(row_id, column_id))
                 };
                 if let Some(cell) = cell {
-                    if self
-                        .cms
-                        .try_enter_edit(row_id, column_id, &cell.value, cell.editable)
-                    {
+                    if self.cms.try_enter_edit(row_id, column_id, &cell.value, cell.editable) {
                         self.validation_error = None;
                     }
                 }
@@ -610,9 +587,7 @@ impl PropertyEditorCore {
             // intents (already-ended or different-cell session) are
             // silent no-ops.
             EditIntent::Cancel { row_id, column_id } => {
-                if self.cms.edit_session().map(|s| (s.row_id, s.column_id))
-                    == Some((row_id, column_id))
-                {
+                if self.cms.edit_session().map(|s| (s.row_id, s.column_id)) == Some((row_id, column_id)) {
                     self.cms.set_edit_session(None);
                     self.validation_error = None;
                 }
@@ -690,9 +665,7 @@ impl PropertyEditorCore {
                 // argument. Borrow of `topology()` is scoped — released
                 // before the `&mut self` call to `enqueue_tree_intent`.
                 let row_index_opt = self.cms.hts().index_of(row_id);
-                let has_children = row_index_opt
-                    .map(|idx| self.cms.hts().topology().has_children(idx))
-                    .unwrap_or(false);
+                let has_children = row_index_opt.map(|idx| self.cms.hts().topology().has_children(idx)).unwrap_or(false);
                 if !has_children {
                     return;
                 }
@@ -709,8 +682,7 @@ impl PropertyEditorCore {
             Some(ColumnKind::Data) => {
                 let cell = {
                     let ds = self.data_source.clone();
-                    ds.as_ref()
-                        .and_then(|ds| ds.borrow().cell(row_id, column_id))
+                    ds.as_ref().and_then(|ds| ds.borrow().cell(row_id, column_id))
                 };
                 let Some(cell) = cell else {
                     return;
@@ -810,11 +782,7 @@ fn build_node_metas(props: &[PropertyNode]) -> Vec<NodeMeta> {
 
     // Map node_id -> index in the input vec. Lets parent_index resolve
     // in O(1) per node.
-    let id_to_index: HashMap<u64, usize> = props
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.node_id, i))
-        .collect();
+    let id_to_index: HashMap<u64, usize> = props.iter().enumerate().map(|(i, p)| (p.node_id, i)).collect();
 
     // SPEC-HAL-260A §5.5.1 INV-ARCHETYPE-HIERARCHY: every SubSection's
     // parent_id must resolve to a Section node. The combined invariant
@@ -826,17 +794,11 @@ fn build_node_metas(props: &[PropertyNode]) -> Vec<NodeMeta> {
     #[cfg(debug_assertions)]
     for prop in props {
         if prop.kind == PropertyNodeKind::SubSection {
-            let parent_id = prop.parent_id.unwrap_or_else(|| {
-                panic!(
-                    "INV-ARCHETYPE-HIERARCHY: SubSection node {} has no parent (would be at root)",
-                    prop.node_id
-                )
-            });
+            let parent_id = prop
+                .parent_id
+                .unwrap_or_else(|| panic!("INV-ARCHETYPE-HIERARCHY: SubSection node {} has no parent (would be at root)", prop.node_id));
             let parent_index = id_to_index.get(&parent_id).copied().unwrap_or_else(|| {
-                panic!(
-                    "INV-ARCHETYPE-HIERARCHY: SubSection node {} parent_id {} does not resolve in the nodes() vector",
-                    prop.node_id, parent_id
-                )
+                panic!("INV-ARCHETYPE-HIERARCHY: SubSection node {} parent_id {} does not resolve in the nodes() vector", prop.node_id, parent_id)
             });
             assert_eq!(
                 props[parent_index].kind,
@@ -851,9 +813,7 @@ fn build_node_metas(props: &[PropertyNode]) -> Vec<NodeMeta> {
 
     let mut metas: Vec<NodeMeta> = Vec::with_capacity(props.len());
     for prop in props {
-        let parent_index = prop
-            .parent_id
-            .and_then(|pid| id_to_index.get(&pid).copied());
+        let parent_index = prop.parent_id.and_then(|pid| id_to_index.get(&pid).copied());
         let depth = parent_index.map_or(0, |pi| metas[pi].depth + 1);
         let has_children = referenced_parents.contains(&prop.node_id);
 

@@ -1,7 +1,7 @@
-use crate::core::icon::*;
-use crate::core::icon_builder::IconBuilder;
-use crate::core::icons::builtin_registry;
-use crate::renderer::path::Path;
+use crate::{
+    core::{icon::*, icon_builder::IconBuilder, icons::builtin_registry},
+    renderer::path::Path,
+};
 
 // ============================================================================
 // Test 1: line produces non-empty mesh
@@ -11,17 +11,9 @@ use crate::renderer::path::Path;
 fn test_builder_line() {
     let def = IconBuilder::new(24.0)
         .line(2.0, 2.0, 20.0, 20.0, 1.5)
-        .build(
-            IconId(100),
-            "test-line",
-            IconRole::Action,
-            IconRenderMode::Stroke,
-        );
+        .build(IconId(100), "test-line", IconRole::Action, IconRenderMode::Stroke);
     let mesh = def.layers[0].path.to_mesh();
-    assert!(
-        !mesh.vertices.is_empty(),
-        "line should produce non-empty mesh"
-    );
+    assert!(!mesh.vertices.is_empty(), "line should produce non-empty mesh");
     assert!(!mesh.indices.is_empty(), "line mesh should have triangles");
 }
 
@@ -31,33 +23,14 @@ fn test_builder_line() {
 
 #[test]
 fn test_builder_circle() {
-    let def = IconBuilder::new(24.0).circle(12.0, 12.0, 5.0).build(
-        IconId(101),
-        "test-circle",
-        IconRole::Action,
-        IconRenderMode::Fill,
-    );
+    let def = IconBuilder::new(24.0)
+        .circle(12.0, 12.0, 5.0)
+        .build(IconId(101), "test-circle", IconRole::Action, IconRenderMode::Fill);
     let bounds = def.layers[0].path.bounds();
-    assert!(
-        (bounds.x - 7.0).abs() < 0.5,
-        "circle min_x should be ~7, got {}",
-        bounds.x
-    );
-    assert!(
-        (bounds.y - 7.0).abs() < 0.5,
-        "circle min_y should be ~7, got {}",
-        bounds.y
-    );
-    assert!(
-        (bounds.width - 10.0).abs() < 0.5,
-        "circle width should be ~10, got {}",
-        bounds.width
-    );
-    assert!(
-        (bounds.height - 10.0).abs() < 0.5,
-        "circle height should be ~10, got {}",
-        bounds.height
-    );
+    assert!((bounds.x - 7.0).abs() < 0.5, "circle min_x should be ~7, got {}", bounds.x);
+    assert!((bounds.y - 7.0).abs() < 0.5, "circle min_y should be ~7, got {}", bounds.y);
+    assert!((bounds.width - 10.0).abs() < 0.5, "circle width should be ~10, got {}", bounds.width);
+    assert!((bounds.height - 10.0).abs() < 0.5, "circle height should be ~10, got {}", bounds.height);
 }
 
 // ============================================================================
@@ -66,12 +39,9 @@ fn test_builder_circle() {
 
 #[test]
 fn test_builder_ring() {
-    let def = IconBuilder::new(24.0).ring(12.0, 12.0, 3.0, 6.0).build(
-        IconId(102),
-        "test-ring",
-        IconRole::Action,
-        IconRenderMode::Fill,
-    );
+    let def = IconBuilder::new(24.0)
+        .ring(12.0, 12.0, 3.0, 6.0)
+        .build(IconId(102), "test-ring", IconRole::Action, IconRenderMode::Fill);
     let cubic_count = def.layers[0]
         .path
         .commands
@@ -79,11 +49,7 @@ fn test_builder_ring() {
         .filter(|c| matches!(c, crate::renderer::path::PathCommand::CubicTo(..)))
         .count();
     // Outer circle: 4 cubics, inner circle: 4 cubics = 8 total
-    assert!(
-        cubic_count >= 8,
-        "ring should have >=8 cubic commands, got {}",
-        cubic_count
-    );
+    assert!(cubic_count >= 8, "ring should have >=8 cubic commands, got {}", cubic_count);
 }
 
 // ============================================================================
@@ -92,35 +58,15 @@ fn test_builder_ring() {
 
 #[test]
 fn test_builder_polygon() {
-    let def = IconBuilder::new(24.0)
-        .polygon(&[(5.0, 5.0), (20.0, 5.0), (12.5, 20.0)])
-        .build(
-            IconId(103),
-            "test-polygon",
-            IconRole::Status,
-            IconRenderMode::Fill,
-        );
+    let def =
+        IconBuilder::new(24.0)
+            .polygon(&[(5.0, 5.0), (20.0, 5.0), (12.5, 20.0)])
+            .build(IconId(103), "test-polygon", IconRole::Status, IconRenderMode::Fill);
     let bounds = def.layers[0].path.bounds();
-    assert!(
-        (bounds.x - 5.0).abs() < 0.1,
-        "polygon min_x should be ~5, got {}",
-        bounds.x
-    );
-    assert!(
-        (bounds.y - 5.0).abs() < 0.1,
-        "polygon min_y should be ~5, got {}",
-        bounds.y
-    );
-    assert!(
-        (bounds.width - 15.0).abs() < 0.1,
-        "polygon width should be ~15, got {}",
-        bounds.width
-    );
-    assert!(
-        (bounds.height - 15.0).abs() < 0.1,
-        "polygon height should be ~15, got {}",
-        bounds.height
-    );
+    assert!((bounds.x - 5.0).abs() < 0.1, "polygon min_x should be ~5, got {}", bounds.x);
+    assert!((bounds.y - 5.0).abs() < 0.1, "polygon min_y should be ~5, got {}", bounds.y);
+    assert!((bounds.width - 15.0).abs() < 0.1, "polygon width should be ~15, got {}", bounds.width);
+    assert!((bounds.height - 15.0).abs() < 0.1, "polygon height should be ~15, got {}", bounds.height);
 }
 
 // ============================================================================
@@ -131,33 +77,12 @@ fn test_builder_polygon() {
 fn test_builder_rounded_rect() {
     let def = IconBuilder::new(24.0)
         .rounded_rect(4.0, 4.0, 16.0, 12.0, 3.0)
-        .build(
-            IconId(104),
-            "test-rrect",
-            IconRole::Action,
-            IconRenderMode::Fill,
-        );
+        .build(IconId(104), "test-rrect", IconRole::Action, IconRenderMode::Fill);
     let bounds = def.layers[0].path.bounds();
-    assert!(
-        (bounds.x - 4.0).abs() < 0.5,
-        "rrect min_x should be ~4, got {}",
-        bounds.x
-    );
-    assert!(
-        (bounds.y - 4.0).abs() < 0.5,
-        "rrect min_y should be ~4, got {}",
-        bounds.y
-    );
-    assert!(
-        (bounds.width - 16.0).abs() < 0.5,
-        "rrect width should be ~16, got {}",
-        bounds.width
-    );
-    assert!(
-        (bounds.height - 12.0).abs() < 0.5,
-        "rrect height should be ~12, got {}",
-        bounds.height
-    );
+    assert!((bounds.x - 4.0).abs() < 0.5, "rrect min_x should be ~4, got {}", bounds.x);
+    assert!((bounds.y - 4.0).abs() < 0.5, "rrect min_y should be ~4, got {}", bounds.y);
+    assert!((bounds.width - 16.0).abs() < 0.5, "rrect width should be ~16, got {}", bounds.width);
+    assert!((bounds.height - 12.0).abs() < 0.5, "rrect height should be ~12, got {}", bounds.height);
 }
 
 // ============================================================================
@@ -170,21 +95,12 @@ fn test_builder_chaining() {
         .line(2.0, 2.0, 10.0, 10.0, 1.0)
         .circle(18.0, 18.0, 3.0)
         .rect(0.0, 0.0, 5.0, 5.0)
-        .build(
-            IconId(105),
-            "test-chain",
-            IconRole::Action,
-            IconRenderMode::Fill,
-        );
+        .build(IconId(105), "test-chain", IconRole::Action, IconRenderMode::Fill);
     // line: 5 commands (move, 3 line_to, close)
     // circle: 6 commands (move, 4 cubic_to, close)
     // rect: 5 commands (move, 3 line_to, close)
     // Total: at least 15 commands
-    assert!(
-        def.layers[0].path.commands.len() >= 15,
-        "chained primitives should produce >=15 commands, got {}",
-        def.layers[0].path.commands.len()
-    );
+    assert!(def.layers[0].path.commands.len() >= 15, "chained primitives should produce >=15 commands, got {}", def.layers[0].path.commands.len());
 }
 
 // ============================================================================
@@ -214,8 +130,7 @@ fn line_segment_ref(path: &mut Path, x0: f32, y0: f32, x1: f32, y1: f32) {
 /// Compute a path_hash using the new multi-layer algorithm for a single Base layer.
 fn single_base_hash(path: &Path) -> u64 {
     let layer_hash = path.content_hash();
-    0u64.wrapping_mul(31)
-        .wrapping_add(layer_hash ^ (LayerRole::Base as u64))
+    0u64.wrapping_mul(31).wrapping_add(layer_hash ^ (LayerRole::Base as u64))
 }
 
 /// Build original icon paths inline and return their content hashes.
@@ -294,73 +209,17 @@ fn original_hashes() -> [(IconId, u64); 13] {
         let r_inner = 5.0 - HSW;
         let ko = KAPPA * r_outer;
         p.move_to(cx + r_outer, cy);
-        p.cubic_to(
-            cx + r_outer,
-            cy + ko,
-            cx + ko,
-            cy + r_outer,
-            cx,
-            cy + r_outer,
-        );
-        p.cubic_to(
-            cx - ko,
-            cy + r_outer,
-            cx - r_outer,
-            cy + ko,
-            cx - r_outer,
-            cy,
-        );
-        p.cubic_to(
-            cx - r_outer,
-            cy - ko,
-            cx - ko,
-            cy - r_outer,
-            cx,
-            cy - r_outer,
-        );
-        p.cubic_to(
-            cx + ko,
-            cy - r_outer,
-            cx + r_outer,
-            cy - ko,
-            cx + r_outer,
-            cy,
-        );
+        p.cubic_to(cx + r_outer, cy + ko, cx + ko, cy + r_outer, cx, cy + r_outer);
+        p.cubic_to(cx - ko, cy + r_outer, cx - r_outer, cy + ko, cx - r_outer, cy);
+        p.cubic_to(cx - r_outer, cy - ko, cx - ko, cy - r_outer, cx, cy - r_outer);
+        p.cubic_to(cx + ko, cy - r_outer, cx + r_outer, cy - ko, cx + r_outer, cy);
         p.close();
         let ki = KAPPA * r_inner;
         p.move_to(cx + r_inner, cy);
-        p.cubic_to(
-            cx + r_inner,
-            cy - ki,
-            cx + ki,
-            cy - r_inner,
-            cx,
-            cy - r_inner,
-        );
-        p.cubic_to(
-            cx - ki,
-            cy - r_inner,
-            cx - r_inner,
-            cy - ki,
-            cx - r_inner,
-            cy,
-        );
-        p.cubic_to(
-            cx - r_inner,
-            cy + ki,
-            cx - ki,
-            cy + r_inner,
-            cx,
-            cy + r_inner,
-        );
-        p.cubic_to(
-            cx + ki,
-            cy + r_inner,
-            cx + r_inner,
-            cy + ki,
-            cx + r_inner,
-            cy,
-        );
+        p.cubic_to(cx + r_inner, cy - ki, cx + ki, cy - r_inner, cx, cy - r_inner);
+        p.cubic_to(cx - ki, cy - r_inner, cx - r_inner, cy - ki, cx - r_inner, cy);
+        p.cubic_to(cx - r_inner, cy + ki, cx - ki, cy + r_inner, cx, cy + r_inner);
+        p.cubic_to(cx + ki, cy + r_inner, cx + r_inner, cy + ki, cx + r_inner, cy);
         p.close();
         line_segment_ref(&mut p, 14.0, 14.0, 19.0, 19.0);
         single_base_hash(&p)
@@ -404,9 +263,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p0.line_to(22.0, 10.0);
         p0.line_to(2.0, 10.0);
         p0.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p0.content_hash() ^ (LayerRole::Shadow as u64));
+        h = h.wrapping_mul(31).wrapping_add(p0.content_hash() ^ (LayerRole::Shadow as u64));
         // Layer 1: Base — front face
         let mut p1 = Path::new();
         p1.move_to(2.0, 8.0);
@@ -414,9 +271,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p1.line_to(22.0, 21.0);
         p1.line_to(2.0, 21.0);
         p1.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p1.content_hash() ^ (LayerRole::Base as u64));
+        h = h.wrapping_mul(31).wrapping_add(p1.content_hash() ^ (LayerRole::Base as u64));
         // Layer 2: Highlight — tab
         let mut p2 = Path::new();
         p2.move_to(2.0, 3.0);
@@ -424,9 +279,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p2.line_to(13.0, 7.0);
         p2.line_to(2.0, 7.0);
         p2.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
+        h = h.wrapping_mul(31).wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
         h
     };
 
@@ -441,25 +294,19 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p0.line_to(20.0, 22.0);
         p0.line_to(4.0, 22.0);
         p0.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p0.content_hash() ^ (LayerRole::Base as u64));
+        h = h.wrapping_mul(31).wrapping_add(p0.content_hash() ^ (LayerRole::Base as u64));
         // Layer 1: Highlight — fold face
         let mut p1 = Path::new();
         p1.move_to(16.0, 2.0);
         p1.line_to(20.0, 6.0);
         p1.line_to(16.0, 6.0);
         p1.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p1.content_hash() ^ (LayerRole::Highlight as u64));
+        h = h.wrapping_mul(31).wrapping_add(p1.content_hash() ^ (LayerRole::Highlight as u64));
         // Layer 2: Shadow — fold crease
         let mut p2 = Path::new();
         line_segment_ref_w(&mut p2, 16.0, 6.0, 20.0, 6.0, 0.6);
         line_segment_ref_w(&mut p2, 16.0, 2.0, 16.0, 6.0, 0.6);
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p2.content_hash() ^ (LayerRole::Shadow as u64));
+        h = h.wrapping_mul(31).wrapping_add(p2.content_hash() ^ (LayerRole::Shadow as u64));
         h
     };
 
@@ -473,9 +320,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p0.line_to(22.0, 8.0);
         p0.line_to(2.0, 8.0);
         p0.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p0.content_hash() ^ (LayerRole::Shadow as u64));
+        h = h.wrapping_mul(31).wrapping_add(p0.content_hash() ^ (LayerRole::Shadow as u64));
         // Layer 1: Base — front face (trapezoid)
         let mut p1 = Path::new();
         p1.move_to(1.0, 10.0);
@@ -483,9 +328,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p1.line_to(21.0, 21.0);
         p1.line_to(3.0, 21.0);
         p1.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p1.content_hash() ^ (LayerRole::Base as u64));
+        h = h.wrapping_mul(31).wrapping_add(p1.content_hash() ^ (LayerRole::Base as u64));
         // Layer 2: Highlight — lid top edge
         let mut p2 = Path::new();
         p2.move_to(2.0, 2.0);
@@ -493,9 +336,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         p2.line_to(13.0, 5.0);
         p2.line_to(2.0, 5.0);
         p2.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
+        h = h.wrapping_mul(31).wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
         h
     };
 
@@ -540,9 +381,7 @@ fn test_rebuilt_icons_match() {
     let originals = original_hashes();
 
     for (id, expected_hash) in &originals {
-        let def = registry
-            .get(*id)
-            .unwrap_or_else(|| panic!("missing icon {:?}", id));
+        let def = registry.get(*id).unwrap_or_else(|| panic!("missing icon {:?}", id));
         assert_eq!(
             def.path_hash, *expected_hash,
             "icon {:?} ({}) hash mismatch: builder={:#018x}, original={:#018x}",
@@ -562,12 +401,7 @@ fn test_layer_switching() {
         .rect(0.0, 0.0, 10.0, 10.0)
         .layer(LayerRole::Base)
         .rect(2.0, 2.0, 6.0, 6.0)
-        .build(
-            IconId(200),
-            "test-layers",
-            IconRole::Action,
-            IconRenderMode::Fill,
-        );
+        .build(IconId(200), "test-layers", IconRole::Action, IconRenderMode::Fill);
     assert_eq!(icon.layers.len(), 2);
     assert_eq!(icon.layers[0].role, LayerRole::Shadow);
     assert_eq!(icon.layers[1].role, LayerRole::Base);
@@ -579,12 +413,9 @@ fn test_layer_switching() {
 
 #[test]
 fn test_default_base_layer() {
-    let icon = IconBuilder::new(24.0).rect(0.0, 0.0, 10.0, 10.0).build(
-        IconId(201),
-        "test-default",
-        IconRole::Action,
-        IconRenderMode::Fill,
-    );
+    let icon = IconBuilder::new(24.0)
+        .rect(0.0, 0.0, 10.0, 10.0)
+        .build(IconId(201), "test-default", IconRole::Action, IconRenderMode::Fill);
     assert_eq!(icon.layers.len(), 1);
     assert_eq!(icon.layers[0].role, LayerRole::Base);
 }

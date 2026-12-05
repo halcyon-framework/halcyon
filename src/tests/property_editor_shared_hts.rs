@@ -3,11 +3,12 @@
 // through both constructors; mutations are visible through every path;
 // injected substrates are never reconfigured by construction.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, SharedHts};
-use crate::widgets::property_editor::PropertyEditor;
+use crate::{
+    engines::hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, SharedHts},
+    widgets::property_editor::PropertyEditor,
+};
 
 #[test]
 fn internal_ownership_mints_and_exposes_handle() {

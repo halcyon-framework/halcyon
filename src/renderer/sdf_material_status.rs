@@ -2,13 +2,11 @@
 
 use std::num::NonZeroU64;
 
-use crate::compositor::SurfaceId;
-use crate::core::widget_tree::WidgetTreeLifetimeToken;
-use crate::utils::id::TreeWidgetId;
+use crate::{compositor::SurfaceId, core::widget_tree::WidgetTreeLifetimeToken, utils::id::TreeWidgetId};
 
-use super::custom_render_prepare::{CustomRenderActivity, CustomRenderTargetMetrics};
-use super::image_binding::{
-    ImageAdmissionError, ImageBinding, ImageBindingFailure, ImageBindingIdentity,
+use super::{
+    custom_render_prepare::{CustomRenderActivity, CustomRenderTargetMetrics},
+    image_binding::{ImageAdmissionError, ImageBinding, ImageBindingFailure, ImageBindingIdentity},
 };
 
 pub(crate) const CHAMPAGNE_V4_RADIUS: f32 = 8.0;
@@ -35,10 +33,7 @@ impl SdfMaterialSource {
     }
 
     pub(crate) fn has_pressed_cell(self) -> bool {
-        matches!(
-            self,
-            Self::V3 { .. } | Self::ChampagneV4(ChampagneV4Basis::Enabled)
-        )
+        matches!(self, Self::V3 { .. } | Self::ChampagneV4(ChampagneV4Basis::Enabled))
     }
 }
 
@@ -64,11 +59,11 @@ impl SdfMaterialRevision {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SdfMaterialKey {
-    tree_lifetime: WidgetTreeLifetimeToken,
-    owner: TreeWidgetId,
-    surface: SurfaceId,
-    revision: SdfMaterialRevision,
-    metrics: CustomRenderTargetMetrics,
+    tree_lifetime:        WidgetTreeLifetimeToken,
+    owner:                TreeWidgetId,
+    surface:              SurfaceId,
+    revision:             SdfMaterialRevision,
+    metrics:              CustomRenderTargetMetrics,
     // Scene placement and clipped logical bounds remain exact even when two
     // fractional placements cover the same physical pixels.
     composited_placement: Option<(crate::core::math::RectF, crate::core::math::RectF)>,
@@ -139,11 +134,7 @@ impl SdfMaterialKey {
         })
     }
 
-    pub(crate) fn with_composited_placement(
-        mut self,
-        face: crate::core::math::RectF,
-        visible: crate::core::math::RectF,
-    ) -> Self {
+    pub(crate) fn with_composited_placement(mut self, face: crate::core::math::RectF, visible: crate::core::math::RectF) -> Self {
         self.composited_placement = Some((face, visible));
         self
     }
@@ -173,7 +164,7 @@ pub(crate) enum SdfMaterialUnavailableCause {
     BindingAdmissionFailed(ImageAdmissionError),
     BindingRevoked {
         withdrawn: ImageBindingIdentity,
-        cause: ImageBindingFailure,
+        cause:     ImageBindingFailure,
     },
 }
 
@@ -195,7 +186,7 @@ pub(crate) enum SdfMaterialRejection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SdfMaterialPublication {
-    key: SdfMaterialKey,
+    key:    SdfMaterialKey,
     status: SdfMaterialStatus,
 }
 
@@ -209,19 +200,12 @@ impl SdfMaterialPublication {
         current_identity: Option<ImageBindingIdentity>,
         status: SdfMaterialStatus,
     ) -> Result<Self, SdfMaterialRejection> {
-        let publication = Self {
-            key: producer_key,
-            status,
-        };
+        let publication = Self { key: producer_key, status };
         publication.validate(current, current_identity)?;
         Ok(publication)
     }
 
-    fn validate(
-        &self,
-        current: &SdfMaterialKey,
-        current_identity: Option<ImageBindingIdentity>,
-    ) -> Result<(), SdfMaterialRejection> {
+    fn validate(&self, current: &SdfMaterialKey, current_identity: Option<ImageBindingIdentity>) -> Result<(), SdfMaterialRejection> {
         if &self.key != current {
             return Err(SdfMaterialRejection::KeyMismatch);
         }
@@ -239,9 +223,7 @@ impl SdfMaterialPublication {
             }
         }
         if let SdfMaterialStatus::Ready { binding } = &self.status {
-            binding
-                .availability()
-                .map_err(SdfMaterialRejection::BindingUnavailable)?;
+            binding.availability().map_err(SdfMaterialRejection::BindingUnavailable)?;
         }
         Ok(())
     }
@@ -274,13 +256,12 @@ impl SdfMaterialPublication {
 mod tests {
     use super::*;
 
-    use crate::compositor::{Compositor, SceneKey};
-    use crate::core::math::RectF;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
-    use crate::renderer::pixel_coverage::PhysicalExtent;
-    use crate::renderer::wgpu_renderer::WgpuRenderer;
-    use crate::widgets::label::Label;
+    use crate::{
+        compositor::{Compositor, SceneKey},
+        core::{math::RectF, widget_tree::WidgetTree},
+        renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent, wgpu_renderer::WgpuRenderer},
+        widgets::label::Label,
+    };
 
     #[test]
     fn sdf_material_status_rejects_obsolete_publications() {
@@ -288,10 +269,7 @@ mod tests {
         let next_revision = revision.checked_increment().unwrap();
         assert_eq!(revision.0.get(), 1);
         assert_eq!(next_revision.0.get(), 2);
-        assert_eq!(
-            SdfMaterialRevision(NonZeroU64::MAX).checked_increment(),
-            Err(SdfMaterialRejection::RevisionOverflow)
-        );
+        assert_eq!(SdfMaterialRevision(NonZeroU64::MAX).checked_increment(), Err(SdfMaterialRejection::RevisionOverflow));
 
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Label::new("first")), None, 0);
@@ -311,40 +289,21 @@ mod tests {
                 .unwrap()
         };
         let key = |tree: &WidgetTree, owner, surface, revision| {
-            SdfMaterialKey::new(
-                tree.snapshot_tree_lifetime(),
-                owner,
-                surface,
-                revision,
-                metrics(surface),
-            )
-            .unwrap()
+            SdfMaterialKey::new(tree.snapshot_tree_lifetime(), owner, surface, revision, metrics(surface)).unwrap()
         };
         let initial_key = key(&tree, owner, surface, revision);
         let current_key = key(&tree, owner, surface, next_revision);
-        let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
-            .expect("real Image admission requires a headless renderer");
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("real Image admission requires a headless renderer");
         let texture_id = 4_202_610_302;
         renderer.register_image_rgba8_srgb(texture_id, 1, 1, &[255; 4]);
         let old_binding = renderer.admit_image(texture_id).unwrap();
         let old_identity = old_binding.identity();
-        let initial = SdfMaterialPublication::new(
-            &initial_key,
-            initial_key.clone(),
-            Some(old_identity),
-            SdfMaterialStatus::Ready {
-                binding: old_binding.clone(),
-            },
-        )
-        .unwrap();
+        let initial =
+            SdfMaterialPublication::new(&initial_key, initial_key.clone(), Some(old_identity), SdfMaterialStatus::Ready { binding: old_binding.clone() })
+                .unwrap();
         let mut selected = Some(initial.clone());
         assert_eq!(
-            SdfMaterialPublication::replace_if_current(
-                &mut selected,
-                &initial_key,
-                Some(old_identity),
-                None,
-            ),
+            SdfMaterialPublication::replace_if_current(&mut selected, &initial_key, Some(old_identity), None,),
             Err(SdfMaterialRejection::MissingEvidence)
         );
         assert_eq!(selected.as_ref(), Some(&initial));
@@ -353,29 +312,11 @@ mod tests {
         let binding = renderer.admit_image(texture_id).unwrap();
         let identity = binding.identity();
         assert_ne!(old_identity, identity);
-        let ready = SdfMaterialPublication::new(
-            &current_key,
-            current_key.clone(),
-            Some(identity),
-            SdfMaterialStatus::Ready {
-                binding: binding.clone(),
-            },
-        )
-        .unwrap();
-        SdfMaterialPublication::replace_if_current(
-            &mut selected,
-            &current_key,
-            Some(identity),
-            Some(ready.clone()),
-        )
-        .unwrap();
+        let ready =
+            SdfMaterialPublication::new(&current_key, current_key.clone(), Some(identity), SdfMaterialStatus::Ready { binding: binding.clone() }).unwrap();
+        SdfMaterialPublication::replace_if_current(&mut selected, &current_key, Some(identity), Some(ready.clone())).unwrap();
         assert_eq!(
-            SdfMaterialPublication::replace_if_current(
-                &mut selected,
-                &current_key,
-                Some(identity),
-                Some(initial),
-            ),
+            SdfMaterialPublication::replace_if_current(&mut selected, &current_key, Some(identity), Some(initial),),
             Err(SdfMaterialRejection::KeyMismatch)
         );
         for wrong_key in [
@@ -383,40 +324,17 @@ mod tests {
             key(&tree, owner, other_surface, next_revision),
         ] {
             assert_eq!(
-                SdfMaterialPublication::new(
-                    &current_key,
-                    wrong_key,
-                    Some(identity),
-                    SdfMaterialStatus::Ready {
-                        binding: binding.clone()
-                    },
-                ),
+                SdfMaterialPublication::new(&current_key, wrong_key, Some(identity), SdfMaterialStatus::Ready { binding: binding.clone() },),
                 Err(SdfMaterialRejection::KeyMismatch)
             );
         }
         assert_eq!(
-            SdfMaterialPublication::new(
-                &current_key,
-                current_key.clone(),
-                Some(identity),
-                SdfMaterialStatus::Ready {
-                    binding: old_binding.clone()
-                },
-            ),
+            SdfMaterialPublication::new(&current_key, current_key.clone(), Some(identity), SdfMaterialStatus::Ready { binding: old_binding.clone() },),
             Err(SdfMaterialRejection::BindingIdentityMismatch)
         );
         assert_eq!(
-            SdfMaterialPublication::new(
-                &current_key,
-                current_key.clone(),
-                Some(old_identity),
-                SdfMaterialStatus::Ready {
-                    binding: old_binding
-                },
-            ),
-            Err(SdfMaterialRejection::BindingUnavailable(
-                ImageBindingFailure::Replaced
-            ))
+            SdfMaterialPublication::new(&current_key, current_key.clone(), Some(old_identity), SdfMaterialStatus::Ready { binding: old_binding },),
+            Err(SdfMaterialRejection::BindingUnavailable(ImageBindingFailure::Replaced))
         );
         assert_eq!(selected.as_ref(), Some(&ready));
 
@@ -428,25 +346,13 @@ mod tests {
             current_key.clone(),
             Some(identity),
             SdfMaterialStatus::Unavailable {
-                cause: SdfMaterialUnavailableCause::BindingRevoked {
-                    withdrawn: identity,
-                    cause,
-                },
+                cause: SdfMaterialUnavailableCause::BindingRevoked { withdrawn: identity, cause },
             },
         )
         .unwrap();
-        SdfMaterialPublication::replace_if_current(
-            &mut selected,
-            &current_key,
-            Some(identity),
-            Some(unavailable.clone()),
-        )
-        .unwrap();
+        SdfMaterialPublication::replace_if_current(&mut selected, &current_key, Some(identity), Some(unavailable.clone())).unwrap();
         assert_eq!(selected.as_ref(), Some(&unavailable));
-        assert!(matches!(
-            selected.as_ref().unwrap().status(),
-            SdfMaterialStatus::Unavailable { .. }
-        ));
+        assert!(matches!(selected.as_ref().unwrap().status(), SdfMaterialStatus::Unavailable { .. }));
         assert_eq!(
             SdfMaterialPublication::new(
                 &current_key,
@@ -455,7 +361,7 @@ mod tests {
                 SdfMaterialStatus::Unavailable {
                     cause: SdfMaterialUnavailableCause::BindingRevoked {
                         withdrawn: old_identity,
-                        cause: ImageBindingFailure::Replaced,
+                        cause:     ImageBindingFailure::Replaced,
                     },
                 },
             ),
@@ -471,12 +377,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(
-            matches!(failed_admission.status(), SdfMaterialStatus::Unavailable {
+        assert!(matches!(failed_admission.status(), SdfMaterialStatus::Unavailable {
             cause: SdfMaterialUnavailableCause::BindingAdmissionFailed(
                 ImageAdmissionError::MissingRegistration(id)
             )
-        } if *id == texture_id)
-        );
+        } if *id == texture_id));
     }
 }

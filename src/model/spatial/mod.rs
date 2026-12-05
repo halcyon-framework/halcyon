@@ -1,14 +1,18 @@
 use std::collections::HashMap;
 
-use crate::core::event::{KeyCode, Modifiers, PointerButton};
-use crate::core::math::{Point, RectF};
-use crate::core::paint::Color;
-use crate::engines::route_geometry::{RightAnglePlan, RouteDirection};
-use crate::model::canvas::{
-    CanvasEntityId, CanvasHit, CanvasHitRegion, CanvasIntent, CanvasPaintDescriptor,
-    CanvasProjection, CanvasTransform, CanvasViewportState, HitPriority, WorldPoint, WorldRect,
+use crate::{
+    core::{
+        event::{KeyCode, Modifiers, PointerButton},
+        math::{Point, RectF},
+        paint::Color,
+    },
+    engines::route_geometry::{RightAnglePlan, RouteDirection},
+    model::canvas::{
+        CanvasEntityId, CanvasHit, CanvasHitRegion, CanvasIntent, CanvasPaintDescriptor, CanvasProjection, CanvasTransform, CanvasViewportState, HitPriority,
+        WorldPoint, WorldRect,
+    },
+    renderer::path::Path,
 };
-use crate::renderer::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SpatialItemId(u64);
@@ -74,15 +78,15 @@ pub enum SpatialViewportError {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialViewportState {
-    world_center: WorldPoint,
+    world_center:          WorldPoint,
     pixels_per_world_unit: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialTransform {
-    viewport: SpatialViewportState,
+    viewport:         SpatialViewportState,
     axis_orientation: SpatialAxisOrientation,
-    viewport_rect: RectF,
+    viewport_rect:    RectF,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,8 +99,8 @@ pub enum SpatialCoordinateMode {
 pub enum SpatialProjectionError {
     InvalidViewport(SpatialViewportError),
     InvalidCoordinateModeAdmission {
-        coordinate_mode: SpatialCoordinateMode,
-        viewport_present: bool,
+        coordinate_mode:          SpatialCoordinateMode,
+        viewport_present:         bool,
         axis_orientation_present: bool,
     },
 }
@@ -123,10 +127,10 @@ pub enum SpatialItemRole {
 
 #[derive(Debug, Clone)]
 pub struct SpatialItem {
-    pub id: SpatialItemId,
-    pub role: SpatialItemRole,
-    pub bounds: WorldRect,
-    pub z_order: i32,
+    pub id:         SpatialItemId,
+    pub role:       SpatialItemRole,
+    pub bounds:     WorldRect,
+    pub z_order:    i32,
     pub primitives: Vec<SpatialPrimitive>,
 }
 
@@ -134,7 +138,7 @@ pub struct SpatialItem {
 pub enum SpatialPrimitive {
     Rect(WorldRect),
     RoundedRect {
-        rect: WorldRect,
+        rect:   WorldRect,
         radius: f32,
     },
     Circle {
@@ -142,8 +146,8 @@ pub enum SpatialPrimitive {
         radius: f64,
     },
     Line {
-        from: WorldPoint,
-        to: WorldPoint,
+        from:   WorldPoint,
+        to:     WorldPoint,
         stroke: SpatialStrokeRole,
     },
     Path(Path),
@@ -165,21 +169,21 @@ pub enum SpatialStrokeRole {
 #[derive(Debug, Clone)]
 pub enum SpatialHitRegion {
     Rect {
-        id: SpatialItemId,
-        rect: WorldRect,
+        id:       SpatialItemId,
+        rect:     WorldRect,
         priority: SpatialHitPriority,
     },
     Circle {
-        id: SpatialItemId,
-        center: WorldPoint,
-        radius: f64,
+        id:       SpatialItemId,
+        center:   WorldPoint,
+        radius:   f64,
         priority: SpatialHitPriority,
     },
     Path {
-        id: SpatialItemId,
-        path: Path,
+        id:        SpatialItemId,
+        path:      Path,
         tolerance: f64,
-        priority: SpatialHitPriority,
+        priority:  SpatialHitPriority,
     },
 }
 
@@ -197,10 +201,10 @@ pub enum SpatialHitPriority {
 pub enum SpatialRoutePlan {
     RightAngle(RightAnglePlan),
     Polyline {
-        points: [Point; 4],
+        points:      [Point; 4],
         point_count: usize,
         head_anchor: Point,
-        head_dir: RouteDirection,
+        head_dir:    RouteDirection,
     },
 }
 
@@ -219,7 +223,7 @@ pub enum SpatialRouteSegmentAxis {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialRouteSegment {
     pub from: Point,
-    pub to: Point,
+    pub to:   Point,
     pub axis: SpatialRouteSegmentAxis,
 }
 
@@ -227,15 +231,15 @@ pub struct SpatialRouteSegment {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialRouteHead {
     pub anchor: Point,
-    pub dir: RouteDirection,
+    pub dir:    RouteDirection,
 }
 
 /// Realized route geometry derived from a route plan without owning route math.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialRouteGeometry {
-    segments: [SpatialRouteSegment; 3],
+    segments:      [SpatialRouteSegment; 3],
     segment_count: usize,
-    pub head: SpatialRouteHead,
+    pub head:      SpatialRouteHead,
 }
 
 impl SpatialRouteGeometry {
@@ -246,11 +250,7 @@ impl SpatialRouteGeometry {
 }
 
 impl SpatialRoutePlan {
-    pub fn polyline(
-        points: &[Point],
-        head_anchor: Point,
-        head_dir: RouteDirection,
-    ) -> Option<Self> {
+    pub fn polyline(points: &[Point], head_anchor: Point, head_dir: RouteDirection) -> Option<Self> {
         if !(2..=4).contains(&points.len()) {
             return None;
         }
@@ -270,11 +270,7 @@ impl SpatialRoutePlan {
 
     pub fn polyline_points(&self) -> Option<&[Point]> {
         match self {
-            SpatialRoutePlan::Polyline {
-                points,
-                point_count,
-                ..
-            } => Some(&points[..(*point_count).min(points.len())]),
+            SpatialRoutePlan::Polyline { points, point_count, .. } => Some(&points[..(*point_count).min(points.len())]),
             SpatialRoutePlan::RightAngle(_) => None,
         }
     }
@@ -323,11 +319,11 @@ pub enum SpatialGuideAxis {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialGuidePlan {
-    pub axis: SpatialGuideAxis,
-    pub role: SpatialGuideRole,
+    pub axis:     SpatialGuideAxis,
+    pub role:     SpatialGuideRole,
     pub position: f64,
-    pub start: f64,
-    pub end: f64,
+    pub start:    f64,
+    pub end:      f64,
 }
 
 impl SpatialGuidePlan {
@@ -362,9 +358,9 @@ pub enum SpatialOverlayAnchor {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialOverlayPlan {
-    pub anchor: SpatialOverlayAnchor,
-    pub offset: Point,
-    pub size: RectF,
+    pub anchor:       SpatialOverlayAnchor,
+    pub offset:       Point,
+    pub size:         RectF,
     pub edge_padding: f32,
 }
 
@@ -385,38 +381,38 @@ impl SpatialOverlayPlan {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialRoleVisual {
-    pub fill: Color,
-    pub stroke: Color,
+    pub fill:         Color,
+    pub stroke:       Color,
     pub stroke_width: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpatialVisualPolicy {
-    pub canvas_background: Color,
-    pub grid_minor: SpatialRoleVisual,
-    pub grid_major: SpatialRoleVisual,
-    pub active_guide: SpatialRoleVisual,
-    pub structural_guide: SpatialRoleVisual,
-    pub selection_outline: SpatialRoleVisual,
-    pub drag_preview: SpatialRoleVisual,
-    pub handle_anchor: SpatialRoleVisual,
-    pub route_default: SpatialRoleVisual,
-    pub route_selected: SpatialRoleVisual,
-    pub route_hovered: SpatialRoleVisual,
-    pub route_blocked: SpatialRoleVisual,
-    pub route_preview: SpatialRoleVisual,
-    pub hud_background: Color,
-    pub hud_border: Color,
-    pub hud_text: Color,
+    pub canvas_background:  Color,
+    pub grid_minor:         SpatialRoleVisual,
+    pub grid_major:         SpatialRoleVisual,
+    pub active_guide:       SpatialRoleVisual,
+    pub structural_guide:   SpatialRoleVisual,
+    pub selection_outline:  SpatialRoleVisual,
+    pub drag_preview:       SpatialRoleVisual,
+    pub handle_anchor:      SpatialRoleVisual,
+    pub route_default:      SpatialRoleVisual,
+    pub route_selected:     SpatialRoleVisual,
+    pub route_hovered:      SpatialRoleVisual,
+    pub route_blocked:      SpatialRoleVisual,
+    pub route_preview:      SpatialRoleVisual,
+    pub hud_background:     Color,
+    pub hud_border:         Color,
+    pub hud_text:           Color,
     pub hud_secondary_text: Color,
-    pub hud_edge_padding: f32,
+    pub hud_edge_padding:   f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialGridPolicy {
-    pub enabled: bool,
-    pub base_spacing: f64,
-    pub major_every: u32,
+    pub enabled:            bool,
+    pub base_spacing:       f64,
+    pub major_every:        u32,
     pub min_screen_spacing: f32,
 }
 
@@ -428,10 +424,10 @@ pub enum SpatialGridLineRole {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialGridLine {
-    pub axis: SpatialGuideAxis,
-    pub role: SpatialGridLineRole,
+    pub axis:           SpatialGuideAxis,
+    pub role:           SpatialGridLineRole,
     pub world_position: f64,
-    pub rect: RectF,
+    pub rect:           RectF,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -445,8 +441,8 @@ pub enum SpatialGestureClass {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpatialGestureFacts {
-    pub modifiers: Modifiers,
-    pub button: PointerButton,
+    pub modifiers:     Modifiers,
+    pub button:        PointerButton,
     pub space_pressed: bool,
 }
 
@@ -470,26 +466,26 @@ pub enum SpatialWheelZoomPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpatialInteractionPolicy {
-    pub pan_gesture: SpatialGestureClass,
-    pub alternate_pan_gesture: SpatialGestureClass,
-    pub wheel_zoom: SpatialWheelZoomPolicy,
-    pub rubber_band_gesture: SpatialGestureClass,
+    pub pan_gesture:                       SpatialGestureClass,
+    pub alternate_pan_gesture:             SpatialGestureClass,
+    pub wheel_zoom:                        SpatialWheelZoomPolicy,
+    pub rubber_band_gesture:               SpatialGestureClass,
     pub selection_toggle_requires_command: bool,
-    pub drag_cursor: SpatialCursorPolicy,
-    pub rubber_band_cursor: SpatialCursorPolicy,
-    pub fit_key: Option<KeyCode>,
-    pub reset_key: Option<KeyCode>,
-    pub delete_keys_enabled: bool,
-    pub route_creation_gesture: SpatialGestureClass,
+    pub drag_cursor:                       SpatialCursorPolicy,
+    pub rubber_band_cursor:                SpatialCursorPolicy,
+    pub fit_key:                           Option<KeyCode>,
+    pub reset_key:                         Option<KeyCode>,
+    pub delete_keys_enabled:               bool,
+    pub route_creation_gesture:            SpatialGestureClass,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialPointerFacts {
-    pub modifiers: Modifiers,
-    pub button: PointerButton,
-    pub item: Option<SpatialItemId>,
+    pub modifiers:   Modifiers,
+    pub button:      PointerButton,
+    pub item:        Option<SpatialItemId>,
     pub surface_pos: WorldPoint,
-    pub screen_pos: Point,
+    pub screen_pos:  Point,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -497,7 +493,7 @@ pub enum SpatialIntent {
     ViewportChanged(SpatialViewportState),
     HoverChanged {
         previous: Option<SpatialItemId>,
-        current: Option<SpatialItemId>,
+        current:  Option<SpatialItemId>,
     },
     Press(SpatialPointerFacts),
     DragStarted(SpatialPointerFacts),
@@ -514,16 +510,16 @@ pub enum SpatialIntent {
 
 #[derive(Debug, Clone)]
 pub struct SpatialProjection {
-    revision: SpatialProjectionRevision,
-    viewport: Option<SpatialViewportState>,
+    revision:         SpatialProjectionRevision,
+    viewport:         Option<SpatialViewportState>,
     axis_orientation: Option<SpatialAxisOrientation>,
-    coordinate_mode: SpatialCoordinateMode,
-    items: Vec<SpatialItem>,
-    hit_regions: Vec<SpatialHitRegion>,
-    routes: HashMap<SpatialItemId, SpatialRoutePlan>,
-    guides: Vec<SpatialGuidePlan>,
-    overlays: Vec<SpatialOverlayPlan>,
-    visual_policy: SpatialVisualPolicy,
+    coordinate_mode:  SpatialCoordinateMode,
+    items:            Vec<SpatialItem>,
+    hit_regions:      Vec<SpatialHitRegion>,
+    routes:           HashMap<SpatialItemId, SpatialRoutePlan>,
+    guides:           Vec<SpatialGuidePlan>,
+    overlays:         Vec<SpatialOverlayPlan>,
+    visual_policy:    SpatialVisualPolicy,
 }
 
 pub trait SpatialAdapter {
@@ -542,25 +538,18 @@ pub trait SpatialAdapter {
         policy: &Self::PolicyInput,
     ) -> Result<SpatialProjection, SpatialProjectionError>;
 
-    fn translate_intent(
-        &self,
-        intent: &SpatialIntent,
-        context: &Self::Context,
-    ) -> Option<Self::DomainIntent>;
+    fn translate_intent(&self, intent: &SpatialIntent, context: &Self::Context) -> Option<Self::DomainIntent>;
 }
 
 #[derive(Debug, Clone)]
 pub struct CanvasSpatialBridge {
-    projection: SpatialProjection,
+    projection:      SpatialProjection,
     canvas_entities: HashMap<SpatialItemId, CanvasEntityId>,
-    viewport_rect: RectF,
+    viewport_rect:   RectF,
 }
 
 impl SpatialViewportState {
-    pub fn new(
-        world_center: WorldPoint,
-        pixels_per_world_unit: f64,
-    ) -> Result<Self, SpatialViewportError> {
+    pub fn new(world_center: WorldPoint, pixels_per_world_unit: f64) -> Result<Self, SpatialViewportError> {
         if !world_center.x.is_finite() || !world_center.y.is_finite() {
             return Err(SpatialViewportError::NonFiniteWorldCenter);
         }
@@ -588,8 +577,7 @@ impl SpatialViewportState {
         if !delta.x.is_finite() || !delta.y.is_finite() {
             return Err(SpatialViewportError::NonFinitePanDelta);
         }
-        let world_center =
-            WorldPoint::new(self.world_center.x + delta.x, self.world_center.y + delta.y);
+        let world_center = WorldPoint::new(self.world_center.x + delta.x, self.world_center.y + delta.y);
         if !world_center.x.is_finite() || !world_center.y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
@@ -600,18 +588,14 @@ impl SpatialViewportState {
 impl Default for SpatialViewportState {
     fn default() -> Self {
         Self {
-            world_center: WorldPoint::new(0.0, 0.0),
+            world_center:          WorldPoint::new(0.0, 0.0),
             pixels_per_world_unit: 1.0,
         }
     }
 }
 
 impl SpatialTransform {
-    pub fn new(
-        viewport: SpatialViewportState,
-        axis_orientation: SpatialAxisOrientation,
-        viewport_rect: RectF,
-    ) -> Result<Self, SpatialViewportError> {
+    pub fn new(viewport: SpatialViewportState, axis_orientation: SpatialAxisOrientation, viewport_rect: RectF) -> Result<Self, SpatialViewportError> {
         validate_spatial_viewport_rect(viewport_rect)?;
         Ok(Self {
             viewport,
@@ -637,11 +621,7 @@ impl SpatialTransform {
         Ok((checked_pixel_f32(pixel_x)?, checked_pixel_f32(pixel_y)?))
     }
 
-    pub fn screen_to_world(
-        &self,
-        screen_x: f32,
-        screen_y: f32,
-    ) -> Result<WorldPoint, SpatialViewportError> {
+    pub fn screen_to_world(&self, screen_x: f32, screen_y: f32) -> Result<WorldPoint, SpatialViewportError> {
         if !screen_x.is_finite() || !screen_y.is_finite() {
             return Err(SpatialViewportError::NonFinitePixelPoint);
         }
@@ -673,28 +653,15 @@ impl SpatialTransform {
         Ok(WorldRect::new(x, y, width, height))
     }
 
-    pub fn anchored_zoom_at_pixel(
-        &self,
-        factor: f64,
-        anchor_pixel: Point,
-    ) -> Result<SpatialViewportState, SpatialViewportError> {
+    pub fn anchored_zoom_at_pixel(&self, factor: f64, anchor_pixel: Point) -> Result<SpatialViewportState, SpatialViewportError> {
         if !anchor_pixel.x.is_finite() || !anchor_pixel.y.is_finite() {
             return Err(SpatialViewportError::NonFinitePixelPoint);
         }
         let anchor_world = self.screen_to_world(anchor_pixel.x, anchor_pixel.y)?;
-        self.anchored_zoom_from_pair(
-            factor,
-            anchor_world,
-            f64::from(anchor_pixel.x),
-            f64::from(anchor_pixel.y),
-        )
+        self.anchored_zoom_from_pair(factor, anchor_world, f64::from(anchor_pixel.x), f64::from(anchor_pixel.y))
     }
 
-    pub fn anchored_zoom_at_world(
-        &self,
-        factor: f64,
-        anchor_world: WorldPoint,
-    ) -> Result<SpatialViewportState, SpatialViewportError> {
+    pub fn anchored_zoom_at_world(&self, factor: f64, anchor_world: WorldPoint) -> Result<SpatialViewportState, SpatialViewportError> {
         let (anchor_pixel_x, anchor_pixel_y) = self.world_to_screen_f64(anchor_world)?;
         self.anchored_zoom_from_pair(factor, anchor_world, anchor_pixel_x, anchor_pixel_y)
     }
@@ -705,30 +672,22 @@ impl SpatialTransform {
         }
         let (pixel_center_x, pixel_center_y) = self.pixel_center()?;
         let scale = self.viewport.pixels_per_world_unit;
-        let pixel_x = pixel_center_x
-            + self.axis_orientation.x.sign() * (point.x - self.viewport.world_center.x) * scale;
-        let pixel_y = pixel_center_y
-            + self.axis_orientation.y.sign() * (point.y - self.viewport.world_center.y) * scale;
+        let pixel_x = pixel_center_x + self.axis_orientation.x.sign() * (point.x - self.viewport.world_center.x) * scale;
+        let pixel_y = pixel_center_y + self.axis_orientation.y.sign() * (point.y - self.viewport.world_center.y) * scale;
         if !pixel_x.is_finite() || !pixel_y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
         Ok((pixel_x, pixel_y))
     }
 
-    fn screen_to_world_f64(
-        &self,
-        screen_x: f64,
-        screen_y: f64,
-    ) -> Result<WorldPoint, SpatialViewportError> {
+    fn screen_to_world_f64(&self, screen_x: f64, screen_y: f64) -> Result<WorldPoint, SpatialViewportError> {
         if !screen_x.is_finite() || !screen_y.is_finite() {
             return Err(SpatialViewportError::NonFinitePixelPoint);
         }
         let (pixel_center_x, pixel_center_y) = self.pixel_center()?;
         let scale = self.viewport.pixels_per_world_unit;
-        let world_x = self.viewport.world_center.x
-            + (screen_x - pixel_center_x) / (self.axis_orientation.x.sign() * scale);
-        let world_y = self.viewport.world_center.y
-            + (screen_y - pixel_center_y) / (self.axis_orientation.y.sign() * scale);
+        let world_x = self.viewport.world_center.x + (screen_x - pixel_center_x) / (self.axis_orientation.x.sign() * scale);
+        let world_y = self.viewport.world_center.y + (screen_y - pixel_center_y) / (self.axis_orientation.y.sign() * scale);
         if !world_x.is_finite() || !world_y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
@@ -757,10 +716,8 @@ impl SpatialTransform {
         }
         let (pixel_center_x, pixel_center_y) = self.pixel_center()?;
         let world_center = WorldPoint::new(
-            anchor_world.x
-                - (anchor_pixel_x - pixel_center_x) / (self.axis_orientation.x.sign() * new_scale),
-            anchor_world.y
-                - (anchor_pixel_y - pixel_center_y) / (self.axis_orientation.y.sign() * new_scale),
+            anchor_world.x - (anchor_pixel_x - pixel_center_x) / (self.axis_orientation.x.sign() * new_scale),
+            anchor_world.y - (anchor_pixel_y - pixel_center_y) / (self.axis_orientation.y.sign() * new_scale),
         );
         if !world_center.x.is_finite() || !world_center.y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
@@ -779,11 +736,7 @@ impl SpatialTransform {
 }
 
 fn validate_spatial_viewport_rect(rect: RectF) -> Result<(), SpatialViewportError> {
-    if !rect.x.is_finite()
-        || !rect.y.is_finite()
-        || !rect.width.is_finite()
-        || !rect.height.is_finite()
-    {
+    if !rect.x.is_finite() || !rect.y.is_finite() || !rect.width.is_finite() || !rect.height.is_finite() {
         return Err(SpatialViewportError::NonFiniteViewportRect);
     }
     if rect.width <= 0.0 || rect.height <= 0.0 {
@@ -794,10 +747,7 @@ fn validate_spatial_viewport_rect(rect: RectF) -> Result<(), SpatialViewportErro
 
 fn checked_pixel_f32(value: f64) -> Result<f32, SpatialViewportError> {
     let value = value as f32;
-    value
-        .is_finite()
-        .then_some(value)
-        .ok_or(SpatialViewportError::ArithmeticOverflow)
+    value.is_finite().then_some(value).ok_or(SpatialViewportError::ArithmeticOverflow)
 }
 
 impl Default for SpatialVisualPolicy {
@@ -809,20 +759,7 @@ impl Default for SpatialVisualPolicy {
 impl SpatialVisualPolicy {
     pub fn for_theme(dark: bool) -> Self {
         let transparent = Color::from_linear(0.0, 0.0, 0.0, 0.0);
-        let (
-            background,
-            minor,
-            major,
-            active,
-            structural,
-            selected,
-            preview_fill,
-            route,
-            hud_background,
-            hud_border,
-            hud_text,
-            hud_secondary_text,
-        ) = if dark {
+        let (background, minor, major, active, structural, selected, preview_fill, route, hud_background, hud_border, hud_text, hud_secondary_text) = if dark {
             (
                 Color::from_srgb(0.025, 0.030, 0.040, 1.0),
                 Color::from_srgb(0.12, 0.14, 0.18, 0.42),
@@ -856,63 +793,63 @@ impl SpatialVisualPolicy {
         Self {
             canvas_background: background,
             grid_minor: SpatialRoleVisual {
-                fill: transparent,
-                stroke: minor,
+                fill:         transparent,
+                stroke:       minor,
                 stroke_width: 1.0,
             },
             grid_major: SpatialRoleVisual {
-                fill: transparent,
-                stroke: major,
+                fill:         transparent,
+                stroke:       major,
                 stroke_width: 1.0,
             },
             active_guide: SpatialRoleVisual {
-                fill: transparent,
-                stroke: active,
+                fill:         transparent,
+                stroke:       active,
                 stroke_width: 1.5,
             },
             structural_guide: SpatialRoleVisual {
-                fill: transparent,
-                stroke: structural,
+                fill:         transparent,
+                stroke:       structural,
                 stroke_width: 1.0,
             },
             selection_outline: SpatialRoleVisual {
-                fill: transparent,
-                stroke: selected,
+                fill:         transparent,
+                stroke:       selected,
                 stroke_width: 1.0,
             },
             drag_preview: SpatialRoleVisual {
-                fill: preview_fill,
-                stroke: selected,
+                fill:         preview_fill,
+                stroke:       selected,
                 stroke_width: 1.0,
             },
             handle_anchor: SpatialRoleVisual {
-                fill: background,
-                stroke: selected,
+                fill:         background,
+                stroke:       selected,
                 stroke_width: 1.0,
             },
             route_default: SpatialRoleVisual {
-                fill: transparent,
-                stroke: route,
+                fill:         transparent,
+                stroke:       route,
                 stroke_width: 1.0,
             },
             route_selected: SpatialRoleVisual {
-                fill: transparent,
-                stroke: selected,
+                fill:         transparent,
+                stroke:       selected,
                 stroke_width: 2.0,
             },
             route_hovered: SpatialRoleVisual {
-                fill: transparent,
-                stroke: active,
+                fill:         transparent,
+                stroke:       active,
                 stroke_width: 2.0,
             },
             route_blocked: SpatialRoleVisual {
-                fill: transparent,
-                stroke: Color::from_linear(0.95, 0.22, 0.27, 1.0),
+                fill:         transparent,
+                stroke:       Color::from_linear(0.95, 0.22, 0.27, 1.0),
                 stroke_width: 2.0,
             },
             route_preview: SpatialRoleVisual {
-                fill: transparent,
-                stroke: preview_fill,
+                fill:         transparent,
+                stroke:       preview_fill,
                 stroke_width: 1.0,
             },
             hud_background,
@@ -927,9 +864,9 @@ impl SpatialVisualPolicy {
 impl Default for SpatialGridPolicy {
     fn default() -> Self {
         Self {
-            enabled: true,
-            base_spacing: 32.0,
-            major_every: 4,
+            enabled:            true,
+            base_spacing:       32.0,
+            major_every:        4,
             min_screen_spacing: 8.0,
         }
     }
@@ -938,17 +875,17 @@ impl Default for SpatialGridPolicy {
 impl Default for SpatialInteractionPolicy {
     fn default() -> Self {
         Self {
-            pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
-            alternate_pan_gesture: SpatialGestureClass::MiddleDrag,
-            wheel_zoom: SpatialWheelZoomPolicy::ControlOrMeta,
-            rubber_band_gesture: SpatialGestureClass::ShiftPrimaryDrag,
+            pan_gesture:                       SpatialGestureClass::SpacePrimaryDrag,
+            alternate_pan_gesture:             SpatialGestureClass::MiddleDrag,
+            wheel_zoom:                        SpatialWheelZoomPolicy::ControlOrMeta,
+            rubber_band_gesture:               SpatialGestureClass::ShiftPrimaryDrag,
             selection_toggle_requires_command: true,
-            drag_cursor: SpatialCursorPolicy::DragActive,
-            rubber_band_cursor: SpatialCursorPolicy::CrosshairActive,
-            fit_key: Some(KeyCode::Character('f')),
-            reset_key: Some(KeyCode::Home),
-            delete_keys_enabled: true,
-            route_creation_gesture: SpatialGestureClass::PrimaryDrag,
+            drag_cursor:                       SpatialCursorPolicy::DragActive,
+            rubber_band_cursor:                SpatialCursorPolicy::CrosshairActive,
+            fit_key:                           Some(KeyCode::Character('f')),
+            reset_key:                         Some(KeyCode::Home),
+            delete_keys_enabled:               true,
+            route_creation_gesture:            SpatialGestureClass::PrimaryDrag,
         }
     }
 }
@@ -967,8 +904,7 @@ impl SpatialInteractionPolicy {
     }
 
     pub fn is_pan_gesture(&self, gesture: SpatialGestureClass) -> bool {
-        gesture != SpatialGestureClass::Disabled
-            && (gesture == self.pan_gesture || gesture == self.alternate_pan_gesture)
+        gesture != SpatialGestureClass::Disabled && (gesture == self.pan_gesture || gesture == self.alternate_pan_gesture)
     }
 
     pub fn is_rubber_band_gesture(&self, gesture: SpatialGestureClass) -> bool {
@@ -983,11 +919,7 @@ impl SpatialInteractionPolicy {
         !self.selection_toggle_requires_command || modifiers.meta || modifiers.ctrl
     }
 
-    pub fn cursor_for_gesture(
-        &self,
-        gesture: SpatialGestureClass,
-        active: bool,
-    ) -> SpatialCursorPolicy {
+    pub fn cursor_for_gesture(&self, gesture: SpatialGestureClass, active: bool) -> SpatialCursorPolicy {
         if !active {
             return SpatialCursorPolicy::Default;
         }
@@ -1005,11 +937,7 @@ impl SpatialInteractionPolicy {
         }
     }
 
-    pub fn cursor_for_route_creation(
-        &self,
-        gesture: SpatialGestureClass,
-        active: bool,
-    ) -> SpatialCursorPolicy {
+    pub fn cursor_for_route_creation(&self, gesture: SpatialGestureClass, active: bool) -> SpatialCursorPolicy {
         if active && self.is_route_creation_gesture(gesture) {
             SpatialCursorPolicy::CrosshairActive
         } else {
@@ -1018,8 +946,7 @@ impl SpatialInteractionPolicy {
     }
 
     pub fn key_intent(&self, key: KeyCode) -> Option<SpatialIntent> {
-        let is_delete =
-            self.delete_keys_enabled && matches!(key, KeyCode::Delete | KeyCode::Backspace);
+        let is_delete = self.delete_keys_enabled && matches!(key, KeyCode::Delete | KeyCode::Backspace);
         let is_fit = self.fit_key == Some(key);
         let is_reset = self.reset_key == Some(key);
 
@@ -1035,18 +962,7 @@ impl SpatialProjection {
         coordinate_mode: SpatialCoordinateMode,
         visual_policy: SpatialVisualPolicy,
     ) -> Result<Self, SpatialProjectionError> {
-        Self::from_parts(
-            revision,
-            viewport,
-            axis_orientation,
-            coordinate_mode,
-            Vec::new(),
-            Vec::new(),
-            HashMap::new(),
-            Vec::new(),
-            Vec::new(),
-            visual_policy,
-        )
+        Self::from_parts(revision, viewport, axis_orientation, coordinate_mode, Vec::new(), Vec::new(), HashMap::new(), Vec::new(), Vec::new(), visual_policy)
     }
 
     pub fn from_parts(
@@ -1063,8 +979,7 @@ impl SpatialProjection {
     ) -> Result<Self, SpatialProjectionError> {
         let admitted = matches!(
             (coordinate_mode, viewport, axis_orientation),
-            (SpatialCoordinateMode::AffineSurface, Some(_), Some(_))
-                | (SpatialCoordinateMode::DomainMappedSurface, None, None)
+            (SpatialCoordinateMode::AffineSurface, Some(_), Some(_)) | (SpatialCoordinateMode::DomainMappedSurface, None, None)
         );
         if !admitted {
             return Err(SpatialProjectionError::InvalidCoordinateModeAdmission {
@@ -1134,10 +1049,7 @@ impl SpatialProjection {
     }
 
     pub fn in_region(&self, region: &WorldRect) -> Vec<&SpatialItem> {
-        self.items
-            .iter()
-            .filter(|item| spatial_item_intersects_region(item, region))
-            .collect()
+        self.items.iter().filter(|item| spatial_item_intersects_region(item, region)).collect()
     }
 
     pub fn label_bounds(&self) -> Vec<WorldRect> {
@@ -1150,38 +1062,24 @@ impl SpatialProjection {
     pub fn hit_test(&self, point: WorldPoint) -> Option<SpatialHit> {
         let mut best: Option<(SpatialHitPriority, i32, usize, SpatialItemId)> = None;
         for (index, item) in self.items.iter().enumerate() {
-            for region in self
-                .hit_regions
-                .iter()
-                .filter(|region| region.id() == item.id)
-            {
+            for region in self.hit_regions.iter().filter(|region| region.id() == item.id) {
                 let Some((id, priority)) = region.hit(point) else {
                     continue;
                 };
                 let candidate = (priority, item.z_order, index, id);
-                if best
-                    .as_ref()
-                    .is_none_or(|current| spatial_hit_candidate_beats(candidate, *current))
-                {
+                if best.as_ref().is_none_or(|current| spatial_hit_candidate_beats(candidate, *current)) {
                     best = Some(candidate);
                 }
             }
         }
 
-        best.map(|(priority, z_order, _, id)| SpatialHit {
-            id,
-            priority,
-            z_order,
-        })
+        best.map(|(priority, z_order, _, id)| SpatialHit { id, priority, z_order })
     }
 
     pub fn world_bounds(&self) -> Option<WorldRect> {
         self.items
             .iter()
-            .flat_map(|item| {
-                std::iter::once(item.bounds)
-                    .chain(item.primitives.iter().filter_map(spatial_label_bounds))
-            })
+            .flat_map(|item| std::iter::once(item.bounds).chain(item.primitives.iter().filter_map(spatial_label_bounds)))
             .reduce(|bounds, next| bounds.union(&next))
     }
 }
@@ -1194,18 +1092,10 @@ fn spatial_label_bounds(primitive: &SpatialPrimitive) -> Option<WorldRect> {
 }
 
 fn spatial_item_intersects_region(item: &SpatialItem, region: &WorldRect) -> bool {
-    item.bounds.intersects(region)
-        || item
-            .primitives
-            .iter()
-            .filter_map(spatial_label_bounds)
-            .any(|bounds| bounds.intersects(region))
+    item.bounds.intersects(region) || item.primitives.iter().filter_map(spatial_label_bounds).any(|bounds| bounds.intersects(region))
 }
 
-pub fn realize_spatial_grid(
-    transform: SpatialTransform,
-    policy: SpatialGridPolicy,
-) -> Result<Vec<SpatialGridLine>, SpatialViewportError> {
+pub fn realize_spatial_grid(transform: SpatialTransform, policy: SpatialGridPolicy) -> Result<Vec<SpatialGridLine>, SpatialViewportError> {
     if !policy.enabled {
         return Ok(Vec::new());
     }
@@ -1237,21 +1127,20 @@ pub fn realize_spatial_grid(
         if !world_x.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
-        let (x, _) = transform
-            .world_to_screen(WorldPoint::new(world_x, transform.viewport.world_center.y))?;
+        let (x, _) = transform.world_to_screen(WorldPoint::new(world_x, transform.viewport.world_center.y))?;
         let x = stable_spatial_grid_line(x);
         if x < viewport.x - 1.0 || x > viewport.x + viewport.width + 1.0 {
             continue;
         }
         lines.push(SpatialGridLine {
-            axis: SpatialGuideAxis::Vertical,
-            role: if grid_x.rem_euclid(major_every) == 0 {
+            axis:           SpatialGuideAxis::Vertical,
+            role:           if grid_x.rem_euclid(major_every) == 0 {
                 SpatialGridLineRole::Major
             } else {
                 SpatialGridLineRole::Minor
             },
             world_position: world_x,
-            rect: RectF::new(x, viewport.y, 1.0, viewport.height),
+            rect:           RectF::new(x, viewport.y, 1.0, viewport.height),
         });
     }
 
@@ -1271,21 +1160,20 @@ pub fn realize_spatial_grid(
         if !world_y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
-        let (_, y) = transform
-            .world_to_screen(WorldPoint::new(transform.viewport.world_center.x, world_y))?;
+        let (_, y) = transform.world_to_screen(WorldPoint::new(transform.viewport.world_center.x, world_y))?;
         let y = stable_spatial_grid_line(y);
         if y < viewport.y - 1.0 || y > viewport.y + viewport.height + 1.0 {
             continue;
         }
         lines.push(SpatialGridLine {
-            axis: SpatialGuideAxis::Horizontal,
-            role: if grid_y.rem_euclid(major_every) == 0 {
+            axis:           SpatialGuideAxis::Horizontal,
+            role:           if grid_y.rem_euclid(major_every) == 0 {
                 SpatialGridLineRole::Major
             } else {
                 SpatialGridLineRole::Minor
             },
             world_position: world_y,
-            rect: RectF::new(viewport.x, y, viewport.width, 1.0),
+            rect:           RectF::new(viewport.x, y, viewport.width, 1.0),
         });
     }
 
@@ -1336,51 +1224,34 @@ pub fn resolve_spatial_gesture_class(facts: SpatialGestureFacts) -> SpatialGestu
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialHit {
-    pub id: SpatialItemId,
+    pub id:       SpatialItemId,
     pub priority: SpatialHitPriority,
-    pub z_order: i32,
+    pub z_order:  i32,
 }
 
 impl SpatialHitRegion {
     pub fn id(&self) -> SpatialItemId {
         match self {
-            SpatialHitRegion::Rect { id, .. }
-            | SpatialHitRegion::Circle { id, .. }
-            | SpatialHitRegion::Path { id, .. } => *id,
+            SpatialHitRegion::Rect { id, .. } | SpatialHitRegion::Circle { id, .. } | SpatialHitRegion::Path { id, .. } => *id,
         }
     }
 
     fn hit(&self, point: WorldPoint) -> Option<(SpatialItemId, SpatialHitPriority)> {
         match self {
-            SpatialHitRegion::Rect { id, rect, priority } => {
-                rect.contains(point).then_some((*id, *priority))
-            }
-            SpatialHitRegion::Circle {
-                id,
-                center,
-                radius,
-                priority,
-            } => {
+            SpatialHitRegion::Rect { id, rect, priority } => rect.contains(point).then_some((*id, *priority)),
+            SpatialHitRegion::Circle { id, center, radius, priority } => {
                 let dx = point.x - center.x;
                 let dy = point.y - center.y;
                 (dx * dx + dy * dy <= radius * radius).then_some((*id, *priority))
             }
-            SpatialHitRegion::Path {
-                id,
-                path,
-                tolerance,
-                priority,
-            } => spatial_path_hit_test(path, point, *tolerance).then_some((*id, *priority)),
+            SpatialHitRegion::Path { id, path, tolerance, priority } => spatial_path_hit_test(path, point, *tolerance).then_some((*id, *priority)),
         }
     }
 }
 
 impl CanvasSpatialBridge {
     pub const fn axis_orientation() -> SpatialAxisOrientation {
-        SpatialAxisOrientation::new(
-            SpatialDirection::IncreasingPixels,
-            SpatialDirection::IncreasingPixels,
-        )
+        SpatialAxisOrientation::new(SpatialDirection::IncreasingPixels, SpatialDirection::IncreasingPixels)
     }
 
     pub fn from_canvas_projection(
@@ -1390,12 +1261,7 @@ impl CanvasSpatialBridge {
         visual_policy: SpatialVisualPolicy,
     ) -> Result<Self, SpatialProjectionError> {
         let viewport = Self::spatial_viewport_state(viewport, viewport_rect)?;
-        let (projection, canvas_entities) = Self::project_canvas(
-            projection,
-            Some(viewport),
-            Some(Self::axis_orientation()),
-            visual_policy,
-        )?;
+        let (projection, canvas_entities) = Self::project_canvas(projection, Some(viewport), Some(Self::axis_orientation()), visual_policy)?;
         Ok(Self {
             projection,
             canvas_entities,
@@ -1408,8 +1274,7 @@ impl CanvasSpatialBridge {
         viewport: Option<SpatialViewportState>,
         axis_orientation: Option<SpatialAxisOrientation>,
         visual_policy: SpatialVisualPolicy,
-    ) -> Result<(SpatialProjection, HashMap<SpatialItemId, CanvasEntityId>), SpatialProjectionError>
-    {
+    ) -> Result<(SpatialProjection, HashMap<SpatialItemId, CanvasEntityId>), SpatialProjectionError> {
         let mut canvas_entities = HashMap::new();
         let mut hit_regions = Vec::new();
         let mut items = Vec::new();
@@ -1444,10 +1309,7 @@ impl CanvasSpatialBridge {
         Ok((projection, canvas_entities))
     }
 
-    pub fn spatial_viewport_state(
-        viewport: CanvasViewportState,
-        viewport_rect: RectF,
-    ) -> Result<SpatialViewportState, SpatialViewportError> {
+    pub fn spatial_viewport_state(viewport: CanvasViewportState, viewport_rect: RectF) -> Result<SpatialViewportState, SpatialViewportError> {
         validate_spatial_viewport_rect(viewport_rect)?;
         let canvas = viewport.transform;
         if !canvas.offset_x.is_finite() || !canvas.offset_y.is_finite() {
@@ -1461,40 +1323,22 @@ impl CanvasSpatialBridge {
         }
         let half_width = f64::from(viewport_rect.width) / (2.0 * canvas.zoom);
         let half_height = f64::from(viewport_rect.height) / (2.0 * canvas.zoom);
-        let world_center =
-            WorldPoint::new(canvas.offset_x + half_width, canvas.offset_y + half_height);
-        if !half_width.is_finite()
-            || !half_height.is_finite()
-            || !world_center.x.is_finite()
-            || !world_center.y.is_finite()
-        {
+        let world_center = WorldPoint::new(canvas.offset_x + half_width, canvas.offset_y + half_height);
+        if !half_width.is_finite() || !half_height.is_finite() || !world_center.x.is_finite() || !world_center.y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
         SpatialViewportState::new(world_center, canvas.zoom)
     }
 
-    pub fn spatial_transform(
-        viewport: CanvasViewportState,
-        viewport_rect: RectF,
-    ) -> Result<SpatialTransform, SpatialViewportError> {
-        SpatialTransform::new(
-            Self::spatial_viewport_state(viewport, viewport_rect)?,
-            Self::axis_orientation(),
-            viewport_rect,
-        )
+    pub fn spatial_transform(viewport: CanvasViewportState, viewport_rect: RectF) -> Result<SpatialTransform, SpatialViewportError> {
+        SpatialTransform::new(Self::spatial_viewport_state(viewport, viewport_rect)?, Self::axis_orientation(), viewport_rect)
     }
 
-    pub fn canvas_viewport_state(
-        &self,
-        viewport: SpatialViewportState,
-    ) -> Result<CanvasViewportState, SpatialViewportError> {
+    pub fn canvas_viewport_state(&self, viewport: SpatialViewportState) -> Result<CanvasViewportState, SpatialViewportError> {
         Self::canvas_viewport_state_for_rect(viewport, self.viewport_rect)
     }
 
-    pub fn canvas_viewport_state_for_rect(
-        viewport: SpatialViewportState,
-        viewport_rect: RectF,
-    ) -> Result<CanvasViewportState, SpatialViewportError> {
+    pub fn canvas_viewport_state_for_rect(viewport: SpatialViewportState, viewport_rect: RectF) -> Result<CanvasViewportState, SpatialViewportError> {
         validate_spatial_viewport_rect(viewport_rect)?;
         let scale = viewport.pixels_per_world_unit;
         let half_width = f64::from(viewport_rect.width) / (2.0 * scale);
@@ -1502,46 +1346,34 @@ impl CanvasSpatialBridge {
         let transform = CanvasTransform {
             offset_x: viewport.world_center.x - half_width,
             offset_y: viewport.world_center.y - half_height,
-            zoom: scale,
+            zoom:     scale,
         };
-        if !half_width.is_finite()
-            || !half_height.is_finite()
-            || !transform.offset_x.is_finite()
-            || !transform.offset_y.is_finite()
-        {
+        if !half_width.is_finite() || !half_height.is_finite() || !transform.offset_x.is_finite() || !transform.offset_y.is_finite() {
             return Err(SpatialViewportError::ArithmeticOverflow);
         }
         Ok(CanvasViewportState { transform })
     }
 
-    pub fn spatial_intent_from_canvas(
-        &self,
-        value: CanvasIntent,
-    ) -> Result<SpatialIntent, SpatialViewportError> {
+    pub fn spatial_intent_from_canvas(&self, value: CanvasIntent) -> Result<SpatialIntent, SpatialViewportError> {
         Ok(match value {
             CanvasIntent::Hit(hit) => SpatialIntent::Press(SpatialPointerFacts {
-                modifiers: Modifiers::default(),
-                button: PointerButton::Primary,
-                item: Some(spatial_item_id_for_canvas_hit(hit)),
+                modifiers:   Modifiers::default(),
+                button:      PointerButton::Primary,
+                item:        Some(spatial_item_id_for_canvas_hit(hit)),
                 surface_pos: WorldPoint::new(0.0, 0.0),
-                screen_pos: Point::zero(),
+                screen_pos:  Point::zero(),
             }),
-            CanvasIntent::EmptyClick(point) | CanvasIntent::EmptyContextMenu(point) => {
-                SpatialIntent::Press(SpatialPointerFacts {
-                    modifiers: Modifiers::default(),
-                    button: PointerButton::Primary,
-                    item: None,
-                    surface_pos: point,
-                    screen_pos: Point::zero(),
-                })
-            }
+            CanvasIntent::EmptyClick(point) | CanvasIntent::EmptyContextMenu(point) => SpatialIntent::Press(SpatialPointerFacts {
+                modifiers:   Modifiers::default(),
+                button:      PointerButton::Primary,
+                item:        None,
+                surface_pos: point,
+                screen_pos:  Point::zero(),
+            }),
             CanvasIntent::RubberBandChanged(rect) => SpatialIntent::RubberBandChanged(rect),
             CanvasIntent::RubberBandCommitted(rect) => SpatialIntent::RubberBandCommitted(rect),
             CanvasIntent::ViewportChanged(transform) => {
-                SpatialIntent::ViewportChanged(Self::spatial_viewport_state(
-                    CanvasViewportState { transform },
-                    self.viewport_rect,
-                )?)
+                SpatialIntent::ViewportChanged(Self::spatial_viewport_state(CanvasViewportState { transform }, self.viewport_rect)?)
             }
         })
     }
@@ -1585,16 +1417,12 @@ fn canvas_item_role(item: &crate::model::canvas::ProjectedCanvasItem) -> Spatial
             CanvasPaintDescriptor::Wire(_) => SpatialItemRole::Route,
             CanvasPaintDescriptor::Frame(_) => SpatialItemRole::Container,
             CanvasPaintDescriptor::Annotation(_) => SpatialItemRole::Overlay,
-            CanvasPaintDescriptor::None
-            | CanvasPaintDescriptor::Node(_)
-            | CanvasPaintDescriptor::Custom(_) => SpatialItemRole::Item,
+            CanvasPaintDescriptor::None | CanvasPaintDescriptor::Node(_) | CanvasPaintDescriptor::Custom(_) => SpatialItemRole::Item,
         },
     }
 }
 
-fn canvas_item_primitives(
-    item: &crate::model::canvas::ProjectedCanvasItem,
-) -> Vec<SpatialPrimitive> {
+fn canvas_item_primitives(item: &crate::model::canvas::ProjectedCanvasItem) -> Vec<SpatialPrimitive> {
     if matches!(item.id, CanvasEntityId::Port { .. }) {
         return item
             .hit_regions
@@ -1619,10 +1447,7 @@ fn canvas_item_primitives(
             })
             .collect(),
         CanvasPaintDescriptor::Frame(_) | CanvasPaintDescriptor::Node(_) => {
-            vec![
-                SpatialPrimitive::Rect(item.bounds),
-                SpatialPrimitive::TextBounds(item.bounds),
-            ]
+            vec![SpatialPrimitive::Rect(item.bounds), SpatialPrimitive::TextBounds(item.bounds)]
         }
         CanvasPaintDescriptor::Annotation(_) | CanvasPaintDescriptor::Custom(_) => {
             vec![SpatialPrimitive::TextBounds(item.bounds)]
@@ -1631,37 +1456,24 @@ fn canvas_item_primitives(
     }
 }
 
-fn canvas_hit_region_to_spatial(
-    region: &CanvasHitRegion,
-    spatial_id: SpatialItemId,
-) -> SpatialHitRegion {
+fn canvas_hit_region_to_spatial(region: &CanvasHitRegion, spatial_id: SpatialItemId) -> SpatialHitRegion {
     match region {
         CanvasHitRegion::Rect { rect, priority, .. } => SpatialHitRegion::Rect {
-            id: spatial_id,
-            rect: *rect,
+            id:       spatial_id,
+            rect:     *rect,
             priority: (*priority).into(),
         },
-        CanvasHitRegion::Circle {
-            center,
-            radius,
-            priority,
-            ..
-        } => SpatialHitRegion::Circle {
-            id: spatial_id,
-            center: *center,
-            radius: *radius,
+        CanvasHitRegion::Circle { center, radius, priority, .. } => SpatialHitRegion::Circle {
+            id:       spatial_id,
+            center:   *center,
+            radius:   *radius,
             priority: (*priority).into(),
         },
-        CanvasHitRegion::Path {
-            path,
-            tolerance,
-            priority,
-            ..
-        } => SpatialHitRegion::Path {
-            id: spatial_id,
-            path: path.clone(),
+        CanvasHitRegion::Path { path, tolerance, priority, .. } => SpatialHitRegion::Path {
+            id:        spatial_id,
+            path:      path.clone(),
             tolerance: *tolerance,
-            priority: (*priority).into(),
+            priority:  (*priority).into(),
         },
     }
 }
@@ -1672,12 +1484,8 @@ fn canvas_role_discriminator(item: &crate::model::canvas::ProjectedCanvasItem) -
         _ => match item.paint {
             CanvasPaintDescriptor::Frame(_) => hit_priority_discriminator(HitPriority::Frame),
             CanvasPaintDescriptor::Wire(_) => hit_priority_discriminator(HitPriority::Wire),
-            CanvasPaintDescriptor::Annotation(_) => {
-                hit_priority_discriminator(HitPriority::Overlay)
-            }
-            CanvasPaintDescriptor::None
-            | CanvasPaintDescriptor::Node(_)
-            | CanvasPaintDescriptor::Custom(_) => hit_priority_discriminator(HitPriority::Node),
+            CanvasPaintDescriptor::Annotation(_) => hit_priority_discriminator(HitPriority::Overlay),
+            CanvasPaintDescriptor::None | CanvasPaintDescriptor::Node(_) | CanvasPaintDescriptor::Custom(_) => hit_priority_discriminator(HitPriority::Node),
         },
     }
 }
@@ -1725,24 +1533,14 @@ fn mix_u64(hash: &mut u64, value: u64) {
     }
 }
 
-fn spatial_hit_candidate_beats(
-    candidate: (SpatialHitPriority, i32, usize, SpatialItemId),
-    current: (SpatialHitPriority, i32, usize, SpatialItemId),
-) -> bool {
-    candidate.0 > current.0
-        || (candidate.0 == current.0
-            && (candidate.1 > current.1 || (candidate.1 == current.1 && candidate.2 > current.2)))
+fn spatial_hit_candidate_beats(candidate: (SpatialHitPriority, i32, usize, SpatialItemId), current: (SpatialHitPriority, i32, usize, SpatialItemId)) -> bool {
+    candidate.0 > current.0 || (candidate.0 == current.0 && (candidate.1 > current.1 || (candidate.1 == current.1 && candidate.2 > current.2)))
 }
 
-fn spatial_route_geometry(
-    points: &[Point],
-    axes: [SpatialRouteSegmentAxis; 3],
-    head_anchor: Point,
-    head_dir: RouteDirection,
-) -> SpatialRouteGeometry {
+fn spatial_route_geometry(points: &[Point], axes: [SpatialRouteSegmentAxis; 3], head_anchor: Point, head_dir: RouteDirection) -> SpatialRouteGeometry {
     let empty = SpatialRouteSegment {
         from: Point::zero(),
-        to: Point::zero(),
+        to:   Point::zero(),
         axis: SpatialRouteSegmentAxis::Freeform,
     };
     let mut segments = [empty; 3];
@@ -1750,7 +1548,7 @@ fn spatial_route_geometry(
     for index in 0..segment_count {
         segments[index] = SpatialRouteSegment {
             from: points[index],
-            to: points[index + 1],
+            to:   points[index + 1],
             axis: axes[index],
         };
     }
@@ -1760,7 +1558,7 @@ fn spatial_route_geometry(
         segment_count,
         head: SpatialRouteHead {
             anchor: head_anchor,
-            dir: head_dir,
+            dir:    head_dir,
         },
     }
 }

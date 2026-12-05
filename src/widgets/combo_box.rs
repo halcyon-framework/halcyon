@@ -11,55 +11,43 @@
 //! Presentation snapshot (SPEC-HAL-188A): owned, inert, replace-only, authority-free
 //! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
-use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::appearance::InputSurfaceAppearance;
-use crate::core::event::{
-    Event, EventPhase, GestureAxis, GestureKind, KeyCode, PointerButton, PointerEvent,
-    PointerEventKind, PointerRouteOrigin, PointerType, QualifiedTouchMotion, TouchHit,
-    TouchPressIdentity, TouchTap, TouchTarget,
+use crate::core::{
+    animation::{Animation, AnimationSample, Easing, TransitionHandle},
+    appearance::InputSurfaceAppearance,
+    event::{
+        Event, EventPhase, GestureAxis, GestureKind, KeyCode, PointerButton, PointerEvent, PointerEventKind, PointerRouteOrigin, PointerType,
+        QualifiedTouchMotion, TouchHit, TouchPressIdentity, TouchTap, TouchTarget,
+    },
+    icon::IconId,
+    layout::{Constraints, LayoutResult},
 };
-use crate::core::icon::IconId;
-use crate::core::layout::{Constraints, LayoutResult};
 
 // Existing empty-input minimum; alignment measurement is independent of the query.
 const MIN_TEXT_AREA: f32 = 60.0;
-use crate::core::composite_text_edit::{
-    CompositeEditOperation, CompositeEditOutcome, CompositeEditReply, CompositeEditorId,
+use crate::{
+    core::{
+        composite_text_edit::{CompositeEditOperation, CompositeEditOutcome, CompositeEditReply, CompositeEditorId},
+        math::{Point, RectF, Size, snap_to_physical},
+        paint::{Color, FrostedGlassAppearance, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners, ZIndex},
+        paragraph::TextAlign,
+        popup::{PopupInteractionPolicy, PopupWidthPolicy},
+        text_engine::{GlyphRun, TextEngine, compute_control_text_baseline_y},
+        theme::{ControlChromeCategory, ControlChromeState, Theme},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{ComboPopupInputGeometry, ComboPopupScrollbar, NodeId, OverlayHitRegion},
+    },
+    model::{
+        search_projection_harness::{MatchMode, ProjectionOutput, SearchProjectionHarness},
+        selection_resolver::{CommitSource, CommittedValue, LegacyPrefixPreview, OptionEntry, OptionId, ResolverDecision, ResolverHandle, ResolverInput},
+    },
+    renderer::path::{Path, StrokeParams},
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::{
+        composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
+        scrollbar::{OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarLayout, ScrollbarState, ScrollbarV},
+    },
 };
-use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{
-    Color, FrostedGlassAppearance, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners,
-    ZIndex,
-};
-use crate::core::paragraph::TextAlign;
-use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
-use crate::core::text_engine::{GlyphRun, TextEngine, compute_control_text_baseline_y};
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, Theme};
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
-};
-use crate::core::widget_tree::{
-    ComboPopupInputGeometry, ComboPopupScrollbar, NodeId, OverlayHitRegion,
-};
-use crate::model::search_projection_harness::{
-    MatchMode, ProjectionOutput, SearchProjectionHarness,
-};
-use crate::model::selection_resolver::{
-    CommitSource, CommittedValue, LegacyPrefixPreview, OptionEntry, OptionId, ResolverDecision,
-    ResolverHandle, ResolverInput,
-};
-use crate::renderer::path::{Path, StrokeParams};
-use crate::utils::id::TreeWidgetId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::composite_edit_host::{
-    CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
-    CompositeHostStep,
-};
-use crate::widgets::scrollbar::{
-    OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarLayout, ScrollbarState, ScrollbarV,
-};
-use std::cell::Cell;
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 mod option_groups;
@@ -85,9 +73,9 @@ const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 6;
 
 struct GroupedPopupColors {
     heading: Color,
-    footer: Color,
-    text: Color,
-    rule: Color,
+    footer:  Color,
+    text:    Color,
+    rule:    Color,
 }
 
 impl GroupedPopupColors {
@@ -95,17 +83,9 @@ impl GroupedPopupColors {
         let colors = &theme.colors;
         let rule = colors.borders.strong.with_alpha(1.0);
         let (heading, footer, text) = if theme.is_dark() {
-            (
-                colors.list.header_background.lerp(rule, 0.44),
-                colors.surfaces.chrome,
-                colors.typography.primary,
-            )
+            (colors.list.header_background.lerp(rule, 0.44), colors.surfaces.chrome, colors.typography.primary)
         } else {
-            (
-                colors.list.header_background.lerp(colors.typography.primary, 0.92),
-                colors.typography.primary,
-                colors.typography.inverse,
-            )
+            (colors.list.header_background.lerp(colors.typography.primary, 0.92), colors.typography.primary, colors.typography.inverse)
         };
         Self {
             heading: heading.with_alpha(1.0),
@@ -116,12 +96,7 @@ impl GroupedPopupColors {
     }
 }
 
-fn shape_group_heading(
-    engine: &mut dyn TextEngine,
-    title: &str,
-    size: f32,
-    available: f32,
-) -> Option<GlyphRun> {
+fn shape_group_heading(engine: &mut dyn TextEngine, title: &str, size: f32, available: f32) -> Option<GlyphRun> {
     let full = engine.shape(title, size);
     if full.width <= available {
         return Some(full);
@@ -145,11 +120,7 @@ fn shape_group_heading(
     Some(fitted)
 }
 
-fn selected_border(
-    appearance: &InputSurfaceAppearance,
-    state: ControlChromeState,
-    fallback: crate::core::paint::Color,
-) -> crate::core::paint::Color {
+fn selected_border(appearance: &InputSurfaceAppearance, state: ControlChromeState, fallback: crate::core::paint::Color) -> crate::core::paint::Color {
     match (state, appearance.focus_colors()) {
         (ControlChromeState::Focused, Some((focused, _))) => focused,
         (ControlChromeState::Captured, Some((_, captured))) => captured,
@@ -220,11 +191,7 @@ impl Default for PopupScrollbarInteractionPolicy {
 
 impl PopupScrollbarInteractionPolicy {
     /// Check inactivity timing. A zero fade hides the bar as soon as the hold ends.
-    pub fn try_new(
-        display_mode: PopupScrollbarPolicy,
-        hold_seconds: f32,
-        fade_seconds: f32,
-    ) -> Result<Self, PopupScrollbarInteractionPolicyError> {
+    pub fn try_new(display_mode: PopupScrollbarPolicy, hold_seconds: f32, fade_seconds: f32) -> Result<Self, PopupScrollbarInteractionPolicyError> {
         if !(0.0..=60.0).contains(&hold_seconds) {
             return Err(PopupScrollbarInteractionPolicyError::InvalidHoldSeconds);
         }
@@ -254,8 +221,8 @@ impl PopupScrollbarInteractionPolicy {
 /// Theme-relative opacity factors for one ComboBox popup scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopupScrollbarAppearance {
-    track_opacity: f32,
-    thumb_opacity: f32,
+    track_opacity:       f32,
+    thumb_opacity:       f32,
     thumb_hover_opacity: f32,
 }
 
@@ -271,9 +238,7 @@ impl std::fmt::Display for PopupScrollbarAppearanceError {
         f.write_str(match self {
             Self::InvalidTrackOpacity => "scrollbar track opacity must be finite and in 0..=1",
             Self::InvalidThumbOpacity => "scrollbar thumb opacity must be finite and in 0..=1",
-            Self::InvalidThumbHoverOpacity => {
-                "scrollbar hovered and pressed thumb opacity must be finite and in 0..=1"
-            }
+            Self::InvalidThumbHoverOpacity => "scrollbar hovered and pressed thumb opacity must be finite and in 0..=1",
         })
     }
 }
@@ -283,8 +248,8 @@ impl std::error::Error for PopupScrollbarAppearanceError {}
 impl Default for PopupScrollbarAppearance {
     fn default() -> Self {
         Self {
-            track_opacity: 1.0,
-            thumb_opacity: 1.0,
+            track_opacity:       1.0,
+            thumb_opacity:       1.0,
             thumb_hover_opacity: 1.0,
         }
     }
@@ -293,11 +258,7 @@ impl Default for PopupScrollbarAppearance {
 impl PopupScrollbarAppearance {
     /// Each factor multiplies the corresponding theme alpha. Pressed uses the
     /// same thumb factor as Hovered.
-    pub fn try_new(
-        track_opacity: f32,
-        thumb_opacity: f32,
-        thumb_hover_opacity: f32,
-    ) -> Result<Self, PopupScrollbarAppearanceError> {
+    pub fn try_new(track_opacity: f32, thumb_opacity: f32, thumb_hover_opacity: f32) -> Result<Self, PopupScrollbarAppearanceError> {
         if !(0.0..=1.0).contains(&track_opacity) {
             return Err(PopupScrollbarAppearanceError::InvalidTrackOpacity);
         }
@@ -329,11 +290,11 @@ impl PopupScrollbarAppearance {
 
 #[derive(Default)]
 struct PopupPresentation {
-    reveal: f32,
-    target_open: bool,
+    reveal:         f32,
+    target_open:    bool,
     snap_requested: bool,
-    animation: Option<TransitionHandle>,
-    retiring: Option<TransitionHandle>,
+    animation:      Option<TransitionHandle>,
+    retiring:       Option<TransitionHandle>,
 }
 
 impl PopupPresentation {
@@ -380,16 +341,8 @@ impl PopupPresentation {
             self.target_open = open;
             let snap = self.snap_requested && self.reveal == 0.0;
             if !snap && self.reveal != endpoint {
-                self.animation = cx.start_animation(Animation::new(
-                    self.reveal,
-                    endpoint,
-                    POPUP_REVEAL_SECS,
-                    if open {
-                        Easing::EaseOut
-                    } else {
-                        Easing::EaseIn
-                    },
-                ));
+                self.animation =
+                    cx.start_animation(Animation::new(self.reveal, endpoint, POPUP_REVEAL_SECS, if open { Easing::EaseOut } else { Easing::EaseIn }));
             }
             if self.animation.is_none() {
                 self.reveal = endpoint;
@@ -406,8 +359,8 @@ impl PopupPresentation {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PopupGeometry {
     pub(super) control: RectF,
-    pub(super) popup: RectF,
-    full_height: f32,
+    pub(super) popup:   RectF,
+    full_height:        f32,
 }
 
 impl PopupGeometry {
@@ -450,14 +403,7 @@ impl PopupGeometry {
         Point::new(axis(to.x - from.x), axis(to.y - from.y))
     }
 
-    fn new(
-        control: RectF,
-        scroll: (f32, f32),
-        viewport: (f32, f32),
-        width: f32,
-        full_height: f32,
-        progress: f32,
-    ) -> Self {
+    fn new(control: RectF, scroll: (f32, f32), viewport: (f32, f32), width: f32, full_height: f32, progress: f32) -> Self {
         let screen_x = control.x - scroll.0;
         let screen_y = control.y - scroll.1;
         let below = viewport.1 - (screen_y + control.height);
@@ -468,11 +414,7 @@ impl PopupGeometry {
         } else {
             control.y - height
         };
-        let x = if screen_x + width > viewport.0 {
-            (viewport.0 - width).max(0.0) + scroll.0
-        } else {
-            control.x
-        };
+        let x = if screen_x + width > viewport.0 { (viewport.0 - width).max(0.0) + scroll.0 } else { control.x };
         Self {
             control,
             popup: RectF::new(x, y, width, height),
@@ -484,12 +426,7 @@ impl PopupGeometry {
         fn snap(rect: RectF, scale: f32) -> RectF {
             let x = snap_to_physical(rect.x, scale);
             let y = snap_to_physical(rect.y, scale);
-            RectF::new(
-                x,
-                y,
-                snap_to_physical(rect.x + rect.width, scale) - x,
-                snap_to_physical(rect.y + rect.height, scale) - y,
-            )
+            RectF::new(x, y, snap_to_physical(rect.x + rect.width, scale) - x, snap_to_physical(rect.y + rect.height, scale) - y)
         }
         Self {
             control: snap(self.control, scale),
@@ -505,21 +442,13 @@ impl PopupGeometry {
         if thickness <= 0.0 || right <= left {
             return None;
         }
-        let y = if self.popup.y < self.control.y {
-            self.control.y
-        } else {
-            self.control.bottom() - thickness
-        };
+        let y = if self.popup.y < self.control.y { self.control.y } else { self.control.bottom() - thickness };
         Some(RectF::new(left, y, right - left, thickness))
     }
 
     fn outline_corners(self, radius: f32, width: f32) -> Vec<(Point, Point, f32)> {
         let width = width.min(self.control.height).min(self.popup.height);
-        let (top, bottom) = if self.control.y < self.popup.y {
-            (self.control, self.popup)
-        } else {
-            (self.popup, self.control)
-        };
+        let (top, bottom) = if self.control.y < self.popup.y { (self.control, self.popup) } else { (self.popup, self.control) };
         let join = bottom.y;
         let mut vertices = vec![
             Point::new(top.x, top.y),
@@ -554,10 +483,7 @@ impl PopupGeometry {
             .map(|i| {
                 let prev = normals[(i + vertices.len() - 1) % vertices.len()];
                 let next = normals[i];
-                Point::new(
-                    vertices[i].x + (prev.x + next.x) * width * 0.5,
-                    vertices[i].y + (prev.y + next.y) * width * 0.5,
-                )
+                Point::new(vertices[i].x + (prev.x + next.x) * width * 0.5, vertices[i].y + (prev.y + next.y) * width * 0.5)
             })
             .collect();
         (0..inset.len())
@@ -571,8 +497,7 @@ impl PopupGeometry {
                 let outer = vertices[i];
                 let prev = vertices[(i + vertices.len() - 1) % vertices.len()];
                 let next = vertices[(i + 1) % vertices.len()];
-                let outer_limit = ((outer.x - prev.x).abs() + (outer.y - prev.y).abs())
-                    .min((next.x - outer.x).abs() + (next.y - outer.y).abs());
+                let outer_limit = ((outer.x - prev.x).abs() + (outer.y - prev.y).abs()).min((next.x - outer.x).abs() + (next.y - outer.y).abs());
                 let r = if convex {
                     (radius - width * 0.5)
                         .max(0.0)
@@ -613,23 +538,13 @@ impl PopupGeometry {
             // inward AA to the internal join and reveal the underlying page.
             if self.popup.y == self.control.bottom() {
                 return Some((
-                    RectF::new(
-                        self.control.x,
-                        self.control.y,
-                        self.control.width,
-                        self.popup.bottom() - self.control.y,
-                    ),
+                    RectF::new(self.control.x, self.control.y, self.control.width, self.popup.bottom() - self.control.y),
                     RoundedCorners::new(control.tl, control.tr, popup.bl, popup.br),
                 ));
             }
             if self.popup.bottom() == self.control.y {
                 return Some((
-                    RectF::new(
-                        self.control.x,
-                        self.popup.y,
-                        self.control.width,
-                        self.control.bottom() - self.popup.y,
-                    ),
+                    RectF::new(self.control.x, self.popup.y, self.control.width, self.control.bottom() - self.popup.y),
                     RoundedCorners::new(popup.tl, popup.tr, control.bl, control.br),
                 ));
             }
@@ -652,16 +567,7 @@ impl PopupGeometry {
         let corners: Vec<_> = self
             .outline_corners(radius, width)
             .into_iter()
-            .map(|(point, _, radius)| {
-                (
-                    point,
-                    if radius > 0.0 {
-                        radius + half_width
-                    } else {
-                        0.0
-                    },
-                )
-            })
+            .map(|(point, _, radius)| (point, if radius > 0.0 { radius + half_width } else { 0.0 }))
             .collect();
         Self::rounded_path(&corners)
     }
@@ -683,14 +589,7 @@ impl PopupGeometry {
             }
             if r > 0.0 {
                 let k = 0.552_284_8 * r;
-                path.cubic_to(
-                    start.x + incoming.x * k,
-                    start.y + incoming.y * k,
-                    end.x - outgoing.x * k,
-                    end.y - outgoing.y * k,
-                    end.x,
-                    end.y,
-                );
+                path.cubic_to(start.x + incoming.x * k, start.y + incoming.y * k, end.x - outgoing.x * k, end.y - outgoing.y * k, end.x, end.y);
             } else {
                 path.line_to(end.x, end.y);
             }
@@ -734,14 +633,14 @@ struct SearchIntent {
 /// This is an internal representation, not a public API.
 struct OptionSnapshot {
     /// Ordered visible options (id + display label).
-    items: Vec<(OptionId, String)>,
+    items:            Vec<(OptionId, String)>,
     /// Optional immutable presentation indexed within these same options.
-    groups: Option<Arc<ChoiceGroups>>,
+    groups:           Option<Arc<ChoiceGroups>>,
     /// Per-item match range: (byte_offset, byte_len) parallel to items.
     /// Empty when no filtering active (no highlighting needed).
-    match_ranges: Vec<(usize, usize)>,
+    match_ranges:     Vec<(usize, usize)>,
     /// Data-layer highlight suggestion applied on replacement.
-    highlight_hint: Option<OptionId>,
+    highlight_hint:   Option<OptionId>,
     /// Minimum rows the popup should display (SPEC-203 §3.1).
     min_visible_rows: usize,
     /// Maximum rows the popup should display (SPEC-203 §3.1).
@@ -751,26 +650,21 @@ struct OptionSnapshot {
 impl OptionSnapshot {
     fn empty() -> Self {
         Self {
-            items: Vec::new(),
-            groups: None,
-            match_ranges: Vec::new(),
-            highlight_hint: None,
+            items:            Vec::new(),
+            groups:           None,
+            match_ranges:     Vec::new(),
+            highlight_hint:   None,
             min_visible_rows: 0,
             max_visible_rows: 8,
         }
     }
 
     fn entries(&self) -> Vec<OptionEntry<'_>> {
-        self.items
-            .iter()
-            .map(|(id, label)| OptionEntry { id: *id, label })
-            .collect()
+        self.items.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect()
     }
 
     fn display_len(&self) -> usize {
-        self.groups
-            .as_ref()
-            .map_or(self.items.len(), |groups| groups.row_count())
+        self.groups.as_ref().map_or(self.items.len(), |groups| groups.row_count())
     }
 
     fn display_row(&self, row: usize) -> Option<ChoiceDisplayRow> {
@@ -782,9 +676,7 @@ impl OptionSnapshot {
     }
 
     fn display_row_for_item(&self, item: usize) -> usize {
-        self.groups
-            .as_ref()
-            .map_or(item, |groups| groups.item_row(item))
+        self.groups.as_ref().map_or(item, |groups| groups.item_row(item))
     }
 }
 
@@ -817,101 +709,101 @@ enum HostSelectedOption {
 /// Text editing is handled by an internal `TextField` (not in the widget tree).
 /// ComboBox owns focus and forwards text events to the TextField.
 pub struct ComboBox {
-    id: WidgetInternalId,
+    id:                            WidgetInternalId,
     // Projection snapshot: internal source-of-truth for popup contents.
-    snapshot: OptionSnapshot,
+    snapshot:                      OptionSnapshot,
     // Resolver (opaque, widget calls resolve() only)
-    resolver: ResolverHandle,
+    resolver:                      ResolverHandle,
     // Sealed real-child relation and owned canonical draft observation.
-    text_field: CompositeEditorState,
+    text_field:                    CompositeEditorState,
     // Popup-transient state
-    highlighted_id: Option<OptionId>,
-    popup_open: Cell<bool>,
-    popup_touch_pan: Option<(TouchPressIdentity, f32)>,
+    highlighted_id:                Option<OptionId>,
+    popup_open:                    Cell<bool>,
+    popup_touch_pan:               Option<(TouchPressIdentity, f32)>,
     // Focus zone: drives CommitSource from event path, NOT from state inspection
-    focus_zone: PopupFocusZone,
+    focus_zone:                    PopupFocusZone,
     // Widget state
-    enabled: bool,
-    focused: bool,
-    cell_hovered: bool,
-    in_capture: bool,
+    enabled:                       bool,
+    focused:                       bool,
+    cell_hovered:                  bool,
+    in_capture:                    bool,
     // Latched commit output (one-shot retrieval by parent)
-    committed_latch: Option<CommittedValue>,
+    committed_latch:               Option<CommittedValue>,
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
-    host_selected_option: Option<HostSelectedOption>,
+    host_selected_option:          Option<HostSelectedOption>,
     // Whether the current highlight was set by hover (vs keyboard)
-    highlight_from_hover: bool,
+    highlight_from_hover:          bool,
     // Type-to-search: prefix-match bias (does not filter options)
-    type_to_search: bool,
+    type_to_search:                bool,
     // Model-owned presentation preview for the current option snapshot.
-    prefix_preview: LegacyPrefixPreview,
+    prefix_preview:                LegacyPrefixPreview,
     // Cached from theme for affordance painting and hit-testing
-    affordance_width: f32,
+    affordance_width:              f32,
     // Cached input metric for event-time rebuilds (EventContext has no theme).
-    input_font_size: f32,
+    input_font_size:               f32,
     // When true, clicking the text area while popup is open closes the popup
-    close_on_text_click: bool,
+    close_on_text_click:           bool,
     // Optional filtering provider in place of the unfiltered model preview.
-    search_harness: Option<SearchProjectionHarness>,
+    search_harness:                Option<SearchProjectionHarness>,
     // Matching mode: Prefix (default) or Substring
-    match_mode: MatchMode,
+    match_mode:                    MatchMode,
     // Whether custom (non-matching) values are valid. Default: false (list-only).
-    allow_custom_value: bool,
+    allow_custom_value:            bool,
     // When false, the input surface displays the current value without caret,
     // selection, or text editing. Popup selection remains active.
-    text_input_enabled: bool,
-    type_to_select_matcher: Option<Box<TypeToSelectMatcher>>,
-    input_surface_appearance: Option<InputSurfaceAppearance>,
+    text_input_enabled:            bool,
+    type_to_select_matcher:        Option<Box<TypeToSelectMatcher>>,
+    input_surface_appearance:      Option<InputSurfaceAppearance>,
     hover_surface_on_closed_focus: bool,
-    frosted_glass: Option<FrostedGlassAppearance>,
-    leading_icon: Option<IconId>,
-    leading_icon_size: Option<f32>,
-    leading_icon_y_offset: f32,
+    frosted_glass:                 Option<FrostedGlassAppearance>,
+    leading_icon:                  Option<IconId>,
+    leading_icon_size:             Option<f32>,
+    leading_icon_y_offset:         f32,
     /// Layout-owned leading offset, including the gap between icon and text.
-    leading_width: f32,
-    chevron_half_extents: Option<Size>,
-    interaction_policy: PopupInteractionPolicy,
+    leading_width:                 f32,
+    chevron_half_extents:          Option<Size>,
+    interaction_policy:            PopupInteractionPolicy,
     // Index of the first visible display row in the popup.
-    popup_scroll_row: usize,
+    popup_scroll_row:              usize,
     // Effective capacity from the latest grouped overlay publication.
-    grouped_popup_rows: Cell<Option<usize>>,
+    grouped_popup_rows:            Cell<Option<usize>>,
     // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
-    scrollbar_v: ScrollbarV,
-    scrollbar_interaction: PopupScrollbarInteractionPolicy,
-    scrollbar_appearance: PopupScrollbarAppearance,
-    scrollbar_hold_remaining: f32,
-    scrollbar_fade_alpha: f32,
-    scrollbar_activity: bool,
+    scrollbar_v:                   ScrollbarV,
+    scrollbar_interaction:         PopupScrollbarInteractionPolicy,
+    scrollbar_appearance:          PopupScrollbarAppearance,
+    scrollbar_hold_remaining:      f32,
+    scrollbar_fade_alpha:          f32,
+    scrollbar_activity:            bool,
     // Distinguish a newly opened popup or replacement option projection from
     // the previous scene's still-retained overlay.
-    popup_input_revision: u64,
+    popup_input_revision:          u64,
     // Option row press active — commit deferred to PointerUp (Button press/release semantics)
-    option_press_active: bool,
+    option_press_active:           bool,
     // Ghost completion suffix (visual only, not part of actual text).
     // Computed from best candidate after search intent. Rendered in muted color
     // after the typed text. Disappears when no candidate, popup closes, or conflicting input.
-    ghost_completion: Option<String>,
+    ghost_completion:              Option<String>,
     // Exact current auxiliary-source qualifier, never a text editing model.
-    ghost_source: Option<(Option<u64>, Option<u64>, String)>,
+    ghost_source:                  Option<(Option<u64>, Option<u64>, String)>,
     // Async search loading state. When true: popup closed, input bg = loading,
     // nav keys no-op, Enter commits only if allow_custom_value.
     // Set externally via set_loading(). Cleared when results arrive.
-    loading: bool,
-    popup_presentation: PopupPresentation,
+    loading:                       bool,
+    popup_presentation:            PopupPresentation,
     /// Widest measured option label (logical px). Computed in layout, read in
     /// paint_overlay to size the popup so the longest option fits without truncation.
-    widest_option_px: Cell<f32>,
+    widest_option_px:              Cell<f32>,
     /// Programmatic values for each option (parallel by OptionId to snapshot.items).
     /// Empty vec or empty string means label IS the value (simple mode).
-    option_values: Vec<(OptionId, String)>,
+    option_values:                 Vec<(OptionId, String)>,
     /// Fired in `attempt_commit` when a value commits via the resolver.
     /// Argument: the committed value (`ExistingOption` or `CustomValue`).
-    on_committed: Option<CommitCallback>,
+    on_committed:                  Option<CommitCallback>,
     /// Fired in `close_without_commit` when the popup closes without a
     /// commit (Escape, blur, focus-loss). Suppressed when a commit is
     /// already pending in `committed_latch` to avoid double-fire during
     /// post-commit tear-down.
-    on_cancelled: Option<Box<dyn Fn()>>,
+    on_cancelled:                  Option<Box<dyn Fn()>>,
 }
 
 enum CommitCallback {
@@ -935,10 +827,7 @@ impl ComboBox {
     /// current option IDs and display labels in popup order. A current ID moves the
     /// highlight into view. Enter or a row click still delegates commit to the
     /// selection resolver.
-    pub fn with_type_to_select(
-        mut self,
-        match_prefix: impl Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId> + 'static,
-    ) -> Self {
+    pub fn with_type_to_select(mut self, match_prefix: impl Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId> + 'static) -> Self {
         self.type_to_select_matcher = Some(Box::new(match_prefix));
         self
     }
@@ -960,10 +849,7 @@ impl ComboBox {
     }
 
     /// Select the display mode, inactivity hold and fade for this popup.
-    pub fn with_popup_scrollbar_interaction_policy(
-        mut self,
-        policy: PopupScrollbarInteractionPolicy,
-    ) -> Self {
+    pub fn with_popup_scrollbar_interaction_policy(mut self, policy: PopupScrollbarInteractionPolicy) -> Self {
         self.scrollbar_interaction = policy;
         self
     }
@@ -977,10 +863,7 @@ impl ComboBox {
     /// Select per-instance popup behavior/geometry without changing application
     /// UiInteractionPolicy, keyboard authority or resolver semantics.
     pub fn with_interaction_policy(mut self, policy: PopupInteractionPolicy) -> Self {
-        assert!(
-            self.frosted_glass.is_none() || matches!(policy.width, PopupWidthPolicy::MatchTrigger),
-            "a frosted ComboBox requires MatchTrigger"
-        );
+        assert!(self.frosted_glass.is_none() || matches!(policy.width, PopupWidthPolicy::MatchTrigger), "a frosted ComboBox requires MatchTrigger");
         self.interaction_policy = policy;
         self
     }
@@ -1013,17 +896,11 @@ impl ComboBox {
     /// Existing input surfaces remain state tints and chrome over the glass.
     /// The existing HAL385 geometry, clip, source and exclusive-order admission
     /// still applies; use normal control-subtree ordering when required.
-    pub fn try_with_frosted_glass(
-        mut self,
-        appearance: FrostedGlassAppearance,
-    ) -> Result<Self, ComboBoxGlassError> {
+    pub fn try_with_frosted_glass(mut self, appearance: FrostedGlassAppearance) -> Result<Self, ComboBoxGlassError> {
         if self.text_input_enabled {
             return Err(ComboBoxGlassError::RequiresDisplayMode);
         }
-        if !matches!(
-            self.interaction_policy.width,
-            PopupWidthPolicy::MatchTrigger
-        ) {
+        if !matches!(self.interaction_policy.width, PopupWidthPolicy::MatchTrigger) {
             return Err(ComboBoxGlassError::RequiresMatchTrigger);
         }
         if self.input_surface_appearance.is_none() {
@@ -1049,10 +926,7 @@ impl ComboBox {
     /// # Panics
     /// Panics when `logical_px` is non-finite or non-positive.
     pub fn with_leading_icon_size(mut self, logical_px: f32) -> Self {
-        assert!(
-            logical_px.is_finite() && logical_px > 0.0,
-            "leading icon size must be finite and positive"
-        );
+        assert!(logical_px.is_finite() && logical_px > 0.0, "leading icon size must be finite and positive");
         self.leading_icon_size = Some(logical_px);
         self
     }
@@ -1075,10 +949,7 @@ impl ComboBox {
     /// # Panics
     /// Panics when either extent is non-finite or non-positive.
     pub fn with_chevron_half_extents(mut self, half_width: f32, half_height: f32) -> Self {
-        assert!(
-            half_width.is_finite() && half_width > 0.0 && half_height.is_finite() && half_height > 0.0,
-            "chevron half-extents must be finite and positive"
-        );
+        assert!(half_width.is_finite() && half_width > 0.0 && half_height.is_finite() && half_height > 0.0, "chevron half-extents must be finite and positive");
         self.chevron_half_extents = Some(Size::new(half_width, half_height));
         self
     }
@@ -1093,22 +964,15 @@ impl ComboBox {
         };
         // The slot includes one gap. Keep both text insets and one caret's
         // width available after the slot and the arrow compartment.
-        let icon_width = available.width
-            - theme.geometry.combo_box.affordance_width
-            - geom.padding_x * 3.0
-            - theme.typography.caret_thickness;
-        let size = size
-            .min((available.height - geom.padding_y * 2.0).max(0.0))
-            .min(icon_width.max(0.0));
+        let icon_width = available.width - theme.geometry.combo_box.affordance_width - geom.padding_x * 3.0 - theme.typography.caret_thickness;
+        let size = size.min((available.height - geom.padding_y * 2.0).max(0.0)).min(icon_width.max(0.0));
         if size > 0.0 { size + geom.padding_x } else { 0.0 }
     }
 
-    pub(crate) fn cell_editor_visual_facts(
-        &self,
-    ) -> crate::core::appearance::CellEditorVisualFacts {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: !self.enabled,
-            hovered: self.cell_hovered,
+            hovered:  self.cell_hovered,
         }
     }
 
@@ -1125,10 +989,7 @@ impl ComboBox {
             self.focus_zone = PopupFocusZone::TextInput;
             // Remove the popup immediately and retire its handle in the next Update.
             self.popup_presentation = PopupPresentation {
-                retiring: self
-                    .popup_presentation
-                    .animation
-                    .or(self.popup_presentation.retiring),
+                retiring: self.popup_presentation.animation.or(self.popup_presentation.retiring),
                 ..PopupPresentation::default()
             };
         }
@@ -1154,17 +1015,14 @@ impl ComboBox {
         self.text_field.bind(id, child)
     }
     pub(crate) fn composite_active(&self) -> bool {
-        self.enabled
-            && self.in_capture
-            && self.text_input_enabled
-            && matches!(self.focus_zone, PopupFocusZone::TextInput)
+        self.enabled && self.in_capture && self.text_input_enabled && matches!(self.focus_zone, PopupFocusZone::TextInput)
     }
     pub(crate) fn composite_visible(&self) -> bool {
         self.text_input_enabled
     }
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
-            enabled: self.enabled && self.text_input_enabled,
+            enabled:   self.enabled && self.text_input_enabled,
             read_only: false,
         }
     }
@@ -1195,22 +1053,10 @@ impl ComboBox {
         let source = ghost.as_ref().map(|_| {
             let label = self
                 .highlighted_id
-                .and_then(|id| {
-                    self.snapshot
-                        .items
-                        .iter()
-                        .find(|(item_id, _)| *item_id == id)
-                })
+                .and_then(|id| self.snapshot.items.iter().find(|(item_id, _)| *item_id == id))
                 .map(|(_, label)| label.clone())
                 .unwrap_or_default();
-            (
-                self.text_field
-                    .snapshot
-                    .as_ref()
-                    .map(|snapshot| snapshot.revision),
-                self.highlighted_id.map(|id| id.raw()),
-                label,
-            )
+            (self.text_field.snapshot.as_ref().map(|snapshot| snapshot.revision), self.highlighted_id.map(|id| id.raw()), label)
         });
         if self.ghost_completion != ghost || self.ghost_source != source {
             self.text_field.change_presentation_source();
@@ -1218,13 +1064,9 @@ impl ComboBox {
             self.ghost_source = source;
         }
     }
-    pub(crate) fn composite_sync_options(
-        &mut self,
-        spec: &crate::engines::cell_source::ComboBoxCellEditorSpec,
-    ) -> bool {
+    pub(crate) fn composite_sync_options(&mut self, spec: &crate::engines::cell_source::ComboBoxCellEditorSpec) -> bool {
         let equal = self.snapshot.items.len() == spec.options.len()
-            && (self.option_values.is_empty()
-                || self.option_values.len() == self.snapshot.items.len())
+            && (self.option_values.is_empty() || self.option_values.len() == self.snapshot.items.len())
             && self
                 .snapshot
                 .items
@@ -1241,12 +1083,7 @@ impl ComboBox {
                         .unwrap_or(label);
                     *id == OptionId::from_raw(index as u64)
                         && label == next_label
-                        && value
-                            == if next_value.is_empty() {
-                                next_label.as_str()
-                            } else {
-                                next_value.as_str()
-                            }
+                        && value == if next_value.is_empty() { next_label.as_str() } else { next_value.as_str() }
                 });
         if equal {
             return false;
@@ -1255,13 +1092,7 @@ impl ComboBox {
             .options
             .iter()
             .enumerate()
-            .map(|(index, (label, value))| {
-                (
-                    OptionId::from_raw(index as u64),
-                    label.as_str(),
-                    value.as_str(),
-                )
-            })
+            .map(|(index, (label, value))| (OptionId::from_raw(index as u64), label.as_str(), value.as_str()))
             .collect();
         self.set_options_with_values(&options);
         true
@@ -1272,40 +1103,29 @@ impl ComboBox {
         changed
     }
     fn forward_text(&self, cx: &mut EventContext, search: bool) -> bool {
-        cx.request_composite_edit(
-            CompositeEditOperation::ForwardCurrentInput,
-            CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }),
-        )
-        .is_ok()
+        cx.request_composite_edit(CompositeEditOperation::ForwardCurrentInput, CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }))
+            .is_ok()
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn handle_browser_text(
-        &self, cx: &mut EventContext,
-        action: crate::core::event_router::browser_text::BrowserTextAction,
-    ) -> bool {
+    pub(crate) fn handle_browser_text(&self, cx: &mut EventContext, action: crate::core::event_router::browser_text::BrowserTextAction) -> bool {
         use crate::core::event_router::browser_text::BrowserTextAction;
-        let search = self.type_to_search && matches!(&action,
-            BrowserTextAction::Replace { .. }
-                | BrowserTextAction::Composition(crate::core::event::ImeEvent::Commit { .. }));
-        self.composite_active() && cx.request_composite_edit(
-            CompositeEditOperation::BrowserText(action),
-            CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }),
-        ).is_ok()
+        let search = self.type_to_search
+            && matches!(&action, BrowserTextAction::Replace { .. } | BrowserTextAction::Composition(crate::core::event::ImeEvent::Commit { .. }));
+        self.composite_active()
+            && cx
+                .request_composite_edit(
+                    CompositeEditOperation::BrowserText(action),
+                    CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }),
+                )
+                .is_ok()
     }
-    pub(crate) fn resume_composite(
-        &mut self,
-        cx: &mut EventContext,
-        continuation: CompositeComboContinuation,
-        reply: CompositeEditReply,
-    ) -> CompositeHostStep {
+    pub(crate) fn resume_composite(&mut self, cx: &mut EventContext, continuation: CompositeComboContinuation, reply: CompositeEditReply) -> CompositeHostStep {
         if matches!(continuation, CompositeComboContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
         }
         if !self.composite_observe(&reply) {
-            return CompositeHostStep::Done {
-                handled: reply.handled,
-            };
+            return CompositeHostStep::Done { handled: reply.handled };
         }
         match continuation {
             CompositeComboContinuation::Input { search } => {
@@ -1315,18 +1135,14 @@ impl ComboBox {
                     });
                     self.ensure_highlight_visible(cx);
                 }
-                CompositeHostStep::Done {
-                    handled: reply.handled,
-                }
+                CompositeHostStep::Done { handled: reply.handled }
             }
             CompositeComboContinuation::Resolve { source } => self.resolve_commit(source, cx),
             CompositeComboContinuation::Commit { value } => {
                 self.finish_commit(value, cx);
                 CompositeHostStep::Done { handled: true }
             }
-            CompositeComboContinuation::Entry => {
-                CompositeHostStep::Done { handled: true }
-            }
+            CompositeComboContinuation::Entry => CompositeHostStep::Done { handled: true },
             CompositeComboContinuation::Retire => unreachable!(),
         }
     }
@@ -1347,8 +1163,7 @@ impl ComboBox {
     }
 
     pub(crate) fn popup_input_revision(&self) -> Option<u64> {
-        (self.enabled && self.popup_open.get() && self.visible_rows() > 0)
-            .then_some(self.popup_input_revision)
+        (self.enabled && self.popup_open.get() && self.visible_rows() > 0).then_some(self.popup_input_revision)
     }
 
     pub(crate) fn retire_cell_choice_popup_input(&mut self) {
@@ -1369,9 +1184,7 @@ impl ComboBox {
             // Both anchors use one row window during a layout transition.
             let layout_rect = cx.authoritative_rect_for_paint().unwrap_or(visual_rect);
             for anchor in [layout_rect, visual_rect] {
-                rows = rows.min(PopupGeometry::grouped_row_capacity(
-                    anchor.translate(-x, -y), height,
-                ));
+                rows = rows.min(PopupGeometry::grouped_row_capacity(anchor.translate(-x, -y), height));
             }
         }
         rows
@@ -1379,11 +1192,8 @@ impl ComboBox {
 
     fn popup_geometry(&self, cx: &PaintContext, rect: RectF, rows: usize) -> PopupGeometry {
         let progress = self.popup_presentation.reveal;
-        let preferred_width =
-            (cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get()).max(150.0);
-        let width = self
-            .interaction_policy
-            .resolve_width(rect.width, preferred_width);
+        let preferred_width = (cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get()).max(150.0);
+        let width = self.interaction_policy.resolve_width(rect.width, preferred_width);
         let scroll = cx.cumulative_scroll_offset_for_paint();
         let viewport = cx.viewport_size();
         let height = rows as f32 * ROW_HEIGHT;
@@ -1470,10 +1280,7 @@ impl ComboBox {
     /// using a built-in pick-by-highlight resolver. Suitable for
     /// wireframing — production code should pass a real `ResolverHandle`.
     pub fn simple(options: Vec<String>) -> Self {
-        use crate::model::selection_resolver::{
-            CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput,
-            SelectionResolver,
-        };
+        use crate::model::selection_resolver::{CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput, SelectionResolver};
 
         struct PickHighlightedResolver;
         impl SelectionResolver for PickHighlightedResolver {
@@ -1490,15 +1297,9 @@ impl ComboBox {
         let owned: Vec<(crate::model::selection_resolver::OptionId, String)> = options
             .into_iter()
             .enumerate()
-            .map(|(i, label)| {
-                (
-                    crate::model::selection_resolver::OptionId::from_raw(i as u64),
-                    label,
-                )
-            })
+            .map(|(i, label)| (crate::model::selection_resolver::OptionId::from_raw(i as u64), label))
             .collect();
-        let borrowed: Vec<(crate::model::selection_resolver::OptionId, &str)> =
-            owned.iter().map(|(id, s)| (*id, s.as_str())).collect();
+        let borrowed: Vec<(crate::model::selection_resolver::OptionId, &str)> = owned.iter().map(|(id, s)| (*id, s.as_str())).collect();
         cb.set_options(&borrowed);
         cb.set_close_on_text_click(true);
         cb
@@ -1508,10 +1309,7 @@ impl ComboBox {
     /// labels and programmatic values. Display shows the label; the value is
     /// retrieved via `committed_value_string()`.
     pub fn simple_with_values(options: Vec<(String, String)>) -> Self {
-        use crate::model::selection_resolver::{
-            CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput,
-            SelectionResolver,
-        };
+        use crate::model::selection_resolver::{CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput, SelectionResolver};
 
         struct PickHighlightedResolver;
         impl SelectionResolver for PickHighlightedResolver {
@@ -1532,16 +1330,10 @@ impl ComboBox {
             .map(|(i, (label, value))| (OptionId::from_raw(i as u64), label, value))
             .collect();
 
-        let label_only: Vec<(OptionId, &str)> = entries
-            .iter()
-            .map(|(id, label, _)| (*id, label.as_str()))
-            .collect();
+        let label_only: Vec<(OptionId, &str)> = entries.iter().map(|(id, label, _)| (*id, label.as_str())).collect();
         cb.set_options(&label_only);
 
-        cb.option_values = entries
-            .iter()
-            .map(|(id, _, value)| (*id, value.clone()))
-            .collect();
+        cb.option_values = entries.iter().map(|(id, _, value)| (*id, value.clone())).collect();
 
         cb.set_close_on_text_click(true);
         cb
@@ -1549,14 +1341,10 @@ impl ComboBox {
 
     /// Set options with separate display labels and programmatic values.
     pub fn set_options_with_values(&mut self, options: &[(OptionId, &str, &str)]) {
-        let label_only: Vec<(OptionId, &str)> =
-            options.iter().map(|(id, label, _)| (*id, *label)).collect();
+        let label_only: Vec<(OptionId, &str)> = options.iter().map(|(id, label, _)| (*id, *label)).collect();
         self.set_options(&label_only);
 
-        self.option_values = options
-            .iter()
-            .map(|(id, _, value)| (*id, value.to_string()))
-            .collect();
+        self.option_values = options.iter().map(|(id, _, value)| (*id, value.to_string())).collect();
     }
 
     /// Programmatic value for the currently latched commit, or None if no
@@ -1566,18 +1354,12 @@ impl ComboBox {
         let committed = self.committed_latch.as_ref()?;
         match committed {
             CommittedValue::ExistingOption(id) => {
-                if let Some((_, value)) =
-                    self.option_values.iter().find(|(opt_id, _)| *opt_id == *id)
-                {
+                if let Some((_, value)) = self.option_values.iter().find(|(opt_id, _)| *opt_id == *id) {
                     if !value.is_empty() {
                         return Some(value.clone());
                     }
                 }
-                self.snapshot
-                    .items
-                    .iter()
-                    .find(|(opt_id, _)| *opt_id == *id)
-                    .map(|(_, label)| label.clone())
+                self.snapshot.items.iter().find(|(opt_id, _)| *opt_id == *id).map(|(_, label)| label.clone())
             }
             _ => None,
         }
@@ -1587,13 +1369,10 @@ impl ComboBox {
     /// Builds internal snapshot from borrowed input. Legacy ingress path.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
         let snapshot = OptionSnapshot {
-            items: options
-                .iter()
-                .map(|(id, label)| (*id, label.to_string()))
-                .collect(),
-            groups: None,
-            match_ranges: Vec::new(),
-            highlight_hint: None,
+            items:            options.iter().map(|(id, label)| (*id, label.to_string())).collect(),
+            groups:           None,
+            match_ranges:     Vec::new(),
+            highlight_hint:   None,
             min_visible_rows: 0,
             max_visible_rows: 8,
         };
@@ -1607,18 +1386,9 @@ impl ComboBox {
     /// This is the non-legacy ingress path. Does not emit search intents —
     /// passive ingress only. Both this and set_options() converge through
     /// replace_snapshot().
-    pub fn set_projection(
-        &mut self,
-        items: &[(OptionId, &str)],
-        highlight_hint: Option<OptionId>,
-        min_visible_rows: usize,
-        max_visible_rows: usize,
-    ) {
+    pub fn set_projection(&mut self, items: &[(OptionId, &str)], highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize) {
         let snapshot = OptionSnapshot {
-            items: items
-                .iter()
-                .map(|(id, label)| (*id, label.to_string()))
-                .collect(),
+            items: items.iter().map(|(id, label)| (*id, label.to_string())).collect(),
             groups: None,
             match_ranges: Vec::new(),
             highlight_hint,
@@ -1645,10 +1415,7 @@ impl ComboBox {
     ) -> Result<(), GroupedProjectionError> {
         let groups = Arc::new(ChoiceGroups::new(items, group_boundaries)?);
         self.replace_snapshot(OptionSnapshot {
-            items: items
-                .iter()
-                .map(|(id, label)| (*id, (*label).to_owned()))
-                .collect(),
+            items: items.iter().map(|(id, label)| (*id, (*label).to_owned())).collect(),
             groups: Some(groups),
             match_ranges: Vec::new(),
             highlight_hint,
@@ -1664,10 +1431,10 @@ impl ComboBox {
     /// ProjectionOutput with match data. Converges through replace_snapshot().
     pub fn apply_projection_output(&mut self, output: ProjectionOutput) {
         let snapshot = OptionSnapshot {
-            items: output.items,
-            groups: None,
-            match_ranges: output.match_ranges,
-            highlight_hint: output.highlight_hint,
+            items:            output.items,
+            groups:           None,
+            match_ranges:     output.match_ranges,
+            highlight_hint:   output.highlight_hint,
             min_visible_rows: output.min_visible_rows,
             max_visible_rows: output.max_visible_rows,
         };
@@ -1735,11 +1502,7 @@ impl ComboBox {
     /// unselected display. Mounting qualifies the selection against the child
     /// editor's initial text revision for native pickers. This operation
     /// leaves popup highlighting and explicit Resolver commits to input.
-    pub fn set_display_selection(
-        &mut self,
-        selected: Option<OptionId>,
-        caption: String,
-    ) -> Result<(), DisplaySelectionError> {
+    pub fn set_display_selection(&mut self, selected: Option<OptionId>, caption: String) -> Result<(), DisplaySelectionError> {
         if self.text_input_enabled {
             return Err(DisplaySelectionError::Editable);
         }
@@ -1748,9 +1511,7 @@ impl ComboBox {
         {
             return Err(DisplaySelectionError::UnknownOption(id));
         }
-        self.text_field
-            .set_initial_text(caption)
-            .map_err(DisplaySelectionError::Editor)?;
+        self.text_field.set_initial_text(caption).map_err(DisplaySelectionError::Editor)?;
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         {
             self.host_selected_option = selected.map(HostSelectedOption::Seed);
@@ -1785,10 +1546,7 @@ impl ComboBox {
     }
 
     pub fn set_text_input_enabled(&mut self, enabled: bool) {
-        assert!(
-            !enabled || self.frosted_glass.is_none(),
-            "a frosted ComboBox keeps its admitted nonediting display mode"
-        );
+        assert!(!enabled || self.frosted_glass.is_none(), "a frosted ComboBox keeps its admitted nonediting display mode");
         self.text_input_enabled = enabled;
     }
 
@@ -1853,22 +1611,16 @@ impl ComboBox {
         if let Some(ref harness) = self.search_harness {
             let output = harness.query(&intent.query, self.match_mode);
             let snapshot = OptionSnapshot {
-                items: output.items,
-                groups: None,
-                match_ranges: output.match_ranges,
-                highlight_hint: if self.type_to_search {
-                    output.highlight_hint
-                } else {
-                    None
-                },
+                items:            output.items,
+                groups:           None,
+                match_ranges:     output.match_ranges,
+                highlight_hint:   if self.type_to_search { output.highlight_hint } else { None },
                 min_visible_rows: output.min_visible_rows,
                 max_visible_rows: output.max_visible_rows,
             };
             self.replace_snapshot(snapshot);
         } else if self.type_to_search {
-            self.highlighted_id = self
-                .prefix_preview
-                .first_highlight(&self.snapshot.items, &intent.query);
+            self.highlighted_id = self.prefix_preview.first_highlight(&self.snapshot.items, &intent.query);
             self.highlight_from_hover = false;
         }
 
@@ -1882,10 +1634,8 @@ impl ComboBox {
 
     /// Single auditable commit function. Called only on explicit user action.
     fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> bool {
-        cx.request_composite_edit(
-            CompositeEditOperation::ObserveAndActivity,
-            CompositeHostContinuation::Combo(CompositeComboContinuation::Resolve { source }),
-        ).is_ok()
+        cx.request_composite_edit(CompositeEditOperation::ObserveAndActivity, CompositeHostContinuation::Combo(CompositeComboContinuation::Resolve { source }))
+            .is_ok()
     }
 
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
@@ -1896,7 +1646,10 @@ impl ComboBox {
         let selected = match self.host_selected_option {
             Some(HostSelectedOption::Observed(id, revision))
                 if self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision)
-                    && self.snapshot.items.iter().any(|(item, _)| *item == id) => Some(id),
+                    && self.snapshot.items.iter().any(|(item, _)| *item == id) =>
+            {
+                Some(id)
+            }
             _ => None,
         };
         Some(crate::core::event_router::host_choice::ChoiceOptions {
@@ -1912,9 +1665,10 @@ impl ComboBox {
 
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     pub(crate) fn select_host_option(&mut self, cx: &mut EventContext, id: OptionId) -> bool {
-        if !self.host_choice_options().is_some_and(|options| {
-            !options.popup_open && options.items.iter().any(|(item, _)| *item == id)
-        }) {
+        if !self
+            .host_choice_options()
+            .is_some_and(|options| !options.popup_open && options.items.iter().any(|(item, _)| *item == id))
+        {
             return false;
         }
         let previous = self.highlighted_id.replace(id);
@@ -1934,10 +1688,10 @@ impl ComboBox {
 
             let text = self.text_field.text();
             let input = ResolverInput {
-                input_text: if text.is_empty() { None } else { Some(text) },
+                input_text:     if text.is_empty() { None } else { Some(text) },
                 highlighted_id: self.highlighted_id,
-                commit_source: source,
-                options: &entries,
+                commit_source:  source,
+                options:        &entries,
             };
 
             self.resolver.resolve(&input)
@@ -1947,23 +1701,13 @@ impl ComboBox {
             ResolverDecision::Commit(value) => {
                 // Reset the real child before publishing the resolver commit.
                 let display_text = match &value {
-                    CommittedValue::ExistingOption(id) => self
-                        .snapshot
-                        .items
-                        .iter()
-                        .find(|(opt_id, _)| *opt_id == *id)
-                        .map(|(_, label)| label.clone()),
+                    CommittedValue::ExistingOption(id) => self.snapshot.items.iter().find(|(opt_id, _)| *opt_id == *id).map(|(_, label)| label.clone()),
                     CommittedValue::CustomValue(text) => Some(text.clone()),
                 };
                 if let Some(text) = display_text {
                     return CompositeHostStep::Final {
-                        operation: CompositeEditOperation::ResetAfterResolverCommit {
-                            text,
-                            select_all: false,
-                        },
-                        continuation: CompositeHostContinuation::Combo(
-                            CompositeComboContinuation::Commit { value },
-                        ),
+                        operation:    CompositeEditOperation::ResetAfterResolverCommit { text, select_all: false },
+                        continuation: CompositeHostContinuation::Combo(CompositeComboContinuation::Commit { value }),
                     };
                 }
                 self.finish_commit(value, cx);
@@ -2003,11 +1747,7 @@ impl ComboBox {
                 CommitCallback::Public(cb) => cb(committed),
                 CommitCallback::FactoryCurrent(cb) => {
                     let value = match committed {
-                        CommittedValue::ExistingOption(id) => self
-                            .option_values
-                            .iter()
-                            .find(|(option_id, _)| option_id == id)
-                            .map(|(_, value)| value.clone()),
+                        CommittedValue::ExistingOption(id) => self.option_values.iter().find(|(option_id, _)| option_id == id).map(|(_, value)| value.clone()),
                         CommittedValue::CustomValue(text) => Some(text.clone()),
                     };
                     if let Some(value) = value {
@@ -2052,12 +1792,7 @@ impl ComboBox {
                 self.highlighted_id = Some(self.snapshot.items[0].0);
             }
             Some(current) => {
-                if let Some(idx) = self
-                    .snapshot
-                    .items
-                    .iter()
-                    .position(|(id, _)| *id == current)
-                {
+                if let Some(idx) = self.snapshot.items.iter().position(|(id, _)| *id == current) {
                     let next = (idx + 1).min(self.snapshot.items.len() - 1);
                     self.highlighted_id = Some(self.snapshot.items[next].0);
                 } else {
@@ -2078,17 +1813,11 @@ impl ComboBox {
                 self.highlighted_id = Some(self.snapshot.items[self.snapshot.items.len() - 1].0);
             }
             Some(current) => {
-                if let Some(idx) = self
-                    .snapshot
-                    .items
-                    .iter()
-                    .position(|(id, _)| *id == current)
-                {
+                if let Some(idx) = self.snapshot.items.iter().position(|(id, _)| *id == current) {
                     let prev = idx.saturating_sub(1);
                     self.highlighted_id = Some(self.snapshot.items[prev].0);
                 } else {
-                    self.highlighted_id =
-                        Some(self.snapshot.items[self.snapshot.items.len() - 1].0);
+                    self.highlighted_id = Some(self.snapshot.items[self.snapshot.items.len() - 1].0);
                 }
             }
         }
@@ -2146,9 +1875,9 @@ impl ComboBox {
         cx.combo_popup_hit().map_or_else(
             || {
                 // Keyboard input can open and navigate before the first overlay.
-                let capacity = cx.widget_viewport_rect().map_or(0, |trigger| {
-                    PopupGeometry::grouped_row_capacity(trigger, cx.viewport_size().1)
-                });
+                let capacity = cx
+                    .widget_viewport_rect()
+                    .map_or(0, |trigger| PopupGeometry::grouped_row_capacity(trigger, cx.viewport_size().1));
                 self.visible_rows().min(capacity)
             },
             |popup| popup.visible_rows,
@@ -2168,12 +1897,7 @@ impl ComboBox {
         let Some(id) = self.highlighted_id else {
             return;
         };
-        let Some(idx) = self
-            .snapshot
-            .items
-            .iter()
-            .position(|(item_id, _)| *item_id == id)
-        else {
+        let Some(idx) = self.snapshot.items.iter().position(|(item_id, _)| *item_id == id) else {
             return;
         };
         self.ensure_popup_item_visible(idx, cx);
@@ -2219,8 +1943,7 @@ impl ComboBox {
         if !self.needs_scrollbar() || width <= 0.0 || height <= 0.0 {
             return None;
         }
-        if (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
-            || self.snapshot.groups.is_some())
+        if (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide || self.snapshot.groups.is_some())
             && width < self.scrollbar_v.config.thickness
         {
             return None;
@@ -2246,18 +1969,14 @@ impl ComboBox {
             ScrollbarState::Normal => appearance.thumb_opacity,
             ScrollbarState::Hovered | ScrollbarState::Pressed => appearance.thumb_hover_opacity,
         };
-        (
-            track.with_alpha(track.a * appearance.track_opacity * fade_alpha),
-            thumb.with_alpha(thumb.a * thumb_opacity * fade_alpha),
-        )
+        (track.with_alpha(track.a * appearance.track_opacity * fade_alpha), thumb.with_alpha(thumb.a * thumb_opacity * fade_alpha))
     }
 
     fn refresh_popup_scrollbar(&mut self) -> bool {
         if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && self.popup_open.get()
             && self.visible_rows() > 0
-            && (self.needs_scrollbar()
-                || (self.snapshot.groups.is_some() && self.grouped_popup_rows.get().is_none()))
+            && (self.needs_scrollbar() || (self.snapshot.groups.is_some() && self.grouped_popup_rows.get().is_none()))
         {
             self.scrollbar_hold_remaining = self.scrollbar_interaction.hold_seconds;
             self.scrollbar_fade_alpha = 1.0;
@@ -2290,16 +2009,10 @@ impl ComboBox {
     }
 
     fn set_popup_scrollbar_hovered(&mut self, hovered: bool, cx: &mut EventContext) {
-        if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide
-            || self.scrollbar_v.dragging
-        {
+        if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide || self.scrollbar_v.dragging {
             return;
         }
-        let state = if hovered {
-            ScrollbarState::Hovered
-        } else {
-            ScrollbarState::Normal
-        };
+        let state = if hovered { ScrollbarState::Hovered } else { ScrollbarState::Normal };
         if self.scrollbar_v.state != state {
             self.scrollbar_v.state = state;
             self.hold_popup_scrollbar(cx);
@@ -2307,26 +2020,18 @@ impl ComboBox {
     }
 
     fn update_popup_scrollbar_hover(&mut self, pe: &PointerEvent, cx: &mut EventContext) {
-        if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide
-            || pe.pointer_type == PointerType::Touch
-            || self.option_press_active
-        {
+        if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide || pe.pointer_type == PointerType::Touch || self.option_press_active {
             return;
         }
         let hovered = cx.combo_popup_hit().is_some_and(|popup| {
-            popup.scrollbar.is_some_and(|bar| {
-                bar.layout.hit_rect.contains(popup.scrollbar_point(pe.global_pos))
-            })
+            popup
+                .scrollbar
+                .is_some_and(|bar| bar.layout.hit_rect.contains(popup.scrollbar_point(pe.global_pos)))
         });
         self.set_popup_scrollbar_hovered(hovered, cx);
     }
 
-    fn press_popup_scrollbar(
-        &mut self,
-        popup: ComboPopupInputGeometry,
-        pe: &PointerEvent,
-        cx: &mut EventContext,
-    ) -> bool {
+    fn press_popup_scrollbar(&mut self, popup: ComboPopupInputGeometry, pe: &PointerEvent, cx: &mut EventContext) -> bool {
         let Some(layout) = popup.drawn_scrollbar() else {
             return false;
         };
@@ -2360,43 +2065,20 @@ impl ComboBox {
         true
     }
 
-    fn popup_row_hit(
-        &self,
-        popup: Option<ComboPopupInputGeometry>,
-        pe: &PointerEvent,
-    ) -> Option<ChoiceDisplayRow> {
+    fn popup_row_hit(&self, popup: Option<ComboPopupInputGeometry>, pe: &PointerEvent) -> Option<ChoiceDisplayRow> {
         self.popup_row_at(popup, pe.local_pos, pe.global_pos)
     }
 
-    pub(crate) fn popup_inert_press_at(
-        &self,
-        popup: Option<ComboPopupInputGeometry>,
-        local: (f32, f32),
-        global: (f32, f32),
-    ) -> bool {
-        popup.is_some_and(|popup| {
-            popup.footer.is_some_and(|footer| footer.contains_point(local.0, local.1))
-        }) || (self.snapshot.groups.is_some()
-            && matches!(
-                self.popup_row_at(popup, local, global),
-                Some(ChoiceDisplayRow::Header(_))
-            ))
+    pub(crate) fn popup_inert_press_at(&self, popup: Option<ComboPopupInputGeometry>, local: (f32, f32), global: (f32, f32)) -> bool {
+        popup.is_some_and(|popup| popup.footer.is_some_and(|footer| footer.contains_point(local.0, local.1)))
+            || (self.snapshot.groups.is_some() && matches!(self.popup_row_at(popup, local, global), Some(ChoiceDisplayRow::Header(_))))
     }
 
-    fn popup_row_at(
-        &self,
-        popup: Option<ComboPopupInputGeometry>,
-        local: (f32, f32),
-        global: (f32, f32),
-    ) -> Option<ChoiceDisplayRow> {
+    fn popup_row_at(&self, popup: Option<ComboPopupInputGeometry>, local: (f32, f32), global: (f32, f32)) -> Option<ChoiceDisplayRow> {
         let popup = popup?;
         let popup_rect = popup.rows;
         let (local_x, local_y) = local;
-        if !(local_x >= popup_rect.x
-            && local_x < popup_rect.right()
-            && local_y >= popup_rect.y
-            && local_y < popup_rect.bottom())
-        {
+        if !(local_x >= popup_rect.x && local_x < popup_rect.right() && local_y >= popup_rect.y && local_y < popup_rect.bottom()) {
             return None;
         }
         let local_row = ((local_y - popup_rect.y) / ROW_HEIGHT) as usize;
@@ -2405,8 +2087,7 @@ impl ComboBox {
         }
         let first = if self.snapshot.groups.is_some() { popup.first_row } else { self.popup_scroll_row };
         let row = self.snapshot.display_row(first + local_row)?;
-        if (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
-            || matches!(row, ChoiceDisplayRow::Header(_)))
+        if (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide || matches!(row, ChoiceDisplayRow::Header(_)))
             && popup
                 .drawn_scrollbar()
                 .is_some_and(|layout| layout.hit_rect.contains(popup.scrollbar_point(global)))
@@ -2417,9 +2098,7 @@ impl ComboBox {
     }
 
     fn refresh_ghost_completion(&mut self, query: &str) {
-        let suffix = self
-            .prefix_preview
-            .ghost_suffix(&self.snapshot.items, query, self.highlighted_id);
+        let suffix = self.prefix_preview.ghost_suffix(&self.snapshot.items, query, self.highlighted_id);
         self.set_ghost_completion(suffix);
     }
 
@@ -2457,10 +2136,7 @@ impl ComboBox {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_popup_local_rect(
-        tree: &crate::core::widget_tree::WidgetTree,
-        node: NodeId,
-    ) -> RectF {
+    pub(crate) fn test_popup_local_rect(tree: &crate::core::widget_tree::WidgetTree, node: NodeId) -> RectF {
         tree.combo_popup_input_geometry(tree.node(node).unwrap().id)
             .map_or(RectF::default(), |popup| popup.rows)
     }
@@ -2476,17 +2152,8 @@ impl WidgetDowncast for ComboBox {
 }
 
 impl ComboBox {
-    fn paint_group_footer(
-        &self,
-        cx: &mut PaintContext,
-        footer: RectF,
-        first_row: usize,
-        colors: &GroupedPopupColors,
-        edge: f32,
-    ) {
-        let Some((label, count)) = self.snapshot.groups.as_ref()
-            .and_then(|groups| groups.context_at(first_row))
-        else {
+    fn paint_group_footer(&self, cx: &mut PaintContext, footer: RectF, first_row: usize, colors: &GroupedPopupColors, edge: f32) {
+        let Some((label, count)) = self.snapshot.groups.as_ref().and_then(|groups| groups.context_at(first_row)) else {
             return;
         };
         cx.scene.begin_clip(footer, None);
@@ -2502,24 +2169,18 @@ impl ComboBox {
         let count_x = footer.right() - padding - count.width;
         if count_x >= left {
             let center_y = footer.y + footer.height * 0.5;
-            cx.scene.push_text_with_backgrounds(
-                &count, count_x, center_y - count.height * 0.5, colors.text,
-                vec![], POPUP_TEXT_LAYER, None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&count, count_x, center_y - count.height * 0.5, colors.text, vec![], POPUP_TEXT_LAYER, None);
             if let Some(title) = shape_group_heading(cx.text_engine, label, size, count_x - padding - left) {
-                cx.scene.push_text_with_backgrounds(
-                    &title, left, center_y - title.height * 0.5, colors.text,
-                    vec![], POPUP_TEXT_LAYER, None,
-                );
+                cx.scene
+                    .push_text_with_backgrounds(&title, left, center_y - title.height * 0.5, colors.text, vec![], POPUP_TEXT_LAYER, None);
             }
         }
         cx.scene.end_clip();
     }
 
     fn frosted_popup_visible(&self) -> bool {
-        self.frosted_glass.is_some()
-            && (self.popup_open.get() || self.popup_presentation.reveal > 0.0)
-            && self.visible_rows() > 0
+        self.frosted_glass.is_some() && (self.popup_open.get() || self.popup_presentation.reveal > 0.0) && self.visible_rows() > 0
     }
 
     fn paint_frosted_control(&self, cx: &mut PaintContext, rect: RectF, layer: ZIndex) {
@@ -2527,12 +2188,7 @@ impl ComboBox {
         let scale = cx.scale_factor;
         let x = snap_to_physical(rect.x, scale);
         let y = snap_to_physical(rect.y, scale);
-        let snapped = RectF::new(
-            x,
-            y,
-            snap_to_physical(rect.right(), scale) - x,
-            snap_to_physical(rect.bottom(), scale) - y,
-        );
+        let snapped = RectF::new(x, y, snap_to_physical(rect.right(), scale) - x, snap_to_physical(rect.bottom(), scale) - y);
         let radius = self
             .input_surface_appearance
             .as_ref()
@@ -2548,12 +2204,8 @@ impl ComboBox {
     fn paint_control(&self, cx: &mut PaintContext, rect: RectF, layer_offset: ZIndex) {
         let t = cx.theme;
         let aw = self.affordance_width;
-        let cell_integrated = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
-        let selected = self
-            .input_surface_appearance
-            .as_ref()
-            .filter(|_| !cell_integrated);
+        let cell_integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let selected = self.input_surface_appearance.as_ref().filter(|_| !cell_integrated);
         let chrome_state = if !self.enabled {
             ControlChromeState::Disabled
         } else if cx.has_capture() {
@@ -2575,9 +2227,12 @@ impl ComboBox {
         // RecessedEditable exception.
         let input_background = self.input_background_state();
         let popup_visible = self.popup_open.get() || self.popup_presentation.reveal > 0.0;
-        let row_hover_face = cell_integrated && cx.cell_editor_row_hovered()
-            && self.enabled && self.input_surface_appearance.is_none()
-            && input_background == InputBgState::Default && !popup_visible;
+        let row_hover_face = cell_integrated
+            && cx.cell_editor_row_hovered()
+            && self.enabled
+            && self.input_surface_appearance.is_none()
+            && input_background == InputBgState::Default
+            && !popup_visible;
         let bg_color = match input_background {
             InputBgState::Default if row_hover_face => t.colors.list.row_hover,
             InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
@@ -2597,13 +2252,7 @@ impl ComboBox {
         let bh = bb - by;
         let snapped = RectF::new(bx, by, bw, bh);
         let radius = selected.map_or_else(
-            || {
-                t.chrome_radius(
-                    ControlChromeCategory::RecessedEditable,
-                    t.geometry.combo_box.radius,
-                    false,
-                )
-            },
+            || t.chrome_radius(ControlChromeCategory::RecessedEditable, t.geometry.combo_box.radius, false),
             |value| value.radius().min(bw.max(0.0) * 0.5).min(bh.max(0.0) * 0.5),
         );
         let edge_thick = if cx.has_capture() || cx.has_focus_cue() {
@@ -2615,21 +2264,14 @@ impl ComboBox {
         let joined = popup_visible
             .then(|| {
                 let geometry = self.popup_geometry(cx, rect, self.paint_visible_rows(cx, rect));
-                if self.snapshot.groups.is_none() {
-                    geometry.snapped(scale)
-                } else {
-                    geometry
-                }
+                if self.snapshot.groups.is_none() { geometry.snapped(scale) } else { geometry }
             })
             .filter(|geometry| geometry.popup.height > 0.0);
-        let surface_corners = joined.map_or(RoundedCorners::uniform(radius), |geometry| {
-            geometry.corners(snapped, radius, edge_thick)
-        });
-        let surface_recipe = (!cell_integrated && selected.is_none() && joined.is_none()
-            && self.frosted_glass.is_none()
-            && input_background == InputBgState::Default)
-            .then(|| t.input_surface_recipe(&style))
-            .flatten();
+        let surface_corners = joined.map_or(RoundedCorners::uniform(radius), |geometry| geometry.corners(snapped, radius, edge_thick));
+        let surface_recipe =
+            (!cell_integrated && selected.is_none() && joined.is_none() && self.frosted_glass.is_none() && input_background == InputBgState::Default)
+                .then(|| t.input_surface_recipe(&style))
+                .flatten();
         let integrated_affordance = (cell_integrated
             && chrome_state == ControlChromeState::Idle
             && !cx.is_focused()
@@ -2642,63 +2284,36 @@ impl ComboBox {
             && input_background == InputBgState::Default)
             .then(|| t.integrated_input_affordance(&style))
             .flatten();
-        let content_layer = layer_offset + LAYER_CONTENT + 2
-            + 4 * u32::from(surface_recipe.is_some());
+        let content_layer = layer_offset + LAYER_CONTENT + 2 + 4 * u32::from(surface_recipe.is_some());
         if cell_integrated {
-            cx.scene
-                .push_rect(snapped, bg_color, layer_offset + 4, None);
+            cx.scene.push_rect(snapped, bg_color, layer_offset + 4, None);
         } else if let Some(value) = selected {
             let prefer_hover_surface = self.hover_surface_on_closed_focus
                 && self.cell_hovered
                 && !popup_visible
                 && chrome_state == ControlChromeState::Focused
-                && cx.appearance_facts().is_some_and(|facts| {
-                    facts.focused() && !facts.keyboard_captured() && !facts.pointer_captured()
-                });
-            let use_active_surface = matches!(
-                chrome_state,
-                ControlChromeState::Captured | ControlChromeState::Focused
-            ) && !prefer_hover_surface;
-            let surface = value.surface_for_interaction(
-                self.cell_hovered,
-                use_active_surface,
-                popup_visible,
-            );
+                && cx
+                    .appearance_facts()
+                    .is_some_and(|facts| facts.focused() && !facts.keyboard_captured() && !facts.pointer_captured());
+            let use_active_surface = matches!(chrome_state, ControlChromeState::Captured | ControlChromeState::Focused) && !prefer_hover_surface;
+            let surface = value.surface_for_interaction(self.cell_hovered, use_active_surface, popup_visible);
             let border = selected_border(value, chrome_state, chrome.border_color);
             let border_layer = if cx.has_capture() || cx.has_focus_cue() {
                 (layer_offset + LAYER_FOCUS) + 1
             } else {
                 (layer_offset + LAYER_CONTENT) + 4
             };
-            if surface
-                .definition()
-                .stops
-                .iter()
-                .any(|stop| stop.color.a > 0.0)
-            {
+            if surface.definition().stops.iter().any(|stop| stop.color.a > 0.0) {
                 let (clip_rect, clip_corners) = joined
                     .and_then(|geometry| geometry.joined_surface_clip(radius, edge_thick))
                     .unwrap_or((snapped, surface_corners));
                 cx.scene.begin_clip(clip_rect, Some(clip_corners));
-                if matches!(
-                    input_background,
-                    InputBgState::Default | InputBgState::Browsing
-                ) {
-                    cx.scene.push_gradient_rect(
-                        snapped,
-                        0.0,
-                        surface.definition(),
-                        layer_offset + LAYER_CONTENT,
-                        cx.scene_key,
-                    );
+                if matches!(input_background, InputBgState::Default | InputBgState::Browsing) {
+                    cx.scene
+                        .push_gradient_rect(snapped, 0.0, surface.definition(), layer_offset + LAYER_CONTENT, cx.scene_key);
                 } else {
                     // A present surface retains validation/loading feedback.
-                    cx.scene.push_rect(
-                        snapped,
-                        bg_color,
-                        layer_offset + LAYER_CONTENT,
-                        cx.scene_key,
-                    );
+                    cx.scene.push_rect(snapped, bg_color, layer_offset + LAYER_CONTENT, cx.scene_key);
                 }
                 cx.scene.end_clip();
             }
@@ -2716,12 +2331,7 @@ impl ComboBox {
                         None,
                     );
                     if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
-                        cx.scene.push_rect(
-                            divider,
-                            value.inner_edge(),
-                            (layer_offset + LAYER_CONTENT) + 1,
-                            None,
-                        );
+                        cx.scene.push_rect(divider, value.inner_edge(), (layer_offset + LAYER_CONTENT) + 1, None);
                     }
                 }
                 if border.a > 0.0 {
@@ -2738,12 +2348,7 @@ impl ComboBox {
                 }
                 cx.scene.end_clip();
             } else {
-                let inner = RectF::new(
-                    bx + edge_thick,
-                    by + edge_thick,
-                    (bw - edge_thick * 2.0).max(0.0),
-                    (bh - edge_thick * 2.0).max(0.0),
-                );
+                let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
                 if value.inner_edge().a > 0.0 {
                     cx.scene.push_border_rounded_rect(
                         inner,
@@ -2755,24 +2360,14 @@ impl ComboBox {
                     );
                 }
                 if border.a > 0.0 {
-                    cx.scene.push_border_rounded_rect(
-                        snapped,
-                        border,
-                        edge_thick,
-                        RoundedCorners::uniform(radius),
-                        border_layer,
-                        None,
-                    );
+                    cx.scene
+                        .push_border_rounded_rect(snapped, border, edge_thick, RoundedCorners::uniform(radius), border_layer, None);
                 }
             }
         } else if let Some(geometry) = joined {
             cx.scene.begin_clip(snapped, None);
-            cx.scene.push_path(
-                geometry.fill_outline(radius, edge_thick),
-                bg_color,
-                layer_offset + 2,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_path(geometry.fill_outline(radius, edge_thick), bg_color, layer_offset + 2, cx.scene_key);
             cx.scene.push_stroked_path(
                 geometry.outline(radius, edge_thick),
                 StrokeParams {
@@ -2791,61 +2386,30 @@ impl ComboBox {
                 path.line_to(divider.right(), divider.bottom());
                 path.line_to(divider.x, divider.bottom());
                 path.close();
-                cx.scene
-                    .push_path(path, neutral, (layer_offset + LAYER_CONTENT) + 1, None);
+                cx.scene.push_path(path, neutral, (layer_offset + LAYER_CONTENT) + 1, None);
             }
             cx.scene.end_clip();
         } else if let Some(recipe) = &surface_recipe {
             let (offset, blur, color) = t.control_contact_shadow();
-            cx.paint_drop_shadow_spread(
-                snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT,
-            );
-            cx.scene.push_rounded_rect(
-                snapped, chrome.border_color, RoundedCorners::uniform(radius),
-                layer_offset + LAYER_CONTENT + 1, None,
-            );
-            let inner = RectF::new(
-                bx + edge_thick, by + edge_thick,
-                (bw - 2.0 * edge_thick).max(0.0), (bh - 2.0 * edge_thick).max(0.0),
-            );
-            cx.scene.push_gradient_rect(inner, (radius - edge_thick).max(0.0),
-                &recipe.inner_edge, layer_offset + LAYER_CONTENT + 2, cx.scene_key);
+            cx.paint_drop_shadow_spread(snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT);
+            cx.scene
+                .push_rounded_rect(snapped, chrome.border_color, RoundedCorners::uniform(radius), layer_offset + LAYER_CONTENT + 1, None);
+            let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - 2.0 * edge_thick).max(0.0), (bh - 2.0 * edge_thick).max(0.0));
+            cx.scene
+                .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, layer_offset + LAYER_CONTENT + 2, cx.scene_key);
             let inset = edge_thick + one_px;
-            let face = RectF::new(
-                bx + inset, by + inset,
-                (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0),
-            );
-            cx.scene.push_gradient_rect(face, (radius - inset).max(0.0),
-                &recipe.face, layer_offset + LAYER_CONTENT + 3, None);
+            let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0));
+            cx.scene
+                .push_gradient_rect(face, (radius - inset).max(0.0), &recipe.face, layer_offset + LAYER_CONTENT + 3, None);
         } else {
-            cx.scene.push_rounded_rect(
-                snapped,
-                chrome.border_color,
-                RoundedCorners::uniform(radius),
-                layer_offset + 2,
-                None,
-            );
-            let inset_rect = RectF::new(
-                bx + edge_thick,
-                by + edge_thick,
-                (bw - edge_thick * 2.0).max(0.0),
-                (bh - edge_thick * 2.0).max(0.0),
-            );
-            cx.scene.push_rounded_rect(
-                inset_rect,
-                style.inner_edge,
-                RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-                layer_offset + 3,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rounded_rect(snapped, chrome.border_color, RoundedCorners::uniform(radius), layer_offset + 2, None);
+            let inset_rect = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
+            cx.scene
+                .push_rounded_rect(inset_rect, style.inner_edge, RoundedCorners::uniform((radius - edge_thick).max(0.0)), layer_offset + 3, cx.scene_key);
             let inset = edge_thick + one_px;
             cx.scene.push_rounded_rect(
-                RectF::new(
-                    bx + inset,
-                    by + inset,
-                    (bw - 2.0 * inset).max(0.0),
-                    (bh - 2.0 * inset).max(0.0),
-                ),
+                RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0)),
                 bg_color,
                 RoundedCorners::uniform((radius - inset).max(0.0)),
                 layer_offset + 4,
@@ -2853,31 +2417,13 @@ impl ComboBox {
             );
         }
 
-        let inset = if cell_integrated {
-            0.0
-        } else {
-            edge_thick + one_px
-        };
+        let inset = if cell_integrated { 0.0 } else { edge_thick + one_px };
         let left = snap_to_physical(rect.right() - aw, scale);
-        let inner_radius = if cell_integrated {
-            0.0
-        } else {
-            (radius - inset).max(0.0)
-        };
-        let affordance = RectF::new(
-            left,
-            by + inset,
-            (br - inset - left).max(0.0),
-            (bh - 2.0 * inset).max(0.0),
-        );
+        let inner_radius = if cell_integrated { 0.0 } else { (radius - inset).max(0.0) };
+        let affordance = RectF::new(left, by + inset, (br - inset - left).max(0.0), (bh - 2.0 * inset).max(0.0));
         if let Some(value) = selected {
             if value.affordance().a > 0.0 {
-                let inner = RectF::new(
-                    bx + inset,
-                    by + inset,
-                    (bw - inset * 2.0).max(0.0),
-                    (bh - inset * 2.0).max(0.0),
-                );
+                let inner = RectF::new(bx + inset, by + inset, (bw - inset * 2.0).max(0.0), (bh - inset * 2.0).max(0.0));
                 let corners = RoundedCorners {
                     tl: (surface_corners.tl - inset).max(0.0),
                     tr: (surface_corners.tr - inset).max(0.0),
@@ -2885,38 +2431,20 @@ impl ComboBox {
                     br: (surface_corners.br - inset).max(0.0),
                 };
                 cx.scene.begin_clip(inner, Some(corners));
-                cx.scene.push_rect(
-                    affordance,
-                    value.affordance(),
-                    (layer_offset + LAYER_CONTENT) + 3,
-                    None,
-                );
+                cx.scene.push_rect(affordance, value.affordance(), (layer_offset + LAYER_CONTENT) + 3, None);
                 cx.scene.end_clip();
             }
-        } else if let Some(gradient) = surface_recipe.as_ref().map(|recipe| &recipe.affordance)
-            .or(integrated_affordance.as_ref())
-        {
+        } else if let Some(gradient) = surface_recipe.as_ref().map(|recipe| &recipe.affordance).or(integrated_affordance.as_ref()) {
             cx.scene.begin_clip(affordance, None);
-            let rounded_affordance = RectF::new(left - inner_radius, by + inset,
-                affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
-            cx.scene.push_gradient_rect(
-                rounded_affordance,
-                inner_radius,
-                gradient,
-                layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated),
-                None,
-            );
+            let rounded_affordance = RectF::new(left - inner_radius, by + inset, affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
+            cx.scene
+                .push_gradient_rect(rounded_affordance, inner_radius, gradient, layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated), None);
             cx.scene.end_clip();
         } else {
             // Clip the supported uniform rounding to keep the joined left seam flush.
             cx.scene.begin_clip(affordance, None);
             cx.scene.push_rounded_rect(
-                RectF::new(
-                    left - inner_radius,
-                    by + inset,
-                    affordance.width + inner_radius,
-                    (bh - 2.0 * inset).max(0.0),
-                ),
+                RectF::new(left - inner_radius, by + inset, affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0)),
                 if row_hover_face { t.colors.list.row_hover } else { style.affordance },
                 RoundedCorners::uniform(inner_radius),
                 (layer_offset + LAYER_CONTENT) + 3,
@@ -2927,19 +2455,12 @@ impl ComboBox {
 
         // 2. Text area.
         let leading_width = self.leading_width;
-        let text_rect = RectF::new(
-            rect.x + leading_width,
-            rect.y,
-            (rect.width - aw - leading_width).max(0.0),
-            rect.height,
-        );
+        let text_rect = RectF::new(rect.x + leading_width, rect.y, (rect.width - aw - leading_width).max(0.0), rect.height);
         if let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id)) {
             let padding = t.geometry.text_field.padding_x;
             let size = self
                 .leading_icon_size
-                .map_or(t.typography.input_font_size, |_| {
-                    (leading_width - padding).max(0.0)
-                })
+                .map_or(t.typography.input_font_size, |_| (leading_width - padding).max(0.0))
                 .min((rect.height - t.geometry.text_field.padding_y * 2.0).max(0.0))
                 .min((rect.width - aw - padding * 2.0).max(0.0));
             if size > 0.0 {
@@ -2958,34 +2479,17 @@ impl ComboBox {
         }
         if !self.text_input_enabled {
             let padding_x = t.geometry.text_field.padding_x;
-            let text_viewport = RectF::new(
-                text_rect.x + padding_x,
-                text_rect.y,
-                (text_rect.width - padding_x * 2.0).max(0.0),
-                text_rect.height,
-            );
+            let text_viewport = RectF::new(text_rect.x + padding_x, text_rect.y, (text_rect.width - padding_x * 2.0).max(0.0), text_rect.height);
             cx.scene.begin_clip(text_viewport, None);
             let value = self.text_field.text();
             if !value.is_empty() {
                 let font_size = t.typography.font_size;
                 let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        rect.height,
-                        metrics.ascent,
-                        metrics.descent,
-                        t.typography.baseline_offset,
-                    );
+                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
                 let text_y = baseline_y - metrics.ascent;
                 let run = cx.text_engine.shape(value, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    text_viewport.x,
-                    text_y,
-                    chrome.content_color,
-                    content_layer,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw(&run, text_viewport.x, text_y, chrome.content_color, content_layer, cx.scene);
             }
             cx.scene.end_clip();
         }
@@ -2993,25 +2497,14 @@ impl ComboBox {
         // 2b. Ghost completion (visual only — muted suffix after typed text, not part of value)
         if self.popup_open.get() {
             if let Some(ref ghost) = self.ghost_completion {
-                let font_size = if self.text_input_enabled {
-                    t.typography.input_font_size
-                } else {
-                    t.typography.font_size
-                };
+                let font_size = if self.text_input_enabled { t.typography.input_font_size } else { t.typography.font_size };
                 let text_padding = t.geometry.text_field.padding_x;
                 let input_run = cx.text_engine.shape(self.text_field.text(), font_size);
                 let ghost_run = cx.text_engine.shape(ghost, font_size);
                 let ghost_x = text_rect.x + text_padding + input_run.width;
                 let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &ghost_run,
-                    ghost_x,
-                    ghost_y,
-                    t.colors.typography.muted,
-                    vec![],
-                    content_layer,
-                    None,
-                );
+                cx.scene
+                    .push_text_with_backgrounds(&ghost_run, ghost_x, ghost_y, t.colors.typography.muted, vec![], content_layer, None);
             }
         }
 
@@ -3019,8 +2512,7 @@ impl ComboBox {
         // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
         //
         // Details remain above the face and its compartment across pipelines.
-        let affordance_layer = (layer_offset + LAYER_CONTENT) + 4
-            + 2 * u32::from(surface_recipe.is_some());
+        let affordance_layer = (layer_offset + LAYER_CONTENT) + 4 + 2 * u32::from(surface_recipe.is_some());
         let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
         // Keep the divider inside the editable body. When focused/captured,
         // the outer shell thickens; a full-height separator would cut through
@@ -3041,9 +2533,9 @@ impl ComboBox {
 
         // 4. Chevron centered in the existing affordance.
         let aff_rect = RectF {
-            x: rect.x + rect.width - aw,
-            y: rect.y,
-            width: aw,
+            x:      rect.x + rect.width - aw,
+            y:      rect.y,
+            width:  aw,
             height: rect.height,
         };
         let center_x = aff_rect.x + aff_rect.width * 0.5;
@@ -3052,10 +2544,7 @@ impl ComboBox {
         // An explicitly absent perimeter uses the existing caret as the one
         // current-owner cue. It never clears or mirrors framework authority.
         let borderless_cue = !cell_integrated
-            && selected.is_some_and(|value| {
-                value.focus_colors().is_some()
-                    && selected_border(value, chrome_state, chrome.border_color).a == 0.0
-            });
+            && selected.is_some_and(|value| value.focus_colors().is_some() && selected_border(value, chrome_state, chrome.border_color).a == 0.0);
         let indicator_width = if borderless_cue {
             match chrome_state {
                 ControlChromeState::Focused => 1.875,
@@ -3086,39 +2575,22 @@ impl ComboBox {
         arrow.move_to(center_x - extents.width, center_y - tip);
         arrow.line_to(center_x, center_y + tip);
         arrow.line_to(center_x + extents.width, center_y - tip);
-        cx.scene.push_stroked_path(
-            arrow,
-            stroke,
-            chrome.content_color,
-            affordance_layer,
-            None,
-        );
+        cx.scene.push_stroked_path(arrow, stroke, chrome.content_color, affordance_layer, None);
 
         // The selected perimeter or caret above is the complete owner cue.
     }
 }
 
 impl Widget for ComboBox {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
             let geom = cx.theme.geometry.text_field;
-            let metrics = cx
-                .text_engine
-                .font_metrics(cx.theme.typography.input_font_size);
-            let line_height = crate::core::text_engine::compute_control_line_height(
-                cx.theme.typography.line_height,
-                &metrics,
-                cx.theme.typography.baseline_offset,
-            );
+            let metrics = cx.text_engine.font_metrics(cx.theme.typography.input_font_size);
+            let line_height =
+                crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
             let height = geom.padding_y * 2.0 + line_height;
-            let leading_width =
-                self.leading_width_for(Size::new(f32::INFINITY, height), cx.theme);
+            let leading_width = self.leading_width_for(Size::new(f32::INFINITY, height), cx.theme);
             let req = crate::core::layout::ControlPartsRequirements {
                 leading: Default::default(),
                 trailing: Default::default(),
@@ -3130,17 +2602,12 @@ impl Widget for ComboBox {
         }
         self.affordance_width = affordance_width;
         self.input_font_size = cx.theme.typography.input_font_size;
-        let measured_leading_width = self.leading_width_for(
-            Size::new(constraints.max_width, constraints.max_height),
-            cx.theme,
-        );
+        let measured_leading_width = self.leading_width_for(Size::new(constraints.max_width, constraints.max_height), cx.theme);
         let text_constraints = Constraints {
             max_width: (constraints.max_width - affordance_width - measured_leading_width).max(0.0),
             ..constraints
         };
-        let result = self
-            .text_field
-            .layout(cx, text_constraints, measured_leading_width, 0.0);
+        let result = self.text_field.layout(cx, text_constraints, measured_leading_width, 0.0);
 
         // ComboBox natural width: measure widest option to determine
         // the minimum text area needed. This is the PREFERRED width
@@ -3148,11 +2615,16 @@ impl Widget for ComboBox {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let font_size = cx.theme.typography.font_size;
 
-        let widest_item = self.snapshot.items.iter()
+        let widest_item = self
+            .snapshot
+            .items
+            .iter()
             .map(|(_, label)| cx.text_engine.measure(label, font_size).0)
             .fold(0.0_f32, f32::max);
         let widest_option_width = self.snapshot.groups.as_ref().map_or(widest_item, |groups| {
-            groups.boundaries().iter()
+            groups
+                .boundaries()
+                .iter()
                 .map(|(_, title)| cx.text_engine.measure(title, font_size * GROUP_HEADER_FONT_SCALE).0 + GROUP_HEADER_INSET)
                 .fold(widest_item + GROUP_ITEM_INSET, f32::max)
         });
@@ -3160,11 +2632,7 @@ impl Widget for ComboBox {
         // Also consider the current input text width
         let input_text = self.text_field.text();
         let input_width = if !input_text.is_empty() {
-            let input_font_size = if self.text_input_enabled {
-                self.input_font_size
-            } else {
-                font_size
-            };
+            let input_font_size = if self.text_input_enabled { self.input_font_size } else { font_size };
             let (w, _) = cx.text_engine.measure(input_text, input_font_size);
             w
         } else {
@@ -3182,16 +2650,14 @@ impl Widget for ComboBox {
         // Filling also keeps the control width stable across popup open/close
         // and focus changes, instead of collapsing to content between states.
         let text_area = content_width.max(MIN_TEXT_AREA);
-        let leading_width =
-            self.leading_width_for(Size::new(f32::INFINITY, result.size.height), cx.theme);
+        let leading_width = self.leading_width_for(Size::new(f32::INFINITY, result.size.height), cx.theme);
         let intrinsic_width = text_padding * 2.0 + text_area + affordance_width + leading_width;
         let natural_width = if constraints.max_width.is_finite() {
             constraints.max_width.max(constraints.min_width)
         } else {
             intrinsic_width.max(constraints.min_width)
         };
-        let leading_width =
-            self.leading_width_for(Size::new(natural_width, result.size.height), cx.theme);
+        let leading_width = self.leading_width_for(Size::new(natural_width, result.size.height), cx.theme);
         self.leading_width = leading_width;
 
         // After computing the final input field dimensions, re-lay out the
@@ -3201,8 +2667,7 @@ impl Widget for ComboBox {
         // (boundaries, content_width, etc.) cannot find a stale cache.
         let field_width = (natural_width - affordance_width - leading_width).max(0.0);
         let field_constraints = Constraints::tight(Size::new(field_width, result.size.height));
-        self.text_field
-            .layout(cx, field_constraints, leading_width, 0.0);
+        self.text_field.layout(cx, field_constraints, leading_width, 0.0);
 
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
@@ -3248,48 +2713,31 @@ impl Widget for ComboBox {
         }
         let first_row = self.first_popup_row(visible_rows);
         let hit_geometry = self.popup_geometry(cx, rect, visible_rows);
-        let geometry = if visual_rect == rect {
-            hit_geometry
-        } else {
-            self.popup_geometry(cx, visual_rect, visible_rows)
-        };
+        let geometry = if visual_rect == rect { hit_geometry } else { self.popup_geometry(cx, visual_rect, visible_rows) };
         let geometry = if grouped { geometry } else { geometry.snapped(cx.scale_factor) };
         let popup_rect = geometry.popup;
         let (body, footer) = geometry.body_and_footer(grouped);
         let (hit_body, hit_footer) = hit_geometry.body_and_footer(grouped);
         let full_popup_height = hit_geometry.full_height;
-        let screen_rect = RectF::new(
-            rect.x - scroll_x,
-            rect.y - scroll_y,
-            rect.width,
-            rect.height,
-        );
-        let popup_screen_rect = RectF::new(
-            hit_geometry.popup.x - scroll_x,
-            hit_geometry.popup.y - scroll_y,
-            hit_geometry.popup.width,
-            hit_geometry.popup.height,
-        );
+        let screen_rect = RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height);
+        let popup_screen_rect =
+            RectF::new(hit_geometry.popup.x - scroll_x, hit_geometry.popup.y - scroll_y, hit_geometry.popup.width, hit_geometry.popup.height);
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
         let group_colors = grouped.then(|| GroupedPopupColors::from_theme(cx.theme));
         let auto_hide = self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide;
         let scrollbar_layout = self.popup_scrollbar_layout(body);
-        let fade_alpha = if auto_hide {
-            self.scrollbar_fade_alpha
-        } else {
-            1.0
-        };
+        let fade_alpha = if auto_hide { self.scrollbar_fade_alpha } else { 1.0 };
         let (track, thumb) = self.popup_scrollbar_colors(cx.theme, fade_alpha);
         let draw_scrollbar = track.a > 0.0 || thumb.a > 0.0;
         if let Some(revision) = self.popup_input_revision() {
             // Retain the same row window and scrollbar layout used by Paint.
             cx.register_combo_popup_hit(
                 OverlayHitRegion {
-                    abs_rect: popup_screen_rect,
+                    abs_rect:       popup_screen_rect,
                     owner_abs_rect: screen_rect,
-                    widget_id: tree_widget_id,
+                    widget_id:      tree_widget_id,
                 },
                 revision,
                 ComboPopupInputGeometry {
@@ -3302,10 +2750,7 @@ impl Widget for ComboBox {
                     footer: hit_footer.map(|footer| footer.translate(-rect.x, -rect.y)),
                     visible_rows,
                     first_row,
-                    scrollbar: scrollbar_layout.map(|layout| ComboPopupScrollbar {
-                        layout,
-                        drawn: draw_scrollbar,
-                    }),
+                    scrollbar: scrollbar_layout.map(|layout| ComboPopupScrollbar { layout, drawn: draw_scrollbar }),
                     scroll_offset: (scroll_x, scroll_y),
                 },
             );
@@ -3322,11 +2767,8 @@ impl Widget for ComboBox {
         let selected = self.input_surface_appearance.as_ref();
         let radius = selected.map_or_else(
             || {
-                cx.theme.chrome_radius(
-                    ControlChromeCategory::RecessedEditable,
-                    cx.theme.geometry.combo_box.radius,
-                    false,
-                )
+                cx.theme
+                    .chrome_radius(ControlChromeCategory::RecessedEditable, cx.theme.geometry.combo_box.radius, false)
             },
             |value| {
                 value
@@ -3342,7 +2784,8 @@ impl Widget for ComboBox {
         } else {
             ControlChromeState::Idle
         };
-        let style = if selected.is_none() && self.frosted_glass.is_none()
+        let style = if selected.is_none()
+            && self.frosted_glass.is_none()
             && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
         {
             cx.theme.ordinary_input_chrome(chrome_state)
@@ -3350,15 +2793,9 @@ impl Widget for ComboBox {
             cx.theme.input_chrome(chrome_state)
         };
         let chrome = style.chrome;
-        let popup_surface = selected.map_or(
-            cx.theme.colors.surfaces.content,
-            InputSurfaceAppearance::popup_surface,
-        );
-        let popup_highlight =
-            selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
-        let border = selected.map_or(chrome.border_color, |value| {
-            selected_border(value, chrome_state, chrome.border_color)
-        });
+        let popup_surface = selected.map_or(cx.theme.colors.surfaces.content, InputSurfaceAppearance::popup_surface);
+        let popup_highlight = selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
+        let border = selected.map_or(chrome.border_color, |value| selected_border(value, chrome_state, chrome.border_color));
         let edge = if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
         } else {
@@ -3366,27 +2803,19 @@ impl Widget for ComboBox {
         };
         let text_viewport = if grouped {
             let left = popup_rect.x + text_padding.max(edge);
-            let right = scrollbar_layout.map_or(popup_rect.right() - edge, |layout| {
-                layout.track.x.min(layout.hit_rect.x)
-            }) - text_padding;
+            let right = scrollbar_layout.map_or(popup_rect.right() - edge, |layout| layout.track.x.min(layout.hit_rect.x)) - text_padding;
             Some(RectF::new(left, body.y, (right - left).max(0.0), body.height))
         } else {
             auto_hide.then(|| {
                 let right = scrollbar.map_or(popup_rect.right(), |layout| layout.track.x);
-                RectF::new(
-                    popup_rect.x + text_padding,
-                    popup_rect.y,
-                    (right - popup_rect.x - 2.0 * text_padding).max(0.0),
-                    popup_rect.height,
-                )
+                RectF::new(popup_rect.x + text_padding, popup_rect.y, (right - popup_rect.x - 2.0 * text_padding).max(0.0), popup_rect.height)
             })
         };
         let corners = geometry.corners(popup_rect, radius, edge);
         let joined_fill_clip = selected.and_then(|_| geometry.joined_surface_clip(radius, edge));
         let (fill_rect, fill_corners) = joined_fill_clip.unwrap_or((popup_rect, corners));
         if let Some(glass) = &self.frosted_glass {
-            let (glass_rect, glass_corners) = joined_fill_clip
-                .expect("frosted ComboBox requires an aligned MatchTrigger attachment");
+            let (glass_rect, glass_corners) = joined_fill_clip.expect("frosted ComboBox requires an aligned MatchTrigger attachment");
             cx.scene
                 .push_frosted_glass(glass_rect, glass_corners, glass, POPUP_SURFACE_LAYER, None)
                 .expect("admitted frosted ComboBox geometry/sink");
@@ -3399,12 +2828,8 @@ impl Widget for ComboBox {
             // Keep the default path unchanged. In the selected aligned case,
             // row quads alone own the fill: a hard-clipped Path behind their AA
             // edges would produce a second, wider-looking silhouette.
-            cx.scene.push_path(
-                geometry.fill_outline(radius, edge),
-                popup_surface,
-                POPUP_SURFACE_LAYER,
-                None,
-            );
+            cx.scene
+                .push_path(geometry.fill_outline(radius, edge), popup_surface, POPUP_SURFACE_LAYER, None);
         }
         for i in 0..visible_rows {
             let Some(row) = self.snapshot.display_row(first_row + i) else {
@@ -3418,16 +2843,8 @@ impl Widget for ComboBox {
             }
 
             let (label, text_color, item_index) = match row {
-                ChoiceDisplayRow::Header(heading) => (
-                    self.snapshot.groups.as_ref().unwrap().title(heading),
-                    group_colors.as_ref().unwrap().text,
-                    None,
-                ),
-                ChoiceDisplayRow::Item(item_index) => (
-                    self.snapshot.items[item_index].1.as_str(),
-                    list_colors.text,
-                    Some(item_index),
-                ),
+                ChoiceDisplayRow::Header(heading) => (self.snapshot.groups.as_ref().unwrap().title(heading), group_colors.as_ref().unwrap().text, None),
+                ChoiceDisplayRow::Item(item_index) => (self.snapshot.items[item_index].1.as_str(), list_colors.text, Some(item_index)),
             };
 
             let heading = match row {
@@ -3457,17 +2874,13 @@ impl Widget for ComboBox {
             // path, with explicit strict ordering below the original text.
             let bg_color = if heading.is_some() {
                 group_colors.as_ref().unwrap().heading
-            } else if item_index
-                .is_some_and(|item| self.highlighted_id == Some(self.snapshot.items[item].0))
-            {
+            } else if item_index.is_some_and(|item| self.highlighted_id == Some(self.snapshot.items[item].0)) {
                 if joined_fill_clip.is_some() {
                     // Compose the common tint and its highlight in linear RGBA
                     // before applying the exterior coverage exactly once.
                     let alpha = popup_highlight.a + popup_surface.a * (1.0 - popup_highlight.a);
                     if alpha > 0.0 {
-                        popup_surface
-                            .lerp(popup_highlight, popup_highlight.a / alpha)
-                            .with_alpha(alpha)
+                        popup_surface.lerp(popup_highlight, popup_highlight.a / alpha).with_alpha(alpha)
                     } else {
                         Color::TRANSPARENT
                     }
@@ -3477,12 +2890,8 @@ impl Widget for ComboBox {
             } else {
                 popup_surface
             };
-            cx.scene.push_rect(
-                RectF::new(popup_rect.x, row_y, popup_rect.width, row_bg_height),
-                bg_color,
-                POPUP_ROW_LAYER,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(popup_rect.x, row_y, popup_rect.width, row_bg_height), bg_color, POPUP_ROW_LAYER, None);
             if let (Some(heading), Some(colors)) = (heading, &group_colors) {
                 let top = row_y.max(popup_rect.y + edge);
                 let top = snap_to_physical(top - scroll_y, cx.scale_factor) + scroll_y;
@@ -3494,15 +2903,15 @@ impl Widget for ComboBox {
                     let mut marker_top = top;
                     if heading > 0 {
                         let height = (2.0 * cx.one_px()).min(bottom - top);
-                        cx.scene.push_rect(
-                            RectF::new(x, top, width, height), colors.rule, POPUP_MATCH_LAYER, None,
-                        );
+                        cx.scene.push_rect(RectF::new(x, top, width, height), colors.rule, POPUP_MATCH_LAYER, None);
                         marker_top += height;
                     }
                     if marker_top < bottom {
                         cx.scene.push_rect(
                             RectF::new(x, marker_top, GROUP_HEADER_MARKER_WIDTH.min(width), bottom - marker_top),
-                            colors.rule, POPUP_MATCH_LAYER, None,
+                            colors.rule,
+                            POPUP_MATCH_LAYER,
+                            None,
                         );
                     }
                     cx.scene.end_clip();
@@ -3510,28 +2919,14 @@ impl Widget for ComboBox {
             }
 
             // Match highlight: background span on the matched substring
-            if let Some(&(m_off, m_len)) =
-                item_index.and_then(|item| self.snapshot.match_ranges.get(item))
-            {
-                if m_len > 0
-                    && m_off + m_len <= label.len()
-                    && label.is_char_boundary(m_off)
-                    && label.is_char_boundary(m_off + m_len)
-                {
+            if let Some(&(m_off, m_len)) = item_index.and_then(|item| self.snapshot.match_ranges.get(item)) {
+                if m_len > 0 && m_off + m_len <= label.len() && label.is_char_boundary(m_off) && label.is_char_boundary(m_off + m_len) {
                     let prefix_run = cx.text_engine.shape(&label[..m_off], font_size);
-                    let match_run = cx
-                        .text_engine
-                        .shape(&label[m_off..m_off + m_len], font_size);
+                    let match_run = cx.text_engine.shape(&label[m_off..m_off + m_len], font_size);
                     let match_x = text_x + prefix_run.width;
-                    let match_width = text_viewport.map_or(match_run.width, |viewport| {
-                        match_run.width.min((viewport.right() - match_x).max(0.0))
-                    });
-                    cx.scene.push_rect(
-                        RectF::new(match_x, row_y, match_width, row_bg_height),
-                        style.selection.with_alpha(0.25),
-                        POPUP_MATCH_LAYER,
-                        None,
-                    );
+                    let match_width = text_viewport.map_or(match_run.width, |viewport| match_run.width.min((viewport.right() - match_x).max(0.0)));
+                    cx.scene
+                        .push_rect(RectF::new(match_x, row_y, match_width, row_bg_height), style.selection.with_alpha(0.25), POPUP_MATCH_LAYER, None);
                 }
             }
 
@@ -3546,15 +2941,8 @@ impl Widget for ComboBox {
             }
             if let Some(run) = run {
                 let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &run,
-                    text_x,
-                    text_y,
-                    text_color,
-                    vec![],
-                    POPUP_TEXT_LAYER,
-                    None,
-                );
+                cx.scene
+                    .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], POPUP_TEXT_LAYER, None);
             }
             if text_viewport.is_some() {
                 cx.scene.end_clip();
@@ -3605,15 +2993,8 @@ impl Widget for ComboBox {
                     PointerEventKind::Move => {
                         let (_, global_y) = pe.global_pos;
                         let scroll_px = self.scrollbar_v.update_drag(global_y);
-                        let max_scroll_rows = self
-                            .snapshot
-                            .display_len()
-                            .saturating_sub(self.input_visible_rows(cx));
-                        let row = (scroll_px / ROW_HEIGHT)
-                            .round()
-                            .max(0.0)
-                            .min(max_scroll_rows as f32)
-                            as usize;
+                        let max_scroll_rows = self.snapshot.display_len().saturating_sub(self.input_visible_rows(cx));
+                        let row = (scroll_px / ROW_HEIGHT).round().max(0.0).min(max_scroll_rows as f32) as usize;
                         self.scroll_popup_to(row, cx);
                         return true;
                     }
@@ -3640,12 +3021,7 @@ impl Widget for ComboBox {
         let text_right = control.width - self.affordance_width;
         let popup_hit = cx.combo_popup_hit();
         if let Event::Pointer(pe) = event
-            && matches!(
-                pe.kind,
-                PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick
-            )
+            && matches!(pe.kind, PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick)
             && self.popup_inert_press_at(popup_hit, pe.local_pos, pe.global_pos)
         {
             // The popup owns this press without arming a choice.
@@ -3653,21 +3029,14 @@ impl Widget for ComboBox {
         }
         if self.text_input_enabled {
             if let Event::Pointer(pe) = event {
-                if pe.local_pos.0 >= 0.0
-                    && pe.local_pos.0 < text_right
-                    && pe.local_pos.1 >= 0.0
-                    && pe.local_pos.1 < control.height
-                {
+                if pe.local_pos.0 >= 0.0 && pe.local_pos.0 < text_right && pe.local_pos.1 >= 0.0 && pe.local_pos.1 < control.height {
                     cx.request_cursor(crate::core::event::CursorIcon::Text);
                 }
             }
         }
 
         match event {
-            Event::Key(ke)
-                if ke.is_down
-                    && cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture =>
-            {
+            Event::Key(ke) if ke.is_down && cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture => {
                 match ke.key_code {
                     // Loading guards: Enter commits text if allow_custom_value, nav keys are no-op.
                     KeyCode::Enter if self.loading => {
@@ -3676,16 +3045,7 @@ impl Widget for ComboBox {
                         }
                         true
                     }
-                    KeyCode::Down
-                    | KeyCode::Up
-                    | KeyCode::PageDown
-                    | KeyCode::PageUp
-                    | KeyCode::Home
-                    | KeyCode::End
-                        if self.loading =>
-                    {
-                        true
-                    }
+                    KeyCode::Down | KeyCode::Up | KeyCode::PageDown | KeyCode::PageUp | KeyCode::Home | KeyCode::End if self.loading => true,
                     KeyCode::Enter => {
                         if !self.popup_open.get() {
                             // Control surface focused + popup closed → open popup (if content exists)
@@ -3747,12 +3107,7 @@ impl Widget for ComboBox {
                         let last = self.snapshot.items.len() - 1;
                         let idx = self
                             .highlighted_id
-                            .and_then(|id| {
-                                self.snapshot
-                                    .items
-                                    .iter()
-                                    .position(|(item_id, _)| *item_id == id)
-                            })
+                            .and_then(|id| self.snapshot.items.iter().position(|(item_id, _)| *item_id == id))
                             .unwrap_or(0);
                         let target = (idx + visible).min(last);
                         self.highlighted_id = Some(self.snapshot.items[target].0);
@@ -3768,12 +3123,7 @@ impl Widget for ComboBox {
                         let visible = self.input_visible_rows(cx);
                         let idx = self
                             .highlighted_id
-                            .and_then(|id| {
-                                self.snapshot
-                                    .items
-                                    .iter()
-                                    .position(|(item_id, _)| *item_id == id)
-                            })
+                            .and_then(|id| self.snapshot.items.iter().position(|(item_id, _)| *item_id == id))
                             .unwrap_or(0);
                         let target = idx.saturating_sub(visible);
                         self.highlighted_id = Some(self.snapshot.items[target].0);
@@ -3803,10 +3153,7 @@ impl Widget for ComboBox {
                         true
                     }
                     KeyCode::Character(_) | KeyCode::Space | KeyCode::Unknown
-                        if !ke.modifiers.ctrl
-                            && !ke.modifiers.alt
-                            && !ke.modifiers.meta
-                            && self.active_type_to_select().is_some() =>
+                        if !ke.modifiers.ctrl && !ke.modifiers.alt && !ke.modifiers.meta && self.active_type_to_select().is_some() =>
                     {
                         // Consuming this key would suppress the platform's
                         // paired TextInput, which carries the actual text.
@@ -3827,18 +3174,13 @@ impl Widget for ComboBox {
                 }
 
                 if let Some(match_prefix) = self.active_type_to_select() {
-                    if te.text.is_empty()
-                        || te.modifiers.ctrl
-                        || te.modifiers.alt
-                        || te.modifiers.meta
-                    {
+                    if te.text.is_empty() || te.modifiers.ctrl || te.modifiers.alt || te.modifiers.meta {
                         return false;
                     }
                     let Some(id) = match_prefix(&te.text, &self.snapshot.entries()) else {
                         return false;
                     };
-                    let Some(idx) = self.snapshot.items.iter().position(|(option, _)| *option == id)
-                    else {
+                    let Some(idx) = self.snapshot.items.iter().position(|(option, _)| *option == id) else {
                         return false;
                     };
                     let previous = (self.highlighted_id, self.popup_scroll_row);
@@ -3876,18 +3218,12 @@ impl Widget for ComboBox {
                     return true;
                 }
 
-                let typing = !te.text.is_empty()
-                    && !te.modifiers.ctrl
-                    && !te.modifiers.alt
-                    && !te.modifiers.meta;
+                let typing = !te.text.is_empty() && !te.modifiers.ctrl && !te.modifiers.alt && !te.modifiers.meta;
                 if typing {
                     // Restore editing eligibility before the engine delegates this input.
                     self.focus_zone = PopupFocusZone::TextInput;
                 }
-                self.forward_text(
-                    cx,
-                    typing && (self.type_to_search || self.search_harness.is_some()),
-                )
+                self.forward_text(cx, typing && (self.type_to_search || self.search_harness.is_some()))
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
@@ -3895,19 +3231,12 @@ impl Widget for ComboBox {
                         return false;
                     }
                     let (local_x, local_y) = pe.local_pos;
-                    let over_control = local_x >= 0.0
-                        && local_x < control.width
-                        && local_y >= 0.0
-                        && local_y < control.height;
+                    let over_control = local_x >= 0.0 && local_x < control.width && local_y >= 0.0 && local_y < control.height;
                     let over_popup = popup_hit.is_some_and(|popup| {
-                        local_x >= popup.rows.x
-                            && local_x < popup.rows.right()
-                            && local_y >= popup.rows.y
-                            && local_y < popup.rows.bottom()
+                        local_x >= popup.rows.x && local_x < popup.rows.right() && local_y >= popup.rows.y && local_y < popup.rows.bottom()
                     });
                     if let Some(popup) = popup_hit
-                        && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
-                            || (over_popup && !over_control))
+                        && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide || (over_popup && !over_control))
                         && self.press_popup_scrollbar(popup, pe, cx)
                     {
                         return true;
@@ -3959,9 +3288,7 @@ impl Widget for ComboBox {
                         }
                         true
                     } else if over_popup {
-                        if let Some(ChoiceDisplayRow::Item(item_index)) =
-                            self.popup_row_hit(popup_hit, pe)
-                        {
+                        if let Some(ChoiceDisplayRow::Item(item_index)) = self.popup_row_hit(popup_hit, pe) {
                             // Press on option row — highlight only, commit deferred to PointerUp
                             // (Button press/release semantics: visual state on Down, activate on Up)
                             self.highlighted_id = Some(self.snapshot.items[item_index].0);
@@ -3997,8 +3324,7 @@ impl Widget for ComboBox {
                         self.highlighted_id = None;
                         true
                     } else {
-                        matches!(row, Some(ChoiceDisplayRow::Header(_)))
-                            || self.scrollbar_v.state == ScrollbarState::Hovered
+                        matches!(row, Some(ChoiceDisplayRow::Header(_))) || self.scrollbar_v.state == ScrollbarState::Hovered
                     }
                 }
                 PointerEventKind::Scroll { delta_y, .. } => {
@@ -4011,24 +3337,16 @@ impl Widget for ComboBox {
                     }
                     let max_scroll = self.snapshot.display_len().saturating_sub(visible_rows);
                     let rows = (-delta_y / ROW_HEIGHT).round() as isize;
-                    let rows = if rows == 0 && delta_y != 0.0 {
-                        if delta_y > 0.0 { -1 } else { 1 }
-                    } else {
-                        rows
-                    };
+                    let rows = if rows == 0 && delta_y != 0.0 { if delta_y > 0.0 { -1 } else { 1 } } else { rows };
                     let previous = self.first_popup_row(visible_rows);
-                    let row = (previous as isize + rows)
-                        .max(0)
-                        .min(max_scroll as isize)
-                        as usize;
+                    let row = (previous as isize + rows).max(0).min(max_scroll as isize) as usize;
                     self.scroll_popup_to(row, cx);
                     if row != previous {
                         // A wheel event can be the first pointer sample since
                         // opening the popup with the keyboard.
                         self.update_popup_scrollbar_hover(pe, cx);
                     }
-                    self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing
-                        || row != previous
+                    self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing || row != previous
                 }
                 PointerEventKind::Up => {
                     if !self.option_press_active {
@@ -4040,9 +3358,7 @@ impl Widget for ComboBox {
                         return true;
                     }
                     if self.popup_open.get() {
-                        if let Some(ChoiceDisplayRow::Item(item_index)) =
-                            self.popup_row_hit(popup_hit, pe)
-                        {
+                        if let Some(ChoiceDisplayRow::Item(item_index)) = self.popup_row_hit(popup_hit, pe) {
                             self.highlighted_id = Some(self.snapshot.items[item_index].0);
                             self.attempt_commit(CommitSource::Selection, cx);
                         }
@@ -4052,10 +3368,7 @@ impl Widget for ComboBox {
                 PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                     // Forward multi-click to TextField for word/line selection
                     let (local_x, local_y) = pe.local_pos;
-                    if local_y < control.height
-                        && local_x < text_right
-                        && self.text_input_enabled
-                    {
+                    if local_y < control.height && local_x < text_right && self.text_input_enabled {
                         self.forward_text(cx, false)
                     } else {
                         false
@@ -4101,14 +3414,13 @@ impl Widget for ComboBox {
         if hit.origin == PointerRouteOrigin::Overlay {
             let popup = hit.popup?;
             let global = (hit.position.x, hit.position.y);
-            if popup.drawn_scrollbar().is_some_and(|layout| {
-                layout.hit_rect.contains(popup.scrollbar_point(global))
-            }) {
+            if popup
+                .drawn_scrollbar()
+                .is_some_and(|layout| layout.hit_rect.contains(popup.scrollbar_point(global)))
+            {
                 return None;
             }
-            let ChoiceDisplayRow::Item(item_index) = self.popup_row_at(
-                Some(popup), (hit.local_position.x, hit.local_position.y), global,
-            )? else {
+            let ChoiceDisplayRow::Item(item_index) = self.popup_row_at(Some(popup), (hit.local_position.x, hit.local_position.y), global)? else {
                 return None;
             };
             return Some(TouchTarget::Item(self.snapshot.items[item_index].0.raw()));
@@ -4137,7 +3449,8 @@ impl Widget for ComboBox {
                 cx.request_composite_edit(
                     CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
                     CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search: false }),
-                ).is_ok()
+                )
+                .is_ok()
             }
             TouchTarget::Control => {
                 if !self.popup_open.get() && self.has_popup_content() {
@@ -4169,7 +3482,9 @@ impl Widget for ComboBox {
     }
 
     fn on_gesture_commit(&mut self, cx: &mut EventContext, kind: GestureKind) {
-        if kind == GestureKind::Scroll && let Some(motion) = cx.touch_scroll_motion() {
+        if kind == GestureKind::Scroll
+            && let Some(motion) = cx.touch_scroll_motion()
+        {
             let first = self.first_popup_row(self.input_visible_rows(cx));
             self.popup_touch_pan = Some((motion.press, first as f32 * ROW_HEIGHT));
             self.on_touch_scroll_motion(cx);
@@ -4177,8 +3492,12 @@ impl Widget for ComboBox {
     }
 
     fn on_touch_scroll_motion(&mut self, cx: &mut EventContext) {
-        let Some(motion) = cx.touch_scroll_motion() else { return; };
-        let Some((press, offset)) = self.popup_touch_pan else { return; };
+        let Some(motion) = cx.touch_scroll_motion() else {
+            return;
+        };
+        let Some((press, offset)) = self.popup_touch_pan else {
+            return;
+        };
         if motion.press != press || !motion.delta.y.is_finite() {
             return;
         }
@@ -4196,14 +3515,11 @@ impl Widget for ComboBox {
     }
 
     fn touch_scroll_is_live(&self, press: TouchPressIdentity) -> bool {
-        self.enabled && self.popup_open.get()
-            && self.popup_touch_pan.is_some_and(|(owner, _)| owner == press)
+        self.enabled && self.popup_open.get() && self.popup_touch_pan.is_some_and(|(owner, _)| owner == press)
     }
 
     fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
-        if kind == GestureKind::Scroll
-            && self.popup_touch_pan.is_some_and(|(press, _)| cx.touch_gesture_press() == Some(press))
-        {
+        if kind == GestureKind::Scroll && self.popup_touch_pan.is_some_and(|(press, _)| cx.touch_gesture_press() == Some(press)) {
             self.popup_touch_pan = None;
         }
     }
@@ -4214,9 +3530,7 @@ impl Widget for ComboBox {
     }
 
     fn wants_scroll(&self) -> bool {
-        self.popup_open.get()
-            && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing
-                || self.needs_scrollbar())
+        self.popup_open.get() && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing || self.needs_scrollbar())
     }
 
     fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
@@ -4235,11 +3549,7 @@ impl Widget for ComboBox {
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         self.cell_hovered = true;
-        if self
-            .input_surface_appearance
-            .as_ref()
-            .is_some_and(InputSurfaceAppearance::has_state_surfaces)
-        {
+        if self.input_surface_appearance.as_ref().is_some_and(InputSurfaceAppearance::has_state_surfaces) {
             cx.invalidate_paint();
         }
     }
@@ -4249,12 +3559,7 @@ impl Widget for ComboBox {
         self.set_popup_scrollbar_hovered(false, cx);
         let highlight_cleared = self.highlight_from_hover && self.highlighted_id.take().is_some();
         self.highlight_from_hover = false;
-        if highlight_cleared
-            || self
-                .input_surface_appearance
-                .as_ref()
-                .is_some_and(InputSurfaceAppearance::has_state_surfaces)
-        {
+        if highlight_cleared || self.input_surface_appearance.as_ref().is_some_and(InputSurfaceAppearance::has_state_surfaces) {
             cx.invalidate_paint();
         }
     }
@@ -4264,16 +3569,11 @@ impl Widget for ComboBox {
         if self.popup_open.get() {
             self.close_without_commit();
         }
-        let _ = cx.request_composite_edit(
-            CompositeEditOperation::RetireDelegation,
-            CompositeHostContinuation::Combo(CompositeComboContinuation::Retire),
-        );
+        let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Combo(CompositeComboContinuation::Retire));
     }
 
     fn needs_animation(&self) -> bool {
-        (self.enabled && self.loading)
-            || self.popup_presentation.animation.is_some()
-            || self.popup_presentation.target_open != self.popup_open.get()
+        (self.enabled && self.loading) || self.popup_presentation.animation.is_some() || self.popup_presentation.target_open != self.popup_open.get()
     }
 
     fn needs_update(&self) -> bool {
@@ -4281,8 +3581,7 @@ impl Widget for ComboBox {
             && self.popup_open.get()
             && self.scrollbar_fade_alpha > 0.0
             && self.scrollbar_v.state == ScrollbarState::Normal
-            && (self.scrollbar_appearance.track_opacity > 0.0
-                || self.scrollbar_appearance.thumb_opacity > 0.0)
+            && (self.scrollbar_appearance.track_opacity > 0.0 || self.scrollbar_appearance.thumb_opacity > 0.0)
     }
 
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
@@ -4306,10 +3605,10 @@ impl Widget for ComboBox {
         };
         if alpha != previous {
             self.scrollbar_fade_alpha = alpha;
-            if cx.theme().is_none_or(|theme| {
-                self.popup_scrollbar_colors(theme, previous)
-                    != self.popup_scrollbar_colors(theme, alpha)
-            }) {
+            if cx
+                .theme()
+                .is_none_or(|theme| self.popup_scrollbar_colors(theme, previous) != self.popup_scrollbar_colors(theme, alpha))
+            {
                 cx.invalidate_paint();
             }
         }
@@ -4334,7 +3633,7 @@ impl Widget for ComboBox {
         if self.text_input_enabled {
             let _ = cx.request_composite_edit(
                 CompositeEditOperation::SeedForEntry {
-                    text: self.text_field.text().to_owned(),
+                    text:       self.text_field.text().to_owned(),
                     select_all: false,
                 },
                 CompositeHostContinuation::Combo(CompositeComboContinuation::Entry),
@@ -4352,10 +3651,7 @@ impl Widget for ComboBox {
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
         // SPEC-HAL-328 Category E: deactivate the embedded TextField.
-        let _ = cx.request_composite_edit(
-            CompositeEditOperation::RetireDelegation,
-            CompositeHostContinuation::Combo(CompositeComboContinuation::Retire),
-        );
+        let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Combo(CompositeComboContinuation::Retire));
         if self.popup_open.get() {
             self.close_without_commit();
         }
@@ -4380,12 +3676,16 @@ impl Widget for ComboBox {
 #[cfg(test)]
 mod text_z_order_tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::icon::IconRegistry;
-    use crate::core::scene::{BorderRectNode, PathNode, RectNode, SceneNode, TextNode};
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            icon::IconRegistry,
+            scene::{BorderRectNode, PathNode, RectNode, SceneNode, TextNode},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
 
     fn surface_nodes(nodes: &[SceneNode]) -> Vec<&SceneNode> {
         let mut result = Vec::new();
@@ -4406,33 +3706,33 @@ mod text_z_order_tests {
     }
 
     fn check_input_surface_appearance(selected: bool) {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
-            PointerDevice, WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice, WindowId},
+                event_router::EventRouter,
+                icons::builtin_registry,
+                layout::EdgeInsets,
+                paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient},
+            },
+            renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent},
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::icons::builtin_registry;
-        use crate::core::layout::EdgeInsets;
-        use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
-        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
-        use crate::renderer::pixel_coverage::PhysicalExtent;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::{rc::Rc, sync::Arc, time::Instant};
 
         let value = InputSurfaceAppearance::try_new(
             SurfaceGradient::new(GradientDef {
-                kind: GradientKind::Linear,
-                p0: (0.0, 0.0),
-                p1: (0.0, 1.0),
+                kind:  GradientKind::Linear,
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
                 stops: vec![
                     ColorStop {
                         offset: 0.0,
-                        color: Color::from_hex(0x303234).with_alpha(0.8),
+                        color:  Color::from_hex(0x303234).with_alpha(0.8),
                     },
                     ColorStop {
                         offset: 1.0,
-                        color: Color::from_hex(0x101214).with_alpha(0.6),
+                        color:  Color::from_hex(0x101214).with_alpha(0.6),
                     },
                 ],
             })
@@ -4446,44 +3746,37 @@ mod text_z_order_tests {
         )
         .unwrap();
         for (dark, scale, editable) in [
-            (true, 1.0, false), (true, 2.0, false), (true, 1.0, true),
-            (false, 1.0, false), (false, 2.0, true),
+            (true, 1.0, false),
+            (true, 2.0, false),
+            (true, 1.0, true),
+            (false, 1.0, false),
+            (false, 2.0, true),
         ] {
             let theme = if dark { Theme::dark() } else { Theme::light() };
             let icons = builtin_registry();
             crate::core::icon::validate_icon(icons.get(IconId::GLOBE).unwrap()).unwrap();
             let commits = Rc::new(Cell::new(0));
             let count = commits.clone();
-            let mut control = ComboBox::simple_with_values(vec![
-                ("RU".into(), "ru".into()),
-                ("EN".into(), "en".into()),
-            ]);
+            let mut control = ComboBox::simple_with_values(vec![("RU".into(), "ru".into()), ("EN".into(), "en".into())]);
             control.set_input_text("RU".into()).unwrap();
             control.set_text_input_enabled(editable);
             control.set_on_committed(move |_| count.set(count.get() + 1));
             if selected {
-                control = control
-                    .with_input_surface_appearance(value.clone())
-                    .with_leading_icon(IconId::GLOBE);
+                control = control.with_input_surface_appearance(value.clone()).with_leading_icon(IconId::GLOBE);
             }
             let mut tree = WidgetTree::new();
             let root = tree.create_root(
                 Box::new(Flex::column().with_padding(EdgeInsets {
-                    left: 20.0,
-                    right: 220.0,
-                    top: 12.0,
+                    left:   20.0,
+                    right:  220.0,
+                    top:    12.0,
                     bottom: 0.0,
                 })),
                 None,
                 0,
             );
             let node = tree.add_child(root, Box::new(control), None, 0);
-            let peer = tree.add_child(
-                root,
-                Box::new(crate::widgets::label::Label::new("Peer")),
-                None,
-                1,
-            );
+            let peer = tree.add_child(root, Box::new(crate::widgets::label::Label::new("Peer")), None, 1);
             let owner = tree.node(node).unwrap().id;
             let peer_owner = tree.node(peer).unwrap().id;
             let mut engine = FontManagerTextEngine::new();
@@ -4528,12 +3821,7 @@ mod text_z_order_tests {
             }
             macro_rules! combo {
                 () => {
-                    tree.node(node)
-                        .unwrap()
-                        .widget
-                        .as_any()
-                        .downcast_ref::<ComboBox>()
-                        .unwrap()
+                    tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
                 };
             }
             let pointer = |down, pos| {
@@ -4570,62 +3858,62 @@ mod text_z_order_tests {
             assert_eq!(rect.width, 120.0);
             let child = combo!().text_field.child.unwrap();
             let child_rect = tree.get_absolute_paint_rect(child).unwrap();
-            let leading = if selected {
-                theme.typography.input_font_size + theme.geometry.text_field.padding_x
-            } else {
-                0.0
-            };
+            let leading = if selected { theme.typography.input_font_size + theme.geometry.text_field.padding_x } else { 0.0 };
             assert_eq!(child_rect.x, rect.x + leading);
-            assert_eq!(
-                child_rect.width,
-                rect.width - combo!().affordance_width - leading
-            );
+            assert_eq!(child_rect.width, rect.width - combo!().affordance_width - leading);
             let peer_rect = tree.get_absolute_paint_rect(peer).unwrap();
             let local = harness.local_fragment(owner).unwrap();
             let nodes = surface_nodes(&local);
             let gradients: Vec<_> = nodes
                 .iter()
-                .filter_map(|node| {
-                    if let SceneNode::GradientRect(n) = node {
-                        Some(n)
-                    } else {
-                        None
-                    }
-                })
+                .filter_map(|node| if let SceneNode::GradientRect(n) = node { Some(n) } else { None })
                 .collect();
             let mechanical = !dark && !selected;
             let detail_layer = LAYER_CONTENT + if mechanical { 6 } else { 4 };
-            assert!(nodes.iter().any(
-                |n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == detail_layer)
-            ));
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == detail_layer))
+            );
             if !editable {
-                assert!(nodes.iter().any(|n| matches!(n, SceneNode::Text(t) if t.text == "RU" && t.position.x == rect.x + leading + theme.geometry.text_field.padding_x)));
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Text(t) if t.text == "RU" && t.position.x == rect.x + leading + theme.geometry.text_field.padding_x))
+                );
             }
             if selected {
                 assert_eq!(gradients.len(), 1);
                 assert_eq!(gradients[0].rect, rect);
                 assert_eq!(&gradients[0].gradient, value.surface().definition());
-                assert!(nodes.iter().any(|n| matches!(n, SceneNode::Clip(c) if c.rect == rect && c.rounded.is_some_and(|r| r.tl == value.radius().min(rect.height * 0.5)))));
-                assert!(nodes.iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.rect == rect && b.border_color == value.border().into() && b.fill_color.a == 0.0)));
-                assert!(nodes.iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.border_color == value.inner_edge().into() && b.fill_color.a == 0.0)));
-                assert!(nodes.iter().any(|n| matches!(n, SceneNode::Rect(r) if r.color == value.affordance().into() && r.z_index == LAYER_CONTENT + 3)));
-                let icon_layers = nodes.iter().filter(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2)).count();
-                assert_eq!(icon_layers, icons.get(IconId::GLOBE).unwrap().layers.len());
-                let icon_point = Point::new(
-                    rect.x
-                        + theme.geometry.text_field.padding_x
-                        + theme.typography.input_font_size * 0.5,
-                    rect.y + rect.height * 0.5,
-                );
-                assert_eq!(
-                    tree.hit_test(icon_point.x, icon_point.y).unwrap().widget_id,
-                    owner
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Clip(c) if c.rect == rect && c.rounded.is_some_and(|r| r.tl == value.radius().min(rect.height * 0.5))))
                 );
                 assert!(
-                    !nodes
+                    nodes
                         .iter()
-                        .any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect))
+                        .any(|n| matches!(n, SceneNode::BorderRect(b) if b.rect == rect && b.border_color == value.border().into() && b.fill_color.a == 0.0))
                 );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::BorderRect(b) if b.border_color == value.inner_edge().into() && b.fill_color.a == 0.0))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Rect(r) if r.color == value.affordance().into() && r.z_index == LAYER_CONTENT + 3))
+                );
+                let icon_layers = nodes
+                    .iter()
+                    .filter(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2))
+                    .count();
+                assert_eq!(icon_layers, icons.get(IconId::GLOBE).unwrap().layers.len());
+                let icon_point = Point::new(rect.x + theme.geometry.text_field.padding_x + theme.typography.input_font_size * 0.5, rect.y + rect.height * 0.5);
+                assert_eq!(tree.hit_test(icon_point.x, icon_point.y).unwrap().widget_id, owner);
+                assert!(!nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect)));
             } else {
                 if mechanical {
                     assert_eq!(gradients.len(), 3);
@@ -4640,17 +3928,18 @@ mod text_z_order_tests {
                     assert!(gradients.is_empty());
                 }
                 assert!(nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect && r.radius == 2.0 && r.color == theme.input_chrome(ControlChromeState::Idle).chrome.border_color.into())));
-                assert!(!nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2)));
+                assert!(
+                    !nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2))
+                );
             }
             let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
             route!(pointer(true, arrow));
             route!(pointer(false, arrow));
             assert!(combo!().popup_open.get());
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-            assert_eq!(
-                domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Capture
-            );
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
             route!(key(KeyCode::Home));
             frame!(0.010);
             frame!(0.060);
@@ -4661,17 +3950,17 @@ mod text_z_order_tests {
             assert_eq!(popup.height, ROW_HEIGHT * 2.0);
             let overlay = harness.overlay_fragment(owner).unwrap();
             let popup_nodes = surface_nodes(&overlay);
-            let normal = if selected {
-                value.popup_surface()
-            } else {
-                theme.colors.surfaces.content
-            };
+            let normal = if selected { value.popup_surface() } else { theme.colors.surfaces.content };
             let highlight = if selected {
                 value.popup_highlight()
             } else {
                 theme.input_chrome(ControlChromeState::Captured).affordance
             };
-            assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == normal.into())));
+            assert!(
+                popup_nodes
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == normal.into()))
+            );
             for n in &popup_nodes {
                 if let SceneNode::Text(t) = n {
                     if t.z_index == POPUP_TEXT_LAYER {
@@ -4691,10 +3980,18 @@ mod text_z_order_tests {
             } else {
                 theme.ordinary_input_chrome(ControlChromeState::Captured)
             };
-            assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == captured.chrome.border_color.into())));
+            assert!(
+                popup_nodes.iter().any(
+                    |n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == captured.chrome.border_color.into())
+                )
+            );
             let joined_local = harness.local_fragment(owner).unwrap();
             if selected {
-                assert!(surface_nodes(&joined_local).iter().any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == *value.surface().definition())));
+                assert!(
+                    surface_nodes(&joined_local)
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == *value.surface().definition()))
+                );
             }
             let option = Point::new(rect.x + popup.x + 15.0, rect.y + popup.y + ROW_HEIGHT * 1.5);
             route!(pointer(true, option));
@@ -4719,15 +4016,9 @@ mod text_z_order_tests {
             let peer_local = harness.local_fragment(peer_owner).unwrap();
             let settled = harness.local_fragment(owner).unwrap();
             frame!(0.210);
-            assert!(Arc::ptr_eq(
-                &peer_local,
-                &harness.local_fragment(peer_owner).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&peer_local, &harness.local_fragment(peer_owner).unwrap()));
             if !editable {
-                assert!(Arc::ptr_eq(
-                    &settled,
-                    &harness.local_fragment(owner).unwrap()
-                ));
+                assert!(Arc::ptr_eq(&settled, &harness.local_fragment(owner).unwrap()));
             }
         }
     }
@@ -4748,35 +4039,26 @@ mod text_z_order_tests {
         product_policy: bool,
         states: Option<(crate::core::paint::Color, crate::core::paint::Color)>,
     ) {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
-            WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice, WindowId},
+                event_router::EventRouter,
+                icons::builtin_registry,
+                paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient},
+            },
+            renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent},
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::icons::builtin_registry;
-        use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
-        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
-        use crate::renderer::pixel_coverage::PhysicalExtent;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::{rc::Rc, time::Instant};
 
         let clear = Color::TRANSPARENT;
         let mut appearance = InputSurfaceAppearance::try_new(
             SurfaceGradient::new(GradientDef {
-                kind: GradientKind::Linear,
-                stops: vec![
-                    ColorStop {
-                        offset: 0.0,
-                        color: face,
-                    },
-                    ColorStop {
-                        offset: 1.0,
-                        color: face,
-                    },
-                ],
-                p0: (0.0, 0.0),
-                p1: (0.0, 1.0),
+                kind:  GradientKind::Linear,
+                stops: vec![ColorStop { offset: 0.0, color: face }, ColorStop { offset: 1.0, color: face }],
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
             })
             .unwrap(),
             clear,
@@ -4790,13 +4072,10 @@ mod text_z_order_tests {
         if let Some((hover, active)) = states {
             let surface = |color| {
                 SurfaceGradient::new(GradientDef {
-                    kind: GradientKind::Linear,
-                    stops: vec![
-                        ColorStop { offset: 0.0, color },
-                        ColorStop { offset: 1.0, color },
-                    ],
-                    p0: (0.0, 0.0),
-                    p1: (0.0, 1.0),
+                    kind:  GradientKind::Linear,
+                    stops: vec![ColorStop { offset: 0.0, color }, ColorStop { offset: 1.0, color }],
+                    p0:    (0.0, 0.0),
+                    p1:    (0.0, 1.0),
                 })
                 .unwrap()
             };
@@ -4806,30 +4085,15 @@ mod text_z_order_tests {
         let focused_color = Color::from_hex(0x9A958E);
         let captured_color = Color::from_hex(0xE2D5BF);
         if product_policy {
+            assert!(appearance.clone().try_with_focus_colors(clear, captured_color).is_ok());
+            assert!(appearance.clone().try_with_focus_colors(focused_color, focused_color).is_err());
             assert!(
                 appearance
                     .clone()
-                    .try_with_focus_colors(clear, captured_color)
-                    .is_ok()
-            );
-            assert!(
-                appearance
-                    .clone()
-                    .try_with_focus_colors(focused_color, focused_color)
+                    .try_with_focus_colors(Color::from_linear(f32::NAN, 0.0, 0.0, 1.0), captured_color)
                     .is_err()
             );
-            assert!(
-                appearance
-                    .clone()
-                    .try_with_focus_colors(
-                        Color::from_linear(f32::NAN, 0.0, 0.0, 1.0),
-                        captured_color
-                    )
-                    .is_err()
-            );
-            appearance = appearance
-                .try_with_focus_colors(focused_color, captured_color)
-                .unwrap();
+            appearance = appearance.try_with_focus_colors(focused_color, captured_color).unwrap();
         }
         let commits = Rc::new(Cell::new(0));
         let count = commits.clone();
@@ -4856,12 +4120,7 @@ mod text_z_order_tests {
         let mut domains = InteractionDomains::new();
         let mut router = EventRouter::new();
         let mut bindings = BindingRegistry::new();
-        let target = CustomRenderTargetSnapshot::new(
-            crate::compositor::SurfaceId::test_id(1),
-            PhysicalExtent::new(240, 560),
-            2.0,
-        )
-        .unwrap();
+        let target = CustomRenderTargetSnapshot::new(crate::compositor::SurfaceId::test_id(1), PhysicalExtent::new(240, 560), 2.0).unwrap();
         macro_rules! frame {
             ($time:expr) => {{
                 harness.advance_transition_time($time);
@@ -4879,31 +4138,26 @@ mod text_z_order_tests {
         }
         macro_rules! combo {
             () => {
-                tree.node(node)
-                    .unwrap()
-                    .widget
-                    .as_any()
-                    .downcast_ref::<ComboBox>()
-                    .unwrap()
+                tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
             };
         }
         macro_rules! click {
             ($pos:expr) => {
                 for event in [
                     FusedInputEvent::PointerDown {
-                        window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos: $pos,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
+                        window_id:   WindowId::PRIMARY,
+                        time:        Instant::now(),
+                        pos:         $pos,
+                        device:      PointerDevice::Mouse,
+                        button:      PointerButton::Primary,
                         click_count: 1,
                     },
                     FusedInputEvent::PointerUp {
                         window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos: $pos,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
+                        time:      Instant::now(),
+                        pos:       $pos,
+                        device:    PointerDevice::Mouse,
+                        button:    PointerButton::Primary,
                     },
                 ] {
                     router.route_input_event(
@@ -4921,9 +4175,7 @@ mod text_z_order_tests {
         let check_content = |nodes: &[SceneNode], label: &str, expected_face: Color| {
             let leaves = surface_nodes(nodes);
             assert!(
-                !leaves
-                    .iter()
-                    .any(|n| matches!(n, SceneNode::Rect(_) | SceneNode::RoundedRect(_))),
+                !leaves.iter().any(|n| matches!(n, SceneNode::Rect(_) | SceneNode::RoundedRect(_))),
                 "no internal fill, separator or separate affordance paint"
             );
             let surfaces: Vec<_> = leaves
@@ -4935,29 +4187,26 @@ mod text_z_order_tests {
                 .collect();
             assert_eq!(surfaces.len(), if expected_face.a > 0.0 { 1 } else { 0 });
             for surface in surfaces {
-                assert!(
-                    surface
-                        .gradient
-                        .stops
-                        .iter()
-                        .all(|stop| stop.color == expected_face)
-                );
+                assert!(surface.gradient.stops.iter().all(|stop| stop.color == expected_face));
             }
-            assert!(leaves.iter().all(|n| !matches!(n, SceneNode::BorderRect(b) if b.z_index != LAYER_FOCUS + 1 || b.fill_color.a != 0.0)), "only the authoritative exterior focus cue may remain");
             assert!(
                 leaves
                     .iter()
-                    .any(|n| matches!(n, SceneNode::Text(t) if t.text == label))
+                    .all(|n| !matches!(n, SceneNode::BorderRect(b) if b.z_index != LAYER_FOCUS + 1 || b.fill_color.a != 0.0)),
+                "only the authoritative exterior focus cue may remain"
             );
+            assert!(leaves.iter().any(|n| matches!(n, SceneNode::Text(t) if t.text == label)));
             assert_eq!(
-                leaves
-                    .iter()
-                    .filter(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke))
-                    .count(),
+                leaves.iter().filter(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke)).count(),
                 icons.get(IconId::GLOBE).unwrap().layers.len(),
                 "only the real globe contributes filled paths"
             );
-            assert!(leaves.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_CONTENT + 4)), "real caret remains");
+            assert!(
+                leaves
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_CONTENT + 4)),
+                "real caret remains"
+            );
         };
         frame!(0.0);
         let rect = tree.get_absolute_paint_rect(node).unwrap();
@@ -4966,24 +4215,19 @@ mod text_z_order_tests {
         check_content(&local, "RU", face);
         if face.a > 0.0 {
             let nodes = surface_nodes(&local);
-            assert!(
-                nodes
-                    .iter()
-                    .any(|n| matches!(n, SceneNode::GradientRect(g) if g.rect == rect)),
-                "one dark face covers the complete common shell"
-            );
+            assert!(nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(g) if g.rect == rect)), "one dark face covers the complete common shell");
             let r = radius.min(rect.width * 0.5).min(rect.height * 0.5);
             assert!(r > 2.0);
             assert!(nodes.iter().any(|n| matches!(n, SceneNode::Clip(c) if c.rect == rect && c.rounded.is_some_and(|corners| corners.tl == r && corners.tr == r && corners.bl == r && corners.br == r))), "the complete common face is rounded");
         }
-        assert!(!surface_nodes(&local).iter().any(|n| matches!(n, SceneNode::BorderRect(_)) || matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index != LAYER_CONTENT + 4)));
+        assert!(
+            !surface_nodes(&local)
+                .iter()
+                .any(|n| matches!(n, SceneNode::BorderRect(_)) || matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index != LAYER_CONTENT + 4))
+        );
         if let Some((hover, _)) = states {
             for (time, pos, expected) in [
-                (
-                    0.001,
-                    Point::new(rect.x + 4.0, rect.y + rect.height * 0.5),
-                    hover,
-                ),
+                (0.001, Point::new(rect.x + 4.0, rect.y + rect.height * 0.5), hover),
                 (0.003, Point::new(rect.x + 4.0, rect.bottom() + 30.0), face),
             ] {
                 router.route_input_event(
@@ -5006,10 +4250,7 @@ mod text_z_order_tests {
                 let state = harness.local_fragment(owner).unwrap();
                 check_content(&state, "RU", expected);
                 frame!(time + 0.0005);
-                assert!(
-                    std::sync::Arc::ptr_eq(&state, &harness.local_fragment(owner).unwrap()),
-                    "settled state reuses the original local fragment"
-                );
+                assert!(std::sync::Arc::ptr_eq(&state, &harness.local_fragment(owner).unwrap()), "settled state reuses the original local fragment");
                 assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
             }
         }
@@ -5020,18 +4261,16 @@ mod text_z_order_tests {
         let focus_border = if product_policy {
             focused_color
         } else {
-            theme
-                .input_chrome(ControlChromeState::Focused)
-                .chrome
-                .border_color
+            theme.input_chrome(ControlChromeState::Focused).chrome.border_color
         };
-        assert!(surface_nodes(&focused).iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.z_index == LAYER_FOCUS + 1 && b.border_color == focus_border.into())));
+        assert!(
+            surface_nodes(&focused)
+                .iter()
+                .any(|n| matches!(n, SceneNode::BorderRect(b) if b.z_index == LAYER_FOCUS + 1 && b.border_color == focus_border.into()))
+        );
         let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
         click!(arrow);
-        assert_eq!(
-            domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         frame!(0.010);
         frame!(0.060);
         let captured = harness.local_fragment(owner).unwrap();
@@ -5039,29 +4278,31 @@ mod text_z_order_tests {
         let capture_border = if product_policy {
             captured_color
         } else {
-            theme
-                .input_chrome(ControlChromeState::Captured)
-                .chrome
-                .border_color
+            theme.input_chrome(ControlChromeState::Captured).chrome.border_color
         };
-        assert!(surface_nodes(&captured).iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_FOCUS + 1 && p.color == capture_border.into())));
+        assert!(
+            surface_nodes(&captured)
+                .iter()
+                .any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_FOCUS + 1 && p.color == capture_border.into()))
+        );
         let popup = ComboBox::test_popup_local_rect(&tree, node);
         assert_eq!(popup.y, rect.height);
         assert_eq!(popup.x, 0.0);
         assert_eq!(popup.width, if product_policy { rect.width } else { 150.0 });
         let overlay = harness.overlay_fragment(owner).unwrap();
         let popup_nodes = surface_nodes(&overlay);
+        assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Text(t) if t.text == "EN")));
         assert!(
             popup_nodes
                 .iter()
-                .any(|n| matches!(n, SceneNode::Text(t) if t.text == "EN"))
+                .any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == Color::from_hex(0x181A1C).into()))
         );
-        assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == Color::from_hex(0x181A1C).into())));
-        assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == capture_border.into())));
-        click!(Point::new(
-            rect.x + popup.x + 15.0,
-            rect.y + popup.y + ROW_HEIGHT * 1.5
-        ));
+        assert!(
+            popup_nodes
+                .iter()
+                .any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == capture_border.into()))
+        );
+        click!(Point::new(rect.x + popup.x + 15.0, rect.y + popup.y + ROW_HEIGHT * 1.5));
         assert_eq!(combo!().input_text(), "EN");
         assert_eq!(commits.get(), 1);
         assert!(!combo!().popup_open.get());
@@ -5091,11 +4332,7 @@ mod text_z_order_tests {
                     &mut bindings,
                 );
             }
-            assert_eq!(
-                commits.get(),
-                2,
-                "one callback for each real pointer/keyboard commit"
-            );
+            assert_eq!(commits.get(), 2, "one callback for each real pointer/keyboard commit");
             assert_eq!(combo!().input_text(), "EN");
             assert!(!combo!().popup_open.get());
         }
@@ -5108,22 +4345,12 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_input_surface_appearance_common_dark_face_preserves_content_popup_and_capture() {
-        check_common_input_surface(
-            crate::core::paint::Color::from_hex(0x202224),
-            14.0,
-            false,
-            None,
-        );
+        check_common_input_surface(crate::core::paint::Color::from_hex(0x202224), 14.0, false, None);
     }
 
     #[test]
     fn combo_product_policy_width_focus_and_default_compatibility() {
-        check_common_input_surface(
-            crate::core::paint::Color::from_hex(0x171E25),
-            14.0,
-            true,
-            None,
-        );
+        check_common_input_surface(crate::core::paint::Color::from_hex(0x171E25), 14.0, true, None);
         check_input_surface_appearance(false);
     }
 
@@ -5134,33 +4361,26 @@ mod text_z_order_tests {
             Color::TRANSPARENT,
             14.0,
             true,
-            Some((
-                Color::from_hex(0x181A1C).with_alpha(0.4),
-                Color::from_hex(0x181A1C).with_alpha(0.8),
-            )),
+            Some((Color::from_hex(0x181A1C).with_alpha(0.4), Color::from_hex(0x181A1C).with_alpha(0.8))),
         );
         check_input_surface_appearance(false);
     }
 
     #[test]
     fn dropdown_pointer_bounds_combo_hover_and_captured_release() {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState,
-            PointerDevice, WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState, PointerDevice, WindowId},
+                event_router::EventRouter,
+                layout::EdgeInsets,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::EdgeInsets;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::time::Instant;
 
         fn combo(tree: &WidgetTree, node: NodeId) -> &ComboBox {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
         fn pointer(kind: PointerEventKind, pos: Point) -> FusedInputEvent {
             match kind {
@@ -5191,20 +4411,16 @@ mod text_z_order_tests {
             }
         }
 
-        let mut control = ComboBox::simple(vec![
-            "Alpha option with a wide popup label".into(),
-            "Beta".into(),
-            "Gamma".into(),
-        ]);
+        let mut control = ComboBox::simple(vec!["Alpha option with a wide popup label".into(), "Beta".into(), "Gamma".into()]);
         control.set_text_input_enabled(false);
         control.set_close_on_text_click(false);
         control.open_popup();
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
             Box::new(Flex::column().with_padding(EdgeInsets {
-                top: 200.0,
-                left: 220.0,
-                right: 20.0,
+                top:    200.0,
+                left:   220.0,
+                right:  20.0,
                 bottom: 0.0,
             })),
             None,
@@ -5224,25 +4440,12 @@ mod text_z_order_tests {
         let local_popup = ComboBox::test_popup_local_rect(&tree, node);
         assert!(local_popup.y < 0.0, "exercise an above-anchor popup");
         assert!(local_popup.x < 0.0 && local_popup.width > rect.width);
-        let popup = RectF::new(
-            rect.x + local_popup.x,
-            rect.y + local_popup.y,
-            local_popup.width,
-            local_popup.height,
-        );
+        let popup = RectF::new(rect.x + local_popup.x, rect.y + local_popup.y, local_popup.width, local_popup.height);
         let mut router = EventRouter::new();
         let mut domains = InteractionDomains::new();
         let mut bindings = BindingRegistry::new();
         let mut send = |tree: &mut WidgetTree, event| {
-            router.route_input_event(
-                tree,
-                event,
-                Some(root),
-                &mut engine,
-                None,
-                domains.primary_state_mut(),
-                &mut bindings,
-            );
+            router.route_input_event(tree, event, Some(root), &mut engine, None, domains.primary_state_mut(), &mut bindings);
         };
         let input = Point::new(rect.x + 3.0, rect.y + rect.height * 0.5);
         send(&mut tree, pointer(PointerEventKind::Down, input));
@@ -5250,13 +4453,13 @@ mod text_z_order_tests {
         send(
             &mut tree,
             FusedInputEvent::KeyDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                key_code: KeyCode::Home,
+                window_id:    WindowId::PRIMARY,
+                time:         Instant::now(),
+                key_code:     KeyCode::Home,
                 physical_key: PhysicalKeyCode::Home,
-                reservation: None,
-                modifiers: Modifiers::default(),
-                repeat: false,
+                reservation:  None,
+                modifiers:    Modifiers::default(),
+                repeat:       false,
             },
         );
         let keyboard_id = combo(&tree, node).highlighted_id;
@@ -5272,21 +4475,12 @@ mod text_z_order_tests {
             send(&mut tree, pointer(PointerEventKind::Move, outside));
             assert_eq!(combo(&tree, node).highlighted_id, keyboard_id);
             assert!(!combo(&tree, node).highlight_from_hover);
-            assert!(matches!(
-                combo(&tree, node).focus_zone,
-                PopupFocusZone::OptionList
-            ));
+            assert!(matches!(combo(&tree, node).focus_zone, PopupFocusZone::OptionList));
         }
         let second_id = combo(&tree, node).snapshot.items[1].0;
         for outside_x in [popup.x - 1.0, popup.right()] {
             // Enter from a different row: same-row motion preserves press/keyboard ownership.
-            send(
-                &mut tree,
-                pointer(
-                    PointerEventKind::Move,
-                    Point::new(second.x, popup.y + ROW_HEIGHT * 0.5),
-                ),
-            );
+            send(&mut tree, pointer(PointerEventKind::Move, Point::new(second.x, popup.y + ROW_HEIGHT * 0.5)));
             send(&mut tree, pointer(PointerEventKind::Move, second));
             assert_eq!(combo(&tree, node).highlighted_id, Some(second_id));
             assert!(combo(&tree, node).highlight_from_hover);
@@ -5302,10 +4496,7 @@ mod text_z_order_tests {
         }
         send(&mut tree, pointer(PointerEventKind::Down, second));
         send(&mut tree, pointer(PointerEventKind::Up, second));
-        assert_eq!(
-            combo(&tree, node).committed_value_string().as_deref(),
-            Some("Beta")
-        );
+        assert_eq!(combo(&tree, node).committed_value_string().as_deref(), Some("Beta"));
         assert!(!combo(&tree, node).popup_open.get());
     }
 
@@ -5322,14 +4513,10 @@ mod text_z_order_tests {
                 SceneNode::Rect(rect) => rects.push(rect),
                 SceneNode::BorderRect(border) => borders.push(border),
                 SceneNode::Path(path) => paths.push(path),
-                SceneNode::RetainedFragment(fragment) => {
-                    collect(&fragment.children, texts, rects, borders, paths)
-                }
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, rects, borders, paths),
                 SceneNode::Clip(clip) => collect(&clip.children, texts, rects, borders, paths),
                 SceneNode::Layer(layer) => collect(&layer.children, texts, rects, borders, paths),
-                SceneNode::Scroll(scroll) => {
-                    collect(&scroll.children, texts, rects, borders, paths)
-                }
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects, borders, paths),
                 _ => {}
             }
         }
@@ -5345,45 +4532,24 @@ mod text_z_order_tests {
         let root = tree.create_root(Box::new(combo), None, 0);
         let mut harness = RetainedSceneTestHarness::new();
         let mut text_engine = FontManagerTextEngine::new();
-        let frame = harness.frame(
-            &mut tree,
-            root,
-            Constraints::tight(Size::new(240.0, 120.0)),
-            &Theme::dark(),
-            &mut text_engine,
-            &IconRegistry::new(&[]),
-        );
+        let frame = harness.frame(&mut tree, root, Constraints::tight(Size::new(240.0, 120.0)), &Theme::dark(), &mut text_engine, &IconRegistry::new(&[]));
 
         let mut texts = Vec::new();
         let mut rects = Vec::new();
         let mut borders = Vec::new();
         let mut paths = Vec::new();
-        collect(
-            &frame.scene_root,
-            &mut texts,
-            &mut rects,
-            &mut borders,
-            &mut paths,
-        );
+        collect(&frame.scene_root, &mut texts, &mut rects, &mut borders, &mut paths);
         let row = texts
             .iter()
             .find(|text| text.text == "Visible popup row")
             .expect("an open combo box must paint its popup row");
         assert_eq!(row.z_index, POPUP_TEXT_LAYER);
         assert!(
-            rects.iter().any(|rect| rect.z_index == POPUP_SURFACE_LAYER)
-                || paths
-                    .iter()
-                    .any(|path| path.z_index == POPUP_SURFACE_LAYER && !path.is_stroke)
+            rects.iter().any(|rect| rect.z_index == POPUP_SURFACE_LAYER) || paths.iter().any(|path| path.z_index == POPUP_SURFACE_LAYER && !path.is_stroke)
         );
+        assert!(rects.iter().any(|rect| rect.z_index == POPUP_CHROME_LAYER), "a scrolling popup must paint its scrollbar above row backgrounds");
         assert!(
-            rects.iter().any(|rect| rect.z_index == POPUP_CHROME_LAYER),
-            "a scrolling popup must paint its scrollbar above row backgrounds"
-        );
-        assert!(
-            paths
-                .iter()
-                .any(|path| path.z_index == POPUP_BORDER_LAYER && path.is_stroke),
+            paths.iter().any(|path| path.z_index == POPUP_BORDER_LAYER && path.is_stroke),
             "the popup must retain a visible border above its opaque surface"
         );
         assert!(POPUP_SURFACE_LAYER < POPUP_TEXT_LAYER);
@@ -5393,29 +4559,29 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_closed_hover_focus_preserves_independent_cues() {
-        use crate::core::app::settle_test_widget_availability;
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
-            PointerButtonsState, PointerDevice, PointerId, WindowId,
+        use crate::{
+            core::{
+                app::settle_test_widget_availability,
+                event::{
+                    FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerButtonsState, PointerDevice, PointerId,
+                    WindowId,
+                },
+                event_router::EventRouter,
+                input_fusion::InputFusion,
+                layout::EdgeInsets,
+                paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient},
+            },
+            runtime::{actions::ActionId, binding_registry::BindingRegistry},
+            widgets::{button::Button, flex::Flex},
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::input_fusion::InputFusion;
-        use crate::core::layout::EdgeInsets;
-        use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
-        use crate::runtime::actions::ActionId;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::{button::Button, flex::Flex};
         use std::{rc::Rc, time::Instant};
 
         let gradient = |color| {
             SurfaceGradient::new(GradientDef {
-                kind: GradientKind::Linear,
-                stops: vec![
-                    ColorStop { offset: 0.0, color },
-                    ColorStop { offset: 1.0, color },
-                ],
-                p0: (0.0, 0.0),
-                p1: (0.0, 1.0),
+                kind:  GradientKind::Linear,
+                stops: vec![ColorStop { offset: 0.0, color }, ColorStop { offset: 1.0, color }],
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
             })
             .unwrap()
         };
@@ -5426,20 +4592,12 @@ mod text_z_order_tests {
         let focus_cue = Color::from_hex(0x9A958E);
         let capture_cue = Color::from_hex(0xE2D5BF);
         let clear = Color::TRANSPARENT;
-        let appearance = InputSurfaceAppearance::try_new(
-            gradient(idle),
-            clear,
-            clear,
-            clear,
-            open,
-            hover,
-            8.0,
-        )
-        .unwrap()
-        .with_state_surfaces(gradient(hover), gradient(active))
-        .with_open_surface(gradient(open))
-        .try_with_focus_colors(focus_cue, capture_cue)
-        .unwrap();
+        let appearance = InputSurfaceAppearance::try_new(gradient(idle), clear, clear, clear, open, hover, 8.0)
+            .unwrap()
+            .with_state_surfaces(gradient(hover), gradient(active))
+            .with_open_surface(gradient(open))
+            .try_with_focus_colors(focus_cue, capture_cue)
+            .unwrap();
 
         for preferred in [false, true] {
             let commits = Rc::new(Cell::new(0));
@@ -5456,11 +4614,7 @@ mod text_z_order_tests {
             combo.set_input_text("Individual".into()).unwrap();
             combo.set_on_committed(move |_| count.set(count.get() + 1));
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(
-                Box::new(Flex::column().with_padding(EdgeInsets::all(12.0)).with_spacing(6.0)),
-                None,
-                0,
-            );
+            let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0)).with_spacing(6.0)), None, 0);
             let node = tree.add_child(root, Box::new(combo), None, 0);
             let next = tree.add_child(root, Box::new(Button::with_text("Next")), None, 0);
             let owner = tree.node(node).unwrap().id;
@@ -5475,12 +4629,7 @@ mod text_z_order_tests {
             let mut now = 0.0;
             macro_rules! combo {
                 () => {
-                    tree.node(node)
-                        .unwrap()
-                        .widget
-                        .as_any()
-                        .downcast_ref::<ComboBox>()
-                        .unwrap()
+                    tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
                 };
             }
             macro_rules! paint {
@@ -5593,37 +4742,25 @@ mod text_z_order_tests {
             router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
             paint!(focus_hover, Some(focus_cue));
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-            assert_eq!(
-                domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Navigation
-            );
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
             route!(move_to(Point::new(4.0, 172.0)));
             paint!(active, Some(focus_cue));
             route!(move_to(arrow));
             paint!(focus_hover, Some(focus_cue));
             route!(key(KeyCode::Tab, PhysicalKeyCode::Tab));
-            assert_eq!(
-                domains.primary_state().focus_manager.focused(),
-                Some(next_owner)
-            );
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(next_owner));
             paint!(hover, None);
 
             press_arrow!();
             assert!(combo!().popup_open.get());
-            assert_eq!(
-                domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Capture
-            );
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
             paint!(open, Some(capture_cue));
             paint!(open, Some(capture_cue));
             press_arrow!();
             assert!(!combo!().popup_open.get());
             paint!(open, Some(capture_cue));
             paint!(active, Some(capture_cue));
-            assert_eq!(
-                domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Capture
-            );
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
 
             press_arrow!();
             paint!(open, Some(capture_cue));
@@ -5631,13 +4768,7 @@ mod text_z_order_tests {
             let popup = ComboBox::test_popup_local_rect(&tree, node);
             let row = Point::new(rect.x + popup.x + 12.0, rect.y + popup.y + ROW_HEIGHT * 0.5);
             route!(down(row));
-            assert_eq!(
-                domains
-                    .primary_state()
-                    .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE),
-                Some(owner)
-            );
+            assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
             assert!(router.handle_engine_action(
                 &mut tree,
                 ActionId::RELEASE_CAPTURE,
@@ -5647,19 +4778,11 @@ mod text_z_order_tests {
                 Some(harness.animation_context()),
             ));
             assert!(!combo!().popup_open.get());
-            assert_eq!(
-                domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Navigation
-            );
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
             paint!(open, Some(focus_cue));
             paint!(active, Some(focus_cue));
             assert!(combo!().cell_hovered);
-            assert!(
-                domains
-                    .primary_state()
-                    .pointer_capture_manager
-                    .is_captured(PointerId::MOUSE)
-            );
+            assert!(domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE));
             route!(up(row));
             route!(move_to(arrow));
             paint!(focus_hover, Some(focus_cue));
@@ -5674,25 +4797,15 @@ mod text_z_order_tests {
             assert_eq!(commits.get(), 1);
             assert_eq!(combo!().input_text(), "Company");
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-            assert_eq!(
-                domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Navigation
-            );
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
             paint!(open, Some(focus_cue));
             paint!(focus_hover, Some(focus_cue));
 
             tree.request_widget_enabled(node, false).unwrap();
             assert!(
-                settle_test_widget_availability(
-                    &mut tree,
-                    &mut router,
-                    &mut InputFusion::new(),
-                    domains.primary_state_mut(),
-                    &mut bindings,
-                    &mut engine,
-                )
-                .rejected
-                .is_empty()
+                settle_test_widget_availability(&mut tree, &mut router, &mut InputFusion::new(), domains.primary_state_mut(), &mut bindings, &mut engine,)
+                    .rejected
+                    .is_empty()
             );
             paint!(idle, None);
             assert!(!combo!().enabled);
@@ -5703,46 +4816,32 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_popup_outside_press_hands_off_the_original_click() {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
-            PointerId, ScrollSource, WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice, PointerId, ScrollSource, WindowId},
+                event_router::EventRouter,
+                layout::{EdgeInsets, FlexParams},
+            },
+            runtime::{actions::ActionId, binding_registry::BindingRegistry},
+            widgets::{container::Container, flex::Flex, text_field::TextField},
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::{EdgeInsets, FlexParams};
-        use crate::runtime::actions::ActionId;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::{container::Container, flex::Flex, text_field::TextField};
         use std::{rc::Rc, time::Instant};
 
         fn combo_at(tree: &WidgetTree, node: NodeId) -> &ComboBox {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<ComboBox>()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
         }
 
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Flex::row().with_padding(EdgeInsets::all(12.0)).with_spacing(12.0)),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Flex::row().with_padding(EdgeInsets::all(12.0)).with_spacing(12.0)), None, 0);
         let mount = |tree: &mut WidgetTree, width, widget: Box<dyn Widget>| {
-            let holder = tree.add_child(
-                root,
-                Box::new(Container::empty().with_width(width).with_height(38.0)),
-                None,
-                0,
-            );
+            let holder = tree.add_child(root, Box::new(Container::empty().with_width(width).with_height(38.0)), None, 0);
             let node = tree.add_child(holder, widget, None, 0);
             tree.set_flex(
                 node,
                 FlexParams {
-                    grow: 1.0,
+                    grow:   1.0,
                     shrink: 1.0,
-                    basis: 0.0,
+                    basis:  0.0,
                 },
             );
             node
@@ -5750,12 +4849,11 @@ mod text_z_order_tests {
         let dismissed = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
         let committed = Rc::new(Cell::new(0));
         let combos = std::array::from_fn(|index| {
-            let mut combo =
-                ComboBox::simple((0..12).map(|row| format!("Option {row}")).collect())
-                    .with_interaction_policy(PopupInteractionPolicy {
-                        width: PopupWidthPolicy::MatchTrigger,
-                    })
-                    .with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
+            let mut combo = ComboBox::simple((0..12).map(|row| format!("Option {row}")).collect())
+                .with_interaction_policy(PopupInteractionPolicy {
+                    width: PopupWidthPolicy::MatchTrigger,
+                })
+                .with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
             combo.set_text_input_enabled(false);
             combo.set_input_text(format!("Draft {index}")).unwrap();
             let cancelled = Rc::clone(&dismissed[index]);
@@ -5827,14 +4925,8 @@ mod text_z_order_tests {
         }
         macro_rules! assert_focus_capture {
             ($owner:expr) => {{
-                assert_eq!(
-                    domains.primary_state().focus_manager.focused(),
-                    Some($owner)
-                );
-                assert_eq!(
-                    domains.primary_state().keyboard_mode,
-                    KeyboardAuthorityMode::Capture
-                );
+                assert_eq!(domains.primary_state().focus_manager.focused(), Some($owner));
+                assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
             }};
         }
         frame!();
@@ -5848,26 +4940,14 @@ mod text_z_order_tests {
             let old_owner = tree.node(combos[from]).unwrap().id;
             let dest_owner = tree.node(combos[to]).unwrap().id;
             let old_popup = ComboBox::test_popup_local_rect(&tree, combos[from]);
-            let old_row = Point::new(
-                rects[from].x + old_popup.x + 12.0,
-                rects[from].y + old_popup.y + ROW_HEIGHT * 0.5,
-            );
-            assert_eq!(
-                tree.hit_test(old_row.x, old_row.y).unwrap().widget_id,
-                old_owner
-            );
+            let old_row = Point::new(rects[from].x + old_popup.x + 12.0, rects[from].y + old_popup.y + ROW_HEIGHT * 0.5);
+            assert_eq!(tree.hit_test(old_row.x, old_row.y).unwrap().widget_id, old_owner);
             route!(down(arrows[to]));
             assert!(!combo_at(&tree, combos[from]).popup_open.get());
             assert!(combo_at(&tree, combos[to]).popup_open.get());
-            assert_eq!(
-                combo_at(&tree, combos[from]).input_text(),
-                format!("Draft {from}")
-            );
+            assert_eq!(combo_at(&tree, combos[from]).input_text(), format!("Draft {from}"));
             assert_focus_capture!(dest_owner);
-            assert_ne!(
-                tree.hit_test(old_row.x, old_row.y).map(|hit| hit.widget_id),
-                Some(old_owner)
-            );
+            assert_ne!(tree.hit_test(old_row.x, old_row.y).map(|hit| hit.widget_id), Some(old_owner));
             route!(up(arrows[to]));
             assert!(combo_at(&tree, combos[to]).popup_open.get());
             assert_eq!(dismissed[from].get(), 1);
@@ -5876,41 +4956,21 @@ mod text_z_order_tests {
         }
 
         let email_rect = tree.get_absolute_paint_rect(email).unwrap();
-        let caret_start = Point::new(
-            email_rect.x + theme.geometry.text_field.padding_x + 1.0,
-            email_rect.y + 19.0,
-        );
+        let caret_start = Point::new(email_rect.x + theme.geometry.text_field.padding_x + 1.0, email_rect.y + 19.0);
         route!(down(caret_start));
         assert!(!combo_at(&tree, a).popup_open.get());
         assert_eq!(dismissed[0].get(), 2);
         assert_focus_capture!(email_owner);
-        assert_eq!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(email_owner)
-        );
+        assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(email_owner));
         route!(up(caret_start));
-        assert!(
-            !domains
-                .primary_state()
-                .pointer_capture_manager
-                .is_captured(PointerId::MOUSE)
-        );
+        assert!(!domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE));
         route!(FusedInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            text: "x".into(),
+            time:      Instant::now(),
+            text:      "x".into(),
             modifiers: Modifiers::default(),
         });
-        let field = tree
-            .node(email)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<TextField>()
-            .unwrap();
+        let field = tree.node(email).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap();
         assert_eq!(field.text(), "xmail");
 
         click!(arrows[1]);
@@ -5930,10 +4990,10 @@ mod text_z_order_tests {
         let row = Point::new(popup.x + 12.0, popup.y + ROW_HEIGHT * 1.5);
         route!(FusedInputEvent::Scroll {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: row,
-            delta: (0.0, -ROW_HEIGHT),
-            source: ScrollSource::Wheel,
+            time:      Instant::now(),
+            pos:       row,
+            delta:     (0.0, -ROW_HEIGHT),
+            source:    ScrollSource::Wheel,
         });
         frame!();
         assert_eq!(combo_at(&tree, a).popup_scroll_row, 1);
@@ -5955,10 +5015,7 @@ mod text_z_order_tests {
         route!(up(row));
         assert!(!combo_at(&tree, a).popup_open.get());
         assert_eq!(committed.get(), 1);
-        assert_eq!(
-            combo_at(&tree, a).committed_value_string().as_deref(),
-            Some("Option 2")
-        );
+        assert_eq!(combo_at(&tree, a).committed_value_string().as_deref(), Some("Option 2"));
 
         click!(arrows[1]);
         assert!(combo_at(&tree, b).popup_open.get());
@@ -5971,60 +5028,48 @@ mod text_z_order_tests {
             Some(harness.animation_context()),
         ));
         assert!(!combo_at(&tree, b).popup_open.get());
-        assert_eq!(
-            domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Navigation
-        );
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
         assert_eq!(dismissed[1].get(), 3);
         assert_eq!(committed.get(), 1);
     }
 
     #[test]
     fn combo_legacy_type_to_search_model_preview_preserves_ghost_and_options() {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
-            WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, WindowId},
+                event_router::EventRouter,
+                layout::EdgeInsets,
+            },
+            model::selection_resolver::{RejectionReason, SelectionResolver},
+            runtime::{actions::ActionId, binding_registry::BindingRegistry},
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::EdgeInsets;
-        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
-        use crate::runtime::actions::ActionId;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::{cell::RefCell, rc::Rc, time::Instant};
 
         #[derive(Debug, PartialEq, Eq)]
         struct ResolveCall {
-            source: CommitSource,
-            text: Option<String>,
+            source:      CommitSource,
+            text:        Option<String>,
             highlighted: Option<OptionId>,
-            options: Vec<(OptionId, String)>,
+            options:     Vec<(OptionId, String)>,
         }
 
         struct Resolver(Rc<RefCell<Vec<ResolveCall>>>);
         impl SelectionResolver for Resolver {
             fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
                 self.0.borrow_mut().push(ResolveCall {
-                    source: input.commit_source,
-                    text: input.input_text.map(str::to_owned),
+                    source:      input.commit_source,
+                    text:        input.input_text.map(str::to_owned),
                     highlighted: input.highlighted_id,
-                    options: input
-                        .options
-                        .iter()
-                        .map(|entry| (entry.id, entry.label.to_owned()))
-                        .collect(),
+                    options:     input.options.iter().map(|entry| (entry.id, entry.label.to_owned())).collect(),
                 });
                 ResolverDecision::Reject(RejectionReason::NoMatch)
             }
         }
 
         let [substring, first, second, unrelated] = [401, 87, 3, 502].map(OptionId::from_raw);
-        let options = [
-            (substring, "Old i\u{0307} in middle"),
-            (first, "İzmir"),
-            (second, "İznik"),
-            (unrelated, "Else"),
-        ];
+        let options = [(substring, "Old i\u{0307} in middle"), (first, "İzmir"), (second, "İznik"), (unrelated, "Else")];
         let calls = Rc::new(RefCell::new(Vec::new()));
         let mut combo = ComboBox::new(ResolverHandle::new(Resolver(calls.clone())));
         combo.set_type_to_search(true);
@@ -6032,11 +5077,7 @@ mod text_z_order_tests {
         combo.set_projection(&options, None, 0, 4);
 
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
         let node = tree.add_child(root, Box::new(combo), None, 0);
         let owner = tree.node(node).unwrap().id;
         let mut harness = RetainedSceneTestHarness::new();
@@ -6048,20 +5089,10 @@ mod text_z_order_tests {
         let icons = IconRegistry::new(&[]);
         macro_rules! combo {
             () => {
-                tree.node(node)
-                    .unwrap()
-                    .widget
-                    .as_any()
-                    .downcast_ref::<ComboBox>()
-                    .unwrap()
+                tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
             };
             (mut) => {
-                tree.node_mut(node)
-                    .unwrap()
-                    .widget
-                    .as_any_mut()
-                    .downcast_mut::<ComboBox>()
-                    .unwrap()
+                tree.node_mut(node).unwrap().widget.as_any_mut().downcast_mut::<ComboBox>().unwrap()
             };
         }
         macro_rules! frame {
@@ -6094,8 +5125,8 @@ mod text_z_order_tests {
         }
         let text = |value: &str| FusedInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            text: value.into(),
+            time:      Instant::now(),
+            text:      value.into(),
             modifiers: Modifiers::default(),
         };
         let key = |key_code, physical_key| FusedInputEvent::KeyDown {
@@ -6122,10 +5153,7 @@ mod text_z_order_tests {
             assert_eq!(combo.highlighted_id, Some(id));
             assert_eq!(combo.ghost_completion.as_deref(), Some(suffix));
             let (revision, source_id, source_label) = combo.ghost_source.as_ref().unwrap();
-            assert_eq!(
-                *revision,
-                Some(combo.text_field.snapshot.as_ref().unwrap().revision)
-            );
+            assert_eq!(*revision, Some(combo.text_field.snapshot.as_ref().unwrap().revision));
             assert_eq!(*source_id, Some(id.raw()));
             assert_eq!(source_label, label);
         };
@@ -6140,10 +5168,7 @@ mod text_z_order_tests {
             &mut engine,
             Some(harness.animation_context()),
         ));
-        assert_eq!(
-            domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         frame!(0.01);
         frame!(0.07);
         assert!(combo!().popup_open.get());
@@ -6215,13 +5240,10 @@ mod text_z_order_tests {
         assert_eq!(
             calls.borrow().as_slice(),
             &[ResolveCall {
-                source: CommitSource::InputConfirm,
-                text: Some(prefix.into()),
+                source:      CommitSource::InputConfirm,
+                text:        Some(prefix.into()),
                 highlighted: Some(first),
-                options: replacement
-                    .iter()
-                    .map(|(id, label)| (*id, (*label).into()))
-                    .collect(),
+                options:     replacement.iter().map(|(id, label)| (*id, (*label).into())).collect(),
             }]
         );
         assert!(combo!().committed_latch.is_none());
@@ -6240,28 +5262,24 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_type_to_select_routes_current_labels_and_preserves_commit_authority() {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
-            PointerDevice, WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice, WindowId},
+                event_router::EventRouter,
+                layout::EdgeInsets,
+            },
+            model::selection_resolver::{RejectionReason, SelectionResolver},
+            runtime::{actions::ActionId, binding_registry::BindingRegistry},
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::EdgeInsets;
-        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
-        use crate::runtime::actions::ActionId;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::{cell::RefCell, rc::Rc, time::Instant};
 
         struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
         impl SelectionResolver for Resolver {
             fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
-                self.0
-                    .borrow_mut()
-                    .push((input.commit_source, input.highlighted_id));
+                self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
                 match (input.commit_source, input.highlighted_id) {
-                    (CommitSource::Selection, Some(id)) => {
-                        ResolverDecision::Commit(CommittedValue::ExistingOption(id))
-                    }
+                    (CommitSource::Selection, Some(id)) => ResolverDecision::Commit(CommittedValue::ExistingOption(id)),
                     _ => ResolverDecision::Reject(RejectionReason::NoMatch),
                 }
             }
@@ -6275,18 +5293,12 @@ mod text_z_order_tests {
         for opted_in in [false, true] {
             let commits = Rc::new(RefCell::new(Vec::new()));
             let typed = Rc::new(RefCell::new(Vec::new()));
-            let mut combo = ComboBox::new(ResolverHandle::new(Resolver(commits.clone())))
-                .with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
+            let mut combo = ComboBox::new(ResolverHandle::new(Resolver(commits.clone()))).with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
             if opted_in {
                 let expected = options.clone();
                 let typed = typed.clone();
                 combo = combo.with_type_to_select(move |prefix, entries| {
-                    assert!(
-                        entries
-                            .iter()
-                            .map(|entry| (entry.id, entry.label))
-                            .eq(expected.iter().copied())
-                    );
+                    assert!(entries.iter().map(|entry| (entry.id, entry.label)).eq(expected.iter().copied()));
                     typed.borrow_mut().push(prefix.to_owned());
                     if prefix == "x" {
                         return Some(OptionId::from_raw(999));
@@ -6304,11 +5316,7 @@ mod text_z_order_tests {
             combo.set_input_text("Norway".into()).unwrap();
 
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(
-                Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
-                None,
-                0,
-            );
+            let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
             let node = tree.add_child(root, Box::new(combo), None, 0);
             let owner = tree.node(node).unwrap().id;
             let mut harness = RetainedSceneTestHarness::new();
@@ -6320,12 +5328,7 @@ mod text_z_order_tests {
             let icons = IconRegistry::new(&[]);
             macro_rules! combo {
                 () => {
-                    tree.node(node)
-                        .unwrap()
-                        .widget
-                        .as_any()
-                        .downcast_ref::<ComboBox>()
-                        .unwrap()
+                    tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
                 };
             }
             macro_rules! frame {
@@ -6389,25 +5392,22 @@ mod text_z_order_tests {
             macro_rules! open_popup {
                 () => {{
                     route!(FusedInputEvent::PointerDown {
-                        window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos: arrow,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
+                        window_id:   WindowId::PRIMARY,
+                        time:        Instant::now(),
+                        pos:         arrow,
+                        device:      PointerDevice::Mouse,
+                        button:      PointerButton::Primary,
                         click_count: 1,
                     });
                     route!(FusedInputEvent::PointerUp {
                         window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos: arrow,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
+                        time:      Instant::now(),
+                        pos:       arrow,
+                        device:    PointerDevice::Mouse,
+                        button:    PointerButton::Primary,
                     });
                     assert!(combo!().popup_open.get());
-                    assert_eq!(
-                        domains.primary_state().keyboard_mode,
-                        KeyboardAuthorityMode::Capture
-                    );
+                    assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
                 }};
             }
             open_popup!();
@@ -6421,10 +5421,7 @@ mod text_z_order_tests {
                     assert_eq!(combo!().test_highlighted_label(), Some(expected));
                 }
                 route!(text(Instant::now(), "i", Modifiers::default()));
-                assert_eq!(
-                    &*commits.borrow(),
-                    &[(CommitSource::Selection, Some(options[0].0))]
-                );
+                assert_eq!(&*commits.borrow(), &[(CommitSource::Selection, Some(options[0].0))]);
                 assert_eq!(combo!().committed_value_string().as_deref(), Some("Norway"));
                 continue;
             }
@@ -6474,16 +5471,8 @@ mod text_z_order_tests {
 
             open_popup!();
             type_key!('c', PhysicalKeyCode::KeyC, "С", true);
-            route!(key(
-                Instant::now(),
-                KeyCode::Enter,
-                PhysicalKeyCode::Enter,
-                Modifiers::default(),
-            ));
-            assert_eq!(
-                &*commits.borrow(),
-                &[(CommitSource::Selection, Some(options[6].0))]
-            );
+            route!(key(Instant::now(), KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default(),));
+            assert_eq!(&*commits.borrow(), &[(CommitSource::Selection, Some(options[6].0))]);
             assert_eq!(combo!().committed_value_string().as_deref(), Some("Сербия"));
             assert_eq!(combo!().input_text(), "Сербия");
             assert!(!combo!().popup_open.get());
@@ -6492,29 +5481,24 @@ mod text_z_order_tests {
 
     #[test]
     fn hal397_popup_tap_commits_once_and_pan_and_dismissal_do_not_select() {
-        use crate::core::event::{InteractionDomains, RawInputEvent, TouchPhase, WindowId};
-        use crate::core::event_router::EventRouter;
-        use crate::core::input_fusion::InputFusion;
-        use crate::core::layout::EdgeInsets;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::{button::Button, flex::Flex};
+        use crate::{
+            core::{
+                event::{InteractionDomains, RawInputEvent, TouchPhase, WindowId},
+                event_router::EventRouter,
+                input_fusion::InputFusion,
+                layout::EdgeInsets,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::{button::Button, flex::Flex},
+        };
         use std::{cell::Cell, rc::Rc};
         use web_time::Instant;
 
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
         let clicks = Rc::new(Cell::new(0));
         let count = clicks.clone();
-        let button = tree.add_child(
-            root,
-            Box::new(Button::with_text("Other").on_click(move || count.set(count.get() + 1))),
-            None,
-            0,
-        );
+        let button = tree.add_child(root, Box::new(Button::with_text("Other").on_click(move || count.set(count.get() + 1))), None, 0);
         let mut combo = ComboBox::simple((0..32).map(|i| format!("Option {i}")).collect());
         combo.set_text_input_enabled(false);
         let combo = tree.add_child(root, Box::new(combo), None, 1);
@@ -6531,13 +5515,21 @@ mod text_z_order_tests {
             ($seconds:expr) => {{
                 harness.advance_transition_time($seconds);
                 harness.frame_with_appearance(
-                    &mut tree, root, Constraints::tight(Size::new(390.0, 450.0)),
-                    &theme, &mut text, &icons, &domains, WindowId::PRIMARY,
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(390.0, 450.0)),
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
                 );
             }};
         }
         macro_rules! combo {
-            () => { tree.node(combo).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap() };
+            () => {
+                tree.node(combo).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
+            };
         }
         macro_rules! touch {
             ($id:expr, $phase:ident, $position:expr) => {{
@@ -6545,18 +5537,21 @@ mod text_z_order_tests {
                 let mut events = Vec::new();
                 fusion.process_raw_with_gesture_sessions(
                     RawInputEvent::Touch {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), contact_id: $id,
-                        phase: TouchPhase::$phase, pos: $position,
+                        window_id:  WindowId::PRIMARY,
+                        time:       Instant::now(),
+                        contact_id: $id,
+                        phase:      TouchPhase::$phase,
+                        pos:        $position,
                     },
-                    state.focus_manager.interaction_domain_id(), &mut state.gesture_registry,
-                    &tree, None, &mut events,
+                    state.focus_manager.interaction_domain_id(),
+                    &mut state.gesture_registry,
+                    &tree,
+                    None,
+                    &mut events,
                 );
                 fusion.flush_with_gesture_sessions(&mut events);
                 for event in events {
-                    router.route_session_input_event(
-                        &mut tree, event, Some(root), &mut text,
-                        Some(harness.animation_context()), state, &mut bindings,
-                    );
+                    router.route_session_input_event(&mut tree, event, Some(root), &mut text, Some(harness.animation_context()), state, &mut bindings);
                 }
             }};
         }
@@ -6605,17 +5600,17 @@ mod text_z_order_tests {
     }
 
     struct MountedHostChoice {
-        tree: WidgetTree,
-        root: NodeId,
-        scroll: NodeId,
-        combo: NodeId,
-        domains: crate::core::event::InteractionDomains,
-        router: crate::core::event_router::EventRouter,
-        fusion: crate::core::input_fusion::InputFusion,
-        text: FontManagerTextEngine,
+        tree:     WidgetTree,
+        root:     NodeId,
+        scroll:   NodeId,
+        combo:    NodeId,
+        domains:  crate::core::event::InteractionDomains,
+        router:   crate::core::event_router::EventRouter,
+        fusion:   crate::core::input_fusion::InputFusion,
+        text:     FontManagerTextEngine,
         bindings: crate::runtime::binding_registry::BindingRegistry,
-        frame: RetainedSceneTestHarness,
-        calls: std::rc::Rc<std::cell::RefCell<Vec<(CommitSource, Option<OptionId>)>>>,
+        frame:    RetainedSceneTestHarness,
+        calls:    std::rc::Rc<std::cell::RefCell<Vec<(CommitSource, Option<OptionId>)>>>,
     }
 
     impl MountedHostChoice {
@@ -6631,13 +5626,17 @@ mod text_z_order_tests {
         }
 
         fn with_top_padding(editable: bool, top: f32) -> Self {
-            use crate::core::event::{InteractionDomains, WindowId};
-            use crate::core::event_router::{EventRouter, host_choice::HostOffer};
-            use crate::core::input_fusion::InputFusion;
-            use crate::core::layout::{EdgeInsets, FlexParams};
-            use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
-            use crate::runtime::binding_registry::BindingRegistry;
-            use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex, scroll_area::ScrollArea};
+            use crate::{
+                core::{
+                    event::{InteractionDomains, WindowId},
+                    event_router::{EventRouter, host_choice::HostOffer},
+                    input_fusion::InputFusion,
+                    layout::{EdgeInsets, FlexParams},
+                },
+                model::selection_resolver::{RejectionReason, SelectionResolver},
+                runtime::binding_registry::BindingRegistry,
+                widgets::{fixed_spacer::FixedSpacer, flex::Flex, scroll_area::ScrollArea},
+            };
             use std::{cell::RefCell, rc::Rc};
 
             struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
@@ -6645,9 +5644,7 @@ mod text_z_order_tests {
                 fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
                     self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
                     match input.highlighted_id {
-                        Some(id) if id != OptionId::from_raw(u64::MAX) => {
-                            ResolverDecision::Commit(CommittedValue::ExistingOption(id))
-                        }
+                        Some(id) if id != OptionId::from_raw(u64::MAX) => ResolverDecision::Commit(CommittedValue::ExistingOption(id)),
                         _ => ResolverDecision::Reject(RejectionReason::NoMatch),
                     }
                 }
@@ -6657,14 +5654,14 @@ mod text_z_order_tests {
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
             tree.set_flex(scroll, FlexParams::flexible(1.0));
-            let column = tree.add_child(
-                scroll,
-                Box::new(Flex::column().with_padding(EdgeInsets::new(top, 0.0, 0.0, 0.0))),
-                None,
-                0,
-            );
-            tree.node_mut(scroll).unwrap().widget.as_any_mut()
-                .downcast_mut::<ScrollArea>().unwrap().wire_content(column);
+            let column = tree.add_child(scroll, Box::new(Flex::column().with_padding(EdgeInsets::new(top, 0.0, 0.0, 0.0))), None, 0);
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(column);
             let calls = Rc::new(RefCell::new(Vec::new()));
             let mut combo = ComboBox::new(ResolverHandle::new(Resolver(calls.clone())));
             combo.set_options(&Self::OPTIONS);
@@ -6674,7 +5671,12 @@ mod text_z_order_tests {
             let mut router = EventRouter::new();
             router.set_host_choice_offer(Some(HostOffer::Native(WindowId::PRIMARY)));
             let mut fixture = Self {
-                tree, root, scroll, combo, calls, router,
+                tree,
+                root,
+                scroll,
+                combo,
+                calls,
+                router,
                 domains: InteractionDomains::new(),
                 fusion: InputFusion::new(),
                 text: FontManagerTextEngine::new(),
@@ -6687,9 +5689,14 @@ mod text_z_order_tests {
 
         fn layout(&mut self, viewport: RectF) {
             self.frame.frame_with_appearance(
-                &mut self.tree, self.root, Constraints::tight(viewport.size()),
-                &Theme::dark(), &mut self.text, &IconRegistry::new(&[]),
-                &self.domains, crate::core::event::WindowId::PRIMARY,
+                &mut self.tree,
+                self.root,
+                Constraints::tight(viewport.size()),
+                &Theme::dark(),
+                &mut self.text,
+                &IconRegistry::new(&[]),
+                &self.domains,
+                crate::core::event::WindowId::PRIMARY,
             );
         }
 
@@ -6717,14 +5724,22 @@ mod text_z_order_tests {
             let mut events = Vec::new();
             self.fusion.process_raw_with_gesture_sessions(
                 raw,
-                state.focus_manager.interaction_domain_id(), &mut state.gesture_registry,
-                &self.tree, None, &mut events,
+                state.focus_manager.interaction_domain_id(),
+                &mut state.gesture_registry,
+                &self.tree,
+                None,
+                &mut events,
             );
             self.fusion.flush_with_gesture_sessions(&mut events);
             for event in events {
                 self.router.route_session_input_event(
-                    &mut self.tree, event, Some(self.root), &mut self.text,
-                    Some(self.frame.animation_context()), state, &mut self.bindings,
+                    &mut self.tree,
+                    event,
+                    Some(self.root),
+                    &mut self.text,
+                    Some(self.frame.animation_context()),
+                    state,
+                    &mut self.bindings,
                 );
             }
         }
@@ -6739,8 +5754,12 @@ mod text_z_order_tests {
         fn reply(&mut self, lease: crate::core::event_router::host_choice::ChoiceLease, selection: Option<OptionId>) -> bool {
             use crate::core::event_router::host_choice::ChoiceReply;
             self.router.route_host_choice(
-                &mut self.tree, self.root, self.domains.primary_state_mut(),
-                ChoiceReply { lease, selection }, &mut self.text, Some(self.frame.animation_context()),
+                &mut self.tree,
+                self.root,
+                self.domains.primary_state_mut(),
+                ChoiceReply { lease, selection },
+                &mut self.text,
+                Some(self.frame.animation_context()),
             )
         }
 
@@ -6750,27 +5769,35 @@ mod text_z_order_tests {
     }
 
     const COUNTRY_GROUPS: [OptionGroupBoundary<'static>; 2] = [
-        OptionGroupBoundary { start_index: 0, title: "EU / EEA" },
-        OptionGroupBoundary { start_index: 30, title: "Other countries and territories" },
+        OptionGroupBoundary {
+            start_index: 0,
+            title:       "EU / EEA",
+        },
+        OptionGroupBoundary {
+            start_index: 30,
+            title:       "Other countries and territories",
+        },
     ];
 
     fn grouped_test_options() -> Vec<(OptionId, &'static str)> {
-        (0..249).map(|index| {
-            let label = match index {
-                0 => "First EU option",
-                29 => "Last EU option",
-                30 => "First other option",
-                248 => "Last other option",
-                _ => "Example option",
-            };
-            (OptionId::from_raw(50_000 - index * 19), label)
-        }).collect()
+        (0..249)
+            .map(|index| {
+                let label = match index {
+                    0 => "First EU option",
+                    29 => "Last EU option",
+                    30 => "First other option",
+                    248 => "Last other option",
+                    _ => "Example option",
+                };
+                (OptionId::from_raw(50_000 - index * 19), label)
+            })
+            .collect()
     }
 
     #[test]
     fn hal401_grouped_projection_is_atomic_and_flat_geometry_is_unchanged() {
-        use GroupedProjectionError::*;
         use ChoiceDisplayRow::{Header, Item};
+        use GroupedProjectionError::*;
         let options = grouped_test_options();
         let mut combo = ComboBox::simple(Vec::new());
         let selected = Some(options[29].0);
@@ -6792,58 +5819,22 @@ mod text_z_order_tests {
         for (items, boundaries, error) in [
             (&[][..], &COUNTRY_GROUPS[..], EmptyItems),
             (&options[..], &[][..], MissingBoundaries),
-            (
-                &options[..],
-                &COUNTRY_GROUPS[1..],
-                FirstGroupStartsAfterZero,
-            ),
-            (
-                &options[..],
-                &[start, boundary(249, "Empty")][..],
-                BoundaryOutOfRange(249),
-            ),
-            (
-                &options[..],
-                &[start, start][..],
-                BoundariesNotIncreasing(0),
-            ),
-            (
-                &options[..],
-                &[start, COUNTRY_GROUPS[1], boundary(1, "Out of order")][..],
-                BoundariesNotIncreasing(1),
-            ),
+            (&options[..], &COUNTRY_GROUPS[1..], FirstGroupStartsAfterZero),
+            (&options[..], &[start, boundary(249, "Empty")][..], BoundaryOutOfRange(249)),
+            (&options[..], &[start, start][..], BoundariesNotIncreasing(0)),
+            (&options[..], &[start, COUNTRY_GROUPS[1], boundary(1, "Out of order")][..], BoundariesNotIncreasing(1)),
             (&options[..], &[boundary(0, "")][..], EmptyTitle(0)),
-            (
-                &duplicated_items[..],
-                &COUNTRY_GROUPS[..1],
-                DuplicateOption(options[0].0),
-            ),
+            (&duplicated_items[..], &COUNTRY_GROUPS[..1], DuplicateOption(options[0].0)),
         ] {
-            assert_eq!(
-                combo.set_grouped_projection(items, boundaries, None, 4, 4),
-                Err(error)
-            );
+            assert_eq!(combo.set_grouped_projection(items, boundaries, None, 4, 4), Err(error));
             assert_eq!(combo.popup_input_revision, revision);
-            assert!(Arc::ptr_eq(
-                combo.snapshot.groups.as_ref().unwrap(),
-                &groups
-            ));
-            assert_eq!(
-                combo
-                    .snapshot
-                    .items
-                    .iter()
-                    .map(|(id, label)| (*id, label.as_str()))
-                    .collect::<Vec<_>>(),
-                options,
-            );
+            assert!(Arc::ptr_eq(combo.snapshot.groups.as_ref().unwrap(), &groups));
+            assert_eq!(combo.snapshot.items.iter().map(|(id, label)| (*id, label.as_str())).collect::<Vec<_>>(), options,);
             assert_eq!(combo.highlighted_id, selected);
             assert_eq!(combo.visible_rows(), 8);
         }
 
-        combo
-            .set_grouped_projection(&options[..2], &[start], None, 0, 8)
-            .unwrap();
+        combo.set_grouped_projection(&options[..2], &[start], None, 0, 8).unwrap();
         assert_eq!(combo.visible_rows(), 3);
         assert_eq!(combo.snapshot.display_row_for_item(0), 1);
         assert_eq!(combo.snapshot.display_row_for_item(1), 2);
@@ -6859,7 +5850,7 @@ mod text_z_order_tests {
         use std::{cell::RefCell, rc::Rc};
         struct Resolver {
             options: Vec<(OptionId, &'static str)>,
-            calls: Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>,
+            calls:   Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>,
         }
         impl SelectionResolver for Resolver {
             fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
@@ -6871,34 +5862,24 @@ mod text_z_order_tests {
                         .zip(&self.options)
                         .all(|(entry, (id, label))| { entry.id == *id && entry.label == *label })
                 );
-                self.calls
-                    .borrow_mut()
-                    .push((input.commit_source, input.highlighted_id));
+                self.calls.borrow_mut().push((input.commit_source, input.highlighted_id));
                 input
                     .highlighted_id
-                    .map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| {
-                        ResolverDecision::Commit(CommittedValue::ExistingOption(id))
-                    })
+                    .map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| ResolverDecision::Commit(CommittedValue::ExistingOption(id)))
             }
         }
         let options = grouped_test_options();
         let mut f = MountedHostChoice::new(false);
         f.combo_mut().resolver = ResolverHandle::new(Resolver {
             options: options.clone(),
-            calls: f.calls.clone(),
+            calls:   f.calls.clone(),
         });
-        f.combo_mut()
-            .set_grouped_projection(&options, &COUNTRY_GROUPS, None, 0, 5)
-            .unwrap();
+        f.combo_mut().set_grouped_projection(&options, &COUNTRY_GROUPS, None, 0, 5).unwrap();
         f.layout(RectF::new(0.0, 0.0, 390.0, 280.0));
         (f, options)
     }
 
-    fn grouped_pointer(
-        f: &mut MountedHostChoice,
-        position: Point,
-        state: crate::core::event::RawButtonState,
-    ) {
+    fn grouped_pointer(f: &mut MountedHostChoice, position: Point, state: crate::core::event::RawButtonState) {
         use crate::core::event::{PointerDevice, RawInputEvent, WindowId};
         f.route_raw(RawInputEvent::PointerButton {
             window_id: WindowId::PRIMARY,
@@ -6922,8 +5903,7 @@ mod text_z_order_tests {
         let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
         Point::new(
             trigger.x + popup.rows.x + 12.0 - popup.scroll_offset.0,
-            trigger.y + popup.rows.y + (visible_index as f32 + 0.5) * ROW_HEIGHT
-                - popup.scroll_offset.1,
+            trigger.y + popup.rows.y + (visible_index as f32 + 0.5) * ROW_HEIGHT - popup.scroll_offset.1,
         )
     }
 
@@ -6941,10 +5921,13 @@ mod text_z_order_tests {
         }
         let overlay = f.frame.overlay_fragment(owner).unwrap();
         let nodes = surface_nodes(&overlay);
-        let labels: Vec<_> = nodes.iter().filter_map(|node| match node {
-            SceneNode::Text(t) if (footer.y..footer.bottom()).contains(&t.position.y) => Some(t),
-            _ => None,
-        }).collect();
+        let labels: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Text(t) if (footer.y..footer.bottom()).contains(&t.position.y) => Some(t),
+                _ => None,
+            })
+            .collect();
         let [right, left] = labels.as_slice() else { panic!("two context labels") };
         assert_eq!((left.text.as_str(), right.text.as_str()), (title, count));
         assert!(left.position.x < right.position.x);
@@ -6953,31 +5936,21 @@ mod text_z_order_tests {
 
     #[test]
     fn hal401_scrolled_form_footer_keeps_the_popup_open_through_primary_press() {
-        use crate::core::event::{
-            FusedInputEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice,
-            ScrollSource, WindowId,
+        use crate::{
+            core::event::{FusedInputEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice, ScrollSource, WindowId},
+            renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent},
+            widgets::scroll_area::ScrollArea,
         };
-        use crate::renderer::{
-            custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent,
-        };
-        use crate::widgets::scroll_area::ScrollArea;
 
         for (width, height) in [(320, 640), (390, 720), (1144, 920)] {
             let mut f = MountedHostChoice::with_top_padding(false, 1200.0);
             let options = grouped_test_options();
             let mut groups = COUNTRY_GROUPS;
             groups[1].title = "Outside EU / EEA";
-            f.combo_mut()
-                .set_grouped_projection(&options, &groups, None, 0, 11)
-                .unwrap();
+            f.combo_mut().set_grouped_projection(&options, &groups, None, 0, 11).unwrap();
             let theme = Theme::dark();
             f.text.set_scale(2.0);
-            let target = CustomRenderTargetSnapshot::new(
-                crate::compositor::SurfaceId::test_id(1),
-                PhysicalExtent::new(width * 2, height * 2),
-                2.0,
-            )
-            .unwrap();
+            let target = CustomRenderTargetSnapshot::new(crate::compositor::SurfaceId::test_id(1), PhysicalExtent::new(width * 2, height * 2), 2.0).unwrap();
             let frame = |f: &mut MountedHostChoice| {
                 f.frame.frame_with_optional_custom_render_target(
                     &mut f.tree,
@@ -6992,8 +5965,13 @@ mod text_z_order_tests {
             };
             let route = |f: &mut MountedHostChoice, event| {
                 f.router.route_input_event(
-                    &mut f.tree, event, Some(f.root), &mut f.text,
-                    Some(f.frame.animation_context()), f.domains.primary_state_mut(), &mut f.bindings,
+                    &mut f.tree,
+                    event,
+                    Some(f.root),
+                    &mut f.text,
+                    Some(f.frame.animation_context()),
+                    f.domains.primary_state_mut(),
+                    &mut f.bindings,
                 );
             };
             let press = |pos, click_count| FusedInputEvent::PointerDown {
@@ -7014,8 +5992,13 @@ mod text_z_order_tests {
 
             frame(&mut f);
             let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
-            f.tree.node_mut(f.scroll).unwrap().widget.as_any_mut()
-                .downcast_mut::<ScrollArea>().unwrap()
+            f.tree
+                .node_mut(f.scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
                 .scroll_to(0.0, trigger.y - height as f32 * 0.33);
             f.tree.mark_paint_dirty(f.scroll);
             frame(&mut f);
@@ -7029,15 +6012,18 @@ mod text_z_order_tests {
             frame(&mut f);
             f.frame.advance_transition_time(1.0);
             frame(&mut f);
-            route(&mut f, FusedInputEvent::KeyDown {
-                window_id: WindowId::PRIMARY,
-                time: web_time::Instant::now(),
-                key_code: KeyCode::Home,
-                physical_key: PhysicalKeyCode::Home,
-                reservation: None,
-                modifiers: Modifiers::default(),
-                repeat: false,
-            });
+            route(
+                &mut f,
+                FusedInputEvent::KeyDown {
+                    window_id:    WindowId::PRIMARY,
+                    time:         web_time::Instant::now(),
+                    key_code:     KeyCode::Home,
+                    physical_key: PhysicalKeyCode::Home,
+                    reservation:  None,
+                    modifiers:    Modifiers::default(),
+                    repeat:       false,
+                },
+            );
             frame(&mut f);
 
             let owner = f.tree.node(f.combo).unwrap().id;
@@ -7048,19 +6034,20 @@ mod text_z_order_tests {
             let body = grouped_popup_row(&f, 9);
             let wheel = |rows: f32| FusedInputEvent::Scroll {
                 window_id: WindowId::PRIMARY,
-                time: web_time::Instant::now(),
-                pos: body,
-                delta: (0.0, -rows * ROW_HEIGHT),
-                source: ScrollSource::Wheel,
+                time:      web_time::Instant::now(),
+                pos:       body,
+                delta:     (0.0, -rows * ROW_HEIGHT),
+                source:    ScrollSource::Wheel,
             };
             route(&mut f, wheel(31.0));
             frame(&mut f);
             let header = grouped_popup_row(&f, 0);
             let (hit, origin) = f.tree.hit_test_for_routing(header.x, header.y).unwrap();
             assert_eq!((hit.widget_id, origin), (owner, PointerRouteOrigin::Overlay));
-            assert!(f.combo().popup_inert_press_at(
-                f.tree.combo_popup_input_geometry(owner), hit.local_pos, (header.x, header.y),
-            ));
+            assert!(
+                f.combo()
+                    .popup_inert_press_at(f.tree.combo_popup_input_geometry(owner), hit.local_pos, (header.x, header.y),)
+            );
             route(&mut f, press(header, 1));
             route(&mut f, release(header));
             assert!(f.combo().popup_open.get());
@@ -7099,11 +6086,10 @@ mod text_z_order_tests {
 
     #[test]
     fn hal401_group_context_follows_first_display_row_and_shields_the_footer() {
-        use crate::core::event::{
-            KeyState, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice,
-            RawButtonState, RawInputEvent, WheelDelta, WindowId,
+        use crate::{
+            core::event::{KeyState, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice, RawButtonState, RawInputEvent, WheelDelta, WindowId},
+            widgets::{button::Button, fixed_spacer::FixedSpacer},
         };
-        use crate::widgets::{button::Button, fixed_spacer::FixedSpacer};
         use std::rc::Rc;
 
         let (mut f, options) = mounted_grouped_choice();
@@ -7112,7 +6098,10 @@ mod text_z_order_tests {
         let one = ChoiceGroups::new(&options, &groups[..1]).unwrap();
         assert_eq!(one.context_at(0), Some(("EU / EEA", 249)));
         assert_eq!(one.context_at(249), Some(("EU / EEA", 249)));
-        let third = OptionGroupBoundary { start_index: 242, title: "Another group" };
+        let third = OptionGroupBoundary {
+            start_index: 242,
+            title:       "Another group",
+        };
         let multiple = ChoiceGroups::new(&options, &[groups[0], groups[1], third]).unwrap();
         assert_eq!(multiple.context_at(31), Some(("Outside EU / EEA", 212)));
         assert_eq!(multiple.context_at(244), Some(("Another group", 7)));
@@ -7125,11 +6114,9 @@ mod text_z_order_tests {
         let old_spacer = f.tree.children(column)[1];
         f.tree.remove_node(old_spacer);
         f.tree.add_child(column, Box::new(FixedSpacer::vertical(264.0)), None, 1);
-        let button = f.tree.add_child(
-            column,
-            Box::new(Button::with_text("Behind footer").on_click(move || counter.set(counter.get() + 1))),
-            None, 2,
-        );
+        let button = f
+            .tree
+            .add_child(column, Box::new(Button::with_text("Behind footer").on_click(move || counter.set(counter.get() + 1))), None, 2);
 
         let viewport = RectF::new(0.0, 0.0, 320.0, 568.0);
         f.layout(viewport);
@@ -7199,8 +6186,10 @@ mod text_z_order_tests {
 
     #[test]
     fn hal401_grouped_popup_paints_bands_separator_and_fitted_headings_at_retina_scale() {
-        use crate::core::event::{PointerDevice, RawInputEvent, WheelDelta, WindowId};
-        use crate::renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent};
+        use crate::{
+            core::event::{PointerDevice, RawInputEvent, WheelDelta, WindowId},
+            renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent},
+        };
 
         let luminance = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         let contrast = |a, b| {
@@ -7217,24 +6206,22 @@ mod text_z_order_tests {
         let (mut f, options) = mounted_grouped_choice();
         let mut groups = COUNTRY_GROUPS;
         groups[1].title = "Outside EU / EEA";
-        f.combo_mut()
-            .set_grouped_projection(&options, &groups, None, 0, 11)
-            .unwrap();
+        f.combo_mut().set_grouped_projection(&options, &groups, None, 0, 11).unwrap();
         let theme = Theme::light();
         let colors = GroupedPopupColors::from_theme(&theme);
         let owner = f.tree.node(f.combo).unwrap().id;
         f.text.set_scale(2.0);
         let frame = |f: &mut MountedHostChoice, physical_width: u32| {
-            let target = CustomRenderTargetSnapshot::new(
-                crate::compositor::SurfaceId::test_id(1),
-                PhysicalExtent::new(physical_width, 1136),
-                2.0,
-            )
-            .unwrap();
+            let target = CustomRenderTargetSnapshot::new(crate::compositor::SurfaceId::test_id(1), PhysicalExtent::new(physical_width, 1136), 2.0).unwrap();
             f.frame.frame_with_optional_custom_render_target(
-                &mut f.tree, f.root, Constraints::tight(Size::new(physical_width as f32 / 2.0, 568.0)),
-                &theme, &mut f.text, &IconRegistry::new(&[]),
-                Some(target), Some((&f.domains, WindowId::PRIMARY)),
+                &mut f.tree,
+                f.root,
+                Constraints::tight(Size::new(physical_width as f32 / 2.0, 568.0)),
+                &theme,
+                &mut f.text,
+                &IconRegistry::new(&[]),
+                Some(target),
+                Some((&f.domains, WindowId::PRIMARY)),
             );
         };
         frame(&mut f, 479);
@@ -7250,10 +6237,15 @@ mod text_z_order_tests {
             let row_top = grouped_popup_row(f, row).y - ROW_HEIGHT * 0.5;
             let overlay = f.frame.overlay_fragment(owner).unwrap();
             let nodes = surface_nodes(&overlay);
-            let text = |label| nodes.iter().find_map(|node| match node {
-                SceneNode::Text(t) if t.text == label => Some(t),
-                _ => None,
-            }).unwrap();
+            let text = |label| {
+                nodes
+                    .iter()
+                    .find_map(|node| match node {
+                        SceneNode::Text(t) if t.text == label => Some(t),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
             let header = text(title);
             let item = text(option);
             assert_eq!(header.color, colors.text.into());
@@ -7270,16 +6262,21 @@ mod text_z_order_tests {
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
                 if r.z_index == POPUP_MATCH_LAYER && r.color == colors.rule.into()
                     && r.rect.width == 3.0 && r.rect.bottom() == row_top + ROW_HEIGHT)));
-            let separators: Vec<_> = nodes.iter().filter_map(|node| match node {
-                SceneNode::Rect(r) if r.z_index == POPUP_MATCH_LAYER
-                    && r.color == colors.rule.into()
-                    && r.rect.width > 3.0 && r.rect.y == row_top => Some(r),
-                _ => None,
-            }).collect();
+            let separators: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Rect(r) if r.z_index == POPUP_MATCH_LAYER && r.color == colors.rule.into() && r.rect.width > 3.0 && r.rect.y == row_top => {
+                        Some(r)
+                    }
+                    _ => None,
+                })
+                .collect();
             if row == 0 {
                 assert!(separators.is_empty());
             } else {
-                let [separator] = separators.as_slice() else { panic!("one section separator") };
+                let [separator] = separators.as_slice() else {
+                    panic!("one section separator")
+                };
                 assert_eq!((separator.rect.y, separator.rect.height), (row_top, 1.0));
                 assert_eq!((separator.rect.y * 2.0).fract(), 0.0);
                 assert!(nodes.iter().any(|node| matches!(node, SceneNode::Clip(clip)
@@ -7307,13 +6304,16 @@ mod text_z_order_tests {
         let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
         let scrollbar = popup.drawn_scrollbar().unwrap();
         let overlay = f.frame.overlay_fragment(owner).unwrap();
-        let (clip, header) = surface_nodes(&overlay).iter().find_map(|node| match node {
-            SceneNode::Clip(clip) => clip.children.iter().find_map(|child| match child {
-                SceneNode::Text(t) if t.color == colors.text.into() && t.text.ends_with('…') => Some((clip, t)),
+        let (clip, header) = surface_nodes(&overlay)
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Clip(clip) => clip.children.iter().find_map(|child| match child {
+                    SceneNode::Text(t) if t.color == colors.text.into() && t.text.ends_with('…') => Some((clip, t)),
+                    _ => None,
+                }),
                 _ => None,
-            }),
-            _ => None,
-        }).unwrap();
+            })
+            .unwrap();
         let prefix = header.text.strip_suffix('…').unwrap();
         assert!("Outside EU / EEA".starts_with(prefix));
         assert!(header.position.x + f.text.shape(&header.text, header.font_size).width <= clip.rect.right());
@@ -7360,10 +6360,10 @@ mod text_z_order_tests {
         assert!(f.combo().scrollbar_v.dragging);
         f.route_raw(RawInputEvent::PointerMoved {
             window_id: WindowId::PRIMARY,
-            time: web_time::Instant::now(),
-            device: PointerDevice::Mouse,
-            position: end,
-            delta: (0.0, end.y - start.y),
+            time:      web_time::Instant::now(),
+            device:    PointerDevice::Mouse,
+            position:  end,
+            delta:     (0.0, end.y - start.y),
         });
         grouped_pointer(&mut f, end, RawButtonState::Released);
         f.layout(short);
@@ -7378,11 +6378,10 @@ mod text_z_order_tests {
 
     #[test]
     fn hal401_popup_headings_shield_mouse_and_touch_and_keep_scroll_eligible() {
-        use crate::core::event::{
-            KeyboardAuthorityMode, PointerDevice, RawButtonState, RawInputEvent, TouchPhase,
-            WheelDelta, WindowId,
+        use crate::{
+            core::event::{KeyboardAuthorityMode, PointerDevice, RawButtonState, RawInputEvent, TouchPhase, WheelDelta, WindowId},
+            widgets::{button::Button, fixed_spacer::FixedSpacer},
         };
-        use crate::widgets::{button::Button, fixed_spacer::FixedSpacer};
         use std::rc::Rc;
         let (mut f, options) = mounted_grouped_choice();
         let clicks = Rc::new(Cell::new(0));
@@ -7390,16 +6389,10 @@ mod text_z_order_tests {
         let column = f.tree.parent(f.combo).unwrap();
         let spacer = f.tree.children(column)[1];
         f.tree.remove_node(spacer);
-        let button = f.tree.add_child(
-            column,
-            Box::new(
-                Button::with_text("Behind popup").on_click(move || record.set(record.get() + 1)),
-            ),
-            None,
-            1,
-        );
-        f.tree
-            .add_child(column, Box::new(FixedSpacer::vertical(600.0)), None, 2);
+        let button = f
+            .tree
+            .add_child(column, Box::new(Button::with_text("Behind popup").on_click(move || record.set(record.get() + 1))), None, 1);
+        f.tree.add_child(column, Box::new(FixedSpacer::vertical(600.0)), None, 2);
         let viewport = RectF::new(0.0, 0.0, 390.0, 280.0);
         f.layout(viewport);
         let trigger = f.center();
@@ -7413,35 +6406,18 @@ mod text_z_order_tests {
             if text.text == "EU / EEA" && text.color == Theme::dark().colors.typography.primary.into())));
         let header = grouped_popup_row(&f, 0);
         let first = grouped_popup_row(&f, 1);
-        assert!(
-            f.tree
-                .get_absolute_paint_rect(button)
-                .unwrap()
-                .contains(header)
-        );
+        assert!(f.tree.get_absolute_paint_rect(button).unwrap().contains(header));
 
         grouped_pointer(&mut f, header, RawButtonState::Pressed);
         assert_eq!(f.combo().highlighted_id, None);
         assert!(!f.combo().option_press_active);
-        assert!(
-            f.domains
-                .primary_state()
-                .pointer_capture_manager
-                .active_pointers()
-                .is_empty()
-        );
+        assert!(f.domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
         grouped_pointer(&mut f, first, RawButtonState::Released);
         f.tap(20, header);
         assert!(f.router.take_host_choice_request().is_none());
         assert_eq!(f.combo().highlighted_id, None);
-        assert_eq!(
-            f.domains.primary_state().focus_manager.focused(),
-            Some(owner)
-        );
-        assert_eq!(
-            f.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         assert_eq!(clicks.get(), 0);
         assert!(f.calls.borrow().is_empty());
 
@@ -7464,21 +6440,14 @@ mod text_z_order_tests {
         assert_eq!(f.combo().popup_scroll_row, 28);
         f.layout(viewport);
         let overlay = f.frame.overlay_fragment(owner).unwrap();
-        assert!(
-            surface_nodes(&overlay)
-                .iter()
-                .any(|node| matches!(node, SceneNode::Text(text)
-            if text.text == "Other countries and territories"))
-        );
+        assert!(surface_nodes(&overlay).iter().any(|node| matches!(node, SceneNode::Text(text)
+            if text.text == "Other countries and territories")));
         let header = grouped_popup_row(&f, 3);
         click_grouped_popup(&mut f, header);
         assert!(f.calls.borrow().is_empty());
         let first_other = grouped_popup_row(&f, 4);
         click_grouped_popup(&mut f, first_other);
-        assert_eq!(
-            &*f.calls.borrow(),
-            &[(CommitSource::Selection, Some(options[30].0))]
-        );
+        assert_eq!(&*f.calls.borrow(), &[(CommitSource::Selection, Some(options[30].0))]);
         assert!(matches!(f.combo_mut().take_committed(),
             Some(CommittedValue::ExistingOption(id)) if id == options[30].0));
     }
@@ -7517,10 +6486,7 @@ mod text_z_order_tests {
         key(&mut f, KeyCode::Up, PhysicalKeyCode::ArrowUp);
         assert_eq!(f.combo().highlighted_id, Some(options[29].0));
         key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
-        assert_eq!(
-            &*f.calls.borrow(),
-            &[(CommitSource::Selection, Some(options[29].0))]
-        );
+        assert_eq!(&*f.calls.borrow(), &[(CommitSource::Selection, Some(options[29].0))]);
         f.layout(viewport);
         assert!(f.router.handle_engine_action(
             &mut f.tree,
@@ -7535,13 +6501,7 @@ mod text_z_order_tests {
         assert_eq!(f.combo().highlighted_id, Some(options[248].0));
         assert_eq!(f.combo().popup_scroll_row, 246);
         key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
-        assert_eq!(
-            &*f.calls.borrow(),
-            &[
-                (CommitSource::Selection, Some(options[29].0)),
-                (CommitSource::Selection, Some(options[248].0)),
-            ]
-        );
+        assert_eq!(&*f.calls.borrow(), &[(CommitSource::Selection, Some(options[29].0)), (CommitSource::Selection, Some(options[248].0)),]);
     }
 
     #[test]
@@ -7553,14 +6513,8 @@ mod text_z_order_tests {
         assert_eq!(request.picker_row_count(), 251);
         assert_eq!(request.initial_picker_row(), 1);
         assert_eq!(request.items.len(), 249);
-        assert_eq!(
-            request.lease.target.revision,
-            f.combo().popup_input_revision
-        );
-        assert_eq!(
-            request.picker_row_title(request.picker_row(31).unwrap()),
-            COUNTRY_GROUPS[1].title
-        );
+        assert_eq!(request.lease.target.revision, f.combo().popup_input_revision);
+        assert_eq!(request.picker_row_title(request.picker_row(31).unwrap()), COUNTRY_GROUPS[1].title);
         for row in [None, Some(-1), Some(0), Some(31), Some(251)] {
             let reply = request.picker_reply(row);
             assert_eq!(reply.lease, request.lease);
@@ -7588,9 +6542,7 @@ mod text_z_order_tests {
         let old = f.router.take_host_choice_request().unwrap();
         let mut renamed = COUNTRY_GROUPS;
         renamed[1].title = "Other territories";
-        f.combo_mut()
-            .set_grouped_projection(&options, &renamed, None, 0, 5)
-            .unwrap();
+        f.combo_mut().set_grouped_projection(&options, &renamed, None, 0, 5).unwrap();
         let stale = old.picker_reply(Some(30));
         assert_eq!(stale.selection, Some(options[29].0));
         assert!(!f.reply(stale.lease, stale.selection));
@@ -7614,14 +6566,10 @@ mod text_z_order_tests {
             fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
                 assert_eq!(input.options.len(), 249);
                 assert_eq!(input.options[248].id, OptionId::from_raw(1447254615));
-                self.0
-                    .borrow_mut()
-                    .push((input.commit_source, input.highlighted_id));
+                self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
                 input
                     .highlighted_id
-                    .map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| {
-                        ResolverDecision::Commit(CommittedValue::ExistingOption(id))
-                    })
+                    .map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| ResolverDecision::Commit(CommittedValue::ExistingOption(id)))
             }
         }
 
@@ -7634,26 +6582,18 @@ mod text_z_order_tests {
         let build = |options: &[(OptionId, &str)], caption: &str| {
             let mut combo = ComboBox::new(ResolverHandle::new(Resolver(Rc::clone(&calls))));
             combo.set_text_input_enabled(false);
-            combo
-                .set_grouped_projection(options, &COUNTRY_GROUPS, Some(options[0].0), 0, 5)
-                .unwrap();
-            combo
-                .set_display_selection(Some(selected), caption.to_owned())
-                .unwrap();
+            combo.set_grouped_projection(options, &COUNTRY_GROUPS, Some(options[0].0), 0, 5).unwrap();
+            combo.set_display_selection(Some(selected), caption.to_owned()).unwrap();
             let callbacks = Rc::clone(&callbacks);
             combo.set_on_committed(move |_| callbacks.set(callbacks.get() + 1));
             combo
         };
-        f.tree
-            .replace_widget_only(f.combo, Box::new(build(&options, "Zimbabwe")));
+        f.tree.replace_widget_only(f.combo, Box::new(build(&options, "Zimbabwe")));
         let assert_restored = |f: &MountedHostChoice, caption: &str| {
             let combo = f.combo();
             assert_eq!(combo.input_text(), caption);
             assert_eq!(combo.highlighted_id, Some(options[0].0));
-            assert_eq!(
-                combo.host_choice_options().unwrap().selected,
-                Some(selected)
-            );
+            assert_eq!(combo.host_choice_options().unwrap().selected, Some(selected));
             let child = combo.composite_id().unwrap();
             let snapshot = f.tree.composite_editor_snapshot(child).unwrap();
             assert_eq!(combo.text_field.snapshot.as_ref(), Some(&snapshot));
@@ -7677,8 +6617,7 @@ mod text_z_order_tests {
         for (_, label) in &mut localized[..30] {
             *label = "Choix européen";
         }
-        f.tree
-            .replace_widget_only(f.combo, Box::new(build(&localized, "Зимбабве")));
+        f.tree.replace_widget_only(f.combo, Box::new(build(&localized, "Зимбабве")));
         assert_restored(&f, "Зимбабве");
         f.layout(MountedHostChoice::VIEWPORT);
         assert!(!f.reply(previous.lease.clone(), Some(selected)));
@@ -7702,10 +6641,7 @@ mod text_z_order_tests {
         let request = f.router.take_host_choice_request().unwrap();
         assert!(f.reply(request.lease.clone(), Some(selected)));
         assert!(!f.reply(request.lease, Some(selected)));
-        assert_eq!(
-            &*calls.borrow(),
-            &[(CommitSource::Selection, Some(selected))]
-        );
+        assert_eq!(&*calls.borrow(), &[(CommitSource::Selection, Some(selected))]);
         assert_eq!(callbacks.get(), 1);
         assert!(matches!(f.combo_mut().take_committed(),
             Some(CommittedValue::ExistingOption(id)) if id == selected));
@@ -7713,8 +6649,10 @@ mod text_z_order_tests {
 
     #[test]
     fn hal400_flat_display_selection_validates_atomically_and_tracks_live_sources() {
-        use crate::core::event::{Modifiers, RawInputEvent, WindowId};
-        use crate::runtime::actions::ActionId;
+        use crate::{
+            core::event::{Modifiers, RawInputEvent, WindowId},
+            runtime::actions::ActionId,
+        };
         use DisplaySelectionError::*;
 
         let options = MountedHostChoice::OPTIONS;
@@ -7724,56 +6662,30 @@ mod text_z_order_tests {
         let make = || {
             let mut combo = ComboBox::simple(Vec::new());
             combo.set_projection(&options, Some(options[0].0), 0, 8);
-            assert_eq!(
-                combo.set_display_selection(Some(selected), "Refused".into()),
-                Err(Editable)
-            );
+            assert_eq!(combo.set_display_selection(Some(selected), "Refused".into()), Err(Editable));
             assert!(combo.input_text().is_empty());
             combo.set_text_input_enabled(false);
-            combo
-                .set_display_selection(Some(selected), "Model caption".into())
-                .unwrap();
-            assert_eq!(
-                combo.set_display_selection(Some(unknown), "Refused".into()),
-                Err(UnknownOption(unknown)),
-            );
+            combo.set_display_selection(Some(selected), "Model caption".into()).unwrap();
+            assert_eq!(combo.set_display_selection(Some(unknown), "Refused".into()), Err(UnknownOption(unknown)),);
             assert_eq!(combo.input_text(), "Model caption");
-            combo
-                .set_display_selection(Some(selected), "New model caption".into())
-                .unwrap();
+            combo.set_display_selection(Some(selected), "New model caption".into()).unwrap();
             combo
         };
         f.tree.replace_widget_only(f.combo, Box::new(make()));
         assert_eq!(f.combo().input_text(), "New model caption");
-        assert_eq!(
-            f.combo().host_choice_options().unwrap().selected,
-            Some(selected)
-        );
-        assert_eq!(
-            f.combo_mut().set_display_selection(None, "Refused".into()),
-            Err(Editor(CompositeEditOutcome::OwnerContextRequired)),
-        );
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, Some(selected));
+        assert_eq!(f.combo_mut().set_display_selection(None, "Refused".into()), Err(Editor(CompositeEditOutcome::OwnerContextRequired)),);
         assert_eq!(f.combo().input_text(), "New model caption");
-        assert_eq!(
-            f.combo().host_choice_options().unwrap().selected,
-            Some(selected)
-        );
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, Some(selected));
         assert!(f.combo().committed_latch.is_none());
 
-        f.combo_mut()
-            .set_projection(&[options[2], options[1], options[0]], None, 0, 8);
-        assert_eq!(
-            f.combo().host_choice_options().unwrap().selected,
-            Some(selected)
-        );
-        f.combo_mut()
-            .set_projection(&[options[0], options[2]], None, 0, 8);
+        f.combo_mut().set_projection(&[options[2], options[1], options[0]], None, 0, 8);
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, Some(selected));
+        f.combo_mut().set_projection(&[options[0], options[2]], None, 0, 8);
         assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
 
         let mut cleared = make();
-        cleared
-            .set_display_selection(None, "Choose a profile".into())
-            .unwrap();
+        cleared.set_display_selection(None, "Choose a profile".into()).unwrap();
         f.tree.replace_widget_only(f.combo, Box::new(cleared));
         assert_eq!(f.combo().input_text(), "Choose a profile");
         assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
@@ -7785,15 +6697,11 @@ mod text_z_order_tests {
         assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
 
         f.tree.replace_widget_only(f.combo, Box::new(make()));
-        assert_eq!(
-            f.combo().host_choice_options().unwrap().selected,
-            Some(selected)
-        );
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, Some(selected));
         f.combo_mut().set_text_input_enabled(true);
         f.layout(MountedHostChoice::VIEWPORT);
         let owner = f.tree.node(f.combo).unwrap().id;
-        f.router
-            .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
         assert!(f.router.handle_engine_action(
             &mut f.tree,
             ActionId::ENTER_WIDGET,
@@ -7804,8 +6712,8 @@ mod text_z_order_tests {
         ));
         f.route_raw(RawInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: web_time::Instant::now(),
-            text: "λ".into(),
+            time:      web_time::Instant::now(),
+            text:      "λ".into(),
             modifiers: Modifiers::default(),
         });
         assert_ne!(f.combo().input_text(), "New model caption");
@@ -7865,9 +6773,9 @@ mod text_z_order_tests {
         let request = f.router.take_host_choice_request().unwrap();
         let overlay = f.tree.get_absolute_paint_rect(f.combo).unwrap();
         f.tree.set_overlay_hit_regions(vec![OverlayHitRegion {
-            abs_rect: overlay,
+            abs_rect:       overlay,
             owner_abs_rect: overlay,
-            widget_id: f.tree.node(f.root).unwrap().id,
+            widget_id:      f.tree.node(f.root).unwrap().id,
         }]);
         assert!(!f.reply(request.lease, Some(option)));
         f.tree.set_overlay_hit_regions(Vec::new());
@@ -7896,8 +6804,7 @@ mod text_z_order_tests {
 
     #[test]
     fn hal400_pan_from_the_choice_does_not_open_and_uses_current_scroll_clip() {
-        use crate::core::event::TouchPhase;
-        use crate::widgets::scroll_area::ScrollArea;
+        use crate::{core::event::TouchPhase, widgets::scroll_area::ScrollArea};
         let mut f = MountedHostChoice::new(false);
         let before = f.tree.host_choice_placements(f.root, MountedHostChoice::VIEWPORT);
         let start = f.center();
@@ -7918,8 +6825,10 @@ mod text_z_order_tests {
 
     #[test]
     fn hal400_editor_region_keeps_keyboard_and_only_the_affordance_projects() {
-        use crate::core::event::{KeyboardAuthorityMode, WindowId};
-        use crate::core::event_router::host_choice::HostOffer;
+        use crate::core::{
+            event::{KeyboardAuthorityMode, WindowId},
+            event_router::host_choice::HostOffer,
+        };
         let mut f = MountedHostChoice::new(true);
         let bounds = f.tree.get_absolute_paint_rect(f.combo).unwrap();
         let places = f.tree.host_choice_placements(f.root, MountedHostChoice::VIEWPORT);
@@ -7939,13 +6848,15 @@ mod text_z_order_tests {
         assert_eq!(hit.widget_id, placement.target.mount.owner());
         f.router.set_host_choice_offer(Some(HostOffer::RenderedSelect {
             contact: 2,
-            target: placement.target.clone(),
+            target:  placement.target.clone(),
         }));
         f.tap(2, point);
         let request = f.router.take_host_choice_request().unwrap_or_else(|| {
             panic!(
                 "affordance SELECT revision {} became {} with popup={} and keyboard={:?}",
-                placement.target.revision, f.combo().popup_input_revision, f.combo().popup_open.get(),
+                placement.target.revision,
+                f.combo().popup_input_revision,
+                f.combo().popup_open.get(),
                 f.domains.primary_state().keyboard_mode,
             )
         });
@@ -7958,52 +6869,41 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_popup_scrollbar_auto_hide_preserves_scroll_and_row_hits() {
-        use crate::compositor::SurfaceId;
-        use crate::core::app::{FrameReason, FrameTime, test_begin_frame_layout_tracking};
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState,
-            PointerDevice, PointerId, ScrollSource, WindowId,
+        use crate::{
+            compositor::SurfaceId,
+            core::{
+                app::{FrameReason, FrameTime, test_begin_frame_layout_tracking},
+                event::{
+                    FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState, PointerDevice, PointerId, ScrollSource, WindowId,
+                },
+                event_router::EventRouter,
+                input_fusion::InputFusion,
+                layout::{EdgeInsets, FlexParams},
+            },
+            renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent},
+            runtime::binding_registry::BindingRegistry,
+            widgets::{container::Container, flex::Flex, scroll_area::ScrollArea},
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::input_fusion::InputFusion;
-        use crate::core::layout::{EdgeInsets, FlexParams};
-        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
-        use crate::renderer::pixel_coverage::PhysicalExtent;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::{container::Container, flex::Flex, scroll_area::ScrollArea};
-        use std::sync::Arc;
-        use std::time::{Duration, Instant};
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
 
         use PopupScrollbarAppearanceError::*;
         use PopupScrollbarInteractionPolicyError::*;
         use PopupScrollbarPolicy::{AutoHide, WhenOverflowing};
 
         for invalid in [f32::NAN, f32::INFINITY, -0.1, 60.1] {
-            assert_eq!(
-                PopupScrollbarInteractionPolicy::try_new(AutoHide, invalid, 0.0),
-                Err(InvalidHoldSeconds)
-            );
+            assert_eq!(PopupScrollbarInteractionPolicy::try_new(AutoHide, invalid, 0.0), Err(InvalidHoldSeconds));
         }
         for invalid in [f32::NAN, f32::INFINITY, -0.1, 10.1] {
-            assert_eq!(
-                PopupScrollbarInteractionPolicy::try_new(AutoHide, 0.0, invalid),
-                Err(InvalidFadeSeconds)
-            );
+            assert_eq!(PopupScrollbarInteractionPolicy::try_new(AutoHide, 0.0, invalid), Err(InvalidFadeSeconds));
         }
         assert!(PopupScrollbarInteractionPolicy::try_new(AutoHide, 60.0, 10.0).is_ok());
         for invalid in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
-            assert_eq!(
-                PopupScrollbarAppearance::try_new(invalid, 1.0, 1.0),
-                Err(InvalidTrackOpacity)
-            );
-            assert_eq!(
-                PopupScrollbarAppearance::try_new(1.0, invalid, 1.0),
-                Err(InvalidThumbOpacity)
-            );
-            assert_eq!(
-                PopupScrollbarAppearance::try_new(1.0, 1.0, invalid),
-                Err(InvalidThumbHoverOpacity)
-            );
+            assert_eq!(PopupScrollbarAppearance::try_new(invalid, 1.0, 1.0), Err(InvalidTrackOpacity));
+            assert_eq!(PopupScrollbarAppearance::try_new(1.0, invalid, 1.0), Err(InvalidThumbOpacity));
+            assert_eq!(PopupScrollbarAppearance::try_new(1.0, 1.0, invalid), Err(InvalidThumbHoverOpacity));
         }
 
         let tuned = PopupScrollbarInteractionPolicy::try_new(WhenOverflowing, 1.0, 0.5).unwrap();
@@ -8019,14 +6919,11 @@ mod text_z_order_tests {
             (Some(instant), Some(trackless), None),
             (Some(instant), Some(transparent), None),
         ] {
-            let auto_hide = mode.or(interaction.map(|policy| policy.display_mode()))
-                == Some(AutoHide);
+            let auto_hide = mode.or(interaction.map(|policy| policy.display_mode())) == Some(AutoHide);
             let fully_transparent = appearance == Some(transparent);
-            let mut combo =
-                ComboBox::simple((0..22).map(|index| format!("Option {index}")).collect())
-                    .with_interaction_policy(PopupInteractionPolicy {
-                        width: PopupWidthPolicy::MatchTrigger,
-                    });
+            let mut combo = ComboBox::simple((0..22).map(|index| format!("Option {index}")).collect()).with_interaction_policy(PopupInteractionPolicy {
+                width: PopupWidthPolicy::MatchTrigger,
+            });
             if let Some(interaction) = interaction {
                 combo = combo
                     .with_popup_scrollbar_policy(WhenOverflowing)
@@ -8040,40 +6937,20 @@ mod text_z_order_tests {
                 combo = combo.with_popup_scrollbar_appearance(appearance);
             }
             let appearance = appearance.unwrap_or_default();
-            let (hold, fade) = interaction.map_or((1.5, 0.3), |policy| {
-                (policy.hold_seconds(), policy.fade_seconds())
-            });
-            assert_eq!(
-                (
-                    combo.scrollbar_interaction.hold_seconds(),
-                    combo.scrollbar_interaction.fade_seconds(),
-                ),
-                (hold, fade)
-            );
-            assert_eq!(
-                combo.scrollbar_interaction.display_mode(),
-                if auto_hide { AutoHide } else { WhenOverflowing }
-            );
+            let (hold, fade) = interaction.map_or((1.5, 0.3), |policy| (policy.hold_seconds(), policy.fade_seconds()));
+            assert_eq!((combo.scrollbar_interaction.hold_seconds(), combo.scrollbar_interaction.fade_seconds(),), (hold, fade));
+            assert_eq!(combo.scrollbar_interaction.display_mode(), if auto_hide { AutoHide } else { WhenOverflowing });
             let halfway_fade = hold + fade * 0.5;
             let settle = hold + fade + 0.05;
             combo.set_text_input_enabled(false);
             let mut tree = WidgetTree::new();
             let mut viewport = Size::new(172.0, if auto_hide { 280.0 } else { 480.0 });
             let (root, parent, scroll) = if auto_hide {
-                let root = tree.create_root(
-                    Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
-                    None,
-                    0,
-                );
+                let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
                 (root, root, None)
             } else {
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let scroll = tree.add_child(
-                    root,
-                    Box::new(ScrollArea::new_unwired().with_scrollbars(false)),
-                    None,
-                    0,
-                );
+                let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_scrollbars(false)), None, 0);
                 tree.set_flex(scroll, FlexParams::flexible(1.0));
                 let parent = tree.add_child(
                     scroll,
@@ -8100,12 +6977,7 @@ mod text_z_order_tests {
             let owner = tree.node(node).unwrap().id;
             macro_rules! combo {
                 () => {
-                    tree.node(node)
-                        .unwrap()
-                        .widget
-                        .as_any()
-                        .downcast_ref::<ComboBox>()
-                        .unwrap()
+                    tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
                 };
             }
             let mut harness = RetainedSceneTestHarness::new();
@@ -8123,10 +6995,10 @@ mod text_z_order_tests {
             theme.colors.scrollbars.thumb_hover = hovered_thumb;
             let icons = IconRegistry::new(&[]);
             let mut time = FrameTime {
-                now: Instant::now(),
-                dt: Duration::ZERO,
+                now:         Instant::now(),
+                dt:          Duration::ZERO,
                 frame_index: 0,
-                reason: FrameReason::Animation,
+                reason:      FrameReason::Animation,
             };
             macro_rules! frame {
                 ($secs:expr) => {{
@@ -8184,10 +7056,7 @@ mod text_z_order_tests {
                 pos,
                 delta: (0.0, 0.0),
                 device: PointerDevice::Mouse,
-                buttons: PointerButtonsState {
-                    primary,
-                    ..Default::default()
-                },
+                buttons: PointerButtonsState { primary, ..Default::default() },
             };
             let key = |key_code, physical_key| FusedInputEvent::KeyDown {
                 window_id: WindowId::PRIMARY,
@@ -8203,43 +7072,24 @@ mod text_z_order_tests {
                 surface_nodes(&overlay)
                     .iter()
                     .filter_map(|n| match n {
-                        SceneNode::Rect(rect) if rect.z_index == POPUP_CHROME_LAYER => {
-                            Some((rect.rect, rect.color))
-                        }
+                        SceneNode::Rect(rect) if rect.z_index == POPUP_CHROME_LAYER => Some((rect.rect, rect.color)),
                         _ => None,
                     })
                     .collect::<Vec<_>>()
             };
-            let painted_scrollbar = |harness: &RetainedSceneTestHarness| {
-                scrollbar_nodes(harness)
-                    .into_iter()
-                    .map(|(rect, _)| rect)
-                    .collect::<Vec<_>>()
-            };
+            let painted_scrollbar = |harness: &RetainedSceneTestHarness| scrollbar_nodes(harness).into_iter().map(|(rect, _)| rect).collect::<Vec<_>>();
             let assert_alpha = |harness: &RetainedSceneTestHarness, state, opacity: f32| {
                 let painted = scrollbar_nodes(harness);
                 assert_eq!(painted.len(), 2);
                 let (thumb, thumb_opacity) = match state {
                     ScrollbarState::Normal => (normal_thumb, appearance.thumb_opacity()),
-                    ScrollbarState::Hovered | ScrollbarState::Pressed => {
-                        (hovered_thumb, appearance.thumb_hover_opacity())
-                    }
+                    ScrollbarState::Hovered | ScrollbarState::Pressed => (hovered_thumb, appearance.thumb_hover_opacity()),
                 };
-                let expected_parts = [
-                    (theme.colors.scrollbars.track, appearance.track_opacity()),
-                    (thumb, thumb_opacity),
-                ];
+                let expected_parts = [(theme.colors.scrollbars.track, appearance.track_opacity()), (thumb, thumb_opacity)];
                 for ((_, color), (base, factor)) in painted.into_iter().zip(expected_parts) {
-                    let expected: crate::core::scene::Color =
-                        base.with_alpha(base.a * factor * opacity).into();
-                    assert_eq!(
-                        (color.r, color.g, color.b),
-                        (expected.r, expected.g, expected.b)
-                    );
-                    assert!(
-                        (color.a - expected.a).abs() < 0.0001,
-                        "{color:?} vs {expected:?}"
-                    );
+                    let expected: crate::core::scene::Color = base.with_alpha(base.a * factor * opacity).into();
+                    assert_eq!((color.r, color.g, color.b), (expected.r, expected.g, expected.b));
+                    assert!((color.a - expected.a).abs() < 0.0001, "{color:?} vs {expected:?}");
                 }
             };
             let drawn_scrollbar = |tree: &WidgetTree, harness: &RetainedSceneTestHarness| {
@@ -8259,15 +7109,9 @@ mod text_z_order_tests {
             frame!(opening_dt);
             {
                 // Sample the real EaseOut opening exactly at half reveal on a 2x target.
-                let half =
-                    f64::from(opening_dt) + f64::from(POPUP_REVEAL_SECS) * (1.0 - 0.5_f64.sqrt());
+                let half = f64::from(opening_dt) + f64::from(POPUP_REVEAL_SECS) * (1.0 - 0.5_f64.sqrt());
                 harness.advance_transition_time(half);
-                let target = CustomRenderTargetSnapshot::new(
-                    SurfaceId::test_id(1),
-                    PhysicalExtent::new(344, (viewport.height * 2.0) as u32),
-                    2.0,
-                )
-                .unwrap();
+                let target = CustomRenderTargetSnapshot::new(SurfaceId::test_id(1), PhysicalExtent::new(344, (viewport.height * 2.0) as u32), 2.0).unwrap();
                 macro_rules! partial_frame {
                     () => {
                         harness.frame_with_optional_custom_render_target(
@@ -8290,26 +7134,15 @@ mod text_z_order_tests {
                     let partial = tree.combo_popup_input_geometry(owner).unwrap();
                     assert!(partial.drawn_scrollbar().is_none());
                     let bar = partial.scrollbar.unwrap().layout;
-                    let gutter_row = Point::new(
-                        bar.track.right() - 1.0,
-                        rect.y + partial.rows.y + ROW_HEIGHT * 1.5,
-                    );
+                    let gutter_row = Point::new(bar.track.right() - 1.0, rect.y + partial.rows.y + ROW_HEIGHT * 1.5);
                     route!(movement(gutter_row, false));
                     partial_frame!();
                     assert!(painted_scrollbar(&harness).is_empty());
-                    assert!(
-                        tree.combo_popup_input_geometry(owner)
-                            .unwrap()
-                            .drawn_scrollbar()
-                            .is_none()
-                    );
+                    assert!(tree.combo_popup_input_geometry(owner).unwrap().drawn_scrollbar().is_none());
                     route!(down(gutter_row));
                     assert!(!combo!().scrollbar_v.dragging);
                     route!(up(gutter_row));
-                    assert_eq!(
-                        combo!().committed_value_string().as_deref(),
-                        Some("Option 1")
-                    );
+                    assert_eq!(combo!().committed_value_string().as_deref(), Some("Option 1"));
                     assert!(tree.combo_popup_input_geometry(owner).is_none());
                     continue;
                 }
@@ -8321,34 +7154,17 @@ mod text_z_order_tests {
                     let point = Point::new(bar.thumb.x + 2.0, rect.y + partial.rows.y + 45.0);
                     assert!(!bar.thumb.contains(point) && bar.track.contains(point));
                     route!(down(point));
-                    assert_eq!(
-                        combo!().popup_scroll_row,
-                        8,
-                        "45px must page inside the drawn track"
-                    );
+                    assert_eq!(combo!().popup_scroll_row, 8, "45px must page inside the drawn track");
                     assert!(!combo!().scrollbar_v.dragging);
-                    assert_eq!(
-                        domains
-                            .primary_state()
-                            .pointer_capture_manager
-                            .current_capture(PointerId::MOUSE),
-                        None
-                    );
+                    assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), None);
                     route!(up(point));
                     partial_frame!();
 
                     let (_, paged) = drawn_scrollbar(&tree, &harness);
-                    let grab =
-                        Point::new(paged.thumb.x + 2.0, paged.thumb.y + paged.thumb.height * 0.5);
+                    let grab = Point::new(paged.thumb.x + 2.0, paged.thumb.y + paged.thumb.height * 0.5);
                     route!(down(grab));
                     assert!(combo!().scrollbar_v.dragging);
-                    assert_eq!(
-                        domains
-                            .primary_state()
-                            .pointer_capture_manager
-                            .current_capture(PointerId::MOUSE),
-                        Some(owner)
-                    );
+                    assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
                     partial_frame!();
                     assert_alpha(&harness, ScrollbarState::Pressed, 1.0);
                     route!(up(grab));
@@ -8393,8 +7209,7 @@ mod text_z_order_tests {
                 assert_eq!(below.scroll_offset, (0.0, 180.0));
                 assert_eq!(below.rows.y, rect.height);
                 assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
-                let row = Point::new(rect.x + below.rows.x + 12.0,
-                    rect.y + below.rows.y - below.scroll_offset.1 + ROW_HEIGHT * 0.5);
+                let row = Point::new(rect.x + below.rows.x + 12.0, rect.y + below.rows.y - below.scroll_offset.1 + ROW_HEIGHT * 0.5);
                 assert_eq!(tree.hit_test(row.x, row.y).unwrap().widget_id, owner);
                 route!(down(row));
                 route!(up(row));
@@ -8438,18 +7253,12 @@ mod text_z_order_tests {
                 route!(down(gutter));
                 assert!(!combo!().scrollbar_v.dragging);
                 route!(up(gutter));
-                assert_eq!(
-                    combo!().committed_value_string().as_deref(),
-                    Some("Option 1")
-                );
+                assert_eq!(combo!().committed_value_string().as_deref(), Some("Option 1"));
                 continue;
             }
             let held = harness.overlay_fragment(owner).unwrap();
             frame!(0.45);
-            assert!(Arc::ptr_eq(
-                &held,
-                &harness.overlay_fragment(owner).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&held, &harness.overlay_fragment(owner).unwrap()));
             frame!(hold - 0.50);
             assert_alpha(&harness, ScrollbarState::Normal, 1.0);
             frame!(fade * 0.5);
@@ -8458,12 +7267,7 @@ mod text_z_order_tests {
             assert_text_clip(&harness, bar.track.x);
             frame!(fade * 0.5);
             assert!(painted_scrollbar(&harness).is_empty());
-            assert!(
-                tree.combo_popup_input_geometry(owner)
-                    .unwrap()
-                    .drawn_scrollbar()
-                    .is_none()
-            );
+            assert!(tree.combo_popup_input_geometry(owner).unwrap().drawn_scrollbar().is_none());
             assert_text_clip(&harness, popup.right());
             assert!(!combo!().needs_update());
             route!(movement(row, false));
@@ -8497,10 +7301,10 @@ mod text_z_order_tests {
 
             route!(FusedInputEvent::Scroll {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: row,
-                delta: (0.0, -2.0 * ROW_HEIGHT),
-                source: ScrollSource::Wheel,
+                time:      Instant::now(),
+                pos:       row,
+                delta:     (0.0, -2.0 * ROW_HEIGHT),
+                source:    ScrollSource::Wheel,
             });
             frame!(0.0);
             assert_eq!(combo!().popup_scroll_row, 2);
@@ -8528,10 +7332,7 @@ mod text_z_order_tests {
             frame!(2.0);
             assert_alpha(&harness, ScrollbarState::Pressed, 1.0);
             assert_eq!(combo!().popup_scroll_row, 22 - visible);
-            assert_eq!(
-                painted_scrollbar(&harness)[1],
-                combo!().popup_scrollbar_layout(popup).unwrap().thumb
-            );
+            assert_eq!(painted_scrollbar(&harness)[1], combo!().popup_scrollbar_layout(popup).unwrap().thumb);
             route!(up(outside));
             assert!(!combo!().scrollbar_v.dragging);
             assert!(combo!().committed_value_string().is_none());
@@ -8554,10 +7355,7 @@ mod text_z_order_tests {
             let last = Point::new(bar.track.right() - 1.0, popup.bottom() - ROW_HEIGHT * 0.5);
             route!(down(last));
             route!(up(last));
-            assert_eq!(
-                combo!().committed_value_string().as_deref(),
-                Some("Option 21")
-            );
+            assert_eq!(combo!().committed_value_string().as_deref(), Some("Option 21"));
 
             route!(down(arrow));
             route!(up(arrow));
@@ -8569,31 +7367,28 @@ mod text_z_order_tests {
             assert!(!combo!().accepts_touch_pointer_input());
             let touch = Point::new(last.x, row.y);
             route!(FusedInputEvent::TouchDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pointer_id: PointerId(1),
-                pos: touch,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pointer_id:  PointerId(1),
+                pos:         touch,
+                button:      PointerButton::Primary,
                 click_count: 1,
             });
             route!(FusedInputEvent::TouchUp {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
+                window_id:  WindowId::PRIMARY,
+                time:       Instant::now(),
                 pointer_id: PointerId(1),
-                pos: touch,
-                button: PointerButton::Primary,
+                pos:        touch,
+                button:     PointerButton::Primary,
             });
-            assert_eq!(
-                combo!().committed_value_string().as_deref(),
-                Some("Option 21")
-            );
+            assert_eq!(combo!().committed_value_string().as_deref(), Some("Option 21"));
             assert!(!combo!().option_press_active);
             route!(FusedInputEvent::Scroll {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: touch,
-                delta: (0.0, -ROW_HEIGHT),
-                source: ScrollSource::Touchpad,
+                time:      Instant::now(),
+                pos:       touch,
+                delta:     (0.0, -ROW_HEIGHT),
+                source:    ScrollSource::Touchpad,
             });
             frame!(0.0);
             assert_eq!(combo!().popup_scroll_row, 1);
@@ -8618,12 +7413,7 @@ mod text_z_order_tests {
             frame!(0.0);
             frame!(0.050);
             assert!(combo!().popup_open.get());
-            assert!(
-                tree.combo_popup_input_geometry(owner)
-                    .unwrap()
-                    .scrollbar
-                    .is_none()
-            );
+            assert!(tree.combo_popup_input_geometry(owner).unwrap().scrollbar.is_none());
             assert!(painted_scrollbar(&harness).is_empty());
             assert!(!combo!().needs_update());
         }
@@ -8635,31 +7425,16 @@ mod text_z_order_tests {
         let mut borders = Vec::new();
         let mut paths = Vec::new();
         collect(nodes, &mut texts, &mut rects, &mut borders, &mut paths);
-        assert!(
-            !borders
-                .iter()
-                .any(|border| border.z_index == crate::core::paint::LAYER_FOCUS),
-            "the joined chrome is the sole focus/capture outline"
-        );
+        assert!(!borders.iter().any(|border| border.z_index == crate::core::paint::LAYER_FOCUS), "the joined chrome is the sole focus/capture outline");
         paths
             .into_iter()
-            .filter(|path| {
-                path.is_stroke && (path.z_index == 3 || path.z_index == POPUP_BORDER_LAYER)
-            })
+            .filter(|path| path.is_stroke && (path.z_index == 3 || path.z_index == POPUP_BORDER_LAYER))
             .collect()
     }
 
     #[test]
     fn combo_joined_geometry_keeps_attachment_ledges_and_fractional_corners() {
-        let narrow = PopupGeometry::new(
-            RectF::new(20.0, 20.0, 149.0, 24.0),
-            (0.0, 0.0),
-            (360.0, 280.0),
-            150.0,
-            96.0,
-            1.0,
-        )
-        .snapped(1.5);
+        let narrow = PopupGeometry::new(RectF::new(20.0, 20.0, 149.0, 24.0), (0.0, 0.0), (360.0, 280.0), 150.0, 96.0, 1.0).snapped(1.5);
         let narrow_corners = narrow.outline_corners(2.0, 2.0 / 1.5);
         for i in 0..narrow_corners.len() {
             let (point, _, radius) = narrow_corners[i];
@@ -8671,64 +7446,23 @@ mod text_z_order_tests {
                 assert!(outer_radius <= (next.x - point.x).abs() + (next.y - point.y).abs());
             }
         }
-        let narrow_ledge =
-            narrow.popup.x + narrow.popup.width - narrow.control.x - narrow.control.width;
-        assert!(
-            narrow.corners(narrow.popup, 2.0, 2.0 / 1.5).tr <= narrow_ledge,
-            "a short ledge must bound the outer corner without reversing the contour"
-        );
+        let narrow_ledge = narrow.popup.x + narrow.popup.width - narrow.control.x - narrow.control.width;
+        assert!(narrow.corners(narrow.popup, 2.0, 2.0 / 1.5).tr <= narrow_ledge, "a short ledge must bound the outer corner without reversing the contour");
         for (control, scroll, viewport, width, above, shifted) in [
-            (
-                RectF::new(20.0, 20.0, 180.0, 24.0),
-                (0.0, 0.0),
-                (360.0, 280.0),
-                180.0,
-                false,
-                false,
-            ),
-            (
-                RectF::new(240.0, 230.0, 90.0, 24.0),
-                (0.0, 0.0),
-                (360.0, 280.0),
-                180.0,
-                true,
-                true,
-            ),
-            (
-                RectF::new(50.0, 110.0, 100.0, 24.0),
-                (30.0, 90.0),
-                (360.0, 280.0),
-                150.0,
-                false,
-                false,
-            ),
-            (
-                RectF::new(20.0, 20.0, 149.0, 24.0),
-                (0.0, 0.0),
-                (360.0, 280.0),
-                150.0,
-                false,
-                false,
-            ),
+            (RectF::new(20.0, 20.0, 180.0, 24.0), (0.0, 0.0), (360.0, 280.0), 180.0, false, false),
+            (RectF::new(240.0, 230.0, 90.0, 24.0), (0.0, 0.0), (360.0, 280.0), 180.0, true, true),
+            (RectF::new(50.0, 110.0, 100.0, 24.0), (30.0, 90.0), (360.0, 280.0), 150.0, false, false),
+            (RectF::new(20.0, 20.0, 149.0, 24.0), (0.0, 0.0), (360.0, 280.0), 150.0, false, false),
         ] {
-            let geometry =
-                PopupGeometry::new(control, scroll, viewport, width, 96.0, 1.0).snapped(1.25);
+            let geometry = PopupGeometry::new(control, scroll, viewport, width, 96.0, 1.0).snapped(1.25);
             assert_eq!(geometry.popup.y < control.y, above);
             assert_eq!(geometry.popup.x < control.x, shifted);
-            let joint = if above {
-                geometry.control.y
-            } else {
-                geometry.control.y + geometry.control.height
-            };
+            let joint = if above { geometry.control.y } else { geometry.control.y + geometry.control.height };
             let shared_left = geometry.control.x.max(geometry.popup.x);
-            let shared_right = (geometry.control.x + geometry.control.width)
-                .min(geometry.popup.x + geometry.popup.width);
+            let shared_right = (geometry.control.x + geometry.control.width).min(geometry.popup.x + geometry.popup.width);
             let outline = geometry.outline(2.0, 0.8);
             let points = outline.flatten();
-            assert!(matches!(
-                outline.commands.last(),
-                Some(crate::renderer::path::PathCommand::Close)
-            ));
+            assert!(matches!(outline.commands.last(), Some(crate::renderer::path::PathCommand::Close)));
             assert!(
                 outline
                     .build_stroke_mesh(StrokeParams {
@@ -8755,18 +7489,12 @@ mod text_z_order_tests {
                 assert_eq!(corners.tr, 2.0);
             }
             if control.width == 149.0 {
-                let ledge = geometry.popup.x + geometry.popup.width
-                    - geometry.control.x
-                    - geometry.control.width;
+                let ledge = geometry.popup.x + geometry.popup.width - geometry.control.x - geometry.control.width;
                 let corner = geometry.corners(geometry.popup, 2.0, 0.8).tr;
                 assert!((corner - (ledge + 0.8) * 0.5).abs() < 0.0001);
-                assert!(
-                    corner < 2.0,
-                    "a sub-radius ledge must constrain fill, clip and stroke alike"
-                );
+                assert!(corner < 2.0, "a sub-radius ledge must constrain fill, clip and stroke alike");
             }
-            let partial =
-                PopupGeometry::new(control, scroll, viewport, width, 96.0, 0.01).snapped(1.25);
+            let partial = PopupGeometry::new(control, scroll, viewport, width, 96.0, 0.01).snapped(1.25);
             assert!(
                 partial
                     .outline(2.0, 2.0)
@@ -8781,14 +7509,15 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_joined_capture_is_routed_and_retained_without_programmatic_capture() {
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerDevice,
-            ScrollSource, WindowId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerDevice, ScrollSource, WindowId},
+                event_router::EventRouter,
+                layout::EdgeInsets,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::EdgeInsets;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::{sync::Arc, time::Instant};
 
         let theme = Theme::light();
@@ -8798,9 +7527,9 @@ mod text_z_order_tests {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
             Box::new(Flex::column().with_padding(EdgeInsets {
-                top: 12.0,
-                left: 20.0,
-                right: 160.0,
+                top:    12.0,
+                left:   20.0,
+                right:  160.0,
                 bottom: 0.0,
             })),
             None,
@@ -8809,26 +7538,12 @@ mod text_z_order_tests {
         let mut combo = ComboBox::simple((0..12).map(|i| format!("Option {i}")).collect());
         combo.set_text_input_enabled(false);
         let node = tree.add_child(root, Box::new(combo), None, 0);
-        let sibling = tree.add_child(
-            root,
-            Box::new(crate::widgets::label::Label::new("Sibling")),
-            None,
-            0,
-        );
+        let sibling = tree.add_child(root, Box::new(crate::widgets::label::Label::new("Sibling")), None, 0);
         let owner = tree.node(node).unwrap().id;
         let sibling_owner = tree.node(sibling).unwrap().id;
         let constraints = Constraints::tight(Size::new(360.0, 280.0));
         let mut domains = InteractionDomains::new();
-        harness.frame_with_appearance(
-            &mut tree,
-            root,
-            constraints,
-            &theme,
-            &mut engine,
-            &icons,
-            &domains,
-            WindowId::PRIMARY,
-        );
+        harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut engine, &icons, &domains, WindowId::PRIMARY);
         let rect = tree.get_absolute_paint_rect(node).unwrap();
         let sibling_fragment = harness.local_fragment(sibling_owner).unwrap();
         let mut router = EventRouter::new();
@@ -8836,11 +7551,11 @@ mod text_z_order_tests {
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(rect.x + rect.width - 3.0, rect.y + rect.height * 0.5),
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         Point::new(rect.x + rect.width - 3.0, rect.y + rect.height * 0.5),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
                 click_count: 1,
             },
             Some(root),
@@ -8850,49 +7565,18 @@ mod text_z_order_tests {
             &mut bindings,
         );
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-        assert_eq!(
-            domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
-        harness.frame_with_appearance(
-            &mut tree,
-            root,
-            constraints,
-            &theme,
-            &mut engine,
-            &icons,
-            &domains,
-            WindowId::PRIMARY,
-        );
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut engine, &icons, &domains, WindowId::PRIMARY);
         harness.advance_transition_time(0.05);
-        let opened = harness.frame_with_appearance(
-            &mut tree,
-            root,
-            constraints,
-            &theme,
-            &mut engine,
-            &icons,
-            &domains,
-            WindowId::PRIMARY,
-        );
+        let opened = harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut engine, &icons, &domains, WindowId::PRIMARY);
         let paths = chrome_paths(&opened.scene_root);
         assert_eq!(paths.len(), 2);
-        assert_eq!(
-            paths[0].path.flatten(),
-            paths[1].path.flatten(),
-            "both clip scopes must partition the very same perimeter"
-        );
-        let captured = theme
-            .ordinary_input_chrome(ControlChromeState::Captured)
-            .chrome
-            .border_color;
+        assert_eq!(paths[0].path.flatten(), paths[1].path.flatten(), "both clip scopes must partition the very same perimeter");
+        let captured = theme.ordinary_input_chrome(ControlChromeState::Captured).chrome.border_color;
         assert!(paths.iter().all(|path| path.color == captured.into()));
         // JC10A: readable neutral attachment inside the unchanged captured union.
         // Existing joined-chrome proof did not distinguish a neutral divider from an orange cut.
-        let neutral = theme
-            .input_chrome(ControlChromeState::Idle)
-            .chrome
-            .border_color;
+        let neutral = theme.input_chrome(ControlChromeState::Idle).chrome.border_color;
         let divider = |nodes: &[SceneNode]| {
             let mut texts = Vec::new();
             let mut rects = Vec::new();
@@ -8901,52 +7585,34 @@ mod text_z_order_tests {
             collect(nodes, &mut texts, &mut rects, &mut borders, &mut paths);
             paths
                 .into_iter()
-                .find(|path| {
-                    !path.is_stroke
-                        && path.z_index == LAYER_CONTENT + 1
-                        && path.color == neutral.into()
-                })
+                .find(|path| !path.is_stroke && path.z_index == LAYER_CONTENT + 1 && path.color == neutral.into())
                 .map(|path| path.path.flatten())
                 .expect("visible popup separates its real input with neutral chrome")
         };
         let below_divider = divider(&opened.scene_root);
         assert!(below_divider.iter().any(|p| p[1] == rect.bottom()));
-        assert!(below_divider.iter().all(|p| p[0] > rect.x
-            && p[0] < rect.right()
-            && p[1] >= rect.y
-            && p[1] <= rect.bottom()));
-        assert!(Arc::ptr_eq(
-            &sibling_fragment,
-            &harness.local_fragment(sibling_owner).unwrap()
-        ));
+        assert!(
+            below_divider
+                .iter()
+                .all(|p| p[0] > rect.x && p[0] < rect.right() && p[1] >= rect.y && p[1] <= rect.bottom())
+        );
+        assert!(Arc::ptr_eq(&sibling_fragment, &harness.local_fragment(sibling_owner).unwrap()));
         let local = harness.local_fragment(owner).unwrap();
         let overlay = harness.overlay_fragment(owner).unwrap();
-        let settled = harness.frame_with_appearance(
-            &mut tree,
-            root,
-            constraints,
-            &theme,
-            &mut engine,
-            &icons,
-            &domains,
-            WindowId::PRIMARY,
-        );
+        let settled = harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut engine, &icons, &domains, WindowId::PRIMARY);
         assert!(!settled.scene_built);
         assert!(Arc::ptr_eq(&local, &harness.local_fragment(owner).unwrap()));
-        assert!(Arc::ptr_eq(
-            &overlay,
-            &harness.overlay_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&overlay, &harness.overlay_fragment(owner).unwrap()));
 
         let popup = ComboBox::test_popup_local_rect(&tree, node);
         router.route_input_event(
             &mut tree,
             FusedInputEvent::Scroll {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(rect.x + popup.x + 20.0, rect.y + popup.y + 40.0),
-                delta: (0.0, -24.0),
-                source: ScrollSource::Wheel,
+                time:      Instant::now(),
+                pos:       Point::new(rect.x + popup.x + 20.0, rect.y + popup.y + 40.0),
+                delta:     (0.0, -24.0),
+                source:    ScrollSource::Wheel,
             },
             Some(root),
             &mut engine,
@@ -8954,69 +7620,34 @@ mod text_z_order_tests {
             domains.primary_state_mut(),
             &mut bindings,
         );
-        assert_eq!(
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<ComboBox>()
-                .unwrap()
-                .popup_scroll_row,
-            1
-        );
+        assert_eq!(tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().popup_scroll_row, 1);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-        assert_eq!(
-            domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
-        let scrolled = harness.frame_with_appearance(
-            &mut tree,
-            root,
-            constraints,
-            &theme,
-            &mut engine,
-            &icons,
-            &domains,
-            WindowId::PRIMARY,
-        );
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        let scrolled = harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut engine, &icons, &domains, WindowId::PRIMARY);
         assert!(scrolled.scene_built);
         assert_eq!(chrome_paths(&scrolled.scene_root).len(), 2);
-        assert!(!Arc::ptr_eq(
-            &overlay,
-            &harness.overlay_fragment(owner).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &sibling_fragment,
-            &harness.local_fragment(sibling_owner).unwrap()
-        ));
+        assert!(!Arc::ptr_eq(&overlay, &harness.overlay_fragment(owner).unwrap()));
+        assert!(Arc::ptr_eq(&sibling_fragment, &harness.local_fragment(sibling_owner).unwrap()));
 
         let option_point = Point::new(rect.x + popup.x + 20.0, rect.y + popup.y + ROW_HEIGHT * 0.5);
         for event in [
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: option_point,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         option_point,
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
                 click_count: 1,
             },
             FusedInputEvent::PointerUp {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: option_point,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                time:      Instant::now(),
+                pos:       option_point,
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
             },
         ] {
-            router.route_input_event(
-                &mut tree,
-                event,
-                Some(root),
-                &mut engine,
-                None,
-                domains.primary_state_mut(),
-                &mut bindings,
-            );
+            router.route_input_event(&mut tree, event, Some(root), &mut engine, None, domains.primary_state_mut(), &mut bindings);
         }
         assert_eq!(
             tree.node(node)
@@ -9036,59 +7667,39 @@ mod text_z_order_tests {
         let mut separate_tree = WidgetTree::new();
         let separate_root = separate_tree.create_root(
             Box::new(Flex::column().with_padding(EdgeInsets {
-                top: 200.0,
-                left: 60.0,
-                right: 180.0,
+                top:    200.0,
+                left:   60.0,
+                right:  180.0,
                 bottom: 0.0,
             })),
             None,
             0,
         );
-        let separate_control =
-            separate_tree.add_child(separate_root, Box::new(programmatic), None, 0);
-        let frame = RetainedSceneTestHarness::new().frame(
-            &mut separate_tree,
-            separate_root,
-            Constraints::tight(Size::new(360.0, 240.0)),
-            &theme,
-            &mut engine,
-            &icons,
-        );
+        let separate_control = separate_tree.add_child(separate_root, Box::new(programmatic), None, 0);
+        let frame =
+            RetainedSceneTestHarness::new().frame(&mut separate_tree, separate_root, Constraints::tight(Size::new(360.0, 240.0)), &theme, &mut engine, &icons);
         let paths = chrome_paths(&frame.scene_root);
         assert_eq!(paths.len(), 2);
-        let idle = theme
-            .input_chrome(ControlChromeState::Idle)
-            .chrome
-            .border_color;
-        assert!(
-            paths
-                .iter()
-                .all(|path| path.color == idle.into() && path.color != captured.into())
-        );
-        let above_rect = separate_tree
-            .get_absolute_paint_rect(separate_control)
-            .unwrap();
+        let idle = theme.input_chrome(ControlChromeState::Idle).chrome.border_color;
+        assert!(paths.iter().all(|path| path.color == idle.into() && path.color != captured.into()));
+        let above_rect = separate_tree.get_absolute_paint_rect(separate_control).unwrap();
         let above_divider = divider(&frame.scene_root);
         assert!(above_divider.iter().any(|p| p[1] == above_rect.y));
-        assert!(above_divider.iter().all(|p| p[0] > above_rect.x
-            && p[0] < above_rect.right()
-            && p[1] >= above_rect.y
-            && p[1] <= above_rect.bottom()));
+        assert!(
+            above_divider
+                .iter()
+                .all(|p| p[0] > above_rect.x && p[0] < above_rect.right() && p[1] >= above_rect.y && p[1] <= above_rect.bottom())
+        );
     }
     #[test]
     fn combo_joined_zero_reveal_keeps_backdrop_then_restores_closed_shell() {
-        use crate::core::layout::EdgeInsets;
-        use crate::widgets::flex::Flex;
+        use crate::{core::layout::EdgeInsets, widgets::flex::Flex};
         let mut combo = ComboBox::simple(vec!["Alpha".into(), "Beta".into()]);
         combo.set_text_input_enabled(false);
         combo.open_popup();
         combo.popup_presentation.snap_requested = false;
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
         let node = tree.add_child(root, Box::new(combo), None, 0);
         let owner = tree.node(node).unwrap().id;
         let mut harness = RetainedSceneTestHarness::new();
@@ -9099,92 +7710,47 @@ mod text_z_order_tests {
         harness.advance_transition_time(0.1);
         let zero = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
         assert!(chrome_paths(&zero.scene_root).is_empty());
-        assert_eq!(
-            ComboBox::test_popup_local_rect(&tree, node).height,
-            ROW_HEIGHT * 2.0
-        );
-        assert_eq!(
-            tree.hit_test(230.0, 170.0).unwrap().widget_id,
-            owner,
-            "the first invisible reveal frame must retain its dismiss backdrop"
-        );
+        assert_eq!(ComboBox::test_popup_local_rect(&tree, node).height, ROW_HEIGHT * 2.0);
+        assert_eq!(tree.hit_test(230.0, 170.0).unwrap().widget_id, owner, "the first invisible reveal frame must retain its dismiss backdrop");
         harness.advance_transition_time(0.15);
         let opened = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
         assert_eq!(chrome_paths(&opened.scene_root).len(), 2);
-        let combo = tree
-            .node_mut(node)
-            .unwrap()
-            .widget
-            .as_any_mut()
-            .downcast_mut::<ComboBox>()
-            .unwrap();
+        let combo = tree.node_mut(node).unwrap().widget.as_any_mut().downcast_mut::<ComboBox>().unwrap();
         combo.close_without_commit();
         assert!(!combo.popup_open.get());
-        assert!(matches!(
-            combo.input_background_state(),
-            InputBgState::Default
-        ));
+        assert!(matches!(combo.input_background_state(), InputBgState::Default));
         harness.advance_transition_time(0.2);
         harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
         harness.advance_transition_time(0.25);
         let closed = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
-        assert!(
-            closed.scene_built,
-            "terminal reveal change invalidates retained paint"
-        );
+        assert!(closed.scene_built, "terminal reveal change invalidates retained paint");
         assert!(chrome_paths(&closed.scene_root).is_empty());
-        assert!(
-            !tree
-                .node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<ComboBox>()
-                .unwrap()
-                .popup_open
-                .get()
-        );
-        assert_ne!(
-            tree.hit_test(230.0, 170.0).map(|hit| hit.widget_id),
-            Some(owner)
-        );
+        assert!(!tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().popup_open.get());
+        assert_ne!(tree.hit_test(230.0, 170.0).map(|hit| hit.widget_id), Some(owner));
         let local = harness.local_fragment(owner).unwrap();
-        let combo = tree
-            .node(node)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ComboBox>()
-            .unwrap();
+        let combo = tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap();
         assert_eq!(combo.popup_presentation.reveal, 0.0);
         assert!(combo.popup_presentation.animation.is_none());
-        assert!(matches!(
-            combo.input_background_state(),
-            InputBgState::Default
-        ));
+        assert!(matches!(combo.input_background_state(), InputBgState::Default));
         assert!(!combo.needs_animation());
         harness.advance_transition_time(0.3);
         let quiet = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
         assert!(!quiet.scene_built);
-        assert!(std::sync::Arc::ptr_eq(
-            &local,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(std::sync::Arc::ptr_eq(&local, &harness.local_fragment(owner).unwrap()));
     }
     #[test]
     fn combo_popup_width_ignores_long_input_in_constrained_controls() {
-        use crate::compositor::SurfaceId;
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
-            WindowId,
+        use crate::{
+            compositor::SurfaceId,
+            core::{
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice, WindowId},
+                event_router::EventRouter,
+                layout::EdgeInsets,
+            },
+            renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent},
+            runtime::{actions::ActionId, binding_registry::BindingRegistry},
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::EdgeInsets;
-        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
-        use crate::renderer::pixel_coverage::PhysicalExtent;
-        use crate::runtime::actions::ActionId;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::time::Instant;
 
         let theme = Theme::light();
@@ -9192,123 +7758,61 @@ mod text_z_order_tests {
         let long_input = "w".repeat(160);
         for scale in [1.0, 2.0] {
             for editable in [true, false] {
-                for (left, top, right, above) in
-                    [(20.0, 20.0, 440.0, false), (440.0, 310.0, 20.0, true)]
-                {
+                for (left, top, right, above) in [(20.0, 20.0, 440.0, false), (440.0, 310.0, 20.0, true)] {
                     let mut engine = FontManagerTextEngine::new();
                     let mut harness = RetainedSceneTestHarness::new();
                     let mut tree = WidgetTree::new();
-                    let root = tree.create_root(
-                        Box::new(Flex::column().with_padding(EdgeInsets {
-                            left,
-                            top,
-                            right,
-                            bottom: 0.0,
-                        })),
-                        None,
-                        0,
-                    );
-                    let mut combo =
-                        ComboBox::simple(vec!["Alpha".into(), "Beta".into(), "Gamma".into()]);
+                    let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets { left, top, right, bottom: 0.0 })), None, 0);
+                    let mut combo = ComboBox::simple(vec!["Alpha".into(), "Beta".into(), "Gamma".into()]);
                     combo.set_text_input_enabled(editable);
                     if !editable {
-                        combo
-                            .set_input_text(long_input.clone())
-                            .expect("unmounted initial text");
+                        combo.set_input_text(long_input.clone()).expect("unmounted initial text");
                     }
                     let node = tree.add_child(root, Box::new(combo), None, 0);
                     let owner = tree.node(node).unwrap().id;
                     let constraints = Constraints::tight(Size::new(640.0, 360.0));
-                    let target = CustomRenderTargetSnapshot::new(
-                        SurfaceId::test_id(1),
-                        PhysicalExtent::new((640.0 * scale) as u32, (360.0 * scale) as u32),
-                        scale,
-                    )
-                    .unwrap();
+                    let target =
+                        CustomRenderTargetSnapshot::new(SurfaceId::test_id(1), PhysicalExtent::new((640.0 * scale) as u32, (360.0 * scale) as u32), scale)
+                            .unwrap();
                     let mut domains = InteractionDomains::new();
                     let mut router = EventRouter::new();
                     let mut bindings = BindingRegistry::new();
                     macro_rules! frame {
                         () => {
-                            harness.frame_with_custom_render_target(
-                                &mut tree,
-                                root,
-                                constraints,
-                                &theme,
-                                &mut engine,
-                                &icons,
-                                target,
-                            )
+                            harness.frame_with_custom_render_target(&mut tree, root, constraints, &theme, &mut engine, &icons, target)
                         };
                     }
                     macro_rules! route {
                         ($event:expr) => {
-                            router.route_input_event(
-                                &mut tree,
-                                $event,
-                                Some(root),
-                                &mut engine,
-                                None,
-                                domains.primary_state_mut(),
-                                &mut bindings,
-                            )
+                            router.route_input_event(&mut tree, $event, Some(root), &mut engine, None, domains.primary_state_mut(), &mut bindings)
                         };
                     }
                     frame!();
                     let control = tree.get_absolute_paint_rect(node).unwrap();
                     assert_eq!(control.width, 180.0);
                     router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
-                    assert!(router.handle_engine_action(
-                        &mut tree,
-                        ActionId::ENTER_WIDGET,
-                        Some(root),
-                        domains.primary_state_mut(),
-                        &mut engine,
-                        None,
-                    ));
+                    assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root), domains.primary_state_mut(), &mut engine, None,));
                     frame!();
                     harness.advance_transition_time(0.05);
                     frame!();
                     let before = ComboBox::test_popup_local_rect(&tree, node);
                     route!(FusedInputEvent::TextInput {
                         window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        text: if editable {
-                            long_input.clone()
-                        } else {
-                            "ignored".into()
-                        },
+                        time:      Instant::now(),
+                        text:      if editable { long_input.clone() } else { "ignored".into() },
                         modifiers: Modifiers::default(),
                     });
                     frame!();
                     assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), control);
                     assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-                    assert_eq!(
-                        domains.primary_state().keyboard_mode,
-                        KeyboardAuthorityMode::Capture
-                    );
+                    assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
                     let popup = {
-                        let combo = tree
-                            .node(node)
-                            .unwrap()
-                            .widget
-                            .as_any()
-                            .downcast_ref::<ComboBox>()
-                            .unwrap();
+                        let combo = tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap();
                         assert_eq!(combo.input_text(), long_input);
                         assert!(combo.popup_open.get());
                         assert_eq!(
-                            combo
-                                .snapshot
-                                .items
-                                .iter()
-                                .map(|(id, _)| *id)
-                                .collect::<Vec<_>>(),
-                            [
-                                OptionId::from_raw(0),
-                                OptionId::from_raw(1),
-                                OptionId::from_raw(2)
-                            ],
+                            combo.snapshot.items.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                            [OptionId::from_raw(0), OptionId::from_raw(1), OptionId::from_raw(2)],
                         );
                         ComboBox::test_popup_local_rect(&tree, node)
                     };
@@ -9320,16 +7824,13 @@ mod text_z_order_tests {
                     assert_eq!(popup.x, 0.0);
                     assert_eq!(popup.height, ROW_HEIGHT * 3.0);
                     assert_eq!(popup.y, if above { -popup.height } else { control.height });
-                    let row = Point::new(
-                        control.x + popup.x + 20.0,
-                        control.y + popup.y + ROW_HEIGHT * 1.5,
-                    );
+                    let row = Point::new(control.x + popup.x + 20.0, control.y + popup.y + ROW_HEIGHT * 1.5);
                     route!(FusedInputEvent::PointerDown {
-                        window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos: row,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
+                        window_id:   WindowId::PRIMARY,
+                        time:        Instant::now(),
+                        pos:         row,
+                        device:      PointerDevice::Mouse,
+                        button:      PointerButton::Primary,
                         click_count: 1,
                     });
                     assert!(
@@ -9344,22 +7845,13 @@ mod text_z_order_tests {
                     );
                     route!(FusedInputEvent::PointerUp {
                         window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos: row,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
+                        time:      Instant::now(),
+                        pos:       row,
+                        device:    PointerDevice::Mouse,
+                        button:    PointerButton::Primary,
                     });
-                    let combo = tree
-                        .node_mut(node)
-                        .unwrap()
-                        .widget
-                        .as_any_mut()
-                        .downcast_mut::<ComboBox>()
-                        .unwrap();
-                    assert_eq!(
-                        combo.take_committed(),
-                        Some(CommittedValue::ExistingOption(OptionId::from_raw(1))),
-                    );
+                    let combo = tree.node_mut(node).unwrap().widget.as_any_mut().downcast_mut::<ComboBox>().unwrap();
+                    assert_eq!(combo.take_committed(), Some(CommittedValue::ExistingOption(OptionId::from_raw(1))),);
                     assert_eq!(combo.input_text(), "Beta");
                     assert!(!combo.popup_open.get());
                 }

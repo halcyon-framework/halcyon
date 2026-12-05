@@ -1,9 +1,10 @@
 // SPEC-HAL-310 §7: NavigatorDataSource — hierarchical extension
 // of the FROZEN DataSource trait.
 
-use crate::model::navigation_host::NavigationNodeId;
-use crate::widgets::tabular_view::data_adapter::DataSource;
-use crate::widgets::tabular_view::row::RowId;
+use crate::{
+    model::navigation_host::NavigationNodeId,
+    widgets::tabular_view::{data_adapter::DataSource, row::RowId},
+};
 
 /// Extension of DataSource for hierarchical navigation.
 ///

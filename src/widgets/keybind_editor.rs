@@ -13,18 +13,20 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton, PointerEventKind,
+use crate::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        event::{Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::LAYER_CONTENT,
+        text_engine::compute_control_text_baseline_y,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    runtime::actions::Shortcut,
+    utils::id::WidgetInternalId,
 };
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::runtime::actions::Shortcut;
-use crate::utils::id::WidgetInternalId;
 
 /// SPEC-HAL-329 §6.4: Optional conflict info returned by the caller's
 /// conflict_check callback. Displayed verbatim adjacent to the value.
@@ -38,10 +40,7 @@ struct ModifierTracker;
 
 impl ModifierTracker {
     fn is_modifier(key: KeyCode) -> bool {
-        matches!(
-            key,
-            KeyCode::Control | KeyCode::Alt | KeyCode::Shift | KeyCode::Meta
-        )
+        matches!(key, KeyCode::Control | KeyCode::Alt | KeyCode::Shift | KeyCode::Meta)
     }
 }
 
@@ -78,26 +77,26 @@ pub enum KeyRecordingUnavailable {
 }
 
 pub struct KeybindEditor {
-    id: WidgetInternalId,
-    value: Option<Shortcut>,
-    placeholder: String,
-    capture_prompt: String,
-    conflict_check: Option<Box<dyn Fn(Shortcut) -> Option<ConflictInfo>>>,
-    on_change: Option<Box<dyn Fn(Option<Shortcut>)>>,
+    id:              WidgetInternalId,
+    value:           Option<Shortcut>,
+    placeholder:     String,
+    capture_prompt:  String,
+    conflict_check:  Option<Box<dyn Fn(Shortcut) -> Option<ConflictInfo>>>,
+    on_change:       Option<Box<dyn Fn(Option<Shortcut>)>>,
     /// Fires when a capture session ends without a commit having fired
     /// in that session (Escape / Tab / blur during capture). NOT a
     /// commit — INV-KBE-EXPLICIT-COMMIT preserved. The host receives a
     /// session-end signal; the widget's `value` is unchanged on this
     /// path. Fires at most once per `enter_capture_core` →
     /// `leave_capture_core` cycle.
-    on_cancel: Option<Box<dyn Fn()>>,
-    on_unavailable: Option<Box<dyn Fn(KeyRecordingUnavailable)>>,
+    on_cancel:       Option<Box<dyn Fn()>>,
+    on_unavailable:  Option<Box<dyn Fn(KeyRecordingUnavailable)>>,
     record_physical: bool,
 
     // Capture-internal state.
-    in_capture: bool,
+    in_capture:           bool,
     /// Last conflict info computed at commit, displayed in idle until value changes.
-    last_conflict: Option<ConflictInfo>,
+    last_conflict:        Option<ConflictInfo>,
     /// Tracks whether `on_change` fired during the current capture
     /// session. Reset to `false` by `enter_capture_core`; set to `true`
     /// by `process_key`'s commit and clear branches before firing
@@ -106,33 +105,33 @@ pub struct KeybindEditor {
     committed_in_session: bool,
 
     // Layout-computed bounds for hit-testing.
-    layout_bounds: Size,
+    layout_bounds:        Size,
     cached_content_width: f32,
 
     // Focus / capture animation (TextField / Checkbox pattern).
-    focus_t: Cell<f32>,
+    focus_t:    Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl KeybindEditor {
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            value: None,
-            placeholder: String::new(),
-            capture_prompt: "Press shortcut…".into(),
-            conflict_check: None,
-            on_change: None,
-            on_cancel: None,
-            on_unavailable: None,
-            record_physical: false,
-            in_capture: false,
-            last_conflict: None,
+            id:                   WidgetInternalId::new(),
+            value:                None,
+            placeholder:          String::new(),
+            capture_prompt:       "Press shortcut…".into(),
+            conflict_check:       None,
+            on_change:            None,
+            on_cancel:            None,
+            on_unavailable:       None,
+            record_physical:      false,
+            in_capture:           false,
+            last_conflict:        None,
             committed_in_session: false,
-            layout_bounds: Size::zero(),
+            layout_bounds:        Size::zero(),
             cached_content_width: 0.0,
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
+            focus_t:              Cell::new(0.0),
+            focus_anim:           Cell::new(None),
         }
     }
 
@@ -162,10 +161,7 @@ impl KeybindEditor {
         self
     }
 
-    pub fn with_conflict_check(
-        mut self,
-        check: impl Fn(Shortcut) -> Option<ConflictInfo> + 'static,
-    ) -> Self {
+    pub fn with_conflict_check(mut self, check: impl Fn(Shortcut) -> Option<ConflictInfo> + 'static) -> Self {
         self.conflict_check = Some(Box::new(check));
         self
     }
@@ -321,18 +317,13 @@ impl KeybindEditor {
         // INV-KBE-VERBATIM-COMMIT: build Shortcut from event + tracker.
         let shortcut = if self.record_physical {
             Shortcut::from_physical_response(Some(key), None).map_err(|reason| match reason {
-                crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey => {
-                    KeyRecordingUnavailable::UnknownPhysicalKey
-                }
+                crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey => KeyRecordingUnavailable::UnknownPhysicalKey,
                 other => KeyRecordingUnavailable::PhysicalBinding(other),
             })
         } else if key.key_code == KeyCode::Unknown {
             Err(KeyRecordingUnavailable::UnknownLogicalKey)
         } else {
-            Ok(Shortcut::from_key_and_modifiers(
-                key.key_code,
-                key.modifiers,
-            ))
+            Ok(Shortcut::from_key_and_modifiers(key.key_code, key.modifiers))
         };
         let shortcut = match shortcut {
             Ok(shortcut) => shortcut,
@@ -374,9 +365,7 @@ impl KeybindEditor {
         match self.process_key(cx.keyboard_mode, key) {
             KeyOutcome::NotConsumed => false,
             KeyOutcome::Consumed => true,
-            KeyOutcome::CommitAndRelease
-            | KeyOutcome::ClearAndRelease
-            | KeyOutcome::UnavailableAndRelease => {
+            KeyOutcome::CommitAndRelease | KeyOutcome::ClearAndRelease | KeyOutcome::UnavailableAndRelease => {
                 cx.release_keyboard_capture();
                 true
             }
@@ -413,12 +402,7 @@ impl WidgetDowncast for KeybindEditor {
 }
 
 impl Widget for KeybindEditor {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Single-line control sized like TextField. Width derived from the
         // currently-active display string (value / placeholder / capture
         // prompt), clamped to constraints; height = control height.
@@ -432,15 +416,9 @@ impl Widget for KeybindEditor {
 
         // Prefer the max constraint (field fills its slot); fall back to
         // the content width when the max is unbounded.
-        let width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            content_width
-        };
+        let width = if constraints.max_width.is_finite() { constraints.max_width } else { content_width };
         let width = width.clamp(constraints.min_width, constraints.max_width);
-        let height = geom
-            .height
-            .clamp(constraints.min_height, constraints.max_height);
+        let height = geom.height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
         LayoutResult::fit(self.layout_bounds)
     }
@@ -473,50 +451,25 @@ impl Widget for KeybindEditor {
         let snapped = RectF::new(bx, by, bw, bh);
 
         // Background fill.
-        cx.scene
-            .push_rect(snapped, t.colors.surfaces.content, 2, cx.scene_key);
+        cx.scene.push_rect(snapped, t.colors.surfaces.content, 2, cx.scene_key);
 
         // SPEC-HAL-329 §6.3 / SPEC-HAL-328 §12.3 (amended): focus = 1px in
         // borders.focus, capture = 2px in borders.focus. Theme::control_border
         // supplies the canonical (color, width) pair; the same 4 edge
         // primitives are painted in every state (no new geometry on focus).
-        let (border_color, border_w_logical) =
-            t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
-        let edge_thick = if cx.has_focus_cue() {
-            border_w_logical
-        } else {
-            one_px
-        };
+        let (border_color, border_w_logical) = t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
+        let edge_thick = if cx.has_focus_cue() { border_w_logical } else { one_px };
         let (top_color, bottom_color) = if cx.has_focus_cue() {
             (border_color, border_color)
         } else {
             (t.colors.borders.shadow, t.colors.borders.highlight)
         };
+        cx.scene.push_rect(RectF::new(bx, by, bw, edge_thick), top_color, 3, None);
         cx.scene
-            .push_rect(RectF::new(bx, by, bw, edge_thick), top_color, 3, None);
-        cx.scene.push_rect(
-            RectF::new(bx, by + edge_thick, edge_thick, bh - 2.0 * edge_thick),
-            top_color,
-            3,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(bx, bb - edge_thick, bw, edge_thick),
-            bottom_color,
-            3,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(
-                br - edge_thick,
-                by + edge_thick,
-                edge_thick,
-                bh - 2.0 * edge_thick,
-            ),
-            bottom_color,
-            3,
-            None,
-        );
+            .push_rect(RectF::new(bx, by + edge_thick, edge_thick, bh - 2.0 * edge_thick), top_color, 3, None);
+        cx.scene.push_rect(RectF::new(bx, bb - edge_thick, bw, edge_thick), bottom_color, 3, None);
+        cx.scene
+            .push_rect(RectF::new(br - edge_thick, by + edge_thick, edge_thick, bh - 2.0 * edge_thick), bottom_color, 3, None);
 
         // Display string: capture prompt while capturing, else the
         // canonical value display, else the placeholder.
@@ -524,29 +477,12 @@ impl Widget for KeybindEditor {
         if !display.is_empty() {
             let font_size = t.typography.font_size;
             let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    t.typography.baseline_offset,
-                );
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
             let text_top_y = baseline_y - metrics.ascent;
             let text_x = rect.x + geom.padding_x;
-            let text_color = if self.in_capture {
-                t.colors.typography.muted
-            } else {
-                t.colors.typography.primary
-            };
+            let text_color = if self.in_capture { t.colors.typography.muted } else { t.colors.typography.primary };
             let run = cx.text_engine.shape(&display, font_size);
-            cx.text_engine.draw(
-                &run,
-                text_x,
-                text_top_y,
-                text_color,
-                LAYER_CONTENT + 2,
-                cx.scene,
-            );
+            cx.text_engine.draw(&run, text_x, text_top_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
 
         // SPEC-HAL-329 §6.4: conflict line below the value (idle only).
@@ -556,14 +492,8 @@ impl Widget for KeybindEditor {
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let line_y = rect.y + rect.height + metrics.ascent;
                 let run = cx.text_engine.shape(&conflict.message, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    rect.x + geom.padding_x,
-                    line_y,
-                    t.colors.semantic.warning,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw(&run, rect.x + geom.padding_x, line_y, t.colors.semantic.warning, LAYER_CONTENT + 2, cx.scene);
             }
         }
 
@@ -593,9 +523,7 @@ impl Widget for KeybindEditor {
 
         match event {
             Event::Key(key_event) => self.handle_key(cx, key_event),
-            Event::Pointer(p)
-                if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary) =>
-            {
+            Event::Pointer(p) if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary) => {
                 // SPEC-HAL-329 §5.2 / SPEC-HAL-328 §3.1 pointer path. Pattern
                 // verbatim from TextField (src/widgets/text_field.rs:1212):
                 // capture-eligible widgets explicitly request keyboard
@@ -613,10 +541,10 @@ impl Widget for KeybindEditor {
     fn on_focus(&mut self, cx: &mut EventContext) {
         // Animate focus_t 0 → 1 (Checkbox pattern). No other state change.
         let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
+            from:     self.focus_t.get(),
+            to:       1.0,
             duration: 0.08,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
@@ -640,10 +568,10 @@ impl Widget for KeybindEditor {
             cx.invalidate_layout();
         }
         let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
+            from:     self.focus_t.get(),
+            to:       0.0,
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
@@ -661,21 +589,14 @@ impl Widget for KeybindEditor {
         self.record_physical
     }
 
-    fn on_keyboard_capture_interrupted(
-        &mut self,
-        interruption: &crate::core::event::KeyboardCaptureInterruption,
-        _cx: &mut EventContext,
-    ) {
+    fn on_keyboard_capture_interrupted(&mut self, interruption: &crate::core::event::KeyboardCaptureInterruption, _cx: &mut EventContext) {
         if self.record_physical
             && self.in_capture
             && !self.committed_in_session
-            && interruption.reason
-                != crate::core::event::KeyboardCaptureInterruptionReason::FocusLost
+            && interruption.reason != crate::core::event::KeyboardCaptureInterruptionReason::FocusLost
         {
             if let Some(callback) = &self.on_unavailable {
-                callback(KeyRecordingUnavailable::PhysicalBinding(
-                    crate::core::event::PhysicalBindingUnavailable::Reserved(interruption.reason),
-                ));
+                callback(KeyRecordingUnavailable::PhysicalBinding(crate::core::event::PhysicalBindingUnavailable::Reserved(interruption.reason)));
             }
         }
     }
@@ -730,10 +651,11 @@ mod tests {
     //! `KeyOutcome::CommitAndRelease`.
 
     use super::*;
-    use crate::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers};
-    use crate::runtime::actions::Shortcut;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use crate::{
+        core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers},
+        runtime::actions::Shortcut,
+    };
+    use std::{cell::RefCell, rc::Rc};
 
     const CAP: KeyboardAuthorityMode = KeyboardAuthorityMode::Capture;
     const NAV: KeyboardAuthorityMode = KeyboardAuthorityMode::Navigation;
@@ -743,10 +665,10 @@ mod tests {
             key_code: code,
 
             physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-            is_down: true,
-            is_repeat: false,
-            modifiers: Modifiers::default(),
-            text: None,
+            is_down:      true,
+            is_repeat:    false,
+            modifiers:    Modifiers::default(),
+            text:         None,
         }
     }
 
@@ -755,10 +677,10 @@ mod tests {
             key_code: code,
 
             physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-            is_down: false,
-            is_repeat: false,
-            modifiers: Modifiers::default(),
-            text: None,
+            is_down:      false,
+            is_repeat:    false,
+            modifiers:    Modifiers::default(),
+            text:         None,
         }
     }
 
@@ -774,17 +696,20 @@ mod tests {
 
     #[test]
     fn physical_keyboard_editor_reports_reserved_without_committing() {
-        use crate::core::app::{AppContext, AppRoot, dispatch_session_input_to_app_root};
-        use crate::core::event::{
-            InteractionDomainId, InteractionDomainState, KeyState,
-            KeyboardCaptureInterruptionReason, PhysicalBindingUnavailable, PhysicalKeyCode,
-            RawInputEvent, WindowId,
+        use crate::{
+            core::{
+                app::{AppContext, AppRoot, dispatch_session_input_to_app_root},
+                event::{
+                    InteractionDomainId, InteractionDomainState, KeyState, KeyboardCaptureInterruptionReason, PhysicalBindingUnavailable, PhysicalKeyCode,
+                    RawInputEvent, WindowId,
+                },
+                event_router::EventRouter,
+                input_fusion::InputFusion,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::input_fusion::InputFusion;
-        use crate::core::theme::Theme;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
         use std::cell::Cell;
         let unavailable = Rc::new(RefCell::new(Vec::new()));
         let report = Rc::clone(&unavailable);
@@ -805,26 +730,19 @@ mod tests {
         let mut state = InteractionDomainState::new();
         let mut text = FontManagerTextEngine::new();
         router.request_focus_for_widget(&mut tree, owner, &mut state);
-        assert!(router.handle_engine_action(
-            &mut tree,
-            crate::runtime::actions::ActionId::ENTER_WIDGET,
-            Some(root),
-            &mut state,
-            &mut text,
-            None,
-        ));
+        assert!(router.handle_engine_action(&mut tree, crate::runtime::actions::ActionId::ENTER_WIDGET, Some(root), &mut state, &mut text, None,));
         let mut fusion = InputFusion::new();
         let mut events = Vec::new();
         fusion.process_raw_with_gesture_sessions(
             RawInputEvent::Key {
-                window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
-                key_code: KeyCode::F12,
+                window_id:    WindowId::PRIMARY,
+                time:         std::time::Instant::now(),
+                key_code:     KeyCode::F12,
                 physical_key: PhysicalKeyCode::F12,
-                reservation: None,
-                state: KeyState::Down,
-                repeat: false,
-                modifiers: Modifiers::default(),
+                reservation:  None,
+                state:        KeyState::Down,
+                repeat:       false,
+                modifiers:    Modifiers::default(),
             },
             InteractionDomainId::PRIMARY,
             &mut state.gesture_registry,
@@ -834,56 +752,31 @@ mod tests {
         );
         fusion.flush_with_gesture_sessions(&mut events);
         assert_eq!(events.len(), 1);
-        assert!(dispatch_session_input_to_app_root(
-            &mut app,
-            &mut tree,
-            &mut router,
-            &mut state,
-            &events[0],
-            &mut text,
-        ));
+        assert!(dispatch_session_input_to_app_root(&mut app, &mut tree, &mut router, &mut state, &events[0], &mut text,));
         assert_eq!(state.keyboard_mode, NAV);
         assert!(EventRouter::physical_keyboard_capture_owner(&tree, &state).is_none());
         assert_eq!(state.focus_manager.focused(), Some(owner));
         assert_eq!(
             unavailable.borrow().as_slice(),
-            &[KeyRecordingUnavailable::PhysicalBinding(
-                PhysicalBindingUnavailable::Reserved(
-                    KeyboardCaptureInterruptionReason::AppConsumed,
-                )
-            ),]
+            &[KeyRecordingUnavailable::PhysicalBinding(PhysicalBindingUnavailable::Reserved(
+                KeyboardCaptureInterruptionReason::AppConsumed,
+            )),]
         );
         assert_eq!(cancelled.get(), 1);
         assert!(log.borrow().is_empty());
-        assert_eq!(
-            tree.node(root)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<KeybindEditor>()
-                .unwrap()
-                .value(),
-            Some(original)
-        );
-        assert!(router.handle_engine_action(
-            &mut tree,
-            crate::runtime::actions::ActionId::ENTER_WIDGET,
-            Some(root),
-            &mut state,
-            &mut text,
-            None,
-        ));
+        assert_eq!(tree.node(root).unwrap().widget.as_any().downcast_ref::<KeybindEditor>().unwrap().value(), Some(original));
+        assert!(router.handle_engine_action(&mut tree, crate::runtime::actions::ActionId::ENTER_WIDGET, Some(root), &mut state, &mut text, None,));
         events.clear();
         fusion.process_raw_with_gesture_sessions(
             RawInputEvent::Key {
-                window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
-                key_code: KeyCode::F9,
+                window_id:    WindowId::PRIMARY,
+                time:         std::time::Instant::now(),
+                key_code:     KeyCode::F9,
                 physical_key: PhysicalKeyCode::F9,
-                reservation: None,
-                state: KeyState::Down,
-                repeat: false,
-                modifiers: Modifiers::default(),
+                reservation:  None,
+                state:        KeyState::Down,
+                repeat:       false,
+                modifiers:    Modifiers::default(),
             },
             InteractionDomainId::PRIMARY,
             &mut state.gesture_registry,
@@ -893,45 +786,19 @@ mod tests {
         );
         fusion.flush_with_gesture_sessions(&mut events);
         assert_eq!(events.len(), 1);
-        assert!(!dispatch_session_input_to_app_root(
-            &mut app,
-            &mut tree,
-            &mut router,
-            &mut state,
-            &events[0],
-            &mut text,
-        ));
-        router.route_session_input_event(
-            &mut tree,
-            events.remove(0),
-            Some(root),
-            &mut text,
-            None,
-            &mut state,
-            &mut app.context.registry.binding_registry,
-        );
+        assert!(!dispatch_session_input_to_app_root(&mut app, &mut tree, &mut router, &mut state, &events[0], &mut text,));
+        router.route_session_input_event(&mut tree, events.remove(0), Some(root), &mut text, None, &mut state, &mut app.context.registry.binding_registry);
         assert_eq!(state.keyboard_mode, NAV);
         assert!(EventRouter::physical_keyboard_capture_owner(&tree, &state).is_none());
         assert_eq!(state.focus_manager.focused(), Some(owner));
         assert_eq!(unavailable.borrow().len(), 2);
         assert_eq!(
             unavailable.borrow()[1],
-            KeyRecordingUnavailable::PhysicalBinding(PhysicalBindingUnavailable::Reserved(
-                KeyboardCaptureInterruptionReason::AppConsumed,
-            )),
+            KeyRecordingUnavailable::PhysicalBinding(PhysicalBindingUnavailable::Reserved(KeyboardCaptureInterruptionReason::AppConsumed,)),
         );
         assert_eq!(cancelled.get(), 2);
         assert!(log.borrow().is_empty());
-        assert_eq!(
-            tree.node(root)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<KeybindEditor>()
-                .unwrap()
-                .value(),
-            Some(original),
-        );
+        assert_eq!(tree.node(root).unwrap().widget.as_any().downcast_ref::<KeybindEditor>().unwrap().value(), Some(original),);
     }
 
     #[test]
@@ -944,17 +811,14 @@ mod tests {
             key_code: KeyCode::Character('ф'),
             physical_key: PhysicalKeyCode::KeyA,
             modifiers: Modifiers {
-                ctrl: true,
-                meta: true,
+                ctrl:  true,
+                meta:  true,
                 shift: true,
-                alt: false,
+                alt:   false,
             },
             ..kd(KeyCode::Character('ф'))
         };
-        assert_eq!(
-            editor.process_key(CAP, &event),
-            KeyOutcome::CommitAndRelease
-        );
+        assert_eq!(editor.process_key(CAP, &event), KeyOutcome::CommitAndRelease);
         let recorded = editor.value().unwrap();
         assert_eq!(recorded.key, BindingKey::Physical(PhysicalKeyCode::KeyA));
         assert!(recorded.ctrl && recorded.meta && recorded.shift && !recorded.alt);
@@ -972,9 +836,7 @@ mod tests {
         let unavailable = Rc::new(RefCell::new(Vec::new()));
         let report = Rc::clone(&unavailable);
         let (editor, log) = editor_with_log();
-        let mut editor = editor
-            .with_physical_keys(true)
-            .on_unavailable(move |reason| report.borrow_mut().push(reason));
+        let mut editor = editor.with_physical_keys(true).on_unavailable(move |reason| report.borrow_mut().push(reason));
         editor.enter_capture_core();
         let mut event = kd(KeyCode::Character('a'));
         event.physical_key = PhysicalKeyCode::KeyA;
@@ -984,14 +846,8 @@ mod tests {
         event.physical_key = PhysicalKeyCode::ShiftRight;
         assert_eq!(editor.process_key(CAP, &event), KeyOutcome::Consumed);
         event.physical_key = PhysicalKeyCode::Unknown;
-        assert_eq!(
-            editor.process_key(CAP, &event),
-            KeyOutcome::UnavailableAndRelease
-        );
-        assert_eq!(
-            unavailable.borrow().as_slice(),
-            &[KeyRecordingUnavailable::UnknownPhysicalKey]
-        );
+        assert_eq!(editor.process_key(CAP, &event), KeyOutcome::UnavailableAndRelease);
+        assert_eq!(unavailable.borrow().as_slice(), &[KeyRecordingUnavailable::UnknownPhysicalKey]);
         assert!(editor.value().is_none());
         assert!(log.borrow().is_empty());
     }
@@ -1012,15 +868,9 @@ mod tests {
         e.enter_capture_core();
         let out = e.process_key(CAP, &kd(KeyCode::Character('s')));
         assert_eq!(out, KeyOutcome::CommitAndRelease);
-        assert_eq!(
-            e.value(),
-            Some(sc(KeyCode::Character('s'), false, false, false, false))
-        );
+        assert_eq!(e.value(), Some(sc(KeyCode::Character('s'), false, false, false, false)));
         assert_eq!(log.borrow().len(), 1);
-        assert_eq!(
-            log.borrow()[0],
-            Some(sc(KeyCode::Character('s'), false, false, false, false))
-        );
+        assert_eq!(log.borrow()[0], Some(sc(KeyCode::Character('s'), false, false, false, false)));
 
         // Framework releases capture after CommitAndRelease; the next key
         // arrives in Navigation mode and must not re-commit.
@@ -1028,10 +878,7 @@ mod tests {
         let out2 = e.process_key(NAV, &kd(KeyCode::Character('x')));
         assert_eq!(out2, KeyOutcome::NotConsumed);
         assert_eq!(log.borrow().len(), 1);
-        assert_eq!(
-            e.value(),
-            Some(sc(KeyCode::Character('s'), false, false, false, false))
-        );
+        assert_eq!(e.value(), Some(sc(KeyCode::Character('s'), false, false, false, false)));
     }
 
     // 2. INV-KBE-NO-OVERRIDE-ESCAPE: Escape does not commit; value intact.
@@ -1069,14 +916,8 @@ mod tests {
     fn inv_kbe_verbatim_commit_modifier_combination() {
         let (mut e, _log) = editor_with_log();
         e.enter_capture_core();
-        assert_eq!(
-            e.process_key(CAP, &kd(KeyCode::Control)),
-            KeyOutcome::Consumed
-        );
-        assert_eq!(
-            e.process_key(CAP, &kd(KeyCode::Shift)),
-            KeyOutcome::Consumed
-        );
+        assert_eq!(e.process_key(CAP, &kd(KeyCode::Control)), KeyOutcome::Consumed);
+        assert_eq!(e.process_key(CAP, &kd(KeyCode::Shift)), KeyOutcome::Consumed);
         assert_eq!(
             e.process_key(
                 CAP,
@@ -1091,10 +932,7 @@ mod tests {
             ),
             KeyOutcome::CommitAndRelease
         );
-        assert_eq!(
-            e.value(),
-            Some(sc(KeyCode::Character('s'), true, false, true, false))
-        );
+        assert_eq!(e.value(), Some(sc(KeyCode::Character('s'), true, false, true, false)));
     }
 
     // 5. INV-KBE-EXPLICIT-COMMIT: set_value does not fire on_change.
@@ -1125,14 +963,8 @@ mod tests {
     fn forbid_kbe_modifier_only_commit() {
         let (mut e, log) = editor_with_log();
         e.enter_capture_core();
-        assert_eq!(
-            e.process_key(CAP, &kd(KeyCode::Control)),
-            KeyOutcome::Consumed
-        );
-        assert_eq!(
-            e.process_key(CAP, &ku(KeyCode::Control)),
-            KeyOutcome::Consumed
-        );
+        assert_eq!(e.process_key(CAP, &kd(KeyCode::Control)), KeyOutcome::Consumed);
+        assert_eq!(e.process_key(CAP, &ku(KeyCode::Control)), KeyOutcome::Consumed);
         assert_eq!(e.value(), None);
         assert_eq!(log.borrow().len(), 0);
         assert!(e.in_capture);
@@ -1143,10 +975,7 @@ mod tests {
     fn forbid_kbe_normalization_letter_case_preserved() {
         let (mut e, _log) = editor_with_log();
         e.enter_capture_core();
-        assert_eq!(
-            e.process_key(CAP, &kd(KeyCode::Shift)),
-            KeyOutcome::Consumed
-        );
+        assert_eq!(e.process_key(CAP, &kd(KeyCode::Shift)), KeyOutcome::Consumed);
         let out = e.process_key(
             CAP,
             &KeyEvent {
@@ -1158,10 +987,7 @@ mod tests {
             },
         );
         assert_eq!(out, KeyOutcome::CommitAndRelease);
-        assert_eq!(
-            e.value(),
-            Some(sc(KeyCode::Character('A'), false, false, true, false))
-        );
+        assert_eq!(e.value(), Some(sc(KeyCode::Character('A'), false, false, true, false)));
         match e.value().unwrap().key {
             crate::core::event::BindingKey::Logical(KeyCode::Character(c)) => assert_eq!(c, 'A'),
             other => panic!("expected verbatim Character('A'), got {:?}", other),
@@ -1179,22 +1005,12 @@ mod tests {
     // 10. SPEC-HAL-329 §6.4: conflict_check invoked after commit.
     #[test]
     fn conflict_check_invoked_after_commit() {
-        let mut e = KeybindEditor::new().with_conflict_check(|s| {
-            if s.key == KeyCode::Character('s') {
-                Some(ConflictInfo {
-                    message: "X".into(),
-                })
-            } else {
-                None
-            }
-        });
+        let mut e =
+            KeybindEditor::new().with_conflict_check(|s| if s.key == KeyCode::Character('s') { Some(ConflictInfo { message: "X".into() }) } else { None });
         e.enter_capture_core();
         let out = e.process_key(CAP, &kd(KeyCode::Character('s')));
         assert_eq!(out, KeyOutcome::CommitAndRelease);
-        assert_eq!(
-            e.last_conflict.as_ref().map(|c| c.message.as_str()),
-            Some("X")
-        );
+        assert_eq!(e.last_conflict.as_ref().map(|c| c.message.as_str()), Some("X"));
         // set_value clears the conflict (value changed programmatically).
         e.set_value(None);
         assert!(e.last_conflict.is_none());
@@ -1208,9 +1024,7 @@ mod tests {
         let (mut e, log) = editor_with_log();
         e.set_value(Some(initial));
         // Pre-set a conflict to verify it is cleared.
-        e.last_conflict = Some(ConflictInfo {
-            message: "stale".into(),
-        });
+        e.last_conflict = Some(ConflictInfo { message: "stale".into() });
         e.enter_capture_core();
         let out = e.process_key(CAP, &kd(KeyCode::Backspace));
         assert_eq!(out, KeyOutcome::ClearAndRelease);
@@ -1226,10 +1040,7 @@ mod tests {
     fn backspace_with_modifier_commits_normally() {
         let (mut e, log) = editor_with_log();
         e.enter_capture_core();
-        assert_eq!(
-            e.process_key(CAP, &kd(KeyCode::Control)),
-            KeyOutcome::Consumed
-        );
+        assert_eq!(e.process_key(CAP, &kd(KeyCode::Control)), KeyOutcome::Consumed);
         let out = e.process_key(
             CAP,
             &KeyEvent {
@@ -1241,15 +1052,9 @@ mod tests {
             },
         );
         assert_eq!(out, KeyOutcome::CommitAndRelease);
-        assert_eq!(
-            e.value(),
-            Some(sc(KeyCode::Backspace, true, false, false, false))
-        );
+        assert_eq!(e.value(), Some(sc(KeyCode::Backspace, true, false, false, false)));
         assert_eq!(log.borrow().len(), 1);
-        assert_eq!(
-            log.borrow()[0],
-            Some(sc(KeyCode::Backspace, true, false, false, false))
-        );
+        assert_eq!(log.borrow()[0], Some(sc(KeyCode::Backspace, true, false, false, false)));
     }
 
     // 13. Backspace Key Up alone (no Key Down precedent in this capture)
@@ -1276,10 +1081,7 @@ mod tests {
         });
         editor.enter_capture_core();
         let did_transition = editor.leave_capture_core();
-        assert!(
-            did_transition,
-            "leave_capture_core must report transition true"
-        );
+        assert!(did_transition, "leave_capture_core must report transition true");
         assert_eq!(*count.borrow(), 1);
     }
 
@@ -1297,10 +1099,7 @@ mod tests {
         editor.enter_capture_core();
         let _outcome = editor.process_key(CAP, &kd(KeyCode::Character('a')));
         let did_transition = editor.leave_capture_core();
-        assert!(
-            did_transition,
-            "leave_capture_core must report transition true after commit"
-        );
+        assert!(did_transition, "leave_capture_core must report transition true after commit");
         assert_eq!(*count.borrow(), 0);
     }
 
@@ -1318,10 +1117,7 @@ mod tests {
         editor.enter_capture_core();
         let _outcome = editor.process_key(CAP, &kd(KeyCode::Backspace));
         let did_transition = editor.leave_capture_core();
-        assert!(
-            did_transition,
-            "leave_capture_core must report transition true after clear"
-        );
+        assert!(did_transition, "leave_capture_core must report transition true after clear");
         assert_eq!(*count.borrow(), 0);
     }
 
@@ -1335,10 +1131,7 @@ mod tests {
             *count_clone.borrow_mut() += 1;
         });
         // No prior enter — in_capture is false. No transition.
-        assert!(
-            !editor.leave_capture_core(),
-            "no prior enter: no transition"
-        );
+        assert!(!editor.leave_capture_core(), "no prior enter: no transition");
         assert_eq!(*count.borrow(), 0);
         // Real transition: enter then leave.
         editor.enter_capture_core();

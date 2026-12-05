@@ -2,11 +2,15 @@
 // Timeline Strip Demo (SPEC-HAL-334 / 335 / 336)
 // =============================================================================
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::widgets::label::Label;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+        widget_tree::WidgetTree,
+    },
+    widgets::label::Label,
+};
 
 #[path = "temporal_demos/strip.rs"]
 mod strip;
@@ -15,17 +19,17 @@ use strip::{TimelineStripDemo, WINDOW_WIDTH};
 const WINDOW_HEIGHT: f32 = 420.0;
 
 struct TimelineStripScreen {
-    demo: TimelineStripDemo,
+    demo:        TimelineStripDemo,
     placeholder: Label,
-    built: bool,
+    built:       bool,
 }
 
 impl TimelineStripScreen {
     fn new() -> Self {
         Self {
-            demo: TimelineStripDemo::new(),
+            demo:        TimelineStripDemo::new(),
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -71,12 +75,8 @@ impl Screen for TimelineStripScreen {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
-    let app = App::new(
-        AppConfig::new("Timeline Strip Demo (SPEC-HAL-336)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+    let app = App::new(AppConfig::new("Timeline Strip Demo (SPEC-HAL-336)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(TimelineStripScreen::new());
 }

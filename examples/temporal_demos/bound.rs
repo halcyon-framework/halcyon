@@ -34,39 +34,48 @@
 //   [ ] Space held + drag: hand tool pans both axes, content follows pointer
 // =============================================================================
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::ordered_selection::{
-    OrderedSelectionAction, SelectionMode, reduce_ordered_selection,
+use halcyon::{
+    core::{
+        event::{FusedInputEvent, KeyCode},
+        layout::{Constraints, FlexParams, LayoutResult},
+        math::{RectF, Size},
+        ordered_selection::{OrderedSelectionAction, SelectionMode, reduce_ordered_selection},
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    engines::{
+        hierarchical::{HierarchicalTabularSubstrate, NodeMeta, SharedHts},
+        temporal::{
+            ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource, IntervalStyle, LanePolicy, MarkerDescriptor,
+            MarkerStyle, RowGeometry, TemporalDescriptors, TemporalIntent, TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine,
+            TimeGeometryResolution, TimeScale, hts_rows,
+        },
+    },
+    model::{
+        date_value::DateValue,
+        time::{TimeFrame, TimeRange, Timestamp, from_civil},
+        time_value::TimeValue,
+    },
+    replace_widget,
+    utils::id::WidgetInternalId,
+    widgets::{
+        flex::Flex,
+        label::Label,
+        scroll_area::ScrollArea,
+        split_pane::SplitPane,
+        tabular_view::column::{Column, ColumnModel},
+        timeline_canvas::{TemporalCanvasPolicy, TimelineCanvas},
+        timeline_header::TimelineHeader,
+        tree_view::TreeView,
+    },
 };
-use halcyon::core::paint::Color;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, SharedHts};
-use halcyon::engines::temporal::{
-    ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource,
-    IntervalStyle, LanePolicy, MarkerDescriptor, MarkerStyle, RowGeometry, TemporalDescriptors,
-    TemporalIntent, TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine,
-    TimeGeometryResolution, TimeScale, hts_rows,
-};
-use halcyon::model::date_value::DateValue;
-use halcyon::model::time::{TimeFrame, TimeRange, Timestamp, from_civil};
-use halcyon::model::time_value::TimeValue;
-use halcyon::replace_widget;
-use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::split_pane::SplitPane;
-use halcyon::widgets::tabular_view::column::{Column, ColumnModel};
-use halcyon::widgets::timeline_canvas::{TemporalCanvasPolicy, TimelineCanvas};
-use halcyon::widgets::timeline_header::TimelineHeader;
-use halcyon::widgets::tree_view::TreeView;
 
 pub(super) const WINDOW_WIDTH: f32 = 1280.0;
 const TREE_PANE_MIN: f32 = 240.0;
@@ -122,26 +131,13 @@ fn build_project_tree() -> Vec<NodeMeta> {
     nodes
 }
 
-fn bar(
-    id: u64,
-    row: u64,
-    range: TimeRange,
-    color: u32,
-    label: &str,
-    progress: f32,
-    style: IntervalStyle,
-    layer: IntervalLayer,
-) -> IntervalDescriptor {
+fn bar(id: u64, row: u64, range: TimeRange, color: u32, label: &str, progress: f32, style: IntervalStyle, layer: IntervalLayer) -> IntervalDescriptor {
     IntervalDescriptor {
         id: IntervalId(id),
         row,
         range,
         color: Color::from_hex(color),
-        label: if label.is_empty() {
-            None
-        } else {
-            Some(label.to_string())
-        },
+        label: if label.is_empty() { None } else { Some(label.to_string()) },
         progress,
         style,
         layer,
@@ -154,112 +150,36 @@ fn build_demo_data() -> TemporalDescriptors {
     let s = IntervalStyle::Solid;
     let p = IntervalLayer::Primary;
 
-    data.intervals.push(bar(
-        0,
-        0,
-        span_d(1, 19),
-        0x8FA6C4,
-        "Programme 2412",
-        0.45,
-        s,
-        p,
-    ));
-    data.intervals.push(bar(
-        1,
-        1,
-        span_d(2, 10),
-        0x5E9CFF,
-        "Release 2412",
-        0.7,
-        s,
-        p,
-    ));
-    data.intervals
-        .push(bar(2, 2, span_d(2, 4), 0x3DCC8E, "Build", 1.0, s, p));
-    data.intervals
-        .push(bar(3, 3, span_d(3, 6), 0x3DCC8E, "Integration", 0.8, s, p));
+    data.intervals.push(bar(0, 0, span_d(1, 19), 0x8FA6C4, "Programme 2412", 0.45, s, p));
+    data.intervals.push(bar(1, 1, span_d(2, 10), 0x5E9CFF, "Release 2412", 0.7, s, p));
+    data.intervals.push(bar(2, 2, span_d(2, 4), 0x3DCC8E, "Build", 1.0, s, p));
+    data.intervals.push(bar(3, 3, span_d(3, 6), 0x3DCC8E, "Integration", 0.8, s, p));
     // Planned window for Integration: baseline ghost.
-    data.intervals.push(bar(
-        100,
-        3,
-        span_d(4, 7),
-        0x3DCC8E,
-        "",
-        0.0,
-        s,
-        IntervalLayer::Baseline,
-    ));
-    data.intervals.push(bar(
-        4,
-        4,
-        span_d(6, 9),
-        0xE8A33D,
-        "Soak",
-        0.0,
-        IntervalStyle::Hatched,
-        p,
-    ));
-    data.intervals.push(bar(
-        5,
-        5,
-        span_d(9, 10),
-        0xC678F0,
-        "Deploy",
-        0.0,
-        IntervalStyle::Hollow,
-        p,
-    ));
+    data.intervals.push(bar(100, 3, span_d(4, 7), 0x3DCC8E, "", 0.0, s, IntervalLayer::Baseline));
+    data.intervals.push(bar(4, 4, span_d(6, 9), 0xE8A33D, "Soak", 0.0, IntervalStyle::Hatched, p));
+    data.intervals.push(bar(5, 5, span_d(9, 10), 0xC678F0, "Deploy", 0.0, IntervalStyle::Hollow, p));
+    data.intervals.push(bar(6, 6, span_d(4, 15), 0x5E9CFF, "Infra", 0.3, s, p));
+    data.intervals.push(bar(7, 7, span_d(4, 7), 0x3DCC8E, "Provision", 1.0, s, p));
+    data.intervals.push(bar(8, 8, span_d(7, 12), 0xE8A33D, "Migration", 0.4, s, p));
     data.intervals
-        .push(bar(6, 6, span_d(4, 15), 0x5E9CFF, "Infra", 0.3, s, p));
-    data.intervals
-        .push(bar(7, 7, span_d(4, 7), 0x3DCC8E, "Provision", 1.0, s, p));
-    data.intervals
-        .push(bar(8, 8, span_d(7, 12), 0xE8A33D, "Migration", 0.4, s, p));
-    data.intervals.push(bar(
-        9,
-        9,
-        span_d(12, 15),
-        0xC678F0,
-        "Cutover",
-        0.0,
-        IntervalStyle::Hollow,
-        p,
-    ));
-    data.intervals
-        .push(bar(10, 10, span_d(5, 18), 0x5E9CFF, "QA", 0.2, s, p));
-    data.intervals.push(bar(
-        11,
-        11,
-        span_d(5, 16),
-        0x3DCC8E,
-        "Regression",
-        0.3,
-        s,
-        p,
-    ));
+        .push(bar(9, 9, span_d(12, 15), 0xC678F0, "Cutover", 0.0, IntervalStyle::Hollow, p));
+    data.intervals.push(bar(10, 10, span_d(5, 18), 0x5E9CFF, "QA", 0.2, s, p));
+    data.intervals.push(bar(11, 11, span_d(5, 16), 0x3DCC8E, "Regression", 0.3, s, p));
     // Sign-off milestone (zero duration).
-    data.intervals.push(bar(
-        12,
-        12,
-        TimeRange::new(ts_d(18, 0), ts_d(18, 0)),
-        0xE05A50,
-        "",
-        0.0,
-        IntervalStyle::Milestone,
-        p,
-    ));
+    data.intervals
+        .push(bar(12, 12, TimeRange::new(ts_d(18, 0), ts_d(18, 0)), 0xE05A50, "", 0.0, IntervalStyle::Milestone, p));
 
     data.arrows.push(ArrowDescriptor {
-        from: IntervalId(2),
+        from:      IntervalId(2),
         from_edge: IntervalEdge::End,
-        to: IntervalId(5),
-        to_edge: IntervalEdge::Start,
-        critical: true,
-        color: None,
+        to:        IntervalId(5),
+        to_edge:   IntervalEdge::Start,
+        critical:  true,
+        color:     None,
     });
 
     data.markers.push(MarkerDescriptor {
-        ts: ts_d(8, 0),
+        ts:    ts_d(8, 0),
         color: Color::from_hex(0xA8B0BC),
         label: Some("Freeze".to_string()),
         style: MarkerStyle::VerticalLine,
@@ -292,14 +212,14 @@ impl IntervalSource for DemoSource {
 }
 
 struct BoundPaneInset {
-    id: WidgetInternalId,
+    id:  WidgetInternalId,
     top: f32,
 }
 
 impl BoundPaneInset {
     fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
+            id:  WidgetInternalId::new(),
             top: 0.0,
         }
     }
@@ -316,24 +236,10 @@ impl WidgetDowncast for BoundPaneInset {
 }
 
 impl Widget for BoundPaneInset {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
-        let height = if constraints.max_height.is_finite() {
-            constraints.max_height
-        } else {
-            constraints.min_height
-        };
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        let height = if constraints.max_height.is_finite() { constraints.max_height } else { constraints.min_height };
         let inset = self.top.min(height);
-        let remaining = Constraints::new(
-            constraints.min_width,
-            constraints.max_width,
-            (constraints.min_height - inset).max(0.0),
-            height - inset,
-        );
+        let remaining = Constraints::new(constraints.min_width, constraints.max_width, (constraints.min_height - inset).max(0.0), height - inset);
         let content = children[0];
         let size = cx.layout_child(content, remaining);
         cx.set_child_rect(content, RectF::new(0.0, inset, size.width, size.height));
@@ -352,9 +258,9 @@ impl Widget for BoundPaneInset {
 }
 
 struct BoundTimelineLayout {
-    id: WidgetInternalId,
-    panes: [NodeId; 2],
-    viewports: [NodeId; 2],
+    id:               WidgetInternalId,
+    panes:            [NodeId; 2],
+    viewports:        [NodeId; 2],
     needs_settlement: Rc<Cell<bool>>,
 }
 
@@ -369,19 +275,12 @@ impl WidgetDowncast for BoundTimelineLayout {
 }
 
 impl Widget for BoundTimelineLayout {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let split = children[0];
         let mut size = cx.layout_child(split, constraints);
         // Local rects come from TreeView and the timeline column; neither
         // includes the inset applied to its parent pane.
-        let origins = self
-            .viewports
-            .map(|node| cx.tree.get_rect(node).expect("mounted row viewport").y);
+        let origins = self.viewports.map(|node| cx.tree.get_rect(node).expect("mounted row viewport").y);
         let common = origins[0].max(origins[1]);
         let mut changed = false;
         for (node, origin) in self.panes.into_iter().zip(origins) {
@@ -428,42 +327,40 @@ impl Widget for BoundTimelineLayout {
 
 #[derive(Clone, Copy)]
 struct BoundTimelineNodes {
-    tree_view: NodeId,
-    body: NodeId,
+    tree_view:   NodeId,
+    body:        NodeId,
     scroll_area: NodeId,
-    header: NodeId,
-    canvas: NodeId,
+    header:      NodeId,
+    canvas:      NodeId,
 }
 
 pub(super) struct BoundTimelineDemo {
-    hts: SharedHts,
-    substrate: Option<Rc<RefCell<TemporalSubstrate>>>,
-    source: DemoSource,
-    nodes: Option<BoundTimelineNodes>,
-    needs_settlement: Rc<Cell<bool>>,
-    published_rows: Vec<RowGeometry>,
+    hts:                  SharedHts,
+    substrate:            Option<Rc<RefCell<TemporalSubstrate>>>,
+    source:               DemoSource,
+    nodes:                Option<BoundTimelineNodes>,
+    needs_settlement:     Rc<Cell<bool>>,
+    published_rows:       Vec<RowGeometry>,
     published_resolution: Option<TimeGeometryResolution>,
-    published_selection: HashSet<IntervalId>,
-    published_cursor: Option<Timestamp>,
-    space_held: bool,
+    published_selection:  HashSet<IntervalId>,
+    published_cursor:     Option<Timestamp>,
+    space_held:           bool,
 }
 
 impl BoundTimelineDemo {
     pub(super) fn new() -> Self {
         Self {
             // Screen mints the topology substrate (SPEC-HAL-337 §2).
-            hts: Rc::new(RefCell::new(HierarchicalTabularSubstrate::new())),
-            substrate: None,
-            source: DemoSource {
-                data: build_demo_data(),
-            },
-            nodes: None,
-            needs_settlement: Rc::new(Cell::new(false)),
-            published_rows: Vec::new(),
+            hts:                  Rc::new(RefCell::new(HierarchicalTabularSubstrate::new())),
+            substrate:            None,
+            source:               DemoSource { data: build_demo_data() },
+            nodes:                None,
+            needs_settlement:     Rc::new(Cell::new(false)),
+            published_rows:       Vec::new(),
             published_resolution: None,
-            published_selection: HashSet::new(),
-            published_cursor: None,
-            space_held: false,
+            published_selection:  HashSet::new(),
+            published_cursor:     None,
+            space_held:           false,
         }
     }
 
@@ -515,19 +412,13 @@ impl BoundTimelineDemo {
         // ---- Right pane: header + canvas over one TemporalSubstrate ----
         let right = tree.add_child(right_pane, Box::new(Flex::column()), None, 0);
 
-        let mut engine =
-            TimeGeometryEngine::new(ts_d(1, 0), TimeScale::Days, 40.0, WINDOW_WIDTH * 0.70);
+        let mut engine = TimeGeometryEngine::new(ts_d(1, 0), TimeScale::Days, 40.0, WINDOW_WIDTH * 0.70);
         engine.set_now(Some(ts_d(12, 0)));
-        let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
-            engine,
-            SelectionMode::Multi,
-            LanePolicy::Auto,
-        )));
+        let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(engine, SelectionMode::Multi, LanePolicy::Auto)));
         self.substrate = Some(substrate.clone());
 
         let header = TimelineHeader::new(substrate.clone());
-        let canvas =
-            TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
+        let canvas = TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
 
         let header_id = tree.add_child(right, Box::new(header), None, 0);
         let canvas_id = tree.add_child(right, Box::new(canvas), None, 1);
@@ -546,19 +437,19 @@ impl BoundTimelineDemo {
             tree,
             layout,
             BoundTimelineLayout {
-                id: WidgetInternalId::new(),
-                panes: [left_pane, right_pane],
-                viewports: [scroll_area_id, canvas_id],
+                id:               WidgetInternalId::new(),
+                panes:            [left_pane, right_pane],
+                viewports:        [scroll_area_id, canvas_id],
                 needs_settlement: Rc::clone(&self.needs_settlement),
             }
         );
 
         self.nodes = Some(BoundTimelineNodes {
-            tree_view: tree_view_id,
-            body: body_id,
+            tree_view:   tree_view_id,
+            body:        body_id,
             scroll_area: scroll_area_id,
-            header: header_id,
-            canvas: canvas_id,
+            header:      header_id,
+            canvas:      canvas_id,
         });
 
         layout
@@ -599,10 +490,7 @@ impl BoundTimelineDemo {
             let resolution_changed = self.published_resolution.as_ref() != Some(resolution);
             if resolution_changed {
                 let tiers = resolution.tiers.len().max(1);
-                let tiers_changed = self
-                    .published_resolution
-                    .as_ref()
-                    .is_none_or(|previous| previous.tiers.len().max(1) != tiers);
+                let tiers_changed = self.published_resolution.as_ref().is_none_or(|previous| previous.tiers.len().max(1) != tiers);
                 self.published_resolution = Some(resolution.clone());
                 if tiers_changed {
                     tree.mark_layout_dirty(nodes.header);
@@ -675,8 +563,7 @@ impl BoundTimelineDemo {
                 let oracle = self.hts.borrow();
                 let mut changed = false;
                 for action in actions {
-                    let result =
-                        reduce_ordered_selection(&mut tv.selection_state_mut(), action, &*oracle);
+                    let result = reduce_ordered_selection(&mut tv.selection_state_mut(), action, &*oracle);
                     changed |= result.selection_changed || result.focus_changed;
                 }
                 if changed {
@@ -714,9 +601,10 @@ impl BoundTimelineDemo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halcyon::core::rect_authority::LayoutAuthorityGuard;
-    use halcyon::core::theme::Theme;
-    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use halcyon::{
+        core::{rect_authority::LayoutAuthorityGuard, theme::Theme},
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
 
     #[test]
     fn bound_rows_settle_at_the_same_viewport_origin_and_height() {
@@ -743,14 +631,8 @@ mod tests {
                 let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
                 cx.layout_child(root, Constraints::new(width, width, height, height));
             }
-            assert_eq!(
-                viewport_top(&tree, nodes.scroll_area),
-                viewport_top(&tree, nodes.canvas),
-            );
-            assert_eq!(
-                tree.get_rect(nodes.scroll_area).unwrap().height,
-                tree.get_rect(nodes.canvas).unwrap().height,
-            );
+            assert_eq!(viewport_top(&tree, nodes.scroll_area), viewport_top(&tree, nodes.canvas),);
+            assert_eq!(tree.get_rect(nodes.scroll_area).unwrap().height, tree.get_rect(nodes.canvas).unwrap().height,);
             assert!(demo.needs_settlement.get());
             demo.update(&mut tree);
             assert!(!demo.needs_settlement.get());

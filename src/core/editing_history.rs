@@ -43,23 +43,23 @@ impl EditKind {
 #[derive(Debug, Clone)]
 pub struct EditSnapshot {
     /// The document text
-    pub text: String,
+    pub text:             String,
     /// Cursor position
-    pub cursor_pos: usize,
+    pub cursor_pos:       usize,
     /// Selection anchor
     pub selection_anchor: usize,
     /// Selection head
-    pub selection_head: usize,
+    pub selection_head:   usize,
 }
 
 impl EditSnapshot {
     /// Create a snapshot from current state.
     pub fn capture(text: &str, cursor: &TextCursor, selection: &Selection) -> Self {
         Self {
-            text: text.to_string(),
-            cursor_pos: cursor.pos,
+            text:             text.to_string(),
+            cursor_pos:       cursor.pos,
             selection_anchor: selection.anchor,
-            selection_head: selection.head,
+            selection_head:   selection.head,
         }
     }
 
@@ -106,23 +106,18 @@ fn clamp_to_char_boundary(text: &str, pos: usize) -> usize {
 #[derive(Debug, Clone)]
 pub struct UndoTransaction {
     /// State before the edit
-    pub before: EditSnapshot,
+    pub before:       EditSnapshot,
     /// State after the edit
-    pub after: EditSnapshot,
+    pub after:        EditSnapshot,
     /// Kind of edit (for merge decisions)
-    pub kind: EditKind,
+    pub kind:         EditKind,
     /// Timestamp when edit occurred (from unified time source)
     pub timestamp_ms: u64,
 }
 
 impl UndoTransaction {
     /// Create a new transaction.
-    pub fn new(
-        before: EditSnapshot,
-        after: EditSnapshot,
-        kind: EditKind,
-        timestamp_ms: u64,
-    ) -> Self {
+    pub fn new(before: EditSnapshot, after: EditSnapshot, kind: EditKind, timestamp_ms: u64) -> Self {
         Self {
             before,
             after,
@@ -138,13 +133,7 @@ impl UndoTransaction {
     /// - Within merge window
     /// - Cursor position is contiguous (for inserts: after.cursor == new_before.cursor)
     /// - No selection was active before either edit
-    pub fn can_merge(
-        &self,
-        new_before: &EditSnapshot,
-        new_kind: EditKind,
-        new_timestamp_ms: u64,
-        merge_window_ms: u64,
-    ) -> bool {
+    pub fn can_merge(&self, new_before: &EditSnapshot, new_kind: EditKind, new_timestamp_ms: u64, merge_window_ms: u64) -> bool {
         // Must be same kind and mergeable type
         if !self.kind.can_merge_with(&new_kind) {
             return false;
@@ -201,15 +190,15 @@ impl UndoTransaction {
 #[derive(Debug, Clone)]
 pub struct UndoHistory {
     /// Stack of undo transactions (most recent at end)
-    undo_stack: Vec<UndoTransaction>,
+    undo_stack:      Vec<UndoTransaction>,
     /// Stack of redo transactions (most recent at end)
-    redo_stack: Vec<UndoTransaction>,
+    redo_stack:      Vec<UndoTransaction>,
     /// Maximum number of undo levels (0 = unlimited)
-    max_levels: usize,
+    max_levels:      usize,
     /// Merge window for consecutive edits (milliseconds)
     merge_window_ms: u64,
     /// SPEC-HAL-055 Stage 1.1: Suspended during IME composition
-    suspended: bool,
+    suspended:       bool,
 }
 
 impl Default for UndoHistory {
@@ -222,11 +211,11 @@ impl UndoHistory {
     /// Create a new empty history with default settings.
     pub fn new() -> Self {
         Self {
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
-            max_levels: 100,
+            undo_stack:      Vec::new(),
+            redo_stack:      Vec::new(),
+            max_levels:      100,
             merge_window_ms: DEFAULT_MERGE_WINDOW_MS,
-            suspended: false,
+            suspended:       false,
         }
     }
 
@@ -293,13 +282,7 @@ impl UndoHistory {
     ///
     /// Returns true if a new transaction was created, false if merged.
     /// Returns false immediately if history is suspended (IME composition).
-    pub fn record(
-        &mut self,
-        before: EditSnapshot,
-        after: EditSnapshot,
-        kind: EditKind,
-        timestamp_ms: u64,
-    ) -> bool {
+    pub fn record(&mut self, before: EditSnapshot, after: EditSnapshot, kind: EditKind, timestamp_ms: u64) -> bool {
         // SPEC-HAL-055 Stage 1.1: No-op during IME composition
         if self.suspended {
             return false;

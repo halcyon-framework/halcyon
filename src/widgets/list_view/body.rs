@@ -18,32 +18,39 @@
 // - Focus highlight rendering
 // =============================================================================
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEvent, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
-use crate::core::widget::{
-    CompositeChoiceOwnerHandle, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEvent, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size, snap_to_physical},
+        paint::{LAYER_CONTENT, LAYER_FOCUS},
+        widget::{CompositeChoiceOwnerHandle, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetKey},
+    },
+    engines::{
+        cell_mechanics::{
+            CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceOwner, CompositeChoiceRole, CompositeChoiceRoleKey, CompositeChoiceSettlement,
+            CompositeChoiceWork, ResidentCellCommit, ResidentCellFamily, ResidentCellTarget,
+        },
+        hierarchical::VisibleRow,
+    },
+    model::tabular::row_expansion::ExpandedHeightPolicy,
+    utils::id::WidgetInternalId,
+    widgets::tabular_view::{
+        column::{ColumnId, ColumnScrollDomain},
+        data_adapter::{CellValue, DataSource, Extent, ValueState},
+        expandable_row_host::ExpandableRowHost,
+        intent_policy::{IntentContext, IntentInput},
+        intents::{SelectionIntent, TabularIntent},
+        row::RowProjection,
+    },
 };
-use crate::core::widget_tree::{NodeId, WidgetKey};
-use crate::engines::cell_mechanics::{
-    CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceOwner, CompositeChoiceRole,
-    CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork,
-    ResidentCellCommit, ResidentCellFamily, ResidentCellTarget,
-};
-use crate::engines::hierarchical::VisibleRow;
-use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, Extent, ValueState};
-use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
-use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
-use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
-use crate::widgets::tabular_view::row::RowProjection;
 
 use super::core::{ListViewCore, RowId};
 
@@ -60,7 +67,7 @@ const BODY_EXPANSION_BACKGROUND_LAYER: u32 = LAYER_CONTENT - 1;
 /// This widget paints at layout positions WITHOUT scroll arithmetic.
 /// ScrollArea handles all scroll transforms via its scroll_offset().
 pub struct ListViewBody<S: DataSource> {
-    id: WidgetInternalId,
+    id:   WidgetInternalId,
     /// Shared core state with ListView.
     core: Rc<RefCell<ListViewCore<S>>>,
 
@@ -90,11 +97,11 @@ pub struct ListViewBody<S: DataSource> {
     //
     // =========================================================================
     /// Drag selection active.
-    drag_active: bool,
+    drag_active:   bool,
     /// Drag anchor row (row where drag started).
-    drag_anchor: Option<RowId>,
+    drag_anchor:   Option<RowId>,
     /// Last row during drag (for change detection).
-    drag_last: Option<RowId>,
+    drag_last:     Option<RowId>,
     /// Whether this drag is a range operation (policy returned ExtendToRow).
     drag_is_range: bool,
 
@@ -108,15 +115,15 @@ pub struct ListViewBody<S: DataSource> {
     host: ExpandableRowHost,
 
     /// Cached visible HTS rows from last layout.
-    visible_rows: Vec<VisibleRow>,
+    visible_rows:     Vec<VisibleRow>,
     /// Cached ListView row projections from last layout.
-    realized_rows: Vec<RowProjection>,
+    realized_rows:    Vec<RowProjection>,
     /// Sorted index of the first visible row.
-    first_sorted: usize,
+    first_sorted:     usize,
     /// Viewport height from last layout.
-    viewport_height: f32,
+    viewport_height:  f32,
     /// Cached content height from last layout.
-    content_height: f32,
+    content_height:   f32,
     /// Current Layout's pure requested editor roles; never evidence of readiness.
     choice_role_keys: HashSet<CompositeChoiceRoleKey>,
 }
@@ -180,12 +187,12 @@ impl<S: DataSource> ListViewBody<S> {
             let scroll_y = core.cms.hts().scroll_offset() as f32;
             (callback, event.local_pos.0 - scroll_x, event.local_pos.1 - scroll_y, core.item_height)
         };
-        if !(0.0..body_width).contains(&x) || !(0.0..self.viewport_height).contains(&y)
-            || self.is_in_separator_hit_zone(x)
-        {
+        if !(0.0..body_width).contains(&x) || !(0.0..self.viewport_height).contains(&y) || self.is_in_separator_hit_zone(x) {
             return false;
         }
-        let Some(row) = self.hit_test_content_row(event.local_pos.1) else { return false };
+        let Some(row) = self.hit_test_content_row(event.local_pos.1) else {
+            return false;
+        };
         if event.local_pos.1 >= row.y_offset + collapsed_height {
             return false;
         }
@@ -230,10 +237,7 @@ impl<S: DataSource> ListViewBody<S> {
     /// - Scrollable separators: add scroll_x to convert viewport → content
     fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         // Guard hoisted (INV-337-A1): try_column_layout borrows from the hts
         // guard; the slots are consumed on the next statement.
@@ -311,12 +315,7 @@ impl<S: DataSource> ListViewBody<S> {
     ) {
         if expansion_ranges.is_empty() {
             // No expansions: single rect (fast path).
-            cx.paint_cell_grid_separator(
-                RectF::new(sep_x, body_y, sep_width, body_height),
-                color,
-                z,
-                cell_edges,
-            );
+            cx.paint_cell_grid_separator(RectF::new(sep_x, body_y, sep_width, body_height), color, z, cell_edges);
             return;
         }
 
@@ -367,12 +366,7 @@ mod tests {
 }
 
 impl<S: DataSource + 'static> ListViewBody<S> {
-    fn layout_content(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        settle: Option<&mut dyn FnMut(Size) -> f32>,
-    ) -> LayoutResult {
+    fn layout_content(&mut self, cx: &mut LayoutContext, constraints: Constraints, settle: Option<&mut dyn FnMut(Size) -> f32>) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
@@ -391,9 +385,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             }
         }
 
-        let body_node = cx
-            .current_node()
-            .expect("SPEC-HAL-313: ListViewBody must have current_node set during layout");
+        let body_node = cx.current_node().expect("SPEC-HAL-313: ListViewBody must have current_node set during layout");
         if let Some(widget_id) = cx.tree.node(body_node).map(|node| node.id) {
             let mut core = self.core.borrow_mut();
             if core.body_widget_id != Some(widget_id) {
@@ -418,11 +410,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             };
 
             for &(row_id, is_mounted) in &expansion_changes {
-                let new_height = if is_mounted {
-                    collapsed_h + expanded_add
-                } else {
-                    collapsed_h
-                };
+                let new_height = if is_mounted { collapsed_h + expanded_add } else { collapsed_h };
                 core.set_row_height_at(row_id, new_height);
             }
             drop(core);
@@ -471,43 +459,24 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             // offsets for each row and leave the vertical transform to ScrollArea.
             let cell_rect = |visible_index: usize, x: f32, width: f32| {
                 let row = &row_projections[visible_index];
-                let height = if self.host.is_mounted(row.row_id) {
-                    collapsed_height
-                } else {
-                    row.height
-                };
+                let height = if self.host.is_mounted(row.row_id) { collapsed_height } else { row.height };
                 RectF::new(x, row.y_offset, width, height)
             };
 
-            let body_slot_ids: Vec<ColumnId> = core
-                .cms
-                .hts()
-                .column_layout()
-                .body_slots()
-                .map(|slot| slot.column_id)
-                .collect();
+            let body_slot_ids: Vec<ColumnId> = core.cms.hts().column_layout().body_slots().map(|slot| slot.column_id).collect();
             let mut editable_cells = HashSet::new();
             for row in &visible {
                 let row_id = RowId::from_raw(row.node_id);
                 for column_id in &body_slot_ids {
                     let capabilities = core.adapter.capabilities(row_id, *column_id);
-                    if capabilities.visible
-                        && capabilities.readable
-                        && capabilities.editable
-                        && capabilities.committable
-                    {
+                    if capabilities.visible && capabilities.readable && capabilities.editable && capabilities.committable {
                         editable_cells.insert((row.node_id, *column_id));
                     }
                 }
             }
 
-            let confirmed_empty = core.row_count() == 0
-                && matches!(
-                    core.adapter.extent(),
-                    Extent::Exact(0)
-                        | Extent::UpperBound(0)
-                        | Extent::Bounded { lower: 0, upper: 0 }
-                );
+            let confirmed_empty =
+                core.row_count() == 0 && matches!(core.adapter.extent(), Extent::Exact(0) | Extent::UpperBound(0) | Extent::Bounded { lower: 0, upper: 0 });
             if visible.is_empty() && confirmed_empty {
                 core.cms.retire_always_mounted_editors(cx.tree);
             } else {
@@ -521,10 +490,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     move |node_id, column_id, new_value| {
                         let mut core = core_rc.borrow_mut();
                         let row_id = RowId::from_raw(node_id);
-                        if core
-                            .adapter
-                            .commit_cell(row_id, column_id, CellValue::Bool(new_value))
-                        {
+                        if core.adapter.commit_cell(row_id, column_id, CellValue::Bool(new_value)) {
                             core.sync_data_source();
                         }
                     },
@@ -544,16 +510,17 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             for (vi, row) in visible.iter().enumerate() {
                 for (slot_idx, (column_id, x, width)) in slots.iter().enumerate() {
                     let key = CompositeChoiceRoleKey {
-                        row_id: row.node_id,
+                        row_id:    row.node_id,
                         column_id: *column_id,
                     };
                     let value = core.realized_cell_value_state(row.node_id, *column_id);
-                    let choice = core.combo_box_options.contains_key(column_id)
-                        && !matches!(&value, ValueState::Ready(value) if !matches!(value, CellValue::String(_)));
+                    let choice =
+                        core.combo_box_options.contains_key(column_id) && !matches!(&value, ValueState::Ready(value) if !matches!(value, CellValue::String(_)));
                     let date = matches!(&value, ValueState::Ready(CellValue::DateTime(_)))
-                        || (!matches!(&value, ValueState::Ready(_))
-                            && core.cms.resident_family(key) == Some(ResidentCellFamily::DateTime));
-                    if !choice && !date { continue; }
+                        || (!matches!(&value, ValueState::Ready(_)) && core.cms.resident_family(key) == Some(ResidentCellFamily::DateTime));
+                    if !choice && !date {
+                        continue;
+                    }
                     // Reserve paint for prospective editors under the existing
                     // policy. Already mounted editors also claim their own cell.
                     if choice && editable_cells.contains(&(row.node_id, *column_id)) {
@@ -561,11 +528,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     }
                     roles.push(CompositeChoiceRole {
                         key,
-                        widget_key: WidgetKey::U64(
-                            ((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
-                                | ((slot_idx as u64 & 0x3FFF) << 2)
-                                | 0b10,
-                        ),
+                        widget_key: WidgetKey::U64(((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot_idx as u64 & 0x3FFF) << 2) | 0b10),
                         rect: cell_rect(vi, *x, *width),
                     });
                 }
@@ -576,8 +539,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 roles,
             };
             if let Some(dragged_column_id) = core.dragged_column_id {
-                core.cms
-                    .park_always_mounted_editors_for_column(cx, dragged_column_id);
+                core.cms.park_always_mounted_editors_for_column(cx, dragged_column_id);
             }
             (visible, row_projections, manifest, choice_paint_reservations)
         };
@@ -585,11 +547,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
         self.choice_role_keys = choice_paint_reservations;
         cx.publish_composite_choice_manifest(choice_manifest);
         self.visible_rows = visible_rows;
-        self.first_sorted = self
-            .visible_rows
-            .first()
-            .map(|row| row.row_index)
-            .unwrap_or(0);
+        self.first_sorted = self.visible_rows.first().map(|row| row.row_index).unwrap_or(0);
         self.viewport_height = available_height;
         self.content_height = content_size.height;
         self.realized_rows = row_projections;
@@ -604,9 +562,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             let mut height_corrections: Vec<(RowId, f32)> = Vec::new();
 
             for (row_id, child_node) in mounted_entries {
-                if let Some(row_projection) =
-                    self.realized_rows.iter().find(|rp| rp.row_id == row_id)
-                {
+                if let Some(row_projection) = self.realized_rows.iter().find(|rp| rp.row_id == row_id) {
                     let expanded_h = row_projection.height - collapsed_h;
                     if expanded_h <= 0.0 {
                         continue;
@@ -615,8 +571,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     let child_w = (available_width - left_indent).max(0.0);
 
                     // Lay out with unconstrained height to measure natural size.
-                    let natural_constraints =
-                        Constraints::new(child_w, child_w, 0.0, f32::INFINITY);
+                    let natural_constraints = Constraints::new(child_w, child_w, 0.0, f32::INFINITY);
                     let result = cx.layout_child(child_node, natural_constraints);
                     let natural_h = result.height;
 
@@ -627,12 +582,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                         ExpandedHeightPolicy::Natural => natural_h,
                     };
 
-                    let child_rect = RectF::new(
-                        left_indent,
-                        row_projection.y_offset + collapsed_h,
-                        child_w,
-                        display_h,
-                    );
+                    let child_rect = RectF::new(left_indent, row_projection.y_offset + collapsed_h, child_w, display_h);
                     cx.set_child_rect(child_node, child_rect);
 
                     // If the row height doesn't match, schedule a correction.
@@ -697,19 +647,28 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                 focused_row_rect = Some(RectF::new(rect.x, y, layout.total_width().max(rect.width), h));
             }
             for slot in layout.body_slots() {
-                if core.dragged_column_id == Some(slot.column_id) { continue; }
-                let x = core.drag_visual_offsets.as_ref()
-                    .and_then(|offsets| offsets.get(&slot.column_id)).copied().unwrap_or(slot.x);
+                if core.dragged_column_id == Some(slot.column_id) {
+                    continue;
+                }
+                let x = core
+                    .drag_visual_offsets
+                    .as_ref()
+                    .and_then(|offsets| offsets.get(&slot.column_id))
+                    .copied()
+                    .unwrap_or(slot.x);
                 if core.ghost_occlude_range.is_some_and(|(start, end)| x >= start && x + slot.width <= end) {
                     continue;
                 }
                 let pinned = slot.scroll_domain != ColumnScrollDomain::Scrollable;
                 allocations.push(ListViewCellEdgeAllocation {
-                    row: row.row_id.raw(), column: slot.column_id,
+                    row: row.row_id.raw(),
+                    column: slot.column_id,
                     rect: RectF::new(base_x + x + if pinned { scroll_x } else { 0.0 }, y, slot.width, h),
-                    clip: if pinned { RectF::new(base_x + scroll_x, rect.y, pinned_width, height) }
-                        else { RectF::new(base_x + pinned_width + scroll_x, rect.y,
-                            (rect.right() - base_x - pinned_width).max(0.0), height) },
+                    clip: if pinned {
+                        RectF::new(base_x + scroll_x, rect.y, pinned_width, height)
+                    } else {
+                        RectF::new(base_x + pinned_width + scroll_x, rect.y, (rect.right() - base_x - pinned_width).max(0.0), height)
+                    },
                     selected: core.is_selected(row.row_id),
                     // Preserve the existing shared-edge hover resolver. Editor
                     // hover is already in the qualified framework edge state.
@@ -721,7 +680,12 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                 });
             }
         }
-        Some(ListViewCellEdgeInput { declaration, scale_factor: sf, allocations, focused_row_rect })
+        Some(ListViewCellEdgeInput {
+            declaration,
+            scale_factor: sf,
+            allocations,
+            focused_row_rect,
+        })
     }
 
     fn clear_list_view_row_hover(&mut self) -> bool {
@@ -733,11 +697,7 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
         manifest: Option<CompositeChoiceManifest>,
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
     ) -> Vec<CompositeChoiceWork> {
-        if manifest
-            .as_ref()
-            .is_none_or(|manifest| manifest.roles.is_empty())
-            && !self.core.borrow().cms.has_composite_choice_roles()
-        {
+        if manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.core.borrow().cms.has_composite_choice_roles() {
             return Vec::new();
         }
         let core = self.core.clone();
@@ -752,16 +712,11 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                 ResidentCellCommit::DateTime(value) => core.commit_resident_date(role, value),
             }
         });
-        self.core
-            .borrow_mut()
-            .collect_composite_choice_work(manifest, mounts, on_commit)
+        self.core.borrow_mut().collect_composite_choice_work(manifest, mounts, on_commit)
     }
 
     fn settle_composite_choice_work(&mut self, settlement: CompositeChoiceSettlement) {
-        self.core
-            .borrow_mut()
-            .cms
-            .settle_composite_choice(settlement);
+        self.core.borrow_mut().cms.settle_composite_choice(settlement);
     }
 }
 
@@ -778,12 +733,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         true
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.layout_content(cx, constraints, None)
     }
 
@@ -810,15 +760,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Read scroll_x for pinned column counteraction and scrollable clip.
         // Body is inside ScrollArea which applies -scroll_x to everything.
         // Pinned columns must counteract with +scroll_x to stay fixed.
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         let hts = core.cms.hts();
         let column_layout = hts.try_column_layout();
-        let row_bg_width = column_layout
-            .as_ref()
-            .map_or(rect.width, |layout| layout.total_width().max(rect.width));
+        let row_bg_width = column_layout.as_ref().map_or(rect.width, |layout| layout.total_width().max(rect.width));
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
@@ -835,26 +780,17 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         // Body paint is in ScrollArea content space. ScrollArea owns viewport
         // clipping; body-internal column clips must span logical content.
-        let body_clip_height = self
-            .content_height
-            .max(self.viewport_height)
-            .max(rect.height);
+        let body_clip_height = self.content_height.max(self.viewport_height).max(rect.height);
 
-        let substrate_y = realized_rows
-            .first()
-            .map_or(rect.y, |row| rect.y + row.y_offset);
+        let substrate_y = realized_rows.first().map_or(rect.y, |row| rect.y + row.y_offset);
         let visible_span_h = match (realized_rows.first(), realized_rows.last()) {
             (Some(first), Some(last)) => last.y_offset + last.height - first.y_offset,
             _ => 0.0,
         };
         let substrate_h = visible_span_h.max(self.viewport_height).max(0.0);
         if substrate_h > 0.0 {
-            cx.scene.push_rect(
-                RectF::new(rect.x, substrate_y, row_bg_width, substrate_h),
-                list_colors.row_background,
-                0,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(rect.x, substrate_y, row_bg_width, substrate_h), list_colors.row_background, 0, None);
         }
 
         // =====================================================================
@@ -879,21 +815,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let row_height = row_projection.height;
             // SPEC-HAL-313: Cell strip uses collapsed height; expanded region is
             // painted by the child widget, not by cell painter backgrounds.
-            let cell_h = if self.host.is_mounted(row_projection.row_id) {
-                collapsed_h
-            } else {
-                row_height
-            };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_height };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
 
             let is_focused = core.is_row_focused(row_projection.row_id);
 
             let bg_color = row_state_color(row_projection.row_id).unwrap_or_else(|| {
-                use crate::engines::cell_source::Severity;
-                use crate::widgets::tabular_view::data_adapter::ListViewRowPresentation;
-                let base = if row_projection.row_index % 2 == 1 {
-                    alternate_background
-                } else { list_colors.row_background };
+                use crate::{engines::cell_source::Severity, widgets::tabular_view::data_adapter::ListViewRowPresentation};
+                let base = if row_projection.row_index % 2 == 1 { alternate_background } else { list_colors.row_background };
                 match core.realized_row_presentation(row_projection.row_id) {
                     Some(ListViewRowPresentation::Subdued { strength }) => base.lerp(cx.theme.colors.typography.secondary, strength),
                     Some(ListViewRowPresentation::Tint { severity, strength }) => {
@@ -962,22 +891,13 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         {
             let scrollable_clip_x = base_x + pinned_width + scroll_x;
             let scrollable_clip_w = (rect.x + rect.width - base_x - pinned_width).max(0.0);
-            let scrollable_clip = RectF::new(
-                scrollable_clip_x,
-                rect.y,
-                scrollable_clip_w,
-                body_clip_height,
-            );
+            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, body_clip_height);
             cx.scene.begin_clip(scrollable_clip, None);
 
             for row_projection in realized_rows {
                 let row_y = rect.y + row_projection.y_offset;
                 let row_height = row_projection.height;
-                let cell_h = if self.host.is_mounted(row_projection.row_id) {
-                    collapsed_h
-                } else {
-                    row_height
-                };
+                let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_height };
                 let is_selected = core.is_selected(row_projection.row_id);
 
                 for slot in &scrollable_slots {
@@ -1009,26 +929,17 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     };
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                     if !has_prepared_cell_edges && cx.has_cell_editor_edge(row_projection.row_id.raw(), slot.column_id) {
-                        cell_edges.push((row_projection.row_id.raw(), slot.column_id, cell_rect, is_selected,
-                            false));
+                        cell_edges.push((row_projection.row_id.raw(), slot.column_id, cell_rect, is_selected, false));
                     }
                     cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
-                    if let Some(cell) = core
-                        .cms
-                        .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
-                    {
+                    if let Some(cell) = core.cms.realized_cell_value(row_projection.row_id.raw(), slot.column_id) {
                         if !self.choice_role_keys.contains(&CompositeChoiceRoleKey {
-                            row_id: row_projection.row_id.raw(),
+                            row_id:    row_projection.row_id.raw(),
                             column_id: slot.column_id,
-                        }) && !core
-                            .cms
-                            .has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
+                        }) && !core.cms.has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
                         {
                             if core.custom_cell_painter {
-                                let value = core.realized_cell_value_state(
-                                    row_projection.row_id.raw(),
-                                    slot.column_id,
-                                );
+                                let value = core.realized_cell_value_state(row_projection.row_id.raw(), slot.column_id);
                                 core.cell_painter.paint_cell(
                                     cx,
                                     cell_rect,
@@ -1041,8 +952,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                     text_padding,
                                 );
                             } else if let Some(presentation) = core.realized_date_presentation(row_projection.row_id.raw(), slot.column_id) {
-                                super::cell_painter::paint_date_time_presentation(cx, cell_rect, presentation,
-                                    is_selected, font_size, text_padding);
+                                super::cell_painter::paint_date_time_presentation(cx, cell_rect, presentation, is_selected, font_size, text_padding);
                             } else {
                                 core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
                             }
@@ -1052,9 +962,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             }
 
-            cx.paint_cell_editor_edges_with_row_cursor(cell_edges.iter().copied(),
+            cx.paint_cell_editor_edges_with_row_cursor(
+                cell_edges.iter().copied(),
                 row_cursor.as_mut().map(|cursor| (cursor, Some(scrollable_clip))),
-                Some((&mut exterior, Some(scrollable_clip))));
+                Some((&mut exterior, Some(scrollable_clip))),
+            );
             cx.scene.end_clip(); // End scrollable clip
         }
 
@@ -1072,11 +984,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
-            let cell_h = if self.host.is_mounted(row_projection.row_id) {
-                collapsed_h
-            } else {
-                row_height
-            };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_height };
             let is_selected = core.is_selected(row_projection.row_id);
 
             // Pinned background tint per row: after row background, before cell text.
@@ -1115,26 +1023,17 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 };
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                 if !has_prepared_pinned_edges && cx.has_cell_editor_edge(row_projection.row_id.raw(), slot.column_id) {
-                    pinned_cell_edges.push((row_projection.row_id.raw(), slot.column_id, cell_rect, is_selected,
-                        false));
+                    pinned_cell_edges.push((row_projection.row_id.raw(), slot.column_id, cell_rect, is_selected, false));
                 }
                 cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
-                if let Some(cell) = core
-                    .cms
-                    .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
-                {
+                if let Some(cell) = core.cms.realized_cell_value(row_projection.row_id.raw(), slot.column_id) {
                     if !self.choice_role_keys.contains(&CompositeChoiceRoleKey {
-                        row_id: row_projection.row_id.raw(),
+                        row_id:    row_projection.row_id.raw(),
                         column_id: slot.column_id,
-                    }) && !core
-                        .cms
-                        .has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
+                    }) && !core.cms.has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
                     {
                         if core.custom_cell_painter {
-                            let value = core.realized_cell_value_state(
-                                row_projection.row_id.raw(),
-                                slot.column_id,
-                            );
+                            let value = core.realized_cell_value_state(row_projection.row_id.raw(), slot.column_id);
                             core.cell_painter.paint_cell(
                                 cx,
                                 cell_rect,
@@ -1147,8 +1046,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 text_padding,
                             );
                         } else if let Some(presentation) = core.realized_date_presentation(row_projection.row_id.raw(), slot.column_id) {
-                            super::cell_painter::paint_date_time_presentation(cx, cell_rect, presentation,
-                                is_selected, font_size, text_padding);
+                            super::cell_painter::paint_date_time_presentation(cx, cell_rect, presentation, is_selected, font_size, text_padding);
                         } else {
                             core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
                         }
@@ -1158,9 +1056,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
-        cx.paint_cell_editor_edges_with_row_cursor(pinned_cell_edges.iter().copied(),
-            row_cursor.as_mut().map(|cursor| (cursor, None)), Some((&mut exterior, None)));
-        if let Some(cursor) = row_cursor { cx.paint_list_view_row_cursor(cursor, &mut exterior); }
+        cx.paint_cell_editor_edges_with_row_cursor(
+            pinned_cell_edges.iter().copied(),
+            row_cursor.as_mut().map(|cursor| (cursor, None)),
+            Some((&mut exterior, None)),
+        );
+        if let Some(cursor) = row_cursor {
+            cx.paint_list_view_row_cursor(cursor, &mut exterior);
+        }
         cx.paint_list_view_side_strokes(exterior, LAYER_FOCUS);
 
         // =====================================================================
@@ -1195,18 +1098,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         {
             let scrollable_clip_x = base_x + pinned_width + scroll_x;
             let scrollable_clip_w = (rect.x + rect.width - base_x - pinned_width).max(0.0);
-            let scrollable_clip = RectF::new(
-                scrollable_clip_x,
-                rect.y,
-                scrollable_clip_w,
-                body_clip_height,
-            );
+            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, body_clip_height);
             cx.scene.begin_clip(scrollable_clip, None);
 
-            for slot in inter_column_slots
-                .iter()
-                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
-            {
+            for slot in inter_column_slots.iter().filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable) {
                 // Skip dragged column's separator during drag-reorder.
                 if core.dragged_column_id == Some(slot.column_id) {
                     continue;
@@ -1234,10 +1129,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     &cell_edges,
                 );
             }
-            for slot in inter_column_slots
-                .iter()
-                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
-            {
+            for slot in inter_column_slots.iter().filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable) {
                 if core.dragged_column_id == Some(slot.column_id) {
                     continue;
                 }
@@ -1274,10 +1166,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         // ---- Pinned separators (outside scrollable clip) ----
-        for slot in inter_column_slots
-            .iter()
-            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
-        {
+        for slot in inter_column_slots.iter().filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable) {
             if core.dragged_column_id == Some(slot.column_id) {
                 continue;
             }
@@ -1292,13 +1181,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
             let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - phys_px;
-            let is_boundary = boundary_left_column_id == Some(slot.column_id)
-                || boundary_right_column_id == Some(slot.column_id);
-            let sep_color = if is_boundary {
-                cx.theme.colors.borders.strong
-            } else {
-                cx.theme.colors.borders.default
-            };
+            let is_boundary = boundary_left_column_id == Some(slot.column_id) || boundary_right_column_id == Some(slot.column_id);
+            let sep_color = if is_boundary { cx.theme.colors.borders.strong } else { cx.theme.colors.borders.default };
             Self::paint_segmented_separator(
                 cx,
                 sep_x,
@@ -1311,10 +1195,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 &pinned_cell_edges,
             );
         }
-        for slot in inter_column_slots
-            .iter()
-            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
-        {
+        for slot in inter_column_slots.iter().filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable) {
             if core.dragged_column_id == Some(slot.column_id) {
                 continue;
             }
@@ -1356,13 +1237,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // so column boundaries remain visible through row highlights.
         // =====================================================================
         for row_projection in realized_rows {
-            let Some(overlay_color) = row_state_color(row_projection.row_id) else { continue };
-            let row_y = rect.y + row_projection.y_offset;
-            let cell_h = if self.host.is_mounted(row_projection.row_id) {
-                collapsed_h
-            } else {
-                row_projection.height
+            let Some(overlay_color) = row_state_color(row_projection.row_id) else {
+                continue;
             };
+            let row_y = rect.y + row_projection.y_offset;
+            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_projection.height };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
             // The real full-surface Bool owns its entire face. Re-emitting
             // this row fill over that face overwrites its checked/hover color
@@ -1372,17 +1251,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             owned_faces.sort_by(|a, b| a.x.total_cmp(&b.x));
             let mut cursor = row_rect.x;
             for face in owned_faces {
-                let Some(face) = face.intersection(&row_rect) else { continue; };
-                if face.y > row_rect.y || face.bottom() < row_rect.bottom() { continue; }
+                let Some(face) = face.intersection(&row_rect) else {
+                    continue;
+                };
+                if face.y > row_rect.y || face.bottom() < row_rect.bottom() {
+                    continue;
+                }
                 if face.x > cursor {
-                    cx.scene.push_rect(RectF::new(cursor, row_rect.y, face.x - cursor, row_rect.height),
-                        overlay_color, BODY_ROW_STATE_LAYER, None);
+                    cx.scene
+                        .push_rect(RectF::new(cursor, row_rect.y, face.x - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
                 }
                 cursor = cursor.max(face.right());
             }
             if cursor < row_rect.right() {
-                cx.scene.push_rect(RectF::new(cursor, row_rect.y, row_rect.right() - cursor, row_rect.height),
-                    overlay_color, BODY_ROW_STATE_LAYER, None);
+                cx.scene
+                    .push_rect(RectF::new(cursor, row_rect.y, row_rect.right() - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
             }
         }
 
@@ -1403,19 +1286,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                 // Background fill.
                 let expansion_rect = RectF::new(rect.x, sep_y, row_bg_width, expansion_h);
-                cx.scene.push_rect(
-                    expansion_rect,
-                    cx.theme.colors.surfaces.content,
-                    BODY_EXPANSION_BACKGROUND_LAYER,
-                    None,
-                );
+                cx.scene
+                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, BODY_EXPANSION_BACKGROUND_LAYER, None);
 
-                cx.scene.push_rect(
-                    RectF::new(rect.x, sep_y, row_bg_width, phys_px * 2.0),
-                    cx.theme.colors.borders.subtle,
-                    5,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(rect.x, sep_y, row_bg_width, phys_px * 2.0), cx.theme.colors.borders.subtle, 5, None);
 
                 // Per-column expansion decoration via CellPainter.
                 let exp_slots = &sep_slots;
@@ -1426,12 +1301,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         base_x + slot.x + scroll_x
                     };
                     let col_rect = RectF::new(col_x, sep_y, slot.width, expansion_h);
-                    core.cell_painter.paint_expansion(
-                        cx,
-                        col_rect,
-                        row_projection.row_id,
-                        slot.column_id,
-                    );
+                    core.cell_painter.paint_expansion(cx, col_rect, row_projection.row_id, slot.column_id);
                 }
 
                 // First column separator through expansion region.
@@ -1445,32 +1315,25 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         let sep_x = if first_slot.scroll_domain == ColumnScrollDomain::Scrollable {
                             snap_to_physical(base_x + visual_x + first_slot.width, sf) - phys_px
                         } else {
-                            snap_to_physical(base_x + visual_x + first_slot.width + scroll_x, sf)
-                                - phys_px
+                            snap_to_physical(base_x + visual_x + first_slot.width + scroll_x, sf) - phys_px
                         };
-                        cx.scene.push_rect(
-                            RectF::new(sep_x, sep_y, phys_px, expansion_h),
-                            cx.theme.colors.borders.subtle,
-                            4,
-                            None,
-                        );
+                        cx.scene
+                            .push_rect(RectF::new(sep_x, sep_y, phys_px, expansion_h), cx.theme.colors.borders.subtle, 4, None);
                     }
                 }
 
                 // Bottom border.
                 let bottom_sep_y = snap_to_physical(expansion_y + expansion_h - phys_px, sf);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px * 2.0),
-                    cx.theme.colors.borders.subtle,
-                    5,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px * 2.0), cx.theme.colors.borders.subtle, 5, None);
             }
         }
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
-        if self.clear_row_hover() { cx.invalidate_paint(); }
+        if self.clear_row_hover() {
+            cx.invalidate_paint();
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -1500,7 +1363,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // Handle pointer events for selection and drag.
         if let Event::Pointer(pe) = event {
-            if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Secondary)
+            if pe.kind == PointerEventKind::Down
+                && pe.button == Some(PointerButton::Secondary)
                 && matches!(phase, EventPhase::Target | EventPhase::Bubble)
                 && self.invoke_row_context(cx, pe, rect.width)
             {
@@ -1540,35 +1404,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                         if self.drag_active && self.drag_is_range {
                             let hit_row = self.hit_test_row(local_y);
-                            if let (Some(_anchor), Some(current_row)) = (self.drag_anchor, hit_row)
-                            {
+                            if let (Some(_anchor), Some(current_row)) = (self.drag_anchor, hit_row) {
                                 if self.drag_last != hit_row {
                                     let intents = {
                                         let core = self.core.borrow();
                                         let context = IntentContext {
-                                            focused: core.focused,
-                                            has_anchor: core.selection.anchor_key.is_some(),
-                                            is_editing: false,
-                                            focused_row: core.focused_row(),
-                                            focused_row_expanded: core
-                                                .cms
-                                                .hts()
-                                                .expansion()
-                                                .is_expanded(current_row),
+                                            focused:              core.focused,
+                                            has_anchor:           core.selection.anchor_key.is_some(),
+                                            is_editing:           false,
+                                            focused_row:          core.focused_row(),
+                                            focused_row_expanded: core.cms.hts().expansion().is_expanded(current_row),
                                         };
-                                        core.intent_policy.interpret(
-                                            &IntentInput::DragMove {
-                                                target: current_row,
-                                            },
-                                            &context,
-                                        )
+                                        core.intent_policy.interpret(&IntentInput::DragMove { target: current_row }, &context)
                                     };
                                     if !intents.is_empty() {
-                                        let callbacks =
-                                            self.core.borrow_mut().dispatch_intents_and_focus(
-                                                &intents,
-                                                Some(current_row),
-                                            );
+                                        let callbacks = self.core.borrow_mut().dispatch_intents_and_focus(&intents, Some(current_row));
                                         if callbacks.presentation_changed() {
                                             cx.invalidate_paint();
                                         }
@@ -1619,42 +1469,32 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 let core = self.core.borrow();
                                 let policy = core.intent_policy;
                                 let context = IntentContext {
-                                    focused: core.focused,
-                                    has_anchor: false,
-                                    is_editing: false,
-                                    focused_row: core.focused_row(),
-                                    focused_row_expanded: core
-                                        .cms
-                                        .hts()
-                                        .expansion()
-                                        .is_expanded(row_id),
+                                    focused:              core.focused,
+                                    has_anchor:           false,
+                                    is_editing:           false,
+                                    focused_row:          core.focused_row(),
+                                    focused_row_expanded: core.cms.hts().expansion().is_expanded(row_id),
                                 };
                                 (policy, context)
                             };
                             let input = IntentInput::Click {
-                                target: row_id,
-                                modifiers: pe.modifiers,
+                                target:        row_id,
+                                modifiers:     pe.modifiers,
                                 is_subcontrol: false,
                             };
                             let intents = policy.interpret(&input, &context);
 
                             // Check if policy indicates a range operation (arm drag).
-                            let is_range = intents.iter().any(|i| {
-                                matches!(
-                                    i,
-                                    TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })
-                                )
-                            });
+                            let is_range = intents
+                                .iter()
+                                .any(|i| matches!(i, TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })));
 
                             if is_range {
                                 // Range operation: capture pointer for potential drag.
                                 cx.capture_pointer(PointerButton::Primary);
                             }
 
-                            let callbacks = self
-                                .core
-                                .borrow_mut()
-                                .dispatch_intents_and_focus(&intents, Some(row_id));
+                            let callbacks = self.core.borrow_mut().dispatch_intents_and_focus(&intents, Some(row_id));
                             if callbacks.presentation_changed() {
                                 cx.invalidate_paint();
                             }
@@ -1737,10 +1577,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         let core = self.core.borrow();
                         let policy = core.intent_policy;
                         let context = IntentContext {
-                            focused: core.focused,
-                            has_anchor: false,
-                            is_editing: false,
-                            focused_row: core.focused_row(),
+                            focused:              core.focused,
+                            has_anchor:           false,
+                            is_editing:           false,
+                            focused_row:          core.focused_row(),
                             focused_row_expanded: core.cms.hts().expansion().is_expanded(row_id),
                         };
                         (policy, context)
@@ -1752,20 +1592,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         return false;
                     }
 
-                    let callbacks = self
-                        .core
-                        .borrow_mut()
-                        .dispatch_intents_and_focus(&intents, None);
+                    let callbacks = self.core.borrow_mut().dispatch_intents_and_focus(&intents, None);
                     if callbacks.presentation_changed() {
                         cx.invalidate_paint();
                     }
                     callbacks.invoke();
 
                     let mut needs_invalidation = false;
-                    if intents
-                        .iter()
-                        .any(|intent| matches!(intent, TabularIntent::Activation(_)))
-                    {
+                    if intents.iter().any(|intent| matches!(intent, TabularIntent::Activation(_))) {
                         needs_invalidation = true;
                     }
 
@@ -1836,10 +1670,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Post-layout sync may call this before TabularSubstrate::layout() has run.
         let hts = core.cms.hts();
         let layout = hts.try_column_layout()?;
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_slots: Vec<_> = layout.header_slots().collect();
         let bands: Vec<f32> = all_slots[..all_slots.len().saturating_sub(1)]

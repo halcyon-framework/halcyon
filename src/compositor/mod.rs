@@ -58,12 +58,10 @@ mod surface_role;
 // ============================================================================
 
 pub use contract::{
-    AssertBaseContract, AssertMultiSurfaceContract, BaseContract, Contract, Contracted,
-    MultiSurfaceContract, SceneKey, assert_base_contract_surface_count,
+    AssertBaseContract, AssertMultiSurfaceContract, BaseContract, Contract, Contracted, MultiSurfaceContract, SceneKey, assert_base_contract_surface_count,
 };
 pub use stack::{
-    FrameProjectionError, NavigationFrameProjection, NavigationProjectionContext,
-    ProjectedNavigationContext, ProjectedSurfaceView, SurfaceStackSnapshot,
+    FrameProjectionError, NavigationFrameProjection, NavigationProjectionContext, ProjectedNavigationContext, ProjectedSurfaceView, SurfaceStackSnapshot,
 };
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
@@ -86,8 +84,10 @@ pub(crate) use stack::SurfaceStack;
 pub use surface_role::{SurfaceProvenance, SurfaceRoleKind};
 
 use crate::core::math::RectF;
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 static NEXT_COMPOSITOR_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
@@ -97,9 +97,7 @@ pub struct CompositorIdentity(u64);
 fn allocate_compositor_identity() -> CompositorIdentity {
     CompositorIdentity(
         NEXT_COMPOSITOR_IDENTITY
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .expect("compositor identity space exhausted"),
     )
 }
@@ -127,18 +125,15 @@ impl SurfaceMutationBatch {
     }
 
     pub fn set_z_index(&mut self, surface: SurfaceId, z_index: i32) {
-        self.operations
-            .push(SurfaceMutation::SetZIndex(surface, z_index));
+        self.operations.push(SurfaceMutation::SetZIndex(surface, z_index));
     }
 
     pub fn set_bounds(&mut self, surface: SurfaceId, bounds: RectF) {
-        self.operations
-            .push(SurfaceMutation::SetBounds(surface, bounds));
+        self.operations.push(SurfaceMutation::SetBounds(surface, bounds));
     }
 
     pub fn set_visibility(&mut self, surface: SurfaceId, visibility: SurfaceVisibility) {
-        self.operations
-            .push(SurfaceMutation::SetVisibility(surface, visibility));
+        self.operations.push(SurfaceMutation::SetVisibility(surface, visibility));
     }
 
     pub fn destroy(&mut self, surface: SurfaceId) {
@@ -154,10 +149,7 @@ impl SurfaceMutationBatch {
 pub enum SurfaceBatchPreparationError {
     MissingSurface(SurfaceId),
     OperationAfterDestroy(SurfaceId),
-    ImplicitOverlayDestruction {
-        parent: SurfaceId,
-        overlay: SurfaceId,
-    },
+    ImplicitOverlayDestruction { parent: SurfaceId, overlay: SurfaceId },
 }
 
 /// Compositor state for a single window.
@@ -175,7 +167,7 @@ pub enum SurfaceBatchPreparationError {
 pub struct Compositor {
     identity: CompositorIdentity,
     /// Ordered surface stack (lowest z-index first)
-    stack: SurfaceStack,
+    stack:    SurfaceStack,
     /// Viewport bounds for the compositor's window
     viewport: RectF,
 }
@@ -221,27 +213,16 @@ impl Compositor {
     /// * `z_index` - Z-order for the surface (higher = on top)
     /// * `bounds` - Surface bounds in logical coordinates
     /// * `scene_key` - Scene key identifying content (use `SceneKey::BASE` for base surface)
-    pub fn create_surface(
-        &mut self,
-        z_index: i32,
-        bounds: RectF,
-        scene_key: SceneKey,
-    ) -> SurfaceId {
+    pub fn create_surface(&mut self, z_index: i32, bounds: RectF, scene_key: SceneKey) -> SurfaceId {
         self.stack.create_surface(z_index, bounds, scene_key.get())
     }
 
     /// Allocate a surface that is hidden before the call returns.
     ///
     /// This is the mechanical staging seam used by prepared semantic owners.
-    pub fn create_hidden_surface(
-        &mut self,
-        z_index: i32,
-        bounds: RectF,
-        scene_key: SceneKey,
-    ) -> SurfaceId {
+    pub fn create_hidden_surface(&mut self, z_index: i32, bounds: RectF, scene_key: SceneKey) -> SurfaceId {
         let surface = self.stack.create_surface(z_index, bounds, scene_key.get());
-        self.stack
-            .set_visibility(surface, SurfaceVisibility::Hidden);
+        self.stack.set_visibility(surface, SurfaceVisibility::Hidden);
         surface
     }
 
@@ -304,10 +285,7 @@ impl Compositor {
     /// Validation is fallible. Once returned, the prepared value reserves the
     /// compositor mutation/snapshot lane until commit, abort, or drop, so commit
     /// performs no existence checks and cannot partially fail.
-    pub fn prepare_surface_batch(
-        &mut self,
-        batch: SurfaceMutationBatch,
-    ) -> Result<PreparedSurfaceBatch<'_>, SurfaceBatchPreparationError> {
+    pub fn prepare_surface_batch(&mut self, batch: SurfaceMutationBatch) -> Result<PreparedSurfaceBatch<'_>, SurfaceBatchPreparationError> {
         self.validate_surface_batch(&batch)?;
 
         Ok(PreparedSurfaceBatch {
@@ -317,10 +295,7 @@ impl Compositor {
     }
 
     /// Validate a mechanical batch without reserving or mutating the compositor.
-    pub fn validate_surface_batch(
-        &self,
-        batch: &SurfaceMutationBatch,
-    ) -> Result<(), SurfaceBatchPreparationError> {
+    pub fn validate_surface_batch(&self, batch: &SurfaceMutationBatch) -> Result<(), SurfaceBatchPreparationError> {
         let mut destroyed = HashSet::new();
 
         for operation in &batch.operations {
@@ -341,10 +316,7 @@ impl Compositor {
             if matches!(operation, SurfaceMutation::Destroy(_)) {
                 for overlay in self.stack.overlays_of(surface) {
                     if !destroyed.contains(&overlay) {
-                        return Err(SurfaceBatchPreparationError::ImplicitOverlayDestruction {
-                            parent: surface,
-                            overlay,
-                        });
+                        return Err(SurfaceBatchPreparationError::ImplicitOverlayDestruction { parent: surface, overlay });
                     }
                 }
                 destroyed.insert(surface);
@@ -354,14 +326,11 @@ impl Compositor {
         Ok(())
     }
 
-    pub fn apply_frame_projection(
-        &self,
-        projection: &NavigationFrameProjection,
-    ) -> Result<ProjectedSurfaceView, FrameProjectionError> {
+    pub fn apply_frame_projection(&self, projection: &NavigationFrameProjection) -> Result<ProjectedSurfaceView, FrameProjectionError> {
         if projection.compositor_identity() != self.identity {
             return Err(FrameProjectionError::WrongCompositor {
                 expected: projection.compositor_identity(),
-                actual: self.identity,
+                actual:   self.identity,
             });
         }
         self.stack.apply_frame_projection(projection)
@@ -437,10 +406,7 @@ impl Compositor {
     pub fn get_surface(&self, id: SurfaceId) -> Option<SurfaceDescriptor> {
         // SPEC-HAL-081C: Filter to base surfaces only (matches snapshot() contract).
         // Overlay queries must use explicit overlay API (overlay_parent, overlays_of).
-        self.stack
-            .get_state(id)
-            .filter(|s| s.is_base())
-            .map(|s| s.to_descriptor())
+        self.stack.get_state(id).filter(|s| s.is_base()).map(|s| s.to_descriptor())
     }
 
     // ========================================================================
@@ -470,15 +436,8 @@ impl Compositor {
     ///
     /// This method provides surface lifecycle only. No input/capture/focus/modal
     /// semantics (SPEC-HAL-150 boundary).
-    pub fn create_overlay_surface(
-        &mut self,
-        parent: SurfaceId,
-        z_index: i32,
-        bounds: RectF,
-        scene_key: SceneKey,
-    ) -> Option<SurfaceId> {
-        self.stack
-            .create_overlay_surface(z_index, bounds, scene_key.get(), parent)
+    pub fn create_overlay_surface(&mut self, parent: SurfaceId, z_index: i32, bounds: RectF, scene_key: SceneKey) -> Option<SurfaceId> {
+        self.stack.create_overlay_surface(z_index, bounds, scene_key.get(), parent)
     }
 
     /// Get the parent surface of an overlay.
@@ -540,10 +499,7 @@ impl<'a> PreparedSurfaceBatch<'a> {
 
     /// Execute the prevalidated operations without a fallible branch.
     pub fn commit(self) -> &'a mut Compositor {
-        let Self {
-            compositor,
-            operations,
-        } = self;
+        let Self { compositor, operations } = self;
 
         for operation in operations {
             match operation {
@@ -713,16 +669,10 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base surface
-        let base_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // Create overlay via new API
-        let overlay_id = compositor.create_overlay_surface(
-            base_id,
-            100,
-            RectF::new(10.0, 10.0, 200.0, 100.0),
-            SceneKey::new(2),
-        );
+        let overlay_id = compositor.create_overlay_surface(base_id, 100, RectF::new(10.0, 10.0, 200.0, 100.0), SceneKey::new(2));
 
         assert!(overlay_id.is_some(), "Overlay creation should succeed");
         let overlay_id = overlay_id.unwrap();
@@ -741,22 +691,13 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create and destroy a surface to get a stale ID
-        let temp_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let temp_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         compositor.destroy_surface(temp_id);
 
         // Try to create overlay with nonexistent parent
-        let result = compositor.create_overlay_surface(
-            temp_id,
-            100,
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            SceneKey::new(2),
-        );
+        let result = compositor.create_overlay_surface(temp_id, 100, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(2));
 
-        assert!(
-            result.is_none(),
-            "Overlay with nonexistent parent must return None"
-        );
+        assert!(result.is_none(), "Overlay with nonexistent parent must return None");
     }
 
     /// SPEC-HAL-081C: Overlay creation rejects overlay as parent.
@@ -765,29 +706,15 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base and overlay
-        let base_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let overlay_id = compositor
-            .create_overlay_surface(
-                base_id,
-                100,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(2),
-            )
+            .create_overlay_surface(base_id, 100, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(2))
             .unwrap();
 
         // Try to create overlay with overlay as parent
-        let result = compositor.create_overlay_surface(
-            overlay_id,
-            200,
-            RectF::new(0.0, 0.0, 50.0, 50.0),
-            SceneKey::new(3),
-        );
+        let result = compositor.create_overlay_surface(overlay_id, 200, RectF::new(0.0, 0.0, 50.0, 50.0), SceneKey::new(3));
 
-        assert!(
-            result.is_none(),
-            "Overlay with overlay parent must return None"
-        );
+        assert!(result.is_none(), "Overlay with overlay parent must return None");
     }
 
     /// SPEC-HAL-081C: Overlay creation rejects z_index <= parent.
@@ -796,32 +723,15 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base with z=100
-        let base_id =
-            compositor.create_surface(100, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(100, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // Try overlay with z=100 (equal)
-        let result1 = compositor.create_overlay_surface(
-            base_id,
-            100,
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            SceneKey::new(2),
-        );
-        assert!(
-            result1.is_none(),
-            "Overlay with z_index == parent must return None"
-        );
+        let result1 = compositor.create_overlay_surface(base_id, 100, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(2));
+        assert!(result1.is_none(), "Overlay with z_index == parent must return None");
 
         // Try overlay with z=50 (less)
-        let result2 = compositor.create_overlay_surface(
-            base_id,
-            50,
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            SceneKey::new(3),
-        );
-        assert!(
-            result2.is_none(),
-            "Overlay with z_index < parent must return None"
-        );
+        let result2 = compositor.create_overlay_surface(base_id, 50, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(3));
+        assert!(result2.is_none(), "Overlay with z_index < parent must return None");
     }
 
     /// SPEC-HAL-081C: overlays_of returns children sorted by z-index.
@@ -830,33 +740,17 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base with z=0
-        let base_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // Create overlays in non-sorted order: z=30, z=10, z=20
         let overlay_z30 = compositor
-            .create_overlay_surface(
-                base_id,
-                30,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(2),
-            )
+            .create_overlay_surface(base_id, 30, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(2))
             .unwrap();
         let overlay_z10 = compositor
-            .create_overlay_surface(
-                base_id,
-                10,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(3),
-            )
+            .create_overlay_surface(base_id, 10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(3))
             .unwrap();
         let overlay_z20 = compositor
-            .create_overlay_surface(
-                base_id,
-                20,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(4),
-            )
+            .create_overlay_surface(base_id, 20, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(4))
             .unwrap();
 
         // overlays_of must return in z-index order: z=10, z=20, z=30
@@ -873,23 +767,12 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base with overlays
-        let base_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let overlay1 = compositor
-            .create_overlay_surface(
-                base_id,
-                10,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(2),
-            )
+            .create_overlay_surface(base_id, 10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(2))
             .unwrap();
         let overlay2 = compositor
-            .create_overlay_surface(
-                base_id,
-                20,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(3),
-            )
+            .create_overlay_surface(base_id, 20, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(3))
             .unwrap();
 
         assert_eq!(compositor.surface_count(), 3);
@@ -900,14 +783,8 @@ mod tests {
 
         // All surfaces should be gone
         assert!(!compositor.has_surface(base_id), "Base should be destroyed");
-        assert!(
-            !compositor.has_surface(overlay1),
-            "Overlay1 should be cascade-destroyed"
-        );
-        assert!(
-            !compositor.has_surface(overlay2),
-            "Overlay2 should be cascade-destroyed"
-        );
+        assert!(!compositor.has_surface(overlay1), "Overlay1 should be cascade-destroyed");
+        assert!(!compositor.has_surface(overlay2), "Overlay2 should be cascade-destroyed");
         assert_eq!(compositor.surface_count(), 0);
 
         // overlay_parent returns None for destroyed surfaces
@@ -930,90 +807,42 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base surface
-        let base_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // Create multiple overlays
         let overlay1 = compositor
-            .create_overlay_surface(
-                base_id,
-                10,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(2),
-            )
+            .create_overlay_surface(base_id, 10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(2))
             .unwrap();
         let overlay2 = compositor
-            .create_overlay_surface(
-                base_id,
-                20,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(3),
-            )
+            .create_overlay_surface(base_id, 20, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(3))
             .unwrap();
         let overlay3 = compositor
-            .create_overlay_surface(
-                base_id,
-                30,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                SceneKey::new(4),
-            )
+            .create_overlay_surface(base_id, 30, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(4))
             .unwrap();
 
         // Verify stack has all 4 surfaces
-        assert_eq!(
-            compositor.surface_count(),
-            4,
-            "Expected 1 base + 3 overlays"
-        );
+        assert_eq!(compositor.surface_count(), 4, "Expected 1 base + 3 overlays");
 
         // --- Test snapshot_unchecked() ---
         let snapshot = compositor.snapshot_unchecked();
         let snapshot_ids: Vec<_> = snapshot.iter().map(|s| s.id).collect();
-        assert_eq!(
-            snapshot_ids.len(),
-            1,
-            "INVARIANT VIOLATION: snapshot_unchecked() must contain only base surface"
-        );
-        assert!(
-            snapshot_ids.contains(&base_id),
-            "INVARIANT VIOLATION: snapshot must contain base"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay1),
-            "INVARIANT VIOLATION: snapshot contains overlay1"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay2),
-            "INVARIANT VIOLATION: snapshot contains overlay2"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay3),
-            "INVARIANT VIOLATION: snapshot contains overlay3"
-        );
+        assert_eq!(snapshot_ids.len(), 1, "INVARIANT VIOLATION: snapshot_unchecked() must contain only base surface");
+        assert!(snapshot_ids.contains(&base_id), "INVARIANT VIOLATION: snapshot must contain base");
+        assert!(!snapshot_ids.contains(&overlay1), "INVARIANT VIOLATION: snapshot contains overlay1");
+        assert!(!snapshot_ids.contains(&overlay2), "INVARIANT VIOLATION: snapshot contains overlay2");
+        assert!(!snapshot_ids.contains(&overlay3), "INVARIANT VIOLATION: snapshot contains overlay3");
 
         // --- Test snapshot() via visible() ---
         let visible_ids: Vec<_> = snapshot.visible().map(|s| s.id).collect();
-        assert!(
-            !visible_ids.contains(&overlay1),
-            "INVARIANT VIOLATION: visible() contains overlay"
-        );
+        assert!(!visible_ids.contains(&overlay1), "INVARIANT VIOLATION: visible() contains overlay");
 
         // --- Test snapshot() via iter_top_down() ---
         let top_down_ids: Vec<_> = snapshot.iter_top_down().map(|s| s.id).collect();
-        assert!(
-            !top_down_ids.contains(&overlay1),
-            "INVARIANT VIOLATION: iter_top_down() contains overlay"
-        );
+        assert!(!top_down_ids.contains(&overlay1), "INVARIANT VIOLATION: iter_top_down() contains overlay");
 
         // --- Test snapshot() via get() ---
-        assert!(
-            snapshot.get(overlay1).is_none(),
-            "INVARIANT VIOLATION: snapshot.get() returned overlay"
-        );
-        assert!(
-            snapshot.get(overlay2).is_none(),
-            "INVARIANT VIOLATION: snapshot.get() returned overlay"
-        );
+        assert!(snapshot.get(overlay1).is_none(), "INVARIANT VIOLATION: snapshot.get() returned overlay");
+        assert!(snapshot.get(overlay2).is_none(), "INVARIANT VIOLATION: snapshot.get() returned overlay");
     }
 
     /// INVARIANT: get_surface() returns None for overlay surfaces.
@@ -1028,17 +857,11 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create base surface
-        let base_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let base_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // Create overlay
         let overlay_id = compositor
-            .create_overlay_surface(
-                base_id,
-                100,
-                RectF::new(10.0, 10.0, 200.0, 100.0),
-                SceneKey::new(2),
-            )
+            .create_overlay_surface(base_id, 100, RectF::new(10.0, 10.0, 200.0, 100.0), SceneKey::new(2))
             .unwrap();
 
         // Verify overlay exists
@@ -1046,10 +869,7 @@ mod tests {
 
         // --- Test: get_surface() returns base descriptor ---
         let base_desc = compositor.get_surface(base_id);
-        assert!(
-            base_desc.is_some(),
-            "get_surface() must return base surface descriptor"
-        );
+        assert!(base_desc.is_some(), "get_surface() must return base surface descriptor");
         let base_desc = base_desc.unwrap();
         assert_eq!(base_desc.id, base_id);
         // SurfaceDescriptor has no parent_surface field (ABI frozen)
@@ -1057,16 +877,9 @@ mod tests {
 
         // --- Test: get_surface() returns None for overlay ---
         let overlay_desc = compositor.get_surface(overlay_id);
-        assert!(
-            overlay_desc.is_none(),
-            "INVARIANT VIOLATION: get_surface() must return None for overlay surfaces"
-        );
+        assert!(overlay_desc.is_none(), "INVARIANT VIOLATION: get_surface() must return None for overlay surfaces");
 
         // --- Test: overlay is still accessible via explicit API ---
-        assert_eq!(
-            compositor.overlay_parent(overlay_id),
-            Some(base_id),
-            "Overlay must be accessible via overlay_parent()"
-        );
+        assert_eq!(compositor.overlay_parent(overlay_id), Some(base_id), "Overlay must be accessible via overlay_parent()");
     }
 }

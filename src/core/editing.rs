@@ -19,11 +19,11 @@ pub struct ClusterBoundary {
     /// Byte offset where this cluster starts (inclusive)
     pub byte_start: usize,
     /// Byte offset where this cluster ends (exclusive)
-    pub byte_end: usize,
+    pub byte_end:   usize,
     /// Visual line index (0-based)
     pub line_index: usize,
     /// X-position of this cluster inside the line (logical pixels)
-    pub x_logical: f32,
+    pub x_logical:  f32,
 }
 
 /// Cursor affinity (gravity) for ambiguous caret positions.
@@ -47,20 +47,20 @@ pub enum CursorAffinity {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextCursor {
     /// Legal caret position, always a cluster boundary
-    pub pos: usize,
+    pub pos:         usize,
     /// Preferred X position for vertical movement (preserved across up/down)
     pub preferred_x: Option<f32>,
     /// Cursor affinity (gravity) for ambiguous positions
-    pub affinity: CursorAffinity,
+    pub affinity:    CursorAffinity,
 }
 
 impl TextCursor {
     /// Create a new cursor at position 0 with Left affinity.
     pub fn new() -> Self {
         Self {
-            pos: 0,
+            pos:         0,
             preferred_x: None,
-            affinity: CursorAffinity::Left,
+            affinity:    CursorAffinity::Left,
         }
     }
 
@@ -194,7 +194,7 @@ pub struct Selection {
     /// Anchor position (where selection started)
     pub anchor: usize,
     /// Head position (where cursor is, may be before or after anchor)
-    pub head: usize,
+    pub head:   usize,
 }
 
 impl Selection {
@@ -205,10 +205,7 @@ impl Selection {
 
     /// Create a collapsed selection at the specified position.
     pub fn at(pos: usize) -> Self {
-        Self {
-            anchor: pos,
-            head: pos,
-        }
+        Self { anchor: pos, head: pos }
     }
 
     /// Clear the selection and collapse to a single position.
@@ -252,7 +249,7 @@ pub struct WordBoundary {
     /// Byte index at word start
     pub start: usize,
     /// Byte index at word end (exclusive)
-    pub end: usize,
+    pub end:   usize,
 }
 
 /// A line boundary representing a range of text that forms a logical line.
@@ -263,7 +260,7 @@ pub struct LineBoundary {
     /// Byte index of first cluster in line
     pub start: usize,
     /// Byte index AFTER last cluster in line (or sentinel)
-    pub end: usize,
+    pub end:   usize,
 }
 
 /// A paragraph boundary representing a range of text that forms a paragraph.
@@ -275,7 +272,7 @@ pub struct ParagraphBoundary {
     /// Byte index of first cluster in paragraph
     pub start: usize,
     /// Byte index AFTER last cluster in paragraph (or sentinel)
-    pub end: usize,
+    pub end:   usize,
 }
 
 /// Token kind for word selection tokenization.
@@ -318,11 +315,7 @@ fn classify_char_in_context(boundaries: &[ClusterBoundary], text: &str, idx: usi
             let next = &boundaries[idx + 1];
             next.byte_start != next.byte_end && is_word_char(char_at(text, next.byte_start))
         };
-        if has_word_left && has_word_right {
-            TokenKind::Word
-        } else {
-            TokenKind::Punctuation
-        }
+        if has_word_left && has_word_right { TokenKind::Word } else { TokenKind::Punctuation }
     } else {
         classify_char(ch)
     }
@@ -349,19 +342,13 @@ pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> W
     let hit_idx = match boundaries.iter().position(|b| b.byte_start == hit) {
         Some(idx) => idx,
         None => {
-            return WordBoundary {
-                start: hit,
-                end: hit,
-            };
+            return WordBoundary { start: hit, end: hit };
         }
     };
 
     // Handle sentinel (end of text)
     if boundaries[hit_idx].byte_start == boundaries[hit_idx].byte_end {
-        return WordBoundary {
-            start: hit,
-            end: hit,
-        };
+        return WordBoundary { start: hit, end: hit };
     }
 
     // Get the token kind at hit position
@@ -466,14 +453,10 @@ pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> 
             let start = boundaries[first_idx].byte_start;
 
             // Find the first boundary on the next line, or use sentinel
-            let end = boundaries
-                .iter()
-                .find(|b| b.line_index > line_index)
-                .map(|b| b.byte_start)
-                .unwrap_or_else(|| {
-                    // No next line - use sentinel (last boundary)
-                    boundaries.last().map(|b| b.byte_start).unwrap_or(start)
-                });
+            let end = boundaries.iter().find(|b| b.line_index > line_index).map(|b| b.byte_start).unwrap_or_else(|| {
+                // No next line - use sentinel (last boundary)
+                boundaries.last().map(|b| b.byte_start).unwrap_or(start)
+            });
 
             LineBoundary { start, end }
         }
@@ -485,14 +468,14 @@ pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> 
             match next_line_boundary {
                 Some(b) => LineBoundary {
                     start: b.byte_start,
-                    end: b.byte_start,
+                    end:   b.byte_start,
                 },
                 None => {
                     // Last line or beyond - use sentinel
                     let sentinel_start = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
                     LineBoundary {
                         start: sentinel_start,
-                        end: sentinel_start,
+                        end:   sentinel_start,
                     }
                 }
             }
@@ -508,19 +491,13 @@ pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> 
 ///
 /// # Returns
 /// A tuple of (Selection, TextCursor) covering the entire line.
-pub fn triple_click_selection(
-    boundaries: &[ClusterBoundary],
-    click_pos: usize,
-) -> (Selection, TextCursor) {
+pub fn triple_click_selection(boundaries: &[ClusterBoundary], click_pos: usize) -> (Selection, TextCursor) {
     if boundaries.is_empty() {
         return (Selection::at(0), TextCursor::at(0));
     }
 
     // Find the index of the click position
-    let click_idx = boundaries
-        .iter()
-        .position(|b| b.byte_start == click_pos)
-        .unwrap_or(0);
+    let click_idx = boundaries.iter().position(|b| b.byte_start == click_pos).unwrap_or(0);
 
     // Get the line index at click position
     let line_index = boundaries[click_idx].line_index;
@@ -552,21 +529,13 @@ pub fn triple_click_selection(
 ///
 /// # Returns
 /// A Selection covering from initial line to current line, by whole lines.
-pub fn line_drag_update(
-    initial_lb: LineBoundary,
-    initial_line_index: usize,
-    current_pos: usize,
-    boundaries: &[ClusterBoundary],
-) -> Selection {
+pub fn line_drag_update(initial_lb: LineBoundary, initial_line_index: usize, current_pos: usize, boundaries: &[ClusterBoundary]) -> Selection {
     if boundaries.is_empty() {
         return Selection::at(0);
     }
 
     // Find the line index at current_pos
-    let current_idx = boundaries
-        .iter()
-        .position(|b| b.byte_start == current_pos)
-        .unwrap_or(0);
+    let current_idx = boundaries.iter().position(|b| b.byte_start == current_pos).unwrap_or(0);
 
     // Clamp to valid boundary
     let current_idx = current_idx.min(boundaries.len() - 1);
@@ -620,19 +589,13 @@ fn is_empty_line(boundaries: &[ClusterBoundary], line_index: usize) -> bool {
 ///
 /// # Returns
 /// A ParagraphBoundary covering the entire paragraph.
-pub fn find_paragraph_boundary(
-    boundaries: &[ClusterBoundary],
-    click_pos: usize,
-) -> ParagraphBoundary {
+pub fn find_paragraph_boundary(boundaries: &[ClusterBoundary], click_pos: usize) -> ParagraphBoundary {
     if boundaries.is_empty() {
         return ParagraphBoundary { start: 0, end: 0 };
     }
 
     // Find the index of the click position
-    let click_idx = boundaries
-        .iter()
-        .position(|b| b.byte_start == click_pos)
-        .unwrap_or(0);
+    let click_idx = boundaries.iter().position(|b| b.byte_start == click_pos).unwrap_or(0);
 
     let click_line = boundaries[click_idx].line_index;
 
@@ -667,7 +630,7 @@ pub fn find_paragraph_boundary(
 
     ParagraphBoundary {
         start: start_lb.start,
-        end: end_lb.end,
+        end:   end_lb.end,
     }
 }
 
@@ -679,10 +642,7 @@ pub fn find_paragraph_boundary(
 ///
 /// # Returns
 /// A tuple of (Selection, TextCursor) covering the entire paragraph.
-pub fn quadruple_click_selection(
-    boundaries: &[ClusterBoundary],
-    click_pos: usize,
-) -> (Selection, TextCursor) {
+pub fn quadruple_click_selection(boundaries: &[ClusterBoundary], click_pos: usize) -> (Selection, TextCursor) {
     if boundaries.is_empty() {
         return (Selection::at(0), TextCursor::at(0));
     }
@@ -724,21 +684,13 @@ fn get_paragraph_index(boundaries: &[ClusterBoundary], line_index: usize) -> usi
 ///
 /// # Returns
 /// A Selection covering from initial paragraph to current paragraph, by whole paragraphs.
-pub fn paragraph_drag_update(
-    initial_pb: ParagraphBoundary,
-    initial_par_index: usize,
-    current_pos: usize,
-    boundaries: &[ClusterBoundary],
-) -> Selection {
+pub fn paragraph_drag_update(initial_pb: ParagraphBoundary, initial_par_index: usize, current_pos: usize, boundaries: &[ClusterBoundary]) -> Selection {
     if boundaries.is_empty() {
         return Selection::at(0);
     }
 
     // Find the line index at current_pos
-    let current_idx = boundaries
-        .iter()
-        .position(|b| b.byte_start == current_pos)
-        .unwrap_or(0);
+    let current_idx = boundaries.iter().position(|b| b.byte_start == current_pos).unwrap_or(0);
 
     let current_idx = current_idx.min(boundaries.len() - 1);
     let drag_line_index = boundaries[current_idx].line_index;
@@ -788,13 +740,7 @@ pub enum TextEditOp {
 /// - `cursor`: the current cursor position (will be updated)
 /// - `boundaries`: the current cluster boundaries (used for finding cluster extents)
 /// - `op`: the editing operation to apply
-pub fn apply_edit_op(
-    text: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-    op: TextEditOp,
-) {
+pub fn apply_edit_op(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], op: TextEditOp) {
     // If selection is non-empty, delete the selection regardless of op
     if !selection.is_empty() {
         let start = selection.start();
@@ -877,13 +823,7 @@ pub fn apply_edit_op(
 /// - `boundaries`: the current cluster boundaries (unused, for API consistency)
 /// - `s`: the string to insert
 #[allow(unused_variables)]
-pub fn apply_insert_op(
-    text: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-    s: &str,
-) {
+pub fn apply_insert_op(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], s: &str) {
     if !selection.is_empty() {
         // Replace selection with inserted text
         let start = selection.start();
@@ -1098,12 +1038,7 @@ fn snap_to_cluster_end(boundaries: &[ClusterBoundary], pos: usize) -> usize {
 ///
 /// If selection is non-empty, deletes the selection.
 /// Otherwise, deletes from start of word to cursor position.
-pub fn apply_delete_word_back(
-    text: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn apply_delete_word_back(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
     // If selection is non-empty, delete it
     if !selection.is_empty() {
         let start = selection.start();
@@ -1148,12 +1083,7 @@ pub fn apply_delete_word_back(
 ///
 /// If selection is non-empty, deletes the selection.
 /// Otherwise, deletes from cursor position to end of word.
-pub fn apply_delete_word_forward(
-    text: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn apply_delete_word_forward(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
     // If selection is non-empty, delete it
     if !selection.is_empty() {
         let start = selection.start();
@@ -1202,20 +1132,13 @@ pub fn apply_delete_word_forward(
 /// Returns 0 if pos is not found (no panic).
 /// If pos == text.len(), returns the sentinel index naturally.
 pub fn find_cluster_index(boundaries: &[ClusterBoundary], pos: usize) -> usize {
-    boundaries
-        .iter()
-        .position(|b| b.byte_start == pos)
-        .unwrap_or(0)
+    boundaries.iter().position(|b| b.byte_start == pos).unwrap_or(0)
 }
 
 /// Find the byte_start of the cluster on line_index closest to preferred_x.
 ///
 /// Returns 0 if no clusters exist on that line.
-pub fn find_best_x_match(
-    boundaries: &[ClusterBoundary],
-    line_index: usize,
-    preferred_x: f32,
-) -> usize {
+pub fn find_best_x_match(boundaries: &[ClusterBoundary], line_index: usize, preferred_x: f32) -> usize {
     let mut best_byte_start = 0;
     let mut best_distance = f32::MAX;
 
@@ -1252,7 +1175,7 @@ pub struct SoftWrapGrid {
     /// Boundary indices of the first cluster of each visual line
     line_start_indices: Vec<usize>,
     /// Boundary indices of the last cluster of each visual line
-    line_end_indices: Vec<usize>,
+    line_end_indices:   Vec<usize>,
 }
 
 impl SoftWrapGrid {
@@ -1266,7 +1189,7 @@ impl SoftWrapGrid {
         if boundaries.is_empty() {
             return Self {
                 line_start_indices: Vec::new(),
-                line_end_indices: Vec::new(),
+                line_end_indices:   Vec::new(),
             };
         }
 
@@ -1333,12 +1256,7 @@ impl SoftWrapGrid {
     ///
     /// Returns the boundary index of the cluster closest to preferred_x on that line.
     /// Returns None if line is out of range.
-    pub fn find_best_match(
-        &self,
-        boundaries: &[ClusterBoundary],
-        line: usize,
-        preferred_x: f32,
-    ) -> Option<usize> {
+    pub fn find_best_match(&self, boundaries: &[ClusterBoundary], line: usize, preferred_x: f32) -> Option<usize> {
         let start = self.line_start(line)?;
         let end = self.line_end(line)?;
 
@@ -1405,11 +1323,7 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
 /// Uses SoftWrapGrid for deterministic visual line navigation.
 /// If at last visual line, clamps to that line (no-op but clears selection).
 /// Preserves affinity (Stage-13 requirement).
-pub fn move_down(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_down(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
     }
@@ -1448,11 +1362,7 @@ pub fn move_down(
 /// If selection was empty before the move, anchor is set to old cursor position.
 /// Anchor stays frozen; only head (and cursor.pos) move.
 /// Preserves affinity (Stage-13 requirement).
-pub fn move_up_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_up_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
     }
@@ -1504,11 +1414,7 @@ pub fn move_up_select(
 /// Special case: If at last visual line, extend selection to the end of the line
 /// (to the last cluster boundary on that line). This ensures Shift+Down at bottom
 /// still does something useful.
-pub fn move_down_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
     }
@@ -1561,11 +1467,7 @@ pub fn move_down_select(
 ///
 /// Updates preferred_x to the new position's x_logical.
 /// Sets affinity = Left.
-pub fn move_home(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_home(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Left;
 
     if boundaries.is_empty() {
@@ -1590,11 +1492,7 @@ pub fn move_home(
 /// Moves to the last cluster on the line (not sentinel unless on last line).
 /// Updates preferred_x to the new position's x_logical.
 /// Sets affinity = Right.
-pub fn move_end(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_end(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
     if boundaries.is_empty() {
@@ -1624,11 +1522,7 @@ pub fn move_end(
 ///
 /// In single-paragraph model, this is byte 0.
 /// Sets affinity = Left.
-pub fn move_to_paragraph_start(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_to_paragraph_start(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.pos = 0;
     cursor.preferred_x = boundaries.first().map(|b| b.x_logical);
     cursor.affinity = CursorAffinity::Left;
@@ -1640,11 +1534,7 @@ pub fn move_to_paragraph_start(
 ///
 /// In single-paragraph model, this is the sentinel position (buffer.len()).
 /// Sets affinity = Right.
-pub fn move_to_paragraph_end(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_to_paragraph_end(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
     if boundaries.is_empty() {
@@ -1664,11 +1554,7 @@ pub fn move_to_paragraph_end(
 
 /// Move cursor to start of current line, extending selection (Shift+Home).
 /// Sets affinity = Left.
-pub fn move_home_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_home_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Left;
 
     if boundaries.is_empty() {
@@ -1695,11 +1581,7 @@ pub fn move_home_select(
 
 /// Move cursor to end of current line, extending selection (Shift+End).
 /// Sets affinity = Right.
-pub fn move_end_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_end_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
     if boundaries.is_empty() {
@@ -1732,11 +1614,7 @@ pub fn move_end_select(
 
 /// Move cursor to paragraph start, extending selection (Ctrl+Shift+Home).
 /// Sets affinity = Left.
-pub fn move_to_paragraph_start_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_to_paragraph_start_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Left;
 
     // If selection was empty, anchor at current position
@@ -1752,11 +1630,7 @@ pub fn move_to_paragraph_start_select(
 
 /// Move cursor to paragraph end, extending selection (Ctrl+Shift+End).
 /// Sets affinity = Right.
-pub fn move_to_paragraph_end_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_to_paragraph_end_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
     // If selection was empty, anchor at current position
@@ -1784,11 +1658,7 @@ pub fn move_to_paragraph_end_select(
 /// Otherwise, moves one cluster left with affinity = Left.
 ///
 /// K2.INV3: Left arrow at line start moves to previous line's newline.
-pub fn move_left_collapse(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_left_collapse(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
 
@@ -1811,8 +1681,7 @@ pub fn move_left_collapse(
         // - Same line (normal horizontal movement), OR
         // - Target is a single-byte boundary on previous line (newline)
         let same_line = current.line_index == target.line_index;
-        let is_newline_target =
-            target.byte_end == target.byte_start + 1 && target.line_index < current.line_index;
+        let is_newline_target = target.byte_end == target.byte_start + 1 && target.line_index < current.line_index;
 
         if same_line || is_newline_target {
             cursor.pos = target.byte_start;
@@ -1828,11 +1697,7 @@ pub fn move_left_collapse(
 /// Otherwise, moves one cluster right with affinity = Right.
 ///
 /// K2.INV3: Right arrow at newline boundary moves to next line start.
-pub fn move_right_collapse(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_right_collapse(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
 
@@ -1856,8 +1721,7 @@ pub fn move_right_collapse(
         // - Same line (normal horizontal movement), OR
         // - On a single-byte boundary crossing to next line (newline traversal)
         let same_line = current.line_index == target.line_index;
-        let is_newline_crossing =
-            current.byte_end == current.byte_start + 1 && target.line_index > current.line_index;
+        let is_newline_crossing = current.byte_end == current.byte_start + 1 && target.line_index > current.line_index;
 
         if same_line || is_newline_crossing {
             cursor.pos = target.byte_start;
@@ -1869,11 +1733,7 @@ pub fn move_right_collapse(
 
 /// Move cursor left, extending selection (Shift+Left).
 /// Sets affinity = Left.
-pub fn move_left_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_left_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
 
@@ -1892,11 +1752,7 @@ pub fn move_left_select(
 
 /// Move cursor right, extending selection (Shift+Right).
 /// Sets affinity = Right.
-pub fn move_right_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn move_right_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
 
@@ -1917,12 +1773,7 @@ pub fn move_right_select(
 ///
 /// Clamps at paragraph start (byte 0).
 /// Sets affinity = Left.
-pub fn move_word_left(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-) {
+pub fn move_word_left(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
 
@@ -1943,12 +1794,7 @@ pub fn move_word_left(
 ///
 /// Clamps at paragraph end (buffer.len()).
 /// Sets affinity = Right.
-pub fn move_word_right(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-) {
+pub fn move_word_right(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
 
@@ -1967,12 +1813,7 @@ pub fn move_word_right(
 
 /// Move cursor to previous word boundary, extending selection (Ctrl+Shift+Left).
 /// Sets affinity = Left.
-pub fn move_word_left_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-) {
+pub fn move_word_left_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
 
@@ -1994,12 +1835,7 @@ pub fn move_word_left_select(
 
 /// Move cursor to next word boundary, extending selection (Ctrl+Shift+Right).
 /// Sets affinity = Right.
-pub fn move_word_right_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-) {
+pub fn move_word_right_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
 
@@ -2030,11 +1866,7 @@ pub fn move_word_right_select(
 /// - If cursor IS at start of current paragraph → move to start of previous paragraph
 ///
 /// Clears preferred_x (block movement). Preserves affinity.
-pub fn ctrl_move_up(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn ctrl_move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
     if boundaries.is_empty() {
@@ -2054,12 +1886,7 @@ pub fn ctrl_move_up(
             cursor.pos = 0;
         } else {
             // Find previous paragraph by looking at position before current paragraph start
-            let prev_pos = boundaries
-                .iter()
-                .rev()
-                .find(|b| b.byte_start < pb.start)
-                .map(|b| b.byte_start)
-                .unwrap_or(0);
+            let prev_pos = boundaries.iter().rev().find(|b| b.byte_start < pb.start).map(|b| b.byte_start).unwrap_or(0);
             let prev_pb = find_paragraph_boundary(boundaries, prev_pos);
             cursor.pos = prev_pb.start;
         }
@@ -2075,11 +1902,7 @@ pub fn ctrl_move_up(
 /// - If cursor IS at end of current paragraph → move to start of next paragraph
 ///
 /// Clears preferred_x (block movement). Preserves affinity.
-pub fn ctrl_move_down(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn ctrl_move_down(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
     if boundaries.is_empty() {
@@ -2100,11 +1923,7 @@ pub fn ctrl_move_down(
             cursor.pos = sentinel_pos;
         } else {
             // Find next paragraph by looking at position after current paragraph end
-            let next_pos = boundaries
-                .iter()
-                .find(|b| b.byte_start > pb.end)
-                .map(|b| b.byte_start)
-                .unwrap_or(sentinel_pos);
+            let next_pos = boundaries.iter().find(|b| b.byte_start > pb.end).map(|b| b.byte_start).unwrap_or(sentinel_pos);
             let next_pb = find_paragraph_boundary(boundaries, next_pos);
             cursor.pos = next_pb.start;
         }
@@ -2117,11 +1936,7 @@ pub fn ctrl_move_down(
 ///
 /// Extends selection while moving. Uses same logic as ctrl_move_up.
 /// Clears preferred_x (block movement). Preserves affinity.
-pub fn ctrl_move_up_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn ctrl_move_up_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
     if boundaries.is_empty() {
@@ -2144,12 +1959,7 @@ pub fn ctrl_move_up_select(
         if pb.start == 0 {
             cursor.pos = 0;
         } else {
-            let prev_pos = boundaries
-                .iter()
-                .rev()
-                .find(|b| b.byte_start < pb.start)
-                .map(|b| b.byte_start)
-                .unwrap_or(0);
+            let prev_pos = boundaries.iter().rev().find(|b| b.byte_start < pb.start).map(|b| b.byte_start).unwrap_or(0);
             let prev_pb = find_paragraph_boundary(boundaries, prev_pos);
             cursor.pos = prev_pb.start;
         }
@@ -2162,11 +1972,7 @@ pub fn ctrl_move_up_select(
 ///
 /// Extends selection while moving. Uses same logic as ctrl_move_down.
 /// Clears preferred_x (block movement). Preserves affinity.
-pub fn ctrl_move_down_select(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-) {
+pub fn ctrl_move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
     if boundaries.is_empty() {
@@ -2190,11 +1996,7 @@ pub fn ctrl_move_down_select(
         if pb.end >= sentinel_pos {
             cursor.pos = sentinel_pos;
         } else {
-            let next_pos = boundaries
-                .iter()
-                .find(|b| b.byte_start > pb.end)
-                .map(|b| b.byte_start)
-                .unwrap_or(sentinel_pos);
+            let next_pos = boundaries.iter().find(|b| b.byte_start > pb.end).map(|b| b.byte_start).unwrap_or(sentinel_pos);
             let next_pb = find_paragraph_boundary(boundaries, next_pos);
             cursor.pos = next_pb.start;
         }
@@ -2251,13 +2053,7 @@ pub fn hit_test_x_y(boundaries: &[ClusterBoundary], x: f32, y: f32) -> usize {
 /// - `boundaries`: Cluster boundaries for hit-testing
 /// - `x`: X coordinate in logical space
 /// - `y`: Y coordinate in line-slot units
-pub fn hit_test_click(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    x: f32,
-    y: f32,
-) {
+pub fn hit_test_click(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], x: f32, y: f32) {
     let pos = hit_test_x_y(boundaries, x, y);
     cursor.pos = pos;
     cursor.preferred_x = None;
@@ -2348,9 +2144,9 @@ pub fn visual_cluster_for_pos(boundaries: &[ClusterBoundary], pos: usize) -> Clu
     if boundaries.is_empty() {
         return ClusterBoundary {
             byte_start: 0,
-            byte_end: 0,
+            byte_end:   0,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         };
     }
 
@@ -2400,9 +2196,9 @@ impl ClusterBoundary {
             // Empty text: just the sentinel at position 0
             return vec![ClusterBoundary {
                 byte_start: 0,
-                byte_end: 0,
+                byte_end:   0,
                 line_index: 0,
-                x_logical: 0.0,
+                x_logical:  0.0,
             }];
         }
 
@@ -2439,11 +2235,7 @@ impl ClusterBoundary {
         // Build logical extents map: start -> end
         let mut logical_extents: HashMap<usize, usize> = HashMap::new();
         for (i, &start) in byte_starts.iter().enumerate() {
-            let end = if i + 1 < byte_starts.len() {
-                byte_starts[i + 1]
-            } else {
-                text.len()
-            };
+            let end = if i + 1 < byte_starts.len() { byte_starts[i + 1] } else { text.len() };
             logical_extents.insert(start, end);
         }
 
@@ -2455,8 +2247,7 @@ impl ClusterBoundary {
         // emit a ClusterBoundary.
 
         let mut boundaries: Vec<ClusterBoundary> = Vec::new();
-        let mut seen_byte_starts: std::collections::HashSet<usize> =
-            std::collections::HashSet::new();
+        let mut seen_byte_starts: std::collections::HashSet<usize> = std::collections::HashSet::new();
 
         let last_line_index = if lines.is_empty() { 0 } else { lines.len() - 1 };
         let mut last_line_width: f32 = 0.0;
@@ -2493,10 +2284,7 @@ impl ClusterBoundary {
                     if !seen_byte_starts.contains(&cluster_byte_start) {
                         seen_byte_starts.insert(cluster_byte_start);
 
-                        let cluster_byte_end = logical_extents
-                            .get(&cluster_byte_start)
-                            .copied()
-                            .unwrap_or(text.len());
+                        let cluster_byte_end = logical_extents.get(&cluster_byte_start).copied().unwrap_or(text.len());
 
                         boundaries.push(ClusterBoundary {
                             byte_start: cluster_byte_start,
@@ -2538,9 +2326,9 @@ impl ClusterBoundary {
                 0,
                 ClusterBoundary {
                     byte_start: 0,
-                    byte_end: logical_extents.get(&0).copied().unwrap_or(text.len()),
+                    byte_end:   logical_extents.get(&0).copied().unwrap_or(text.len()),
                     line_index: 0,
-                    x_logical: 0.0,
+                    x_logical:  0.0,
                 },
             );
         }
@@ -2548,9 +2336,9 @@ impl ClusterBoundary {
         // Add end-of-text sentinel
         boundaries.push(ClusterBoundary {
             byte_start: text.len(),
-            byte_end: text.len(),
+            byte_end:   text.len(),
             line_index: last_line_index,
-            x_logical: last_line_width,
+            x_logical:  last_line_width,
         });
 
         // K2.INV2: Sort boundaries by byte_start for correct caret progression
@@ -2653,11 +2441,7 @@ pub fn hit_test(boundaries: &[ClusterBoundary], lines: &[Line], x: f32, y: f32) 
     }
 
     // Collect boundaries on the target line
-    let line_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| b.line_index == target_line)
-        .collect();
+    let line_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries.iter().enumerate().filter(|(_, b)| b.line_index == target_line).collect();
 
     if line_boundaries.is_empty() {
         // No boundaries on target line - find nearest non-empty line
@@ -2679,11 +2463,7 @@ pub fn hit_test(boundaries: &[ClusterBoundary], lines: &[Line], x: f32, y: f32) 
             }
         }
 
-        let fallback_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.line_index == nearest_line)
-            .collect();
+        let fallback_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries.iter().enumerate().filter(|(_, b)| b.line_index == nearest_line).collect();
 
         if fallback_boundaries.is_empty() {
             return boundaries.first().map(|b| b.byte_start).unwrap_or(0);
@@ -2720,12 +2500,14 @@ fn find_closest_x(line_boundaries: &[(usize, &ClusterBoundary)], x: f32) -> usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::paragraph::{
-        LayoutParams, Paragraph, ParagraphLayoutEngine, Run, ShapedGlyph, TextStyle,
+    use crate::{
+        core::{
+            paragraph::{LayoutParams, Paragraph, ParagraphLayoutEngine, Run, ShapedGlyph, TextStyle},
+            text_engine::TextMetrics,
+            text_shaper::TextShaper,
+        },
+        platform::system_font_provider::load_legacy_embedded_inter,
     };
-    use crate::core::text_engine::TextMetrics;
-    use crate::core::text_shaper::TextShaper;
-    use crate::platform::system_font_provider::load_legacy_embedded_inter;
 
     fn make_test_shaper() -> TextShaper {
         let font_data = load_legacy_embedded_inter().data;
@@ -2741,9 +2523,9 @@ mod tests {
                 font_id: 0,
                 glyphs,
                 metrics: TextMetrics {
-                    ascent: 14.0,
-                    descent: 4.0,
-                    line_gap: 0.0,
+                    ascent:      14.0,
+                    descent:     4.0,
+                    line_gap:    0.0,
                     line_height: 18.0,
                 },
                 width,
@@ -2769,8 +2551,8 @@ mod tests {
                 glyph_id: 100 + i,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: i,
+                advance:  10.0,
+                cluster:  i,
             })
             .collect();
 
@@ -2832,22 +2614,22 @@ mod tests {
                 glyph_id: 200,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 200,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 2,
+                advance:  10.0,
+                cluster:  2,
             },
             ShapedGlyph {
                 glyph_id: 200,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 4,
+                advance:  10.0,
+                cluster:  4,
             },
         ];
 
@@ -2888,8 +2670,8 @@ mod tests {
             glyph_id: 300,
             x_offset: 0.0,
             y_offset: 0.0,
-            advance: 20.0,
-            cluster: 0,
+            advance:  20.0,
+            cluster:  0,
         }];
 
         let line = make_simple_line(glyphs, 0..text_len);
@@ -2916,15 +2698,15 @@ mod tests {
                 glyph_id: 301,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 15.0,
-                cluster: 0,
+                advance:  15.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 302,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 15.0,
-                cluster: 4,
+                advance:  15.0,
+                cluster:  4,
             },
         ];
 
@@ -2933,11 +2715,7 @@ mod tests {
 
         let boundaries = ClusterBoundary::build_from_lines(&lines, text);
 
-        assert_eq!(
-            boundaries.len(),
-            3,
-            "Two emoji should be 2 clusters + sentinel"
-        );
+        assert_eq!(boundaries.len(), 3, "Two emoji should be 2 clusters + sentinel");
         assert_eq!(boundaries[0].byte_start, 0);
         assert_eq!(boundaries[0].byte_end, 4);
         assert_eq!(boundaries[1].byte_start, 4);
@@ -2961,22 +2739,22 @@ mod tests {
                 glyph_id: 100,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 101,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 1,
+                advance:  10.0,
+                cluster:  1,
             },
             ShapedGlyph {
                 glyph_id: 400,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 20.0,
-                cluster: 2,
+                advance:  20.0,
+                cluster:  2,
             },
         ];
 
@@ -3009,29 +2787,29 @@ mod tests {
                 glyph_id: 100,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 101,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 1,
+                advance:  10.0,
+                cluster:  1,
             },
             ShapedGlyph {
                 glyph_id: 102,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 2,
+                advance:  10.0,
+                cluster:  2,
             },
             ShapedGlyph {
                 glyph_id: 103,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 5.0,
-                cluster: 3,
+                advance:  5.0,
+                cluster:  3,
             }, // space
         ];
 
@@ -3041,22 +2819,22 @@ mod tests {
                 glyph_id: 104,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             }, // cluster relative to run
             ShapedGlyph {
                 glyph_id: 105,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 1,
+                advance:  10.0,
+                cluster:  1,
             },
             ShapedGlyph {
                 glyph_id: 106,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 2,
+                advance:  10.0,
+                cluster:  2,
             },
         ];
 
@@ -3092,8 +2870,8 @@ mod tests {
                 glyph_id: 100 + i,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: i,
+                advance:  10.0,
+                cluster:  i,
             })
             .collect();
 
@@ -3116,22 +2894,22 @@ mod tests {
                 glyph_id: 200,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 200,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 2,
+                advance:  10.0,
+                cluster:  2,
             },
             ShapedGlyph {
                 glyph_id: 200,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 4,
+                advance:  10.0,
+                cluster:  4,
             },
         ];
 
@@ -3159,8 +2937,8 @@ mod tests {
                 glyph_id: 100 + i,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: i,
+                advance:  10.0,
+                cluster:  i,
             })
             .collect();
 
@@ -3192,15 +2970,15 @@ mod tests {
                 glyph_id: 100,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 101,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 1,
+                advance:  10.0,
+                cluster:  1,
             },
         ];
 
@@ -3209,15 +2987,15 @@ mod tests {
                 glyph_id: 102,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 0,
+                advance:  10.0,
+                cluster:  0,
             },
             ShapedGlyph {
                 glyph_id: 103,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: 1,
+                advance:  10.0,
+                cluster:  1,
             },
         ];
 
@@ -3249,8 +3027,8 @@ mod tests {
                 glyph_id: 100 + i,
                 x_offset: 0.0,
                 y_offset: 0.0,
-                advance: 10.0,
-                cluster: i,
+                advance:  10.0,
+                cluster:  i,
             })
             .collect();
 
@@ -3260,8 +3038,7 @@ mod tests {
         // Verify x_logical increases monotonically (visual order)
         for i in 1..boundaries.len() {
             assert!(
-                boundaries[i].x_logical >= boundaries[i - 1].x_logical
-                    || boundaries[i].line_index > boundaries[i - 1].line_index,
+                boundaries[i].x_logical >= boundaries[i - 1].x_logical || boundaries[i].line_index > boundaries[i - 1].line_index,
                 "Visual order should be preserved"
             );
         }
@@ -3283,10 +3060,7 @@ mod tests {
         let boundaries = ClusterBoundary::build_from_lines(&lines, text);
 
         // Should have boundaries for each character + sentinel
-        assert!(
-            boundaries.len() >= text.chars().count() + 1,
-            "Should have at least one boundary per char + sentinel"
-        );
+        assert!(boundaries.len() >= text.chars().count() + 1, "Should have at least one boundary per char + sentinel");
 
         // First boundary at 0
         assert_eq!(boundaries[0].byte_start, 0);
@@ -3297,11 +3071,7 @@ mod tests {
         // Verify no overlaps
         for i in 0..boundaries.len() - 1 {
             let b = &boundaries[i];
-            assert!(
-                b.byte_start < b.byte_end
-                    || (b.byte_start == b.byte_end && b.byte_start == text.len()),
-                "Boundary should have valid range"
-            );
+            assert!(b.byte_start < b.byte_end || (b.byte_start == b.byte_end && b.byte_start == text.len()), "Boundary should have valid range");
         }
     }
 
@@ -3319,16 +3089,8 @@ mod tests {
 
         // All byte_start values should be valid UTF-8 boundaries
         for b in &boundaries {
-            assert!(
-                text.is_char_boundary(b.byte_start),
-                "byte_start {} should be char boundary",
-                b.byte_start
-            );
-            assert!(
-                text.is_char_boundary(b.byte_end),
-                "byte_end {} should be char boundary",
-                b.byte_end
-            );
+            assert!(text.is_char_boundary(b.byte_start), "byte_start {} should be char boundary", b.byte_start);
+            assert!(text.is_char_boundary(b.byte_end), "byte_end {} should be char boundary", b.byte_end);
         }
     }
 }

@@ -1,22 +1,29 @@
 //! Mount a read-only ListView backed by a small, immutable file catalog.
 //! Run with `cargo run --example listview_basic`.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::{Flex, Label};
-use halcyon::widgets::list_view::ListView;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::{Column, ColumnId};
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, OrderAccess,
-    OrderRevision, OrderWindow, OrderWindowRequest, UniverseMode, ValueState,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        layout::FlexParams,
+        scroll_container::HorizontalScrollLink,
+        widget::Widget,
+    },
+    prelude::{Flex, Label},
+    widgets::{
+        list_view::ListView,
+        scroll_area::ScrollArea,
+        tabular_view::{
+            column::{Column, ColumnId},
+            data_adapter::{
+                CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest,
+                UniverseMode, ValueState,
+            },
+            row::RowId,
+        },
+    },
 };
-use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 const NAME: ColumnId = ColumnId::from_raw(1);
 const KIND: ColumnId = ColumnId::from_raw(2);
@@ -34,12 +41,7 @@ const FILES: [(RowId, &str, &str, &str); 12] = [
     (RowId::from_raw(177), "palette.json", "JSON", "1 KB"),
     (RowId::from_raw(265), "draft.pdf", "PDF", "240 KB"),
     (RowId::from_raw(187), "preview.jpg", "Image", "95 KB"),
-    (
-        RowId::from_raw(318),
-        "settings.toml",
-        "Configuration",
-        "3 KB",
-    ),
+    (RowId::from_raw(318), "settings.toml", "Configuration", "3 KB"),
     (RowId::from_raw(195), "index.html", "Web page", "5 KB"),
     (RowId::from_raw(321), "archive.zip", "Archive", "1 MB"),
 ];
@@ -112,23 +114,19 @@ impl DataSource for FileSource {
 fn main() {
     App::new(AppConfig::new("Halcyon - ListView Basics").with_size(640.0, 400.0)).run(FileList {
         placeholder: Label::new(""),
-        rebuild: true,
+        rebuild:     true,
     });
 }
 
 struct FileList {
     placeholder: Label,
-    rebuild: bool,
+    rebuild:     bool,
 }
 
 impl Screen for FileList {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let mut list = ListView::new(FileSource);
-        for (title, id, width) in [
-            ("Name", NAME, 320.0),
-            ("Kind", KIND, 150.0),
-            ("Size", SIZE, 100.0),
-        ] {
+        for (title, id, width) in [("Name", NAME, 320.0), ("Kind", KIND, 150.0), ("Size", SIZE, 100.0)] {
             list.add_column_raw(title, Column::with_id(id, width).with_sortable(false));
         }
         list.finalize_config();

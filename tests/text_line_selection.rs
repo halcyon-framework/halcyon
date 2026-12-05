@@ -1,8 +1,6 @@
 // SPEC-HAL-052 Stage 5: Line Selection Tests
 
-use halcyon::core::editing::{
-    ClusterBoundary, LineBoundary, find_line_boundary, line_drag_update, triple_click_selection,
-};
+use halcyon::core::editing::{ClusterBoundary, LineBoundary, find_line_boundary, line_drag_update, triple_click_selection};
 
 // ============================================================================
 // Test Helpers
@@ -14,17 +12,17 @@ fn make_single_line_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -39,9 +37,9 @@ fn make_multiline_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
         for (i, _) in line_text.char_indices() {
             boundaries.push(ClusterBoundary {
                 byte_start: byte_offset + i,
-                byte_end: byte_offset + i + 1,
+                byte_end:   byte_offset + i + 1,
                 line_index: line_idx,
-                x_logical: i as f32 * 10.0,
+                x_logical:  i as f32 * 10.0,
             });
         }
         byte_offset += line_text.len();
@@ -51,9 +49,9 @@ fn make_multiline_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
     let last_line_idx = if lines.is_empty() { 0 } else { lines.len() - 1 };
     boundaries.push(ClusterBoundary {
         byte_start: byte_offset,
-        byte_end: byte_offset,
+        byte_end:   byte_offset,
         line_index: last_line_idx,
-        x_logical: 0.0,
+        x_logical:  0.0,
     });
 
     boundaries
@@ -65,11 +63,7 @@ fn make_utf8_boundaries(text: &str, line_index: usize) -> Vec<ClusterBoundary> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
 
     for (i, (byte_start, _)) in chars.iter().enumerate() {
-        let byte_end = if i + 1 < chars.len() {
-            chars[i + 1].0
-        } else {
-            text.len()
-        };
+        let byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { text.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -371,11 +365,7 @@ fn test_utf8_multiline() {
     let line0 = "Привет";
     let chars0: Vec<(usize, char)> = line0.char_indices().collect();
     for (i, (byte_start, _)) in chars0.iter().enumerate() {
-        let byte_end = if i + 1 < chars0.len() {
-            chars0[i + 1].0
-        } else {
-            line0.len()
-        };
+        let byte_end = if i + 1 < chars0.len() { chars0[i + 1].0 } else { line0.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -389,11 +379,7 @@ fn test_utf8_multiline() {
     let base_offset = line0.len();
     let chars1: Vec<(usize, char)> = line1.char_indices().collect();
     for (i, (byte_start, _)) in chars1.iter().enumerate() {
-        let byte_end = if i + 1 < chars1.len() {
-            base_offset + chars1[i + 1].0
-        } else {
-            base_offset + line1.len()
-        };
+        let byte_end = if i + 1 < chars1.len() { base_offset + chars1[i + 1].0 } else { base_offset + line1.len() };
         boundaries.push(ClusterBoundary {
             byte_start: base_offset + *byte_start,
             byte_end,
@@ -405,9 +391,9 @@ fn test_utf8_multiline() {
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: line0.len() + line1.len(),
-        byte_end: line0.len() + line1.len(),
+        byte_end:   line0.len() + line1.len(),
         line_index: 1,
-        x_logical: 0.0,
+        x_logical:  0.0,
     });
 
     // Test line 0

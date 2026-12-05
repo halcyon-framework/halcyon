@@ -27,26 +27,23 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::composite_text_edit::{
-    CompositeEditOperation, CompositeEditReply, CompositeEditorId,
-};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
-};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, RoundedCorners, ZIndex};
-use crate::core::paragraph::TextAlign;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::form_binder::{BindingKey, ChangeWriter};
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::composite_edit_host::{
-    CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
-    CompositeHostStep,
+use crate::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        composite_text_edit::{CompositeEditOperation, CompositeEditReply, CompositeEditorId},
+        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        paint::{LAYER_CONTENT, RoundedCorners, ZIndex},
+        paragraph::TextAlign,
+        text_engine::compute_control_text_baseline_y,
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::form_binder::{BindingKey, ChangeWriter},
+    utils::id::WidgetInternalId,
+    widgets::composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
 };
 
 const SPIN_BOX_TEXT_LAYER: ZIndex = LAYER_CONTENT + 5;
@@ -58,9 +55,9 @@ const SPIN_BOX_TEXT_LAYER: ZIndex = LAYER_CONTENT + 5;
 /// SpinBox state vector.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpinBoxState {
-    pub value: i64,
+    pub value:    i64,
     pub disabled: bool,
-    pub focused: bool,
+    pub focused:  bool,
 }
 
 /// Semantic events for the SpinBox — closed set.
@@ -77,8 +74,8 @@ pub enum SpinBoxEvent {
 /// Domain specification for the SpinBox.
 #[derive(Copy, Clone, Debug)]
 pub struct SpinBoxDomain {
-    pub min: Option<i64>,
-    pub max: Option<i64>,
+    pub min:  Option<i64>,
+    pub max:  Option<i64>,
     pub step: i64,
 }
 
@@ -106,11 +103,7 @@ impl SpinBoxDomain {
 ///
 /// Returns `Some(new_value)` when value actually changes.
 /// Returns `None` otherwise.
-pub fn reduce_spin_box(
-    state: &mut SpinBoxState,
-    event: SpinBoxEvent,
-    domain: &SpinBoxDomain,
-) -> Option<i64> {
+pub fn reduce_spin_box(state: &mut SpinBoxState, event: SpinBoxEvent, domain: &SpinBoxDomain) -> Option<i64> {
     // INV-F1: Disabled is absolute — no emission, no value change.
     if state.disabled {
         return None;
@@ -171,53 +164,53 @@ enum HitRegion {
 /// SPEC-HAL-212 INV-A1: Value is external (application-owned).
 /// SPEC-HAL-212 INV-G1: Emits via ChangeWriter::set_f32.
 pub struct SpinBox {
-    id: WidgetInternalId,
-    state: SpinBoxState,
-    domain: SpinBoxDomain,
+    id:                          WidgetInternalId,
+    state:                       SpinBoxState,
+    domain:                      SpinBoxDomain,
     /// SPEC-HAL-208: Owned label text. Visual only (INV-D2).
-    label: Option<String>,
+    label:                       Option<String>,
     /// Pre-formatted value text. Updated on value change (INV-H2: no per-frame allocation).
-    value_text: String,
+    value_text:                  String,
     /// Callback invoked on value change.
-    on_value_changed: Option<Box<dyn FnMut(i64)>>,
+    on_value_changed:            Option<Box<dyn FnMut(i64)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding: Option<(BindingKey, ChangeWriter)>,
+    binding:                     Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
-    layout_bounds: Size,
+    layout_bounds:               Size,
     /// Cached button width from layout (no theme access in EventContext).
-    cached_button_width: f32,
+    cached_button_width:         f32,
     /// Cached total control width (buttons + value, excluding label).
-    cached_control_width: f32,
+    cached_control_width:        f32,
     /// Cached value region width from layout (content-aware).
     /// Paint MUST use this, not geom.value_width — SPEC-PM-009.
-    cached_value_width: f32,
+    cached_value_width:          f32,
     /// Cached font size from layout (EventContext has no theme).
-    cached_font_size: f32,
+    cached_font_size:            f32,
     /// Cached TextField padding_x from layout (EventContext has no theme).
     cached_text_field_padding_x: f32,
     /// Currently pressed region (for press/release semantics). INV-D3.
-    pressed_region: Option<HitRegion>,
-    hover_t: Cell<f32>,
-    cell_hovered: bool,
-    hover_anim: Cell<Option<TransitionHandle>>,
-    focus_t: Cell<f32>,
-    focus_anim: Cell<Option<TransitionHandle>>,
+    pressed_region:              Option<HitRegion>,
+    hover_t:                     Cell<f32>,
+    cell_hovered:                bool,
+    hover_anim:                  Cell<Option<TransitionHandle>>,
+    focus_t:                     Cell<f32>,
+    focus_anim:                  Cell<Option<TransitionHandle>>,
     /// Tree-owned direct editor relation and source-qualified draft projection.
-    editing_field: CompositeEditorState,
+    editing_field:               CompositeEditorState,
     /// Whether we're in direct-edit mode.
-    editing: bool,
+    editing:                     bool,
     /// Value when editing started (for revert on Escape).
-    edit_start_value: i64,
+    edit_start_value:            i64,
     /// SPEC-HAL-260A §6.3: fired when an edit cycle ends with a successful
     /// commit (direct-edit Enter, or `force_commit` while in editing mode).
     /// Per-step Increment/Decrement do NOT fire this — they use the
     /// existing `on_value_changed` callback (INV-C1).
-    on_commit: Option<Box<dyn Fn(i64)>>,
+    on_commit:                   Option<Box<dyn Fn(i64)>>,
     /// SPEC-HAL-260A §6.3: fired when the user cancels the direct-edit
     /// cycle via Escape. Not fired from internal `cancel_edit` invocations
     /// triggered by blur, capture-leave, or +/- button presses during
     /// editing — those are state cleanup, not user-explicit cancel intent.
-    on_cancel: Option<Box<dyn Fn()>>,
+    on_cancel:                   Option<Box<dyn Fn()>>,
 }
 
 pub(crate) enum CompositeSpinContinuation {
@@ -228,12 +221,10 @@ pub(crate) enum CompositeSpinContinuation {
 }
 
 impl SpinBox {
-    pub(crate) fn cell_editor_visual_facts(
-        &self,
-    ) -> crate::core::appearance::CellEditorVisualFacts {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: self.state.disabled,
-            hovered: self.cell_hovered,
+            hovered:  self.cell_hovered,
         }
     }
 
@@ -266,7 +257,7 @@ impl SpinBox {
     }
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
-            enabled: !self.state.disabled,
+            enabled:   !self.state.disabled,
             read_only: false,
         }
     }
@@ -275,19 +266,11 @@ impl SpinBox {
     }
 
     fn forward_edit(&self, cx: &mut EventContext) -> bool {
-        cx.request_composite_edit(
-            CompositeEditOperation::ForwardCurrentInput,
-            CompositeHostContinuation::Spin(CompositeSpinContinuation::Input),
-        )
-        .is_ok()
+        cx.request_composite_edit(CompositeEditOperation::ForwardCurrentInput, CompositeHostContinuation::Spin(CompositeSpinContinuation::Input))
+            .is_ok()
     }
 
-    pub(crate) fn resume_composite(
-        &mut self,
-        cx: &mut EventContext,
-        continuation: CompositeSpinContinuation,
-        reply: CompositeEditReply,
-    ) -> CompositeHostStep {
+    pub(crate) fn resume_composite(&mut self, cx: &mut EventContext, continuation: CompositeSpinContinuation, reply: CompositeEditReply) -> CompositeHostStep {
         if matches!(continuation, CompositeSpinContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
         }
@@ -298,9 +281,7 @@ impl SpinBox {
             if matches!(continuation, CompositeSpinContinuation::Entry) {
                 self.editing = false;
             }
-            return CompositeHostStep::Done {
-                handled: reply.handled,
-            };
+            return CompositeHostStep::Done { handled: reply.handled };
         }
         match continuation {
             CompositeSpinContinuation::Commit { release } => {
@@ -313,9 +294,7 @@ impl SpinBox {
                 CompositeHostStep::Done { handled: true }
             }
             CompositeSpinContinuation::Entry => CompositeHostStep::Done { handled: true },
-            CompositeSpinContinuation::Input => CompositeHostStep::Done {
-                handled: reply.handled,
-            },
+            CompositeSpinContinuation::Input => CompositeHostStep::Done { handled: reply.handled },
             CompositeSpinContinuation::Retire => unreachable!(),
         }
     }
@@ -323,42 +302,39 @@ impl SpinBox {
     /// Create a new SpinBox with step=1, no bounds.
     pub fn new() -> Self {
         let mut s = Self {
-            id: WidgetInternalId::new(),
-            state: SpinBoxState {
-                value: 0,
+            id:                          WidgetInternalId::new(),
+            state:                       SpinBoxState {
+                value:    0,
                 disabled: false,
-                focused: false,
+                focused:  false,
             },
-            domain: SpinBoxDomain {
-                min: None,
-                max: None,
+            domain:                      SpinBoxDomain {
+                min:  None,
+                max:  None,
                 step: 1,
             },
-            label: None,
-            value_text: String::new(),
-            on_value_changed: None,
-            binding: None,
-            layout_bounds: Size::zero(),
-            cached_button_width: 0.0,
-            cached_control_width: 0.0,
-            cached_value_width: 0.0,
+            label:                       None,
+            value_text:                  String::new(),
+            on_value_changed:            None,
+            binding:                     None,
+            layout_bounds:               Size::zero(),
+            cached_button_width:         0.0,
+            cached_control_width:        0.0,
+            cached_value_width:          0.0,
             // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
-            cached_font_size: 13.0,
+            cached_font_size:            13.0,
             cached_text_field_padding_x: 0.0,
-            pressed_region: None,
-            hover_t: Cell::new(0.0),
-            cell_hovered: false,
-            hover_anim: Cell::new(None),
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
-            editing_field: CompositeEditorState::new(
-                TextAlign::Center,
-                CompositeEditorFilter::Integer,
-            ),
-            editing: false,
-            edit_start_value: 0,
-            on_commit: None,
-            on_cancel: None,
+            pressed_region:              None,
+            hover_t:                     Cell::new(0.0),
+            cell_hovered:                false,
+            hover_anim:                  Cell::new(None),
+            focus_t:                     Cell::new(0.0),
+            focus_anim:                  Cell::new(None),
+            editing_field:               CompositeEditorState::new(TextAlign::Center, CompositeEditorFilter::Integer),
+            editing:                     false,
+            edit_start_value:            0,
+            on_commit:                   None,
+            on_cancel:                   None,
         };
         s.update_value_text();
         s
@@ -513,7 +489,7 @@ impl SpinBox {
         if cx
             .request_composite_edit(
                 CompositeEditOperation::SeedForEntry {
-                    text: self.value_text.clone(),
+                    text:       self.value_text.clone(),
                     select_all: true,
                 },
                 CompositeHostContinuation::Spin(CompositeSpinContinuation::Entry),
@@ -566,9 +542,7 @@ impl SpinBox {
         }
         if local_x < self.cached_button_width {
             Some(HitRegion::Decrement)
-        } else if local_x >= self.cached_control_width - self.cached_button_width
-            && local_x < self.cached_control_width
-        {
+        } else if local_x >= self.cached_control_width - self.cached_button_width && local_x < self.cached_control_width {
             Some(HitRegion::Increment)
         } else if local_x < self.cached_control_width {
             Some(HitRegion::Value)
@@ -594,46 +568,27 @@ impl WidgetDowncast for SpinBox {
 }
 
 impl Widget for SpinBox {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
-        let integrated = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let control_budget = if integrated && constraints.max_width.is_finite() {
-            let label = self.label.as_ref().map_or(0.0, |text| {
-                cx.text_engine
-                    .measure(text, cx.theme.typography.font_size)
-                    .0
-                    + geom.label_gap
-            });
+            let label = self
+                .label
+                .as_ref()
+                .map_or(0.0, |text| cx.text_engine.measure(text, cx.theme.typography.font_size).0 + geom.label_gap);
             Some((constraints.max_width - label).max(0.0))
         } else {
             None
         };
-        let button_width = control_budget.map_or(geom.button_width, |width| {
-            geom.button_width.min(width * 0.5)
-        });
+        let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
         let height_font_size = if self.label.is_some() {
-            cx.theme
-                .typography
-                .input_font_size
-                .max(cx.theme.typography.font_size)
+            cx.theme.typography.input_font_size.max(cx.theme.typography.font_size)
         } else {
             cx.theme.typography.input_font_size
         };
         let metrics = cx.text_engine.font_metrics(height_font_size);
-        let line_height = crate::core::text_engine::compute_control_line_height(
-            cx.theme.typography.line_height,
-            &metrics,
-            cx.theme.typography.baseline_offset,
-        );
-        let height = geom
-            .height
-            .max(line_height + 2.0 * cx.theme.geometry.text_field.padding_y);
+        let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+        let height = geom.height.max(line_height + 2.0 * cx.theme.geometry.text_field.padding_y);
 
         // Content-aware value area: fits the widest formatted value in the
         // [min..max] range so a SpinBox in a tight Flex row (grow=0) doesn't
@@ -645,11 +600,7 @@ impl Widget for SpinBox {
             (Some(lo), Some(hi)) => {
                 let lo_text = format!("{}", lo);
                 let hi_text = format!("{}", hi);
-                if hi_text.len() >= lo_text.len() {
-                    hi_text
-                } else {
-                    lo_text
-                }
+                if hi_text.len() >= lo_text.len() { hi_text } else { lo_text }
             }
             (Some(v), None) | (None, Some(v)) => format!("{}", v),
             (None, None) => self.value_text.clone(),
@@ -660,12 +611,8 @@ impl Widget for SpinBox {
             cx.text_engine.measure(&widest_value_text, font_size).0
         };
         let floor_w = cx.text_engine.measure("999", font_size).0;
-        let natural_value_width = (widest_text_w + padding_x * 2.0)
-            .max(floor_w + padding_x * 2.0)
-            .max(geom.value_width);
-        let value_width = control_budget.map_or(natural_value_width, |width| {
-            (width - 2.0 * button_width).max(0.0)
-        });
+        let natural_value_width = (widest_text_w + padding_x * 2.0).max(floor_w + padding_x * 2.0).max(geom.value_width);
+        let value_width = control_budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
 
         let control_width = button_width + value_width + button_width;
 
@@ -690,8 +637,7 @@ impl Widget for SpinBox {
         self.layout_bounds = Size::new(width, height);
 
         let tf_constraints = Constraints::tight(Size::new(value_width, height));
-        self.editing_field
-            .layout(cx, tf_constraints, button_width, 0.0);
+        self.editing_field.layout(cx, tf_constraints, button_width, 0.0);
 
         LayoutResult::fit(self.layout_bounds)
     }
@@ -747,34 +693,18 @@ impl Widget for SpinBox {
         };
         let field_style = theme.input_chrome(field_state);
         let field_chrome = field_style.chrome;
-        let button_state = if disabled {
-            ControlChromeState::Disabled
-        } else {
-            ControlChromeState::Idle
-        };
+        let button_state = if disabled { ControlChromeState::Disabled } else { ControlChromeState::Idle };
         let button_bg = theme
-            .control_chrome(
-                ControlChromeCategory::RaisedClickable,
-                button_state,
-                ControlValidationState::Neutral,
-            )
+            .control_chrome(ControlChromeCategory::RaisedClickable, button_state, ControlValidationState::Neutral)
             .fill
             .unwrap_or(theme.colors.controls.background);
         let pressed_bg = self.pressed_region.map(|_| {
             theme
-                .control_chrome(
-                    ControlChromeCategory::RaisedClickable,
-                    ControlChromeState::Pressed,
-                    ControlValidationState::Neutral,
-                )
+                .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Pressed, ControlValidationState::Neutral)
                 .fill
                 .unwrap_or(theme.colors.controls.background_pressed)
         });
-        let field_radius = theme.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            theme.geometry.text_field.radius,
-            false,
-        );
+        let field_radius = theme.chrome_radius(ControlChromeCategory::RecessedEditable, theme.geometry.text_field.radius, false);
 
         // Zone geometry (already have button_width, value_width from geom)
         let dec_x = bx;
@@ -783,36 +713,32 @@ impl Widget for SpinBox {
         let dec_w = val_x - dec_x;
         let inc_w = br - inc_x;
 
-        let cell_integrated = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let cell_integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let defaults = theme.stock_material_colors();
         let shell_style = theme.input_chrome(button_state);
         let recipe = (!cell_integrated
             && theme.colors.controls.background == defaults.controls.background
             && theme.colors.surfaces.content == defaults.surfaces.content)
-            .then(|| theme.input_surface_recipe(&shell_style)).flatten();
+            .then(|| theme.input_surface_recipe(&shell_style))
+            .flatten();
         if cell_integrated {
             cx.scene.begin_clip(rect, None);
-            cx.scene.push_rect(
-                rect,
-                field_chrome.fill.unwrap_or(theme.colors.surfaces.content),
-                2,
-                None,
-            );
+            cx.scene.push_rect(rect, field_chrome.fill.unwrap_or(theme.colors.surfaces.content), 2, None);
             let affordance = (field_state == ControlChromeState::Idle
                 && !cx.is_focused()
                 && cx.appearance_facts().is_none_or(|facts| !facts.pointer_captured())
                 && !self.editing
                 && !self.cell_hovered
                 && self.pressed_region.is_none())
-                .then(|| theme.integrated_input_affordance(&field_style))
-                .flatten();
+            .then(|| theme.integrated_input_affordance(&field_style))
+            .flatten();
             for compartment in [
                 RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
                 RectF::new(inc_x, by + one_px, inc_w - one_px, bh - 2.0 * one_px),
             ] {
                 if let Some(gradient) = &affordance
-                    && compartment.width > 0.0 && compartment.height > 0.0
+                    && compartment.width > 0.0
+                    && compartment.height > 0.0
                 {
                     cx.scene.push_gradient_rect(compartment, 0.0, gradient, LAYER_CONTENT + 1, None);
                 } else {
@@ -821,7 +747,11 @@ impl Widget for SpinBox {
             }
         } else if let Some(recipe) = &recipe {
             let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(
-                cx, RectF::new(rect.x, rect.y, control_width, rect.height), &shell_style, false, Some(recipe),
+                cx,
+                RectF::new(rect.x, rect.y, control_width, rect.height),
+                &shell_style,
+                false,
+                Some(recipe),
             );
             if face.width > 0.0 && face.height > 0.0 {
                 cx.scene.begin_clip(face, Some(RoundedCorners::uniform(radius)));
@@ -831,11 +761,12 @@ impl Widget for SpinBox {
                 ] {
                     let compartment = RectF::new(left, face.y, (right - left).max(0.0), face.height);
                     if let Some(compartment) = compartment.intersection(&face) {
-                        if self.pressed_region == Some(region) && let Some(color) = pressed_bg {
+                        if self.pressed_region == Some(region)
+                            && let Some(color) = pressed_bg
+                        {
                             cx.scene.push_rect(compartment, color, LAYER_CONTENT + 4, None);
                         } else {
-                            cx.scene.push_gradient_rect(compartment, 0.0, &recipe.affordance,
-                                LAYER_CONTENT + 4, None);
+                            cx.scene.push_gradient_rect(compartment, 0.0, &recipe.affordance, LAYER_CONTENT + 4, None);
                         }
                         let divider = RectF::new(seam, face.y, one_px, face.height);
                         if let Some(divider) = divider.intersection(&compartment) {
@@ -852,8 +783,12 @@ impl Widget for SpinBox {
                 let right = snap_to_physical(inc_x - padding, scale).min(face.right());
                 let height = snap_to_physical(cue.focus_width, scale).max(one_px).min(face.height);
                 if right > left && height > 0.0 {
-                    cx.scene.push_rect(RectF::new(left, face.bottom() - height, right - left, height),
-                        cue.focus_color, crate::core::paint::LAYER_FOCUS + 1, None);
+                    cx.scene.push_rect(
+                        RectF::new(left, face.bottom() - height, right - left, height),
+                        cue.focus_color,
+                        crate::core::paint::LAYER_FOCUS + 1,
+                        None,
+                    );
                 }
             }
         } else {
@@ -867,34 +802,15 @@ impl Widget for SpinBox {
                 }
                 let radius = field_radius.clamp(0.0, width.min(bh) * 0.5);
                 let corners = |r| {
-                    if leading {
-                        RoundedCorners::new(r, 0.0, r, 0.0)
-                    } else {
-                        RoundedCorners::new(0.0, r, 0.0, r)
-                    }
+                    if leading { RoundedCorners::new(r, 0.0, r, 0.0) } else { RoundedCorners::new(0.0, r, 0.0, r) }
                 };
-                cx.scene.push_rounded_rect(
-                    RectF::new(x, by, width, bh),
-                    border,
-                    corners(radius),
-                    LAYER_CONTENT,
-                    None,
-                );
+                cx.scene
+                    .push_rounded_rect(RectF::new(x, by, width, bh), border, corners(radius), LAYER_CONTENT, None);
                 // The fill reaches the numeric field edge, which owns the internal seam.
-                let face = RectF::new(
-                    if leading { x + one_px } else { x },
-                    by + one_px,
-                    (width - one_px).max(0.0),
-                    (bh - 2.0 * one_px).max(0.0),
-                );
+                let face = RectF::new(if leading { x + one_px } else { x }, by + one_px, (width - one_px).max(0.0), (bh - 2.0 * one_px).max(0.0));
                 let fill = if pressed { pressed_bg.unwrap_or(button_bg) } else { button_bg };
-                cx.scene.push_rounded_rect(
-                    face,
-                    fill,
-                    corners((radius - one_px).max(0.0)),
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene
+                    .push_rounded_rect(face, fill, corners((radius - one_px).max(0.0)), LAYER_CONTENT + 1, None);
             }
         }
 
@@ -908,9 +824,7 @@ impl Widget for SpinBox {
         }
 
         // The integrated path keeps its flat pressed feedback.
-        if cell_integrated
-            && let (Some(region), Some(pressed_bg)) = (self.pressed_region, pressed_bg)
-        {
+        if cell_integrated && let (Some(region), Some(pressed_bg)) = (self.pressed_region, pressed_bg) {
             match region {
                 HitRegion::Decrement => {
                     let r = RectF::new(dec_x, by, dec_w, bh);
@@ -925,11 +839,7 @@ impl Widget for SpinBox {
         }
 
         // Symbol colors
-        let sym_color = if self.state.disabled {
-            theme.colors.typography.muted
-        } else {
-            theme.colors.typography.primary
-        };
+        let sym_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
         let sym_width = button_width * 0.4;
         let sym_thickness = 2.0_f32;
         let symbol_layer = if recipe.is_some() { LAYER_CONTENT + 6 } else { 6 };
@@ -938,12 +848,7 @@ impl Widget for SpinBox {
         let dec_center_x = rect.x + button_width * 0.5;
         let dec_center_y = rect.y + rect.height * 0.5;
         cx.scene.push_rect(
-            RectF::new(
-                dec_center_x - sym_width * 0.5,
-                dec_center_y - sym_thickness * 0.5,
-                sym_width,
-                sym_thickness,
-            ),
+            RectF::new(dec_center_x - sym_width * 0.5, dec_center_y - sym_thickness * 0.5, sym_width, sym_thickness),
             sym_color,
             symbol_layer,
             None,
@@ -954,24 +859,14 @@ impl Widget for SpinBox {
         let inc_center_y = rect.y + rect.height * 0.5;
         // Horizontal bar
         cx.scene.push_rect(
-            RectF::new(
-                inc_center_x - sym_width * 0.5,
-                inc_center_y - sym_thickness * 0.5,
-                sym_width,
-                sym_thickness,
-            ),
+            RectF::new(inc_center_x - sym_width * 0.5, inc_center_y - sym_thickness * 0.5, sym_width, sym_thickness),
             sym_color,
             symbol_layer,
             None,
         );
         // Vertical bar
         cx.scene.push_rect(
-            RectF::new(
-                inc_center_x - sym_thickness * 0.5,
-                inc_center_y - sym_width * 0.5,
-                sym_thickness,
-                sym_width,
-            ),
+            RectF::new(inc_center_x - sym_thickness * 0.5, inc_center_y - sym_width * 0.5, sym_thickness, sym_width),
             sym_color,
             symbol_layer,
             None,
@@ -980,13 +875,7 @@ impl Widget for SpinBox {
         // Value text (centered in value region) — or embedded TextField when editing.
         let font_size = theme.typography.input_font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y
-            + compute_control_text_baseline_y(
-                rect.height,
-                metrics.ascent,
-                metrics.descent,
-                theme.typography.baseline_offset,
-            );
+        let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
         let value_region_x = rect.x + button_width;
         // Focus ring on the value field area only, not full widget
         let field_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
@@ -996,19 +885,8 @@ impl Widget for SpinBox {
             let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
             let text_y = baseline_y - metrics.ascent;
             let text_x = value_region_x + (value_width - text_w) * 0.5;
-            let value_color = if self.state.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine.draw(
-                &run,
-                text_x,
-                text_y,
-                value_color,
-                SPIN_BOX_TEXT_LAYER,
-                cx.scene,
-            );
+            let value_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            cx.text_engine.draw(&run, text_x, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
         }
 
         // SPEC-HAL-208: Paint label text after control
@@ -1019,37 +897,19 @@ impl Widget for SpinBox {
             } else {
                 // The natural numeric control keeps its geometry. Only the
                 // remaining allocated width belongs to the standalone caption.
-                RectF::new(label_x, rect.y, (rect.right() - label_x).max(0.0), rect.height)
-                    .intersection(&cx.authoritative_rect_for_paint().unwrap_or(rect))
+                RectF::new(label_x, rect.y, (rect.right() - label_x).max(0.0), rect.height).intersection(&cx.authoritative_rect_for_paint().unwrap_or(rect))
             };
             if cell_integrated || label_clip.is_some() {
                 let font_size = theme.typography.font_size;
                 let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        rect.height,
-                        metrics.ascent,
-                        metrics.descent,
-                        theme.typography.baseline_offset,
-                    );
+                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let run = cx.text_engine.shape(label_text, font_size);
                 let label_y = baseline_y - metrics.ascent;
-                let label_color = if self.state.disabled {
-                    theme.colors.typography.muted
-                } else {
-                    theme.colors.typography.primary
-                };
+                let label_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
                 if let Some(clip) = label_clip {
                     cx.scene.begin_clip(clip, None);
                 }
-                cx.text_engine.draw(
-                    &run,
-                    label_x,
-                    label_y,
-                    label_color,
-                    SPIN_BOX_TEXT_LAYER,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, label_x, label_y, label_color, SPIN_BOX_TEXT_LAYER, cx.scene);
                 if label_clip.is_some() {
                     cx.scene.end_clip();
                 }
@@ -1057,12 +917,7 @@ impl Widget for SpinBox {
         }
 
         // Focus ring on the value field area only, not full widget
-        if recipe.is_none() && !cell_integrated
-            && !matches!(
-                field_state,
-                ControlChromeState::Focused | ControlChromeState::Captured
-            )
-        {
+        if recipe.is_none() && !cell_integrated && !matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
             let focus_t = self.focus_t.get();
             if focus_t > 0.001 {
                 cx.scene.push_border_rounded_rect(
@@ -1117,9 +972,7 @@ impl Widget for SpinBox {
                         KeyCode::Enter => {
                             let _ = cx.request_composite_edit(
                                 CompositeEditOperation::ObserveAndActivity,
-                                CompositeHostContinuation::Spin(
-                                    CompositeSpinContinuation::Commit { release: true },
-                                ),
+                                CompositeHostContinuation::Spin(CompositeSpinContinuation::Commit { release: true }),
                             );
                             return true;
                         }
@@ -1145,25 +998,16 @@ impl Widget for SpinBox {
             Event::Pointer(pe) => {
                 let (local_x, local_y) = pe.local_pos;
                 let inside_y = local_y >= 0.0 && local_y <= self.layout_bounds.height;
-                let region = if inside_y {
-                    self.hit_region(local_x)
-                } else {
-                    None
-                };
+                let region = if inside_y { self.hit_region(local_x) } else { None };
 
                 match pe.kind {
                     // Double-click on value area enters edit mode.
-                    PointerEventKind::DoubleClick
-                        if region == Some(HitRegion::Value)
-                            && pe.button == Some(PointerButton::Primary) =>
-                    {
+                    PointerEventKind::DoubleClick if region == Some(HitRegion::Value) && pe.button == Some(PointerButton::Primary) => {
                         self.on_semantic_event(SpinBoxEvent::FocusGain);
                         self.enter_edit_mode(cx);
                         true
                     }
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick => {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
@@ -1237,10 +1081,7 @@ impl Widget for SpinBox {
             // INV-E2: Modifier keys inert (no shift/ctrl handling).
             Event::Key(ke) if ke.is_down => {
                 // Enter / F2 on focused (not editing) → enter edit mode.
-                if !self.editing
-                    && self.state.focused
-                    && (ke.key_code == KeyCode::Enter || ke.key_code == KeyCode::F2)
-                {
+                if !self.editing && self.state.focused && (ke.key_code == KeyCode::Enter || ke.key_code == KeyCode::F2) {
                     self.enter_edit_mode(cx);
                     return true;
                 }
@@ -1268,11 +1109,7 @@ impl Widget for SpinBox {
                     }
                     _ => {}
                 }
-                if self.editing {
-                    self.forward_edit(cx)
-                } else {
-                    false
-                }
+                if self.editing { self.forward_edit(cx) } else { false }
             }
             _ => {
                 if self.editing {
@@ -1295,10 +1132,10 @@ impl Widget for SpinBox {
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SpinBoxEvent::FocusGain);
         let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
+            from:     self.focus_t.get(),
+            to:       1.0,
             duration: 0.08,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
@@ -1314,19 +1151,16 @@ impl Widget for SpinBox {
         if self.editing {
             self.cancel_edit();
         }
-        let _ = cx.request_composite_edit(
-            CompositeEditOperation::RetireDelegation,
-            CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire),
-        );
+        let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire));
         if self.state.disabled {
             return;
         }
         self.on_semantic_event(SpinBoxEvent::FocusLoss);
         let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
+            from:     self.focus_t.get(),
+            to:       0.0,
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
@@ -1340,12 +1174,7 @@ impl Widget for SpinBox {
         false
     }
 
-    fn on_pointer_capture_cancel(
-        &mut self,
-        _: &mut EventContext,
-        _: crate::core::event::PointerId,
-        _: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, _: &mut EventContext, _: crate::core::event::PointerId, _: crate::core::event::CancellationReason) {
         self.pressed_region = None;
     }
 
@@ -1355,10 +1184,10 @@ impl Widget for SpinBox {
         }
         self.cell_hovered = true;
         let anim = Animation {
-            from: self.hover_t.get(),
-            to: 1.0,
+            from:     self.hover_t.get(),
+            to:       1.0,
             duration: 0.08,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
@@ -1371,10 +1200,10 @@ impl Widget for SpinBox {
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
         let anim = Animation {
-            from: self.hover_t.get(),
-            to: 0.0,
+            from:     self.hover_t.get(),
+            to:       0.0,
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
@@ -1391,21 +1220,16 @@ impl Widget for SpinBox {
         self.focus_anim.set(None);
     }
 
-    fn touch_target(
-        &self,
-        hit: crate::core::event::TouchHit,
-    ) -> Option<crate::core::event::TouchTarget> {
+    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
         use crate::core::event::TouchTarget;
-        if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y)
-        {
+        if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y) {
             return None;
         }
-        self.hit_region(hit.local_position.x)
-            .map(|region| match region {
-                HitRegion::Increment => TouchTarget::Increment,
-                HitRegion::Decrement => TouchTarget::Decrement,
-                HitRegion::Value => TouchTarget::Editor,
-            })
+        self.hit_region(hit.local_position.x).map(|region| match region {
+            HitRegion::Increment => TouchTarget::Increment,
+            HitRegion::Decrement => TouchTarget::Decrement,
+            HitRegion::Value => TouchTarget::Editor,
+        })
     }
 
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
@@ -1416,9 +1240,7 @@ impl Widget for SpinBox {
         match tap.target {
             TouchTarget::Editor => cx
                 .request_composite_edit(
-                    CompositeEditOperation::PlaceTouchCaret {
-                        local_x: tap.local_position.x,
-                    },
+                    CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
                     CompositeHostContinuation::Spin(CompositeSpinContinuation::Input),
                 )
                 .is_ok(),
@@ -1426,11 +1248,7 @@ impl Widget for SpinBox {
                 if self.editing {
                     self.cancel_edit();
                 }
-                self.on_semantic_event(if tap.target == TouchTarget::Increment {
-                    SpinBoxEvent::Increment
-                } else {
-                    SpinBoxEvent::Decrement
-                });
+                self.on_semantic_event(if tap.target == TouchTarget::Increment { SpinBoxEvent::Increment } else { SpinBoxEvent::Decrement });
                 cx.invalidate_paint();
                 true
             }
@@ -1457,10 +1275,7 @@ impl Widget for SpinBox {
             }
             cx.invalidate_layout();
         }
-        let _ = cx.request_composite_edit(
-            CompositeEditOperation::RetireDelegation,
-            CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire),
-        );
+        let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire));
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -1471,14 +1286,11 @@ impl Widget for SpinBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::layout::EdgeInsets;
-    use crate::core::scene::SceneNode;
-    use crate::core::text_engine::TextEngine;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::widgets::flex::Flex;
+    use crate::{
+        core::{app::RetainedSceneTestHarness, layout::EdgeInsets, scene::SceneNode, text_engine::TextEngine, theme::Theme, widget_tree::WidgetTree},
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::flex::Flex,
+    };
 
     #[test]
     fn spin_box_owned_caption_obeys_allocated_trailing_slot() {
@@ -1489,29 +1301,11 @@ mod tests {
         let caption_width = text.measure(CAPTION, theme.typography.font_size).0;
         let padding = 7.0;
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Flex::column().with_padding(EdgeInsets::all(padding))),
-            None,
-            0,
-        );
-        let spin = tree.add_child(
-            root,
-            Box::new(
-                SpinBox::new()
-                    .with_min(16)
-                    .with_max(16384)
-                    .with_value(2048)
-                    .with_label(CAPTION),
-            ),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(padding))), None, 0);
+        let spin = tree.add_child(root, Box::new(SpinBox::new().with_min(16).with_max(16384).with_value(2048).with_label(CAPTION)), None, 0);
         let owner = tree.widget_id_for_node(spin).unwrap();
         let mut harness = RetainedSceneTestHarness::new();
-        let frame = |harness: &mut RetainedSceneTestHarness,
-                     tree: &mut WidgetTree,
-                     text: &mut FontManagerTextEngine,
-                     width: f32| {
+        let frame = |harness: &mut RetainedSceneTestHarness, tree: &mut WidgetTree, text: &mut FontManagerTextEngine, width: f32| {
             harness.frame(tree, root, Constraints::tight(Size::new(width, 70.0)), &theme, text, &icons);
         };
         let geometry = |tree: &WidgetTree| {

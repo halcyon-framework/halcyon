@@ -10,40 +10,37 @@
 // INV-C3: Highlighted index cleared on every dismissal path.
 // INV-H1: All pointer/keyboard → index resolution happens in MenuSurfaceOverlay.
 
-use std::cell::Cell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::runtime::actions::{
-    ActionActivationToken, ActionAvailability, ActionExposure, ActionMark, ActionProjection,
-    ActionRefusal,
+use crate::{
+    model::menu_item::{MenuItem, MenuItemId},
+    runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure, ActionMark, ActionProjection, ActionRefusal},
 };
 
 /// Centralized menu interaction state per SPEC-HAL-223.
 /// All menu interaction logic lives here. Widget layer delegates to this.
 /// Operates strictly on indices and intent — no geometry parameters allowed.
 pub struct MenuSurface {
-    open: bool,
-    items: Vec<MenuItem>,
-    highlighted_index: Option<usize>,
-    selection_sink: Rc<Cell<Option<MenuItemId>>>,
-    chain: Vec<MenuLevel>,
-    revision: u64,
-    session: u64,
-    visual_revision: u64,
-    activation_revision: u64,
+    open:                     bool,
+    items:                    Vec<MenuItem>,
+    highlighted_index:        Option<usize>,
+    selection_sink:           Rc<Cell<Option<MenuItemId>>>,
+    chain:                    Vec<MenuLevel>,
+    revision:                 u64,
+    session:                  u64,
+    visual_revision:          u64,
+    activation_revision:      u64,
     item_projection_revision: u64,
-    authored_actions: Option<Vec<MenuItem>>,
-    action_bindings: Vec<(MenuItemId, ActionExposure)>,
-    action_projections: HashMap<MenuItemId, Option<ActionProjection>>,
-    marks: HashMap<MenuItemId, ActionMark>,
-    action_activation: Option<ActionActivationToken>,
+    authored_actions:         Option<Vec<MenuItem>>,
+    action_bindings:          Vec<(MenuItemId, ActionExposure)>,
+    action_projections:       HashMap<MenuItemId, Option<ActionProjection>>,
+    marks:                    HashMap<MenuItemId, ActionMark>,
+    action_activation:        Option<ActionActivationToken>,
 }
 
 struct MenuLevel {
     parent_index: usize,
-    highlighted: Option<usize>,
+    highlighted:  Option<usize>,
 }
 
 impl MenuSurface {
@@ -96,8 +93,13 @@ impl MenuSurface {
     /// Dismiss runs first (clears sink), then sink is written — emitted value survives
     /// for consumer to read. Next show() clears stale intent (INV-C2).
     pub fn select_id(&mut self, id: MenuItemId) {
-        if !self.open || !(0..self.level_count()).any(|level| self.items_at_level(level).iter().any(|item|
-            matches!(item, MenuItem::ActionRow { id: actual, disabled: false, submenu: None, .. } if *actual == id))) {
+        if !self.open
+            || !(0..self.level_count()).any(|level| {
+                self.items_at_level(level)
+                    .iter()
+                    .any(|item| matches!(item, MenuItem::ActionRow { id: actual, disabled: false, submenu: None, .. } if *actual == id))
+            })
+        {
             return;
         }
         if let Some(projection) = self.action_projections.get(&id) {
@@ -118,15 +120,12 @@ impl MenuSurface {
         self.action_activation = None;
     }
 
-    pub(crate) fn validate_action_bindings(
-        items: &[MenuItem],
-        bindings: &[(MenuItemId, ActionExposure)],
-    ) -> Result<(), ActionRefusal> {
+    pub(crate) fn validate_action_bindings(items: &[MenuItem], bindings: &[(MenuItemId, ActionExposure)]) -> Result<(), ActionRefusal> {
         let mut ids = std::collections::HashSet::with_capacity(bindings.len());
         for (id, exposure) in bindings {
-            if !ids.insert(*id) || exposure.request.id().is_engine_action()
-                || !matches!(crate::model::menu_model::find_row(items, *id),
-                    Some(MenuItem::ActionRow { submenu: None, .. }))
+            if !ids.insert(*id)
+                || exposure.request.id().is_engine_action()
+                || !matches!(crate::model::menu_model::find_row(items, *id), Some(MenuItem::ActionRow { submenu: None, .. }))
             {
                 return Err(ActionRefusal::InvalidRequest);
             }
@@ -134,20 +133,12 @@ impl MenuSurface {
         Ok(())
     }
 
-    pub(crate) fn show_actions(
-        &mut self,
-        items: Vec<MenuItem>,
-        bindings: Vec<(MenuItemId, ActionExposure)>,
-    ) {
+    pub(crate) fn show_actions(&mut self, items: Vec<MenuItem>, bindings: Vec<(MenuItemId, ActionExposure)>) {
         self.show_projected_actions(items, bindings.iter().map(|(id, _)| *id));
         self.action_bindings = bindings;
     }
 
-    pub(crate) fn show_projected_actions(
-        &mut self,
-        items: Vec<MenuItem>,
-        slots: impl ExactSizeIterator<Item = MenuItemId>,
-    ) {
+    pub(crate) fn show_projected_actions(&mut self, items: Vec<MenuItem>, slots: impl ExactSizeIterator<Item = MenuItemId>) {
         if slots.len() == 0 {
             self.show(items);
             return;
@@ -162,21 +153,16 @@ impl MenuSurface {
         &self.action_bindings
     }
 
-    pub(crate) fn publish_actions(
-        &mut self,
-        projections: Vec<(MenuItemId, Option<ActionProjection>)>,
-    ) -> bool {
+    pub(crate) fn publish_actions(&mut self, projections: Vec<(MenuItemId, Option<ActionProjection>)>) -> bool {
         let mut changed = false;
         let mut retire = false;
-        let activation = |projection: &Option<ActionProjection>| projection.as_ref().map(|p| {
-            (p.activation, p.facts.availability == ActionAvailability::Enabled)
-        });
+        let activation =
+            |projection: &Option<ActionProjection>| projection.as_ref().map(|p| (p.activation, p.facts.availability == ActionAvailability::Enabled));
         for (id, next) in projections {
             if let Some(current) = self.action_projections.get_mut(&id)
                 && *current != next
             {
-                retire |= activation(current) != activation(&next)
-                    || hidden_action(current.as_ref()) != hidden_action(next.as_ref());
+                retire |= activation(current) != activation(&next) || hidden_action(current.as_ref()) != hidden_action(next.as_ref());
                 *current = next;
                 changed = true;
             }
@@ -192,7 +178,9 @@ impl MenuSurface {
         let Some(items) = &self.authored_actions else { return };
         let mut marks = HashMap::new();
         for (&id, action) in &self.action_projections {
-            if let Some(action) = action && action.facts.mark != ActionMark::None {
+            if let Some(action) = action
+                && action.facts.mark != ActionMark::None
+            {
                 marks.insert(id, action.facts.mark);
             }
         }
@@ -201,25 +189,30 @@ impl MenuSurface {
     }
 
     fn replace_items(&mut self, items: Vec<MenuItem>, marks: HashMap<MenuItemId, ActionMark>) {
-        let old_path = (0..self.level_count()).map(|level| {
-            (
-                self.parent_index(level).and_then(|index| row_id(self.items_at_level(level - 1).get(index))),
-                self.highlighted_at_level(level).and_then(|index| row_id(self.items_at_level(level).get(index))),
-            )
-        }).collect::<Vec<_>>();
+        let old_path = (0..self.level_count())
+            .map(|level| {
+                (
+                    self.parent_index(level).and_then(|index| row_id(self.items_at_level(level - 1).get(index))),
+                    self.highlighted_at_level(level).and_then(|index| row_id(self.items_at_level(level).get(index))),
+                )
+            })
+            .collect::<Vec<_>>();
         self.items = items;
         self.marks = marks;
-        self.item_projection_revision = self.item_projection_revision.checked_add(1)
-            .expect("menu item projection revision exhausted");
+        self.item_projection_revision = self.item_projection_revision.checked_add(1).expect("menu item projection revision exhausted");
         self.chain.clear();
-        self.highlighted_index = old_path.first().and_then(|(_, highlighted)| {
-            enabled_index(&self.items, *highlighted)
-        });
+        self.highlighted_index = old_path.first().and_then(|(_, highlighted)| enabled_index(&self.items, *highlighted));
         for (level, (branch, highlighted)) in old_path.into_iter().skip(1).enumerate() {
-            let Some(parent_index) = enabled_index(self.items_at_level(level), branch) else { break };
-            let Some(MenuItem::ActionRow { submenu: Some(children), .. }) =
-                self.items_at_level(level).get(parent_index) else { break };
-            self.chain.push(MenuLevel { parent_index, highlighted: enabled_index(children, highlighted) });
+            let Some(parent_index) = enabled_index(self.items_at_level(level), branch) else {
+                break;
+            };
+            let Some(MenuItem::ActionRow { submenu: Some(children), .. }) = self.items_at_level(level).get(parent_index) else {
+                break;
+            };
+            self.chain.push(MenuLevel {
+                parent_index,
+                highlighted: enabled_index(children, highlighted),
+            });
         }
     }
 
@@ -228,9 +221,7 @@ impl MenuSurface {
         self.marks = marks;
     }
 
-    pub(crate) fn refresh_host_projection(
-        &mut self, items: Vec<MenuItem>, marks: HashMap<MenuItemId, ActionMark>, retire: bool,
-    ) {
+    pub(crate) fn refresh_host_projection(&mut self, items: Vec<MenuItem>, marks: HashMap<MenuItemId, ActionMark>, retire: bool) {
         self.replace_items(items, marks);
         self.projection_changed(retire);
     }
@@ -298,11 +289,7 @@ impl MenuSurface {
             }
         };
         for step in 0..len {
-            let idx = if forward {
-                (start + step) % len
-            } else {
-                (start + len - step) % len
-            };
+            let idx = if forward { (start + step) % len } else { (start + len - step) % len };
             if Self::enabled(&items[idx]) {
                 self.set_level_highlight(level, Some(idx));
                 return;
@@ -318,21 +305,14 @@ impl MenuSurface {
         self.projection_changed(true);
     }
     fn projection_changed(&mut self, retire: bool) {
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .expect("menu session revision exhausted");
+        self.revision = self.revision.checked_add(1).expect("menu session revision exhausted");
         if retire {
-            self.activation_revision = self.activation_revision.checked_add(1)
-                .expect("menu activation revision exhausted");
+            self.activation_revision = self.activation_revision.checked_add(1).expect("menu activation revision exhausted");
         }
         self.bump_visual();
     }
     fn bump_visual(&mut self) {
-        self.visual_revision = self
-            .visual_revision
-            .checked_add(1)
-            .expect("menu visual revision exhausted");
+        self.visual_revision = self.visual_revision.checked_add(1).expect("menu visual revision exhausted");
     }
     pub(crate) fn visual_revision(&self) -> u64 {
         self.visual_revision
@@ -356,9 +336,7 @@ impl MenuSurface {
         if self.open { self.chain.len() + 1 } else { 0 }
     }
     pub(crate) fn parent_index(&self, level: usize) -> Option<usize> {
-        self.chain
-            .get(level.checked_sub(1)?)
-            .map(|level| level.parent_index)
+        self.chain.get(level.checked_sub(1)?).map(|level| level.parent_index)
     }
     pub(crate) fn items_at_level(&self, level: usize) -> &[MenuItem] {
         let mut items = self.items.as_slice();
@@ -379,9 +357,7 @@ impl MenuSurface {
         if level == 0 {
             self.highlighted_index
         } else {
-            self.chain
-                .get(level - 1)
-                .and_then(|child| child.highlighted)
+            self.chain.get(level - 1).and_then(|child| child.highlighted)
         }
     }
     fn set_level_highlight(&mut self, level: usize, index: Option<usize>) {
@@ -413,14 +389,8 @@ impl MenuSurface {
         if items.is_empty() {
             return;
         }
-        let first = focus
-            .then(|| items.iter().position(Self::enabled))
-            .flatten();
-        if self
-            .chain
-            .get(level)
-            .is_some_and(|child| child.parent_index == index)
-        {
+        let first = focus.then(|| items.iter().position(Self::enabled)).flatten();
+        if self.chain.get(level).is_some_and(|child| child.parent_index == index) {
             if focus {
                 self.truncate_after(level + 1);
                 self.set_level_highlight(level + 1, first);
@@ -430,7 +400,7 @@ impl MenuSurface {
         self.chain.truncate(level);
         self.chain.push(MenuLevel {
             parent_index: index,
-            highlighted: first,
+            highlighted:  first,
         });
         self.bump_revision();
     }
@@ -438,15 +408,10 @@ impl MenuSurface {
         if level >= self.level_count() {
             return;
         }
-        let enabled = index.filter(|index| {
-            self.items_at_level(level)
-                .get(*index)
-                .is_some_and(Self::enabled)
-        });
+        let enabled = index.filter(|index| self.items_at_level(level).get(*index).is_some_and(Self::enabled));
         self.set_level_highlight(level, enabled);
         if let Some(index) = enabled {
-            if matches!(self.items_at_level(level).get(index), Some(MenuItem::ActionRow { submenu: Some(items), .. }) if !items.is_empty())
-            {
+            if matches!(self.items_at_level(level).get(index), Some(MenuItem::ActionRow { submenu: Some(items), .. }) if !items.is_empty()) {
                 self.open_branch(level, index, false);
                 return;
             }
@@ -464,15 +429,11 @@ impl MenuSurface {
             return;
         }
         match item {
-            MenuItem::ActionRow {
-                id, submenu: None, ..
-            } => {
+            MenuItem::ActionRow { id, submenu: None, .. } => {
                 let id = *id;
                 self.select_id(id);
             }
-            MenuItem::ActionRow {
-                submenu: Some(_), ..
-            } => {
+            MenuItem::ActionRow { submenu: Some(_), .. } => {
                 self.set_level_highlight(level, Some(index));
                 self.open_branch(level, index, true);
             }
@@ -508,45 +469,46 @@ fn hidden_action(action: Option<&ActionProjection>) -> bool {
     action.is_some_and(|p| p.facts.availability == ActionAvailability::Hidden)
 }
 
-fn project_action_items(
-    items: &[MenuItem],
-    projections: &HashMap<MenuItemId, Option<ActionProjection>>,
-) -> Vec<MenuItem> {
-    items.iter().filter_map(|item| {
-        let MenuItem::ActionRow { id, label, icon, shortcut, disabled, submenu } = item else {
-            return Some(MenuItem::Separator);
-        };
-        let binding = projections.get(id);
-        let action = binding.and_then(Option::as_ref);
-        if binding.is_some() && (action.is_none() || hidden_action(action)) {
-            return None;
-        }
-        Some(MenuItem::ActionRow {
-            id: *id,
-            label: if label.is_empty() {
-                action.map_or_else(String::new, |p| p.label.clone())
-            } else {
-                label.clone()
-            },
-            icon: icon.or_else(|| action.and_then(|p| p.icon)),
-            shortcut: if binding.is_some() {
-                action.and_then(|p| p.shortcut).map(|key| key.to_display_string())
-            } else {
-                shortcut.clone()
-            },
-            disabled: *disabled || (binding.is_some() && !action.is_some_and(|p| {
-                p.facts.availability == ActionAvailability::Enabled
-            })),
-            submenu: submenu.as_ref().map(|nested| project_action_items(nested, projections)),
+fn project_action_items(items: &[MenuItem], projections: &HashMap<MenuItemId, Option<ActionProjection>>) -> Vec<MenuItem> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let MenuItem::ActionRow {
+                id,
+                label,
+                icon,
+                shortcut,
+                disabled,
+                submenu,
+            } = item
+            else {
+                return Some(MenuItem::Separator);
+            };
+            let binding = projections.get(id);
+            let action = binding.and_then(Option::as_ref);
+            if binding.is_some() && (action.is_none() || hidden_action(action)) {
+                return None;
+            }
+            Some(MenuItem::ActionRow {
+                id:       *id,
+                label:    if label.is_empty() { action.map_or_else(String::new, |p| p.label.clone()) } else { label.clone() },
+                icon:     icon.or_else(|| action.and_then(|p| p.icon)),
+                shortcut: if binding.is_some() {
+                    action.and_then(|p| p.shortcut).map(|key| key.to_display_string())
+                } else {
+                    shortcut.clone()
+                },
+                disabled: *disabled || (binding.is_some() && !action.is_some_and(|p| p.facts.availability == ActionAvailability::Enabled)),
+                submenu:  submenu.as_ref().map(|nested| project_action_items(nested, projections)),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-    use std::rc::Rc;
+    use std::{cell::Cell, rc::Rc};
 
     fn action(id: MenuItemId, disabled: bool) -> MenuItem {
         MenuItem::ActionRow {
@@ -588,12 +550,7 @@ mod tests {
     fn keyboard_navigation_skips_disabled_rows_and_separators() {
         let sink = Rc::new(Cell::new(None));
         let mut surface = MenuSurface::new(sink);
-        surface.show(vec![
-            action(1, true),
-            MenuItem::Separator,
-            action(2, false),
-            action(3, true),
-        ]);
+        surface.show(vec![action(1, true), MenuItem::Separator, action(2, false), action(3, true)]);
 
         surface.navigate_highlight(true);
         assert_eq!(surface.highlighted_index(), Some(2));

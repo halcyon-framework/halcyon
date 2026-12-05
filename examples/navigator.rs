@@ -1,28 +1,31 @@
 // Navigator Demo — 1M mock items in a content browser
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::math::RectF;
-use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode};
-use halcyon::core::widget::{PaintContext, Widget};
-use halcyon::prelude::*;
-use halcyon::widgets::navigator::data_source::NavigatorDataSource;
-use halcyon::widgets::navigator::item_painter::ItemPainter;
-use halcyon::widgets::navigator::navigator::{
-    Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        math::RectF,
+        paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode},
+        widget::{PaintContext, Widget},
+    },
+    prelude::*,
+    widgets::{
+        navigator::{
+            data_source::NavigatorDataSource,
+            item_painter::ItemPainter,
+            navigator::{Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode},
+        },
+        scroll_area::ScrollArea,
+        tabular_view::{
+            ColumnId, RowId,
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+        },
+    },
 };
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
-};
-use halcyon::widgets::tabular_view::{ColumnId, RowId};
 use std::rc::Rc;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     let app = App::new(AppConfig::new("Navigator Demo").with_size(900.0, 700.0));
     app.run(NavigatorScreen::new());
@@ -31,7 +34,7 @@ fn main() {
 // ─── Mock DataSource ────────────────────────────────────────────────────────
 
 struct MockGridSource {
-    row_ids: Vec<RowId>,
+    row_ids:  Vec<RowId>,
     name_col: ColumnId,
 }
 
@@ -74,49 +77,25 @@ struct MockPainter {
 }
 
 impl ItemPainter for MockPainter {
-    fn paint_item(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        row_id: RowId,
-        selected: bool,
-        hovered: bool,
-        focused: bool,
-        data: &dyn DataSource,
-    ) {
+    fn paint_item(&self, cx: &mut PaintContext, rect: RectF, row_id: RowId, selected: bool, hovered: bool, focused: bool, data: &dyn DataSource) {
         let radius = 6.0;
         let corners = RoundedCorners::uniform(radius);
 
         // Hover — subtle drop shadow lift
         if hovered && !selected {
-            cx.scene.push_shadow(
-                rect,
-                radius,
-                ShadowMode::Drop,
-                (0.0, 2.0),
-                0.0,
-                6.0,
-                Color::from_srgb(0.0, 0.0, 0.0, 0.15),
-                LAYER_CONTENT - 1,
-                None,
-            );
+            cx.scene
+                .push_shadow(rect, radius, ShadowMode::Drop, (0.0, 2.0), 0.0, 6.0, Color::from_srgb(0.0, 0.0, 0.0, 0.15), LAYER_CONTENT - 1, None);
         }
 
         // Background — very subtle tint on selection
         let base_bg = cx.theme.colors.surfaces.level1;
         let bg = if selected {
             let accent = cx.theme.colors.accents.primary;
-            Color::from_srgb(
-                base_bg.r * 0.98 + accent.r * 0.02,
-                base_bg.g * 0.98 + accent.g * 0.02,
-                base_bg.b * 0.98 + accent.b * 0.02,
-                base_bg.a,
-            )
+            Color::from_srgb(base_bg.r * 0.98 + accent.r * 0.02, base_bg.g * 0.98 + accent.g * 0.02, base_bg.b * 0.98 + accent.b * 0.02, base_bg.a)
         } else {
             base_bg
         };
-        cx.scene
-            .push_rounded_rect(rect, bg, corners, LAYER_CONTENT, None);
+        cx.scene.push_rounded_rect(rect, bg, corners, LAYER_CONTENT, None);
 
         // Card border — accent when selected, focus ring, or subtle default
         let (border_color, border_width) = if selected {
@@ -126,14 +105,8 @@ impl ItemPainter for MockPainter {
         } else {
             (Color::from_srgb(0.3, 0.3, 0.4, 0.5), 1.0)
         };
-        cx.scene.push_border_rounded_rect(
-            rect,
-            border_color,
-            border_width,
-            corners,
-            LAYER_CONTENT + 1,
-            None,
-        );
+        cx.scene
+            .push_border_rounded_rect(rect, border_color, border_width, corners, LAYER_CONTENT + 1, None);
 
         // Text label
         let name = match data.read_cell(row_id, self.name_col) {
@@ -141,50 +114,34 @@ impl ItemPainter for MockPainter {
             _ => "Item".to_string(),
         };
         let run = cx.text_engine.shape(&name, 13.0);
-        cx.text_engine.draw(
-            &run,
-            rect.x + 8.0,
-            rect.y + 8.0,
-            cx.theme.colors.typography.primary,
-            LAYER_CONTENT + 2,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, rect.x + 8.0, rect.y + 8.0, cx.theme.colors.typography.primary, LAYER_CONTENT + 2, cx.scene);
 
         // Colored placeholder content
-        let color_rect = RectF::new(
-            rect.x + 8.0,
-            rect.y + 28.0,
-            rect.width - 16.0,
-            rect.height - 36.0,
-        );
+        let color_rect = RectF::new(rect.x + 8.0, rect.y + 28.0, rect.width - 16.0, rect.height - 36.0);
         let hue = (row_id.raw() % 7) as f32 / 7.0;
         let color = Color::from_srgb(hue, 0.4, 0.6, 0.3);
-        cx.scene.push_rounded_rect(
-            color_rect,
-            color,
-            RoundedCorners::uniform(2.0),
-            LAYER_CONTENT + 2,
-            None,
-        );
+        cx.scene
+            .push_rounded_rect(color_rect, color, RoundedCorners::uniform(2.0), LAYER_CONTENT + 2, None);
     }
 }
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
 struct NavigatorScreen {
-    built: bool,
+    built:         bool,
     needs_rebuild: bool,
-    placeholder: Label,
-    view_mode: NavigatorViewMode,
+    placeholder:   Label,
+    view_mode:     NavigatorViewMode,
 }
 
 impl NavigatorScreen {
     fn new() -> Self {
         Self {
-            built: false,
+            built:         false,
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            view_mode: NavigatorViewMode::Icon,
+            placeholder:   Label::new(""),
+            view_mode:     NavigatorViewMode::Icon,
         }
     }
 }
@@ -200,9 +157,7 @@ impl Screen for NavigatorScreen {
 
         let config = NavigatorConfig::for_mode(self.view_mode);
 
-        let navigator = Navigator::new(source, painter)
-            .with_policy(NavigatorPolicy::multi_select())
-            .with_config(config);
+        let navigator = Navigator::new(source, painter).with_policy(NavigatorPolicy::multi_select()).with_config(config);
         let body = navigator.create_body();
 
         // Wire tree: Navigator -> ScrollArea -> NavigatorBody

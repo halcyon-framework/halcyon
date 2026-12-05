@@ -6,9 +6,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
-    ColumnId, EditIntent, ResizeIntent, RowId, SortDirection, SortIntent,
-};
+use halcyon::widgets::tabular_view::{ColumnId, EditIntent, ResizeIntent, RowId, SortDirection, SortIntent};
 
 #[test]
 fn test_sort_direction_toggle() {
@@ -21,19 +19,19 @@ fn test_resize_intent_column_id_extraction() {
     let col_id = ColumnId::new();
 
     let begin = ResizeIntent::Begin {
-        column_id: col_id,
+        column_id:     col_id,
         initial_width: 100.0,
     };
     assert_eq!(begin.column_id(), col_id);
 
     let update = ResizeIntent::Update {
-        column_id: col_id,
+        column_id:      col_id,
         proposed_width: 120.0,
     };
     assert_eq!(update.column_id(), col_id);
 
     let commit = ResizeIntent::Commit {
-        column_id: col_id,
+        column_id:      col_id,
         proposed_width: 120.0,
     };
     assert_eq!(commit.column_id(), col_id);
@@ -61,10 +59,7 @@ fn test_edit_intent_extraction() {
     let col_id = ColumnId::new();
     let row_id = RowId::new();
 
-    let begin = EditIntent::RequestBeginEdit {
-        row_id,
-        column_id: col_id,
-    };
+    let begin = EditIntent::RequestBeginEdit { row_id, column_id: col_id };
     assert_eq!(begin.column_id(), col_id);
     assert_eq!(begin.row_id(), row_id);
 
@@ -76,10 +71,7 @@ fn test_edit_intent_extraction() {
     assert_eq!(commit.column_id(), col_id);
     assert_eq!(commit.row_id(), row_id);
 
-    let cancel = EditIntent::RequestCancelEdit {
-        row_id,
-        column_id: col_id,
-    };
+    let cancel = EditIntent::RequestCancelEdit { row_id, column_id: col_id };
     assert_eq!(cancel.column_id(), col_id);
     assert_eq!(cancel.row_id(), row_id);
 }

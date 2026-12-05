@@ -29,13 +29,15 @@
 
 use std::collections::HashMap;
 
-use super::cell_content::{CellContentProjection, project_from_cell};
-use super::column::ColumnId;
-use super::data_adapter::{CellValue, ValueState};
-use super::geometry::GeometryView;
-use super::intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent};
-use super::row::{CellId, CellProjection, RowId, RowModel, RowProjection};
-use super::tree_paint::TreeRenderData;
+use super::{
+    cell_content::{CellContentProjection, project_from_cell},
+    column::ColumnId,
+    data_adapter::{CellValue, ValueState},
+    geometry::GeometryView,
+    intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent},
+    row::{CellId, CellProjection, RowId, RowModel, RowProjection},
+    tree_paint::TreeRenderData,
+};
 use crate::core::math::RectF;
 
 /// Result of body hit-testing with tree awareness.
@@ -58,24 +60,24 @@ pub enum BodyHitResult {
 #[derive(Debug)]
 pub struct BodyDomain {
     /// Row model (owns row data).
-    row_model: RowModel,
+    row_model:            RowModel,
     /// Currently realized rows (subset of all rows, determined by virtualization).
-    realized_rows: Vec<RowProjection>,
+    realized_rows:        Vec<RowProjection>,
     /// Currently realized cells.
-    realized_cells: Vec<CellProjection>,
+    realized_cells:       Vec<CellProjection>,
     /// SPEC-HAL-173: Content projections — 1:1 with realized_cells, same ordering.
-    content_projections: Vec<CellContentProjection>,
+    content_projections:  Vec<CellContentProjection>,
     /// SPEC-HAL-167: Cached cell values for realized cells, populated at layout
     /// via `populate_cell_values`, read at paint via `cell_value`. Cleared by
     /// `realize_with_range` at the start of every realization. Aligns ListView
     /// with TreeView's "values resolved at layout, not paint" pattern.
     realized_cell_values: HashMap<(RowId, ColumnId), ValueState<CellValue>>,
     /// Viewport rect (relative to TabularSubstrate origin).
-    viewport: RectF,
+    viewport:             RectF,
     /// Vertical scroll offset (received from ScrollArea, not owned).
-    scroll_y: f32,
+    scroll_y:             f32,
     /// Horizontal scroll offset.
-    scroll_x: f32,
+    scroll_x:             f32,
     /// Cached visible range (first, last) indices for change detection.
     /// Used to determine if layout invalidation is needed on scroll.
     cached_visible_range: (usize, usize),
@@ -85,14 +87,14 @@ impl BodyDomain {
     /// Create a new body domain.
     pub fn new() -> Self {
         Self {
-            row_model: RowModel::default(),
-            realized_rows: Vec::new(),
-            realized_cells: Vec::new(),
-            content_projections: Vec::new(),
+            row_model:            RowModel::default(),
+            realized_rows:        Vec::new(),
+            realized_cells:       Vec::new(),
+            content_projections:  Vec::new(),
             realized_cell_values: HashMap::new(),
-            viewport: RectF::zero(),
-            scroll_y: 0.0,
-            scroll_x: 0.0,
+            viewport:             RectF::zero(),
+            scroll_y:             0.0,
+            scroll_x:             0.0,
             cached_visible_range: (0, 0),
         }
     }
@@ -184,14 +186,7 @@ impl BodyDomain {
     /// and y_offset_at_first are provided by VirtualizationEngine.
     ///
     /// INV-VZ-3: Touches only the visible slice of sorted_indices.
-    pub fn realize_with_range(
-        &mut self,
-        geometry: GeometryView<'_>,
-        sorted_indices: &[usize],
-        first: usize,
-        last_exclusive: usize,
-        y_offset_at_first: f32,
-    ) {
+    pub fn realize_with_range(&mut self, geometry: GeometryView<'_>, sorted_indices: &[usize], first: usize, last_exclusive: usize, y_offset_at_first: f32) {
         self.realized_rows.clear();
         self.realized_cells.clear();
         self.content_projections.clear();
@@ -209,9 +204,7 @@ impl BodyDomain {
         let row_count = self.row_model.len();
 
         debug_assert!(
-            sorted_indices[first..end]
-                .iter()
-                .all(|&idx| idx < row_count),
+            sorted_indices[first..end].iter().all(|&idx| idx < row_count),
             "realize_with_range: sorted_indices contains out-of-range index (row_count={})",
             row_count
         );
@@ -223,21 +216,17 @@ impl BodyDomain {
             let row_id = self.row_model.get(row_index).unwrap();
             let row_height = self.row_model.height_at(row_index);
 
-            self.realized_rows
-                .push(RowProjection::new(row_id, row_index, y_offset, row_height));
+            self.realized_rows.push(RowProjection::new(row_id, row_index, y_offset, row_height));
 
             for slot in &slots {
-                let cell_rect =
-                    RectF::new(slot.x, y_offset + self.viewport.y, slot.width, row_height);
-                self.realized_cells
-                    .push(CellProjection::new(row_id, slot.column_id, cell_rect));
+                let cell_rect = RectF::new(slot.x, y_offset + self.viewport.y, slot.width, row_height);
+                self.realized_cells.push(CellProjection::new(row_id, slot.column_id, cell_rect));
             }
 
             y_offset += row_height;
         }
 
-        self.content_projections
-            .extend(self.realized_cells.iter().map(project_from_cell));
+        self.content_projections.extend(self.realized_cells.iter().map(project_from_cell));
     }
 
     /// SPEC-HAL-167: Resolve cell values for every realized cell.
@@ -256,8 +245,7 @@ impl BodyDomain {
     {
         for cell in &self.realized_cells {
             let value = resolve(cell.row_id(), cell.column_id());
-            self.realized_cell_values
-                .insert((cell.row_id(), cell.column_id()), value);
+            self.realized_cell_values.insert((cell.row_id(), cell.column_id()), value);
         }
     }
 
@@ -281,10 +269,7 @@ impl BodyDomain {
     /// For fixed-height rows this is the same as natural order.
     /// For variable-height rows this sums heights in sorted order.
     pub fn content_height_sorted(&self, sorted_indices: &[usize]) -> f32 {
-        sorted_indices
-            .iter()
-            .map(|&idx| self.row_model.height_at(idx))
-            .sum()
+        sorted_indices.iter().map(|&idx| self.row_model.height_at(idx)).sum()
     }
 
     /// Check if a row is currently realized.
@@ -296,9 +281,7 @@ impl BodyDomain {
     ///
     /// SPEC-HAL-167 INVARIANT-5: Returns None for unrealized cells.
     pub fn get_cell(&self, row_id: RowId, column_id: ColumnId) -> Option<&CellProjection> {
-        self.realized_cells
-            .iter()
-            .find(|c| c.row_id() == row_id && c.column_id() == column_id)
+        self.realized_cells.iter().find(|c| c.row_id() == row_id && c.column_id() == column_id)
     }
 
     /// Hit-test a point against body cells.
@@ -310,14 +293,7 @@ impl BodyDomain {
         #[cfg(feature = "trace-listview")]
         {
             let contains = self.viewport.contains_point(x, y);
-            tracing::info!(
-                "[BODY.hit_test] input=({:.1},{:.1}) viewport={:?} scroll_y={:.1} contains={}",
-                x,
-                y,
-                self.viewport,
-                self.scroll_y,
-                contains
-            );
+            tracing::info!("[BODY.hit_test] input=({:.1},{:.1}) viewport={:?} scroll_y={:.1} contains={}", x, y, self.viewport, self.scroll_y, contains);
         }
 
         // Check if in body bounds
@@ -330,29 +306,18 @@ impl BodyDomain {
         let local_y = y - self.viewport.y + self.scroll_y;
 
         #[cfg(feature = "trace-listview")]
-        tracing::info!(
-            "[BODY.hit_test] local_y={:.1} (y={:.1} - viewport.y={:.1} + scroll_y={:.1})",
-            local_y,
-            y,
-            self.viewport.y,
-            self.scroll_y
-        );
+        tracing::info!("[BODY.hit_test] local_y={:.1} (y={:.1} - viewport.y={:.1} + scroll_y={:.1})", local_y, y, self.viewport.y, self.scroll_y);
 
         // Find row at y position
         let row_index = self.row_model.row_at_y(local_y);
         #[cfg(feature = "trace-listview")]
-        tracing::info!(
-            "[BODY.hit_test] row_at_y({:.1}) -> {:?}",
-            local_y,
-            row_index
-        );
+        tracing::info!("[BODY.hit_test] row_at_y({:.1}) -> {:?}", local_y, row_index);
         let row_index = row_index?;
         let row_id = self.row_model.get(row_index)?;
 
         // Find column at x position
         for cell in &self.realized_cells {
-            if cell.row_id() == row_id && local_x >= cell.rect.left() && local_x < cell.rect.right()
-            {
+            if cell.row_id() == row_id && local_x >= cell.rect.left() && local_x < cell.rect.right() {
                 return Some(cell.cell_id);
             }
         }
@@ -376,14 +341,7 @@ impl BodyDomain {
     /// The tree control zone is active only when:
     /// - `tree_data` is provided (Some), AND
     /// - `tree_data.has_children(row_index)` is true for the hit row.
-    pub fn hit_test_with_tree(
-        &self,
-        x: f32,
-        y: f32,
-        tree_data: &dyn TreeRenderData,
-        first_column_id: ColumnId,
-        control_width: f32,
-    ) -> Option<BodyHitResult> {
+    pub fn hit_test_with_tree(&self, x: f32, y: f32, tree_data: &dyn TreeRenderData, first_column_id: ColumnId, control_width: f32) -> Option<BodyHitResult> {
         if !self.viewport.contains_point(x, y) {
             return None;
         }
@@ -394,10 +352,7 @@ impl BodyDomain {
         let local_y = y - self.viewport.y + self.scroll_y;
 
         // Find the realized row at this y position (content space comparison)
-        let hit_row = self
-            .realized_rows
-            .iter()
-            .find(|r| local_y >= r.y_offset && local_y < r.y_offset + r.height);
+        let hit_row = self.realized_rows.iter().find(|r| local_y >= r.y_offset && local_y < r.y_offset + r.height);
 
         if let Some(row_proj) = hit_row {
             let row_index = row_proj.row_index;
@@ -405,11 +360,7 @@ impl BodyDomain {
 
             // Check tree control zone first (higher priority than cell)
             if tree_data.has_children(row_index) {
-                if let Some(cell) = self
-                    .realized_cells
-                    .iter()
-                    .find(|c| c.row_id() == row_id && c.column_id() == first_column_id)
-                {
+                if let Some(cell) = self.realized_cells.iter().find(|c| c.row_id() == row_id && c.column_id() == first_column_id) {
                     // Tree control zone: left side of the (indented) cell rect
                     if local_x >= cell.rect.left() && local_x < cell.rect.left() + control_width {
                         return Some(BodyHitResult::TreeControl { row_index });
@@ -419,10 +370,7 @@ impl BodyDomain {
 
             // Regular cell hit
             for cell in &self.realized_cells {
-                if cell.row_id() == row_id
-                    && local_x >= cell.rect.left()
-                    && local_x < cell.rect.right()
-                {
+                if cell.row_id() == row_id && local_x >= cell.rect.left() && local_x < cell.rect.right() {
                     return Some(BodyHitResult::Cell(cell.cell_id));
                 }
             }
@@ -443,18 +391,9 @@ impl BodyDomain {
     ///
     /// For column `first_column_id`, each cell's x is shifted right by
     /// `depth * indent_step` and its width is reduced accordingly.
-    pub fn apply_tree_indentation(
-        &mut self,
-        tree_data: &dyn TreeRenderData,
-        first_column_id: ColumnId,
-        indent_step: f32,
-    ) {
+    pub fn apply_tree_indentation(&mut self, tree_data: &dyn TreeRenderData, first_column_id: ColumnId, indent_step: f32) {
         // SPEC-HAL-173 INV-173-6: Content projections mutated lockstep with realized_cells.
-        for (cell, proj) in self
-            .realized_cells
-            .iter_mut()
-            .zip(self.content_projections.iter_mut())
-        {
+        for (cell, proj) in self.realized_cells.iter_mut().zip(self.content_projections.iter_mut()) {
             if cell.column_id() == first_column_id {
                 if let Some(row_index) = self.row_model.index_of(cell.row_id()) {
                     let depth = tree_data.depth(row_index);
@@ -477,18 +416,8 @@ impl BodyDomain {
     /// Request to commit an edit.
     ///
     /// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
-    pub fn request_commit_edit(
-        &self,
-        row_id: RowId,
-        column_id: ColumnId,
-        payload: EditPayload,
-    ) -> TabularIntent {
-        EditIntent::RequestCommitEdit {
-            row_id,
-            column_id,
-            payload,
-        }
-        .into()
+    pub fn request_commit_edit(&self, row_id: RowId, column_id: ColumnId, payload: EditPayload) -> TabularIntent {
+        EditIntent::RequestCommitEdit { row_id, column_id, payload }.into()
     }
 
     /// Request to cancel an edit.
@@ -506,11 +435,7 @@ impl BodyDomain {
     /// Request navigation in a direction.
     ///
     /// SPEC-HAL-175: Emits intent with target coordinates, not widgets.
-    pub fn request_navigate(
-        &self,
-        from: Option<(RowId, ColumnId)>,
-        direction: NavigationDirection,
-    ) -> TabularIntent {
+    pub fn request_navigate(&self, from: Option<(RowId, ColumnId)>, direction: NavigationDirection) -> TabularIntent {
         FocusIntent::RequestNavigate { from, direction }.into()
     }
 

@@ -1,6 +1,10 @@
-use crate::core::event::Modifiers;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::{
+    core::event::Modifiers,
+    widgets::tabular_view::{
+        column::{ColumnId, ColumnScrollDomain},
+        data_adapter::DataSource,
+    },
+};
 
 use super::core::ListViewCore;
 
@@ -33,12 +37,7 @@ pub fn map_header_click(_modifiers: &Modifiers, column_id: ColumnId) -> Option<L
 pub fn resolve<S: DataSource>(action: &ListViewAction, core: &mut ListViewCore<S>) -> bool {
     match action {
         ListViewAction::ToggleColumnPin { column_id } => {
-            let current = core
-                .cms
-                .hts()
-                .column_model()
-                .get(*column_id)
-                .map(|c| c.scroll_domain);
+            let current = core.cms.hts().column_model().get(*column_id).map(|c| c.scroll_domain);
             let Some(current_domain) = current else {
                 return false;
             };

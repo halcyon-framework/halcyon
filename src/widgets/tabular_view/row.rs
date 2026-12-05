@@ -20,9 +20,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::column::ColumnId;
-use crate::core::math::RectF;
-use crate::core::ordered_selection::OrderedIndex;
-use crate::model::tabular::row_heights::RowHeights;
+use crate::{
+    core::{math::RectF, ordered_selection::OrderedIndex},
+    model::tabular::row_heights::RowHeights,
+};
 
 /// Stable, opaque row identifier.
 ///
@@ -63,13 +64,13 @@ impl Default for RowId {
 #[derive(Debug, Clone, Copy)]
 pub struct RowProjection {
     /// Stable row identifier.
-    pub row_id: RowId,
+    pub row_id:    RowId,
     /// Frame-local row index (for rendering order only, NOT identity).
     pub row_index: usize,
     /// Vertical offset from body origin.
-    pub y_offset: f32,
+    pub y_offset:  f32,
     /// Row height.
-    pub height: f32,
+    pub height:    f32,
 }
 
 impl RowProjection {
@@ -99,7 +100,7 @@ impl RowProjection {
 /// This is critical for inline editing correctness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellId {
-    pub row_id: RowId,
+    pub row_id:    RowId,
     pub column_id: ColumnId,
 }
 
@@ -118,7 +119,7 @@ pub struct CellProjection {
     /// Cell identity.
     pub cell_id: CellId,
     /// Cell rect (in TabularSubstrate coordinates).
-    pub rect: RectF,
+    pub rect:    RectF,
 }
 
 impl CellProjection {
@@ -164,7 +165,7 @@ pub enum RowRealizationState {
 #[derive(Debug)]
 pub struct RowModel {
     /// All row IDs in logical order.
-    rows: Vec<RowId>,
+    rows:    Vec<RowId>,
     /// Engine-grade height oracle.
     heights: RowHeights,
 }
@@ -173,17 +174,13 @@ impl RowModel {
     /// INV-ROWMODEL-SYNC: rows and heights must always agree on count.
     #[inline]
     fn assert_sync(&self) {
-        debug_assert_eq!(
-            self.rows.len(),
-            self.heights.len(),
-            "RowModel/RowHeights desync"
-        );
+        debug_assert_eq!(self.rows.len(), self.heights.len(), "RowModel/RowHeights desync");
     }
 
     /// Create a row model with fixed row height.
     pub fn with_fixed_height(height: f32) -> Self {
         Self {
-            rows: Vec::new(),
+            rows:    Vec::new(),
             heights: RowHeights::with_fixed_height(height),
         }
     }
@@ -191,7 +188,7 @@ impl RowModel {
     /// Create a row model with variable row heights.
     pub fn with_variable_heights() -> Self {
         Self {
-            rows: Vec::new(),
+            rows:    Vec::new(),
             heights: RowHeights::with_variable_heights(),
         }
     }
@@ -334,9 +331,7 @@ impl RowModel {
         if let Some(h) = self.heights.fixed_height() {
             h * self.rows.len() as f32
         } else {
-            (0..self.heights.len())
-                .map(|i| self.heights.height_at(i))
-                .sum()
+            (0..self.heights.len()).map(|i| self.heights.height_at(i)).sum()
         }
     }
 
@@ -359,11 +354,7 @@ impl RowModel {
 
         if let Some(h) = self.heights.fixed_height() {
             let index = (y / h) as usize;
-            if index < self.rows.len() {
-                Some(index)
-            } else {
-                None
-            }
+            if index < self.rows.len() { Some(index) } else { None }
         } else {
             let mut offset = 0.0;
             for i in 0..self.heights.len() {

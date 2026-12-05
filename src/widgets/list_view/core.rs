@@ -2,41 +2,50 @@
 // ListViewCore: shared ListView state
 // =============================================================================
 
-use std::cell::{Cell as StdCell, Ref};
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::{
+    cell::{Cell as StdCell, Ref},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
-use crate::core::ordered_selection::{
-    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
-    reduce_ordered_selection,
-};
-use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget::Widget;
-use crate::engines::cell_mechanics::{
-    CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
-    CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRoleKey, CompositeChoiceWork,
-    ResidentCellCommit, ResidentCellFamily, ResidentCellSpec,
-};
-use crate::engines::cell_source::{Cell as DataCell, ComboBoxCellEditorSpec, PropertyValue};
-use crate::engines::hierarchical::{NodeMeta, VisibleRow};
-use crate::model::tabular::column::{ColumnModel, ColumnScrollDomain};
-use crate::model::tabular::row_heights::RowHeights;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
-use crate::widgets::tabular_view::column::{Column, ColumnId};
-use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
-use crate::widgets::tabular_view::data_adapter::{
-    AppliedSortSnapshot, CellValue, DataAdapter, DataSource, Extent, SortCapability, SortKey,
-    SortOperation, SortRequestOutcome, ValueState, ListViewRowPresentation,
-};
-use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
-use crate::widgets::tabular_view::intents::{
-    ActivationIntent, ExpansionIntent, FocusIntent, ReorderIntent, ResizeIntent, SelectionIntent,
-    TabularIntent, VisibilityIntent, WidthIntent,
-};
 pub use crate::widgets::tabular_view::row::RowId;
-use crate::widgets::tabular_view::row::RowProjection;
-use crate::widgets::tabular_view::view_config::{self, ViewConfigKey, ViewConfigStore};
+use crate::{
+    core::{
+        ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection},
+        scroll_container::HorizontalScrollLink,
+        widget::Widget,
+    },
+    engines::{
+        cell_mechanics::{
+            CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceReadiness,
+            CompositeChoiceRoleKey, CompositeChoiceWork, ResidentCellCommit, ResidentCellFamily, ResidentCellSpec,
+        },
+        cell_source::{Cell as DataCell, ComboBoxCellEditorSpec, PropertyValue},
+        hierarchical::{NodeMeta, VisibleRow},
+    },
+    model::tabular::{
+        column::{ColumnModel, ColumnScrollDomain},
+        row_heights::RowHeights,
+    },
+    utils::id::TreeWidgetId,
+    widgets::{
+        cell_editor_factory::DefaultCellEditorFactory,
+        tabular_view::{
+            column::{Column, ColumnId},
+            column_config::{ColumnConfigurationState, ColumnMetaSnapshot},
+            data_adapter::{
+                AppliedSortSnapshot, CellValue, DataAdapter, DataSource, Extent, ListViewRowPresentation, SortCapability, SortKey, SortOperation,
+                SortRequestOutcome, ValueState,
+            },
+            intent_policy::TabularIntentPolicy,
+            intents::{
+                ActivationIntent, ExpansionIntent, FocusIntent, ReorderIntent, ResizeIntent, SelectionIntent, TabularIntent, VisibilityIntent, WidthIntent,
+            },
+            row::RowProjection,
+            view_config::{self, ViewConfigKey, ViewConfigStore},
+        },
+    },
+};
 
 use super::cell_painter::{CellPainter, DefaultCellPainter};
 
@@ -52,22 +61,22 @@ pub enum ResizeState {
     /// PointerDown detected on separator, waiting for first move.
     Armed {
         /// Column whose trailing separator is being dragged.
-        column_id: ColumnId,
+        column_id:      ColumnId,
         /// Global X coordinate for the active drag baseline.
-        start_x: f32,
+        start_x:        f32,
         /// Column width for the active drag baseline.
-        initial_width: f32,
+        initial_width:  f32,
         /// Original column width at arm, used for cancellation rollback.
         rollback_width: f32,
     },
     /// Active resize drag with pointer capture.
     Dragging {
         /// Column whose trailing separator is being dragged.
-        column_id: ColumnId,
+        column_id:      ColumnId,
         /// Global X coordinate for the active drag baseline.
-        start_x: f32,
+        start_x:        f32,
         /// Column width for the active drag baseline.
-        initial_width: f32,
+        initial_width:  f32,
         /// Original column width at arm, used for cancellation rollback.
         rollback_width: f32,
     },
@@ -80,8 +89,8 @@ impl Default for ResizeState {
 }
 
 struct ListViewSelectionIndex<'a, S: DataSource> {
-    row_ids: &'a [RowId],
-    adapter: &'a DataAdapter<S>,
+    row_ids:   &'a [RowId],
+    adapter:   &'a DataAdapter<S>,
     row_count: usize,
 }
 
@@ -163,10 +172,10 @@ pub struct ListViewCore<S: DataSource> {
     pub active_resize_separator: Option<ColumnId>,
 
     /// Body widget's TreeWidgetId for layout invalidation.
-    pub body_widget_id: Option<TreeWidgetId>,
-    pub(crate) cell_edge_declaration: Option<crate::core::appearance::ListViewCellEdgeDeclaration>,
+    pub body_widget_id:                   Option<TreeWidgetId>,
+    pub(crate) cell_edge_declaration:     Option<crate::core::appearance::ListViewCellEdgeDeclaration>,
     pub(crate) leading_cell_edge_at_rest: bool,
-    pub(crate) exterior_edges: bool,
+    pub(crate) exterior_edges:            bool,
 
     /// Horizontal scroll link for header/footer alignment with body scroll.
     pub horizontal_scroll_link: Option<HorizontalScrollLink>,
@@ -208,10 +217,10 @@ pub struct ListViewCore<S: DataSource> {
     pub custom_cell_painter: bool,
 
     /// SPEC-HAL-167: Cached SPEC-HAL-188 cell values for custom painters.
-    realized_cell_values: HashMap<(u64, ColumnId), ValueState<CellValue>>,
+    realized_cell_values:        HashMap<(u64, ColumnId), ValueState<CellValue>>,
     realized_date_presentations: HashMap<(u64, ColumnId), crate::engines::cell_source::DateTimeCellPresentation>,
-    realized_readonly_dates: HashSet<(u64, ColumnId)>,
-    realized_row_presentations: HashMap<u64, ListViewRowPresentation>,
+    realized_readonly_dates:     HashSet<(u64, ColumnId)>,
+    realized_row_presentations:  HashMap<u64, ListViewRowPresentation>,
 
     /// Columns configured to mount inline ComboBox editors for string values.
     pub combo_box_options: HashMap<ColumnId, Vec<(String, String)>>,
@@ -222,7 +231,7 @@ pub struct ListViewCore<S: DataSource> {
     /// Row-axis focus callback.
     pub focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
     pub row_context_callback: Option<Rc<dyn Fn(RowId, crate::core::math::Point, &[RowId])>>,
-    pub context_row: Option<RowId>,
+    pub context_row:          Option<RowId>,
 
     /// Cached scale factor for physical pixel snapping.
     pub scale_factor: f32,
@@ -237,22 +246,15 @@ pub struct ListViewCore<S: DataSource> {
 impl<S: DataSource> ListViewCore<S> {
     pub fn new(source: S) -> Self {
         let mut adapter = DataAdapter::new(source);
-        let row_ids = if adapter.uses_windowed_order() {
-            Vec::new()
-        } else {
-            adapter.fetch_row_ids().to_vec()
-        };
+        let row_ids = if adapter.uses_windowed_order() { Vec::new() } else { adapter.fetch_row_ids().to_vec() };
         let row_count = Self::row_count_from_extent(adapter.extent(), row_ids.len());
         let item_height = 24.0;
         let row_heights = RowHeights::with_fixed_height_count(item_height, row_count);
-        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
-            crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
-        )));
+        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(crate::engines::hierarchical::HierarchicalTabularSubstrate::new())));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         cms.hts_mut().set_row_heights(row_heights.clone());
         if !row_ids.is_empty() {
-            cms.hts_mut()
-                .set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));
+            cms.hts_mut().set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));
         }
 
         Self {
@@ -316,11 +318,11 @@ impl<S: DataSource> ListViewCore<S> {
         row_ids
             .iter()
             .map(|row_id| NodeMeta {
-                node_id: row_id.raw(),
+                node_id:      row_id.raw(),
                 parent_index: None,
-                depth: 0,
+                depth:        0,
                 has_children: false,
-                label: String::new(),
+                label:        String::new(),
             })
             .collect()
     }
@@ -328,9 +330,7 @@ impl<S: DataSource> ListViewCore<S> {
     fn rebuild_flat_topology(&mut self) {
         self.cms.hts_mut().set_tree_data(Vec::new());
         self.cms.hts_mut().set_row_heights(self.row_heights.clone());
-        self.cms
-            .hts_mut()
-            .set_tree_data(Self::flat_nodes_from_row_ids(&self.row_ids));
+        self.cms.hts_mut().set_tree_data(Self::flat_nodes_from_row_ids(&self.row_ids));
     }
 
     /// Add a column and return its ID.
@@ -376,8 +376,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         self.set_selection_mode(policy.selection_mode);
-        self.selection
-            .set_interaction_model(policy.interaction_model);
+        self.selection.set_interaction_model(policy.interaction_model);
         self.intent_policy = policy;
         true
     }
@@ -403,12 +402,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn first_column_id(&self) -> Option<ColumnId> {
-        self.cms
-            .hts()
-            .column_model()
-            .columns()
-            .first()
-            .map(|c| c.id)
+        self.cms.hts().column_model().columns().first().map(|c| c.id)
     }
 
     pub fn focused_row(&self) -> Option<RowId> {
@@ -416,9 +410,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn focused_index(&self) -> Option<usize> {
-        self.selection
-            .focus_key
-            .and_then(|row_id| self.row_id_to_index(row_id))
+        self.selection.focus_key.and_then(|row_id| self.row_id_to_index(row_id))
     }
 
     fn relative_navigation_index(&self) -> Option<usize> {
@@ -665,10 +657,10 @@ impl<S: DataSource> ListViewCore<S> {
             .iter()
             .enumerate()
             .map(|(i, col)| ColumnMetaSnapshot {
-                id: col.id,
-                title: self.column_titles.get(&col.id).cloned().unwrap_or_default(),
-                visible: col.visible,
-                domain: col.scroll_domain,
+                id:          col.id,
+                title:       self.column_titles.get(&col.id).cloned().unwrap_or_default(),
+                visible:     col.visible,
+                domain:      col.scroll_domain,
                 order_index: i,
             })
             .collect()
@@ -680,12 +672,9 @@ impl<S: DataSource> ListViewCore<S> {
             return None;
         }
         Some(ViewConfigKey {
-            app_namespace: self
-                .app_namespace
-                .clone()
-                .unwrap_or_else(|| "default".to_string()),
-            widget_type: "list_view".to_string(),
-            view_id: view_id.clone(),
+            app_namespace: self.app_namespace.clone().unwrap_or_else(|| "default".to_string()),
+            widget_type:   "list_view".to_string(),
+            view_id:       view_id.clone(),
         })
     }
 
@@ -725,17 +714,9 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn apply_column_configuration(&mut self, config: &ColumnConfigurationState) -> bool {
-        let live_ids: Vec<ColumnId> = self
-            .cms
-            .hts()
-            .column_model()
-            .columns()
-            .iter()
-            .map(|c| c.id)
-            .collect();
+        let live_ids: Vec<ColumnId> = self.cms.hts().column_model().columns().iter().map(|c| c.id).collect();
         let live_set: HashSet<ColumnId> = live_ids.iter().copied().collect();
-        let order_valid = config.column_order.len() == live_ids.len()
-            && config.column_order.iter().all(|id| live_set.contains(id));
+        let order_valid = config.column_order.len() == live_ids.len() && config.column_order.iter().all(|id| live_set.contains(id));
         let mut changed = false;
 
         if order_valid {
@@ -749,18 +730,11 @@ impl<S: DataSource> ListViewCore<S> {
             {
                 let target = self.column_model().get(id).map(|column| {
                     width
-                        .max(
-                            column
-                                .min_width
-                                .max(crate::model::tabular::column::MIN_COL_WIDTH),
-                        )
+                        .max(column.min_width.max(crate::model::tabular::column::MIN_COL_WIDTH))
                         .min(column.max_width)
                 });
                 if let Some(target) = target {
-                    let current = self
-                        .column_model()
-                        .get(id)
-                        .map(|column| column.preferred_width);
+                    let current = self.column_model().get(id).map(|column| column.preferred_width);
                     if current != Some(target) {
                         self.set_column_width(id, target);
                         changed = true;
@@ -782,9 +756,7 @@ impl<S: DataSource> ListViewCore<S> {
         if let Some(h) = self.row_heights.fixed_height() {
             h * self.row_count as f32
         } else {
-            (0..self.row_count)
-                .map(|index| self.row_heights.height_at(index))
-                .sum()
+            (0..self.row_count).map(|index| self.row_heights.height_at(index)).sum()
         }
     }
 
@@ -816,12 +788,7 @@ impl<S: DataSource> ListViewCore<S> {
             .iter()
             .map(|vr| {
                 let row_id = RowId::from_raw(vr.node_id);
-                RowProjection::new(
-                    row_id,
-                    vr.row_index,
-                    self.row_top_at_index(vr.row_index),
-                    self.row_height_at_index(vr.row_index),
-                )
+                RowProjection::new(row_id, vr.row_index, self.row_top_at_index(vr.row_index), self.row_height_at_index(vr.row_index))
             })
             .collect()
     }
@@ -878,16 +845,12 @@ impl<S: DataSource> ListViewCore<S> {
             let first = (scroll_y / height as f64).floor() as usize;
             let visible_count = (viewport_height / height).ceil() as usize;
             let start = first.saturating_sub(2).min(self.row_count);
-            let end = first
-                .saturating_add(visible_count)
-                .saturating_add(3)
-                .min(self.row_count);
+            let end = first.saturating_add(visible_count).saturating_add(3).min(self.row_count);
             (start, end)
         } else {
             let mut y = 0.0f64;
             let mut start = 0usize;
-            while start < self.row_count && y + self.row_heights.height_at(start) as f64 <= scroll_y
-            {
+            while start < self.row_count && y + self.row_heights.height_at(start) as f64 <= scroll_y {
                 y += self.row_heights.height_at(start) as f64;
                 start += 1;
             }
@@ -897,10 +860,7 @@ impl<S: DataSource> ListViewCore<S> {
                 y += self.row_heights.height_at(end) as f64;
                 end += 1;
             }
-            (
-                start.saturating_sub(2),
-                end.saturating_add(2).min(self.row_count),
-            )
+            (start.saturating_sub(2), end.saturating_add(2).min(self.row_count))
         };
 
         let length = end.saturating_sub(start);
@@ -913,14 +873,14 @@ impl<S: DataSource> ListViewCore<S> {
             .into_iter()
             .enumerate()
             .map(|(offset, row_id)| VisibleRow {
-                node_id: row_id.raw(),
-                row_index: window.start + offset,
-                depth: 0,
-                expanded: false,
+                node_id:      row_id.raw(),
+                row_index:    window.start + offset,
+                depth:        0,
+                expanded:     false,
                 has_children: false,
-                guide_mask: 0,
-                stem_down: false,
-                label: String::new(),
+                guide_mask:   0,
+                stem_down:    false,
+                label:        String::new(),
             })
             .collect()
     }
@@ -934,11 +894,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn sort_capability_for_column(&self, column_id: ColumnId) -> SortCapability {
-        let exposed = self
-            .column_model()
-            .get(column_id)
-            .map(|column| column.sortable)
-            .unwrap_or(false);
+        let exposed = self.column_model().get(column_id).map(|column| column.sortable).unwrap_or(false);
         if !exposed {
             return SortCapability::Unsupported;
         }
@@ -948,20 +904,12 @@ impl<S: DataSource> ListViewCore<S> {
             .unwrap_or(SortCapability::Unsupported)
     }
 
-    pub fn request_sort_for_column(
-        &mut self,
-        column_id: ColumnId,
-        additive: bool,
-    ) -> Option<SortRequestOutcome> {
+    pub fn request_sort_for_column(&mut self, column_id: ColumnId, additive: bool) -> Option<SortRequestOutcome> {
         if !self.sort_capability_for_column(column_id).is_allowed() {
             return None;
         }
         let key = self.adapter.sort_key_for_column(column_id)?;
-        let operation = if additive {
-            SortOperation::CycleAdditive(key)
-        } else {
-            SortOperation::CycleReplace(key)
-        };
+        let operation = if additive { SortOperation::CycleAdditive(key) } else { SortOperation::CycleReplace(key) };
         Some(self.request_sort(operation))
     }
 
@@ -972,12 +920,7 @@ impl<S: DataSource> ListViewCore<S> {
             && let Some(key) = self.view_config_key()
             && let Some(store) = self.config_store.as_ref()
         {
-            view_config::save_sort_preference(
-                &self.column_model(),
-                &snapshot.spec,
-                &key,
-                store.as_ref(),
-            );
+            view_config::save_sort_preference(&self.column_model(), &snapshot.spec, &key, store.as_ref());
         }
         outcome
     }
@@ -991,9 +934,7 @@ impl<S: DataSource> ListViewCore<S> {
         {
             view_config::clear_sort_preference(&self.column_model(), &key, store.as_ref());
         }
-        let outcome = self
-            .adapter
-            .request_sort(SortOperation::ClearToBaseline(baseline));
+        let outcome = self.adapter.request_sort(SortOperation::ClearToBaseline(baseline));
         self.sync_data_source();
         Some(outcome)
     }
@@ -1004,13 +945,7 @@ impl<S: DataSource> ListViewCore<S> {
         self.realized_readonly_dates.clear();
         self.realized_row_presentations.clear();
 
-        let column_ids: Vec<ColumnId> = self
-            .cms
-            .hts()
-            .column_layout()
-            .body_slots()
-            .map(|slot| slot.column_id)
-            .collect();
+        let column_ids: Vec<ColumnId> = self.cms.hts().column_layout().body_slots().map(|slot| slot.column_id).collect();
         let mut cells: HashMap<(u64, ColumnId), Option<DataCell>> = HashMap::new();
         for row in visible_rows {
             let row_id = RowId::from_raw(row.node_id);
@@ -1022,8 +957,7 @@ impl<S: DataSource> ListViewCore<S> {
                 // The newly admitted typed date family must not lower a denied
                 // value into either CMS text or custom-painter content. Editor
                 // refusal alone does not qualify a readable presentation.
-                let date_policy = matches!(&value, ValueState::Ready(CellValue::DateTime(_)))
-                    .then(|| self.adapter.capabilities(row_id, *column_id));
+                let date_policy = matches!(&value, ValueState::Ready(CellValue::DateTime(_))).then(|| self.adapter.capabilities(row_id, *column_id));
                 let value = if let Some(policy) = &date_policy {
                     if !policy.visible {
                         ValueState::Missing
@@ -1036,7 +970,9 @@ impl<S: DataSource> ListViewCore<S> {
                     value
                 };
                 if let ValueState::Ready(CellValue::DateTime(date)) = &value
-                    && let Some(presentation) = self.adapter.prepare_date_time_cell(row_id, *column_id, *date)
+                    && let Some(presentation) = self
+                        .adapter
+                        .prepare_date_time_cell(row_id, *column_id, *date)
                         .and_then(|spec| spec.presentation)
                 {
                     self.realized_date_presentations.insert((row.node_id, *column_id), presentation);
@@ -1044,15 +980,12 @@ impl<S: DataSource> ListViewCore<S> {
                         self.realized_readonly_dates.insert((row.node_id, *column_id));
                     }
                 }
-                self.realized_cell_values
-                    .insert((row.node_id, *column_id), value.clone());
+                self.realized_cell_values.insert((row.node_id, *column_id), value.clone());
                 cells.insert((row.node_id, *column_id), self.cell_from_value_state(value));
             }
         }
         self.cms
-            .realize_cell_values_with(visible_rows, |row_id, column_id| {
-                cells.remove(&(row_id, column_id)).unwrap_or(None)
-            });
+            .realize_cell_values_with(visible_rows, |row_id, column_id| cells.remove(&(row_id, column_id)).unwrap_or(None));
     }
 
     /// Collect owned choice work at the engine's deferred boundary, before Layout.
@@ -1063,11 +996,7 @@ impl<S: DataSource> ListViewCore<S> {
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
     ) -> Vec<CompositeChoiceWork> {
-        if manifest
-            .as_ref()
-            .is_none_or(|manifest| manifest.roles.is_empty())
-            && !self.cms.has_composite_choice_roles()
-        {
+        if manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.cms.has_composite_choice_roles() {
             return Vec::new();
         }
         self.sync_data_source();
@@ -1107,11 +1036,11 @@ impl<S: DataSource> ListViewCore<S> {
                     return NonReady(CompositeChoiceReadiness::PolicyDenied);
                 }
                 match adapter.read_cell(row, role.column_id) {
-                    _ if !(capabilities.editable && capabilities.committable) => {
-                        NonReady(CompositeChoiceReadiness::PolicyDenied)
-                    }
+                    _ if !(capabilities.editable && capabilities.committable) => NonReady(CompositeChoiceReadiness::PolicyDenied),
                     ValueState::Ready(CellValue::String(current_value)) => {
-                        let Some(options) = options.get(&role.column_id) else { return Retired; };
+                        let Some(options) = options.get(&role.column_id) else {
+                            return Retired;
+                        };
                         Ready(ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
                             current_value,
                             options: options.clone(),
@@ -1137,45 +1066,44 @@ impl<S: DataSource> ListViewCore<S> {
         )
     }
 
-    pub(crate) fn commit_resident_date(
-        &mut self,
-        role: CompositeChoiceRoleKey,
-        value: crate::model::date_time::DateTimeSelection,
-    ) {
+    pub(crate) fn commit_resident_date(&mut self, role: CompositeChoiceRoleKey, value: crate::model::date_time::DateTimeSelection) {
         self.sync_data_source();
         let row = RowId::from_raw(role.row_id);
         let revision = self.adapter.order_revision();
-        let visible = self.cms.hts().column_model().columns().iter()
+        let visible = self
+            .cms
+            .hts()
+            .column_model()
+            .columns()
+            .iter()
             .any(|column| column.id == role.column_id && column.visible);
-        if !visible || value.validate().is_err()
+        if !visible
+            || value.validate().is_err()
             || !self.cms.resident_commit_is_current(role, ResidentCellFamily::DateTime, revision)
             || !matches!(self.adapter.locate_row(row), ValueState::Ready(Some(_)))
-        { return; }
+        {
+            return;
+        }
         let caps = self.adapter.capabilities(row, role.column_id);
         if !(caps.visible && caps.readable && caps.editable && caps.committable && !caps.redacted) {
             return;
         }
-        let ValueState::Ready(CellValue::DateTime(current)) = self.adapter.read_cell(row, role.column_id) else { return; };
-        if current.validate().is_err() || current.mode() != value.mode()
-            || self.adapter.order_revision() != revision { return; }
+        let ValueState::Ready(CellValue::DateTime(current)) = self.adapter.read_cell(row, role.column_id) else {
+            return;
+        };
+        if current.validate().is_err() || current.mode() != value.mode() || self.adapter.order_revision() != revision {
+            return;
+        }
         if self.adapter.commit_cell(row, role.column_id, CellValue::DateTime(value)) {
             self.sync_data_source();
         }
     }
 
-    pub fn realized_cell_value_state(
-        &self,
-        node_id: u64,
-        column_id: ColumnId,
-    ) -> ValueState<CellValue> {
-        self.realized_cell_values
-            .get(&(node_id, column_id))
-            .cloned()
-            .unwrap_or(ValueState::Missing)
+    pub fn realized_cell_value_state(&self, node_id: u64, column_id: ColumnId) -> ValueState<CellValue> {
+        self.realized_cell_values.get(&(node_id, column_id)).cloned().unwrap_or(ValueState::Missing)
     }
 
-    pub(crate) fn realized_date_presentation(&self, row: u64, column: ColumnId)
-        -> Option<&crate::engines::cell_source::DateTimeCellPresentation> {
+    pub(crate) fn realized_date_presentation(&self, row: u64, column: ColumnId) -> Option<&crate::engines::cell_source::DateTimeCellPresentation> {
         self.realized_date_presentations.get(&(row, column))
     }
 
@@ -1196,9 +1124,7 @@ impl<S: DataSource> ListViewCore<S> {
         if focused.is_none() && self.selection.is_selection_empty() {
             return None;
         }
-        let origin = focused.filter(|&row| {
-            self.row_id_to_index(row).is_some_and(|index| index < self.row_count)
-        });
+        let origin = focused.filter(|&row| self.row_id_to_index(row).is_some_and(|index| index < self.row_count));
         let callbacks = self.dispatch_intents_and_focus(
             &[
                 TabularIntent::Selection(SelectionIntent::ClearSelection),
@@ -1210,11 +1136,7 @@ impl<S: DataSource> ListViewCore<S> {
         Some(callbacks)
     }
 
-    pub(crate) fn dispatch_intents_and_focus(
-        &mut self,
-        intents: &[TabularIntent],
-        focus_row: Option<RowId>,
-    ) -> ListViewDispatchCallbacks {
+    pub(crate) fn dispatch_intents_and_focus(&mut self, intents: &[TabularIntent], focus_row: Option<RowId>) -> ListViewDispatchCallbacks {
         if !intents.is_empty() || focus_row.is_some() {
             self.selection.lock_interaction_model();
         }
@@ -1272,10 +1194,7 @@ impl<S: DataSource> ListViewCore<S> {
                 self.dispatch_expansion_intent(expansion);
                 false
             }
-            TabularIntent::Resize(ResizeIntent::Commit {
-                column_id,
-                proposed_width,
-            }) => {
+            TabularIntent::Resize(ResizeIntent::Commit { column_id, proposed_width }) => {
                 self.commit_user_resize(*column_id, *proposed_width);
                 false
             }
@@ -1294,10 +1213,7 @@ impl<S: DataSource> ListViewCore<S> {
                 self.reorder_columns(new_order);
                 false
             }
-            TabularIntent::Sort(_)
-            | TabularIntent::Edit(_)
-            | TabularIntent::Tree(_)
-            | TabularIntent::Activation(_) => false,
+            TabularIntent::Sort(_) | TabularIntent::Edit(_) | TabularIntent::Tree(_) | TabularIntent::Activation(_) => false,
         }
     }
 
@@ -1323,8 +1239,7 @@ impl<S: DataSource> ListViewCore<S> {
                 self.row_ids = self.adapter.cached_row_ids().to_vec();
             }
             self.row_count = Self::row_count_from_extent(self.adapter.extent(), self.row_ids.len());
-            self.row_heights =
-                RowHeights::with_fixed_height_count(self.item_height, self.row_count);
+            self.row_heights = RowHeights::with_fixed_height_count(self.item_height, self.row_count);
             self.cms.hts_mut().replace_base_order_revision();
             if self.adapter.uses_windowed_order() {
                 self.cms.hts_mut().set_tree_data(Vec::new());
@@ -1336,15 +1251,12 @@ impl<S: DataSource> ListViewCore<S> {
 
         if result.extent_changed && !result.base_order_replaced {
             self.row_count = Self::row_count_from_extent(self.adapter.extent(), self.row_ids.len());
-            self.row_heights =
-                RowHeights::with_fixed_height_count(self.item_height, self.row_count);
+            self.row_heights = RowHeights::with_fixed_height_count(self.item_height, self.row_count);
             self.cms.hts_mut().set_row_heights(self.row_heights.clone());
         }
 
         if let Some(row) = self.navigation_continuation
-            && (result.removed_rows.contains(&row)
-                || ((result.base_order_replaced || result.extent_changed)
-                    && self.origin_absent_from_current_order(row)))
+            && (result.removed_rows.contains(&row) || ((result.base_order_replaced || result.extent_changed) && self.origin_absent_from_current_order(row)))
         {
             self.clear_navigation_continuation();
         }
@@ -1367,24 +1279,14 @@ impl<S: DataSource> ListViewCore<S> {
 
     fn dispatch_selection_intent(&mut self, intent: &SelectionIntent) -> bool {
         match intent {
-            SelectionIntent::SelectRow { row_id } => {
-                self.dispatch_selection_action(OrderedSelectionAction::Select { key: *row_id })
-            }
-            SelectionIntent::ExtendToRow { row_id } => {
-                self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: *row_id })
-            }
-            SelectionIntent::ToggleRow { row_id } => {
-                self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: *row_id })
-            }
-            SelectionIntent::ClearSelection => {
-                self.dispatch_selection_action(OrderedSelectionAction::ClearSelection)
-            }
+            SelectionIntent::SelectRow { row_id } => self.dispatch_selection_action(OrderedSelectionAction::Select { key: *row_id }),
+            SelectionIntent::ExtendToRow { row_id } => self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: *row_id }),
+            SelectionIntent::ToggleRow { row_id } => self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: *row_id }),
+            SelectionIntent::ClearSelection => self.dispatch_selection_action(OrderedSelectionAction::ClearSelection),
             SelectionIntent::SetSelection { rows, anchor } => {
                 self.clear_navigation_continuation();
-                let selection_changed = self.selection.selected_keys.len() != rows.len()
-                    || rows
-                        .iter()
-                        .any(|row_id| !self.selection.selected_keys.contains(row_id));
+                let selection_changed =
+                    self.selection.selected_keys.len() != rows.len() || rows.iter().any(|row_id| !self.selection.selected_keys.contains(row_id));
                 self.selection.selected_keys.clear();
                 self.selection.selected_keys.extend(rows.iter().copied());
                 self.selection.anchor_key = *anchor;
@@ -1429,8 +1331,8 @@ impl<S: DataSource> ListViewCore<S> {
 
     fn dispatch_selection_action(&mut self, action: OrderedSelectionAction<RowId>) -> bool {
         let index = ListViewSelectionIndex {
-            row_ids: &self.row_ids,
-            adapter: &self.adapter,
+            row_ids:   &self.row_ids,
+            adapter:   &self.adapter,
             row_count: self.row_count,
         };
         let result = reduce_ordered_selection(&mut self.selection, action, &index);
@@ -1472,39 +1374,18 @@ impl<S: DataSource> ListViewCore<S> {
 
     fn cell_from_value_state(&self, value: ValueState<CellValue>) -> Option<DataCell> {
         match value {
-            ValueState::Ready(CellValue::String(s)) => {
-                Some(DataCell::new(PropertyValue::String(s), true))
-            }
-            ValueState::Ready(CellValue::Int(n)) => {
-                Some(DataCell::new(PropertyValue::Integer(n), true))
-            }
-            ValueState::Ready(CellValue::Float(f)) => {
-                Some(DataCell::new(PropertyValue::Float(f), true))
-            }
-            ValueState::Ready(CellValue::Bool(b)) => {
-                Some(DataCell::new(PropertyValue::Bool(b), true))
-            }
+            ValueState::Ready(CellValue::String(s)) => Some(DataCell::new(PropertyValue::String(s), true)),
+            ValueState::Ready(CellValue::Int(n)) => Some(DataCell::new(PropertyValue::Integer(n), true)),
+            ValueState::Ready(CellValue::Float(f)) => Some(DataCell::new(PropertyValue::Float(f), true)),
+            ValueState::Ready(CellValue::Bool(b)) => Some(DataCell::new(PropertyValue::Bool(b), true)),
             ValueState::Ready(CellValue::DateTime(value)) => Some(DataCell::new(
-                PropertyValue::ReadOnly(Box::new(PropertyValue::String(
-                    crate::widgets::tabular_view::data_adapter::date_time_cell_text(value),
-                ))), true,
-            )),
-            ValueState::Ready(CellValue::Null) => Some(DataCell::new(
-                PropertyValue::String("\u{2014}".to_string()),
+                PropertyValue::ReadOnly(Box::new(PropertyValue::String(crate::widgets::tabular_view::data_adapter::date_time_cell_text(value)))),
                 true,
             )),
-            ValueState::Pending => Some(DataCell::new(
-                PropertyValue::String("...".to_string()),
-                true,
-            )),
-            ValueState::Denied { .. } => Some(DataCell::new(
-                PropertyValue::String("[denied]".to_string()),
-                true,
-            )),
-            ValueState::Error { .. } => Some(DataCell::new(
-                PropertyValue::String("[error]".to_string()),
-                true,
-            )),
+            ValueState::Ready(CellValue::Null) => Some(DataCell::new(PropertyValue::String("\u{2014}".to_string()), true)),
+            ValueState::Pending => Some(DataCell::new(PropertyValue::String("...".to_string()), true)),
+            ValueState::Denied { .. } => Some(DataCell::new(PropertyValue::String("[denied]".to_string()), true)),
+            ValueState::Error { .. } => Some(DataCell::new(PropertyValue::String("[error]".to_string()), true)),
             ValueState::Missing => None,
         }
     }
@@ -1513,9 +1394,9 @@ impl<S: DataSource> ListViewCore<S> {
 pub(crate) struct ListViewDispatchCallbacks {
     presentation_changed: bool,
     focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
-    focused_row_change: Option<Option<RowId>>,
-    activation_callback: Option<Rc<dyn Fn(RowId)>>,
-    activation_rows: Vec<RowId>,
+    focused_row_change:   Option<Option<RowId>>,
+    activation_callback:  Option<Rc<dyn Fn(RowId)>>,
+    activation_rows:      Vec<RowId>,
 }
 
 impl ListViewDispatchCallbacks {
@@ -1524,9 +1405,7 @@ impl ListViewDispatchCallbacks {
     }
 
     pub(crate) fn invoke(self) {
-        if let (Some(callback), Some(focused_row)) =
-            (self.focused_row_callback, self.focused_row_change)
-        {
+        if let (Some(callback), Some(focused_row)) = (self.focused_row_callback, self.focused_row_change) {
             callback(focused_row);
         }
 

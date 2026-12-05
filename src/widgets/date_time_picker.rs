@@ -3,29 +3,30 @@
 
 use std::cell::Cell;
 
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        icon::IconId,
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        paint::{Color, GradientDef, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners},
+        popup::compute_popup_rect,
+        text_engine::compute_control_text_baseline_y,
+        theme::{ControlChromeCategory, ControlChromeState},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, OverlayHitRegion, OwnedWidgetPresentationGeometry},
+    },
+    model::{
+        date_time::{CalendarView, CivilDateBounds, DateTimeSelectionState},
+        date_value::DateValue,
+        time_value::{TimeDisplayMode, TimeValue},
+    },
+    renderer::path::StrokeParams,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::{combo_box::PopupGeometry, scrollbar::ScrollbarV},
 };
-use crate::core::icon::IconId;
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, GradientDef, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners};
-use crate::core::popup::compute_popup_rect;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, OverlayHitRegion, OwnedWidgetPresentationGeometry};
-use crate::model::date_time::{CalendarView, CivilDateBounds, DateTimeSelectionState};
-use crate::model::date_value::DateValue;
-use crate::model::time_value::{TimeDisplayMode, TimeValue};
-use crate::renderer::path::StrokeParams;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::combo_box::PopupGeometry;
-use crate::widgets::scrollbar::ScrollbarV;
 
-pub use crate::model::date_time::{
-    DateTimeEndpoint, DateTimeMode, DateTimeSelection, DateTimeSelectionError, DateTimeValue,
-};
+pub use crate::model::date_time::{DateTimeEndpoint, DateTimeMode, DateTimeSelection, DateTimeSelectionError, DateTimeValue};
 
 /// Presentation of known-unavailable time components. Selection validity is unchanged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,56 +93,56 @@ enum Target {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MinuteProjectionBasis {
-    date: Option<DateValue>,
-    hour: u8,
+    date:     Option<DateValue>,
+    hour:     u8,
     endpoint: DateTimeEndpoint,
 }
 
 struct MinuteProjection {
-    basis: MinuteProjectionBasis,
+    basis:   MinuteProjectionBasis,
     targets: Vec<Target>,
 }
 
 struct ListRow {
-    rect: RectF,
-    label: String,
+    rect:   RectF,
+    label:  String,
     target: Target,
 }
 
 struct ColumnGeometry {
-    kind: Column,
+    kind:   Column,
     header: RectF,
-    body: RectF,
-    rows: Vec<ListRow>,
-    count: usize,
+    body:   RectF,
+    rows:   Vec<ListRow>,
+    count:  usize,
     scroll: f32,
 }
 
 struct PickerGeometry {
-    size: Size,
+    size:       Size,
     row_height: f32,
-    columns: Vec<ColumnGeometry>,
-    cells: Vec<(DateValue, RectF)>,
-    start: RectF,
-    end: RectF,
-    cancel: RectF,
-    apply: RectF,
-    status: RectF,
+    columns:    Vec<ColumnGeometry>,
+    cells:      Vec<(DateValue, RectF)>,
+    start:      RectF,
+    end:        RectF,
+    cancel:     RectF,
+    apply:      RectF,
+    status:     RectF,
     footer_top: f32,
 }
 
 impl Default for PickerGeometry {
     fn default() -> Self {
         Self {
-            size: Size::zero(),
+            size:       Size::zero(),
             row_height: 0.0,
-            columns: Vec::new(),
-            cells: Vec::new(),
-            start: RectF::zero(),
-            end: RectF::zero(),
-            cancel: RectF::zero(),
-            apply: RectF::zero(),
-            status: RectF::zero(),
+            columns:    Vec::new(),
+            cells:      Vec::new(),
+            start:      RectF::zero(),
+            end:        RectF::zero(),
+            cancel:     RectF::zero(),
+            apply:      RectF::zero(),
+            status:     RectF::zero(),
             footer_top: 0.0,
         }
     }
@@ -152,35 +153,19 @@ impl Default for PickerGeometry {
 /// absolute logical projection. Neither path independently chooses a position.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct PopupPlacement {
-    paint: RectF,
-    window: RectF,
-    anchor_window: RectF,
+    paint:          RectF,
+    window:         RectF,
+    anchor_window:  RectF,
     visible_window: RectF,
-    presentation: Option<OwnedWidgetPresentationGeometry>,
+    presentation:   Option<OwnedWidgetPresentationGeometry>,
 }
 
 impl PopupPlacement {
     fn new(anchor: RectF, scroll: (f32, f32), bounds: RectF, size: Size) -> Self {
-        let anchor_window = RectF::new(
-            anchor.x - scroll.0,
-            anchor.y - scroll.1,
-            anchor.width,
-            anchor.height,
-        );
-        let (local, _) = compute_popup_rect(
-            anchor_window.translate(-bounds.x, -bounds.y),
-            size.width,
-            size.height,
-            bounds.width,
-            bounds.height,
-        );
+        let anchor_window = RectF::new(anchor.x - scroll.0, anchor.y - scroll.1, anchor.width, anchor.height);
+        let (local, _) = compute_popup_rect(anchor_window.translate(-bounds.x, -bounds.y), size.width, size.height, bounds.width, bounds.height);
         let window = local.translate(bounds.x, bounds.y);
-        let paint = RectF::new(
-            window.x + scroll.0,
-            window.y + scroll.1,
-            window.width,
-            window.height,
-        );
+        let paint = RectF::new(window.x + scroll.0, window.y + scroll.1, window.width, window.height);
         Self {
             paint,
             window,
@@ -192,18 +177,14 @@ impl PopupPlacement {
 
     fn chrome_geometry(&self, anchor: RectF, scale: f32) -> PopupGeometry {
         let mut geometry = self.window_chrome_geometry(scale);
-        let offset = (
-            anchor.x - self.anchor_window.x,
-            anchor.y - self.anchor_window.y,
-        );
+        let offset = (anchor.x - self.anchor_window.x, anchor.y - self.anchor_window.y);
         geometry.control = geometry.control.translate(offset.0, offset.1);
         geometry.popup = geometry.popup.translate(offset.0, offset.1);
         geometry
     }
 
     fn window_chrome_geometry(&self, scale: f32) -> PopupGeometry {
-        let mut geometry =
-            PopupGeometry::from_rects(self.anchor_window, self.window).snapped(scale);
+        let mut geometry = PopupGeometry::from_rects(self.anchor_window, self.window).snapped(scale);
         // Both clip scopes share the same physical attachment edge, including
         // above-placement subtraction at fractional device scales.
         if self.window.y < self.anchor_window.y {
@@ -219,14 +200,14 @@ impl PopupPlacement {
 
 struct PanelScroll {
     value: Option<f32>,
-    bar: ScrollbarV,
+    bar:   ScrollbarV,
 }
 
 impl Default for PanelScroll {
     fn default() -> Self {
         Self {
             value: None,
-            bar: ScrollbarV::new(),
+            bar:   ScrollbarV::new(),
         }
     }
 }
@@ -234,24 +215,17 @@ impl Default for PanelScroll {
 /// Availability is supplied by the application, never inferred from rendering.
 #[derive(Default)]
 struct Availability {
-    bounds: Option<CivilDateBounds>,
-    date: Option<Box<dyn Fn(DateValue) -> bool + Send + Sync>>,
-    point: Option<Box<dyn Fn(DateTimeValue) -> bool + Send + Sync>>,
-    range: Option<Box<dyn Fn(DateTimeSelection) -> bool + Send + Sync>>,
+    bounds:         Option<CivilDateBounds>,
+    date:           Option<Box<dyn Fn(DateValue) -> bool + Send + Sync>>,
+    point:          Option<Box<dyn Fn(DateTimeValue) -> bool + Send + Sync>>,
+    range:          Option<Box<dyn Fn(DateTimeSelection) -> bool + Send + Sync>>,
     reference_date: Option<DateValue>,
 }
 
 impl Availability {
-    fn point(
-        &self,
-        value: DateTimeSelection,
-        endpoint: DateTimeEndpoint,
-    ) -> Result<(), DateTimeSelectionError> {
+    fn point(&self, value: DateTimeSelection, endpoint: DateTimeEndpoint) -> Result<(), DateTimeSelectionError> {
         let date = value.date(endpoint).or(self.reference_date);
-        if self
-            .bounds
-            .is_some_and(|bounds| date.is_some_and(|date| !bounds.contains(date)))
-        {
+        if self.bounds.is_some_and(|bounds| date.is_some_and(|date| !bounds.contains(date))) {
             return Err(DateTimeSelectionError::OutsideDateBounds);
         }
         if let Some(policy) = &self.date {
@@ -262,9 +236,7 @@ impl Availability {
         }
         if let Some(policy) = &self.point {
             let date = date.ok_or(DateTimeSelectionError::MissingDateContext)?;
-            let time = value
-                .time(endpoint)
-                .ok_or(DateTimeSelectionError::ModeMismatch)?;
+            let time = value.time(endpoint).ok_or(DateTimeSelectionError::ModeMismatch)?;
             if !policy(DateTimeValue { date, time }) {
                 return Err(DateTimeSelectionError::Unavailable);
             }
@@ -276,10 +248,7 @@ impl Availability {
         value.validate()?;
         if let Some(bounds) = self.bounds {
             for endpoint in [DateTimeEndpoint::Start, DateTimeEndpoint::End] {
-                if value
-                    .date(endpoint)
-                    .is_some_and(|date| !bounds.contains(date))
-                {
+                if value.date(endpoint).is_some_and(|date| !bounds.contains(date)) {
                     return Err(DateTimeSelectionError::OutsideDateBounds);
                 }
             }
@@ -288,11 +257,7 @@ impl Availability {
             // The application owns both boundaries and the entire interval.
             // An excluded end may itself be an unavailable individual point.
             if let Some(policy) = &self.range {
-                return if policy(value) {
-                    Ok(())
-                } else {
-                    Err(DateTimeSelectionError::Unavailable)
-                };
+                return if policy(value) { Ok(()) } else { Err(DateTimeSelectionError::Unavailable) };
             }
             if (self.date.is_some() || self.point.is_some()) && self.range.is_none() {
                 return Err(DateTimeSelectionError::MissingRangePolicy);
@@ -309,30 +274,30 @@ impl Availability {
 /// rounded to a menu increment. Capture exit retains the working value; Cancel
 /// discards it, and Apply/Enter commits a complete currently available selection.
 pub struct DateTimePicker {
-    id: WidgetInternalId,
-    enabled: bool,
-    state: DateTimeSelectionState,
-    display_mode: TimeDisplayMode,
-    hour_step: u8,
-    minute_step: u8,
+    id:                     WidgetInternalId,
+    enabled:                bool,
+    state:                  DateTimeSelectionState,
+    display_mode:           TimeDisplayMode,
+    hour_step:              u8,
+    minute_step:            u8,
     unavailable_time_slots: UnavailableTimeSlotVisibility,
-    minute_projection: Option<MinuteProjection>,
-    endpoint: DateTimeEndpoint,
-    calendar: Option<CalendarView>,
-    cursor: Option<DateValue>,
-    column: Column,
-    popup_open: bool,
-    trigger_hovered: bool,
-    hovered: Option<Target>,
-    armed: Option<Target>,
-    dragging_column: Option<Column>,
-    scroll: [PanelScroll; 5],
-    geometry: PickerGeometry,
-    popup_projection: Cell<PopupPlacement>,
-    availability: Availability,
-    on_commit: Option<Box<dyn FnMut(DateTimeSelection)>>,
-    width: Option<f32>,
-    cell_presentation: Option<crate::engines::cell_source::DateTimeCellPresentation>,
+    minute_projection:      Option<MinuteProjection>,
+    endpoint:               DateTimeEndpoint,
+    calendar:               Option<CalendarView>,
+    cursor:                 Option<DateValue>,
+    column:                 Column,
+    popup_open:             bool,
+    trigger_hovered:        bool,
+    hovered:                Option<Target>,
+    armed:                  Option<Target>,
+    dragging_column:        Option<Column>,
+    scroll:                 [PanelScroll; 5],
+    geometry:               PickerGeometry,
+    popup_projection:       Cell<PopupPlacement>,
+    availability:           Availability,
+    on_commit:              Option<Box<dyn FnMut(DateTimeSelection)>>,
+    width:                  Option<f32>,
+    cell_presentation:      Option<crate::engines::cell_source::DateTimeCellPresentation>,
 }
 
 impl DateTimePicker {
@@ -351,11 +316,7 @@ impl DateTimePicker {
             endpoint: DateTimeEndpoint::Start,
             calendar: date.map(|date| CalendarView::new(date, 0)),
             cursor: date,
-            column: if date.is_some() {
-                Column::Calendar
-            } else {
-                Column::Hour
-            },
+            column: if date.is_some() { Column::Calendar } else { Column::Hour },
             popup_open: false,
             trigger_hovered: false,
             hovered: None,
@@ -398,10 +359,7 @@ impl DateTimePicker {
     /// Configure time-column presentation before mounting. The default shows disabled
     /// slots. Hide keeps the current value visible, even if unavailable or off step;
     /// it never changes selection, point/range policy, or Apply validity.
-    pub fn with_unavailable_time_slots(
-        mut self,
-        visibility: UnavailableTimeSlotVisibility,
-    ) -> Self {
+    pub fn with_unavailable_time_slots(mut self, visibility: UnavailableTimeSlotVisibility) -> Self {
         self.unavailable_time_slots = visibility;
         self
     }
@@ -430,20 +388,12 @@ impl DateTimePicker {
 
     /// Inclusive civil endpoint bounds for this picker. Existing values remain
     /// unchanged and are reported unavailable if the bounds exclude them.
-    pub fn with_date_bounds(
-        mut self,
-        min: DateValue,
-        max: DateValue,
-    ) -> Result<Self, DateTimeSelectionError> {
+    pub fn with_date_bounds(mut self, min: DateValue, max: DateValue) -> Result<Self, DateTimeSelectionError> {
         self.set_date_bounds(min, max)?;
         Ok(self)
     }
 
-    pub fn with_year_bounds(
-        self,
-        min_year: i32,
-        max_year: i32,
-    ) -> Result<Self, DateTimeSelectionError> {
+    pub fn with_year_bounds(self, min_year: i32, max_year: i32) -> Result<Self, DateTimeSelectionError> {
         self.with_date_bounds(
             DateValue::new(min_year, 1, 1).ok_or(DateTimeSelectionError::InvalidDate)?,
             DateValue::new(max_year, 12, 31).ok_or(DateTimeSelectionError::InvalidDate)?,
@@ -452,11 +402,7 @@ impl DateTimePicker {
 
     /// Update bounds through ordinary scoped widget access, then invalidate Layout.
     /// Only the browsing position is constrained; neither draft nor commit is rewritten.
-    pub fn set_date_bounds(
-        &mut self,
-        min: DateValue,
-        max: DateValue,
-    ) -> Result<(), DateTimeSelectionError> {
+    pub fn set_date_bounds(&mut self, min: DateValue, max: DateValue) -> Result<(), DateTimeSelectionError> {
         if !self.mode().has_date() {
             return Err(DateTimeSelectionError::ModeMismatch);
         }
@@ -466,9 +412,7 @@ impl DateTimePicker {
     }
 
     pub fn date_bounds(&self) -> Option<(DateValue, DateValue)> {
-        self.availability
-            .bounds
-            .map(|bounds| (bounds.min, bounds.max))
+        self.availability.bounds.map(|bounds| (bounds.min, bounds.max))
     }
 
     /// Remove the optional bounds, then invalidate Layout through the caller's owner.
@@ -486,20 +430,14 @@ impl DateTimePicker {
     }
 
     /// Pure date policy. Time-only mode also needs `with_reference_date`.
-    pub fn with_date_availability(
-        mut self,
-        policy: impl Fn(DateValue) -> bool + Send + Sync + 'static,
-    ) -> Self {
+    pub fn with_date_availability(mut self, policy: impl Fn(DateValue) -> bool + Send + Sync + 'static) -> Self {
         self.availability.date = Some(Box::new(policy));
         self
     }
 
     /// Pure policy over the complete civil date and exact time, including seconds.
     /// Date-only modes do not admit a time policy. Time-only mode needs an explicit date.
-    pub fn with_date_time_availability(
-        mut self,
-        policy: impl Fn(DateTimeValue) -> bool + Send + Sync + 'static,
-    ) -> Result<Self, DateTimeSelectionError> {
+    pub fn with_date_time_availability(mut self, policy: impl Fn(DateTimeValue) -> bool + Send + Sync + 'static) -> Result<Self, DateTimeSelectionError> {
         if !self.mode().has_time() {
             return Err(DateTimeSelectionError::ModeMismatch);
         }
@@ -512,10 +450,7 @@ impl DateTimePicker {
 
     /// The application qualifies the entire inclusive date or half-open date/time range.
     /// It must account for occupied or nonworking interior points; the picker never samples them.
-    pub fn with_range_availability(
-        mut self,
-        policy: impl Fn(DateTimeSelection) -> bool + Send + Sync + 'static,
-    ) -> Result<Self, DateTimeSelectionError> {
+    pub fn with_range_availability(mut self, policy: impl Fn(DateTimeSelection) -> bool + Send + Sync + 'static) -> Result<Self, DateTimeSelectionError> {
         if !self.mode().is_range() {
             return Err(DateTimeSelectionError::ModeMismatch);
         }
@@ -553,11 +488,7 @@ impl DateTimePicker {
         match self.display_mode {
             TimeDisplayMode::H24 => time.format_24h(),
             TimeDisplayMode::H12 => {
-                let hour = if time.hour % 12 == 0 {
-                    12
-                } else {
-                    time.hour % 12
-                };
+                let hour = if time.hour % 12 == 0 { 12 } else { time.hour % 12 };
                 let period = if time.hour < 12 { "AM" } else { "PM" };
                 match time.second {
                     Some(second) => format!("{hour:02}:{:02}:{second:02} {period}", time.minute),
@@ -579,17 +510,16 @@ impl DateTimePicker {
     fn format_selection(&self, value: DateTimeSelection) -> String {
         let start = self.format_endpoint(value, DateTimeEndpoint::Start);
         if value.mode().is_range() {
-            format!(
-                "{start} – {}",
-                self.format_endpoint(value, DateTimeEndpoint::End)
-            )
+            format!("{start} – {}", self.format_endpoint(value, DateTimeEndpoint::End))
         } else {
             start
         }
     }
 
     fn trigger_label(&self, unavailable: bool) -> String {
-        let mut label = self.cell_presentation.as_ref()
+        let mut label = self
+            .cell_presentation
+            .as_ref()
             .map_or_else(|| self.format_selection(self.value()), |presentation| presentation.caption.clone());
         if unavailable {
             label.push_str(" · unavailable");
@@ -606,10 +536,7 @@ impl DateTimePicker {
         }
         self.endpoint = endpoint;
         if let Some(date) = self.working().date(endpoint) {
-            let date = self
-                .availability
-                .bounds
-                .map_or(date, |bounds| bounds.view_date(date));
+            let date = self.availability.bounds.map_or(date, |bounds| bounds.view_date(date));
             let first_dow = self.calendar.map_or(0, |calendar| calendar.first_dow);
             self.calendar = Some(CalendarView::new(date, first_dow));
             self.cursor = Some(date);
@@ -625,14 +552,11 @@ impl DateTimePicker {
             if let Some(date) = DateValue::new(
                 calendar.year,
                 calendar.month,
-                self.cursor.map_or(1, |date| date.day).min(
-                    crate::model::date_value::days_in_month(calendar.year, calendar.month),
-                ),
+                self.cursor
+                    .map_or(1, |date| date.day)
+                    .min(crate::model::date_value::days_in_month(calendar.year, calendar.month)),
             ) {
-                let date = self
-                    .availability
-                    .bounds
-                    .map_or(date, |bounds| bounds.view_date(date));
+                let date = self.availability.bounds.map_or(date, |bounds| bounds.view_date(date));
                 self.calendar = Some(CalendarView::new(date, calendar.first_dow));
                 self.cursor = Some(date);
             }
@@ -646,15 +570,10 @@ impl DateTimePicker {
     fn hours(&self) -> Vec<u8> {
         let current = self.time().map_or(0, |time| time.hour);
         let mut values = match self.display_mode {
-            TimeDisplayMode::H24 => (0..24)
-                .filter(|hour| hour % self.hour_step == 0)
-                .collect::<Vec<_>>(),
+            TimeDisplayMode::H24 => (0..24).filter(|hour| hour % self.hour_step == 0).collect::<Vec<_>>(),
             TimeDisplayMode::H12 => {
                 let period = if current >= 12 { 12 } else { 0 };
-                (1..=12)
-                    .map(|hour| hour % 12 + period)
-                    .filter(|hour| hour % self.hour_step == 0)
-                    .collect()
+                (1..=12).map(|hour| hour % 12 + period).filter(|hour| hour % self.hour_step == 0).collect()
             }
         };
         if !values.contains(&current) {
@@ -669,9 +588,7 @@ impl DateTimePicker {
 
     fn minutes(&self) -> Vec<u8> {
         let current = self.time().map_or(0, |time| time.minute);
-        let mut values = (0..60)
-            .filter(|minute| minute % self.minute_step == 0)
-            .collect::<Vec<_>>();
+        let mut values = (0..60).filter(|minute| minute % self.minute_step == 0).collect::<Vec<_>>();
         if !values.contains(&current) {
             values.push(current);
             values.sort_unstable();
@@ -692,11 +609,8 @@ impl DateTimePicker {
 
     fn minute_projection_basis(&self) -> Option<MinuteProjectionBasis> {
         Some(MinuteProjectionBasis {
-            date: self
-                .working()
-                .date(self.endpoint)
-                .or(self.availability.reference_date),
-            hour: self.time()?.hour,
+            date:     self.working().date(self.endpoint).or(self.availability.reference_date),
+            hour:     self.time()?.hour,
             endpoint: self.endpoint,
         })
     }
@@ -709,11 +623,7 @@ impl DateTimePicker {
             self.minute_projection = None;
             return;
         };
-        if self
-            .minute_projection
-            .as_ref()
-            .is_some_and(|projection| projection.basis == basis)
-        {
+        if self.minute_projection.as_ref().is_some_and(|projection| projection.basis == basis) {
             return;
         }
         // Freeze membership, not selection or availability authority. Minute-only
@@ -730,11 +640,7 @@ impl DateTimePicker {
 
     fn current_time_targets(&self, kind: Column) -> Vec<Target> {
         let mut targets = match kind {
-            Column::Hour => self
-                .hours()
-                .into_iter()
-                .map(Target::Hour)
-                .collect::<Vec<_>>(),
+            Column::Hour => self.hours().into_iter().map(Target::Hour).collect::<Vec<_>>(),
             Column::Minute => self.minutes().into_iter().map(Target::Minute).collect(),
             Column::Period => vec![Target::Period(false), Target::Period(true)],
             _ => return Vec::new(),
@@ -805,17 +711,11 @@ impl DateTimePicker {
 
     fn selected_index(&self, kind: Column) -> usize {
         match kind {
-            Column::Year => self.calendar.map_or(0, |calendar| {
-                (calendar.year as i64 - self.year_bounds().0 as i64) as usize
-            }),
-            Column::Month => self
+            Column::Year => self
                 .calendar
-                .map_or(0, |calendar| calendar.month as usize - 1),
-            Column::Hour | Column::Minute | Column::Period => self
-                .time_targets(kind)
-                .iter()
-                .position(|target| self.selected(*target))
-                .unwrap_or(0),
+                .map_or(0, |calendar| (calendar.year as i64 - self.year_bounds().0 as i64) as usize),
+            Column::Month => self.calendar.map_or(0, |calendar| calendar.month as usize - 1),
+            Column::Hour | Column::Minute | Column::Period => self.time_targets(kind).iter().position(|target| self.selected(*target)).unwrap_or(0),
             Column::Calendar => 0,
         }
     }
@@ -825,13 +725,11 @@ impl DateTimePicker {
             Target::Day(date) => self.working().with_date(self.endpoint, date),
             Target::Hour(hour) => {
                 let time = self.time().ok_or(DateTimeSelectionError::ModeMismatch)?;
-                self.working()
-                    .with_time(self.endpoint, TimeValue { hour, ..time })
+                self.working().with_time(self.endpoint, TimeValue { hour, ..time })
             }
             Target::Minute(minute) => {
                 let time = self.time().ok_or(DateTimeSelectionError::ModeMismatch)?;
-                self.working()
-                    .with_time(self.endpoint, TimeValue { minute, ..time })
+                self.working().with_time(self.endpoint, TimeValue { minute, ..time })
             }
             Target::Period(pm) => {
                 let time = self.time().ok_or(DateTimeSelectionError::ModeMismatch)?;
@@ -854,18 +752,16 @@ impl DateTimePicker {
                 let (min, max) = self.year_bounds();
                 min <= year && year <= max
             }
-            Target::Month(month) => self.calendar.is_some_and(|calendar| {
-                self.availability
-                    .bounds
-                    .is_none_or(|bounds| bounds.month_allowed(calendar.year, month))
-            }),
+            Target::Month(month) => self
+                .calendar
+                .is_some_and(|calendar| self.availability.bounds.is_none_or(|bounds| bounds.month_allowed(calendar.year, month))),
             Target::Day(_) | Target::Hour(_) | Target::Minute(_) | Target::Period(_) => {
                 self.candidate(target).is_ok_and(|value| {
-                    if self.availability.bounds.is_some_and(|bounds| {
-                        value
-                            .date(self.endpoint)
-                            .is_some_and(|date| !bounds.contains(date))
-                    }) {
+                    if self
+                        .availability
+                        .bounds
+                        .is_some_and(|bounds| value.date(self.endpoint).is_some_and(|date| !bounds.contains(date)))
+                    {
                         return false;
                     }
                     // Independent boundary edits may leave an invalid draft.
@@ -881,30 +777,23 @@ impl DateTimePicker {
         if self.target_available(target) {
             return true;
         }
-        if self.display_mode != TimeDisplayMode::H12
-            || self.mode().is_range()
-            || !matches!(target, Target::Hour(_) | Target::Period(_))
-        {
+        if self.display_mode != TimeDisplayMode::H12 || self.mode().is_range() || !matches!(target, Target::Hour(_) | Target::Period(_)) {
             return false;
         }
         // Hour and AM/PM are independent draft components, not complete-point
         // commits. Requiring point availability here can make the other period
         // unreachable. Keep civil bounds and final Apply admission unchanged.
         self.candidate(target).is_ok_and(|value| {
-            self.availability.bounds.is_none_or(|bounds| {
-                value
-                    .date(self.endpoint)
-                    .is_none_or(|date| bounds.contains(date))
-            })
+            self.availability
+                .bounds
+                .is_none_or(|bounds| value.date(self.endpoint).is_none_or(|date| bounds.contains(date)))
         })
     }
 
     fn selected(&self, target: Target) -> bool {
         match target {
             Target::Year(year) => self.calendar.is_some_and(|calendar| calendar.year == year),
-            Target::Month(month) => self
-                .calendar
-                .is_some_and(|calendar| calendar.month == month),
+            Target::Month(month) => self.calendar.is_some_and(|calendar| calendar.month == month),
             Target::Day(date) => self.working().date(self.endpoint) == Some(date),
             Target::Hour(hour) => self.time().is_some_and(|time| time.hour == hour),
             Target::Minute(minute) => self.time().is_some_and(|time| time.minute == minute),
@@ -918,12 +807,7 @@ impl DateTimePicker {
         match self.working() {
             DateTimeSelection::DateRange { start, end } => start <= date && date <= end,
             DateTimeSelection::DateTimeRange { start, end } => {
-                start.date <= date
-                    && (date < end.date
-                        || (date == end.date
-                            && (end.time.hour > 0
-                                || end.time.minute > 0
-                                || end.time.second.unwrap_or(0) > 0)))
+                start.date <= date && (date < end.date || (date == end.date && (end.time.hour > 0 || end.time.minute > 0 || end.time.second.unwrap_or(0) > 0)))
             }
             _ => false,
         }
@@ -966,12 +850,7 @@ impl DateTimePicker {
             return;
         }
         if matches!(target, Target::Minute(_)) {
-            if let Some(column) = self
-                .geometry
-                .columns
-                .iter()
-                .find(|column| column.kind == Column::Minute)
-            {
+            if let Some(column) = self.geometry.columns.iter().find(|column| column.kind == Column::Minute) {
                 // A click changes the selected value, not the list's scroll position.
                 self.scroll[Column::Minute.scroll_index().unwrap()].value = Some(column.scroll);
             }
@@ -983,9 +862,9 @@ impl DateTimePicker {
                     self.cursor = DateValue::new(
                         year,
                         calendar.month,
-                        self.cursor.map_or(1, |date| date.day).min(
-                            crate::model::date_value::days_in_month(year, calendar.month),
-                        ),
+                        self.cursor
+                            .map_or(1, |date| date.day)
+                            .min(crate::model::date_value::days_in_month(year, calendar.month)),
                     );
                 }
                 self.constrain_calendar_view();
@@ -997,9 +876,9 @@ impl DateTimePicker {
                     self.cursor = DateValue::new(
                         calendar.year,
                         month,
-                        self.cursor.map_or(1, |date| date.day).min(
-                            crate::model::date_value::days_in_month(calendar.year, month),
-                        ),
+                        self.cursor
+                            .map_or(1, |date| date.day)
+                            .min(crate::model::date_value::days_in_month(calendar.year, month)),
                     );
                 }
                 self.constrain_calendar_view();
@@ -1008,10 +887,7 @@ impl DateTimePicker {
             Target::Endpoint(endpoint) => self.select_endpoint(endpoint),
             Target::Apply => {
                 let availability = &self.availability;
-                if let Ok(changed) = self
-                    .state
-                    .commit(|value| availability.selection(value).is_ok())
-                {
+                if let Ok(changed) = self.state.commit(|value| availability.selection(value).is_ok()) {
                     self.minute_projection = None;
                     if let (Some(value), Some(callback)) = (changed, &mut self.on_commit) {
                         callback(value);
@@ -1055,12 +931,7 @@ impl DateTimePicker {
         let Some(index) = kind.scroll_index() else {
             return;
         };
-        let Some(column) = self
-            .geometry
-            .columns
-            .iter()
-            .find(|column| column.kind == kind)
-        else {
+        let Some(column) = self.geometry.columns.iter().find(|column| column.kind == kind) else {
             return;
         };
         let row = self.geometry.row_height;
@@ -1095,16 +966,9 @@ impl DateTimePicker {
         }
         let targets = self.time_targets(self.column);
         let time_column = matches!(self.column, Column::Hour | Column::Minute | Column::Period);
-        let count = if time_column {
-            targets.len()
-        } else {
-            self.row_count(self.column)
-        };
+        let count = if time_column { targets.len() } else { self.row_count(self.column) };
         let start = if time_column {
-            targets
-                .iter()
-                .position(|target| self.selected(*target))
-                .unwrap_or(0)
+            targets.iter().position(|target| self.selected(*target)).unwrap_or(0)
         } else {
             self.selected_index(self.column)
         } as i64;
@@ -1113,11 +977,7 @@ impl DateTimePicker {
             if index < 0 || index >= count as i64 {
                 break;
             }
-            let target = if time_column {
-                targets[index as usize]
-            } else {
-                self.row(self.column, index as usize).1
-            };
+            let target = if time_column { targets[index as usize] } else { self.row(self.column, index as usize).1 };
             if self.target_editable(target) {
                 self.choose(target, cx);
                 if let Some(scroll) = self.column.scroll_index() {
@@ -1128,30 +988,11 @@ impl DateTimePicker {
         }
     }
 
-    fn paint_label(
-        cx: &mut PaintContext,
-        label: &str,
-        rect: RectF,
-        color: Color,
-        centered: bool,
-        z: u32,
-    ) {
+    fn paint_label(cx: &mut PaintContext, label: &str, rect: RectF, color: Color, centered: bool, z: u32) {
         let run = cx.text_engine.shape(label, cx.theme.typography.font_size);
-        let y = rect.y
-            + compute_control_text_baseline_y(
-                rect.height,
-                run.ascent,
-                run.descent,
-                cx.theme.typography.baseline_offset,
-            )
-            - run.ascent;
-        let x = if centered {
-            rect.x + (rect.width - run.width) * 0.5
-        } else {
-            rect.x
-        };
-        cx.scene
-            .push_text_with_backgrounds(&run, x, y, color, vec![], z, None);
+        let y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset) - run.ascent;
+        let x = if centered { rect.x + (rect.width - run.width) * 0.5 } else { rect.x };
+        cx.scene.push_text_with_backgrounds(&run, x, y, color, vec![], z, None);
     }
 
     fn popup_cell_radius(cell: RectF, radius: f32) -> f32 {
@@ -1166,15 +1007,7 @@ impl DateTimePicker {
         RectF::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
     }
 
-    fn paint_popup_plate(
-        cx: &mut PaintContext,
-        cell: RectF,
-        radius: f32,
-        rim: Color,
-        inner_band: Option<&GradientDef>,
-        face: &GradientDef,
-        z: u32,
-    ) {
+    fn paint_popup_plate(cx: &mut PaintContext, cell: RectF, radius: f32, rim: Color, inner_band: Option<&GradientDef>, face: &GradientDef, z: u32) {
         let cell = Self::snap_inside_popup_cell(cell, cx.scale_factor);
         let extent = cell.width.min(cell.height);
         if extent <= 0.0 {
@@ -1182,41 +1015,21 @@ impl DateTimePicker {
         }
         let radius = Self::popup_cell_radius(cell, radius);
         let pixel = cx.one_px();
-        cx.scene
-            .push_rounded_rect(cell, rim, RoundedCorners::uniform(radius), z, None);
+        cx.scene.push_rounded_rect(cell, rim, RoundedCorners::uniform(radius), z, None);
         if let Some(inner_band) = inner_band.filter(|_| extent > 2.0 * pixel) {
-            cx.scene.push_gradient_rect(
-                cell.expand(-pixel),
-                (radius - pixel).max(0.0),
-                inner_band,
-                z + 1,
-                None,
-            );
+            cx.scene
+                .push_gradient_rect(cell.expand(-pixel), (radius - pixel).max(0.0), inner_band, z + 1, None);
         }
         let inset = if inner_band.is_some() { 2.0 * pixel } else { pixel };
         if extent > 2.0 * inset {
-            cx.scene.push_gradient_rect(
-                cell.expand(-inset),
-                (radius - inset).max(0.0),
-                face,
-                z + 1 + u32::from(inner_band.is_some()),
-                None,
-            );
+            cx.scene
+                .push_gradient_rect(cell.expand(-inset), (radius - inset).max(0.0), face, z + 1 + u32::from(inner_band.is_some()), None);
         }
     }
 
-    fn paint_popup_choice(
-        cx: &mut PaintContext,
-        cell: RectF,
-        radius: f32,
-        selected: Option<&crate::core::theme::SegmentedControlRecipe>,
-        fill: Color,
-        z: u32,
-    ) {
+    fn paint_popup_choice(cx: &mut PaintContext, cell: RectF, radius: f32, selected: Option<&crate::core::theme::SegmentedControlRecipe>, fill: Color, z: u32) {
         if let Some(selected) = selected {
-            Self::paint_popup_plate(
-                cx, cell, radius, selected.selected_edge, None, &selected.selected, z,
-            );
+            Self::paint_popup_plate(cx, cell, radius, selected.selected_edge, None, &selected.selected, z);
         } else {
             cx.scene.push_rounded_rect(cell, fill, RoundedCorners::uniform(radius), z, None);
         }
@@ -1231,21 +1044,22 @@ impl DateTimePicker {
         self.armed = None;
         self.hovered = None;
         self.dragging_column = None;
-        for scroll in &mut self.scroll { scroll.bar.end_drag(); }
+        for scroll in &mut self.scroll {
+            scroll.bar.end_drag();
+        }
     }
 
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: !self.enabled,
-            hovered: self.enabled && self.trigger_hovered && self.availability.selection(self.value()).is_ok(),
+            hovered:  self.enabled && self.trigger_hovered && self.availability.selection(self.value()).is_ok(),
         }
     }
 
-    pub(crate) fn set_cell_presentation(
-        &mut self,
-        presentation: Option<crate::engines::cell_source::DateTimeCellPresentation>,
-    ) -> bool {
-        if self.cell_presentation == presentation { return false; }
+    pub(crate) fn set_cell_presentation(&mut self, presentation: Option<crate::engines::cell_source::DateTimeCellPresentation>) -> bool {
+        if self.cell_presentation == presentation {
+            return false;
+        }
         self.cell_presentation = presentation;
         true
     }
@@ -1256,37 +1070,23 @@ impl DateTimePicker {
             (presentation.cumulative_scroll, presentation.root_viewport)
         } else {
             let (width, height) = cx.viewport_size();
-            (
-                cx.cumulative_scroll_offset_for_paint(),
-                RectF::new(0.0, 0.0, width, height),
-            )
+            (cx.cumulative_scroll_offset_for_paint(), RectF::new(0.0, 0.0, width, height))
         };
         let mut placement = PopupPlacement::new(rect, scroll, bounds, self.geometry.size);
         placement.presentation = presentation;
         // Publish exactly the snapped window geometry used by popup paint/hits.
         placement.window = placement.window_chrome_geometry(cx.scale_factor).popup;
         placement.paint = placement.window.translate(scroll.0, scroll.1);
-        placement.visible_window = placement
-            .window
-            .intersection(&bounds)
-            .unwrap_or(RectF::zero());
+        placement.visible_window = placement.window.intersection(&bounds).unwrap_or(RectF::zero());
         placement
     }
 
-    pub(crate) fn popup_projection_matches(
-        &self,
-        presentation: Option<OwnedWidgetPresentationGeometry>,
-    ) -> bool {
+    pub(crate) fn popup_projection_matches(&self, presentation: Option<OwnedWidgetPresentationGeometry>) -> bool {
         !self.popup_open || self.popup_projection.get().presentation == presentation
     }
 
     fn translated(rect: RectF, origin: RectF) -> RectF {
-        RectF::new(
-            rect.x + origin.x,
-            rect.y + origin.y,
-            rect.width,
-            rect.height,
-        )
+        RectF::new(rect.x + origin.x, rect.y + origin.y, rect.width, rect.height)
     }
 }
 
@@ -1300,43 +1100,20 @@ impl WidgetDowncast for DateTimePicker {
 }
 
 impl Widget for DateTimePicker {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let theme = cx.theme;
         let padding = theme.geometry.time_picker.popup_padding;
-        let row_height = theme
-            .list_geom
-            .row_height_min
-            .max(theme.typography.line_height);
+        let row_height = theme.list_geom.row_height_min.max(theme.typography.line_height);
         let control_height = theme.geometry.text_field.height;
         let caption_height = theme.typography.line_height;
         // All value rows share a baseline with the six calendar day rows.
-        let weekday_height = if self.mode().has_date() {
-            caption_height
-        } else {
-            0.0
-        };
+        let weekday_height = if self.mode().has_date() { caption_height } else { 0.0 };
         let body_height = weekday_height + row_height * 6.0;
-        let range_height = if self.mode().is_range() {
-            control_height + padding
-        } else {
-            0.0
-        };
+        let range_height = if self.mode().is_range() { control_height + padding } else { 0.0 };
         let body_y = padding + range_height + caption_height;
         let scrollbar_width = self.scroll[0].bar.config.thickness;
-        let number_width = cx.text_engine.measure("0000", theme.typography.font_size).0
-            + padding * 2.0
-            + scrollbar_width;
-        let month_width = cx
-            .text_engine
-            .measure("September", theme.typography.font_size)
-            .0
-            + padding * 2.0
-            + scrollbar_width;
+        let number_width = cx.text_engine.measure("0000", theme.typography.font_size).0 + padding * 2.0 + scrollbar_width;
+        let month_width = cx.text_engine.measure("September", theme.typography.font_size).0 + padding * 2.0 + scrollbar_width;
         let time_width = cx
             .text_engine
             .measure("Hour", theme.typography.font_size)
@@ -1344,11 +1121,7 @@ impl Widget for DateTimePicker {
             .max(cx.text_engine.measure("00", theme.typography.font_size).0)
             + padding * 2.0
             + scrollbar_width;
-        let period_width = cx
-            .text_engine
-            .measure("AM/PM", theme.typography.font_size)
-            .0
-            + padding * 2.0;
+        let period_width = cx.text_engine.measure("AM/PM", theme.typography.font_size).0 + padding * 2.0;
         let calendar_width = control_height * 7.0;
         let mut geometry = PickerGeometry {
             row_height,
@@ -1366,51 +1139,31 @@ impl Widget for DateTimePicker {
             let included = match kind {
                 Column::Year | Column::Month | Column::Calendar => self.mode().has_date(),
                 Column::Hour | Column::Minute => self.mode().has_time(),
-                Column::Period => {
-                    self.mode().has_time() && self.display_mode == TimeDisplayMode::H12
-                }
+                Column::Period => self.mode().has_time() && self.display_mode == TimeDisplayMode::H12,
             };
             if !included {
                 continue;
             }
             let header = RectF::new(x, body_y - caption_height, width, caption_height);
-            let list_inset = if kind == Column::Calendar {
-                0.0
-            } else {
-                weekday_height
-            };
+            let list_inset = if kind == Column::Calendar { 0.0 } else { weekday_height };
             let body = RectF::new(x, body_y + list_inset, width, body_height - list_inset);
             let targets = self.time_targets(kind);
             let time_column = matches!(kind, Column::Hour | Column::Minute | Column::Period);
-            let count = if time_column {
-                targets.len()
-            } else {
-                self.row_count(kind)
-            };
+            let count = if time_column { targets.len() } else { self.row_count(kind) };
             let mut rows = Vec::new();
             let mut scroll = 0.0;
             if let Some(scroll_index) = kind.scroll_index() {
                 let max = (count as f32 * row_height - body.height).max(0.0);
                 let selected = if time_column {
-                    targets
-                        .iter()
-                        .position(|target| self.selected(*target))
-                        .unwrap_or(0)
+                    targets.iter().position(|target| self.selected(*target)).unwrap_or(0)
                 } else {
                     self.selected_index(kind)
                 };
                 let centered = selected.saturating_sub(3) as f32 * row_height;
-                scroll = self.scroll[scroll_index]
-                    .value
-                    .unwrap_or(centered)
-                    .clamp(0.0, max);
+                scroll = self.scroll[scroll_index].value.unwrap_or(centered).clamp(0.0, max);
                 let first = (scroll / row_height).floor() as usize;
                 let last = (first + (body.height / row_height).ceil() as usize + 1).min(count);
-                let gutter = if count as f32 * row_height > body.height {
-                    scrollbar_width
-                } else {
-                    0.0
-                };
+                let gutter = if count as f32 * row_height > body.height { scrollbar_width } else { 0.0 };
                 for index in first..last {
                     let (label, target) = if time_column {
                         let target = targets[index];
@@ -1419,12 +1172,7 @@ impl Widget for DateTimePicker {
                         self.row(kind, index)
                     };
                     rows.push(ListRow {
-                        rect: RectF::new(
-                            x + padding * 0.5,
-                            body.y + index as f32 * row_height - scroll,
-                            (width - padding - gutter).max(0.0),
-                            row_height,
-                        ),
+                        rect: RectF::new(x + padding * 0.5, body.y + index as f32 * row_height - scroll, (width - padding - gutter).max(0.0), row_height),
                         label,
                         target,
                     });
@@ -1435,12 +1183,7 @@ impl Widget for DateTimePicker {
                     if let Some(date) = date {
                         geometry.cells.push((
                             date,
-                            RectF::new(
-                                x + (index % 7) as f32 * cell_width,
-                                body_y + caption_height + (index / 7) as f32 * row_height,
-                                cell_width,
-                                row_height,
-                            ),
+                            RectF::new(x + (index % 7) as f32 * cell_width, body_y + caption_height + (index / 7) as f32 * row_height, cell_width, row_height),
                         ));
                     }
                 }
@@ -1459,17 +1202,9 @@ impl Widget for DateTimePicker {
             .text_engine
             .measure("Cancel", theme.typography.font_size)
             .0
-            .max(
-                cx.text_engine
-                    .measure("Apply", theme.typography.font_size)
-                    .0,
-            )
+            .max(cx.text_engine.measure("Apply", theme.typography.font_size).0)
             + padding * 2.0;
-        let status_width = cx
-            .text_engine
-            .measure("Selection is unavailable", theme.typography.font_size)
-            .0
-            + padding * 2.0;
+        let status_width = cx.text_engine.measure("Selection is unavailable", theme.typography.font_size).0 + padding * 2.0;
         let width = x.max(button_width * 2.0 + padding * 3.0).max(status_width);
         let shift = (width - x) * 0.5;
         for column in &mut geometry.columns {
@@ -1489,60 +1224,29 @@ impl Widget for DateTimePicker {
         geometry.status = RectF::new(
             padding,
             footer_y + padding,
-            if inline_status {
-                inline_status_width
-            } else {
-                width - padding * 2.0
-            },
-            if inline_status {
-                control_height
-            } else {
-                caption_height
-            },
+            if inline_status { inline_status_width } else { width - padding * 2.0 },
+            if inline_status { control_height } else { caption_height },
         );
         let button_y = footer_y + padding + if inline_status { 0.0 } else { caption_height };
-        geometry.apply = RectF::new(
-            width - padding - button_width,
-            button_y,
-            button_width,
-            control_height,
-        );
-        geometry.cancel = RectF::new(
-            geometry.apply.x - padding - button_width,
-            button_y,
-            button_width,
-            control_height,
-        );
+        geometry.apply = RectF::new(width - padding - button_width, button_y, button_width, control_height);
+        geometry.cancel = RectF::new(geometry.apply.x - padding - button_width, button_y, button_width, control_height);
         if self.mode().is_range() {
             let endpoint_width = (width - padding * 3.0) * 0.5;
             geometry.start = RectF::new(padding, padding, endpoint_width, control_height);
-            geometry.end = RectF::new(
-                padding * 2.0 + endpoint_width,
-                padding,
-                endpoint_width,
-                control_height,
-            );
+            geometry.end = RectF::new(padding * 2.0 + endpoint_width, padding, endpoint_width, control_height);
         }
         geometry.size = Size::new(width, button_y + control_height + padding);
         self.geometry = geometry;
         let summary = self.trigger_label(self.availability.selection(self.value()).is_err());
-        let measured = cx
-            .text_engine
-            .measure(&summary, theme.typography.input_font_size)
-            .0
+        let measured = cx.text_engine.measure(&summary, theme.typography.input_font_size).0
             + theme.geometry.text_field.padding_x * 2.0
             + theme.geometry.combo_box.affordance_width;
-        let desired = self.width.unwrap_or(measured.max(
-            theme.geometry.time_picker.column_width * 2.0
-                + theme.geometry.combo_box.affordance_width,
-        ));
+        let desired = self
+            .width
+            .unwrap_or(measured.max(theme.geometry.time_picker.column_width * 2.0 + theme.geometry.combo_box.affordance_width));
         LayoutResult::fit(Size::new(
-            desired
-                .max(constraints.min_width)
-                .min(constraints.max_width),
-            control_height
-                .max(constraints.min_height)
-                .min(constraints.max_height),
+            desired.max(constraints.min_width).min(constraints.max_width),
+            control_height.max(constraints.min_height).min(constraints.max_height),
         ))
     }
 
@@ -1557,36 +1261,27 @@ impl Widget for DateTimePicker {
         } else {
             ControlChromeState::Idle
         };
-        let radius = theme.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            theme.geometry.text_field.radius,
-            false,
-        );
-        let integrated = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let radius = theme.chrome_radius(ControlChromeCategory::RecessedEditable, theme.geometry.text_field.radius, false);
+        let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let style = if integrated { theme.input_chrome(state) } else { theme.ordinary_input_chrome(state) };
-        let recipe = (!integrated && !self.popup_open)
-            .then(|| theme.input_surface_recipe(&style)).flatten();
+        let recipe = (!integrated && !self.popup_open).then(|| theme.input_surface_recipe(&style)).flatten();
         let content_layer = LAYER_CONTENT + 2 + 2 * u32::from(recipe.is_some());
         let unavailable = self.availability.selection(self.value()).is_err();
         if integrated {
             let fill = if self.enabled && cx.cell_editor_row_hovered() && !self.popup_open && !unavailable {
                 theme.colors.list.row_hover
-            } else { style.chrome.fill.unwrap_or(theme.colors.surfaces.content) };
-            cx.scene.push_rect(rect, fill,
-                LAYER_CONTENT, cx.scene_key);
+            } else {
+                style.chrome.fill.unwrap_or(theme.colors.surfaces.content)
+            };
+            cx.scene.push_rect(rect, fill, LAYER_CONTENT, cx.scene_key);
         } else if self.popup_open {
             let placement = self.popup_placement(cx, rect);
             let geometry = placement.chrome_geometry(rect, cx.scale_factor);
             let edge = cx.one_px();
             let border = theme.input_chrome(ControlChromeState::Idle).chrome.border_color;
             cx.scene.begin_clip(geometry.control, None);
-            cx.scene.push_path(
-                geometry.fill_outline(radius, edge),
-                style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-                LAYER_CONTENT,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_path(geometry.fill_outline(radius, edge), style.chrome.fill.unwrap_or(theme.colors.surfaces.content), LAYER_CONTENT, cx.scene_key);
             cx.scene.push_stroked_path(
                 geometry.outline(radius, edge),
                 StrokeParams {
@@ -1598,20 +1293,12 @@ impl Widget for DateTimePicker {
                 None,
             );
             if let Some(divider) = geometry.input_divider(edge, cx.one_px()) {
-                cx.scene.push_rect(
-                    divider,
-                    theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
-                    LAYER_CONTENT + 2,
-                    None,
-                );
+                cx.scene
+                    .push_rect(divider, theme.input_chrome(ControlChromeState::Idle).chrome.border_color, LAYER_CONTENT + 2, None);
             }
             cx.scene.end_clip();
             if matches!(state, ControlChromeState::Focused | ControlChromeState::Captured) {
-                let width = if cx.has_capture() {
-                    theme.focus_ring.captured_width
-                } else {
-                    theme.focus_ring.focused_width
-                };
+                let width = if cx.has_capture() { theme.focus_ring.captured_width } else { theme.focus_ring.focused_width };
                 let scale = cx.scale_factor;
                 let height = snap_to_physical(width, scale).max(edge).min(rect.height - edge);
                 let left = snap_to_physical(rect.x + theme.geometry.text_field.padding_x, scale);
@@ -1632,19 +1319,12 @@ impl Widget for DateTimePicker {
                     .all(f32::is_finite)
                 {
                     let accent = theme.colors.accents.primary;
-                    let cue = if accent == theme.stock_material_colors().accents.primary
-                        && (!theme.is_dark() || theme.has_input_surface_recipe(&style))
-                    {
+                    let cue = if accent == theme.stock_material_colors().accents.primary && (!theme.is_dark() || theme.has_input_surface_recipe(&style)) {
                         style.chrome.focus_color
                     } else {
                         accent
                     };
-                    cx.scene.push_rect(
-                        underline,
-                        cue,
-                        LAYER_CONTENT + 3,
-                        None,
-                    );
+                    cx.scene.push_rect(underline, cue, LAYER_CONTENT + 3, None);
                 }
             }
         } else {
@@ -1658,12 +1338,7 @@ impl Widget for DateTimePicker {
         }
         let affordance_width = theme.geometry.combo_box.affordance_width;
         let padding = theme.geometry.text_field.padding_x;
-        let text_rect = RectF::new(
-            rect.x + padding,
-            rect.y,
-            (rect.width - padding * 2.0 - affordance_width).max(0.0),
-            rect.height,
-        );
+        let text_rect = RectF::new(rect.x + padding, rect.y, (rect.width - padding * 2.0 - affordance_width).max(0.0), rect.height);
         let label = self.trigger_label(unavailable);
         cx.scene.begin_clip(text_rect, None);
         Self::paint_label(
@@ -1692,16 +1367,11 @@ impl Widget for DateTimePicker {
             content_layer,
         );
         cx.scene.end_clip();
-        if let Some(icon) = cx.icon_registry.get(if self.mode().has_date() {
-            IconId::CALENDAR
-        } else {
-            IconId::CHEVRON_DOWN
-        }) {
-            let size = theme
-                .geometry
-                .text_field
-                .icon_size
-                .min(rect.height - padding);
+        if let Some(icon) = cx
+            .icon_registry
+            .get(if self.mode().has_date() { IconId::CALENDAR } else { IconId::CHEVRON_DOWN })
+        {
+            let size = theme.geometry.text_field.icon_size.min(rect.height - padding);
             cx.scene.push_icon(
                 icon,
                 rect.right() - affordance_width + (affordance_width - size) * 0.5,
@@ -1722,30 +1392,22 @@ impl Widget for DateTimePicker {
         let popup = placement.window;
         self.popup_projection.set(placement);
         cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: RectF::new(0.0, 0.0, viewport_width, viewport_height),
+            abs_rect:       RectF::new(0.0, 0.0, viewport_width, viewport_height),
             owner_abs_rect: placement.anchor_window,
-            widget_id: owner,
+            widget_id:      owner,
         });
         if placement.visible_window.width > 0.0 && placement.visible_window.height > 0.0 {
             cx.register_overlay_hit_region(OverlayHitRegion {
-                abs_rect: placement.visible_window,
+                abs_rect:       placement.visible_window,
                 owner_abs_rect: placement.anchor_window,
-                widget_id: owner,
+                widget_id:      owner,
             });
         }
         let theme = cx.theme;
         let material = theme.date_time_popup_recipe();
         let material = material.as_ref();
-        let style = theme.input_chrome(if cx.has_capture() {
-            ControlChromeState::Captured
-        } else {
-            ControlChromeState::Idle
-        });
-        let radius = theme.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            theme.geometry.combo_box.radius,
-            false,
-        );
+        let style = theme.input_chrome(if cx.has_capture() { ControlChromeState::Captured } else { ControlChromeState::Idle });
+        let radius = theme.chrome_radius(ControlChromeCategory::RecessedEditable, theme.geometry.combo_box.radius, false);
         let chrome_style = theme.input_chrome(if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
@@ -1753,15 +1415,10 @@ impl Widget for DateTimePicker {
         } else {
             ControlChromeState::Idle
         });
-        let chrome_radius = theme.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            theme.geometry.text_field.radius,
-            false,
-        );
+        let chrome_radius = theme.chrome_radius(ControlChromeCategory::RecessedEditable, theme.geometry.text_field.radius, false);
         let edge = cx.one_px();
         let geometry = placement.window_chrome_geometry(cx.scale_factor);
-        let integrated = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let corners = if integrated {
             RoundedCorners::uniform(chrome_radius)
         } else {
@@ -1771,24 +1428,16 @@ impl Widget for DateTimePicker {
         // Preserve natural no-fit fallback, with paint and hit visibility bounded
         // by the actual window rather than the trigger's content pane.
         let (window_width, window_height) = cx.viewport_size();
-        cx.scene
-            .begin_clip(RectF::new(0.0, 0.0, window_width, window_height), None);
+        cx.scene.begin_clip(RectF::new(0.0, 0.0, window_width, window_height), None);
         // A separate popup shadow would cross the joined attachment. The
         // existing overlay scope carries only this part of the shared shell.
         cx.scene.begin_clip(geometry.popup, Some(corners));
-        let background = material.map_or_else(
-            || chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-            |recipe| recipe.body,
-        );
+        let background = material.map_or_else(|| chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content), |recipe| recipe.body);
         if integrated {
             cx.scene.push_rounded_rect(popup, background, corners, LAYER_OVERLAY + 1, None);
         } else {
-            cx.scene.push_path(
-                geometry.fill_outline(chrome_radius, edge),
-                background,
-                LAYER_OVERLAY + 1,
-                None,
-            );
+            cx.scene
+                .push_path(geometry.fill_outline(chrome_radius, edge), background, LAYER_OVERLAY + 1, None);
         }
         let band_z = LAYER_OVERLAY + 2;
         let fill_z = band_z + u32::from(material.is_some());
@@ -1796,12 +1445,7 @@ impl Widget for DateTimePicker {
         let selection = material.and_then(|recipe| recipe.selection.as_ref());
         let padding = theme.geometry.time_picker.popup_padding;
         if let Some(recipe) = material {
-            let footer = RectF::new(
-                popup.x,
-                popup.y + self.geometry.footer_top,
-                popup.width,
-                (popup.height - self.geometry.footer_top).max(0.0),
-            );
+            let footer = RectF::new(popup.x, popup.y + self.geometry.footer_top, popup.width, (popup.height - self.geometry.footer_top).max(0.0));
             if footer.width > 0.0 && footer.height > 0.0 {
                 cx.scene.push_gradient_rect(footer, 0.0, &recipe.footer, band_z, None);
             }
@@ -1809,33 +1453,20 @@ impl Widget for DateTimePicker {
         for pair in self.geometry.columns.windows(2) {
             let x = (pair[0].body.right() + pair[1].body.x) * 0.5;
             cx.scene.push_rect(
-                RectF::new(
-                    popup.x + x,
-                    popup.y + pair[0].header.y,
-                    cx.one_px(),
-                    self.geometry.footer_top - pair[0].header.y - padding,
-                ),
+                RectF::new(popup.x + x, popup.y + pair[0].header.y, cx.one_px(), self.geometry.footer_top - pair[0].header.y - padding),
                 theme.colors.borders.subtle,
                 fill_z + 1,
                 None,
             );
         }
         cx.scene.push_rect(
-            RectF::new(
-                popup.x + padding,
-                popup.y + self.geometry.footer_top,
-                (popup.width - padding * 2.0).max(0.0),
-                cx.one_px(),
-            ),
+            RectF::new(popup.x + padding, popup.y + self.geometry.footer_top, (popup.width - padding * 2.0).max(0.0), cx.one_px()),
             theme.colors.borders.subtle,
             fill_z + 1,
             None,
         );
         if self.mode().is_range() {
-            for (endpoint, local) in [
-                (DateTimeEndpoint::Start, self.geometry.start),
-                (DateTimeEndpoint::End, self.geometry.end),
-            ] {
+            for (endpoint, local) in [(DateTimeEndpoint::Start, self.geometry.start), (DateTimeEndpoint::End, self.geometry.end)] {
                 let target = Target::Endpoint(endpoint);
                 let cell = Self::translated(local, popup);
                 let selected = self.selected(target);
@@ -1846,64 +1477,30 @@ impl Widget for DateTimePicker {
                 } else {
                     style.browsing
                 };
-                Self::paint_popup_choice(
-                    cx,
-                    cell,
-                    radius,
-                    selection.filter(|_| selected),
-                    fill,
-                    fill_z,
-                );
+                Self::paint_popup_choice(cx, cell, radius, selection.filter(|_| selected), fill, fill_z);
                 if selected && selection.is_none() {
-                    cx.scene.push_border_rounded_rect(
-                        cell,
-                        style.chrome.border_color,
-                        cx.one_px(),
-                        RoundedCorners::uniform(radius),
-                        fill_z + 1,
-                        None,
-                    );
+                    cx.scene
+                        .push_border_rounded_rect(cell, style.chrome.border_color, cx.one_px(), RoundedCorners::uniform(radius), fill_z + 1, None);
                 }
-                let prefix = if endpoint == DateTimeEndpoint::Start {
-                    "Start"
-                } else {
-                    "End"
-                };
-                let label = format!(
-                    "{prefix}  {}",
-                    self.format_endpoint(self.working(), endpoint)
-                );
+                let prefix = if endpoint == DateTimeEndpoint::Start { "Start" } else { "End" };
+                let label = format!("{prefix}  {}", self.format_endpoint(self.working(), endpoint));
                 cx.scene.begin_clip(cell, None);
-                Self::paint_label(
-                    cx,
-                    &label,
-                    cell,
-                    theme.colors.typography.primary,
-                    true,
-                    text_z,
-                );
+                Self::paint_label(cx, &label, cell, theme.colors.typography.primary, true, text_z);
                 cx.scene.end_clip();
             }
         }
         for column in &self.geometry.columns {
             let header = Self::translated(column.header, popup);
             let active = self.column == column.kind
-                && cx.appearance_facts().is_some_and(|facts| {
-                    facts.focused()
-                        && facts.keyboard_captured()
-                        && facts.window_active()
-                        && facts.interaction_domain_active()
-                });
+                && cx
+                    .appearance_facts()
+                    .is_some_and(|facts| facts.focused() && facts.keyboard_captured() && facts.window_active() && facts.interaction_domain_active());
             let title = match column.kind {
                 Column::Year => "Year".into(),
                 Column::Month => "Month".into(),
-                Column::Calendar => self.calendar.map_or(String::new(), |calendar| {
-                    format!(
-                        "{} {}",
-                        MONTHS[(calendar.month - 1) as usize],
-                        calendar.year
-                    )
-                }),
+                Column::Calendar => self
+                    .calendar
+                    .map_or(String::new(), |calendar| format!("{} {}", MONTHS[(calendar.month - 1) as usize], calendar.year)),
                 Column::Hour => "Hour".into(),
                 Column::Minute => "Min".into(),
                 Column::Period => "AM/PM".into(),
@@ -1928,12 +1525,7 @@ impl Widget for DateTimePicker {
             );
             if active {
                 cx.scene.push_rect(
-                    RectF::new(
-                        header.x,
-                        header.bottom() - cx.one_px(),
-                        header.width,
-                        cx.one_px(),
-                    ),
+                    RectF::new(header.x, header.bottom() - cx.one_px(), header.width, cx.one_px()),
                     material.map_or(style.chrome.border_color, |recipe| recipe.capture),
                     fill_z + 1,
                     None,
@@ -1945,37 +1537,20 @@ impl Widget for DateTimePicker {
             if column.kind == Column::Calendar {
                 let first_dow = self.calendar.map_or(0, |calendar| calendar.first_dow);
                 for index in 0..7 {
-                    let day_rect = RectF::new(
-                        body.x + index as f32 * body.width / 7.0,
-                        body.y,
-                        body.width / 7.0,
-                        column.header.height,
-                    );
-                    Self::paint_label(
-                        cx,
-                        WEEKDAYS[(index + first_dow as usize) % 7],
-                        day_rect,
-                        theme.colors.typography.muted,
-                        true,
-                        text_z,
-                    );
+                    let day_rect = RectF::new(body.x + index as f32 * body.width / 7.0, body.y, body.width / 7.0, column.header.height);
+                    Self::paint_label(cx, WEEKDAYS[(index + first_dow as usize) % 7], day_rect, theme.colors.typography.muted, true, text_z);
                 }
                 for (date, local) in &self.geometry.cells {
                     let cell = Self::translated(*local, popup);
                     let target = Target::Day(*date);
                     let selected = self.working().date(DateTimeEndpoint::Start) == Some(*date)
-                        || (self.mode().is_range()
-                            && self.working().date(DateTimeEndpoint::End) == Some(*date));
+                        || (self.mode().is_range() && self.working().date(DateTimeEndpoint::End) == Some(*date));
                     let available = self.target_available(target);
                     let hovered = self.hovered == Some(target) && available;
                     let in_range = self.day_in_range(*date);
                     if selected {
                         let muted = material.filter(|_| !available && selection.is_some());
-                        let radius = if muted.is_some() {
-                            Self::popup_cell_radius(cell, radius)
-                        } else {
-                            radius
-                        };
+                        let radius = if muted.is_some() { Self::popup_cell_radius(cell, radius) } else { radius };
                         Self::paint_popup_choice(
                             cx,
                             cell,
@@ -1984,9 +1559,10 @@ impl Widget for DateTimePicker {
                             muted.map_or(style.affordance, |recipe| recipe.unavailable),
                             fill_z,
                         );
-                    } else if let Some(fill) = material.filter(|_| in_range).and_then(|recipe| {
-                        recipe.range.map(|range| if hovered { recipe.hover } else { range })
-                    }) {
+                    } else if let Some(fill) = material
+                        .filter(|_| in_range)
+                        .and_then(|recipe| recipe.range.map(|range| if hovered { recipe.hover } else { range }))
+                    {
                         // The working range continues up to the shared day-cell edge.
                         cx.scene.push_rect(cell, fill, fill_z, None);
                     } else if in_range || hovered {
@@ -1997,18 +1573,10 @@ impl Widget for DateTimePicker {
                         };
                         Self::paint_popup_choice(cx, cell, radius, None, fill, fill_z);
                     }
-                    if cx.has_capture()
-                        && self.column == Column::Calendar
-                        && self.cursor == Some(*date)
-                    {
+                    if cx.has_capture() && self.column == Column::Calendar && self.cursor == Some(*date) {
                         let (outline, outline_radius, color, z) = if let Some(recipe) = material {
                             let outline = Self::snap_inside_popup_cell(cell, cx.scale_factor);
-                            (
-                                outline,
-                                Self::popup_cell_radius(outline, radius),
-                                recipe.capture,
-                                fill_z + 2,
-                            )
+                            (outline, Self::popup_cell_radius(outline, radius), recipe.capture, fill_z + 2)
                         } else {
                             (cell, radius, theme.colors.borders.strong, fill_z + 1)
                         };
@@ -2027,22 +1595,13 @@ impl Widget for DateTimePicker {
                         cx,
                         &date.day.to_string(),
                         cell,
-                        if available {
-                            theme.colors.typography.primary
-                        } else {
-                            theme.colors.typography.muted
-                        },
+                        if available { theme.colors.typography.primary } else { theme.colors.typography.muted },
                         true,
                         text_z,
                     );
                     if !available {
                         cx.scene.push_rect(
-                            RectF::new(
-                                cell.x + cell.width * 0.25,
-                                cell.y + cell.height * 0.5,
-                                cell.width * 0.5,
-                                cx.one_px(),
-                            ),
+                            RectF::new(cell.x + cell.width * 0.25, cell.y + cell.height * 0.5, cell.width * 0.5, cx.one_px()),
                             theme.colors.typography.muted,
                             text_z + 1,
                             None,
@@ -2050,27 +1609,10 @@ impl Widget for DateTimePicker {
                     }
                 }
             } else {
-                let scroll_index = column
-                    .kind
-                    .scroll_index()
-                    .expect("list column owns a scroll region");
+                let scroll_index = column.kind.scroll_index().expect("list column owns a scroll region");
                 let bar = &self.scroll[scroll_index].bar;
-                let scrollable = bar.is_visible(
-                    column.count as f32 * self.geometry.row_height,
-                    column.body.height,
-                );
-                let content = RectF::new(
-                    body.x,
-                    body.y,
-                    (body.width
-                        - if scrollable {
-                            bar.config.thickness
-                        } else {
-                            0.0
-                        })
-                    .max(0.0),
-                    body.height,
-                );
+                let scrollable = bar.is_visible(column.count as f32 * self.geometry.row_height, column.body.height);
+                let content = RectF::new(body.x, body.y, (body.width - if scrollable { bar.config.thickness } else { 0.0 }).max(0.0), body.height);
                 cx.scene.begin_clip(content, None);
                 for row in &column.rows {
                     let cell = Self::translated(row.rect, popup);
@@ -2079,32 +1621,16 @@ impl Widget for DateTimePicker {
                     let hovered = self.hovered == Some(row.target) && self.target_editable(row.target);
                     if selected || hovered {
                         let muted = material.filter(|_| selected && !available && selection.is_some());
-                        let radius = if muted.is_some() {
-                            Self::popup_cell_radius(cell, radius)
-                        } else {
-                            radius
-                        };
+                        let radius = if muted.is_some() { Self::popup_cell_radius(cell, radius) } else { radius };
                         let fill = if selected {
                             muted.map_or(style.affordance, |recipe| recipe.unavailable)
                         } else {
                             material.map_or(theme.colors.list.row_hover, |recipe| recipe.hover)
                         };
-                        Self::paint_popup_choice(
-                            cx,
-                            cell,
-                            radius,
-                            selection.filter(|_| selected && available),
-                            fill,
-                            fill_z,
-                        );
+                        Self::paint_popup_choice(cx, cell, radius, selection.filter(|_| selected && available), fill, fill_z);
                     }
                     let label_rect = if column.kind == Column::Month {
-                        RectF::new(
-                            cell.x + padding,
-                            cell.y,
-                            (cell.width - padding * 2.0).max(0.0),
-                            cell.height,
-                        )
+                        RectF::new(cell.x + padding, cell.y, (cell.width - padding * 2.0).max(0.0), cell.height)
                     } else {
                         cell
                     };
@@ -2112,11 +1638,7 @@ impl Widget for DateTimePicker {
                         cx,
                         &row.label,
                         label_rect,
-                        if available {
-                            theme.colors.typography.primary
-                        } else {
-                            theme.colors.typography.muted
-                        },
+                        if available { theme.colors.typography.primary } else { theme.colors.typography.muted },
                         column.kind != Column::Month,
                         text_z,
                     );
@@ -2158,19 +1680,9 @@ impl Widget for DateTimePicker {
         };
         let status_rect = Self::translated(self.geometry.status, popup);
         cx.scene.begin_clip(status_rect, None);
-        Self::paint_label(
-            cx,
-            &status,
-            status_rect,
-            theme.colors.typography.secondary,
-            false,
-            text_z,
-        );
+        Self::paint_label(cx, &status, status_rect, theme.colors.typography.secondary, false, text_z);
         cx.scene.end_clip();
-        for (label, target, local) in [
-            ("Cancel", Target::Cancel, self.geometry.cancel),
-            ("Apply", Target::Apply, self.geometry.apply),
-        ] {
+        for (label, target, local) in [("Cancel", Target::Cancel, self.geometry.cancel), ("Apply", Target::Apply, self.geometry.apply)] {
             let cell = Self::translated(local, popup);
             let available = self.target_available(target);
             if material.is_some() {
@@ -2184,9 +1696,7 @@ impl Widget for DateTimePicker {
                     ControlChromeState::Idle
                 };
                 let operation = theme.date_time_popup_operation_recipe(target == Target::Apply, state);
-                Self::paint_popup_plate(
-                    cx, cell, radius, operation.edge, Some(&operation.inner_edge), &operation.face, fill_z,
-                );
+                Self::paint_popup_plate(cx, cell, radius, operation.edge, Some(&operation.inner_edge), &operation.face, fill_z);
             } else {
                 let fill = if self.armed == Some(target) {
                     theme.colors.controls.background_pressed
@@ -2195,36 +1705,23 @@ impl Widget for DateTimePicker {
                 } else {
                     style.affordance
                 };
+                cx.scene.push_rounded_rect(cell, fill, RoundedCorners::uniform(radius), fill_z, None);
                 cx.scene
-                    .push_rounded_rect(cell, fill, RoundedCorners::uniform(radius), fill_z, None);
-                cx.scene.push_border_rounded_rect(
-                    cell,
-                    theme.colors.borders.subtle,
-                    cx.one_px(),
-                    RoundedCorners::uniform(radius),
-                    fill_z + 1,
-                    None,
-                );
+                    .push_border_rounded_rect(cell, theme.colors.borders.subtle, cx.one_px(), RoundedCorners::uniform(radius), fill_z + 1, None);
             }
-            Self::paint_label(
-                cx,
-                label,
-                cell,
-                if available {
-                    theme.colors.typography.primary
-                } else {
-                    theme.colors.typography.muted
-                },
-                true,
-                text_z,
-            );
+            Self::paint_label(cx, label, cell, if available { theme.colors.typography.primary } else { theme.colors.typography.muted }, true, text_z);
         }
         cx.scene.end_clip();
         cx.scene.begin_clip(geometry.popup, None);
         if integrated {
-            cx.scene.push_border_rounded_rect(popup,
+            cx.scene.push_border_rounded_rect(
+                popup,
                 theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
-                edge.min(popup.height), corners, fill_z + 1, None);
+                edge.min(popup.height),
+                corners,
+                fill_z + 1,
+                None,
+            );
         } else {
             cx.scene.push_stroked_path(
                 geometry.outline(chrome_radius, edge),
@@ -2266,8 +1763,7 @@ impl Widget for DateTimePicker {
                         PointerEventKind::Scroll { .. } => return true,
                         PointerEventKind::Move => {
                             if let Some(index) = kind.scroll_index() {
-                                self.scroll[index].value =
-                                    Some(self.scroll[index].bar.update_drag(pointer.global_pos.1));
+                                self.scroll[index].value = Some(self.scroll[index].bar.update_drag(pointer.global_pos.1));
                             }
                             cx.invalidate_layout();
                             return true;
@@ -2284,9 +1780,7 @@ impl Widget for DateTimePicker {
                     }
                 }
                 if !self.popup_open {
-                    if pointer.kind == PointerEventKind::Down
-                        && pointer.button == Some(PointerButton::Primary)
-                    {
+                    if pointer.kind == PointerEventKind::Down && pointer.button == Some(PointerButton::Primary) {
                         cx.request_keyboard_capture();
                         return true;
                     }
@@ -2322,23 +1816,14 @@ impl Widget for DateTimePicker {
                             if content <= body.height {
                                 continue;
                             }
-                            let layout = self.scroll[index].bar.layout(
-                                RectF::new(0.0, 0.0, body.width, body.height),
-                                body.height,
-                                content,
-                                body.height,
-                                column.scroll,
-                            );
+                            let layout =
+                                self.scroll[index]
+                                    .bar
+                                    .layout(RectF::new(0.0, 0.0, body.width, body.height), body.height, content, body.height, column.scroll);
                             if layout.hit_rect.contains_point(x - body.x, y - body.y) {
                                 let mut scroll = column.scroll;
                                 if !layout.thumb.contains_point(x - body.x, y - body.y) {
-                                    scroll = (scroll
-                                        + if y - body.y < layout.thumb.y {
-                                            -body.height
-                                        } else {
-                                            body.height
-                                        })
-                                    .clamp(0.0, content - body.height);
+                                    scroll = (scroll + if y - body.y < layout.thumb.y { -body.height } else { body.height }).clamp(0.0, content - body.height);
                                 }
                                 self.scroll[index].value = Some(scroll);
                                 self.scroll[index].bar.begin_drag(
@@ -2378,18 +1863,9 @@ impl Widget for DateTimePicker {
                         in_popup
                     }
                     PointerEventKind::Scroll { delta_y, .. } if in_popup => {
-                        if let Some(column) = self
-                            .geometry
-                            .columns
-                            .iter()
-                            .find(|column| column.body.contains_point(x, y))
-                        {
+                        if let Some(column) = self.geometry.columns.iter().find(|column| column.body.contains_point(x, y)) {
                             let kind = column.kind;
-                            if kind == Column::Calendar
-                                || column.count as f32 * self.geometry.row_height
-                                    <= column.body.height
-                                || delta_y == 0.0
-                            {
+                            if kind == Column::Calendar || column.count as f32 * self.geometry.row_height <= column.body.height || delta_y == 0.0 {
                                 return false;
                             }
                             self.scroll_column(kind, -delta_y, cx);
@@ -2401,103 +1877,72 @@ impl Widget for DateTimePicker {
                     _ => false,
                 }
             }
-            Event::Key(key)
-                if key.is_down
-                    && self.popup_open
-                    && cx.keyboard_mode == KeyboardAuthorityMode::Capture =>
-            {
-                match key.key_code {
-                    KeyCode::Enter => {
-                        self.choose(Target::Apply, cx);
-                        true
-                    }
-                    KeyCode::Tab => {
-                        let Some(index) = self
-                            .geometry
-                            .columns
-                            .iter()
-                            .position(|column| column.kind == self.column)
-                        else {
-                            return false;
-                        };
-                        let next = if key.modifiers.shift {
-                            index.checked_sub(1)
-                        } else {
-                            (index + 1 < self.geometry.columns.len()).then_some(index + 1)
-                        };
-                        if let Some(next) = next {
-                            self.column = self.geometry.columns[next].kind;
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    KeyCode::Left if self.column == Column::Calendar => {
-                        self.keyboard_step(-1, cx);
-                        true
-                    }
-                    KeyCode::Right if self.column == Column::Calendar => {
-                        self.keyboard_step(1, cx);
-                        true
-                    }
-                    KeyCode::Up => {
-                        self.keyboard_step(
-                            if self.column == Column::Calendar {
-                                -7
-                            } else {
-                                -1
-                            },
-                            cx,
-                        );
-                        true
-                    }
-                    KeyCode::Down => {
-                        self.keyboard_step(
-                            if self.column == Column::Calendar {
-                                7
-                            } else {
-                                1
-                            },
-                            cx,
-                        );
-                        true
-                    }
-                    KeyCode::PageUp | KeyCode::PageDown if self.column == Column::Calendar => {
-                        if let Some(mut calendar) = self.calendar {
-                            calendar.move_month(if key.key_code == KeyCode::PageUp {
-                                -1
-                            } else {
-                                1
-                            });
-                            if self.availability.bounds.is_none_or(|bounds| {
-                                bounds.month_allowed(calendar.year, calendar.month)
-                            }) {
-                                self.calendar = Some(calendar);
-                                self.constrain_calendar_view();
-                            }
-                        }
-                        cx.invalidate_layout();
-                        true
-                    }
-                    KeyCode::Home | KeyCode::End if self.column != Column::Calendar => {
-                        let count = self.row_count(self.column);
-                        if count > 0 {
-                            let index = if key.key_code == KeyCode::Home {
-                                0
-                            } else {
-                                count - 1
-                            };
-                            let (_, target) = self.row(self.column, index);
-                            self.choose(target, cx);
-                            if let Some(index) = self.column.scroll_index() {
-                                self.scroll[index].value = None;
-                            }
-                        }
-                        true
-                    }
-                    _ => false,
+            Event::Key(key) if key.is_down && self.popup_open && cx.keyboard_mode == KeyboardAuthorityMode::Capture => match key.key_code {
+                KeyCode::Enter => {
+                    self.choose(Target::Apply, cx);
+                    true
                 }
-            }
+                KeyCode::Tab => {
+                    let Some(index) = self.geometry.columns.iter().position(|column| column.kind == self.column) else {
+                        return false;
+                    };
+                    let next = if key.modifiers.shift {
+                        index.checked_sub(1)
+                    } else {
+                        (index + 1 < self.geometry.columns.len()).then_some(index + 1)
+                    };
+                    if let Some(next) = next {
+                        self.column = self.geometry.columns[next].kind;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Left if self.column == Column::Calendar => {
+                    self.keyboard_step(-1, cx);
+                    true
+                }
+                KeyCode::Right if self.column == Column::Calendar => {
+                    self.keyboard_step(1, cx);
+                    true
+                }
+                KeyCode::Up => {
+                    self.keyboard_step(if self.column == Column::Calendar { -7 } else { -1 }, cx);
+                    true
+                }
+                KeyCode::Down => {
+                    self.keyboard_step(if self.column == Column::Calendar { 7 } else { 1 }, cx);
+                    true
+                }
+                KeyCode::PageUp | KeyCode::PageDown if self.column == Column::Calendar => {
+                    if let Some(mut calendar) = self.calendar {
+                        calendar.move_month(if key.key_code == KeyCode::PageUp { -1 } else { 1 });
+                        if self
+                            .availability
+                            .bounds
+                            .is_none_or(|bounds| bounds.month_allowed(calendar.year, calendar.month))
+                        {
+                            self.calendar = Some(calendar);
+                            self.constrain_calendar_view();
+                        }
+                    }
+                    cx.invalidate_layout();
+                    true
+                }
+                KeyCode::Home | KeyCode::End if self.column != Column::Calendar => {
+                    let count = self.row_count(self.column);
+                    if count > 0 {
+                        let index = if key.key_code == KeyCode::Home { 0 } else { count - 1 };
+                        let (_, target) = self.row(self.column, index);
+                        self.choose(target, cx);
+                        if let Some(index) = self.column.scroll_index() {
+                            self.scroll[index].value = None;
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -2515,7 +1960,9 @@ impl Widget for DateTimePicker {
         self.enabled && self.popup_open
     }
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
-        if !self.enabled { return; }
+        if !self.enabled {
+            return;
+        }
         self.popup_open = true;
         self.refresh_minute_projection();
         cx.invalidate_layout();
@@ -2537,12 +1984,7 @@ impl Widget for DateTimePicker {
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.on_capture_leave(cx);
     }
-    fn on_pointer_capture_cancel(
-        &mut self,
-        cx: &mut EventContext,
-        _pointer: crate::core::event::PointerId,
-        _reason: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _pointer: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
         self.armed = None;
         self.dragging_column = None;
         for scroll in &mut self.scroll {
@@ -2561,8 +2003,7 @@ impl Widget for DateTimePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::{cell::RefCell, rc::Rc};
 
     fn date(day: u8) -> DateValue {
         DateValue::new(2026, 11, day).unwrap()
@@ -2591,7 +2032,11 @@ mod tests {
         assert_eq!(placement.visible_window, placement.window.intersection(&no_fit).unwrap());
         assert_ne!(placement.visible_window, placement.window);
         assert!(placement.window.contains_point(placement.window.right() - 1.0, placement.window.bottom() - 1.0));
-        assert!(!placement.visible_window.contains_point(placement.window.right() - 1.0, placement.window.bottom() - 1.0));
+        assert!(
+            !placement
+                .visible_window
+                .contains_point(placement.window.right() - 1.0, placement.window.bottom() - 1.0)
+        );
     }
 
     #[test]
@@ -2607,26 +2052,28 @@ mod tests {
             let expected = compute_popup_rect(anchor, 400.0, 244.0, width, height).0;
             let projection = picker.popup_placement(cx, anchor);
             assert_eq!(projection.window, expected);
-            assert_eq!(projection.visible_window,
-                expected.intersection(&RectF::new(0.0, 0.0, width, height)).unwrap_or(RectF::zero()));
+            assert_eq!(projection.visible_window, expected.intersection(&RectF::new(0.0, 0.0, width, height)).unwrap_or(RectF::zero()));
             assert!(projection.presentation.is_none());
         });
     }
 
     #[test]
     fn date_time_picker_retained_clip_projection_refreshes_scroll_and_resize() {
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::event::{FusedInputEvent, InteractionDomains, PointerDevice, WindowId};
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::FlexParams;
-        use crate::core::math::Point;
-        use crate::core::theme::Theme;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::renderer::wgpu_renderer::WgpuRenderer;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::{flex::Flex, scroll_area::ScrollArea};
-        use std::sync::Arc;
-        use std::time::Instant;
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, PointerDevice, WindowId},
+                event_router::EventRouter,
+                layout::FlexParams,
+                math::Point,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            renderer::wgpu_renderer::WgpuRenderer,
+            runtime::binding_registry::BindingRegistry,
+            widgets::{flex::Flex, scroll_area::ScrollArea},
+        };
+        use std::{sync::Arc, time::Instant};
 
         fn control(tree: &WidgetTree, node: NodeId) -> &DateTimePicker {
             tree.node(node).unwrap().widget().as_any().downcast_ref().unwrap()
@@ -2637,31 +2084,55 @@ mod tests {
             let admitted = tree.own_presentation_geometry(node, 1.0).unwrap();
             assert_eq!(projection.window.intersection(&admitted.root_viewport), Some(projection.window));
             let overlay = harness.overlay_fragment(tree.node(node).unwrap().id).unwrap();
-            let crate::core::scene::SceneNode::Clip(clip) = &overlay[0] else { panic!("actual popup clip") };
+            let crate::core::scene::SceneNode::Clip(clip) = &overlay[0] else {
+                panic!("actual popup clip")
+            };
             let painted = clip.rect;
             assert_eq!(projection.visible_window.intersection(&painted), Some(projection.visible_window));
             let apply = picker.geometry.apply;
-            assert!(projection.visible_window.contains_point(
-                projection.window.x + apply.x + apply.width * 0.5,
-                projection.window.y + apply.y + apply.height * 0.5,
-            ));
+            assert!(
+                projection
+                    .visible_window
+                    .contains_point(projection.window.x + apply.x + apply.width * 0.5, projection.window.y + apply.y + apply.height * 0.5,)
+            );
         }
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("native text owner required");
         let theme = Theme::light();
         let icons = crate::core::icons::builtin_registry();
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(Flex::column().with_padding(
-            crate::core::layout::EdgeInsets { left: 4.0, top: 99.0, right: 4.0, bottom: 0.0 },
-        )), None, 0);
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(crate::core::layout::EdgeInsets {
+                left:   4.0,
+                top:    99.0,
+                right:  4.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
         let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
         tree.set_flex(scroll, FlexParams::fixed(466.2705));
-        let content = tree.add_child(scroll, Box::new(Flex::column().with_padding(
-            crate::core::layout::EdgeInsets { left: 16.0, top: 770.4834, right: 0.0, bottom: 600.0 },
-        )), None, 0);
-        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(content);
+        let content = tree.add_child(
+            scroll,
+            Box::new(Flex::column().with_padding(crate::core::layout::EdgeInsets {
+                left:   16.0,
+                top:    770.4834,
+                right:  0.0,
+                bottom: 600.0,
+            })),
+            None,
+            0,
+        );
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(content);
         let value = DateTimeSelection::DateTimeRange {
             start: DateTimeValue::new(date(2), TimeValue::new(9, 7, None)).unwrap(),
-            end: DateTimeValue::new(date(2), TimeValue::new(11, 30, None)).unwrap(),
+            end:   DateTimeValue::new(date(2), TimeValue::new(11, 30, None)).unwrap(),
         };
         let node = tree.add_child(content, Box::new(DateTimePicker::new(value).unwrap().with_width(519.0)), None, 0);
         let owner = tree.node(node).unwrap().id;
@@ -2669,12 +2140,24 @@ mod tests {
         let mut domains = InteractionDomains::new();
         let mut frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, domains: &InteractionDomains| {
             harness.frame_with_appearance(
-                tree, root, Constraints::tight(Size::new(1100.0, 900.0)),
-                &theme, renderer.text_engine_mut(), &icons, domains, WindowId::PRIMARY,
+                tree,
+                root,
+                Constraints::tight(Size::new(1100.0, 900.0)),
+                &theme,
+                renderer.text_engine_mut(),
+                &icons,
+                domains,
+                WindowId::PRIMARY,
             )
         };
         frame(&mut tree, &mut harness, &domains);
-        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().jump_to_y(356.2129);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .jump_to_y(356.2129);
         tree.mark_paint_dirty(scroll);
         frame(&mut tree, &mut harness, &domains);
         let anchor = tree.get_absolute_paint_rect(node).unwrap();
@@ -2683,16 +2166,29 @@ mod tests {
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY, time: Instant::now(),
-                pos: Point::new(anchor.x - offset.0 + 10.0, anchor.y - offset.1 + 10.0),
-                device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         Point::new(anchor.x - offset.0 + 10.0, anchor.y - offset.1 + 10.0),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
+                click_count: 1,
             },
-            Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+            Some(root),
+            renderer.text_engine_mut(),
+            None,
+            domains.primary_state_mut(),
+            &mut BindingRegistry::new(),
         );
         let mut frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness| {
             harness.frame_with_appearance(
-                tree, root, Constraints::tight(Size::new(1100.0, 900.0)),
-                &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY,
+                tree,
+                root,
+                Constraints::tight(Size::new(1100.0, 900.0)),
+                &theme,
+                renderer.text_engine_mut(),
+                &icons,
+                &domains,
+                WindowId::PRIMARY,
             )
         };
         frame(&mut tree, &mut harness);
@@ -2702,19 +2198,33 @@ mod tests {
         let initial = picker.popup_projection.get();
         let size = picker.geometry.size;
         assert_eq!(size.height, picker.geometry.apply.bottom() + theme.geometry.time_picker.popup_padding);
-        assert_eq!(initial.window.y, initial.window_chrome_geometry(1.0).control.bottom(), "the window, not the short pane, admits the full popup below at the shared physical edge");
+        assert_eq!(
+            initial.window.y,
+            initial.window_chrome_geometry(1.0).control.bottom(),
+            "the window, not the short pane, admits the full popup below at the shared physical edge"
+        );
         assert_fitting_projection(&tree, node, &harness);
         println!("DateTimeRange complete natural popup {size:?}, clip {:?}, projection {initial:?}", tree.own_presentation_geometry(node, 1.0).unwrap().clip);
         let warm = harness.overlay_fragment(owner).unwrap();
         frame(&mut tree, &mut harness);
         assert!(Arc::ptr_eq(&warm, &harness.overlay_fragment(owner).unwrap()));
 
-        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().jump_to_y(380.2129);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .jump_to_y(380.2129);
         tree.mark_paint_dirty(scroll);
         frame(&mut tree, &mut harness);
         let offset = tree.cumulative_scroll_offset(node);
         let scrolled = control(&tree, node).popup_projection.get();
-        assert_eq!(scrolled.anchor_window, anchor.translate(-offset.0, -offset.1), "open popup must refresh its window-space hit projection after ancestor scroll");
+        assert_eq!(
+            scrolled.anchor_window,
+            anchor.translate(-offset.0, -offset.1),
+            "open popup must refresh its window-space hit projection after ancestor scroll"
+        );
         assert_ne!(scrolled.anchor_window, initial.anchor_window);
         assert_fitting_projection(&tree, node, &harness);
 
@@ -2722,7 +2232,11 @@ mod tests {
         tree.mark_layout_dirty(root);
         frame(&mut tree, &mut harness);
         let resized = control(&tree, node).popup_projection.get();
-        assert_eq!(resized.window.y, resized.window_chrome_geometry(1.0).control.bottom(), "available space below must use the shared physical edge after ancestor resize");
+        assert_eq!(
+            resized.window.y,
+            resized.window_chrome_geometry(1.0).control.bottom(),
+            "available space below must use the shared physical edge after ancestor resize"
+        );
         assert_fitting_projection(&tree, node, &harness);
         assert_eq!(control(&tree, node).geometry.size, size);
 
@@ -2733,9 +2247,7 @@ mod tests {
 
         // Same retained popup in a genuinely narrow, nonzero-origin scroll pane.
         // Its full natural geometry must escape the content clip exactly once.
-        tree.replace_widget_only(root, Box::new(Flex::column().with_padding(
-            crate::core::layout::EdgeInsets::new(99.0, 12.0, 0.0, 788.0),
-        )));
+        tree.replace_widget_only(root, Box::new(Flex::column().with_padding(crate::core::layout::EdgeInsets::new(99.0, 12.0, 0.0, 788.0))));
         tree.mark_layout_dirty(root);
         let narrow_frame = frame(&mut tree, &mut harness);
         assert_fitting_projection(&tree, node, &harness);
@@ -2747,41 +2259,58 @@ mod tests {
         let popup_nodes = harness.overlay_fragment(owner).unwrap();
         fn count_root_export(nodes: &[crate::core::scene::SceneNode], wanted: &Arc<[crate::core::scene::SceneNode]>, clipped: bool, scrolled: bool) -> usize {
             use crate::core::scene::SceneNode;
-            nodes.iter().map(|node| match node {
-                SceneNode::RetainedFragment(fragment) => {
-                    if Arc::ptr_eq(&fragment.children, wanted) {
-                        assert!(!clipped && !scrolled, "DateTimePicker popup inherited ancestor content scope");
-                        1
-                    } else { count_root_export(&fragment.children, wanted, clipped, scrolled) }
-                }
-                SceneNode::Clip(clip) => count_root_export(&clip.children, wanted, true, scrolled),
-                SceneNode::Scroll(scroll) => count_root_export(&scroll.children, wanted, clipped, true),
-                SceneNode::Layer(layer) => count_root_export(&layer.children, wanted, clipped, scrolled),
-                _ => 0,
-            }).sum()
+            nodes
+                .iter()
+                .map(|node| match node {
+                    SceneNode::RetainedFragment(fragment) => {
+                        if Arc::ptr_eq(&fragment.children, wanted) {
+                            assert!(!clipped && !scrolled, "DateTimePicker popup inherited ancestor content scope");
+                            1
+                        } else {
+                            count_root_export(&fragment.children, wanted, clipped, scrolled)
+                        }
+                    }
+                    SceneNode::Clip(clip) => count_root_export(&clip.children, wanted, true, scrolled),
+                    SceneNode::Scroll(scroll) => count_root_export(&scroll.children, wanted, clipped, true),
+                    SceneNode::Layer(layer) => count_root_export(&layer.children, wanted, clipped, scrolled),
+                    _ => 0,
+                })
+                .sum()
         }
         assert_eq!(count_root_export(&narrow_frame.scene_root, &popup_nodes, false, false), 1);
         let apply = picker.geometry.apply;
-        let visible_apply = Point::new(
-            projection.window.x + apply.x + apply.width * 0.5,
-            projection.window.y + apply.y + apply.height * 0.5,
-        );
+        let visible_apply = Point::new(projection.window.x + apply.x + apply.width * 0.5, projection.window.y + apply.y + apply.height * 0.5);
         assert!(projection.visible_window.contains(visible_apply));
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY, time: Instant::now(), pos: visible_apply,
-                device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         visible_apply,
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
+                click_count: 1,
             },
-            Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+            Some(root),
+            renderer.text_engine_mut(),
+            None,
+            domains.primary_state_mut(),
+            &mut BindingRegistry::new(),
         );
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerUp {
-                window_id: WindowId::PRIMARY, time: Instant::now(), pos: visible_apply,
-                device: PointerDevice::Mouse, button: PointerButton::Primary,
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                pos:       visible_apply,
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
             },
-            Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+            Some(root),
+            renderer.text_engine_mut(),
+            None,
+            domains.primary_state_mut(),
+            &mut BindingRegistry::new(),
         );
         assert!(!control(&tree, node).popup_open, "the visible footer must remain on the existing real Apply route");
         assert_eq!(control(&tree, node).value(), value);
@@ -2789,17 +2318,7 @@ mod tests {
 
     // Local owner semantics only; this is not native/routed Capture evidence.
     fn context() -> EventContext<'static> {
-        EventContext::new(
-            TreeWidgetId(1),
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            None,
-            None,
-            false,
-            false,
-            KeyboardAuthorityMode::Capture,
-        )
+        EventContext::new(TreeWidgetId(1), std::ptr::null_mut(), 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Capture)
     }
 
     #[test]
@@ -2807,9 +2326,7 @@ mod tests {
         let commits = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&commits);
         let initial = DateTimeSelection::Date(date(2));
-        let mut picker = DateTimePicker::new(initial)
-            .unwrap()
-            .on_commit(move |value| received.borrow_mut().push(value));
+        let mut picker = DateTimePicker::new(initial).unwrap().on_commit(move |value| received.borrow_mut().push(value));
         let mut cx = context();
         picker.on_capture_enter(&mut cx);
         picker.choose(Target::Day(date(3)), &mut cx);
@@ -2834,10 +2351,7 @@ mod tests {
     #[test]
     fn date_time_picker_local_steps_preserve_off_grid_time_and_display_never_changes_value() {
         let initial = DateTimeSelection::Time(TimeValue::new(23, 7, Some(17)));
-        let picker = DateTimePicker::new(initial)
-            .unwrap()
-            .with_steps(1, 15)
-            .unwrap();
+        let picker = DateTimePicker::new(initial).unwrap().with_steps(1, 15).unwrap();
         assert_eq!(picker.value(), initial);
         assert_eq!(picker.minutes(), vec![0, 7, 15, 30, 45]);
         assert_eq!(picker.hours(), (0..24).collect::<Vec<_>>());
@@ -2869,10 +2383,7 @@ mod tests {
         assert_eq!(picker.cursor, DateValue::new(2026, 2, 28));
         assert_eq!(picker.working(), initial);
         assert!(picker.handle_event(&mut cx, &key(KeyCode::Right), EventPhase::Target));
-        assert_eq!(
-            picker.working(),
-            DateTimeSelection::Date(DateValue::new(2026, 3, 1).unwrap())
-        );
+        assert_eq!(picker.working(), DateTimeSelection::Date(DateValue::new(2026, 3, 1).unwrap()));
         assert_eq!(picker.value(), initial);
     }
 
@@ -2881,10 +2392,7 @@ mod tests {
         let initial = DateTimeSelection::Date(date(2));
         let min = DateValue::new(2026, 5, 15).unwrap();
         let max = DateValue::new(2027, 2, 10).unwrap();
-        let mut picker = DateTimePicker::new(initial)
-            .unwrap()
-            .with_date_bounds(min, max)
-            .unwrap();
+        let mut picker = DateTimePicker::new(initial).unwrap().with_date_bounds(min, max).unwrap();
         let mut cx = context();
         assert_eq!(picker.year_bounds(), (2026, 2027));
         assert_eq!(picker.row_count(Column::Year), 2);
@@ -2904,16 +2412,10 @@ mod tests {
         picker.set_date_bounds(june_min, june_max).unwrap();
         assert_eq!(picker.value(), DateTimeSelection::Date(max));
         assert_eq!(picker.working(), DateTimeSelection::Date(max));
-        assert_eq!(
-            picker.working_availability(),
-            Err(DateTimeSelectionError::OutsideDateBounds)
-        );
+        assert_eq!(picker.working_availability(), Err(DateTimeSelectionError::OutsideDateBounds));
         picker.choose(Target::Apply, &mut cx);
         assert_eq!(picker.value(), DateTimeSelection::Date(max));
-        assert_eq!(
-            picker.set_date_bounds(max, min),
-            Err(DateTimeSelectionError::InvalidDateBounds)
-        );
+        assert_eq!(picker.set_date_bounds(max, min), Err(DateTimeSelectionError::InvalidDateBounds));
         assert_eq!(picker.date_bounds(), Some((june_min, june_max)));
         assert!(matches!(
             DateTimePicker::new(DateTimeSelection::Time(TimeValue::new(9, 0, None)))
@@ -2925,30 +2427,18 @@ mod tests {
 
     #[test]
     fn date_time_picker_disabled_time_visibility_preserves_policy_and_exact_value() {
-        fn picker(
-            value: DateTimeSelection,
-            visibility: UnavailableTimeSlotVisibility,
-        ) -> DateTimePicker {
+        fn picker(value: DateTimeSelection, visibility: UnavailableTimeSlotVisibility) -> DateTimePicker {
             DateTimePicker::new(value)
                 .unwrap()
                 .with_steps(1, 15)
                 .unwrap()
-                .with_date_time_availability(|value| {
-                    value.date == date(2)
-                        && (9..18).contains(&value.time.hour)
-                        && value.time.hour != 12
-                })
+                .with_date_time_availability(|value| value.date == date(2) && (9..18).contains(&value.time.hour) && value.time.hour != 12)
                 .unwrap()
                 .with_unavailable_time_slots(visibility)
         }
-        let value = DateTimeSelection::DateTime(
-            DateTimeValue::new(date(2), TimeValue::new(9, 7, Some(17))).unwrap(),
-        );
+        let value = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(9, 7, Some(17))).unwrap());
         let show = picker(value, UnavailableTimeSlotVisibility::Show);
-        assert_eq!(
-            DateTimePicker::new(value).unwrap().unavailable_time_slots,
-            UnavailableTimeSlotVisibility::Show
-        );
+        assert_eq!(DateTimePicker::new(value).unwrap().unavailable_time_slots, UnavailableTimeSlotVisibility::Show);
         assert_eq!(show.row_count(Column::Hour), 24);
         assert!(show.time_targets(Column::Hour).contains(&Target::Hour(12)));
         assert!(!show.target_available(Target::Hour(12)));
@@ -2967,83 +2457,44 @@ mod tests {
                 Target::Hour(17)
             ]
         );
-        assert!(
-            hide.time_targets(Column::Minute)
-                .contains(&Target::Minute(7))
-        );
+        assert!(hide.time_targets(Column::Minute).contains(&Target::Minute(7)));
         assert_eq!(hide.value(), value);
         assert_eq!(hide.working(), value);
         let mut cx = context();
         hide.choose(Target::Hour(12), &mut cx);
-        assert_eq!(
-            hide.working(),
-            value,
-            "hidden unavailable alternatives remain unselectable"
-        );
+        assert_eq!(hide.working(), value, "hidden unavailable alternatives remain unselectable");
         hide.choose(Target::Hour(13), &mut cx);
         assert_eq!(hide.time(), Some(TimeValue::new(13, 7, Some(17))));
-        assert_eq!(
-            hide.value(),
-            value,
-            "presentation never commits or rounds a value"
-        );
+        assert_eq!(hide.value(), value, "presentation never commits or rounds a value");
 
-        let occupied = DateTimeSelection::DateTime(
-            DateTimeValue::new(date(2), TimeValue::new(12, 7, Some(17))).unwrap(),
-        );
+        let occupied = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(12, 7, Some(17))).unwrap());
         let mut occupied = picker(occupied, UnavailableTimeSlotVisibility::Hide);
-        assert!(
-            occupied
-                .time_targets(Column::Hour)
-                .contains(&Target::Hour(12))
-        );
+        assert!(occupied.time_targets(Column::Hour).contains(&Target::Hour(12)));
         assert!(occupied.selected(Target::Hour(12)));
         assert!(!occupied.target_available(Target::Hour(12)));
-        assert_eq!(
-            occupied.time_targets(Column::Minute),
-            vec![Target::Minute(7)]
-        );
-        assert_eq!(
-            occupied.working_availability(),
-            Err(DateTimeSelectionError::Unavailable)
-        );
+        assert_eq!(occupied.time_targets(Column::Minute), vec![Target::Minute(7)]);
+        assert_eq!(occupied.working_availability(), Err(DateTimeSelectionError::Unavailable));
         occupied.choose(Target::Apply, &mut cx);
         assert_eq!(occupied.value(), occupied.working());
 
         let range = DateTimeSelection::DateTimeRange {
             start: DateTimeValue::new(date(2), TimeValue::new(9, 0, None)).unwrap(),
-            end: DateTimeValue::new(date(2), TimeValue::new(18, 0, None)).unwrap(),
+            end:   DateTimeValue::new(date(2), TimeValue::new(18, 0, None)).unwrap(),
         };
         let mut range_picker = picker(range, UnavailableTimeSlotVisibility::Hide)
             .with_range_availability(move |candidate| candidate == range)
             .unwrap();
         range_picker.select_endpoint(DateTimeEndpoint::End);
         assert!(
-            range_picker
-                .time_targets(Column::Hour)
-                .contains(&Target::Hour(18)),
+            range_picker.time_targets(Column::Hour).contains(&Target::Hour(18)),
             "excluded end is qualified by complete range policy, not point availability"
         );
         assert_eq!(range_picker.working_availability(), Ok(()));
         range_picker.choose(Target::Hour(17), &mut cx);
-        assert_eq!(
-            range_picker
-                .working()
-                .time(DateTimeEndpoint::End)
-                .unwrap()
-                .hour,
-            17
-        );
-        assert_eq!(
-            range_picker.working_availability(),
-            Err(DateTimeSelectionError::Unavailable)
-        );
+        assert_eq!(range_picker.working().time(DateTimeEndpoint::End).unwrap().hour, 17);
+        assert_eq!(range_picker.working_availability(), Err(DateTimeSelectionError::Unavailable));
         range_picker.choose(Target::Apply, &mut cx);
-        assert_eq!(
-            range_picker.value(),
-            range,
-            "independent draft edits cannot bypass final range admission"
-        );
+        assert_eq!(range_picker.value(), range, "independent draft edits cannot bypass final range admission");
     }
 
     #[test]
@@ -3058,17 +2509,12 @@ mod tests {
                 text: None,
             })
         };
-        for visibility in [
-            UnavailableTimeSlotVisibility::Show,
-            UnavailableTimeSlotVisibility::Hide,
-        ] {
+        for visibility in [UnavailableTimeSlotVisibility::Show, UnavailableTimeSlotVisibility::Hide] {
             for date_time in [false, true] {
                 for period_first in [false, true] {
                     let initial_time = TimeValue::new(9, 7, Some(17));
                     let initial = if date_time {
-                        DateTimeSelection::DateTime(
-                            DateTimeValue::new(date(2), initial_time).unwrap(),
-                        )
+                        DateTimeSelection::DateTime(DateTimeValue::new(date(2), initial_time).unwrap())
                     } else {
                         DateTimeSelection::Time(initial_time)
                     };
@@ -3081,53 +2527,23 @@ mod tests {
                         .with_display_mode(TimeDisplayMode::H12)
                         .with_steps(1, 15)
                         .unwrap()
-                        .with_date_time_availability(|value| {
-                            value.date == date(2)
-                                && (9..18).contains(&value.time.hour)
-                                && value.time.hour != 12
-                        })
+                        .with_date_time_availability(|value| value.date == date(2) && (9..18).contains(&value.time.hour) && value.time.hour != 12)
                         .unwrap()
                         .with_unavailable_time_slots(visibility)
                         .on_commit(move |value| received.borrow_mut().push(value));
                     let mut cx = context();
                     picker.on_capture_enter(&mut cx);
                     assert!(picker.time_targets(Column::Hour).contains(&Target::Hour(1)));
-                    assert!(
-                        picker
-                            .time_targets(Column::Period)
-                            .contains(&Target::Period(true))
-                    );
+                    assert!(picker.time_targets(Column::Period).contains(&Target::Period(true)));
                     assert!(!picker.target_available(Target::Hour(1)));
                     assert!(!picker.target_available(Target::Period(true)));
 
                     // Either component can be edited first without admitting
                     // the unavailable intermediate point as a committed value.
-                    picker.column = if period_first {
-                        Column::Period
-                    } else {
-                        Column::Hour
-                    };
-                    assert!(picker.handle_event(
-                        &mut cx,
-                        &key(if period_first {
-                            KeyCode::Down
-                        } else {
-                            KeyCode::Home
-                        }),
-                        EventPhase::Target,
-                    ));
-                    assert_eq!(
-                        picker.time(),
-                        Some(TimeValue::new(
-                            if period_first { 21 } else { 1 },
-                            7,
-                            Some(17)
-                        ))
-                    );
-                    assert_eq!(
-                        picker.working_availability(),
-                        Err(DateTimeSelectionError::Unavailable)
-                    );
+                    picker.column = if period_first { Column::Period } else { Column::Hour };
+                    assert!(picker.handle_event(&mut cx, &key(if period_first { KeyCode::Down } else { KeyCode::Home }), EventPhase::Target,));
+                    assert_eq!(picker.time(), Some(TimeValue::new(if period_first { 21 } else { 1 }, 7, Some(17))));
+                    assert_eq!(picker.working_availability(), Err(DateTimeSelectionError::Unavailable));
                     assert!(!picker.target_available(Target::Apply));
                     picker.choose(Target::Apply, &mut cx);
                     assert!(picker.handle_event(&mut cx, &key(KeyCode::Enter), EventPhase::Target));
@@ -3135,20 +2551,8 @@ mod tests {
                     assert!(picker.popup_open);
                     assert!(commits.borrow().is_empty());
 
-                    picker.column = if period_first {
-                        Column::Hour
-                    } else {
-                        Column::Period
-                    };
-                    assert!(picker.handle_event(
-                        &mut cx,
-                        &key(if period_first {
-                            KeyCode::Home
-                        } else {
-                            KeyCode::Down
-                        }),
-                        EventPhase::Target,
-                    ));
+                    picker.column = if period_first { Column::Hour } else { Column::Period };
+                    assert!(picker.handle_event(&mut cx, &key(if period_first { KeyCode::Home } else { KeyCode::Down }), EventPhase::Target,));
                     assert_eq!(picker.time(), Some(TimeValue::new(13, 7, Some(17))));
                     assert_eq!(picker.working_availability(), Ok(()));
                     assert_eq!(picker.value(), initial);
@@ -3163,74 +2567,99 @@ mod tests {
 
     #[test]
     fn date_time_picker_routed_minute_rows_survive_edits_and_requalify_on_basis_change() {
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::event::{FusedInputEvent, InteractionDomains, PointerDevice, WindowId};
-        use crate::core::event_router::EventRouter;
-        use crate::core::icons::builtin_registry;
-        use crate::core::math::Point;
-        use crate::core::theme::Theme;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, PointerDevice, WindowId},
+                event_router::EventRouter,
+                icons::builtin_registry,
+                math::Point,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
+        };
         use std::time::Instant;
 
         fn control(tree: &WidgetTree, node: NodeId) -> &DateTimePicker {
             tree.node(node).unwrap().widget().as_any().downcast_ref().unwrap()
         }
         fn rows(picker: &DateTimePicker) -> Vec<(Target, RectF)> {
-            picker.geometry.columns.iter()
-                .find(|column| column.kind == Column::Minute).unwrap()
-                .rows.iter().map(|row| (row.target, row.rect)).collect()
+            picker
+                .geometry
+                .columns
+                .iter()
+                .find(|column| column.kind == Column::Minute)
+                .unwrap()
+                .rows
+                .iter()
+                .map(|row| (row.target, row.rect))
+                .collect()
         }
         fn point(picker: &DateTimePicker, target: Target) -> Point {
             let rect = match target {
                 Target::Apply => picker.geometry.apply,
                 Target::Cancel => picker.geometry.cancel,
-                _ => picker.geometry.columns.iter().flat_map(|column| &column.rows)
-                    .find(|row| row.target == target).unwrap().rect,
+                _ => {
+                    picker
+                        .geometry
+                        .columns
+                        .iter()
+                        .flat_map(|column| &column.rows)
+                        .find(|row| row.target == target)
+                        .unwrap()
+                        .rect
+                }
             };
             let popup = picker.popup_projection.get().window;
             Point::new(popup.x + rect.x + rect.width * 0.5, popup.y + rect.y + rect.height * 0.5)
         }
 
         for visibility in [UnavailableTimeSlotVisibility::Show, UnavailableTimeSlotVisibility::Hide] {
-            let initial = DateTimeSelection::DateTime(
-                DateTimeValue::new(date(2), TimeValue::new(9, 7, Some(17))).unwrap(),
-            );
+            let initial = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(9, 7, Some(17))).unwrap());
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
-            let node = tree.add_child(root, Box::new(DateTimePicker::new(initial).unwrap()
-                .with_steps(1, 15).unwrap()
-                .with_date_time_availability(|value| (9..11).contains(&value.time.hour)).unwrap()
-                .with_unavailable_time_slots(visibility)), None, 0);
-            let (mut router, mut domains, mut bindings) = (
-                EventRouter::new(), InteractionDomains::new(), BindingRegistry::new(),
+            let node = tree.add_child(
+                root,
+                Box::new(
+                    DateTimePicker::new(initial)
+                        .unwrap()
+                        .with_steps(1, 15)
+                        .unwrap()
+                        .with_date_time_availability(|value| (9..11).contains(&value.time.hour))
+                        .unwrap()
+                        .with_unavailable_time_slots(visibility),
+                ),
+                None,
+                0,
             );
-            let (mut text, mut harness) = (
-                FontManagerTextEngine::new(), RetainedSceneTestHarness::new(),
-            );
+            let (mut router, mut domains, mut bindings) = (EventRouter::new(), InteractionDomains::new(), BindingRegistry::new());
+            let (mut text, mut harness) = (FontManagerTextEngine::new(), RetainedSceneTestHarness::new());
             let (theme, icons) = (Theme::default(), builtin_registry());
-            let mut frame = |tree: &mut WidgetTree, domains: &InteractionDomains,
-                             text: &mut FontManagerTextEngine| {
-                harness.frame_with_appearance(tree, root,
-                    Constraints::tight(Size::new(900.0, 600.0)), &theme, text,
-                    &icons, domains, WindowId::PRIMARY);
+            let mut frame = |tree: &mut WidgetTree, domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
+                harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(900.0, 600.0)), &theme, text, &icons, domains, WindowId::PRIMARY);
             };
-            let mut click = |tree: &mut WidgetTree, domains: &mut InteractionDomains,
-                             text: &mut FontManagerTextEngine, pos: Point| {
+            let mut click = |tree: &mut WidgetTree, domains: &mut InteractionDomains, text: &mut FontManagerTextEngine, pos: Point| {
                 for event in [
                     FusedInputEvent::PointerDown {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), pos,
-                        device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
                     },
                     FusedInputEvent::PointerUp {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), pos,
-                        device: PointerDevice::Mouse, button: PointerButton::Primary,
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
                     },
                 ] {
-                    router.route_input_event(tree, event, Some(root), text, None,
-                        domains.primary_state_mut(), &mut bindings);
+                    router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), &mut bindings);
                 }
             };
             frame(&mut tree, &domains, &mut text);
@@ -3271,11 +2700,15 @@ mod tests {
             assert!(!control(&tree, node).time_targets(Column::Minute).contains(&Target::Minute(7)));
 
             // External reinitialization may be unavailable; it is never rounded.
-            let occupied = DateTimeSelection::DateTime(
-                DateTimeValue::new(date(2), TimeValue::new(12, 7, Some(17))).unwrap(),
-            );
-            tree.node_mut(node).unwrap().widget_mut().as_any_mut()
-                .downcast_mut::<DateTimePicker>().unwrap().set_value(occupied).unwrap();
+            let occupied = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(12, 7, Some(17))).unwrap());
+            tree.node_mut(node)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<DateTimePicker>()
+                .unwrap()
+                .set_value(occupied)
+                .unwrap();
             tree.mark_layout_dirty(node);
             frame(&mut tree, &domains, &mut text);
             assert_eq!(control(&tree, node).working_availability(), Err(DateTimeSelectionError::Unavailable));
@@ -3298,81 +2731,38 @@ mod tests {
 
     #[test]
     fn date_time_picker_routed_wheel_is_item_bounded_and_preserves_thumb_drag() {
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, RawInputEvent,
-            WheelDelta, WindowId,
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, RawInputEvent, WheelDelta, WindowId},
+                event_router::EventRouter,
+                icons::builtin_registry,
+                input_fusion::InputFusion,
+                math::Point,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::icons::builtin_registry;
-        use crate::core::input_fusion::InputFusion;
-        use crate::core::math::Point;
-        use crate::core::theme::Theme;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::flex::Flex;
         use std::time::Instant;
 
         fn control(tree: &WidgetTree, node: NodeId) -> &DateTimePicker {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
         let value = DateTimeSelection::Date(date(2));
-        let node = tree.add_child(
-            root,
-            Box::new(
-                DateTimePicker::new(value)
-                    .unwrap()
-                    .with_year_bounds(2020, 2035)
-                    .unwrap(),
-            ),
-            None,
-            0,
-        );
-        let (mut router, mut domains, mut bindings) = (
-            EventRouter::new(),
-            InteractionDomains::new(),
-            BindingRegistry::new(),
-        );
-        let (mut text, mut harness) = (
-            FontManagerTextEngine::new(),
-            RetainedSceneTestHarness::new(),
-        );
+        let node = tree.add_child(root, Box::new(DateTimePicker::new(value).unwrap().with_year_bounds(2020, 2035).unwrap()), None, 0);
+        let (mut router, mut domains, mut bindings) = (EventRouter::new(), InteractionDomains::new(), BindingRegistry::new());
+        let (mut text, mut harness) = (FontManagerTextEngine::new(), RetainedSceneTestHarness::new());
         let (theme, icons) = (Theme::default(), builtin_registry());
-        let mut frame = |tree: &mut WidgetTree,
-                         domains: &InteractionDomains,
-                         text: &mut FontManagerTextEngine| {
-            harness.frame_with_appearance(
-                tree,
-                root,
-                Constraints::tight(Size::new(900.0, 600.0)),
-                &theme,
-                text,
-                &icons,
-                domains,
-                WindowId::PRIMARY,
-            );
+        let mut frame = |tree: &mut WidgetTree, domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
+            harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(900.0, 600.0)), &theme, text, &icons, domains, WindowId::PRIMARY);
         };
-        let mut route = |tree: &mut WidgetTree,
-                         domains: &mut InteractionDomains,
-                         text: &mut FontManagerTextEngine,
-                         event| {
-            router.route_input_event(
-                tree,
-                event,
-                Some(root),
-                text,
-                None,
-                domains.primary_state_mut(),
-                &mut bindings,
-            );
+        let mut route = |tree: &mut WidgetTree, domains: &mut InteractionDomains, text: &mut FontManagerTextEngine, event| {
+            router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), &mut bindings);
         };
         frame(&mut tree, &domains, &mut text);
         let anchor = tree.get_absolute_paint_rect(node).unwrap();
@@ -3381,11 +2771,11 @@ mod tests {
             &mut domains,
             &mut text,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(anchor.x + 10.0, anchor.y + 10.0),
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         Point::new(anchor.x + 10.0, anchor.y + 10.0),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
                 click_count: 1,
             },
         );
@@ -3395,20 +2785,12 @@ mod tests {
         fusion.set_scale_factor(2.0);
         for kind in [Column::Year, Column::Month] {
             let picker = control(&tree, node);
-            let column = picker
-                .geometry
-                .columns
-                .iter()
-                .find(|column| column.kind == kind)
-                .unwrap();
+            let column = picker.geometry.columns.iter().find(|column| column.kind == kind).unwrap();
             let before = column.scroll;
             let row = picker.geometry.row_height;
             assert!(before >= row * 2.0);
             let popup = picker.popup_projection.get().window;
-            let position = Point::new(
-                popup.x + column.body.x + column.body.width * 0.5,
-                popup.y + column.body.y + column.body.height * 0.5,
-            );
+            let position = Point::new(popup.x + column.body.x + column.body.width * 0.5, popup.y + column.body.y + column.body.height * 0.5);
             for intent in 1..=2 {
                 let mut events = Vec::new();
                 fusion.process_raw(
@@ -3423,9 +2805,7 @@ mod tests {
                 );
                 fusion.flush(&mut events);
                 assert_eq!(events.len(), 1);
-                assert!(
-                    matches!(events[0], FusedInputEvent::Scroll { delta, .. } if delta.1 > row)
-                );
+                assert!(matches!(events[0], FusedInputEvent::Scroll { delta, .. } if delta.1 > row));
                 for event in events {
                     route(&mut tree, &mut domains, &mut text, event);
                 }
@@ -3437,18 +2817,8 @@ mod tests {
             }
             frame(&mut tree, &domains, &mut text);
             let picker = control(&tree, node);
-            let after = picker
-                .geometry
-                .columns
-                .iter()
-                .find(|column| column.kind == kind)
-                .unwrap()
-                .scroll;
-            assert_eq!(
-                after,
-                before - row * 2.0,
-                "two normalized wheel intents move two items"
-            );
+            let after = picker.geometry.columns.iter().find(|column| column.kind == kind).unwrap().scroll;
+            assert_eq!(after, before - row * 2.0, "two normalized wheel intents move two items");
             assert_eq!(picker.working(), value);
             assert_eq!(picker.value(), value);
 
@@ -3468,51 +2838,29 @@ mod tests {
                 route(&mut tree, &mut domains, &mut text, event);
             }
             frame(&mut tree, &domains, &mut text);
-            let precise = control(&tree, node)
-                .geometry
-                .columns
-                .iter()
-                .find(|column| column.kind == kind)
-                .unwrap()
-                .scroll;
-            assert_eq!(
-                precise,
-                after - 0.25,
-                "sub-row pixel input keeps its precision"
-            );
+            let precise = control(&tree, node).geometry.columns.iter().find(|column| column.kind == kind).unwrap().scroll;
+            assert_eq!(precise, after - 0.25, "sub-row pixel input keeps its precision");
         }
 
         let picker = control(&tree, node);
-        let column = picker
-            .geometry
-            .columns
-            .iter()
-            .find(|column| column.kind == Column::Year)
-            .unwrap();
+        let column = picker.geometry.columns.iter().find(|column| column.kind == Column::Year).unwrap();
         let body = column.body;
         let popup = picker.popup_projection.get().window;
         let content = column.count as f32 * picker.geometry.row_height;
-        let layout = picker.scroll[0].bar.layout(
-            RectF::new(0.0, 0.0, body.width, body.height),
-            body.height,
-            content,
-            body.height,
-            column.scroll,
-        );
-        let down = Point::new(
-            popup.x + body.x + layout.thumb.x + layout.thumb.width * 0.5,
-            popup.y + body.y + layout.thumb.y + layout.thumb.height * 0.5,
-        );
+        let layout = picker.scroll[0]
+            .bar
+            .layout(RectF::new(0.0, 0.0, body.width, body.height), body.height, content, body.height, column.scroll);
+        let down = Point::new(popup.x + body.x + layout.thumb.x + layout.thumb.width * 0.5, popup.y + body.y + layout.thumb.y + layout.thumb.height * 0.5);
         route(
             &mut tree,
             &mut domains,
             &mut text,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: down,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         down,
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
                 click_count: 1,
             },
         );
@@ -3539,10 +2887,10 @@ mod tests {
         fusion.process_raw(
             RawInputEvent::PointerWheel {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                device: PointerDevice::Mouse,
-                delta: WheelDelta::Lines(0.0, -8.0),
-                position: moved,
+                time:      Instant::now(),
+                device:    PointerDevice::Mouse,
+                delta:     WheelDelta::Lines(0.0, -8.0),
+                position:  moved,
             },
             &mut events,
         );
@@ -3550,21 +2898,17 @@ mod tests {
         for event in events {
             route(&mut tree, &mut domains, &mut text, event);
         }
-        assert_eq!(
-            control(&tree, node).scroll[0].value,
-            Some(expected),
-            "wheel cannot preempt thumb drag"
-        );
+        assert_eq!(control(&tree, node).scroll[0].value, Some(expected), "wheel cannot preempt thumb drag");
         route(
             &mut tree,
             &mut domains,
             &mut text,
             FusedInputEvent::PointerUp {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: moved,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                time:      Instant::now(),
+                pos:       moved,
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
             },
         );
         assert!(!control(&tree, node).scroll[0].bar.dragging);
@@ -3573,19 +2917,21 @@ mod tests {
 
     #[test]
     fn date_time_picker_scrolled_overlay_pointer_matches_painted_day() {
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, WindowId,
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, WindowId},
+                event_router::EventRouter,
+                layout::{EdgeInsets, FlexParams},
+                math::Point,
+                scene::SceneNode,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            renderer::wgpu_renderer::WgpuRenderer,
+            runtime::binding_registry::BindingRegistry,
+            widgets::{flex::Flex, scroll_area::ScrollArea},
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::layout::{EdgeInsets, FlexParams};
-        use crate::core::math::Point;
-        use crate::core::scene::SceneNode;
-        use crate::core::theme::Theme;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::renderer::wgpu_renderer::WgpuRenderer;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::{flex::Flex, scroll_area::ScrollArea};
         use std::time::Instant;
 
         // Observe actual scene positions through the same scroll scopes as the
@@ -3593,16 +2939,10 @@ mod tests {
         fn day_point(nodes: &[SceneNode], scroll: (f32, f32)) -> Option<Point> {
             for node in nodes {
                 let found = match node {
-                    SceneNode::Text(text) if text.text == "3" && text.z_index > LAYER_OVERLAY =>
-                    {
-                        Some(Point::new(
-                            text.position.x - scroll.0 + text.font_size * 0.25,
-                            text.position.y - scroll.1 + text.font_size * 0.5,
-                        ))
+                    SceneNode::Text(text) if text.text == "3" && text.z_index > LAYER_OVERLAY => {
+                        Some(Point::new(text.position.x - scroll.0 + text.font_size * 0.25, text.position.y - scroll.1 + text.font_size * 0.5))
                     }
-                    SceneNode::Scroll(n) => {
-                        day_point(&n.children, (scroll.0 + n.offset.0, scroll.1 + n.offset.1))
-                    }
+                    SceneNode::Scroll(n) => day_point(&n.children, (scroll.0 + n.offset.0, scroll.1 + n.offset.1)),
                     SceneNode::RetainedFragment(n) => day_point(&n.children, scroll),
                     SceneNode::Clip(n) => day_point(&n.children, scroll),
                     SceneNode::Layer(n) => day_point(&n.children, scroll),
@@ -3615,8 +2955,7 @@ mod tests {
             None
         }
 
-        let mut renderer =
-            pollster::block_on(WgpuRenderer::new_headless()).expect("real text owner required");
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("real text owner required");
         let theme = Theme::light();
         let icons = crate::core::icons::builtin_registry();
         let mut opened_above_and_below = [false; 2];
@@ -3624,9 +2963,9 @@ mod tests {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(
                 Box::new(Flex::column().with_padding(EdgeInsets {
-                    left: 37.0,
-                    right: 17.0,
-                    top: 23.0,
+                    left:   37.0,
+                    right:  17.0,
+                    top:    23.0,
                     bottom: 13.0,
                 })),
                 None,
@@ -3637,9 +2976,9 @@ mod tests {
             let content = tree.add_child(
                 scroll,
                 Box::new(Flex::column().with_padding(EdgeInsets {
-                    left: 11.0,
-                    right: 7.0,
-                    top: 360.0,
+                    left:   11.0,
+                    right:  7.0,
+                    top:    360.0,
                     bottom: 600.0,
                 })),
                 None,
@@ -3652,19 +2991,12 @@ mod tests {
                 .downcast_mut::<ScrollArea>()
                 .unwrap()
                 .wire_content(content);
-            let picker = tree.add_child(
-                content,
-                Box::new(DateTimePicker::new(DateTimeSelection::Date(date(2))).unwrap()),
-                None,
-                0,
-            );
+            let picker = tree.add_child(content, Box::new(DateTimePicker::new(DateTimeSelection::Date(date(2))).unwrap()), None, 0);
             let mut harness = RetainedSceneTestHarness::new();
             let mut domains = InteractionDomains::new();
             let mut router = EventRouter::new();
             let mut bindings = BindingRegistry::new();
-            let mut frame = |tree: &mut WidgetTree,
-                             renderer: &mut WgpuRenderer,
-                             domains: &InteractionDomains| {
+            let mut frame = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer, domains: &InteractionDomains| {
                 harness.frame_with_appearance(
                     tree,
                     root,
@@ -3688,19 +3020,8 @@ mod tests {
             frame(&mut tree, &mut renderer, &domains);
             let anchor = tree.get_absolute_paint_rect(picker).unwrap();
             let offset = tree.cumulative_scroll_offset(picker);
-            let mut route = |tree: &mut WidgetTree,
-                             renderer: &mut WgpuRenderer,
-                             domains: &mut InteractionDomains,
-                             event| {
-                router.route_input_event(
-                    tree,
-                    event,
-                    Some(root),
-                    renderer.text_engine_mut(),
-                    None,
-                    domains.primary_state_mut(),
-                    &mut bindings,
-                );
+            let mut route = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer, domains: &mut InteractionDomains, event| {
+                router.route_input_event(tree, event, Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut bindings);
             };
             let down = |pos| FusedInputEvent::PointerDown {
                 window_id: WindowId::PRIMARY,
@@ -3714,10 +3035,7 @@ mod tests {
                 &mut tree,
                 &mut renderer,
                 &mut domains,
-                down(Point::new(
-                    anchor.x - offset.0 + anchor.width * 0.5,
-                    anchor.y - offset.1 + anchor.height * 0.5,
-                )),
+                down(Point::new(anchor.x - offset.0 + anchor.width * 0.5, anchor.y - offset.1 + anchor.height * 0.5)),
             );
             let opened = frame(&mut tree, &mut renderer, &domains);
             let point = day_point(&opened.scene_root, (0.0, 0.0)).expect("painted day 3");
@@ -3729,7 +3047,8 @@ mod tests {
                 .downcast_ref::<DateTimePicker>()
                 .unwrap()
                 .popup_projection
-                .get().window;
+                .get()
+                .window;
             assert!(popup.contains_point(point.x, point.y));
             assert!(popup.x >= 0.0 && popup.right() <= 900.0);
             assert!(popup.y >= 0.0 && popup.bottom() <= viewport_height);
@@ -3747,20 +3066,14 @@ mod tests {
                 &mut domains,
                 FusedInputEvent::PointerMove {
                     window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    pos: point,
-                    delta: (0.0, 0.0),
-                    device: PointerDevice::Mouse,
-                    buttons: PointerButtonsState::new(),
+                    time:      Instant::now(),
+                    pos:       point,
+                    delta:     (0.0, 0.0),
+                    device:    PointerDevice::Mouse,
+                    buttons:   PointerButtonsState::new(),
                 },
             );
-            let control = tree
-                .node(picker)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<DateTimePicker>()
-                .unwrap();
+            let control = tree.node(picker).unwrap().widget.as_any().downcast_ref::<DateTimePicker>().unwrap();
             assert!(
                 control.hovered == Some(Target::Day(date(3))),
                 "painted day point={point:?}, cached popup={:?}, ancestor scroll={offset:?}",
@@ -3769,13 +3082,7 @@ mod tests {
             let hovered = frame(&mut tree, &mut renderer, &domains);
             assert_eq!(day_point(&hovered.scene_root, (0.0, 0.0)), Some(point));
             route(&mut tree, &mut renderer, &mut domains, down(point));
-            let control = tree
-                .node(picker)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<DateTimePicker>()
-                .unwrap();
+            let control = tree.node(picker).unwrap().widget.as_any().downcast_ref::<DateTimePicker>().unwrap();
             assert_eq!(control.working(), DateTimeSelection::Date(date(3)));
             assert_eq!(control.value(), DateTimeSelection::Date(date(2)));
         }
@@ -3785,33 +3092,20 @@ mod tests {
     #[test]
     fn date_time_picker_local_availability_uses_full_date_time_and_retains_unavailable_value() {
         let initial = DateTimeSelection::Time(TimeValue::new(9, 7, Some(17)));
-        assert!(matches!(
-            DateTimePicker::new(initial)
-                .unwrap()
-                .with_date_time_availability(|_| true),
-            Err(DateTimeSelectionError::MissingDateContext)
-        ));
+        assert!(matches!(DateTimePicker::new(initial).unwrap().with_date_time_availability(|_| true), Err(DateTimeSelectionError::MissingDateContext)));
         let mut picker = DateTimePicker::new(initial)
             .unwrap()
             .with_reference_date(date(2))
             .unwrap()
-            .with_date_time_availability(|value| {
-                value.date == date(2) && value.time.hour == 10 && value.time.second == Some(17)
-            })
+            .with_date_time_availability(|value| value.date == date(2) && value.time.hour == 10 && value.time.second == Some(17))
             .unwrap();
         assert_eq!(picker.value(), initial);
-        assert_eq!(
-            picker.working_availability(),
-            Err(DateTimeSelectionError::Unavailable)
-        );
+        assert_eq!(picker.working_availability(), Err(DateTimeSelectionError::Unavailable));
         let mut cx = context();
         picker.choose(Target::Apply, &mut cx);
         assert_eq!(picker.value(), initial);
         picker.choose(Target::Hour(10), &mut cx);
-        assert_eq!(
-            picker.working().time(DateTimeEndpoint::Start),
-            Some(TimeValue::new(10, 7, Some(17)))
-        );
+        assert_eq!(picker.working().time(DateTimeEndpoint::Start), Some(TimeValue::new(10, 7, Some(17))));
         picker.choose(Target::Apply, &mut cx);
         assert_eq!(picker.value(), picker.working());
     }
@@ -3821,16 +3115,14 @@ mod tests {
         let point = |hour| DateTimeValue::new(date(2), TimeValue::new(hour, 0, None)).unwrap();
         let initial = DateTimeSelection::DateTimeRange {
             start: point(11),
-            end: point(12),
+            end:   point(12),
         };
         let mut picker = DateTimePicker::new(initial)
             .unwrap()
             .with_date_time_availability(|value| value.time.hour < 12)
             .unwrap()
             .with_range_availability(|value| match value {
-                DateTimeSelection::DateTimeRange { start, end } => {
-                    start.date == end.date && start.time.hour >= 9 && end.time.hour <= 12
-                }
+                DateTimeSelection::DateTimeRange { start, end } => start.date == end.date && start.time.hour >= 9 && end.time.hour <= 12,
                 _ => false,
             })
             .unwrap();
@@ -3838,27 +3130,15 @@ mod tests {
         let mut cx = context();
         picker.select_endpoint(DateTimeEndpoint::End);
         picker.choose(Target::Hour(10), &mut cx);
-        assert_eq!(
-            picker.working().time(DateTimeEndpoint::End),
-            Some(TimeValue::new(10, 0, None))
-        );
-        assert_eq!(
-            picker.working_availability(),
-            Err(DateTimeSelectionError::InvalidRange)
-        );
+        assert_eq!(picker.working().time(DateTimeEndpoint::End), Some(TimeValue::new(10, 0, None)));
+        assert_eq!(picker.working_availability(), Err(DateTimeSelectionError::InvalidRange));
         picker.choose(Target::Apply, &mut cx);
         assert_eq!(picker.value(), initial);
         picker.choose(Target::Hour(12), &mut cx);
         assert_eq!(picker.working_availability(), Ok(()));
         picker.choose(Target::Hour(13), &mut cx);
-        assert_eq!(
-            picker.working_availability(),
-            Err(DateTimeSelectionError::Unavailable)
-        );
+        assert_eq!(picker.working_availability(), Err(DateTimeSelectionError::Unavailable));
         picker.on_capture_leave(&mut cx);
-        assert_eq!(
-            picker.working().time(DateTimeEndpoint::End),
-            Some(TimeValue::new(13, 0, None))
-        );
+        assert_eq!(picker.working().time(DateTimeEndpoint::End), Some(TimeValue::new(13, 0, None)));
     }
 }

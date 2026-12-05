@@ -8,10 +8,11 @@
 //!
 //! CPU-only - no GPU code, batching, or renderer integration.
 
-use crate::compositor::SceneKey;
-use crate::core::math::RectF;
-use crate::renderer::mesh_cache::PixelSnapMode;
-use crate::renderer::pipelines::path_pipeline::PathInstance;
+use crate::{
+    compositor::SceneKey,
+    core::math::RectF,
+    renderer::{mesh_cache::PixelSnapMode, pipelines::path_pipeline::PathInstance},
+};
 
 mod fill;
 pub(super) use fill::FillContours;
@@ -108,9 +109,7 @@ pub struct Path {
 impl Path {
     /// Create a new empty path.
     pub fn new() -> Self {
-        Self {
-            commands: Vec::new(),
-        }
+        Self { commands: Vec::new() }
     }
 
     /// Begin a new subpath at the given point.
@@ -139,8 +138,7 @@ impl Path {
     /// * `c2x`, `c2y` - Second control point
     /// * `x`, `y` - End point
     pub fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
-        self.commands
-            .push(PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y));
+        self.commands.push(PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y));
     }
 
     /// Close the current subpath by drawing a line to the subpath start.
@@ -184,11 +182,7 @@ impl Path {
                     current = [x, y];
                 }
                 PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
-                    adaptive_flatten(
-                        &mut result,
-                        [current, [c1x, c1y], [c2x, c2y], [x, y]],
-                        0,
-                    )?;
+                    adaptive_flatten(&mut result, [current, [c1x, c1y], [c2x, c2y], [x, y]], 0)?;
                     current = [x, y];
                 }
                 PathCommand::Close => {
@@ -214,8 +208,7 @@ impl Path {
     /// Each contour is implicitly closed for fill. An empty filled region
     /// succeeds with an empty mesh.
     pub fn try_to_mesh_with_fill_rule(&self, rule: FillRule) -> Result<PathMesh, PathFillError> {
-        self.flatten_fill()?
-            .tessellate(rule, PixelSnapMode::None, 1.0)
+        self.flatten_fill()?.tessellate(rule, PixelSnapMode::None, 1.0)
     }
 
     pub(super) fn flatten_fill(&self) -> Result<FillContours, PathFillError> {
@@ -227,8 +220,10 @@ impl Path {
     /// SPEC-HAL-264 §4.2: Two paths with identical command sequences produce identical hashes.
     /// Float values are converted to bits via `f32::to_bits()` before hashing.
     pub fn content_hash(&self) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
+        use std::{
+            collections::hash_map::DefaultHasher,
+            hash::{Hash, Hasher},
+        };
 
         let mut hasher = DefaultHasher::new();
         for cmd in &self.commands {
@@ -284,18 +279,11 @@ impl Path {
             .commands
             .iter()
             .map(|cmd| match *cmd {
-                PathCommand::MoveTo(x, y) => {
-                    PathCommand::MoveTo(x * scale + translate_x, y * scale + translate_y)
+                PathCommand::MoveTo(x, y) => PathCommand::MoveTo(x * scale + translate_x, y * scale + translate_y),
+                PathCommand::LineTo(x, y) => PathCommand::LineTo(x * scale + translate_x, y * scale + translate_y),
+                PathCommand::QuadTo(cx, cy, x, y) => {
+                    PathCommand::QuadTo(cx * scale + translate_x, cy * scale + translate_y, x * scale + translate_x, y * scale + translate_y)
                 }
-                PathCommand::LineTo(x, y) => {
-                    PathCommand::LineTo(x * scale + translate_x, y * scale + translate_y)
-                }
-                PathCommand::QuadTo(cx, cy, x, y) => PathCommand::QuadTo(
-                    cx * scale + translate_x,
-                    cy * scale + translate_y,
-                    x * scale + translate_x,
-                    y * scale + translate_y,
-                ),
                 PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => PathCommand::CubicTo(
                     c1x * scale + translate_x,
                     c1y * scale + translate_y,
@@ -320,10 +308,7 @@ impl Default for Path {
 /// Project the flattened contour points, then tessellate under NonZero.
 /// Intersections are produced from the projected edges (SPEC-R-004 §13.2).
 pub fn tessellate_and_snap(path: &Path, snap_mode: PixelSnapMode, dpr: f32) -> PathMesh {
-    mesh_or_report(
-        path.flatten_fill()
-            .and_then(|contours| contours.tessellate(FillRule::NonZero, snap_mode, dpr)),
-    )
+    mesh_or_report(path.flatten_fill().and_then(|contours| contours.tessellate(FillRule::NonZero, snap_mode, dpr)))
 }
 
 fn mesh_or_report(result: Result<PathMesh, PathFillError>) -> PathMesh {
@@ -333,8 +318,8 @@ fn mesh_or_report(result: Result<PathMesh, PathFillError>) -> PathMesh {
             tracing::error!(%error, "path fill refused");
             PathMesh {
                 vertices: Vec::new(),
-                indices: Vec::new(),
-                bounds: RectF::zero(),
+                indices:  Vec::new(),
+                bounds:   RectF::zero(),
             }
         }
     }
@@ -451,10 +436,7 @@ impl Path {
     ///
     /// # Returns
     /// A PathMesh representing the ring shape, or None if the border would be degenerate.
-    #[allow(
-        dead_code,
-        reason = "Retained rounded-rectangle ring mesh construction"
-    )]
+    #[allow(dead_code, reason = "Retained rounded-rectangle ring mesh construction")]
     pub(crate) fn build_ring_mesh(rect: RectF, radius: f32, border_width: f32) -> Option<PathMesh> {
         if border_width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return None;
@@ -521,12 +503,7 @@ impl Path {
                 [ox, oy + oh - r_out + rko],
                 [ox, oy + oh - r_out],
             ],
-            [
-                [ox, oy + r_out],
-                [ox, oy + r_out - rko],
-                [ox + r_out - rko, oy],
-                [ox + r_out, oy],
-            ],
+            [[ox, oy + r_out], [ox, oy + r_out - rko], [ox + r_out - rko, oy], [ox + r_out, oy]],
         ];
 
         let corners_inner: [[[f32; 2]; 4]; 4] = [
@@ -548,12 +525,7 @@ impl Path {
                 [ix, iy + inner_h - r_in + rki],
                 [ix, iy + inner_h - r_in],
             ],
-            [
-                [ix, iy + r_in],
-                [ix, iy + r_in - rki],
-                [ix + r_in - rki, iy],
-                [ix + r_in, iy],
-            ],
+            [[ix, iy + r_in], [ix, iy + r_in - rki], [ix + r_in - rki, iy], [ix + r_in, iy]],
         ];
 
         // Generate paired vertices: outer[i] <-> inner[i]
@@ -597,11 +569,7 @@ impl Path {
         }
 
         let bounds = compute_bounds(&vertices);
-        Some(PathMesh {
-            vertices,
-            indices,
-            bounds,
-        })
+        Some(PathMesh { vertices, indices, bounds })
     }
 }
 
@@ -618,9 +586,9 @@ pub struct PathMesh {
     /// Vertex positions as [x, y] pairs.
     pub vertices: Vec<[f32; 2]>,
     /// Triangle indices (groups of 3).
-    pub indices: Vec<u32>,
+    pub indices:  Vec<u32>,
     /// Axis-aligned bounding box of the mesh.
-    pub bounds: RectF,
+    pub bounds:   RectF,
 }
 
 // ============================================================================
@@ -639,40 +607,40 @@ pub struct PathMesh {
 /// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {
-    pub(crate) modal_band: Option<crate::core::paint::ModalPaintBand>,
+    pub(crate) modal_band:     Option<crate::core::paint::ModalPaintBand>,
     pub control_subtree_order: Option<std::sync::Arc<[crate::core::paint::ControlSubtreeMember]>>,
     /// Tessellated mesh (vertices and indices).
-    pub mesh: PathMesh,
+    pub mesh:                  PathMesh,
     /// RGBA color [r, g, b, a] in 0..1 range.
-    pub color: [f32; 4],
-    pub(crate) gradient: Option<crate::core::paint::PathGradient>,
+    pub color:                 [f32; 4],
+    pub(crate) gradient:       Option<crate::core::paint::PathGradient>,
     /// 3x2 affine transform [m00, m01, m02, m10, m11, m12].
     /// Applied as: x' = m00*x + m01*y + m02, y' = m10*x + m11*y + m12
-    pub transform: [f32; 6],
+    pub transform:             [f32; 6],
     /// Clip buffer index. For now always 0 (fullscreen clip).
-    pub clip_id: u32,
+    pub clip_id:               u32,
     /// 0 = fill, 1 = stroke.
-    pub stroke_flag: u32,
+    pub stroke_flag:           u32,
     /// SPEC-R-004 Stage 17: Debug visualization mode.
     /// None = no debug overlay. Other modes emit additional primitives.
-    pub debug: Option<PathDebugMode>,
+    pub debug:                 Option<PathDebugMode>,
     /// SPEC-R-004 Stage 18: Z-index for deterministic ordering.
-    pub z_index: u32,
+    pub z_index:               u32,
     /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
     /// Used as secondary sort key after z_index but before other fields.
     /// Typical values: background=0, border=100, scrollbar=200, caret=300.
     /// This ensures caret presence/absence doesn't reorder other primitives.
-    pub sort_bias: u32,
+    pub sort_bias:             u32,
     /// SPEC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
     /// Assigned by the batcher at add_path() time.
-    pub insertion_order: u32,
+    pub insertion_order:       u32,
     /// SPEC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
     /// Copied from PathMesh.bounds for debug visualizations and future heuristics.
-    pub bounds: RectF,
+    pub bounds:                RectF,
     /// SPEC-HAL-081A: Compositor surface scene_key this path belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
     /// Typed as SceneKey to guarantee non-zero.
-    pub scene_key: SceneKey,
+    pub scene_key:             SceneKey,
 }
 
 impl PathDraw {
@@ -681,10 +649,7 @@ impl PathDraw {
     }
 
     pub(crate) fn effective_order(&self) -> crate::core::paint::EffectivePaintOrder {
-        crate::core::paint::EffectivePaintOrder::new(
-            self.z_index,
-            self.control_subtree_order.clone(),
-        ).with_modal_band(self.modal_band)
+        crate::core::paint::EffectivePaintOrder::new(self.z_index, self.control_subtree_order.clone()).with_modal_band(self.modal_band)
     }
 
     /// Create a new PathDraw with identity transform and no clip.
@@ -766,9 +731,9 @@ impl PathDraw {
     /// CPU-only fields (mesh, debug, z_index, insertion_order, bounds) are not included.
     pub fn to_instance(&self) -> PathInstance {
         PathInstance {
-            color: self.color,
-            transform: self.transform,
-            clip_id: self.clip_id,
+            color:       self.color,
+            transform:   self.transform,
+            clip_id:     self.clip_id,
             stroke_flag: self.stroke_flag,
         }
     }
@@ -804,11 +769,11 @@ pub enum StrokeCap {
 #[derive(Debug, Clone, Copy)]
 pub struct StrokeParams {
     /// Stroke width in logical pixels.
-    pub width: f32,
+    pub width:       f32,
     /// Join style for corners.
-    pub join: StrokeJoin,
+    pub join:        StrokeJoin,
     /// Cap style for open path endpoints.
-    pub cap: StrokeCap,
+    pub cap:         StrokeCap,
     /// Miter limit in width units. When miter length exceeds this * width,
     /// the join falls back to bevel. SPEC-R-004 default is 4.0.
     pub miter_limit: f32,
@@ -817,9 +782,9 @@ pub struct StrokeParams {
 impl Default for StrokeParams {
     fn default() -> Self {
         Self {
-            width: 1.0,
-            join: StrokeJoin::Miter,
-            cap: StrokeCap::Butt,
+            width:       1.0,
+            join:        StrokeJoin::Miter,
+            cap:         StrokeCap::Butt,
             miter_limit: 4.0,
         }
     }
@@ -831,9 +796,9 @@ pub struct StrokeMesh {
     /// Vertex positions as [x, y] pairs.
     pub vertices: Vec<[f32; 2]>,
     /// Triangle indices (groups of 3).
-    pub indices: Vec<u32>,
+    pub indices:  Vec<u32>,
     /// Axis-aligned bounding box (includes stroke width expansion).
-    pub bounds: RectF,
+    pub bounds:   RectF,
 }
 
 // ============================================================================
@@ -841,11 +806,7 @@ pub struct StrokeMesh {
 // ============================================================================
 
 /// Subdivide a quadratic or cubic at 0.5 using the existing de Casteljau math.
-fn adaptive_flatten<const N: usize>(
-    output: &mut Vec<[f32; 2]>,
-    curve: [[f32; 2]; N],
-    depth: u32,
-) -> Result<(), PathFillError> {
+fn adaptive_flatten<const N: usize>(output: &mut Vec<[f32; 2]>, curve: [[f32; 2]; N], depth: u32) -> Result<(), PathFillError> {
     if !curve.iter().copied().all(finite_point) {
         return Err(PathFillError::InvalidSource);
     }
@@ -904,10 +865,7 @@ fn point_line_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> Result<f32, Pat
     } else {
         (px * dy - py * dx).abs() / len_sq.sqrt()
     };
-    distance
-        .is_finite()
-        .then_some(distance)
-        .ok_or(PathFillError::InvalidSource)
+    distance.is_finite().then_some(distance).ok_or(PathFillError::InvalidSource)
 }
 
 /// Compute the midpoint of two points.
@@ -933,10 +891,7 @@ fn finite_point([x, y]: [f32; 2]) -> bool {
 /// Returns no indices for nonfinite, degenerate, or nonsimple input, or if a
 /// complete triangulation cannot be established.
 pub fn triangulate_monotone(poly: &[[f32; 2]]) -> Vec<u32> {
-    if poly.len() < 3
-        || u32::try_from(poly.len()).is_err()
-        || !poly.iter().copied().all(finite_point)
-    {
+    if poly.len() < 3 || u32::try_from(poly.len()).is_err() || !poly.iter().copied().all(finite_point) {
         return Vec::new();
     }
 
@@ -1012,9 +967,7 @@ fn is_ear(poly: &[[f32; 2]], remaining: &[usize], triangle: [usize; 3]) -> bool 
             }
             // The diagonal must not pass through another remaining vertex.
             let point = poly[index];
-            orientation(a, b, point) < 0.0
-                || orientation(b, c, point) < 0.0
-                || orientation(c, a, point) < 0.0
+            orientation(a, b, point) < 0.0 || orientation(b, c, point) < 0.0 || orientation(c, a, point) < 0.0
         })
 }
 
@@ -1057,8 +1010,7 @@ fn segments_intersect(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> boo
 }
 
 fn within_segment_bounds(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> bool {
-    (a[0].min(b[0])..=a[0].max(b[0])).contains(&p[0])
-        && (a[1].min(b[1])..=a[1].max(b[1])).contains(&p[1])
+    (a[0].min(b[0])..=a[0].max(b[0])).contains(&p[0]) && (a[1].min(b[1])..=a[1].max(b[1])).contains(&p[1])
 }
 
 /// Orient in f64 so f32 differences and products do not overflow or underflow.
@@ -1119,14 +1071,7 @@ impl Path {
                 continue;
             }
             let base = vertices.len() as u32;
-            build_stroke_for_subpath(
-                &subpath.points,
-                subpath.closed,
-                params,
-                &mut vertices,
-                &mut indices,
-                base,
-            );
+            build_stroke_for_subpath(&subpath.points, subpath.closed, params, &mut vertices, &mut indices, base);
         }
 
         if vertices.is_empty() || indices.is_empty() {
@@ -1136,11 +1081,7 @@ impl Path {
         // Bounds = exact min/max of produced vertices, no inflation
         let bounds = compute_bounds(&vertices);
 
-        Some(StrokeMesh {
-            vertices,
-            indices,
-            bounds,
-        })
+        Some(StrokeMesh { vertices, indices, bounds })
     }
 }
 
@@ -1194,27 +1135,17 @@ fn split_into_subpaths(commands: &[PathCommand]) -> Result<Vec<Subpath>, PathFil
             PathCommand::LineTo(x, y) => {
                 let new_point = [x, y];
                 // Only add if not duplicate of last point
-                if current_points.is_empty()
-                    || !points_equal(*current_points.last().unwrap(), new_point)
-                {
+                if current_points.is_empty() || !points_equal(*current_points.last().unwrap(), new_point) {
                     current_points.push(new_point);
                 }
                 current = new_point;
             }
             PathCommand::QuadTo(cx, cy, x, y) => {
-                adaptive_flatten(
-                    &mut current_points,
-                    [current, [cx, cy], [x, y]],
-                    0,
-                )?;
+                adaptive_flatten(&mut current_points, [current, [cx, cy], [x, y]], 0)?;
                 current = [x, y];
             }
             PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
-                adaptive_flatten(
-                    &mut current_points,
-                    [current, [c1x, c1y], [c2x, c2y], [x, y]],
-                    0,
-                )?;
+                adaptive_flatten(&mut current_points, [current, [c1x, c1y], [c2x, c2y], [x, y]], 0)?;
                 current = [x, y];
             }
             PathCommand::Close => {
@@ -1278,14 +1209,7 @@ const SEGMENT_EPSILON_SQ: f32 = SEGMENT_EPSILON * SEGMENT_EPSILON;
 /// This function additionally filters any remaining near-zero-length segments
 /// and ensures all normals are unit-length. If filtering leaves < 2 points,
 /// the function returns without emitting geometry.
-fn build_stroke_for_subpath(
-    points: &[[f32; 2]],
-    closed: bool,
-    params: StrokeParams,
-    vertices: &mut Vec<[f32; 2]>,
-    indices: &mut Vec<u32>,
-    base: u32,
-) {
+fn build_stroke_for_subpath(points: &[[f32; 2]], closed: bool, params: StrokeParams, vertices: &mut Vec<[f32; 2]>, indices: &mut Vec<u32>, base: u32) {
     let n = points.len();
     if n < 2 {
         return;
@@ -1340,13 +1264,9 @@ fn build_stroke_for_subpath(
     }
 
     if closed {
-        build_closed_stroke(
-            &filtered, &normals, half_width, params, vertices, indices, base,
-        );
+        build_closed_stroke(&filtered, &normals, half_width, params, vertices, indices, base);
     } else {
-        build_open_stroke(
-            &filtered, &normals, half_width, params, vertices, indices, base,
-        );
+        build_open_stroke(&filtered, &normals, half_width, params, vertices, indices, base);
     }
 }
 
@@ -1379,23 +1299,15 @@ fn build_open_stroke(
     let n = points.len();
 
     // Start cap (may add vertices before the main stroke)
-    let cap_verts = add_cap(
-        points[0], normals[0], half_width, params.cap, true, vertices, indices, base,
-    );
+    let cap_verts = add_cap(points[0], normals[0], half_width, params.cap, true, vertices, indices, base);
 
     // Local index tracking relative to base
     let mut local_idx = cap_verts;
 
     // First segment start vertices
     let p0 = points[0];
-    vertices.push([
-        p0[0] + normals[0][0] * half_width,
-        p0[1] + normals[0][1] * half_width,
-    ]); // left
-    vertices.push([
-        p0[0] - normals[0][0] * half_width,
-        p0[1] - normals[0][1] * half_width,
-    ]); // right
+    vertices.push([p0[0] + normals[0][0] * half_width, p0[1] + normals[0][1] * half_width]); // left
+    vertices.push([p0[0] - normals[0][0] * half_width, p0[1] - normals[0][1] * half_width]); // right
 
     let mut left_idx = base + local_idx;
     let mut right_idx = base + local_idx + 1;
@@ -1406,18 +1318,8 @@ fn build_open_stroke(
         let prev_normal = normals[i - 1];
         let curr_normal = normals[i];
 
-        let (new_left, new_right, added) = add_join_and_segment(
-            points[i],
-            prev_normal,
-            curr_normal,
-            half_width,
-            params,
-            vertices,
-            indices,
-            left_idx,
-            right_idx,
-            base + local_idx,
-        );
+        let (new_left, new_right, added) =
+            add_join_and_segment(points[i], prev_normal, curr_normal, half_width, params, vertices, indices, left_idx, right_idx, base + local_idx);
 
         left_idx = new_left;
         right_idx = new_right;
@@ -1431,30 +1333,15 @@ fn build_open_stroke(
 
     let new_left = base + local_idx;
     let new_right = base + local_idx + 1;
-    vertices.push([
-        p_last[0] + last_normal[0] * half_width,
-        p_last[1] + last_normal[1] * half_width,
-    ]);
-    vertices.push([
-        p_last[0] - last_normal[0] * half_width,
-        p_last[1] - last_normal[1] * half_width,
-    ]);
+    vertices.push([p_last[0] + last_normal[0] * half_width, p_last[1] + last_normal[1] * half_width]);
+    vertices.push([p_last[0] - last_normal[0] * half_width, p_last[1] - last_normal[1] * half_width]);
 
     // Final segment quad (CCW winding)
     indices.extend_from_slice(&[left_idx, new_left, right_idx]);
     indices.extend_from_slice(&[right_idx, new_left, new_right]);
 
     // End cap
-    add_cap(
-        p_last,
-        last_normal,
-        half_width,
-        params.cap,
-        false,
-        vertices,
-        indices,
-        new_left,
-    );
+    add_cap(p_last, last_normal, half_width, params.cap, false, vertices, indices, new_left);
 }
 
 /// Build stroke geometry for a closed polyline.
@@ -1504,24 +1391,10 @@ fn build_closed_stroke(
     for i in 1..n {
         let prev_normal = normals[i - 1];
         // For the last point, use the closing segment's normal as curr_normal
-        let curr_normal = if i < seg_count {
-            normals[i]
-        } else {
-            close_normal
-        };
+        let curr_normal = if i < seg_count { normals[i] } else { close_normal };
 
-        let (new_left, new_right, added) = add_join_and_segment(
-            points[i],
-            prev_normal,
-            curr_normal,
-            half_width,
-            params,
-            vertices,
-            indices,
-            left_idx,
-            right_idx,
-            base + local_idx,
-        );
+        let (new_left, new_right, added) =
+            add_join_and_segment(points[i], prev_normal, curr_normal, half_width, params, vertices, indices, left_idx, right_idx, base + local_idx);
 
         left_idx = new_left;
         right_idx = new_right;
@@ -1547,8 +1420,7 @@ fn add_join_and_segment(
     right_idx: u32,
     next_idx: u32,
 ) -> (u32, u32, u32) {
-    let (left_offset, right_offset) =
-        compute_join_offsets(prev_normal, curr_normal, half_width, params);
+    let (left_offset, right_offset) = compute_join_offsets(prev_normal, curr_normal, half_width, params);
 
     let new_left = next_idx;
     let new_right = next_idx + 1;
@@ -1575,12 +1447,7 @@ fn add_join_and_segment(
 /// SPEC-R-004 §5.2 miter limit:
 /// - If miter_length > miter_limit * half_width, fall back to bevel.
 /// - miter_limit is expressed in half-widths (default 4.0).
-fn compute_join_offsets(
-    prev_normal: [f32; 2],
-    curr_normal: [f32; 2],
-    half_width: f32,
-    params: StrokeParams,
-) -> ([f32; 2], [f32; 2]) {
+fn compute_join_offsets(prev_normal: [f32; 2], curr_normal: [f32; 2], half_width: f32, params: StrokeParams) -> ([f32; 2], [f32; 2]) {
     // Average normal (for miter direction)
     let avg_x = prev_normal[0] + curr_normal[0];
     let avg_y = prev_normal[1] + curr_normal[1];
@@ -1607,18 +1474,13 @@ fn compute_join_offsets(
     let cos_half = ((1.0 + dot) * 0.5).clamp(0.0, 1.0).sqrt();
 
     // miter_factor = 1/cos(theta/2), so miter_length = half_width * miter_factor
-    let miter_factor = if cos_half > 1e-6 {
-        1.0 / cos_half
-    } else {
-        f32::MAX
-    };
+    let miter_factor = if cos_half > 1e-6 { 1.0 / cos_half } else { f32::MAX };
 
     // SPEC-R-004 §5.2: if miter_length > miter_limit * half_width → bevel
     // miter_length = half_width * miter_factor
     // So: half_width * miter_factor > miter_limit * half_width
     // Simplifies to: miter_factor > miter_limit
-    let use_bevel = params.join == StrokeJoin::Bevel
-        || (params.join == StrokeJoin::Miter && miter_factor > params.miter_limit);
+    let use_bevel = params.join == StrokeJoin::Bevel || (params.join == StrokeJoin::Miter && miter_factor > params.miter_limit);
 
     if use_bevel {
         // Bevel join: different offset on each side of the stroke.
@@ -1635,16 +1497,10 @@ fn compute_join_offsets(
         //   - Right side uses -prev_normal (end of incoming segment)
         if cross > 0.0 {
             // Left turn (CCW) - bevel on left (outside) side
-            (
-                [prev_normal[0] * half_width, prev_normal[1] * half_width],
-                [-curr_normal[0] * half_width, -curr_normal[1] * half_width],
-            )
+            ([prev_normal[0] * half_width, prev_normal[1] * half_width], [-curr_normal[0] * half_width, -curr_normal[1] * half_width])
         } else {
             // Right turn (CW) - bevel on right (outside) side
-            (
-                [curr_normal[0] * half_width, curr_normal[1] * half_width],
-                [-prev_normal[0] * half_width, -prev_normal[1] * half_width],
-            )
+            ([curr_normal[0] * half_width, curr_normal[1] * half_width], [-prev_normal[0] * half_width, -prev_normal[1] * half_width])
         }
     } else {
         // Miter or Round join: symmetric offset using miter direction.
@@ -1675,11 +1531,7 @@ fn add_cap(
     // Direction along the path tangent (perpendicular to normal).
     // For start cap: points backward (away from path interior).
     // For end cap: points forward (away from path interior).
-    let dir = if is_start {
-        [-normal[1], normal[0]]
-    } else {
-        [normal[1], -normal[0]]
-    };
+    let dir = if is_start { [-normal[1], normal[0]] } else { [normal[1], -normal[0]] };
 
     match cap {
         StrokeCap::Butt => {
@@ -1688,21 +1540,12 @@ fn add_cap(
         }
         StrokeCap::Square => {
             // Extend by half_width in the tangent direction (away from path)
-            let ext = [
-                point[0] + dir[0] * half_width,
-                point[1] + dir[1] * half_width,
-            ];
+            let ext = [point[0] + dir[0] * half_width, point[1] + dir[1] * half_width];
 
             // Cap vertices: left and right corners of the extended square
             let idx = vertices.len() as u32;
-            vertices.push([
-                ext[0] + normal[0] * half_width,
-                ext[1] + normal[1] * half_width,
-            ]); // cap_left
-            vertices.push([
-                ext[0] - normal[0] * half_width,
-                ext[1] - normal[1] * half_width,
-            ]); // cap_right
+            vertices.push([ext[0] + normal[0] * half_width, ext[1] + normal[1] * half_width]); // cap_left
+            vertices.push([ext[0] - normal[0] * half_width, ext[1] - normal[1] * half_width]); // cap_right
 
             if is_start {
                 // Start cap: cap vertices come first, main stroke at idx+2, idx+3
@@ -1728,25 +1571,17 @@ fn add_cap(
             vertices.push(point); // Fan center = path endpoint
 
             // Start angle: direction of normal (for start cap) or opposite (for end cap)
-            let start_angle = if is_start {
-                normal[1].atan2(normal[0])
-            } else {
-                (-normal[1]).atan2(-normal[0])
-            };
+            let start_angle = if is_start { normal[1].atan2(normal[0]) } else { (-normal[1]).atan2(-normal[0]) };
 
             // Arc direction: CCW for start cap, CW for end cap
             // This ensures consistent winding with the main stroke strip
             let mut prev_idx = center_idx;
             for i in 0..=segments {
                 let t = i as f32 / segments as f32;
-                let angle =
-                    start_angle + std::f32::consts::PI * t * if is_start { 1.0 } else { -1.0 };
+                let angle = start_angle + std::f32::consts::PI * t * if is_start { 1.0 } else { -1.0 };
 
                 let arc_idx = vertices.len() as u32;
-                vertices.push([
-                    point[0] + angle.cos() * half_width,
-                    point[1] + angle.sin() * half_width,
-                ]);
+                vertices.push([point[0] + angle.cos() * half_width, point[1] + angle.sin() * half_width]);
 
                 if i > 0 {
                     // Fan triangle: center → prev_arc → curr_arc (CCW winding)
@@ -1846,9 +1681,7 @@ mod tests {
             points
                 .iter()
                 .zip(points.iter().cycle().skip(1))
-                .map(|(&[ax, ay], &[bx, by])| {
-                    f64::from(ax) * f64::from(by) - f64::from(ay) * f64::from(bx)
-                })
+                .map(|(&[ax, ay], &[bx, by])| f64::from(ax) * f64::from(by) - f64::from(ay) * f64::from(bx))
                 .sum::<f64>()
         };
         let indices = triangulate_monotone(poly);
@@ -1856,11 +1689,7 @@ mod tests {
         let triangle_area_twice = indices
             .chunks_exact(3)
             .map(|triangle| {
-                let points = [
-                    poly[triangle[0] as usize],
-                    poly[triangle[1] as usize],
-                    poly[triangle[2] as usize],
-                ];
+                let points = [poly[triangle[0] as usize], poly[triangle[1] as usize], poly[triangle[2] as usize]];
                 let area = signed_area_twice(&points);
                 assert!(area > 0.0, "non-CCW or degenerate triangle: {points:?}");
                 area
@@ -1886,15 +1715,7 @@ mod tests {
 
     #[test]
     fn test_triangulate_omits_redundant_vertices_and_keeps_original_indices() {
-        let polygon = [
-            [0.0, 0.0],
-            [2.0, 0.0],
-            [2.0, 0.0],
-            [6.0, 0.0],
-            [6.0, 4.0],
-            [0.0, 4.0],
-            [0.0, 0.0],
-        ];
+        let polygon = [[0.0, 0.0], [2.0, 0.0], [2.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0], [0.0, 0.0]];
         let indices = assert_simple_triangulation(&polygon, 2);
         for corner in [0, 3, 4, 5] {
             assert!(indices.contains(&corner));
@@ -1909,13 +1730,7 @@ mod tests {
         let crossing = [[0.0, 0.0], [6.0, 0.0], [6.0, 5.0], [3.0, -1.0], [0.0, 5.0]];
         let touching = [[0.0, 0.0], [6.0, 0.0], [6.0, 5.0], [3.0, 0.0], [0.0, 5.0]];
         let nonfinite = [[0.0, 0.0], [6.0, f32::NAN], [6.0, 5.0]];
-        for invalid in [
-            collinear.as_slice(),
-            &backtracking,
-            &crossing,
-            &touching,
-            &nonfinite,
-        ] {
+        for invalid in [collinear.as_slice(), &backtracking, &crossing, &touching, &nonfinite] {
             assert!(triangulate_monotone(invalid).is_empty(), "{invalid:?}");
         }
     }
@@ -1986,19 +1801,11 @@ mod tests {
         // Bounds = exact vertex bounds, no inflation
         // Height should be exactly stroke width (2.0)
         let height = mesh.bounds.height;
-        assert!(
-            (height - 2.0).abs() < 0.01,
-            "height {} should be exactly 2.0",
-            height
-        );
+        assert!((height - 2.0).abs() < 0.01, "height {} should be exactly 2.0", height);
 
         // Width should be exactly line length (100.0)
         let width = mesh.bounds.width;
-        assert!(
-            (width - 100.0).abs() < 0.01,
-            "width {} should be exactly 100.0",
-            width
-        );
+        assert!((width - 100.0).abs() < 0.01, "width {} should be exactly 100.0", width);
     }
 
     #[test]
@@ -2015,16 +1822,8 @@ mod tests {
         let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
 
         // With butt cap, bounds should match stroke endpoints exactly
-        assert!(
-            (mesh.bounds.x - 10.0).abs() < 0.01,
-            "butt cap x should be 10.0: {}",
-            mesh.bounds.x
-        );
-        assert!(
-            ((mesh.bounds.x + mesh.bounds.width) - 90.0).abs() < 0.01,
-            "butt cap right should be 90.0: {}",
-            mesh.bounds.x + mesh.bounds.width
-        );
+        assert!((mesh.bounds.x - 10.0).abs() < 0.01, "butt cap x should be 10.0: {}", mesh.bounds.x);
+        assert!(((mesh.bounds.x + mesh.bounds.width) - 90.0).abs() < 0.01, "butt cap right should be 90.0: {}", mesh.bounds.x + mesh.bounds.width);
     }
 
     #[test]
@@ -2041,16 +1840,8 @@ mod tests {
         let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
 
         // Square cap extends by half_width (2.0) beyond each endpoint
-        assert!(
-            (mesh.bounds.x - 8.0).abs() < 0.01,
-            "square cap should extend left to 8.0: {}",
-            mesh.bounds.x
-        );
-        assert!(
-            ((mesh.bounds.x + mesh.bounds.width) - 92.0).abs() < 0.01,
-            "square cap should extend right to 92.0: {}",
-            mesh.bounds.x + mesh.bounds.width
-        );
+        assert!((mesh.bounds.x - 8.0).abs() < 0.01, "square cap should extend left to 8.0: {}", mesh.bounds.x);
+        assert!(((mesh.bounds.x + mesh.bounds.width) - 92.0).abs() < 0.01, "square cap should extend right to 92.0: {}", mesh.bounds.x + mesh.bounds.width);
     }
 
     #[test]
@@ -2082,10 +1873,7 @@ mod tests {
         );
 
         // Round cap bounds should extend by half_width
-        assert!(
-            round_mesh.bounds.x < butt_mesh.bounds.x,
-            "round cap should extend left"
-        );
+        assert!(round_mesh.bounds.x < butt_mesh.bounds.x, "round cap should extend left");
     }
 
     #[test]
@@ -2118,16 +1906,8 @@ mod tests {
         let round_mesh = path.build_stroke_mesh(round_params).expect("round mesh");
 
         // All join types produce same vertex count (2 per join, no fan triangles)
-        assert_eq!(
-            miter_mesh.vertices.len(),
-            bevel_mesh.vertices.len(),
-            "miter and bevel should have same vertex count"
-        );
-        assert_eq!(
-            miter_mesh.vertices.len(),
-            round_mesh.vertices.len(),
-            "miter and round should have same vertex count (no fans in Stage 2)"
-        );
+        assert_eq!(miter_mesh.vertices.len(), bevel_mesh.vertices.len(), "miter and bevel should have same vertex count");
+        assert_eq!(miter_mesh.vertices.len(), round_mesh.vertices.len(), "miter and round should have same vertex count (no fans in Stage 2)");
     }
 
     #[test]
@@ -2157,13 +1937,7 @@ mod tests {
             let dist = (dx * dx + dy * dy).sqrt();
             // Only check vertices near the corner
             if dist < 20.0 {
-                assert!(
-                    dist <= max_allowed_dist,
-                    "vertex {:?} is {} from corner, max allowed {}",
-                    v,
-                    dist,
-                    max_allowed_dist
-                );
+                assert!(dist <= max_allowed_dist, "vertex {:?} is {} from corner, max allowed {}", v, dist, max_allowed_dist);
             }
         }
     }
@@ -2190,14 +1964,8 @@ mod tests {
         // Miter joins at 90° expand by half_width * sqrt(2) ≈ 2.83 for width 4
         assert!(mesh.bounds.x < 0.0, "closed stroke should expand left");
         assert!(mesh.bounds.y < 0.0, "closed stroke should expand top");
-        assert!(
-            mesh.bounds.x + mesh.bounds.width > 100.0,
-            "closed stroke should expand right"
-        );
-        assert!(
-            mesh.bounds.y + mesh.bounds.height > 50.0,
-            "closed stroke should expand bottom"
-        );
+        assert!(mesh.bounds.x + mesh.bounds.width > 100.0, "closed stroke should expand right");
+        assert!(mesh.bounds.y + mesh.bounds.height > 50.0, "closed stroke should expand bottom");
     }
 
     #[test]
@@ -2280,10 +2048,7 @@ mod tests {
         assert!(!mesh.indices.is_empty());
 
         // The curve should produce more vertices than a simple line
-        assert!(
-            mesh.vertices.len() > 4,
-            "curved stroke should have multiple segments"
-        );
+        assert!(mesh.vertices.len() > 4, "curved stroke should have multiple segments");
     }
 
     #[test]

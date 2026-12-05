@@ -1,24 +1,28 @@
 // Gauge Demo — Four gauges with spring-damped tracking and visual polish
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::gauge::{
-    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        paint::Color,
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone},
 };
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 // ─── Random target generator ─────────────────────────────
 
 struct JumpGenerator {
-    value: f64,
-    min: f64,
-    max: f64,
-    seed: u64,
-    interval: Duration,
+    value:     f64,
+    min:       f64,
+    max:       f64,
+    seed:      u64,
+    interval:  Duration,
     last_jump: Instant,
 }
 
@@ -38,10 +42,7 @@ impl JumpGenerator {
         let now = Instant::now();
         if now.duration_since(self.last_jump) >= self.interval {
             self.last_jump = now;
-            self.seed = self
-                .seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let rand_norm = ((self.seed >> 33) as f64) / (u32::MAX as f64);
             self.value = self.min + rand_norm * (self.max - self.min);
             Some(self.value)
@@ -56,7 +57,7 @@ impl JumpGenerator {
 struct SpringDamper {
     position: f64,
     velocity: f64,
-    target: f64,
+    target:   f64,
 }
 
 impl SpringDamper {
@@ -64,7 +65,7 @@ impl SpringDamper {
         Self {
             position: initial,
             velocity: 0.0,
-            target: initial,
+            target:   initial,
         }
     }
 
@@ -100,30 +101,30 @@ fn main() {
 
 struct GaugeScreen {
     placeholder: Label,
-    generators: [JumpGenerator; 5],
-    springs: [SpringDamper; 5],
-    last_time: Instant,
+    generators:  [JumpGenerator; 5],
+    springs:     [SpringDamper; 5],
+    last_time:   Instant,
 }
 
 impl GaugeScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            generators: [
+            generators:  [
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xDEAD_BEEF, 37),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xCAFE_BABE, 62),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0x1337_C0DE, 100),
                 JumpGenerator::new(0.0, -1.0, 1.0, 0xBAAD_F00D, 80),
                 JumpGenerator::new(0.0, -50.0, 50.0, 0xFACE_CAFE, 120),
             ],
-            springs: [
+            springs:     [
                 SpringDamper::new(50.0),
                 SpringDamper::new(50.0),
                 SpringDamper::new(50.0),
                 SpringDamper::new(0.0),
                 SpringDamper::new(0.0),
             ],
-            last_time: Instant::now(),
+            last_time:   Instant::now(),
         }
     }
 }
@@ -147,17 +148,8 @@ impl Screen for GaugeScreen {
         let v5 = self.springs[4].step(dt);
 
         let bg_node = cx.mount_child(Box::new(Label::new("")));
-        let col_id = cx.tree.add_child(
-            bg_node,
-            Box::new(Flex::column().with_spacing(16.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            bg_node,
-            Container::new(col_id, 16.0).with_background(cx.app.theme.colors.surfaces.base0)
-        );
+        let col_id = cx.tree.add_child(bg_node, Box::new(Flex::column().with_spacing(16.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, bg_node, Container::new(col_id, 16.0).with_background(cx.app.theme.colors.surfaces.base0));
 
         // ─── Row 1: RPM, TEMP, PROGRESS ─────────────────
 
@@ -173,17 +165,17 @@ impl Screen for GaugeScreen {
                 zones: vec![
                     GaugeZone {
                         start: 0.0,
-                        end: 60.0,
+                        end:   60.0,
                         color: Color::from_hex(0x2ECC71),
                     },
                     GaugeZone {
                         start: 60.0,
-                        end: 85.0,
+                        end:   85.0,
                         color: Color::from_hex(0xF39C12),
                     },
                     GaugeZone {
                         start: 85.0,
-                        end: 100.0,
+                        end:   100.0,
                         color: Color::from_hex(0xE74C3C),
                     },
                 ],
@@ -266,17 +258,17 @@ impl Screen for GaugeScreen {
                 zones: vec![
                     GaugeZone {
                         start: -1.0,
-                        end: -0.5,
+                        end:   -0.5,
                         color: Color::from_hex(0xE74C3C),
                     },
                     GaugeZone {
                         start: -0.5,
-                        end: 0.5,
+                        end:   0.5,
                         color: Color::from_hex(0x2ECC71),
                     },
                     GaugeZone {
                         start: 0.5,
-                        end: 1.0,
+                        end:   1.0,
                         color: Color::from_hex(0xE74C3C),
                     },
                 ],
@@ -308,17 +300,17 @@ impl Screen for GaugeScreen {
                 zones: vec![
                     GaugeZone {
                         start: -50.0,
-                        end: -25.0,
+                        end:   -25.0,
                         color: Color::from_hex(0xE74C3C),
                     },
                     GaugeZone {
                         start: -25.0,
-                        end: 25.0,
+                        end:   25.0,
                         color: Color::from_hex(0x2ECC71),
                     },
                     GaugeZone {
                         start: 25.0,
-                        end: 50.0,
+                        end:   50.0,
                         color: Color::from_hex(0xE74C3C),
                     },
                 ],

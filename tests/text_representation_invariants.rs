@@ -18,17 +18,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -51,16 +51,9 @@ fn string_representation_is_utf8_by_construction() {
 
     // Assert: each byte position within a char is only at valid UTF-8 boundaries
     for (i, _) in text.char_indices() {
-        assert!(
-            text.is_char_boundary(i),
-            "Position {} must be char boundary",
-            i
-        );
+        assert!(text.is_char_boundary(i), "Position {} must be char boundary", i);
     }
-    assert!(
-        text.is_char_boundary(text.len()),
-        "End position must be char boundary"
-    );
+    assert!(text.is_char_boundary(text.len()), "End position must be char boundary");
 }
 
 // ============================================================================
@@ -81,11 +74,7 @@ fn edit_produces_single_well_defined_byte_sequence() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X");
 
     // Assert: exact byte sequence is "AXB"
-    assert_eq!(
-        text.as_bytes(),
-        b"AXB",
-        "Edit must produce exact byte sequence 'AXB'"
-    );
+    assert_eq!(text.as_bytes(), b"AXB", "Edit must produce exact byte sequence 'AXB'");
     assert_eq!(text, "AXB");
 }
 
@@ -114,11 +103,7 @@ fn text_order_is_never_implicitly_altered() {
 
     // Assert: result is exactly prefix + "XYZ" + suffix
     assert_eq!(&text[..3], "ABC", "Prefix must be preserved byte-for-byte");
-    assert_eq!(
-        &text[3..6],
-        "XYZ",
-        "Inserted text must appear at exact position"
-    );
+    assert_eq!(&text[3..6], "XYZ", "Inserted text must appear at exact position");
     assert_eq!(&text[6..], "DEF", "Suffix must be preserved byte-for-byte");
     assert_eq!(text, "ABCXYZDEF");
 }
@@ -171,25 +156,12 @@ fn document_length_is_stable_and_exact() {
     let insert_str = "!!!";
     let insert_len = insert_str.len();
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        insert_str,
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, insert_str);
 
     let len_after = text.len();
 
     // Assert: length delta equals inserted bytes (no deletion in this case)
-    assert_eq!(
-        len_after,
-        len_before + insert_len,
-        "len_after ({}) must equal len_before ({}) + insert_len ({})",
-        len_after,
-        len_before,
-        insert_len
-    );
+    assert_eq!(len_after, len_before + insert_len, "len_after ({}) must equal len_before ({}) + insert_len ({})", len_after, len_before, insert_len);
     assert_eq!(len_after, 8);
     assert_eq!(text, "Hello!!!");
 }

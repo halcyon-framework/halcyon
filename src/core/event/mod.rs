@@ -1,18 +1,21 @@
 mod forbidden;
 mod guard;
 
-use crate::core::drag_drop::DragDropState;
-use crate::core::focus_authority::{FocusDomainId, FocusDomainRecord, FocusRestorationFrame};
-use crate::core::math::{Point, RectF};
-use crate::core::relative_pointer::{
-    PointerMotionPolicy, RelativeLogicalDelta, RelativePointerLeaseId,
-    RelativePointerNormalizationEpoch,
+use crate::{
+    core::{
+        drag_drop::DragDropState,
+        focus_authority::{FocusDomainId, FocusDomainRecord, FocusRestorationFrame},
+        math::{Point, RectF},
+        relative_pointer::{PointerMotionPolicy, RelativeLogicalDelta, RelativePointerLeaseId, RelativePointerNormalizationEpoch},
+        widget_tree::{NodeId, WidgetMountToken, WidgetTree},
+    },
+    utils::id::TreeWidgetId,
 };
-use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
-use crate::utils::id::TreeWidgetId;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PhysicalPressState {
@@ -24,20 +27,20 @@ pub(crate) enum PhysicalPressState {
 #[derive(Debug)]
 pub(crate) struct PhysicalGesturePress {
     pub(crate) registry_lifetime: Rc<()>,
-    pub(crate) cutoff: crate::core::widget_tree::GeometryCausalCutoff,
-    pub(crate) domain: InteractionDomainId,
-    pub(crate) window: WindowId,
-    pub(crate) pointer: PointerId,
-    pub(crate) pointer_type: PointerType,
-    pub(crate) button: PointerButton,
-    pub(crate) position: Point,
-    pub(crate) session: GestureSessionId,
-    pub(crate) state: Cell<PhysicalPressState>,
-    pub(crate) eligible: Cell<bool>,
-    pub(crate) protected: Cell<bool>,
-    pub(crate) physical_release: Cell<bool>,
-    next_emission: Cell<u64>,
-    delivered: Cell<u64>,
+    pub(crate) cutoff:            crate::core::widget_tree::GeometryCausalCutoff,
+    pub(crate) domain:            InteractionDomainId,
+    pub(crate) window:            WindowId,
+    pub(crate) pointer:           PointerId,
+    pub(crate) pointer_type:      PointerType,
+    pub(crate) button:            PointerButton,
+    pub(crate) position:          Point,
+    pub(crate) session:           GestureSessionId,
+    pub(crate) state:             Cell<PhysicalPressState>,
+    pub(crate) eligible:          Cell<bool>,
+    pub(crate) protected:         Cell<bool>,
+    pub(crate) physical_release:  Cell<bool>,
+    next_emission:                Cell<u64>,
+    delivered:                    Cell<u64>,
 }
 
 /// Identity of one native touch press admitted to the interaction domain (HAL-396).
@@ -45,8 +48,8 @@ pub(crate) struct PhysicalGesturePress {
 pub struct TouchPressIdentity {
     pub pointer: PointerId,
     pub session: GestureSessionId,
-    pub window: WindowId,
-    pub domain: InteractionDomainId,
+    pub window:  WindowId,
+    pub domain:  InteractionDomainId,
 }
 
 impl PhysicalGesturePress {
@@ -55,8 +58,8 @@ impl PhysicalGesturePress {
         TouchPressIdentity {
             pointer: self.pointer,
             session: self.session,
-            window: self.window,
-            domain: self.domain,
+            window:  self.window,
+            domain:  self.domain,
         }
     }
 }
@@ -64,27 +67,27 @@ impl PhysicalGesturePress {
 /// Window-logical positions for one ordered native touch sample (HAL-396 §2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QualifiedTouchMotion {
-    pub press: TouchPressIdentity,
+    pub press:          TouchPressIdentity,
     pub native_contact: u64,
-    pub origin: Point,
-    pub previous: Point,
-    pub position: Point,
-    pub first_contact: bool,
-    pub origin_time: Instant,
-    pub previous_time: Instant,
-    pub time: Instant,
+    pub origin:         Point,
+    pub previous:       Point,
+    pub position:       Point,
+    pub first_contact:  bool,
+    pub origin_time:    Instant,
+    pub previous_time:  Instant,
+    pub time:           Instant,
 }
 
 /// Motion delivered to the winning Scroll candidate. The first sample's delta
 /// is measured from Down. Subsequent samples, including release, are incremental.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TouchScrollMotion {
-    pub press: TouchPressIdentity,
-    pub axis: GestureAxis,
-    pub delta: Point,
+    pub press:      TouchPressIdentity,
+    pub axis:       GestureAxis,
+    pub delta:      Point,
     pub is_release: bool,
     /// The same position and time observations as the routed physical sample.
-    pub sample: QualifiedTouchMotion,
+    pub sample:     QualifiedTouchMotion,
 }
 
 /// The semantic part of a control hit by a tentative touch.
@@ -102,50 +105,50 @@ pub enum TouchTarget {
 /// Current owner-local hit facts supplied by the engine.
 #[derive(Debug, Clone, Copy)]
 pub struct TouchHit {
-    pub local_position: Point,
-    pub size: crate::core::math::Size,
+    pub local_position:  Point,
+    pub size:            crate::core::math::Size,
     pub(crate) position: Point,
-    pub(crate) origin: PointerRouteOrigin,
-    pub(crate) popup: Option<crate::core::widget_tree::ComboPopupInputGeometry>,
+    pub(crate) origin:   PointerRouteOrigin,
+    pub(crate) popup:    Option<crate::core::widget_tree::ComboPopupInputGeometry>,
 }
 
 /// One admitted Tap. No pointer-down or drag-selection authority is implied.
 #[derive(Debug, Clone, Copy)]
 pub struct TouchTap {
-    pub press: TouchPressIdentity,
-    pub target: TouchTarget,
+    pub press:          TouchPressIdentity,
+    pub target:         TouchTarget,
     pub local_position: Point,
 }
 
 /// Absolute position for a contact after its declared Drag candidate wins.
 #[derive(Debug, Clone, Copy)]
 pub struct TouchDragMotion {
-    pub press: TouchPressIdentity,
+    pub press:          TouchPressIdentity,
     pub local_position: Point,
-    pub is_release: bool,
+    pub is_release:     bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PendingTouchTap {
-    pub mount: WidgetMountToken,
-    pub target: TouchTarget,
-    pub origin: PointerRouteOrigin,
-    pub rect: crate::core::math::RectF,
-    pub viewport: Option<crate::core::math::RectF>,
-    pub scroll: (f32, f32),
+    pub mount:          WidgetMountToken,
+    pub target:         TouchTarget,
+    pub origin:         PointerRouteOrigin,
+    pub rect:           crate::core::math::RectF,
+    pub viewport:       Option<crate::core::math::RectF>,
+    pub scroll:         (f32, f32),
     pub popup_revision: Option<u64>,
-    pub popup_rows: Option<crate::core::math::RectF>,
+    pub popup_rows:     Option<crate::core::math::RectF>,
 }
 
 /// Immutable normalized input with registry-minted physical press provenance.
 /// Cloning preserves the payload and seal; it never reserves another press.
 #[derive(Debug, Clone)]
 pub struct SessionQualifiedInput {
-    event: Rc<FusedInputEvent>,
-    pub(crate) press: Option<Rc<PhysicalGesturePress>>,
-    ordinal: u64,
+    event:                      Rc<FusedInputEvent>,
+    pub(crate) press:           Option<Rc<PhysicalGesturePress>>,
+    ordinal:                    u64,
     registered_global_shortcut: Option<ShortcutId>,
-    touch_motion: Option<QualifiedTouchMotion>,
+    touch_motion:               Option<QualifiedTouchMotion>,
 }
 
 impl SessionQualifiedInput {
@@ -160,11 +163,7 @@ impl SessionQualifiedInput {
 
     pub(crate) fn emitted(event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) -> Self {
         let ordinal = press.as_ref().map_or(0, |press| {
-            let next = press
-                .next_emission
-                .get()
-                .checked_add(1)
-                .expect("INV-ABSOLUTE-PRESS-EMISSION-NONREUSE");
+            let next = press.next_emission.get().checked_add(1).expect("INV-ABSOLUTE-PRESS-EMISSION-NONREUSE");
             press.next_emission.set(next);
             next
         });
@@ -177,20 +176,13 @@ impl SessionQualifiedInput {
         }
     }
 
-    pub(crate) fn emitted_touch(
-        event: FusedInputEvent,
-        press: Option<Rc<PhysicalGesturePress>>,
-        motion: Option<QualifiedTouchMotion>,
-    ) -> Self {
+    pub(crate) fn emitted_touch(event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>, motion: Option<QualifiedTouchMotion>) -> Self {
         let mut input = Self::emitted(event, press);
         input.touch_motion = motion;
         input
     }
 
-    pub(crate) fn emitted_key(
-        event: FusedInputEvent,
-        registered_global_shortcut: Option<ShortcutId>,
-    ) -> Self {
+    pub(crate) fn emitted_key(event: FusedInputEvent, registered_global_shortcut: Option<ShortcutId>) -> Self {
         let mut input = Self::emitted(event, None);
         input.registered_global_shortcut = registered_global_shortcut;
         input
@@ -206,9 +198,7 @@ impl SessionQualifiedInput {
     }
 
     pub(crate) fn is_replayed(&self) -> bool {
-        self.press
-            .as_ref()
-            .is_some_and(|press| self.ordinal <= press.delivered.get())
+        self.press.as_ref().is_some_and(|press| self.ordinal <= press.delivered.get())
     }
 
     pub(crate) fn finish_delivery(&self, consumed: bool) {
@@ -217,12 +207,7 @@ impl SessionQualifiedInput {
                 return;
             }
             press.delivered.set(press.delivered.get().max(self.ordinal));
-            if consumed
-                && matches!(
-                    self.event(),
-                    FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. }
-                )
-            {
+            if consumed && matches!(self.event(), FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. }) {
                 press.eligible.set(false);
             }
         }
@@ -314,10 +299,10 @@ pub enum UiInteractionPolicy {
 /// Modifier keys state
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
-    pub ctrl: bool,
-    pub alt: bool,
+    pub ctrl:  bool,
+    pub alt:   bool,
     pub shift: bool,
-    pub meta: bool,
+    pub meta:  bool,
 }
 
 /// Pointer button types
@@ -360,23 +345,10 @@ impl PointerType {
     /// INV-PT5: Mouse backward compatibility - Custom always allowed for Mouse.
     pub fn is_gesture_legal(self, gesture: GestureKind) -> bool {
         match self {
-            PointerType::Mouse => matches!(
-                gesture,
-                GestureKind::Drag
-                    | GestureKind::Scroll
-                    | GestureKind::Resize
-                    | GestureKind::Select
-                    | GestureKind::Custom
-            ),
-            PointerType::Touch => matches!(
-                gesture,
-                GestureKind::Scroll | GestureKind::Drag | GestureKind::Pinch | GestureKind::Swipe
-            ),
+            PointerType::Mouse => matches!(gesture, GestureKind::Drag | GestureKind::Scroll | GestureKind::Resize | GestureKind::Select | GestureKind::Custom),
+            PointerType::Touch => matches!(gesture, GestureKind::Scroll | GestureKind::Drag | GestureKind::Pinch | GestureKind::Swipe),
             PointerType::Pen => {
-                matches!(
-                    gesture,
-                    GestureKind::Draw | GestureKind::Drag | GestureKind::Select
-                )
+                matches!(gesture, GestureKind::Draw | GestureKind::Drag | GestureKind::Select)
             }
         }
     }
@@ -429,12 +401,12 @@ pub enum PointerEventKind {
 pub struct PointerEvent {
     /// SPEC-HAL-079: Stable pointer identity, persistent from down to up.
     /// For mouse input, always PointerId::MOUSE.
-    pub id: PointerId,
-    pub global_pos: (f32, f32), // root/window space
-    pub local_pos: (f32, f32),  // widget-local space
-    pub kind: PointerEventKind,
-    pub button: Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
-    pub modifiers: Modifiers,
+    pub id:           PointerId,
+    pub global_pos:   (f32, f32), // root/window space
+    pub local_pos:    (f32, f32), // widget-local space
+    pub kind:         PointerEventKind,
+    pub button:       Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
+    pub modifiers:    Modifiers,
     /// SPEC-HAL-128 Stage 7 INV-S7-P1: Explicit pointer type (REQUIRED)
     pub pointer_type: PointerType,
 }
@@ -612,14 +584,7 @@ impl PhysicalKeyCode {
     pub fn is_modifier(self) -> bool {
         matches!(
             self,
-            Self::ShiftLeft
-                | Self::ShiftRight
-                | Self::ControlLeft
-                | Self::ControlRight
-                | Self::AltLeft
-                | Self::AltRight
-                | Self::SuperLeft
-                | Self::SuperRight
+            Self::ShiftLeft | Self::ShiftRight | Self::ControlLeft | Self::ControlRight | Self::AltLeft | Self::AltRight | Self::SuperLeft | Self::SuperRight
         )
     }
 }
@@ -651,19 +616,8 @@ pub enum KeyboardKeyReservation {
 
 impl KeyboardKeyReservation {
     /// Recognition of the existing native Shift+F operation; this executes nothing.
-    pub fn from_observed_key(
-        key: KeyCode,
-        modifiers: Modifiers,
-        is_down: bool,
-        is_repeat: bool,
-    ) -> Option<Self> {
-        (is_down
-            && !is_repeat
-            && matches!(key, KeyCode::Character('f' | 'F'))
-            && modifiers.shift
-            && !modifiers.ctrl
-            && !modifiers.alt
-            && !modifiers.meta)
+    pub fn from_observed_key(key: KeyCode, modifiers: Modifiers, is_down: bool, is_repeat: bool) -> Option<Self> {
+        (is_down && !is_repeat && matches!(key, KeyCode::Character('f' | 'F')) && modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.meta)
             .then_some(Self::Fullscreen)
     }
 }
@@ -680,7 +634,7 @@ pub enum KeyboardCaptureInterruptionReason {
 #[derive(Debug, Clone)]
 pub struct KeyboardCaptureInterruption {
     pub reason: KeyboardCaptureInterruptionReason,
-    pub key: Option<KeyEvent>,
+    pub key:    Option<KeyEvent>,
 }
 
 impl From<KeyCode> for BindingKey {
@@ -707,12 +661,12 @@ impl BindingKey {
 /// Keyboard event
 #[derive(Debug, Clone)]
 pub struct KeyEvent {
-    pub key_code: KeyCode,
+    pub key_code:     KeyCode,
     pub physical_key: PhysicalKeyCode,
-    pub is_down: bool,
-    pub is_repeat: bool,
-    pub modifiers: Modifiers,
-    pub text: Option<String>, // non-empty for text input chars
+    pub is_down:      bool,
+    pub is_repeat:    bool,
+    pub modifiers:    Modifiers,
+    pub text:         Option<String>, // non-empty for text input chars
 }
 
 /// Unavailable physical response input, not an incorrect trainer answer.
@@ -726,10 +680,7 @@ pub enum PhysicalBindingUnavailable {
 }
 
 /// Checks an actual observation without promising future OS delivery or layout coverage.
-pub fn physical_binding_support(
-    observation: Option<&KeyEvent>,
-    reservation: Option<KeyboardKeyReservation>,
-) -> Result<(), PhysicalBindingUnavailable> {
+pub fn physical_binding_support(observation: Option<&KeyEvent>, reservation: Option<KeyboardKeyReservation>) -> Result<(), PhysicalBindingUnavailable> {
     let key = observation.ok_or(PhysicalBindingUnavailable::Unobserved)?;
     if !key.is_down || key.is_repeat {
         return Err(PhysicalBindingUnavailable::NotInitialDown);
@@ -741,13 +692,8 @@ pub fn physical_binding_support(
             KeyCode::Escape => Some(KeyboardCaptureInterruptionReason::Escape),
             KeyCode::Tab => Some(KeyboardCaptureInterruptionReason::Tab),
             KeyCode::F9 => Some(KeyboardCaptureInterruptionReason::AppConsumed),
-            _ => KeyboardKeyReservation::from_observed_key(
-                key.key_code,
-                key.modifiers,
-                key.is_down,
-                key.is_repeat,
-            )
-            .map(KeyboardCaptureInterruptionReason::Reserved),
+            _ => KeyboardKeyReservation::from_observed_key(key.key_code, key.modifiers, key.is_down, key.is_repeat)
+                .map(KeyboardCaptureInterruptionReason::Reserved),
         });
     if let Some(reason) = hard {
         return Err(PhysicalBindingUnavailable::Reserved(reason));
@@ -755,12 +701,7 @@ pub fn physical_binding_support(
     if key.physical_key == PhysicalKeyCode::Unknown {
         return Err(PhysicalBindingUnavailable::UnknownPhysicalKey);
     }
-    if key.physical_key.is_modifier()
-        || matches!(
-            key.key_code,
-            KeyCode::Control | KeyCode::Alt | KeyCode::Shift | KeyCode::Meta
-        )
-    {
+    if key.physical_key.is_modifier() || matches!(key.key_code, KeyCode::Control | KeyCode::Alt | KeyCode::Shift | KeyCode::Meta) {
         return Err(PhysicalBindingUnavailable::ModifierOnly);
     }
     Ok(())
@@ -776,12 +717,12 @@ impl FusedInputEvent {
                 repeat,
                 ..
             } => Some(KeyEvent {
-                key_code: *key_code,
+                key_code:     *key_code,
                 physical_key: *physical_key,
-                is_down: true,
-                is_repeat: *repeat,
-                modifiers: *modifiers,
-                text: None,
+                is_down:      true,
+                is_repeat:    *repeat,
+                modifiers:    *modifiers,
+                text:         None,
             }),
             Self::KeyUp {
                 key_code,
@@ -789,12 +730,12 @@ impl FusedInputEvent {
                 modifiers,
                 ..
             } => Some(KeyEvent {
-                key_code: *key_code,
+                key_code:     *key_code,
                 physical_key: *physical_key,
-                is_down: false,
-                is_repeat: false,
-                modifiers: *modifiers,
-                text: None,
+                is_down:      false,
+                is_repeat:    false,
+                modifiers:    *modifiers,
+                text:         None,
             }),
             _ => None,
         }
@@ -900,7 +841,7 @@ pub enum Event {
 #[derive(Debug, Clone)]
 pub struct TextInputEvent {
     /// The text that was entered
-    pub text: String,
+    pub text:      String,
     /// Keyboard modifiers at time of input
     pub modifiers: Modifiers,
 }
@@ -911,7 +852,7 @@ pub enum ImeEvent {
     /// IME composition started or updated (pre-edit text)
     PreEdit {
         /// Current composition text (may be empty on start)
-        text: String,
+        text:   String,
         /// Cursor position within composition (byte offset, or None)
         cursor: Option<usize>,
     },
@@ -1002,8 +943,8 @@ impl Default for CaptureMode {
 /// Hit test result
 #[derive(Debug, Clone)]
 pub struct HitTestResult {
-    pub widget_id: TreeWidgetId,
-    pub local_pos: (f32, f32),
+    pub widget_id:       TreeWidgetId,
+    pub local_pos:       (f32, f32),
     pub absolute_bounds: (f32, f32, f32, f32), // (x, y, width, height)
 }
 
@@ -1028,27 +969,27 @@ pub(crate) enum PointerRouteOrigin {
 /// SPEC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
 #[derive(Debug)]
 pub struct FocusManager {
-    pub(crate) focused: Option<TreeWidgetId>,
+    pub(crate) focused:                     Option<TreeWidgetId>,
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
-    browser_focus_epoch: u64,
-    keyboard_focus_cue: Option<WidgetMountToken>,
-    dismissed_navigation_cue: Option<WidgetMountToken>,
-    pub(crate) interaction_domain_id: InteractionDomainId,
-    pub(crate) focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
-    pub(crate) active_focus_domain: Option<FocusDomainId>,
-    pub(crate) restoration_stack: Vec<FocusRestorationFrame>,
+    browser_focus_epoch:                    u64,
+    keyboard_focus_cue:                     Option<WidgetMountToken>,
+    dismissed_navigation_cue:               Option<WidgetMountToken>,
+    pub(crate) interaction_domain_id:       InteractionDomainId,
+    pub(crate) focus_domains:               HashMap<FocusDomainId, FocusDomainRecord>,
+    pub(crate) active_focus_domain:         Option<FocusDomainId>,
+    pub(crate) restoration_stack:           Vec<FocusRestorationFrame>,
     pub(crate) next_restoration_generation: u64,
     /// SPEC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
-    focus_chain: Vec<TreeWidgetId>,
+    focus_chain:                            Vec<TreeWidgetId>,
     /// SPEC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
-    focus_scope_stack: Vec<NodeId>,
+    focus_scope_stack:                      Vec<NodeId>,
     /// SPEC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
-    last_focused_before_deactivate: Option<TreeWidgetId>,
+    last_focused_before_deactivate:         Option<TreeWidgetId>,
     /// Last widget explicitly focused by user action or programmatic focus request.
     /// Survives clear_focus (ESC, window deactivation clear, etc.).
     /// Used to restore focus position on TAB entry when no widget is currently focused.
-    last_user_focused: Option<TreeWidgetId>,
-    availability_cleared_focus: Option<Option<NodeId>>,
+    last_user_focused:                      Option<TreeWidgetId>,
+    availability_cleared_focus:             Option<Option<NodeId>>,
 }
 
 impl FocusManager {
@@ -1085,22 +1026,19 @@ impl FocusManager {
     }
 
     pub(crate) fn keyboard_focus_cue(&self, tree: &WidgetTree) -> bool {
-        self.keyboard_focus_cue.as_ref().is_some_and(|mount| {
-            self.is_focused(mount.owner()) && mount.is_live() && tree.owns_mount_tree(mount)
-        })
+        self.keyboard_focus_cue
+            .as_ref()
+            .is_some_and(|mount| self.is_focused(mount.owner()) && mount.is_live() && tree.owns_mount_tree(mount))
     }
 
     pub(crate) fn navigation_cue_dismissed(&self, tree: &WidgetTree) -> bool {
-        self.dismissed_navigation_cue.as_ref().is_some_and(|mount| {
-            self.is_focused(mount.owner()) && mount.is_live() && tree.owns_mount_tree(mount)
-        })
+        self.dismissed_navigation_cue
+            .as_ref()
+            .is_some_and(|mount| self.is_focused(mount.owner()) && mount.is_live() && tree.owns_mount_tree(mount))
     }
 
     pub(crate) fn dismiss_navigation_cue(&mut self, mount: WidgetMountToken) -> bool {
-        if !self.is_focused(mount.owner())
-            || !mount.is_live()
-            || self.dismissed_navigation_cue.as_ref() == Some(&mount)
-        {
+        if !self.is_focused(mount.owner()) || !mount.is_live() || self.dismissed_navigation_cue.as_ref() == Some(&mount) {
             return false;
         }
         self.dismissed_navigation_cue = Some(mount);
@@ -1108,8 +1046,7 @@ impl FocusManager {
     }
 
     pub(crate) fn restore_navigation_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
-        let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live())
-        else {
+        let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live()) else {
             return false;
         };
         if self.dismissed_navigation_cue.as_ref() != Some(&mount) {
@@ -1121,8 +1058,7 @@ impl FocusManager {
 
     /// Input routing can change the cue without transferring semantic focus.
     pub(crate) fn note_keyboard_focus_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
-        let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live())
-        else {
+        let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live()) else {
             return false;
         };
         let restored = self.restore_navigation_cue(Some(mount.clone()));
@@ -1137,11 +1073,7 @@ impl FocusManager {
         self.keyboard_focus_cue.take().is_some()
     }
 
-    pub(crate) fn commit_focus_domain(
-        &mut self,
-        domain: Option<FocusDomainId>,
-        owner: Option<TreeWidgetId>,
-    ) {
+    pub(crate) fn commit_focus_domain(&mut self, domain: Option<FocusDomainId>, owner: Option<TreeWidgetId>) {
         if self.active_focus_domain != domain || self.focused != owner {
             self.keyboard_focus_cue = None;
             self.dismissed_navigation_cue = None;
@@ -1178,10 +1110,7 @@ impl FocusManager {
     ///
     /// Note: Caller (EventRouter) is responsible for calling on_blur on old widget
     /// and on_focus on new widget, as well as emitting FocusEvent variants.
-    pub fn request_focus(
-        &mut self,
-        id: TreeWidgetId,
-    ) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
+    pub fn request_focus(&mut self, id: TreeWidgetId) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
         self.availability_cleared_focus = None;
         if self.focused == Some(id) {
             (None, None)
@@ -1218,8 +1147,7 @@ impl FocusManager {
 
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     fn advance_browser_focus_epoch(&mut self) {
-        self.browser_focus_epoch = self.browser_focus_epoch.checked_add(1)
-            .expect("HAL-398 focus generation exhausted");
+        self.browser_focus_epoch = self.browser_focus_epoch.checked_add(1).expect("HAL-398 focus generation exhausted");
     }
 
     pub(crate) fn retain_availability_focus_clear(&mut self) {
@@ -1325,11 +1253,7 @@ impl FocusManager {
     /// SPEC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
     ///
     /// Used to determine if focus should be cleared when a scope is popped.
-    pub fn is_focused_in_scope(
-        &self,
-        tree: &crate::core::widget_tree::WidgetTree,
-        scope_root: NodeId,
-    ) -> bool {
+    pub fn is_focused_in_scope(&self, tree: &crate::core::widget_tree::WidgetTree, scope_root: NodeId) -> bool {
         if let Some(focused_id) = self.focused {
             // Find the NodeId for the focused widget
             if let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) {
@@ -1355,11 +1279,7 @@ impl FocusManager {
     /// to the scope's subtree.
     ///
     /// Call this before Tab navigation or after tree structure changes.
-    pub fn rebuild_focus_chain(
-        &mut self,
-        tree: &crate::core::widget_tree::WidgetTree,
-        root: NodeId,
-    ) {
+    pub fn rebuild_focus_chain(&mut self, tree: &crate::core::widget_tree::WidgetTree, root: NodeId) {
         // SPEC-HAL-038 Stage 3: Use active scope as root if present
         let effective_root = self.active_scope().unwrap_or(root);
 
@@ -1381,23 +1301,13 @@ impl FocusManager {
         previous: TreeWidgetId,
     ) -> Option<TreeWidgetId> {
         let mut chain = Vec::new();
-        Self::collect_focusables_dfs(
-            tree,
-            self.active_scope().unwrap_or(root),
-            Some(previous),
-            &mut chain,
-        );
+        Self::collect_focusables_dfs(tree, self.active_scope().unwrap_or(root), Some(previous), &mut chain);
         let index = chain.iter().position(|owner| *owner == previous)?;
         chain.get(index + 1).copied()
     }
 
     /// DFS helper to collect focusable widgets
-    fn collect_focusables_dfs(
-        tree: &crate::core::widget_tree::WidgetTree,
-        node_id: NodeId,
-        previous: Option<TreeWidgetId>,
-        chain: &mut Vec<TreeWidgetId>,
-    ) {
+    fn collect_focusables_dfs(tree: &crate::core::widget_tree::WidgetTree, node_id: NodeId, previous: Option<TreeWidgetId>, chain: &mut Vec<TreeWidgetId>) {
         if let Some(node) = tree.node(node_id) {
             // Check if this widget is focusable
             if node.widget.focusable() || previous == Some(node.id) {
@@ -1466,11 +1376,7 @@ impl FocusManager {
             Some(current_id) => {
                 // Find current index and compute prev with wrap
                 if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
-                    let prev_idx = if idx == 0 {
-                        self.focus_chain.len() - 1
-                    } else {
-                        idx - 1
-                    };
+                    let prev_idx = if idx == 0 { self.focus_chain.len() - 1 } else { idx - 1 };
                     Some(self.focus_chain[prev_idx])
                 } else {
                     // Current not in chain, return last
@@ -1528,12 +1434,7 @@ impl FocusManager {
         let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
 
         // Collect focusable widgets that intersect the viewport (in screen space)
-        Self::collect_visible_focusables_screen_space(
-            tree,
-            search_root,
-            viewport,
-            &mut visible_focusables,
-        );
+        Self::collect_visible_focusables_screen_space(tree, search_root, viewport, &mut visible_focusables);
 
         if visible_focusables.is_empty() {
             return None;
@@ -1542,14 +1443,9 @@ impl FocusManager {
         // Sort by visual order: primary y (top-to-bottom), secondary x (left-to-right)
         // Use screen_rect for sorting (already in screen space)
         visible_focusables.sort_by(|a, b| {
-            let y_cmp =
-                a.1.y
-                    .partial_cmp(&b.1.y)
-                    .unwrap_or(std::cmp::Ordering::Equal);
+            let y_cmp = a.1.y.partial_cmp(&b.1.y).unwrap_or(std::cmp::Ordering::Equal);
             if y_cmp == std::cmp::Ordering::Equal {
-                a.1.x
-                    .partial_cmp(&b.1.x)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                a.1.x.partial_cmp(&b.1.x).unwrap_or(std::cmp::Ordering::Equal)
             } else {
                 y_cmp
             }
@@ -1574,19 +1470,12 @@ impl FocusManager {
     ) {
         if let Some(node) = tree.node(node_id) {
             // Get content-space rect (SPEC-HAL-141: use getter for private geometry field)
-            let content_rect = tree
-                .get_absolute_paint_rect(node_id)
-                .unwrap_or(RectF::zero());
+            let content_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
 
             // Compute screen-space rect by subtracting cumulative scroll offset
             // Screen position = content position - scroll offset
             let (scroll_x, scroll_y) = tree.cumulative_scroll_offset(node_id);
-            let screen_rect = RectF::new(
-                content_rect.x - scroll_x,
-                content_rect.y - scroll_y,
-                content_rect.width,
-                content_rect.height,
-            );
+            let screen_rect = RectF::new(content_rect.x - scroll_x, content_rect.y - scroll_y, content_rect.width, content_rect.height);
 
             // Check if this widget is focusable AND visible in viewport (screen space)
             if node.widget.focusable() && rects_intersect(screen_rect, viewport) {
@@ -1620,14 +1509,14 @@ impl Default for FocusManager {
 /// Pointer capture - for drag operations
 pub struct PointerCapture {
     pub captured_widget: Option<TreeWidgetId>,
-    pub button: Option<PointerButton>,
+    pub button:          Option<PointerButton>,
 }
 
 impl PointerCapture {
     pub fn new() -> Self {
         Self {
             captured_widget: None,
-            button: None,
+            button:          None,
         }
     }
 
@@ -1713,8 +1602,8 @@ pub struct PointerCaptureManager {
 /// SPEC-HAL-079: Internal capture entry storing widget and mode.
 #[derive(Debug)]
 struct CaptureEntry {
-    widget_id: TreeWidgetId,
-    mode: CaptureMode,
+    widget_id:   TreeWidgetId,
+    mode:        CaptureMode,
     touch_press: Option<(TouchPressIdentity, WidgetMountToken)>,
 }
 
@@ -1733,11 +1622,7 @@ impl PointerCaptureManager {
     ///
     /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
     /// another widget holds capture for this pointer.
-    pub fn request_capture(
-        &mut self,
-        pointer_id: PointerId,
-        widget_id: TreeWidgetId,
-    ) -> Result<(), CaptureError> {
+    pub fn request_capture(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId) -> Result<(), CaptureError> {
         self.request_capture_with_mode(pointer_id, widget_id, CaptureMode::Hard)
     }
 
@@ -1749,18 +1634,11 @@ impl PointerCaptureManager {
     ///
     /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
     /// another widget holds capture for this pointer.
-    pub fn request_capture_with_mode(
-        &mut self,
-        pointer_id: PointerId,
-        widget_id: TreeWidgetId,
-        mode: CaptureMode,
-    ) -> Result<(), CaptureError> {
+    pub fn request_capture_with_mode(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId, mode: CaptureMode) -> Result<(), CaptureError> {
         // INV-PC2: Check if already captured by another widget
         if let Some(existing) = self.captures.get(&pointer_id) {
             if existing.widget_id != widget_id {
-                return Err(CaptureError::AlreadyCaptured {
-                    by: existing.widget_id,
-                });
+                return Err(CaptureError::AlreadyCaptured { by: existing.widget_id });
             }
             // Already captured by same widget - no-op success
             return Ok(());
@@ -1775,20 +1653,11 @@ impl PointerCaptureManager {
                 touch_press: None,
             },
         );
-        tracing::debug!(
-            "SPEC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})",
-            widget_id.0,
-            pointer_id.0,
-            mode
-        );
+        tracing::debug!("SPEC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})", widget_id.0, pointer_id.0, mode);
         Ok(())
     }
 
-    pub(crate) fn qualify_touch_capture(
-        &mut self,
-        press: TouchPressIdentity,
-        mount: WidgetMountToken,
-    ) {
+    pub(crate) fn qualify_touch_capture(&mut self, press: TouchPressIdentity, mount: WidgetMountToken) {
         if let Some(entry) = self.captures.get_mut(&press.pointer)
             && entry.widget_id == mount.owner()
         {
@@ -1796,39 +1665,28 @@ impl PointerCaptureManager {
         }
     }
 
-    pub(crate) fn owns_touch_press(
-        &self,
-        press: TouchPressIdentity,
-        mount: &WidgetMountToken,
-    ) -> bool {
+    pub(crate) fn owns_touch_press(&self, press: TouchPressIdentity, mount: &WidgetMountToken) -> bool {
         self.captures.get(&press.pointer).is_some_and(|entry| {
             entry.widget_id == mount.owner()
                 && entry.mode == CaptureMode::Hard
                 && entry
                     .touch_press
                     .as_ref()
-                    .is_some_and(|(identity, former_mount)| {
-                        *identity == press && former_mount == mount && former_mount.is_live()
-                    })
+                    .is_some_and(|(identity, former_mount)| *identity == press && former_mount == mount && former_mount.is_live())
         })
     }
 
     /// HAL-396 §5: publish a previously validated touch-scroll capture.
-    pub(crate) fn capture_touch_scroll(
-        &mut self,
-        press: TouchPressIdentity,
-        former_mount: Option<&WidgetMountToken>,
-        winner: WidgetMountToken,
-    ) {
-        assert!(self.current_capture(press.pointer).is_none_or(|owner| {
-            owner == winner.owner()
-                || former_mount.is_some_and(|mount| self.owns_touch_press(press, mount))
-        }));
+    pub(crate) fn capture_touch_scroll(&mut self, press: TouchPressIdentity, former_mount: Option<&WidgetMountToken>, winner: WidgetMountToken) {
+        assert!(
+            self.current_capture(press.pointer)
+                .is_none_or(|owner| { owner == winner.owner() || former_mount.is_some_and(|mount| self.owns_touch_press(press, mount)) })
+        );
         self.captures.insert(
             press.pointer,
             CaptureEntry {
-                widget_id: winner.owner(),
-                mode: CaptureMode::Hard,
+                widget_id:   winner.owner(),
+                mode:        CaptureMode::Hard,
                 touch_press: Some((press, winner)),
             },
         );
@@ -1844,11 +1702,7 @@ impl PointerCaptureManager {
         if let Some(existing) = self.captures.get(&pointer_id) {
             if existing.widget_id == widget_id {
                 self.captures.remove(&pointer_id);
-                tracing::debug!(
-                    "SPEC-HAL-128: Widget {:?} released pointer {:?}",
-                    widget_id.0,
-                    pointer_id.0
-                );
+                tracing::debug!("SPEC-HAL-128: Widget {:?} released pointer {:?}", widget_id.0, pointer_id.0);
             }
         }
     }
@@ -1863,11 +1717,7 @@ impl PointerCaptureManager {
     /// - Widget destruction
     pub fn cancel_capture(&mut self, pointer_id: PointerId) {
         if let Some(entry) = self.captures.remove(&pointer_id) {
-            tracing::debug!(
-                "SPEC-HAL-128: Cancelled capture for pointer {:?} (was {:?})",
-                pointer_id.0,
-                entry.widget_id.0
-            );
+            tracing::debug!("SPEC-HAL-128: Cancelled capture for pointer {:?} (was {:?})", pointer_id.0, entry.widget_id.0);
         }
     }
 
@@ -1881,13 +1731,8 @@ impl PointerCaptureManager {
     /// SPEC-HAL-079: Query capture with mode info.
     ///
     /// Returns `None` if the pointer is not captured.
-    pub fn current_capture_with_mode(
-        &self,
-        pointer_id: PointerId,
-    ) -> Option<(TreeWidgetId, CaptureMode)> {
-        self.captures
-            .get(&pointer_id)
-            .map(|e| (e.widget_id, e.mode))
+    pub fn current_capture_with_mode(&self, pointer_id: PointerId) -> Option<(TreeWidgetId, CaptureMode)> {
+        self.captures.get(&pointer_id).map(|e| (e.widget_id, e.mode))
     }
 
     /// Check if a pointer is currently captured.
@@ -1897,10 +1742,7 @@ impl PointerCaptureManager {
 
     /// Check if a specific widget holds capture for a pointer.
     pub fn is_captured_by(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> bool {
-        self.captures
-            .get(&pointer_id)
-            .map(|e| e.widget_id == widget_id)
-            .unwrap_or(false)
+        self.captures.get(&pointer_id).map(|e| e.widget_id == widget_id).unwrap_or(false)
     }
 
     /// SPEC-HAL-145 / SPEC-HAL-078A: Whether any pointer is currently captured
@@ -1925,11 +1767,7 @@ impl PointerCaptureManager {
     pub fn release_all_for_widget(&mut self, widget_id: TreeWidgetId) {
         self.captures.retain(|pointer_id, entry| {
             if entry.widget_id == widget_id {
-                tracing::debug!(
-                    "SPEC-HAL-128: Widget {:?} destruction released pointer {:?}",
-                    widget_id.0,
-                    pointer_id.0
-                );
+                tracing::debug!("SPEC-HAL-128: Widget {:?} destruction released pointer {:?}", widget_id.0, pointer_id.0);
                 false
             } else {
                 true
@@ -1953,10 +1791,7 @@ impl PointerCaptureManager {
         let count = self.captures.len();
         self.captures.clear();
         if count > 0 {
-            tracing::debug!(
-                "SPEC-HAL-151: Cancelled all {} captures on focus loss",
-                count
-            );
+            tracing::debug!("SPEC-HAL-151: Cancelled all {} captures on focus loss", count);
         }
     }
 
@@ -1968,12 +1803,7 @@ impl PointerCaptureManager {
     /// This ensures correctness after layout rebuilds.
     ///
     /// Returns true if a soft capture was released.
-    pub fn check_soft_capture_exit(
-        &mut self,
-        pointer_id: PointerId,
-        pointer_pos: (f32, f32),
-        tree: &crate::core::widget_tree::WidgetTree,
-    ) -> bool {
+    pub fn check_soft_capture_exit(&mut self, pointer_id: PointerId, pointer_pos: (f32, f32), tree: &crate::core::widget_tree::WidgetTree) -> bool {
         // Check if there's a soft capture for this pointer
         let should_release = if let Some(entry) = self.captures.get(&pointer_id) {
             if entry.mode == CaptureMode::Soft {
@@ -1982,10 +1812,7 @@ impl PointerCaptureManager {
                     if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                         // Check if pointer is outside widget bounds
                         let (px, py) = pointer_pos;
-                        let inside = px >= abs_rect.x
-                            && px < abs_rect.x + abs_rect.width
-                            && py >= abs_rect.y
-                            && py < abs_rect.y + abs_rect.height;
+                        let inside = px >= abs_rect.x && px < abs_rect.x + abs_rect.width && py >= abs_rect.y && py < abs_rect.y + abs_rect.height;
                         !inside
                     } else {
                         // Widget has no bounds - release
@@ -2006,11 +1833,7 @@ impl PointerCaptureManager {
 
         if should_release {
             if let Some(entry) = self.captures.remove(&pointer_id) {
-                tracing::debug!(
-                    "SPEC-HAL-079: Soft capture auto-released for widget {:?} (pointer {:?} exited bounds)",
-                    entry.widget_id.0,
-                    pointer_id.0
-                );
+                tracing::debug!("SPEC-HAL-079: Soft capture auto-released for widget {:?} (pointer {:?} exited bounds)", entry.widget_id.0, pointer_id.0);
             }
             true
         } else {
@@ -2044,7 +1867,7 @@ pub struct GestureSessionId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GestureCandidateId {
     pub session: GestureSessionId,
-    pub local: u32,
+    pub local:   u32,
 }
 
 /// SPEC-HAL-128 Stage 2: Kind of gesture a candidate represents.
@@ -2089,15 +1912,15 @@ pub enum GestureAxis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GestureCandidate {
     /// Unique identifier for this candidate
-    pub candidate_id: GestureCandidateId,
+    pub candidate_id:  GestureCandidateId,
     /// Widget that registered this candidate
-    pub widget_id: TreeWidgetId,
+    pub widget_id:     TreeWidgetId,
     /// Type of gesture
-    pub kind: GestureKind,
+    pub kind:          GestureKind,
     /// Static motion representation requested by this candidate.
     pub motion_policy: PointerMotionPolicy,
     /// Optional axis constraint
-    pub axis: Option<GestureAxis>,
+    pub axis:          Option<GestureAxis>,
     /// Priority hint for arbitration (NOT USED IN STAGE 2)
     /// Reserved for Stage 3: gesture arbitration
     pub priority_hint: u8,
@@ -2120,12 +1943,7 @@ impl GestureCandidate {
     }
 
     /// SPEC-HAL-128 Stage 2.1: Create a new gesture candidate with axis constraint and explicit ID.
-    pub fn with_axis_with_id(
-        id: GestureCandidateId,
-        widget_id: TreeWidgetId,
-        kind: GestureKind,
-        axis: GestureAxis,
-    ) -> Self {
+    pub fn with_axis_with_id(id: GestureCandidateId, widget_id: TreeWidgetId, kind: GestureKind, axis: GestureAxis) -> Self {
         Self {
             candidate_id: id,
             widget_id,
@@ -2141,23 +1959,23 @@ impl GestureCandidate {
 /// SPEC-HAL-128 Stage 3: Extended with committed field for arbitration.
 /// SPEC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
 struct GestureSession {
-    press: Option<Rc<PhysicalGesturePress>>,
-    geometry_watches: HashMap<TreeWidgetId, crate::core::widget_tree::AbsoluteDragGeometryWatch>,
+    press:               Option<Rc<PhysicalGesturePress>>,
+    geometry_watches:    HashMap<TreeWidgetId, crate::core::widget_tree::AbsoluteDragGeometryWatch>,
     touch_scroll_mounts: Vec<(GestureCandidateId, WidgetMountToken)>,
-    touch_tap: Option<PendingTouchTap>,
-    touch_drag: Option<(GestureCandidateId, WidgetMountToken, GestureAxis)>,
-    id: GestureSessionId,
-    down_facts: Option<(PointerButton, Point)>,
+    touch_tap:           Option<PendingTouchTap>,
+    touch_drag:          Option<(GestureCandidateId, WidgetMountToken, GestureAxis)>,
+    id:                  GestureSessionId,
+    down_facts:          Option<(PointerButton, Point)>,
     /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
-    pointer_type: PointerType,
-    next_local: u32,
-    candidates: Vec<GestureCandidate>,
+    pointer_type:        PointerType,
+    next_local:          u32,
+    candidates:          Vec<GestureCandidate>,
     /// SPEC-HAL-128 Stage 3: The committed gesture (if any).
     /// INV-GA3: At most one gesture may commit per session.
-    committed: Option<GestureCandidateId>,
+    committed:           Option<GestureCandidateId>,
     /// SPEC-HAL-128 Stage 3 Fix: Frame-scoped commit queue.
     /// Commit requests are collected during dispatch and resolved once per pointer.
-    pending_commits: Vec<GestureCandidateId>,
+    pending_commits:     Vec<GestureCandidateId>,
 }
 
 /// SPEC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
@@ -2167,19 +1985,16 @@ struct GestureSession {
 ///
 /// INV-GA1: Registration on pointer-down, no capture occurs.
 pub struct GestureRegistry {
-    lifetime: Rc<()>,
+    lifetime:         Rc<()>,
     latest_installed: u64,
-    sessions: std::collections::HashMap<PointerId, GestureSession>,
-    next_session_id: u64,
+    sessions:         std::collections::HashMap<PointerId, GestureSession>,
+    next_session_id:  u64,
 }
 
 impl GestureRegistry {
     fn allocate_session_id(&mut self) -> GestureSessionId {
         let id = GestureSessionId(self.next_session_id);
-        self.next_session_id = self
-            .next_session_id
-            .checked_add(1)
-            .expect("INV-GESTURE-SESSION-NONREUSE");
+        self.next_session_id = self.next_session_id.checked_add(1).expect("INV-GESTURE-SESSION-NONREUSE");
         id
     }
 
@@ -2217,37 +2032,31 @@ impl GestureRegistry {
     }
 
     pub(crate) fn can_install_press(&self, press: &PhysicalGesturePress) -> bool {
-        self.owns_press(press)
-            && press.eligible.get()
-            && press.state.get() == PhysicalPressState::Reserved
-            && press.session.0 > self.latest_installed
+        self.owns_press(press) && press.eligible.get() && press.state.get() == PhysicalPressState::Reserved && press.session.0 > self.latest_installed
     }
 
     pub(crate) fn install_physical_press(&mut self, press: Rc<PhysicalGesturePress>) -> bool {
         if !self.can_install_press(&press) {
             return false;
         }
-        assert!(
-            !self.sessions.contains_key(&press.pointer),
-            "INV-ABSOLUTE-PRESS-INSTALL: cancel current session before install"
-        );
+        assert!(!self.sessions.contains_key(&press.pointer), "INV-ABSOLUTE-PRESS-INSTALL: cancel current session before install");
         self.latest_installed = press.session.0;
         press.state.set(PhysicalPressState::Routed);
         self.sessions.insert(
             press.pointer,
             GestureSession {
-                id: press.session,
-                down_facts: Some((press.button, press.position)),
-                pointer_type: press.pointer_type,
-                next_local: 0,
-                candidates: Vec::new(),
-                committed: None,
-                pending_commits: Vec::new(),
-                press: Some(press),
-                geometry_watches: HashMap::new(),
+                id:                  press.session,
+                down_facts:          Some((press.button, press.position)),
+                pointer_type:        press.pointer_type,
+                next_local:          0,
+                candidates:          Vec::new(),
+                committed:           None,
+                pending_commits:     Vec::new(),
+                press:               Some(press),
+                geometry_watches:    HashMap::new(),
                 touch_scroll_mounts: Vec::new(),
-                touch_tap: None,
-                touch_drag: None,
+                touch_tap:           None,
+                touch_drag:          None,
             },
         );
         true
@@ -2274,11 +2083,8 @@ impl GestureRegistry {
             .take()
     }
 
-    pub(crate) fn register_touch_drag(
-        &mut self, press: TouchPressIdentity, mount: WidgetMountToken, axis: GestureAxis,
-    ) {
-        if self.session_id(press.pointer) == Some(press.session)
-            && self.register_candidate_request(press.pointer, mount.owner(), GestureKind::Drag, Some(axis))
+    pub(crate) fn register_touch_drag(&mut self, press: TouchPressIdentity, mount: WidgetMountToken, axis: GestureAxis) {
+        if self.session_id(press.pointer) == Some(press.session) && self.register_candidate_request(press.pointer, mount.owner(), GestureKind::Drag, Some(axis))
         {
             let session = self.sessions.get_mut(&press.pointer).expect("live touch press");
             let candidate = session.candidates.last().expect("registered touch Drag");
@@ -2286,61 +2092,40 @@ impl GestureRegistry {
         }
     }
 
-    pub(crate) fn touch_drag(
-        &self, press: TouchPressIdentity,
-    ) -> Option<&(GestureCandidateId, WidgetMountToken, GestureAxis)> {
-        self.sessions.get(&press.pointer)
+    pub(crate) fn touch_drag(&self, press: TouchPressIdentity) -> Option<&(GestureCandidateId, WidgetMountToken, GestureAxis)> {
+        self.sessions
+            .get(&press.pointer)
             .filter(|session| session.id == press.session)?
-            .touch_drag.as_ref()
+            .touch_drag
+            .as_ref()
     }
 
-    pub(crate) fn watch_absolute_geometry(
-        &mut self,
-        pointer: PointerId,
-        watch: crate::core::widget_tree::AbsoluteDragGeometryWatch,
-    ) {
-        let session = self
-            .sessions
-            .get_mut(&pointer)
-            .expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
-        let press = session
-            .press
-            .as_ref()
-            .expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
-        assert!(
-            press.eligible.get() && press.button == PointerButton::Primary,
-            "INV-ABSOLUTE-GEOMETRY-ADMISSION: primary physical press required"
-        );
+    pub(crate) fn watch_absolute_geometry(&mut self, pointer: PointerId, watch: crate::core::widget_tree::AbsoluteDragGeometryWatch) {
+        let session = self.sessions.get_mut(&pointer).expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
+        let press = session.press.as_ref().expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
+        assert!(press.eligible.get() && press.button == PointerButton::Primary, "INV-ABSOLUTE-GEOMETRY-ADMISSION: primary physical press required");
         press.protected.set(true);
         session.geometry_watches.insert(watch.owner, watch);
     }
 
-    pub(crate) fn geometry_watches(
-        &self,
-    ) -> Vec<(
-        PointerId,
-        Rc<PhysicalGesturePress>,
-        crate::core::widget_tree::AbsoluteDragGeometryWatch,
-    )> {
+    pub(crate) fn geometry_watches(&self) -> Vec<(PointerId, Rc<PhysicalGesturePress>, crate::core::widget_tree::AbsoluteDragGeometryWatch)> {
         self.sessions
             .iter()
             .flat_map(|(pointer, session)| {
-                session.geometry_watches.values().filter_map(|watch| {
-                    session
-                        .press
-                        .as_ref()
-                        .map(|press| (*pointer, press.clone(), watch.clone()))
-                })
+                session
+                    .geometry_watches
+                    .values()
+                    .filter_map(|watch| session.press.as_ref().map(|press| (*pointer, press.clone(), watch.clone())))
             })
             .collect()
     }
 
     pub fn new() -> Self {
         Self {
-            lifetime: Rc::new(()),
+            lifetime:         Rc::new(()),
             latest_installed: 0,
-            sessions: std::collections::HashMap::new(),
-            next_session_id: 1,
+            sessions:         std::collections::HashMap::new(),
+            next_session_id:  1,
         }
     }
 
@@ -2348,11 +2133,7 @@ impl GestureRegistry {
     /// SPEC-HAL-128 Stage 7: Now requires pointer_type for semantic binding (INV-S7-P1).
     ///
     /// Must be called on PointerDown before any registrations.
-    pub fn begin_session(
-        &mut self,
-        pointer_id: PointerId,
-        pointer_type: PointerType,
-    ) -> GestureSessionId {
+    pub fn begin_session(&mut self, pointer_id: PointerId, pointer_type: PointerType) -> GestureSessionId {
         self.begin_session_with_down_facts(pointer_id, pointer_type, None)
     }
 
@@ -2384,17 +2165,12 @@ impl GestureRegistry {
                 pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
                 next_local: 0,
                 candidates: Vec::new(),
-                committed: None, // SPEC-HAL-128 Stage 3: No committed gesture initially
+                committed: None,             // SPEC-HAL-128 Stage 3: No committed gesture initially
                 pending_commits: Vec::new(), // SPEC-HAL-128 Stage 3 Fix: Empty commit queue
             },
         );
 
-        tracing::debug!(
-            "SPEC-HAL-128 Stage 7: Began gesture session {:?} for pointer {:?} (type {:?})",
-            sid.0,
-            pointer_id.0,
-            pointer_type
-        );
+        tracing::debug!("SPEC-HAL-128 Stage 7: Began gesture session {:?} for pointer {:?} (type {:?})", sid.0, pointer_id.0, pointer_type);
 
         sid
     }
@@ -2407,11 +2183,7 @@ impl GestureRegistry {
     ///
     /// Called on pointer-up or cancel.
     pub fn clear_candidates(&mut self, pointer_id: PointerId) {
-        if let Some(press) = self
-            .sessions
-            .get(&pointer_id)
-            .and_then(|session| session.press.as_ref())
-        {
+        if let Some(press) = self.sessions.get(&pointer_id).and_then(|session| session.press.as_ref()) {
             press.state.set(PhysicalPressState::Completed);
         }
         if let Some(session) = self.sessions.remove(&pointer_id) {
@@ -2426,18 +2198,12 @@ impl GestureRegistry {
 
     /// Check if any candidates are registered for a pointer.
     pub fn has_candidates(&self, pointer_id: PointerId) -> bool {
-        self.sessions
-            .get(&pointer_id)
-            .map(|s| !s.candidates.is_empty())
-            .unwrap_or(false)
+        self.sessions.get(&pointer_id).map(|s| !s.candidates.is_empty()).unwrap_or(false)
     }
 
     /// Get all candidates for a pointer.
     pub fn candidates(&self, pointer_id: PointerId) -> &[GestureCandidate] {
-        self.sessions
-            .get(&pointer_id)
-            .map(|s| s.candidates.as_slice())
-            .unwrap_or(&[])
+        self.sessions.get(&pointer_id).map(|s| s.candidates.as_slice()).unwrap_or(&[])
     }
 
     /// SPEC-HAL-128 Stage 2.1: Get the session ID for a pointer.
@@ -2456,20 +2222,8 @@ impl GestureRegistry {
     ///
     /// Panics if called without an active session (enforces INV-GA1 structurally).
     /// Returns false and does NOT register if gesture is illegal for the pointer type.
-    pub fn register_candidate_request(
-        &mut self,
-        pointer_id: PointerId,
-        widget_id: TreeWidgetId,
-        kind: GestureKind,
-        axis: Option<GestureAxis>,
-    ) -> bool {
-        self.register_candidate_request_with_motion_policy(
-            pointer_id,
-            widget_id,
-            kind,
-            axis,
-            PointerMotionPolicy::Absolute,
-        )
+    pub fn register_candidate_request(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId, kind: GestureKind, axis: Option<GestureAxis>) -> bool {
+        self.register_candidate_request_with_motion_policy(pointer_id, widget_id, kind, axis, PointerMotionPolicy::Absolute)
     }
 
     /// Register a candidate with its static motion policy.
@@ -2500,7 +2254,7 @@ impl GestureRegistry {
 
         let id = GestureCandidateId {
             session: session.id,
-            local: session.next_local,
+            local:   session.next_local,
         };
         session.next_local += 1;
 
@@ -2524,37 +2278,19 @@ impl GestureRegistry {
         true
     }
 
-    pub(crate) fn register_touch_scroll_candidate(
-        &mut self,
-        pointer: PointerId,
-        mount: WidgetMountToken,
-    ) {
+    pub(crate) fn register_touch_scroll_candidate(&mut self, pointer: PointerId, mount: WidgetMountToken) {
         if self.register_candidate_request(pointer, mount.owner(), GestureKind::Scroll, None) {
             let session = self.sessions.get_mut(&pointer).expect("live touch session");
-            let candidate = session
-                .candidates
-                .last()
-                .expect("registered Scroll candidate");
-            session
-                .touch_scroll_mounts
-                .push((candidate.candidate_id, mount));
+            let candidate = session.candidates.last().expect("registered Scroll candidate");
+            session.touch_scroll_mounts.push((candidate.candidate_id, mount));
         }
     }
 
-    pub(crate) fn touch_scroll_mounts(
-        &self,
-        pointer: PointerId,
-    ) -> &[(GestureCandidateId, WidgetMountToken)] {
-        self.sessions
-            .get(&pointer)
-            .map_or(&[], |s| s.touch_scroll_mounts.as_slice())
+    pub(crate) fn touch_scroll_mounts(&self, pointer: PointerId) -> &[(GestureCandidateId, WidgetMountToken)] {
+        self.sessions.get(&pointer).map_or(&[], |s| s.touch_scroll_mounts.as_slice())
     }
 
-    pub(crate) fn candidate_mount_is_live(
-        &self,
-        pointer: PointerId,
-        candidate: GestureCandidateId,
-    ) -> bool {
+    pub(crate) fn candidate_mount_is_live(&self, pointer: PointerId, candidate: GestureCandidateId) -> bool {
         self.touch_scroll_mounts(pointer)
             .iter()
             .find(|(id, _)| *id == candidate)
@@ -2578,10 +2314,7 @@ impl GestureRegistry {
     /// per pointer after all widgets have processed the event.
     pub fn push_commit_request(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
         let session = self.sessions.get_mut(&pointer_id);
-        debug_assert!(
-            session.is_some(),
-            "push_commit_request: no active session for pointer"
-        );
+        debug_assert!(session.is_some(), "push_commit_request: no active session for pointer");
         if let Some(session) = session {
             session.pending_commits.push(candidate_id);
         }
@@ -2603,10 +2336,7 @@ impl GestureRegistry {
     /// After this call, candidates(pointer_id) returns exactly one candidate.
     pub fn retain_only_winner(&mut self, pointer_id: PointerId, winner: GestureCandidateId) {
         if let Some(session) = self.sessions.get_mut(&pointer_id) {
-            debug_assert!(
-                session.candidates.iter().any(|c| c.candidate_id == winner),
-                "retain_only_winner: winner not found in candidates"
-            );
+            debug_assert!(session.candidates.iter().any(|c| c.candidate_id == winner), "retain_only_winner: winner not found in candidates");
             session.candidates.retain(|c| c.candidate_id == winner);
             session.touch_scroll_mounts.retain(|(id, _)| *id == winner);
             session.touch_tap = None;
@@ -2664,11 +2394,11 @@ pub enum GestureCommitError {
 #[derive(Debug, Clone)]
 pub struct GestureCommitResult {
     /// The winning candidate that committed.
-    pub winner: GestureCandidateId,
+    pub winner:        GestureCandidateId,
     /// Widget that owns the winning gesture.
     pub winner_widget: TreeWidgetId,
     /// Candidates that were cancelled as a result of this commit.
-    pub cancelled: Vec<GestureCandidateId>,
+    pub cancelled:     Vec<GestureCandidateId>,
 }
 
 /// SPEC-HAL-128 Stage 3: Gesture Arbiter
@@ -2756,10 +2486,7 @@ impl GestureArbiter {
         }
 
         // Check session exists
-        let session = registry
-            .sessions
-            .get(&pointer_id)
-            .ok_or(GestureCommitError::NoActiveSession)?;
+        let session = registry.sessions.get(&pointer_id).ok_or(GestureCommitError::NoActiveSession)?;
 
         // Find the requesting candidate
         let requesting_candidate = session
@@ -2807,15 +2534,8 @@ impl GestureArbiter {
     /// INV-S7-P4: Same input → same committed gesture, ALWAYS.
     ///
     /// Returns None if the list is empty.
-    pub fn resolve_priority<'a>(
-        &self,
-        candidates: &'a [&GestureCandidate],
-        pointer_type: PointerType,
-    ) -> Option<&'a GestureCandidate> {
-        candidates
-            .iter()
-            .copied()
-            .min_by_key(|c| Self::kind_priority_for_pointer(pointer_type, c.kind))
+    pub fn resolve_priority<'a>(&self, candidates: &'a [&GestureCandidate], pointer_type: PointerType) -> Option<&'a GestureCandidate> {
+        candidates.iter().copied().min_by_key(|c| Self::kind_priority_for_pointer(pointer_type, c.kind))
     }
 }
 
@@ -2839,10 +2559,7 @@ impl GestureRegistry {
 
     /// SPEC-HAL-128 Stage 3: Check if pointer has an active committed gesture.
     pub fn is_committed(&self, pointer_id: PointerId) -> bool {
-        self.sessions
-            .get(&pointer_id)
-            .map(|s| s.committed.is_some())
-            .unwrap_or(false)
+        self.sessions.get(&pointer_id).map(|s| s.committed.is_some()).unwrap_or(false)
     }
 
     /// SPEC-HAL-128 Stage 3: Mark a candidate as committed.
@@ -2851,31 +2568,20 @@ impl GestureRegistry {
     /// INV-GA3: Only one gesture may commit per session.
     fn mark_committed(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
         if let Some(session) = self.sessions.get_mut(&pointer_id) {
-            debug_assert!(
-                session.committed.is_none(),
-                "GestureRegistry: mark_committed called but session already has committed gesture"
-            );
+            debug_assert!(session.committed.is_none(), "GestureRegistry: mark_committed called but session already has committed gesture");
             session.committed = Some(candidate_id);
         }
     }
 
     /// SPEC-HAL-128 Stage 3: Get a candidate by ID.
-    pub fn get_candidate(
-        &self,
-        pointer_id: PointerId,
-        candidate_id: GestureCandidateId,
-    ) -> Option<&GestureCandidate> {
+    pub fn get_candidate(&self, pointer_id: PointerId, candidate_id: GestureCandidateId) -> Option<&GestureCandidate> {
         self.sessions
             .get(&pointer_id)
             .and_then(|s| s.candidates.iter().find(|c| c.candidate_id == candidate_id))
     }
 
     /// SPEC-HAL-128 Stage 3: Get candidate by widget ID (for commit request lookup).
-    pub fn get_candidate_for_widget(
-        &self,
-        pointer_id: PointerId,
-        widget_id: TreeWidgetId,
-    ) -> Option<&GestureCandidate> {
+    pub fn get_candidate_for_widget(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> Option<&GestureCandidate> {
         self.sessions
             .get(&pointer_id)
             .and_then(|s| s.candidates.iter().find(|c| c.widget_id == widget_id))
@@ -2897,12 +2603,8 @@ impl GestureRegistry {
             .sessions
             .iter()
             .filter_map(|(&pointer, session)| {
-                (session.geometry_watches.contains_key(&widget_id)
-                    && session
-                        .candidates
-                        .iter()
-                        .all(|candidate| candidate.widget_id == widget_id))
-                .then_some(pointer)
+                (session.geometry_watches.contains_key(&widget_id) && session.candidates.iter().all(|candidate| candidate.widget_id == widget_id))
+                    .then_some(pointer)
             })
             .collect();
         for pointer in retired {
@@ -2928,12 +2630,8 @@ impl GestureRegistry {
                 session.touch_drag = None;
             }
             // Step 1: Collect candidate IDs for this widget BEFORE removal
-            let widget_candidate_ids: Vec<GestureCandidateId> = session
-                .candidates
-                .iter()
-                .filter(|c| c.widget_id == widget_id)
-                .map(|c| c.candidate_id)
-                .collect();
+            let widget_candidate_ids: Vec<GestureCandidateId> =
+                session.candidates.iter().filter(|c| c.widget_id == widget_id).map(|c| c.candidate_id).collect();
 
             if widget_candidate_ids.is_empty() {
                 continue;
@@ -2945,18 +2643,13 @@ impl GestureRegistry {
             if let Some(committed_id) = session.committed {
                 if widget_candidate_ids.contains(&committed_id) {
                     session.committed = None;
-                    tracing::debug!(
-                        "SPEC-HAL-128 Stage 5: Cleared committed gesture for destroyed widget {:?}",
-                        widget_id.0
-                    );
+                    tracing::debug!("SPEC-HAL-128 Stage 5: Cleared committed gesture for destroyed widget {:?}", widget_id.0);
                 }
             }
 
             // Step 3: Clear pending commits for this widget
             let pending_before = session.pending_commits.len();
-            session
-                .pending_commits
-                .retain(|id| !widget_candidate_ids.contains(id));
+            session.pending_commits.retain(|id| !widget_candidate_ids.contains(id));
             if session.pending_commits.len() < pending_before {
                 tracing::debug!(
                     "SPEC-HAL-128 Stage 5: Cleared {} pending commits for destroyed widget {:?}",
@@ -2968,14 +2661,8 @@ impl GestureRegistry {
             // Step 4: NOW remove the candidates
             let before = session.candidates.len();
             session.candidates.retain(|c| c.widget_id != widget_id);
-            session
-                .touch_scroll_mounts
-                .retain(|(_, mount)| mount.owner() != widget_id);
-            tracing::debug!(
-                "SPEC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}",
-                before - session.candidates.len(),
-                widget_id.0
-            );
+            session.touch_scroll_mounts.retain(|(_, mount)| mount.owner() != widget_id);
+            tracing::debug!("SPEC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}", before - session.candidates.len(), widget_id.0);
         }
         any_removed
     }
@@ -2984,9 +2671,7 @@ impl GestureRegistry {
     ///
     /// Used to verify no dangling widget IDs after destruction.
     pub fn has_candidate_for_widget(&self, widget_id: TreeWidgetId) -> bool {
-        self.sessions
-            .values()
-            .any(|s| s.candidates.iter().any(|c| c.widget_id == widget_id))
+        self.sessions.values().any(|s| s.candidates.iter().any(|c| c.widget_id == widget_id))
     }
 
     /// SPEC-HAL-128 Stage 5: Get all pointers with sessions for a specific widget.
@@ -2995,13 +2680,7 @@ impl GestureRegistry {
     pub fn pointers_for_widget(&self, widget_id: TreeWidgetId) -> Vec<PointerId> {
         self.sessions
             .iter()
-            .filter_map(|(pid, session)| {
-                if session.candidates.iter().any(|c| c.widget_id == widget_id) {
-                    Some(*pid)
-                } else {
-                    None
-                }
-            })
+            .filter_map(|(pid, session)| if session.candidates.iter().any(|c| c.widget_id == widget_id) { Some(*pid) } else { None })
             .collect()
     }
 
@@ -3021,10 +2700,7 @@ impl GestureRegistry {
         let count = self.sessions.len();
         self.sessions.clear();
         if count > 0 {
-            tracing::debug!(
-                "SPEC-HAL-151: Cleared all {} gesture sessions on focus loss",
-                count
-            );
+            tracing::debug!("SPEC-HAL-151: Cleared all {} gesture sessions on focus loss", count);
         }
     }
 }
@@ -3037,20 +2713,20 @@ use web_time::Instant;
 
 /// Click tracker for double-click detection
 pub struct ClickTracker {
-    last_click_time: Option<Instant>,
-    last_click_pos: Option<(f32, f32)>,
-    last_button: Option<PointerButton>,
-    threshold_time_ms: u128,
+    last_click_time:    Option<Instant>,
+    last_click_pos:     Option<(f32, f32)>,
+    last_button:        Option<PointerButton>,
+    threshold_time_ms:  u128,
     threshold_distance: f32,
 }
 
 impl ClickTracker {
     pub fn new() -> Self {
         Self {
-            last_click_time: None,
-            last_click_pos: None,
-            last_button: None,
-            threshold_time_ms: 250,
+            last_click_time:    None,
+            last_click_pos:     None,
+            last_button:        None,
+            threshold_time_ms:  250,
             threshold_distance: 4.0,
         }
     }
@@ -3059,9 +2735,7 @@ impl ClickTracker {
     pub fn check_double_click(&mut self, button: PointerButton, pos: (f32, f32)) -> bool {
         let now = Instant::now();
 
-        if let (Some(last_time), Some(last_pos), Some(last_btn)) =
-            (self.last_click_time, self.last_click_pos, self.last_button)
-        {
+        if let (Some(last_time), Some(last_pos), Some(last_btn)) = (self.last_click_time, self.last_click_pos, self.last_button) {
             if last_btn == button {
                 let time_diff = now.duration_since(last_time).as_millis();
                 let dx = pos.0 - last_pos.0;
@@ -3158,72 +2832,72 @@ pub enum TouchPhase {
 #[derive(Debug, Clone)]
 pub enum RawInputEvent {
     Touch {
-        window_id: WindowId,
-        time: Instant,
+        window_id:  WindowId,
+        time:       Instant,
         contact_id: u64,
-        phase: TouchPhase,
-        pos: Point,
+        phase:      TouchPhase,
+        pos:        Point,
     },
     RelativePointerMotion {
-        lease_id: RelativePointerLeaseId,
+        lease_id:            RelativePointerLeaseId,
         normalization_epoch: RelativePointerNormalizationEpoch,
-        window_id: WindowId,
-        pointer_id: PointerId,
-        time: Instant,
-        delta: (f32, f32),
+        window_id:           WindowId,
+        pointer_id:          PointerId,
+        time:                Instant,
+        delta:               (f32, f32),
     },
     PointerMoved {
         window_id: WindowId,
-        time: Instant,
-        device: PointerDevice,
-        position: Point,
-        delta: (f32, f32),
+        time:      Instant,
+        device:    PointerDevice,
+        position:  Point,
+        delta:     (f32, f32),
     },
     PointerButton {
         window_id: WindowId,
-        time: Instant,
-        device: PointerDevice,
-        button: PointerButton,
-        state: RawButtonState,
-        position: Point,
+        time:      Instant,
+        device:    PointerDevice,
+        button:    PointerButton,
+        state:     RawButtonState,
+        position:  Point,
     },
     PointerWheel {
         window_id: WindowId,
-        time: Instant,
-        device: PointerDevice,
-        delta: WheelDelta,
-        position: Point,
+        time:      Instant,
+        device:    PointerDevice,
+        delta:     WheelDelta,
+        position:  Point,
     },
     Key {
-        window_id: WindowId,
-        time: Instant,
-        key_code: KeyCode,
+        window_id:    WindowId,
+        time:         Instant,
+        key_code:     KeyCode,
         physical_key: PhysicalKeyCode,
-        reservation: Option<KeyboardKeyReservation>,
-        state: KeyState,
-        repeat: bool,
-        modifiers: Modifiers,
+        reservation:  Option<KeyboardKeyReservation>,
+        state:        KeyState,
+        repeat:       bool,
+        modifiers:    Modifiers,
     },
     TextInput {
         window_id: WindowId,
-        time: Instant,
-        text: String,
+        time:      Instant,
+        text:      String,
         modifiers: Modifiers,
     },
     FocusChanged {
         window_id: WindowId,
-        time: Instant,
-        focused: bool,
+        time:      Instant,
+        focused:   bool,
     },
     /// SPEC-HAL-044: Window resize event for constraint updates
     Resize {
         window_id: WindowId,
-        width: f32,
-        height: f32,
+        width:     f32,
+        height:    f32,
     },
     /// SPEC-HAL-266: Scale factor changed (DPR update from OS).
     ScaleFactorChanged {
-        window_id: WindowId,
+        window_id:    WindowId,
         scale_factor: f32,
     },
 }
@@ -3260,7 +2934,7 @@ pub enum ScrollSource {
 /// Current state of pointer buttons
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerButtonsState {
-    pub primary: bool,
+    pub primary:   bool,
     pub secondary: bool,
     pub auxiliary: bool,
 }
@@ -3298,144 +2972,144 @@ impl PointerButtonsState {
 #[derive(Debug, Clone)]
 pub enum FusedInputEvent {
     TouchDown {
-        window_id: WindowId,
-        time: Instant,
-        pointer_id: PointerId,
-        pos: Point,
-        button: PointerButton,
+        window_id:   WindowId,
+        time:        Instant,
+        pointer_id:  PointerId,
+        pos:         Point,
+        button:      PointerButton,
         click_count: u8,
     },
     TouchMove {
-        window_id: WindowId,
-        time: Instant,
+        window_id:  WindowId,
+        time:       Instant,
         pointer_id: PointerId,
-        pos: Point,
-        delta: (f32, f32),
-        buttons: PointerButtonsState,
+        pos:        Point,
+        delta:      (f32, f32),
+        buttons:    PointerButtonsState,
     },
     TouchUp {
-        window_id: WindowId,
-        time: Instant,
+        window_id:  WindowId,
+        time:       Instant,
         pointer_id: PointerId,
-        pos: Point,
-        button: PointerButton,
+        pos:        Point,
+        button:     PointerButton,
     },
     TouchCancel {
-        window_id: WindowId,
-        time: Instant,
+        window_id:  WindowId,
+        time:       Instant,
         pointer_id: PointerId,
-        pos: Point,
+        pos:        Point,
     },
     // Pointer events
     RelativePointerMotion {
-        lease_id: RelativePointerLeaseId,
-        window_id: WindowId,
+        lease_id:   RelativePointerLeaseId,
+        window_id:  WindowId,
         pointer_id: PointerId,
-        time: Instant,
-        delta: RelativeLogicalDelta,
+        time:       Instant,
+        delta:      RelativeLogicalDelta,
     },
     PointerMove {
         window_id: WindowId,
-        time: Instant,
-        pos: Point,
-        delta: (f32, f32),
-        device: PointerDevice,
-        buttons: PointerButtonsState,
+        time:      Instant,
+        pos:       Point,
+        delta:     (f32, f32),
+        device:    PointerDevice,
+        buttons:   PointerButtonsState,
     },
     PointerDown {
-        window_id: WindowId,
-        time: Instant,
-        pos: Point,
-        device: PointerDevice,
-        button: PointerButton,
+        window_id:   WindowId,
+        time:        Instant,
+        pos:         Point,
+        device:      PointerDevice,
+        button:      PointerButton,
         click_count: u8, // 1=single, 2=double, 3=triple
     },
     PointerUp {
         window_id: WindowId,
-        time: Instant,
-        pos: Point,
-        device: PointerDevice,
-        button: PointerButton,
+        time:      Instant,
+        pos:       Point,
+        device:    PointerDevice,
+        button:    PointerButton,
     },
     DragStart {
         window_id: WindowId,
-        time: Instant,
-        origin: Point,
-        button: PointerButton,
+        time:      Instant,
+        origin:    Point,
+        button:    PointerButton,
     },
     DragUpdate {
         window_id: WindowId,
-        time: Instant,
-        origin: Point,
-        current: Point,
-        delta: (f32, f32),
-        button: PointerButton,
+        time:      Instant,
+        origin:    Point,
+        current:   Point,
+        delta:     (f32, f32),
+        button:    PointerButton,
     },
     DragEnd {
         window_id: WindowId,
-        time: Instant,
-        origin: Point,
-        current: Point,
-        button: PointerButton,
+        time:      Instant,
+        origin:    Point,
+        current:   Point,
+        button:    PointerButton,
         cancelled: bool,
     },
     Scroll {
         window_id: WindowId,
-        time: Instant,
-        pos: Point,
-        delta: (f32, f32), // logical pixels, normalized
-        source: ScrollSource,
+        time:      Instant,
+        pos:       Point,
+        delta:     (f32, f32), // logical pixels, normalized
+        source:    ScrollSource,
     },
 
     // Keyboard / shortcuts
     KeyDown {
-        window_id: WindowId,
-        time: Instant,
-        key_code: KeyCode,
+        window_id:    WindowId,
+        time:         Instant,
+        key_code:     KeyCode,
         physical_key: PhysicalKeyCode,
-        reservation: Option<KeyboardKeyReservation>,
-        modifiers: Modifiers,
-        repeat: bool,
+        reservation:  Option<KeyboardKeyReservation>,
+        modifiers:    Modifiers,
+        repeat:       bool,
     },
     KeyUp {
-        window_id: WindowId,
-        time: Instant,
-        key_code: KeyCode,
+        window_id:    WindowId,
+        time:         Instant,
+        key_code:     KeyCode,
         physical_key: PhysicalKeyCode,
-        reservation: Option<KeyboardKeyReservation>,
-        modifiers: Modifiers,
+        reservation:  Option<KeyboardKeyReservation>,
+        modifiers:    Modifiers,
     },
     TextInput {
         window_id: WindowId,
-        time: Instant,
-        text: String,
+        time:      Instant,
+        text:      String,
         modifiers: Modifiers,
     },
     Shortcut {
         window_id: WindowId,
-        time: Instant,
-        id: ShortcutId,
-        scope: ShortcutScope,
+        time:      Instant,
+        id:        ShortcutId,
+        scope:     ShortcutScope,
     },
 
     // Focus + synthetic
     FocusChanged {
         window_id: WindowId,
-        time: Instant,
-        focused: bool,
+        time:      Instant,
+        focused:   bool,
     },
     Tick {
         window_id: WindowId,
-        time: Instant,
-        dt: std::time::Duration,
+        time:      Instant,
+        dt:        std::time::Duration,
     },
 
     /// SPEC-HAL-044: Window resize event for viewport updates
     /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
     Resize {
         window_id: WindowId,
-        width: f32,
-        height: f32,
+        width:     f32,
+        height:    f32,
     },
 }
 
@@ -3507,16 +3181,10 @@ impl Default for ScrollAlign {
 pub enum ScrollIntent {
     /// Reveal a logical item by index.
     /// Used by List and other item-based containers.
-    RevealIndex {
-        logical_index: usize,
-        align: ScrollAlign,
-    },
+    RevealIndex { logical_index: usize, align: ScrollAlign },
     /// Reveal a rect in content coordinates.
     /// Used for cursor visibility in text fields, etc.
-    RevealRect {
-        rect: crate::core::math::RectF,
-        align: ScrollAlign,
-    },
+    RevealRect { rect: crate::core::math::RectF, align: ScrollAlign },
 }
 
 // ============================================================================
@@ -3527,7 +3195,7 @@ pub enum ScrollIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TouchScrollSource {
     pub press: TouchPressIdentity,
-    pub axis: GestureAxis,
+    pub axis:  GestureAxis,
 }
 
 enum TouchScrollAuthority {
@@ -3543,13 +3211,15 @@ pub(crate) struct ScrollIntentAdmission(Weak<RefCell<Option<TouchScrollAuthority
 
 impl ScrollIntentAdmission {
     pub(crate) fn blocks_competing_scroll(&self) -> bool {
-        self.0.upgrade().is_some_and(|source| {
-            matches!(*source.borrow(), Some(TouchScrollAuthority::Direct(_)))
-        })
+        self.0
+            .upgrade()
+            .is_some_and(|source| matches!(*source.borrow(), Some(TouchScrollAuthority::Direct(_))))
     }
 
     pub(crate) fn admit_scroll_intent(&self) -> bool {
-        let Some(authority) = self.0.upgrade() else { return true; };
+        let Some(authority) = self.0.upgrade() else {
+            return true;
+        };
         let mut authority = authority.borrow_mut();
         if matches!(*authority, Some(TouchScrollAuthority::Direct(_))) {
             return false;
@@ -3605,27 +3275,26 @@ impl ScrollIntentAdmission {
 /// INV-151-DOMAIN-ISOLATION: State does not leak between domains.
 /// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
 pub struct InteractionDomainState {
-    ui_interaction_policy: UiInteractionPolicy,
+    ui_interaction_policy:                 UiInteractionPolicy,
     /// Focus manager for this domain
-    pub focus_manager: FocusManager,
+    pub focus_manager:                     FocusManager,
     /// Legacy pointer capture (retained for compatibility)
-    pub pointer_capture: PointerCapture,
+    pub pointer_capture:                   PointerCapture,
     /// SPEC-HAL-128: Per-pointer capture manager
-    pub pointer_capture_manager: PointerCaptureManager,
+    pub pointer_capture_manager:           PointerCaptureManager,
     /// SPEC-HAL-128 Stage 2: Gesture candidate registry
-    pub gesture_registry: GestureRegistry,
-    pub(crate) relative_pointer_authority:
-        Option<Box<dyn crate::core::relative_pointer_authority::RelativePointerLeaseControl>>,
+    pub gesture_registry:                  GestureRegistry,
+    pub(crate) relative_pointer_authority: Option<Box<dyn crate::core::relative_pointer_authority::RelativePointerLeaseControl>>,
     /// Currently hovered widget in this domain
-    pub hovered_widget: Option<TreeWidgetId>,
+    pub hovered_widget:                    Option<TreeWidgetId>,
     /// SPEC-HAL-241: Drag and drop state for this domain
-    pub drag_drop: DragDropState,
+    pub drag_drop:                         DragDropState,
     /// SPEC-HAL-038: Scroll capture owner (distinct from pointer capture).
     /// An absent touch source denotes the existing wheel routing authority.
-    pub scroll_capture_owner: Option<TreeWidgetId>,
-    scroll_touch_source: Rc<RefCell<Option<TouchScrollAuthority>>>,
+    pub scroll_capture_owner:              Option<TreeWidgetId>,
+    scroll_touch_source:                   Rc<RefCell<Option<TouchScrollAuthority>>>,
     /// SPEC-HAL-176: Current keyboard authority mode for this domain.
-    pub keyboard_mode: KeyboardAuthorityMode,
+    pub keyboard_mode:                     KeyboardAuthorityMode,
     /// SPEC-HAL-176: Timestamp of the most recent `KeyDown` consumed by
     /// `dispatch_engine_action`. The platform layer timestamps each paired
     /// `Key` + `TextInput` emission with the same `Instant`; matching on
@@ -3635,7 +3304,7 @@ pub struct InteractionDomainState {
     /// `TextInput` (matched or not) and overwritten by the next consumed
     /// `KeyDown`. `None` outside the short window between a consumed
     /// `KeyDown` and its paired `TextInput`.
-    pub swallow_text_at: Option<web_time::Instant>,
+    pub swallow_text_at:                   Option<web_time::Instant>,
 }
 
 impl InteractionDomainState {
@@ -3671,9 +3340,14 @@ impl InteractionDomainState {
     }
 
     pub(crate) fn admit_kinetic_scroll(&mut self, source: TouchScrollSource, owner: WidgetMountToken) {
-        if self.touch_scroll_source() != Some(source) || self.scroll_capture_owner != Some(owner.owner())
-            || !owner.is_live() || self.relative_pointer_authority.is_some()
-            || self.pointer_capture_manager.active_pointers().iter()
+        if self.touch_scroll_source() != Some(source)
+            || self.scroll_capture_owner != Some(owner.owner())
+            || !owner.is_live()
+            || self.relative_pointer_authority.is_some()
+            || self
+                .pointer_capture_manager
+                .active_pointers()
+                .iter()
                 .any(|pointer| *pointer != source.press.pointer)
         {
             return;
@@ -3697,10 +3371,7 @@ impl InteractionDomainState {
     }
 
     pub(crate) fn end_touch_scroll(&mut self, pointer: PointerId) {
-        if self
-            .touch_scroll_source()
-            .is_some_and(|source| source.press.pointer == pointer)
-        {
+        if self.touch_scroll_source().is_some_and(|source| source.press.pointer == pointer) {
             self.clear_scroll_capture();
         }
     }
@@ -3716,10 +3387,7 @@ impl InteractionDomainState {
         self.scroll_touch_source.replace(None);
     }
 
-    pub(crate) fn new_for_domain(
-        interaction_domain_id: InteractionDomainId,
-        ui_interaction_policy: UiInteractionPolicy,
-    ) -> Self {
+    pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId, ui_interaction_policy: UiInteractionPolicy) -> Self {
         Self {
             ui_interaction_policy,
             focus_manager: FocusManager::new_for_domain(interaction_domain_id),
@@ -3753,19 +3421,19 @@ impl Default for InteractionDomainState {
 pub struct InteractionDomains {
     ui_interaction_policy: UiInteractionPolicy,
     /// Maps WindowId to its primary interaction domain
-    primary_by_window: HashMap<WindowId, InteractionDomainId>,
+    primary_by_window:     HashMap<WindowId, InteractionDomainId>,
     /// Owns the actual domain state
-    state_by_domain: HashMap<InteractionDomainId, InteractionDomainState>,
+    state_by_domain:       HashMap<InteractionDomainId, InteractionDomainState>,
     /// Currently active window (receives input)
-    active_window: Option<WindowId>,
+    active_window:         Option<WindowId>,
     /// Next domain ID for allocation
-    next_domain_id: u64,
+    next_domain_id:        u64,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PreparedInteractionDomainUnregistration {
     interaction_domain_id: InteractionDomainId,
-    window_id: WindowId,
+    window_id:             WindowId,
 }
 
 impl InteractionDomains {
@@ -3784,16 +3452,10 @@ impl InteractionDomains {
         };
 
         // Pre-register the primary window and domain
+        domains.primary_by_window.insert(WindowId::PRIMARY, InteractionDomainId::PRIMARY);
         domains
-            .primary_by_window
-            .insert(WindowId::PRIMARY, InteractionDomainId::PRIMARY);
-        domains.state_by_domain.insert(
-            InteractionDomainId::PRIMARY,
-            InteractionDomainState::new_for_domain(
-                InteractionDomainId::PRIMARY,
-                ui_interaction_policy,
-            ),
-        );
+            .state_by_domain
+            .insert(InteractionDomainId::PRIMARY, InteractionDomainState::new_for_domain(InteractionDomainId::PRIMARY, ui_interaction_policy));
 
         domains
     }
@@ -3806,10 +3468,7 @@ impl InteractionDomains {
     /// Get mutable reference to domain state.
     ///
     /// INV-151-DOMAIN-RESOLVE: Returns None if domain doesn't exist.
-    pub fn state_mut(
-        &mut self,
-        domain_id: InteractionDomainId,
-    ) -> Option<&mut InteractionDomainState> {
+    pub fn state_mut(&mut self, domain_id: InteractionDomainId) -> Option<&mut InteractionDomainState> {
         self.state_by_domain.get_mut(&domain_id)
     }
 
@@ -3821,10 +3480,7 @@ impl InteractionDomains {
     /// Resolve window to domain state (convenience method).
     ///
     /// Returns None if window has no registered domain.
-    pub fn resolve_window_mut(
-        &mut self,
-        window_id: WindowId,
-    ) -> Option<&mut InteractionDomainState> {
+    pub fn resolve_window_mut(&mut self, window_id: WindowId) -> Option<&mut InteractionDomainState> {
         let domain_id = self.primary_by_window.get(&window_id).copied()?;
         self.state_by_domain.get_mut(&domain_id)
     }
@@ -3855,25 +3511,18 @@ impl InteractionDomains {
         self.next_domain_id += 1;
 
         self.primary_by_window.insert(window_id, domain_id);
-        self.state_by_domain.insert(
-            domain_id,
-            InteractionDomainState::new_for_domain(domain_id, self.ui_interaction_policy),
-        );
+        self.state_by_domain
+            .insert(domain_id, InteractionDomainState::new_for_domain(domain_id, self.ui_interaction_policy));
 
         domain_id
     }
 
-    pub(crate) fn prepare_domain_unregistration(
-        &self,
-        interaction_domain_id: InteractionDomainId,
-    ) -> Option<PreparedInteractionDomainUnregistration> {
+    pub(crate) fn prepare_domain_unregistration(&self, interaction_domain_id: InteractionDomainId) -> Option<PreparedInteractionDomainUnregistration> {
         self.state_by_domain.get(&interaction_domain_id)?;
-        let mut matching_windows =
-            self.primary_by_window
-                .iter()
-                .filter_map(|(window_id, domain_id)| {
-                    (*domain_id == interaction_domain_id).then_some(*window_id)
-                });
+        let mut matching_windows = self
+            .primary_by_window
+            .iter()
+            .filter_map(|(window_id, domain_id)| (*domain_id == interaction_domain_id).then_some(*window_id));
         let window_id = matching_windows.next()?;
         if matching_windows.next().is_some() {
             return None;
@@ -3884,20 +3533,13 @@ impl InteractionDomains {
         })
     }
 
-    pub(crate) fn commit_domain_unregistration(
-        &mut self,
-        prepared: PreparedInteractionDomainUnregistration,
-    ) {
+    pub(crate) fn commit_domain_unregistration(&mut self, prepared: PreparedInteractionDomainUnregistration) {
         assert_eq!(
             self.primary_by_window.get(&prepared.window_id),
             Some(&prepared.interaction_domain_id),
             "interaction-domain window mapping changed after unregistration preparation"
         );
-        assert!(
-            self.state_by_domain
-                .contains_key(&prepared.interaction_domain_id),
-            "interaction-domain state changed after unregistration preparation"
-        );
+        assert!(self.state_by_domain.contains_key(&prepared.interaction_domain_id), "interaction-domain state changed after unregistration preparation");
         self.primary_by_window.remove(&prepared.window_id);
         self.state_by_domain.remove(&prepared.interaction_domain_id);
         if self.active_window == Some(prepared.window_id) {
@@ -3931,9 +3573,7 @@ impl InteractionDomains {
     pub fn should_route_event(&self, event: &FusedInputEvent) -> bool {
         // Always route these event types regardless of active window
         match event {
-            FusedInputEvent::FocusChanged { .. }
-            | FusedInputEvent::Resize { .. }
-            | FusedInputEvent::Tick { .. } => return true,
+            FusedInputEvent::FocusChanged { .. } | FusedInputEvent::Resize { .. } | FusedInputEvent::Tick { .. } => return true,
             _ => {}
         }
 
@@ -3954,27 +3594,17 @@ impl InteractionDomains {
     /// or None if the domain doesn't exist (event should be dropped).
     ///
     /// INV-151-FOCUS-TEARDOWN: Focus loss cancels all pointer sessions and clears state.
-    pub fn handle_focus_changed(
-        &mut self,
-        window_id: WindowId,
-        focused: bool,
-    ) -> Option<&mut InteractionDomainState> {
+    pub fn handle_focus_changed(&mut self, window_id: WindowId, focused: bool) -> Option<&mut InteractionDomainState> {
         if focused {
             // Window gained focus - make it active
             self.active_window = Some(window_id);
-            tracing::debug!(
-                "SPEC-HAL-151: Window {:?} gained focus, now active",
-                window_id.0
-            );
+            tracing::debug!("SPEC-HAL-151: Window {:?} gained focus, now active", window_id.0);
         } else {
             // Window lost focus
             if self.active_window == Some(window_id) {
                 // This was the active window - clear active and teardown
                 self.active_window = None;
-                tracing::debug!(
-                    "SPEC-HAL-151: Window {:?} lost focus, clearing active",
-                    window_id.0
-                );
+                tracing::debug!("SPEC-HAL-151: Window {:?} lost focus, clearing active", window_id.0);
 
                 // Perform teardown on the domain state
                 if let Some(domain_state) = self.resolve_window_mut(window_id) {
@@ -3985,10 +3615,7 @@ impl InteractionDomains {
                     domain_state.hovered_widget = None;
                     domain_state.clear_scroll_capture();
                     domain_state.focus_manager.clear_focus();
-                    tracing::debug!(
-                        "SPEC-HAL-151: Teardown complete for window {:?}",
-                        window_id.0
-                    );
+                    tracing::debug!("SPEC-HAL-151: Teardown complete for window {:?}", window_id.0);
                 }
             }
         }

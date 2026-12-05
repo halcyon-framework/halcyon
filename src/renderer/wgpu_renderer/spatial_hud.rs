@@ -1,8 +1,6 @@
 //! HAL375's optional Compile candidate and the GPU gate for its ordinary draws.
 
-use std::collections::HashSet;
-use std::ops::Range;
-use std::sync::Arc;
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
@@ -24,58 +22,58 @@ use crate::{
     three_d::{
         PbrSourceError3D, PbrSourceResult3D,
         spatial_hud::{
-            FONT_SIZE, HudCompileCharge, HudDepth3D, HudProgram3D, HudVisibilityInput, MAX_GLYPHS,
-            MAX_LABELS, MAX_PIXEL_CENTERS, PADDING_X, PADDING_Y, PreparedHud3D, STROKE_WIDTH,
-            place, refused,
+            FONT_SIZE, HudCompileCharge, HudDepth3D, HudProgram3D, HudVisibilityInput, MAX_GLYPHS, MAX_LABELS, MAX_PIXEL_CENTERS, PADDING_X, PADDING_Y,
+            PreparedHud3D, STROKE_WIDTH, place, refused,
         },
     },
 };
 
 use super::WgpuRenderer;
-use crate::compositor::{MultiSurfaceContract, SurfaceId};
-use crate::core::paint::EffectivePaintOrder;
-use crate::renderer::batcher::{DrawBatch, DrawBatchId};
-use crate::renderer::compiled_draw_plan::{MultiTargetDrawPlan, SurfaceCompiledData};
-use crate::renderer::custom_render_prepare::{FrozenPresentationBindings, RecordedCompanion};
-use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
-use crate::renderer::glyph_atlas::GlyphKey;
-use crate::renderer::image_binding::ImageBindingIdentity;
-use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_range_for_scope;
-use crate::renderer::render_graph::{
-    AttachmentDesc, AttachmentHandle, AttachmentSize, MainPassExecutor, OverlayPassExecutor,
-    PassContext, PassDrawScope, PassExecutionError, PassExecutor, RenderGraphBuilder,
-    RenderGraphTopology, RenderPassNode, ResourceRef,
-};
-use crate::renderer::render_target::TargetDescriptor;
-use crate::renderer::sdf_frame_custody::{
-    SdfCompiledFrame, SdfFrameCustodyError, SdfFramePlan, SdfRenderOutput, SdfSceneCustody,
+use crate::{
+    compositor::{MultiSurfaceContract, SurfaceId},
+    core::paint::EffectivePaintOrder,
+    renderer::{
+        batcher::{DrawBatch, DrawBatchId},
+        compiled_draw_plan::{MultiTargetDrawPlan, SurfaceCompiledData},
+        custom_render_prepare::{FrozenPresentationBindings, RecordedCompanion},
+        draw_plan::{DrawPlan, SurfaceSceneData},
+        glyph_atlas::GlyphKey,
+        image_binding::ImageBindingIdentity,
+        render_graph::{
+            AttachmentDesc, AttachmentHandle, AttachmentSize, MainPassExecutor, OverlayPassExecutor, PassContext, PassDrawScope, PassExecutionError,
+            PassExecutor, RenderGraphBuilder, RenderGraphTopology, RenderPassNode, ResourceRef,
+            passes::pipeline_dispatch::encode_draw_commands_range_for_scope,
+        },
+        render_target::TargetDescriptor,
+        sdf_frame_custody::{SdfCompiledFrame, SdfFrameCustodyError, SdfFramePlan, SdfRenderOutput, SdfSceneCustody},
+    },
 };
 
 struct HudTextCandidate {
     prepared: Arc<PreparedHud3D>,
-    image: FlatPrimitive,
-    inputs: Vec<FlatPrimitive>,
-    demand: SurfaceTextDemand,
+    image:    FlatPrimitive,
+    inputs:   Vec<FlatPrimitive>,
+    demand:   SurfaceTextDemand,
 }
 
 struct ImageSurvival {
-    batch: DrawBatchId,
+    batch:        DrawBatchId,
     vertex_count: u32,
-    index_count: u32,
-    identity: ImageBindingIdentity,
+    index_count:  u32,
+    identity:     ImageBindingIdentity,
 }
 
 struct HudCandidate {
-    surface: SurfaceId,
+    surface:  SurfaceId,
     survivor: ImageSurvival,
-    text: HudTextCandidate,
-    _charge: HudCompileCharge,
+    text:     HudTextCandidate,
+    _charge:  HudCompileCharge,
 }
 
 struct HudDraw {
-    order: EffectivePaintOrder,
+    order:  EffectivePaintOrder,
     leader: bool,
-    work: Arc<SpatialHudWork>,
+    work:   Arc<SpatialHudWork>,
 }
 
 impl HudDraw {
@@ -90,50 +88,47 @@ enum MainDraw {
 }
 
 struct HudMainPass {
-    main: MainPassExecutor,
-    draws: Arc<Vec<MainDraw>>,
+    main:     MainPassExecutor,
+    draws:    Arc<Vec<MainDraw>>,
     _charges: Vec<HudCompileCharge>,
 }
 
 impl PassExecutor for HudMainPass {
     fn execute(&self, ctx: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
-        self.main
-            .encode_with(ctx, |pass, constants, data, resources, buffers| {
-                for draw in self.draws.iter() {
-                    match draw {
-                        MainDraw::Ordinary(range) => encode_draw_commands_range_for_scope(
-                            pass,
-                            constants,
-                            data,
-                            resources,
-                            buffers,
-                            PassDrawScope::MainUnderlay,
-                            range.clone(),
-                        ),
-                        MainDraw::Hud(draw) if draw.order.in_main_underlay() => draw.work.encode_draw(
-                            pass,
-                            constants,
-                            resources,
-                            data.target.globals_offset,
-                            data.target.path_clips_offset,
-                            draw.leader,
-                        ),
-                        MainDraw::Hud(_) => {},
+        self.main.encode_with(ctx, |pass, constants, data, resources, buffers| {
+            for draw in self.draws.iter() {
+                match draw {
+                    MainDraw::Ordinary(range) => {
+                        encode_draw_commands_range_for_scope(pass, constants, data, resources, buffers, PassDrawScope::MainUnderlay, range.clone())
                     }
+                    MainDraw::Hud(draw) if draw.order.in_main_underlay() => {
+                        draw.work
+                            .encode_draw(pass, constants, resources, data.target.globals_offset, data.target.path_clips_offset, draw.leader)
+                    }
+                    MainDraw::Hud(_) => {}
                 }
-            })
+            }
+        })
     }
 }
 
-struct HudOverlayPass { overlay: OverlayPassExecutor, draws: Arc<Vec<MainDraw>> }
+struct HudOverlayPass {
+    overlay: OverlayPassExecutor,
+    draws:   Arc<Vec<MainDraw>>,
+}
 impl PassExecutor for HudOverlayPass {
     fn execute(&self, ctx: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
         self.overlay.encode_with(ctx, |pass, constants, data, resources, buffers| {
             for draw in self.draws.iter() {
                 match draw {
-                    MainDraw::Ordinary(range) => encode_draw_commands_range_for_scope(pass, constants, data, resources, buffers, PassDrawScope::Overlay, range.clone()),
-                    MainDraw::Hud(draw) if !draw.order.in_main_underlay() => draw.work.encode_draw(pass, constants, resources, data.target.globals_offset, data.target.path_clips_offset, draw.leader),
-                    MainDraw::Hud(_) => {},
+                    MainDraw::Ordinary(range) => {
+                        encode_draw_commands_range_for_scope(pass, constants, data, resources, buffers, PassDrawScope::Overlay, range.clone())
+                    }
+                    MainDraw::Hud(draw) if !draw.order.in_main_underlay() => {
+                        draw.work
+                            .encode_draw(pass, constants, resources, data.target.globals_offset, data.target.path_clips_offset, draw.leader)
+                    }
+                    MainDraw::Hud(_) => {}
                 }
             }
         })
@@ -154,17 +149,17 @@ impl PassExecutor for HudVisibilityPass {
 }
 
 struct CompiledHudTarget {
-    surface: SurfaceId,
-    topology: RenderGraphTopology,
-    output: AttachmentHandle,
-    work: Arc<Vec<Arc<SpatialHudWork>>>,
+    surface:    SurfaceId,
+    topology:   RenderGraphTopology,
+    output:     AttachmentHandle,
+    work:       Arc<Vec<Arc<SpatialHudWork>>>,
     #[cfg(test)]
     draw_order: Vec<(bool, EffectivePaintOrder)>,
 }
 
 #[derive(Default)]
 pub(crate) struct CompiledHudFrame {
-    targets: Vec<CompiledHudTarget>,
+    targets:  Vec<CompiledHudTarget>,
     #[cfg(test)]
     refusals: Vec<(SurfaceId, PbrSourceError3D)>,
 }
@@ -188,13 +183,7 @@ impl CompiledHudFrame {
         view: &wgpu::TextureView,
     ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands> {
         if let Some(target) = self.target(descriptor.surface_id) {
-            renderer.encode_compiled_target_with_graph(
-                compiled,
-                descriptor,
-                view,
-                &target.topology,
-                target.output,
-            )
+            renderer.encode_compiled_target_with_graph(compiled, descriptor, view, &target.topology, target.output)
         } else {
             renderer.encode_compiled_target(compiled, descriptor, view)
         }
@@ -214,8 +203,7 @@ impl CompiledHudFrame {
 
     #[cfg(test)]
     pub(crate) fn draw_order_for_test(&self, surface: SurfaceId) -> &[(bool, EffectivePaintOrder)] {
-        self.target(surface)
-            .map_or(&[], |target| target.draw_order.as_slice())
+        self.target(surface).map_or(&[], |target| target.draw_order.as_slice())
     }
 }
 
@@ -227,21 +215,40 @@ impl WgpuRenderer {
         bindings: FrozenPresentationBindings<'_>,
     ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         for record in bindings.recorded(self.frame_counter()) {
-            if !surfaces.is_none_or(|ids|ids.contains(&record.surface)) {continue;}
+            if !surfaces.is_none_or(|ids| ids.contains(&record.surface)) {
+                continue;
+            }
             if let Some(bloom) = frame.plan.surface_data.get(&record.surface).and_then(|scene| scene.bloom.as_ref()) {
                 return Err(bloom.error(crate::renderer::BloomCompileRefusal::UnsupportedCompanionGraph));
             }
-            let Some(size)=self.multi_targets.configured_size_px(record.surface) else {continue};
-            if !self.multi_targets.has_active_extent(record.surface) {continue;}
-            let Some(scale)=self.multi_targets.scale_factor(record.surface) else {continue};
-            let target=crate::renderer::render_target::TargetDescriptor{surface_id:record.surface,physical_size:size,
-                logical_size:(size.0 as f32/scale,size.1 as f32/scale),scale_factor:scale,globals_offset:0,path_clips_offset:0};
-            if let Some(scene)=frame.plan.surface_data.get(&record.surface) {
+            let Some(size) = self.multi_targets.configured_size_px(record.surface) else {
+                continue;
+            };
+            if !self.multi_targets.has_active_extent(record.surface) {
+                continue;
+            }
+            let Some(scale) = self.multi_targets.scale_factor(record.surface) else {
+                continue;
+            };
+            let target = crate::renderer::render_target::TargetDescriptor {
+                surface_id:        record.surface,
+                physical_size:     size,
+                logical_size:      (size.0 as f32 / scale, size.1 as f32 / scale),
+                scale_factor:      scale,
+                globals_offset:    0,
+                path_clips_offset: 0,
+            };
+            if let Some(scene) = frame.plan.surface_data.get(&record.surface) {
                 for p in &scene.primitives {
-                    if crate::renderer::frosted_glass::parameters::occurrence(p,&target,self.rounded_clip_aa_radius)
-                        .map_err(|reason|crate::renderer::frosted_glass::error(record.surface,None,reason))?.is_some() {
-                        return Err(crate::renderer::frosted_glass::error(record.surface,None,
-                            crate::renderer::FrostedGlassCompileRefusal::UnsupportedCompanionGraph));
+                    if crate::renderer::frosted_glass::parameters::occurrence(p, &target, self.rounded_clip_aa_radius)
+                        .map_err(|reason| crate::renderer::frosted_glass::error(record.surface, None, reason))?
+                        .is_some()
+                    {
+                        return Err(crate::renderer::frosted_glass::error(
+                            record.surface,
+                            None,
+                            crate::renderer::FrostedGlassCompileRefusal::UnsupportedCompanionGraph,
+                        ));
                     }
                 }
             }
@@ -249,33 +256,20 @@ impl WgpuRenderer {
         let SdfFramePlan { plan, mut custody } = frame;
         let sdf_custody = (!custody.is_empty()).then_some(&custody);
         let mut companions = CompiledHudFrame::default();
-        let Some((compiled, pending)) = self.compile_multi_admitted(
-            &plan,
-            surfaces,
-            sdf_custody,
-            |renderer, required_text, protected| {
-                let mut pending = Vec::new();
-                for record in bindings.recorded(renderer.frame_counter()) {
-                    let surface = record.surface;
-                    if !required_text
-                        .get(&surface)
-                        .is_some_and(|demand| demand.outcome().is_complete())
-                    {
-                        continue;
-                    }
-                    match renderer.admit_hud_occurrence(
-                        record,
-                        &plan.surface_data[&surface],
-                        sdf_custody,
-                        protected,
-                    ) {
-                        Ok(candidate) => pending.push(candidate),
-                        Err(error) => companions.refuse(surface, error),
-                    }
+        let Some((compiled, pending)) = self.compile_multi_admitted(&plan, surfaces, sdf_custody, |renderer, required_text, protected| {
+            let mut pending = Vec::new();
+            for record in bindings.recorded(renderer.frame_counter()) {
+                let surface = record.surface;
+                if !required_text.get(&surface).is_some_and(|demand| demand.outcome().is_complete()) {
+                    continue;
                 }
-                pending
-            },
-        )?
+                match renderer.admit_hud_occurrence(record, &plan.surface_data[&surface], sdf_custody, protected) {
+                    Ok(candidate) => pending.push(candidate),
+                    Err(error) => companions.refuse(surface, error),
+                }
+            }
+            pending
+        })?
         else {
             return Ok(crate::renderer::RendererCompileOutcome::NoTargets);
         };
@@ -307,9 +301,7 @@ impl WgpuRenderer {
             prepared,
             occurrence,
         } = record;
-        let target = self
-            .custom_render_target_snapshot(surface)
-            .map_err(|_| refused("HUD target is not current"))?;
+        let target = self.custom_render_target_snapshot(surface).map_err(|_| refused("HUD target is not current"))?;
         let current = target
             .metrics_for(metrics.final_logical_rect, metrics.final_logical_viewport)
             .map_err(|_| refused("HUD target metrics are unavailable"))?;
@@ -323,22 +315,14 @@ impl WgpuRenderer {
         };
         if metrics != current
             || metrics != original
-            || !matches!(
-                metrics.activity,
-                crate::renderer::CustomRenderActivity::Active { .. }
-            )
+            || !matches!(metrics.activity, crate::renderer::CustomRenderActivity::Active { .. })
             || metrics.scale_factor != occurrence.scale_factor
             || binding.canonical_over_neutral()
             || binding.texture_id() != prepared.texture_id
         {
             return Err(refused("HUD source, target or occurrence metrics changed"));
         }
-        if !occurrence.clip.is_none()
-            && occurrence
-                .rect
-                .intersection(&occurrence.clip.rect)
-                .is_none()
-        {
+        if !occurrence.clip.is_none() && occurrence.rect.intersection(&occurrence.clip.rect).is_none() {
             return Err(refused("HUD Image is outside its inherited clip"));
         }
         let (image, batch) = hud_image_batch(scene, occurrence)?;
@@ -352,8 +336,7 @@ impl WgpuRenderer {
             identity,
         };
         let charge = prepared.reserve_cpu((4 * std::mem::size_of::<HudCandidate>()) as u64)?;
-        let text =
-            self.admit_spatial_hud_text(prepared, image, occurrence.scale_factor, protected)?;
+        let text = self.admit_spatial_hud_text(prepared, image, occurrence.scale_factor, protected)?;
         Ok(HudCandidate {
             surface,
             survivor,
@@ -362,10 +345,7 @@ impl WgpuRenderer {
         })
     }
 
-    fn current_hud_front(
-        &self,
-        prepared: &PreparedHud3D,
-    ) -> PbrSourceResult3D<ImageBindingIdentity> {
+    fn current_hud_front(&self, prepared: &PreparedHud3D) -> PbrSourceResult3D<ImageBindingIdentity> {
         let identity = prepared
             .front
             .registered()
@@ -377,10 +357,7 @@ impl WgpuRenderer {
             || !self
                 .image_textures
                 .get(&identity.texture_id())
-                .is_some_and(|image| {
-                    image.generation == identity.generation()
-                        && &image.view == prepared.front.view()
-                })
+                .is_some_and(|image| image.generation == identity.generation() && &image.view == prepared.front.view())
         {
             return Err(refused("HUD front registration or sampled view changed"));
         }
@@ -398,10 +375,7 @@ impl WgpuRenderer {
         while let Some(first) = pending.next() {
             let surface = first.surface;
             let group = std::iter::once(first).chain(std::iter::from_fn(|| {
-                if pending
-                    .peek()
-                    .is_some_and(|candidate| candidate.surface == surface)
-                {
+                if pending.peek().is_some_and(|candidate| candidate.surface == surface) {
                     pending.next()
                 } else {
                     None
@@ -485,18 +459,11 @@ impl WgpuRenderer {
         work: Vec<Arc<SpatialHudWork>>,
         charges: Vec<HudCompileCharge>,
     ) -> PbrSourceResult3D<CompiledHudTarget> {
-        draws.sort_by(|a, b| {
-            a.order
-                .cmp(&b.order)
-                .then_with(|| a.tie_rank().cmp(&b.tie_rank()))
-        });
+        draws.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.tie_rank().cmp(&b.tie_rank())));
         let mut schedule = Vec::with_capacity(2 * draws.len() + 1);
         let mut start = 0;
         for draw in draws {
-            let end = start
-                + data.draw_commands[start..].partition_point(|command| {
-                    (command.order(), command.tie_rank()) <= (&draw.order, draw.tie_rank())
-                });
+            let end = start + data.draw_commands[start..].partition_point(|command| (command.order(), command.tie_rank()) <= (&draw.order, draw.tie_rank()));
             if start != end {
                 schedule.push(MainDraw::Ordinary(start..end));
             }
@@ -519,26 +486,21 @@ impl WgpuRenderer {
         let work = Arc::new(work);
         let mut graph = RenderGraphBuilder::new();
         let output = graph.declare_attachment(AttachmentDesc {
-            label: "RenderGraph Output Attachment",
-            size: AttachmentSize::SWAPCHAIN_FULL,
-            format: self.surface_format,
-            samples: 1,
+            label:       "RenderGraph Output Attachment",
+            size:        AttachmentSize::SWAPCHAIN_FULL,
+            format:      self.surface_format,
+            samples:     1,
             clear_color: None,
-            load_op: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-            store_op: wgpu::StoreOp::Store,
+            load_op:     wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            store_op:    wgpu::StoreOp::Store,
         });
-        let visibility = graph.add_pass(RenderPassNode::new(
-            "hal375_visibility",
-            Box::new(HudVisibilityPass {
-                work: Arc::clone(&work),
-            }),
-        ));
+        let visibility = graph.add_pass(RenderPassNode::new("hal375_visibility", Box::new(HudVisibilityPass { work: Arc::clone(&work) })));
         let main = graph.add_pass(
             RenderPassNode::new(
                 "main_pass",
                 Box::new(HudMainPass {
-                    main: MainPassExecutor::new(output),
-                    draws: schedule.clone(),
+                    main:     MainPassExecutor::new(output),
+                    draws:    schedule.clone(),
                     _charges: charges,
                 }),
             )
@@ -546,14 +508,18 @@ impl WgpuRenderer {
             .depends_on(visibility),
         );
         graph.add_pass(
-            RenderPassNode::new("overlay_pass", Box::new(HudOverlayPass { overlay: OverlayPassExecutor::new(output), draws: schedule }))
-                .read(ResourceRef::Attachment(output))
-                .write(ResourceRef::Attachment(output))
-                .depends_on(main),
+            RenderPassNode::new(
+                "overlay_pass",
+                Box::new(HudOverlayPass {
+                    overlay: OverlayPassExecutor::new(output),
+                    draws:   schedule,
+                }),
+            )
+            .read(ResourceRef::Attachment(output))
+            .write(ResourceRef::Attachment(output))
+            .depends_on(main),
         );
-        let topology = graph
-            .build(draw_plan)
-            .map_err(|_| refused("HUD graph validation failed"))?;
+        let topology = graph.build(draw_plan).map_err(|_| refused("HUD graph validation failed"))?;
         Ok(CompiledHudTarget {
             surface,
             topology,
@@ -576,14 +542,8 @@ impl WgpuRenderer {
             custody,
             #[cfg(target_os = "macos")]
             watch_occlusion,
-            |renderer, compiled, descriptor, view| {
-                companions.encode(renderer, compiled, descriptor, view)
-            },
-            |surface| {
-                companions
-                    .target(surface)
-                    .map(|target| PresentationCompanionUse(Arc::clone(&target.work)))
-            },
+            |renderer, compiled, descriptor, view| companions.encode(renderer, compiled, descriptor, view),
+            |surface| companions.target(surface).map(|target| PresentationCompanionUse(Arc::clone(&target.work))),
         )
     }
 
@@ -616,9 +576,7 @@ impl WgpuRenderer {
             || scale != prepared.metrics.scale_factor
             || prepared.front.registered().ok().flatten().is_none()
         {
-            return Err(refused(
-                "HUD and registered current viewport Image do not match",
-            ));
+            return Err(refused("HUD and registered current viewport Image do not match"));
         }
         let mut key = image.key.clone();
         key.pipeline = PipelineId::Text;
@@ -629,17 +587,17 @@ impl WgpuRenderer {
             .iter()
             .enumerate()
             .map(|(slot, anchor)| FlatPrimitive {
-                key: key.clone(),
-                data: PrimitiveData::Text {
-                    binding: Some(prepared.typography.binding.clone()),
-                    position: Point::new(0.0, 0.0),
-                    text: anchor.text.to_string(),
-                    font_size: FONT_SIZE,
-                    color: prepared.typography.color,
+                key:        key.clone(),
+                data:       PrimitiveData::Text {
+                    binding:     Some(prepared.typography.binding.clone()),
+                    position:    Point::new(0.0, 0.0),
+                    text:        anchor.text.to_string(),
+                    font_size:   FONT_SIZE,
+                    color:       prepared.typography.color,
                     backgrounds: Vec::new(),
                 },
                 clip_state: image.clip_state,
-                order_key: slot as u32,
+                order_key:  slot as u32,
             })
             .collect();
         let mut demand = SurfaceTextDemand::gather(&inputs, &mut self.text_engine, scale);
@@ -649,33 +607,21 @@ impl WgpuRenderer {
         {
             return Err(refused("HUD shaping unavailable or exceeds glyph limit"));
         }
-        let rasterizations = demand.admit(
-            &mut self.text_engine,
-            scale,
-            &mut self.glyph_atlas,
-            protected,
-            &self.device,
-            &self.queue,
-            &mut self.gpu_arena,
-            self.frame_epoch,
-        );
+        let rasterizations =
+            demand.admit(&mut self.text_engine, scale, &mut self.glyph_atlas, protected, &self.device, &self.queue, &mut self.gpu_arena, self.frame_epoch);
         #[cfg(debug_assertions)]
-        self.rasterization_count.set(
-            self.rasterization_count
-                .get()
-                .saturating_add(rasterizations),
-        );
+        self.rasterization_count.set(self.rasterization_count.get().saturating_add(rasterizations));
         #[cfg(not(debug_assertions))]
         let _ = rasterizations;
         if !demand.outcome().is_complete() {
-            if demand.failure.as_ref().is_some_and(|failure| {
-                failure.reason == crate::renderer::TextRealizationFailureReason::AtlasCapacity
-            }) {
+            if demand
+                .failure
+                .as_ref()
+                .is_some_and(|failure| failure.reason == crate::renderer::TextRealizationFailureReason::AtlasCapacity)
+            {
                 return Err(refused("optional HUD glyph working set exceeds atlas capacity"));
             }
-            return Err(refused(
-                "complete optional HUD glyph working set unavailable",
-            ));
+            return Err(refused("complete optional HUD glyph working set unavailable"));
         }
         Ok(HudTextCandidate {
             prepared: prepared.clone(),
@@ -687,12 +633,7 @@ impl WgpuRenderer {
 
     /// Lower actual shaped ink once the shared atlas is final. Only a complete
     /// candidate gets a resource lease and commands in the visible schedule.
-    fn compile_spatial_hud(
-        &self,
-        candidate: HudTextCandidate,
-        physical_size: (u32, u32),
-        scale: f32,
-    ) -> PbrSourceResult3D<Option<[HudDraw; 2]>> {
+    fn compile_spatial_hud(&self, candidate: HudTextCandidate, physical_size: (u32, u32), scale: f32) -> PbrSourceResult3D<Option<[HudDraw; 2]>> {
         let HudTextCandidate {
             prepared,
             image,
@@ -701,35 +642,22 @@ impl WgpuRenderer {
         } = candidate;
         let labels = inputs.len();
         let quads = demand.runs.iter().map(|run| run.keys.len()).sum::<usize>() + labels;
-        let quad_bytes = 2 * std::mem::size_of::<TextQuad>()
-            + 4 * std::mem::size_of::<crate::renderer::text_vertex::TextVertex>()
-            + 6 * std::mem::size_of::<u32>();
-        let line_bytes = 2
-            * (4 * std::mem::size_of::<PathVertex>() + 6 * std::mem::size_of::<u32>())
+        let quad_bytes =
+            2 * std::mem::size_of::<TextQuad>() + 4 * std::mem::size_of::<crate::renderer::text_vertex::TextVertex>() + 6 * std::mem::size_of::<u32>();
+        let line_bytes = 2 * (4 * std::mem::size_of::<PathVertex>() + 6 * std::mem::size_of::<u32>())
             + std::mem::size_of::<HudVisibilityInput>()
             + std::mem::size_of::<PathInstance>();
         let _scratch = prepared.reserve_cpu((quads * quad_bytes + labels * line_bytes) as u64)?;
         let (glyphs, _) = self
             .build_text_quads_from_surface_primitives(&inputs, &demand, scale)
             .map_err(|_| refused("HUD atlas lowering unavailable"))?;
-        if (
-            prepared.metrics.target_physical_extent.width,
-            prepared.metrics.target_physical_extent.height,
-        ) != physical_size
-        {
+        if (prepared.metrics.target_physical_extent.width, prepared.metrics.target_physical_extent.height) != physical_size {
             return Err(refused("compiled HUD target extent changed"));
         }
         let rect = prepared.metrics.final_logical_rect;
         let Some(mut crop) = rect
             .intersection(&prepared.metrics.final_logical_viewport)
-            .and_then(|r| {
-                r.intersection(&RectF::new(
-                    0.0,
-                    0.0,
-                    prepared.metrics.target_logical_extent.width,
-                    prepared.metrics.target_logical_extent.height,
-                ))
-            })
+            .and_then(|r| r.intersection(&RectF::new(0.0, 0.0, prepared.metrics.target_logical_extent.width, prepared.metrics.target_logical_extent.height)))
         else {
             return Ok(None);
         };
@@ -755,37 +683,20 @@ impl WgpuRenderer {
         let mut placed = false;
         for run in &demand.runs {
             let slot = run.primitive_index;
-            let count = run
-                .keys
-                .iter()
-                .filter(|k| !demand.no_ink.contains(k))
-                .count();
+            let count = run.keys.iter().filter(|k| !demand.no_ink.contains(k)).count();
             let ink = &glyphs[glyph_start..glyph_start + count];
             glyph_start += count;
             let ink_rect = ink_bounds(ink)?;
             let line_height = prepared.typography.line_height.max(ink_rect.height);
             if ink_rect.width > 240.0 || line_height > 28.0 {
-                return Err(refused(
-                    "measured label ink does not fit the one-line envelope",
-                ));
+                return Err(refused("measured label ink does not fit the one-line envelope"));
             }
-            let Some(anchor) = prepared.points[slot].filter(|p| {
-                crop.contains(p.logical) && inside_clip(p.logical, clip.rect, clip.rounded)
-            }) else {
+            let Some(anchor) = prepared.points[slot].filter(|p| crop.contains(p.logical) && inside_clip(p.logical, clip.rect, clip.rounded)) else {
                 continue;
             };
-            let Some((label, end)) = place(
-                anchor.logical,
-                ink_rect.width + 2.0 * PADDING_X,
-                line_height + 2.0 * PADDING_Y,
-                safe_crop,
-                &boxes,
-                |candidate| {
-                    corners(candidate)
-                        .into_iter()
-                        .all(|p| inside_clip(p, clip.rect, clip.rounded))
-                },
-            ) else {
+            let Some((label, end)) = place(anchor.logical, ink_rect.width + 2.0 * PADDING_X, line_height + 2.0 * PADDING_Y, safe_crop, &boxes, |candidate| {
+                corners(candidate).into_iter().all(|p| inside_clip(p, clip.rect, clip.rounded))
+            }) else {
                 continue;
             };
 
@@ -794,9 +705,9 @@ impl WgpuRenderer {
             path.line_to(end.x, end.y);
             let stroke = path
                 .build_stroke_mesh(StrokeParams {
-                    width: STROKE_WIDTH,
-                    join: StrokeJoin::Miter,
-                    cap: StrokeCap::Butt,
+                    width:       STROKE_WIDTH,
+                    join:        StrokeJoin::Miter,
+                    cap:         StrokeCap::Butt,
                     miter_limit: 4.0,
                 })
                 .ok_or_else(|| refused("leader stroke cannot be lowered"))?;
@@ -805,11 +716,7 @@ impl WgpuRenderer {
             }
             // The existing path/glyph pipelines have rectangular scissoring.
             // Keep the entire actual footprint inside any inherited rounded arc.
-            if !stroke
-                .vertices
-                .iter()
-                .all(|p| inside_clip(Point::new(p[0], p[1]), clip.rect, clip.rounded))
-            {
+            if !stroke.vertices.iter().all(|p| inside_clip(Point::new(p[0], p[1]), clip.rect, clip.rounded)) {
                 continue;
             }
             let Some(leader_crop) = stroke.bounds.intersection(&crop) else {
@@ -830,17 +737,13 @@ impl WgpuRenderer {
             leader_indices.extend(stroke.indices.iter().map(|i| i + vertex_start));
             let color = prepared.typography.color;
             leader_instances[slot] = PathInstance {
-                color: [color.r, color.g, color.b, color.a],
-                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-                clip_id: 0,
+                color:       [color.r, color.g, color.b, color.a],
+                transform:   [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                clip_id:     0,
                 stroke_flag: 0,
             };
             let text_start = text.len() as u32 * 6;
-            text.push(super::text_background_quad(
-                label,
-                prepared.typography.background,
-                Some(crop),
-            ));
+            text.push(super::text_background_quad(label, prepared.typography.background, Some(crop)));
             let dx = label.x + PADDING_X - ink_rect.x;
             let dy = label.y + PADDING_Y + (line_height - ink_rect.height) / 2.0 - ink_rect.y;
             let dy = (dy * scale).round() / scale;
@@ -855,18 +758,8 @@ impl WgpuRenderer {
                 leader_bounds,
                 segment: [anchor.logical.x, anchor.logical.y, end.x, end.y],
                 viewport_rect: [rect.x, rect.y, rect.width, rect.height],
-                depth_and_width: [
-                    anchor.depth,
-                    (STROKE_WIDTH / 2.0).powi(2),
-                    scale.recip(),
-                    0.0,
-                ],
-                draws: [
-                    leader_start,
-                    stroke.indices.len() as u32,
-                    text_start,
-                    (ink.len() as u32 + 1) * 6,
-                ],
+                depth_and_width: [anchor.depth, (STROKE_WIDTH / 2.0).powi(2), scale.recip(), 0.0],
+                draws: [leader_start, stroke.indices.len() as u32, text_start, (ink.len() as u32 + 1) * 6],
             };
             boxes.push(label);
             placed = true;
@@ -874,47 +767,22 @@ impl WgpuRenderer {
         if !placed {
             return Ok(None);
         }
-        let (text_vertices, text_indices) =
-            Self::build_text_buffers(&text, scale, physical_size.0, physical_size.1);
+        let (text_vertices, text_indices) = Self::build_text_buffers(&text, scale, physical_size.0, physical_size.1);
         let data = [
-            (
-                bytemuck::cast_slice(&leader_vertices),
-                wgpu::BufferUsages::VERTEX,
-            ),
-            (
-                bytemuck::cast_slice(&leader_indices),
-                wgpu::BufferUsages::INDEX,
-            ),
-            (
-                bytemuck::cast_slice(&leader_instances),
-                wgpu::BufferUsages::VERTEX,
-            ),
-            (
-                bytemuck::cast_slice(&text_vertices),
-                wgpu::BufferUsages::VERTEX,
-            ),
-            (
-                bytemuck::cast_slice(&text_indices),
-                wgpu::BufferUsages::INDEX,
-            ),
-            (
-                bytemuck::cast_slice(&jobs[..inputs.len()]),
-                wgpu::BufferUsages::STORAGE,
-            ),
+            (bytemuck::cast_slice(&leader_vertices), wgpu::BufferUsages::VERTEX),
+            (bytemuck::cast_slice(&leader_indices), wgpu::BufferUsages::INDEX),
+            (bytemuck::cast_slice(&leader_instances), wgpu::BufferUsages::VERTEX),
+            (bytemuck::cast_slice(&text_vertices), wgpu::BufferUsages::VERTEX),
+            (bytemuck::cast_slice(&text_indices), wgpu::BufferUsages::INDEX),
+            (bytemuck::cast_slice(&jobs[..inputs.len()]), wgpu::BufferUsages::STORAGE),
         ];
-        let work = Arc::new(SpatialHudWork::new(
-            &self.gpu_resources(),
-            &prepared,
-            &data,
-            crop,
-            inputs.len() as u32,
-        )?);
+        let work = Arc::new(SpatialHudWork::new(&self.gpu_resources(), &prepared, &data, crop, inputs.len() as u32)?);
         let mut key = image.key;
         key.z_layer += 1;
         let leader = HudDraw {
-            order: key.effective_order(),
+            order:  key.effective_order(),
             leader: true,
-            work: work.clone(),
+            work:   work.clone(),
         };
         key.z_layer += 1;
         Ok(Some([
@@ -947,9 +815,7 @@ fn hud_image_batch<'a>(
             found = Some((primitive, image_index));
         }
         if matches!(primitive.data, PrimitiveData::Image { .. }) {
-            image_index = image_index
-                .checked_add(1)
-                .ok_or_else(|| refused("HUD Image index overflow"))?;
+            image_index = image_index.checked_add(1).ok_or_else(|| refused("HUD Image index overflow"))?;
         }
     }
     let (image, index) = found.ok_or_else(|| refused("HUD Image occurrence is missing"))?;
@@ -957,23 +823,12 @@ fn hud_image_batch<'a>(
         index
             .checked_mul(width)
             .zip(index.checked_add(1).and_then(|i| i.checked_mul(width)))
-            .is_some_and(|(start, end)| {
-                start >= range.start
-                    && range
-                        .start
-                        .checked_add(range.count)
-                        .is_some_and(|limit| end <= limit)
-            })
+            .is_some_and(|(start, end)| start >= range.start && range.start.checked_add(range.count).is_some_and(|limit| end <= limit))
     };
     let batch = scene
         .batches
         .iter()
-        .find(|batch| {
-            batch.key == image.key
-                && batch.clip_state == receipt.clip
-                && contained(batch.vertex_range, 4)
-                && contained(batch.index_range, 6)
-        })
+        .find(|batch| batch.key == image.key && batch.clip_state == receipt.clip && contained(batch.vertex_range, 4) && contained(batch.index_range, 6))
         .ok_or_else(|| refused("HUD Image does not have an executable batch range"))?;
     Ok((image, batch))
 }
@@ -1030,11 +885,7 @@ fn inside_clip(p: Point, rect: RectF, rounded: Option<RoundedCorners>) -> bool {
 }
 
 fn centers(rect: RectF, extent: (u32, u32), scale: f32) -> [u32; 4] {
-    let edge = |p: f32, size: u32| {
-        (f64::from(p) * f64::from(scale) - 0.5)
-            .ceil()
-            .clamp(0.0, f64::from(size)) as u32
-    };
+    let edge = |p: f32, size: u32| (f64::from(p) * f64::from(scale) - 0.5).ceil().clamp(0.0, f64::from(size)) as u32;
     [
         edge(rect.x, extent.0),
         edge(rect.y, extent.1),
@@ -1044,9 +895,7 @@ fn centers(rect: RectF, extent: (u32, u32), scale: f32) -> [u32; 4] {
 }
 
 fn area(rect: [u32; 4]) -> Option<u32> {
-    rect[2]
-        .checked_sub(rect[0])?
-        .checked_mul(rect[3].checked_sub(rect[1])?)
+    rect[2].checked_sub(rect[0])?.checked_mul(rect[3].checked_sub(rect[1])?)
 }
 
 // Storage and indexed indirect records share one nonaliasing result buffer.
@@ -1055,27 +904,24 @@ const LEADER_INDIRECT: u64 = 4;
 const TEXT_INDIRECT: u64 = 24;
 
 struct HudBuffers {
-    buffers: [wgpu::Buffer; 6],
+    buffers:    [wgpu::Buffer; 6],
     visibility: wgpu::Buffer,
-    binding: wgpu::BindGroup,
-    program: Arc<HudProgram3D>,
-    _depth: Arc<HudDepth3D>,
-    _front: Arc<HdrFrontReadLease>,
-    _charge: HudCompileCharge,
+    binding:    wgpu::BindGroup,
+    program:    Arc<HudProgram3D>,
+    _depth:     Arc<HudDepth3D>,
+    _front:     Arc<HdrFrontReadLease>,
+    _charge:    HudCompileCharge,
 }
 
 pub(crate) struct SpatialHudWork {
     storage: HudBuffers,
-    crop: RectF,
-    count: u32,
+    crop:    RectF,
+    count:   u32,
 }
 
 impl std::fmt::Debug for SpatialHudWork {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("SpatialHudWork")
-            .field("count", &self.count)
-            .finish_non_exhaustive()
+        formatter.debug_struct("SpatialHudWork").field("count", &self.count).finish_non_exhaustive()
     }
 }
 
@@ -1087,40 +933,26 @@ impl PartialEq for SpatialHudWork {
 impl Eq for SpatialHudWork {}
 
 impl SpatialHudWork {
-    fn new(
-        gpu: &super::GpuResources,
-        prepared: &PreparedHud3D,
-        inputs: &[(&[u8], wgpu::BufferUsages); 6],
-        crop: RectF,
-        count: u32,
-    ) -> PbrSourceResult3D<Self> {
+    fn new(gpu: &super::GpuResources, prepared: &PreparedHud3D, inputs: &[(&[u8], wgpu::BufferUsages); 6], crop: RectF, count: u32) -> PbrSourceResult3D<Self> {
         if !prepared.context.matches_gpu_resources(gpu) {
             return Err(refused("HUD depth belongs to another Device or Queue"));
         }
-        let upload = inputs
-            .iter()
-            .map(|(bytes, _)| bytes.len() as u64)
-            .sum::<u64>();
+        let upload = inputs.iter().map(|(bytes, _)| bytes.len() as u64).sum::<u64>();
         let result_bytes = RESULT_STRIDE * u64::from(count);
-        let charge = prepared.reserve_compile(
-            upload + result_bytes,
-            upload,
-            (std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>()) as u64,
-        )?;
+        let charge = prepared.reserve_compile(upload + result_bytes, upload, (std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>()) as u64)?;
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let buffers = std::array::from_fn(|i| {
-            gpu.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("HAL375 bounded prepared draw/input"),
-                    contents: inputs[i].0,
-                    usage: inputs[i].1,
-                })
+            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label:    Some("HAL375 bounded prepared draw/input"),
+                contents: inputs[i].0,
+                usage:    inputs[i].1,
+            })
         });
         let visibility = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("HAL375 flags and gated draw ranges"),
-            size: result_bytes,
-            usage: wgpu::BufferUsages::STORAGE
+            label:              Some("HAL375 flags and gated draw ranges"),
+            size:               result_bytes,
+            usage:              wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | if cfg!(any(test, feature = "test-harness")) {
                     wgpu::BufferUsages::COPY_SRC
@@ -1130,19 +962,19 @@ impl SpatialHudWork {
             mapped_at_creation: false,
         });
         let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("HAL375 exact depth generation and visibility output"),
-            layout: &prepared.program.layout,
+            label:   Some("HAL375 exact depth generation and visibility output"),
+            layout:  &prepared.program.layout,
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 0,
+                    binding:  0,
                     resource: wgpu::BindingResource::TextureView(prepared.depth.view()),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
+                    binding:  1,
                     resource: buffers[5].as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 2,
+                    binding:  2,
                     resource: visibility.as_entire_binding(),
                 },
             ],
@@ -1170,7 +1002,7 @@ impl SpatialHudWork {
     pub(crate) fn encode_visibility(&self, encoder: &mut wgpu::CommandEncoder) {
         let work = &self.storage;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("HAL375 current viewport depth tests"),
+            label:            Some("HAL375 current viewport depth tests"),
             timestamp_writes: None,
         });
         pass.set_pipeline(&work.program.pipeline);
@@ -1182,19 +1014,16 @@ impl SpatialHudWork {
     pub(crate) fn read_visibility_for_test(&self, gpu: &super::GpuResources) -> Vec<u32> {
         let bytes = u64::from(self.count) * RESULT_STRIDE;
         let copy = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("HAL375 test-only visibility readback"),
-            size: bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            label:              Some("HAL375 test-only visibility readback"),
+            size:               bytes,
+            usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&self.storage.visibility, 0, &copy, 0, bytes);
         gpu.queue.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::channel();
-        copy.slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                send.send(result).unwrap()
-            });
+        copy.slice(..).map_async(wgpu::MapMode::Read, move |result| send.send(result).unwrap());
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
         let data = copy.slice(..).get_mapped_range().expect("mapped readback range");

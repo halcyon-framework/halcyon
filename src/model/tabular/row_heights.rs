@@ -28,24 +28,24 @@
 #[derive(Debug, Clone)]
 pub struct RowHeights {
     /// Fixed row height (if uniform).
-    fixed_height: Option<f32>,
+    fixed_height:     Option<f32>,
     /// Variable row heights (if non-uniform).
     variable_heights: Vec<f32>,
     /// Number of rows tracked.
-    row_count: usize,
+    row_count:        usize,
     /// Monotonic version counter for height mutations.
     /// Bumped on any operation that changes row heights or row count.
-    height_version: u64,
+    height_version:   u64,
 }
 
 impl RowHeights {
     /// Create a row heights oracle with fixed (uniform) row height.
     pub fn with_fixed_height(height: f32) -> Self {
         Self {
-            fixed_height: Some(height),
+            fixed_height:     Some(height),
             variable_heights: Vec::new(),
-            row_count: 0,
-            height_version: 0,
+            row_count:        0,
+            height_version:   0,
         }
     }
 
@@ -62,10 +62,10 @@ impl RowHeights {
     /// Create a row heights oracle with variable (per-row) heights.
     pub fn with_variable_heights() -> Self {
         Self {
-            fixed_height: None,
+            fixed_height:     None,
             variable_heights: Vec::new(),
-            row_count: 0,
-            height_version: 0,
+            row_count:        0,
+            height_version:   0,
         }
     }
 

@@ -50,9 +50,9 @@ pub enum ScrollInputMode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollContainer {
     /// Total size of the scrollable content
-    pub content_size: Size,
+    pub content_size:     Size,
     /// Size of the visible viewport
-    pub viewport_size: Size,
+    pub viewport_size:    Size,
     /// Target scroll offset (logical, clamped). Always in range [0, max_scroll]
     scroll_offset_target: (f32, f32),
     /// Visual scroll offset (smoothed for rendering)
@@ -60,22 +60,22 @@ pub struct ScrollContainer {
     /// Smoothing factor for visual interpolation (0.0 = no smoothing, 1.0 = instant)
     pub smoothing_factor: f32,
     /// SPEC-HAL-086 Stage 4: Current input mode (Normal = smooth, Drag = instant)
-    input_mode: ScrollInputMode,
+    input_mode:           ScrollInputMode,
     /// SPEC-HAL-086 Stage 7: Pending drag scroll position (X axis).
     /// Set by PointerMove during drag, consumed by update_visual().
     /// None = no pending update, Some(x) = scroll to this X position.
-    drag_pending_x: Option<f32>,
+    drag_pending_x:       Option<f32>,
     /// SPEC-HAL-086 Stage 7: Pending drag scroll position (Y axis).
-    drag_pending_y: Option<f32>,
+    drag_pending_y:       Option<f32>,
     /// SPEC-HAL-086 Stage 8: Low-pass filter alpha for drag input samples.
     /// 0.0 = frozen (no movement), 1.0 = no filtering (raw samples pass through).
     /// Default 0.35 provides mild smoothing similar to wheel scrolling feel.
-    drag_input_alpha: f32,
+    drag_input_alpha:     f32,
     /// SPEC-HAL-086 Stage 12: Whether we've had active drag input this session.
     /// Used to clear pending state on end_drag().
-    has_drag_raw: bool,
+    has_drag_raw:         bool,
     /// SPEC-HAL-268: Force needs_animation to return true (proximity scroll active)
-    force_animate: bool,
+    force_animate:        bool,
 }
 
 impl Default for ScrollContainer {
@@ -100,17 +100,17 @@ impl ScrollContainer {
     /// Create a new scroll container with zero sizes and offset.
     pub const fn new() -> Self {
         Self {
-            content_size: Size::zero(),
-            viewport_size: Size::zero(),
+            content_size:         Size::zero(),
+            viewport_size:        Size::zero(),
             scroll_offset_target: (0.0, 0.0),
             scroll_offset_visual: (0.0, 0.0),
-            smoothing_factor: Self::DEFAULT_SMOOTHING,
-            input_mode: ScrollInputMode::Normal,
-            drag_pending_x: None,
-            drag_pending_y: None,
-            drag_input_alpha: Self::DEFAULT_DRAG_INPUT_ALPHA,
-            has_drag_raw: false,
-            force_animate: false,
+            smoothing_factor:     Self::DEFAULT_SMOOTHING,
+            input_mode:           ScrollInputMode::Normal,
+            drag_pending_x:       None,
+            drag_pending_y:       None,
+            drag_input_alpha:     Self::DEFAULT_DRAG_INPUT_ALPHA,
+            has_drag_raw:         false,
+            force_animate:        false,
         }
     }
 
@@ -151,10 +151,7 @@ impl ScrollContainer {
     /// Maximum scroll offset in each axis.
     /// Returns (max_x, max_y) where each is (content_size - viewport_size).max(0).
     pub fn max_scroll(&self) -> (f32, f32) {
-        (
-            (self.content_size.width - self.viewport_size.width).max(0.0),
-            (self.content_size.height - self.viewport_size.height).max(0.0),
-        )
+        ((self.content_size.width - self.viewport_size.width).max(0.0), (self.content_size.height - self.viewport_size.height).max(0.0))
     }
 
     // =========================================================================
@@ -210,10 +207,7 @@ impl ScrollContainer {
     /// Call after content/viewport size changes to ensure target stays valid.
     pub fn clamp_target(&mut self) {
         let max = self.max_scroll();
-        self.scroll_offset_target = (
-            self.scroll_offset_target.0.clamp(0.0, max.0),
-            self.scroll_offset_target.1.clamp(0.0, max.1),
-        );
+        self.scroll_offset_target = (self.scroll_offset_target.0.clamp(0.0, max.0), self.scroll_offset_target.1.clamp(0.0, max.1));
     }
 
     /// Update visual offset toward target using exponential smoothing.
@@ -228,9 +222,7 @@ impl ScrollContainer {
     /// The `_dt` parameter is reserved for future frame-time-aware smoothing.
     pub fn update_visual(&mut self, _dt: f32) {
         // SPEC-HAL-146: Assert Update-phase authority before visual state mutation
-        crate::core::rect_authority::assert_update_mutation_authorized(
-            "ScrollContainer::update_visual: scroll_offset_visual",
-        );
+        crate::core::rect_authority::assert_update_mutation_authorized("ScrollContainer::update_visual: scroll_offset_visual");
 
         match self.input_mode {
             ScrollInputMode::Drag => {
@@ -468,10 +460,7 @@ impl ScrollContainer {
 
     /// DEPRECATED: Direct field access. Use `target_offset()` or `visual_offset()`.
     /// Returns the target offset for backwards compatibility.
-    #[deprecated(
-        since = "0.1.3",
-        note = "Use target_offset() or visual_offset() instead"
-    )]
+    #[deprecated(since = "0.1.3", note = "Use target_offset() or visual_offset() instead")]
     pub fn scroll_offset(&self) -> (f32, f32) {
         self.scroll_offset_target
     }
@@ -490,8 +479,7 @@ impl ScrollContainer {
 // INV-HSCROLL-LINK-2: Readers (header/footer) must not write.
 // INV-HSCROLL-LINK-3: The engine publishes the ScrollArea's presented coordinate.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// Shared horizontal scroll offset for external alignment.
 ///

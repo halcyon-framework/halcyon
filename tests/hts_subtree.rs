@@ -22,74 +22,74 @@ use halcyon::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 fn build_tree() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
-            node_id: 100,
+            node_id:      100,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: true,
-            label: "Root".into(),
+            label:        "Root".into(),
         },
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: true,
-            label: "A".into(),
+            label:        "A".into(),
         },
         NodeMeta {
-            node_id: 2,
+            node_id:      2,
             parent_index: Some(1),
-            depth: 2,
+            depth:        2,
             has_children: true,
-            label: "A.1".into(),
+            label:        "A.1".into(),
         },
         NodeMeta {
-            node_id: 3,
+            node_id:      3,
             parent_index: Some(2),
-            depth: 3,
+            depth:        3,
             has_children: false,
-            label: "A.1.a".into(),
+            label:        "A.1.a".into(),
         },
         NodeMeta {
-            node_id: 4,
+            node_id:      4,
             parent_index: Some(2),
-            depth: 3,
+            depth:        3,
             has_children: false,
-            label: "A.1.b".into(),
+            label:        "A.1.b".into(),
         },
         NodeMeta {
-            node_id: 5,
+            node_id:      5,
             parent_index: Some(1),
-            depth: 2,
+            depth:        2,
             has_children: false,
-            label: "A.2".into(),
+            label:        "A.2".into(),
         },
         NodeMeta {
-            node_id: 6,
+            node_id:      6,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: true,
-            label: "B".into(),
+            label:        "B".into(),
         },
         NodeMeta {
-            node_id: 7,
+            node_id:      7,
             parent_index: Some(6),
-            depth: 2,
+            depth:        2,
             has_children: false,
-            label: "B.1".into(),
+            label:        "B.1".into(),
         },
         NodeMeta {
-            node_id: 8,
+            node_id:      8,
             parent_index: Some(6),
-            depth: 2,
+            depth:        2,
             has_children: true,
-            label: "B.2".into(),
+            label:        "B.2".into(),
         },
         NodeMeta {
-            node_id: 9,
+            node_id:      9,
             parent_index: Some(8),
-            depth: 3,
+            depth:        3,
             has_children: false,
-            label: "B.2.a".into(),
+            label:        "B.2.a".into(),
         },
     ]
 }
@@ -117,11 +117,7 @@ fn expand_subtree_expands_all_descendants() {
 
     // Only root and top-level nodes should be visible (A and B, both collapsed).
     let ids = visible_ids(&mut hts);
-    assert_eq!(
-        ids,
-        vec![100, 1, 6],
-        "After collapsing all, only root, A, and B visible"
-    );
+    assert_eq!(ids, vec![100, 1, 6], "After collapsing all, only root, A, and B visible");
 
     // Expand subtree rooted at A — should expand A, A.1 recursively.
     hts.expand_subtree_by_id(1);
@@ -167,10 +163,7 @@ fn expand_subtree_noop_on_leaf() {
     let rev_after = hts.revision();
 
     // Revision should NOT have bumped (leaf has no children to expand).
-    assert_eq!(
-        rev_before, rev_after,
-        "No revision bump on leaf expand_subtree"
-    );
+    assert_eq!(rev_before, rev_after, "No revision bump on leaf expand_subtree");
 }
 
 #[test]
@@ -182,10 +175,7 @@ fn expand_subtree_noop_no_revision_bump() {
     hts.expand_subtree_by_id(1);
     let rev_after = hts.revision();
 
-    assert_eq!(
-        rev_before, rev_after,
-        "No revision bump when already fully expanded"
-    );
+    assert_eq!(rev_before, rev_after, "No revision bump when already fully expanded");
 }
 
 #[test]
@@ -201,10 +191,7 @@ fn collapse_subtree_noop_no_revision_bump() {
     hts.collapse_subtree_by_id(1);
     let rev_after = hts.revision();
 
-    assert_eq!(
-        rev_before, rev_after,
-        "No revision bump when already fully collapsed"
-    );
+    assert_eq!(rev_before, rev_after, "No revision bump when already fully collapsed");
 }
 
 #[test]
@@ -220,9 +207,5 @@ fn revision_bumps_once_per_subtree_op() {
     hts.expand_subtree_by_id(1);
     let rev_after = hts.revision();
 
-    assert_eq!(
-        rev_after,
-        rev_before + 1,
-        "Revision bumps exactly once per subtree op"
-    );
+    assert_eq!(rev_after, rev_before + 1, "Revision bumps exactly once per subtree op");
 }

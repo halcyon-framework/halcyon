@@ -3,8 +3,10 @@
 //! The Build phase output. Contains sorted passes and resource descriptors.
 //! Immutable after construction.
 
-use super::pass::{RenderPassNode, RenderPassNodeId};
-use super::resources::ResourceDescriptor;
+use super::{
+    pass::{RenderPassNode, RenderPassNodeId},
+    resources::ResourceDescriptor,
+};
 
 /// The output of RenderGraphBuilder::build().
 ///
@@ -16,15 +18,12 @@ use super::resources::ResourceDescriptor;
 /// This is the Build phase output, consumed by Compile phase.
 pub struct RenderGraphTopology {
     /// All passes in the graph (unsorted, indexed by RenderPassNodeId).
-    pub(crate) passes: Vec<RenderPassNode>,
+    pub(crate) passes:       Vec<RenderPassNode>,
     /// Topologically sorted pass execution order.
     pub(crate) sorted_order: Vec<RenderPassNodeId>,
     /// All declared resource descriptors.
-    #[allow(
-        dead_code,
-        reason = "HAL-084 D.1 requires complete Build resource declarations"
-    )]
-    pub(crate) resources: Vec<ResourceDescriptor>,
+    #[allow(dead_code, reason = "HAL-084 D.1 requires complete Build resource declarations")]
+    pub(crate) resources:    Vec<ResourceDescriptor>,
 }
 
 impl RenderGraphTopology {
@@ -45,8 +44,6 @@ impl RenderGraphTopology {
 
     /// Iterate over passes in execution order.
     pub fn passes_in_order(&self) -> impl Iterator<Item = &RenderPassNode> {
-        self.sorted_order
-            .iter()
-            .filter_map(|id| self.passes.get(id.0 as usize))
+        self.sorted_order.iter().filter_map(|id| self.passes.get(id.0 as usize))
     }
 }

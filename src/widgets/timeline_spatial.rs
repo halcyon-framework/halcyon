@@ -1,25 +1,25 @@
 use std::collections::HashMap;
 
-use crate::core::math::{Point, RectF};
-use crate::engines::route_geometry::{
-    RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
-};
-use crate::engines::temporal::{
-    ArrowDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, MarkerStyle,
-    RowGeometry, TemporalFrameSnapshot, TimeGeometryEngine, TimeGeometryResolution,
-};
-use crate::model::canvas::{WorldPoint, WorldRect};
-use crate::model::spatial::{
-    SpatialAdapter, SpatialAxisOrientation, SpatialCoordinateMode, SpatialHitPriority,
-    SpatialHitRegion, SpatialIntent, SpatialItem, SpatialItemId, SpatialItemRole,
-    SpatialPointerFacts, SpatialPrimitive, SpatialProjection, SpatialProjectionError,
-    SpatialProjectionRevision, SpatialRoutePlan, SpatialStrokeRole, SpatialViewportState,
-    SpatialVisualPolicy,
-};
-use crate::model::time::{TimeRange, Timestamp};
-use crate::renderer::path::Path;
-use crate::widgets::timeline_canvas::{
-    ARROW_HEAD, ARROW_STUB, BAR_MARGIN, LANE_GAP, MARKER_GLYPH, interval_paint_rect,
+use crate::{
+    core::math::{Point, RectF},
+    engines::{
+        route_geometry::{RouteDirection, RouteEndpoint, RouteParams, route_right_angle},
+        temporal::{
+            ArrowDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, MarkerStyle, RowGeometry, TemporalFrameSnapshot, TimeGeometryEngine,
+            TimeGeometryResolution,
+        },
+    },
+    model::{
+        canvas::{WorldPoint, WorldRect},
+        spatial::{
+            SpatialAdapter, SpatialAxisOrientation, SpatialCoordinateMode, SpatialHitPriority, SpatialHitRegion, SpatialIntent, SpatialItem, SpatialItemId,
+            SpatialItemRole, SpatialPointerFacts, SpatialPrimitive, SpatialProjection, SpatialProjectionError, SpatialProjectionRevision, SpatialRoutePlan,
+            SpatialStrokeRole, SpatialViewportState, SpatialVisualPolicy,
+        },
+        time::{TimeRange, Timestamp},
+    },
+    renderer::path::Path,
+    widgets::timeline_canvas::{ARROW_HEAD, ARROW_STUB, BAR_MARGIN, LANE_GAP, MARKER_GLYPH, interval_paint_rect},
 };
 
 const FREE_ROW_KIND: u64 = 1;
@@ -48,42 +48,26 @@ const MARKER_HIT_TOLERANCE: f64 = 3.0;
 pub enum TimelineProjectionKey {
     FreeRow,
     Row(u64),
-    Lane {
-        row: u64,
-        lane: u8,
-    },
-    Band {
-        index: usize,
-        row: u64,
-    },
+    Lane { row: u64, lane: u8 },
+    Band { index: usize, row: u64 },
     GridLine(usize),
     NonWorkingSpan(usize),
-    Interval {
-        id: IntervalId,
-        layer: IntervalLayer,
-    },
-    Marker {
-        index: usize,
-        ts: Timestamp,
-    },
-    Arrow {
-        index: usize,
-        from: IntervalId,
-        to: IntervalId,
-    },
+    Interval { id: IntervalId, layer: IntervalLayer },
+    Marker { index: usize, ts: Timestamp },
+    Arrow { index: usize, from: IntervalId, to: IntervalId },
     Now,
 }
 
 /// Immutable Timeline snapshot consumed by `TimelineSpatialAdapter`.
 #[derive(Debug, Clone)]
 pub struct TimelineSpatialSnapshot {
-    pub revision: SpatialProjectionRevision,
-    pub canvas_rect: RectF,
-    pub resolution: TimeGeometryResolution,
-    pub frame: TemporalFrameSnapshot,
-    pub geometry: TimeGeometryEngine,
-    pub rows: Vec<RowGeometry>,
-    pub lanes: Vec<u8>,
+    pub revision:        SpatialProjectionRevision,
+    pub canvas_rect:     RectF,
+    pub resolution:      TimeGeometryResolution,
+    pub frame:           TemporalFrameSnapshot,
+    pub geometry:        TimeGeometryEngine,
+    pub rows:            Vec<RowGeometry>,
+    pub lanes:           Vec<u8>,
     pub row_lane_counts: Vec<(u64, u8)>,
 }
 
@@ -102,12 +86,12 @@ pub struct TimelineProjectionContext {
 pub enum TimelineProjectionIntent {
     HoverChanged {
         previous: Option<TimelineProjectionKey>,
-        current: Option<TimelineProjectionKey>,
+        current:  Option<TimelineProjectionKey>,
     },
     Press {
-        key: Option<TimelineProjectionKey>,
+        key:         Option<TimelineProjectionKey>,
         surface_pos: WorldPoint,
-        screen_pos: Point,
+        screen_pos:  Point,
     },
 }
 
@@ -161,15 +145,7 @@ impl TimelineSpatialSnapshot {
         lanes: Vec<u8>,
     ) -> Self {
         let row_lane_counts = row_lane_counts(&frame, &lanes);
-        let revision = derive_timeline_revision(
-            canvas_rect,
-            &resolution,
-            &frame,
-            &geometry,
-            &rows,
-            &lanes,
-            &row_lane_counts,
-        );
+        let revision = derive_timeline_revision(canvas_rect, &resolution, &frame, &geometry, &rows, &lanes, &row_lane_counts);
         Self {
             revision,
             canvas_rect,
@@ -229,27 +205,18 @@ impl SpatialAdapter for TimelineSpatialAdapter {
         )
     }
 
-    fn translate_intent(
-        &self,
-        intent: &SpatialIntent,
-        context: &Self::Context,
-    ) -> Option<Self::DomainIntent> {
+    fn translate_intent(&self, intent: &SpatialIntent, context: &Self::Context) -> Option<Self::DomainIntent> {
         match intent {
-            SpatialIntent::HoverChanged { previous, current } => {
-                Some(TimelineProjectionIntent::HoverChanged {
-                    previous: previous.and_then(|id| context.key_for(id)),
-                    current: current.and_then(|id| context.key_for(id)),
-                })
-            }
+            SpatialIntent::HoverChanged { previous, current } => Some(TimelineProjectionIntent::HoverChanged {
+                previous: previous.and_then(|id| context.key_for(id)),
+                current:  current.and_then(|id| context.key_for(id)),
+            }),
             SpatialIntent::Press(SpatialPointerFacts {
-                item,
-                surface_pos,
-                screen_pos,
-                ..
+                item, surface_pos, screen_pos, ..
             }) => Some(TimelineProjectionIntent::Press {
-                key: item.and_then(|id| context.key_for(id)),
+                key:         item.and_then(|id| context.key_for(id)),
                 surface_pos: *surface_pos,
-                screen_pos: *screen_pos,
+                screen_pos:  *screen_pos,
             }),
             _ => None,
         }
@@ -259,10 +226,10 @@ impl SpatialAdapter for TimelineSpatialAdapter {
 fn push_rows_and_lanes(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>) {
     if snapshot.rows.is_empty() {
         items.push(SpatialItem {
-            id: timeline_spatial_id(TimelineProjectionKey::FreeRow),
-            role: SpatialItemRole::Surface,
-            bounds: rect_to_world(snapshot.canvas_rect),
-            z_order: SURFACE_Z,
+            id:         timeline_spatial_id(TimelineProjectionKey::FreeRow),
+            role:       SpatialItemRole::Surface,
+            bounds:     rect_to_world(snapshot.canvas_rect),
+            z_order:    SURFACE_Z,
             primitives: vec![SpatialPrimitive::Rect(rect_to_world(snapshot.canvas_rect))],
         });
         for &(row, lane_count) in &snapshot.row_lane_counts {
@@ -283,17 +250,12 @@ fn push_rows_and_lanes(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<Spati
     }
 
     for row in &snapshot.rows {
-        let row_rect = RectF::new(
-            snapshot.canvas_rect.x,
-            snapshot.canvas_rect.y + row.y,
-            snapshot.canvas_rect.width,
-            row.height,
-        );
+        let row_rect = RectF::new(snapshot.canvas_rect.x, snapshot.canvas_rect.y + row.y, snapshot.canvas_rect.width, row.height);
         items.push(SpatialItem {
-            id: timeline_spatial_id(TimelineProjectionKey::Row(row.id)),
-            role: SpatialItemRole::Container,
-            bounds: rect_to_world(row_rect),
-            z_order: ROW_Z,
+            id:         timeline_spatial_id(TimelineProjectionKey::Row(row.id)),
+            role:       SpatialItemRole::Container,
+            bounds:     rect_to_world(row_rect),
+            z_order:    ROW_Z,
             primitives: vec![SpatialPrimitive::Rect(rect_to_world(row_rect))],
         });
         let lane_count = snapshot.lane_count(row.id);
@@ -312,39 +274,25 @@ fn push_rows_and_lanes(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<Spati
     }
 }
 
-fn push_lane_item(
-    items: &mut Vec<SpatialItem>,
-    key: TimelineProjectionKey,
-    row_y: f32,
-    row_h: f32,
-    x0: f32,
-    x1: f32,
-    lane: u8,
-    lane_count: u8,
-) {
+fn push_lane_item(items: &mut Vec<SpatialItem>, key: TimelineProjectionKey, row_y: f32, row_h: f32, x0: f32, x1: f32, lane: u8, lane_count: u8) {
     let rect = interval_paint_rect(x0, x1, row_y, row_h, lane, lane_count, BAR_MARGIN, LANE_GAP);
     items.push(SpatialItem {
-        id: timeline_spatial_id(key),
-        role: SpatialItemRole::Container,
-        bounds: rect_to_world(rect),
-        z_order: LANE_Z,
+        id:         timeline_spatial_id(key),
+        role:       SpatialItemRole::Container,
+        bounds:     rect_to_world(rect),
+        z_order:    LANE_Z,
         primitives: vec![SpatialPrimitive::Rect(rect_to_world(rect))],
     });
 }
 
 fn push_non_working_spans(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>) {
     for (index, &(x0, x1)) in snapshot.resolution.non_working.iter().enumerate() {
-        let rect = RectF::new(
-            snapshot.canvas_rect.x + x0,
-            snapshot.canvas_rect.y,
-            (x1 - x0).max(1.0),
-            snapshot.canvas_rect.height,
-        );
+        let rect = RectF::new(snapshot.canvas_rect.x + x0, snapshot.canvas_rect.y, (x1 - x0).max(1.0), snapshot.canvas_rect.height);
         items.push(SpatialItem {
-            id: timeline_spatial_id(TimelineProjectionKey::NonWorkingSpan(index)),
-            role: SpatialItemRole::Background,
-            bounds: rect_to_world(rect),
-            z_order: BACKGROUND_Z,
+            id:         timeline_spatial_id(TimelineProjectionKey::NonWorkingSpan(index)),
+            role:       SpatialItemRole::Background,
+            bounds:     rect_to_world(rect),
+            z_order:    BACKGROUND_Z,
             primitives: vec![SpatialPrimitive::Rect(rect_to_world(rect))],
         });
     }
@@ -359,13 +307,10 @@ fn push_bands(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>) 
         let x1 = snapshot.canvas_rect.x + snapshot.geometry.x_of(band.range.end);
         let rect = RectF::new(x0, row_y, (x1 - x0).max(1.0), row_h);
         items.push(SpatialItem {
-            id: timeline_spatial_id(TimelineProjectionKey::Band {
-                index,
-                row: band.row,
-            }),
-            role: SpatialItemRole::Background,
-            bounds: rect_to_world(rect),
-            z_order: BACKGROUND_Z,
+            id:         timeline_spatial_id(TimelineProjectionKey::Band { index, row: band.row }),
+            role:       SpatialItemRole::Background,
+            bounds:     rect_to_world(rect),
+            z_order:    BACKGROUND_Z,
             primitives: vec![SpatialPrimitive::Rect(rect_to_world(rect))],
         });
     }
@@ -373,31 +318,22 @@ fn push_bands(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>) 
 
 fn push_gridlines(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>) {
     for (index, gx) in snapshot.resolution.gridlines.iter().copied().enumerate() {
-        let rect = RectF::new(
-            snapshot.canvas_rect.x + gx,
-            snapshot.canvas_rect.y,
-            1.0,
-            snapshot.canvas_rect.height,
-        );
+        let rect = RectF::new(snapshot.canvas_rect.x + gx, snapshot.canvas_rect.y, 1.0, snapshot.canvas_rect.height);
         items.push(SpatialItem {
-            id: timeline_spatial_id(TimelineProjectionKey::GridLine(index)),
-            role: SpatialItemRole::Guide,
-            bounds: rect_to_world(rect),
-            z_order: GUIDE_Z,
+            id:         timeline_spatial_id(TimelineProjectionKey::GridLine(index)),
+            role:       SpatialItemRole::Guide,
+            bounds:     rect_to_world(rect),
+            z_order:    GUIDE_Z,
             primitives: vec![SpatialPrimitive::Line {
-                from: WorldPoint::new(rect.x as f64, rect.y as f64),
-                to: WorldPoint::new(rect.x as f64, (rect.y + rect.height) as f64),
+                from:   WorldPoint::new(rect.x as f64, rect.y as f64),
+                to:     WorldPoint::new(rect.x as f64, (rect.y + rect.height) as f64),
                 stroke: SpatialStrokeRole::Default,
             }],
         });
     }
 }
 
-fn push_intervals(
-    snapshot: &TimelineSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_intervals(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for (index, interval) in snapshot.frame.intervals.iter().enumerate() {
         let Some((row_y, row_h)) = snapshot.row_rect(interval.row) else {
             continue;
@@ -408,7 +344,7 @@ fn push_intervals(
         let lane_count = snapshot.lane_count(interval.row);
         let bar = interval_paint_rect(x0, x1, row_y, row_h, lane, lane_count, BAR_MARGIN, LANE_GAP);
         let id = timeline_spatial_id(TimelineProjectionKey::Interval {
-            id: interval.id,
+            id:    interval.id,
             layer: interval.layer,
         });
 
@@ -452,11 +388,7 @@ fn push_intervals(
     }
 }
 
-fn push_arrows(
-    snapshot: &TimelineSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    routes: &mut HashMap<SpatialItemId, SpatialRoutePlan>,
-) {
+fn push_arrows(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>, routes: &mut HashMap<SpatialItemId, SpatialRoutePlan>) {
     for (index, arrow) in snapshot.frame.arrows.iter().enumerate() {
         let Some(plan) = timeline_arrow_route_plan(snapshot, arrow) else {
             continue;
@@ -477,83 +409,48 @@ fn push_arrows(
     }
 }
 
-pub(crate) fn timeline_arrow_route_plan(
-    snapshot: &TimelineSpatialSnapshot,
-    arrow: &ArrowDescriptor,
-) -> Option<SpatialRoutePlan> {
+pub(crate) fn timeline_arrow_route_plan(snapshot: &TimelineSpatialSnapshot, arrow: &ArrowDescriptor) -> Option<SpatialRoutePlan> {
     let (from, to) = arrow_endpoints(snapshot, arrow)?;
     Some(SpatialRoutePlan::RightAngle(route_right_angle(
         from,
         to,
         RouteParams {
-            stub: ARROW_STUB,
+            stub:        ARROW_STUB,
             head_length: ARROW_HEAD,
         },
     )))
 }
 
-fn push_markers(
-    snapshot: &TimelineSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_markers(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for (index, marker) in snapshot.frame.markers.iter().enumerate() {
         let x = snapshot.canvas_rect.x + snapshot.geometry.x_of(marker.ts);
-        let id = timeline_spatial_id(TimelineProjectionKey::Marker {
-            index,
-            ts: marker.ts,
-        });
+        let id = timeline_spatial_id(TimelineProjectionKey::Marker { index, ts: marker.ts });
         let line = SpatialPrimitive::Line {
-            from: WorldPoint::new(x as f64, snapshot.canvas_rect.y as f64),
-            to: WorldPoint::new(
-                x as f64,
-                (snapshot.canvas_rect.y + snapshot.canvas_rect.height) as f64,
-            ),
+            from:   WorldPoint::new(x as f64, snapshot.canvas_rect.y as f64),
+            to:     WorldPoint::new(x as f64, (snapshot.canvas_rect.y + snapshot.canvas_rect.height) as f64),
             stroke: SpatialStrokeRole::Default,
         };
         let mut primitives = vec![line];
         let bounds = match marker.style {
-            MarkerStyle::VerticalLine => {
-                RectF::new(x, snapshot.canvas_rect.y, 1.0, snapshot.canvas_rect.height)
-            }
+            MarkerStyle::VerticalLine => RectF::new(x, snapshot.canvas_rect.y, 1.0, snapshot.canvas_rect.height),
             MarkerStyle::Diamond => {
                 let half = MARKER_GLYPH / 2.0;
                 let center = Point::new(x + 0.5, snapshot.canvas_rect.y + 1.0 + half);
-                primitives.push(SpatialPrimitive::Path(diamond_path(
-                    center.x, center.y, half,
-                )));
-                RectF::new(
-                    x - half,
-                    snapshot.canvas_rect.y,
-                    half * 2.0 + 1.0,
-                    MARKER_GLYPH + 2.0,
-                )
+                primitives.push(SpatialPrimitive::Path(diamond_path(center.x, center.y, half)));
+                RectF::new(x - half, snapshot.canvas_rect.y, half * 2.0 + 1.0, MARKER_GLYPH + 2.0)
             }
             MarkerStyle::Flag => {
                 let mut path = Path::new();
                 path.move_to(x + 1.0, snapshot.canvas_rect.y + 1.0);
-                path.line_to(
-                    x + 1.0 + MARKER_GLYPH,
-                    snapshot.canvas_rect.y + 1.0 + MARKER_GLYPH * 0.4,
-                );
+                path.line_to(x + 1.0 + MARKER_GLYPH, snapshot.canvas_rect.y + 1.0 + MARKER_GLYPH * 0.4);
                 path.line_to(x + 1.0, snapshot.canvas_rect.y + 1.0 + MARKER_GLYPH * 0.8);
                 path.close();
                 primitives.push(SpatialPrimitive::Path(path));
-                RectF::new(
-                    x,
-                    snapshot.canvas_rect.y,
-                    MARKER_GLYPH + 2.0,
-                    MARKER_GLYPH + 2.0,
-                )
+                RectF::new(x, snapshot.canvas_rect.y, MARKER_GLYPH + 2.0, MARKER_GLYPH + 2.0)
             }
         };
         if marker.label.is_some() {
-            primitives.push(SpatialPrimitive::TextBounds(rect_to_world(RectF::new(
-                x + 3.0,
-                snapshot.canvas_rect.y + 2.0,
-                MARKER_GLYPH * 2.0,
-                MARKER_GLYPH,
-            ))));
+            primitives.push(SpatialPrimitive::TextBounds(rect_to_world(RectF::new(x + 3.0, snapshot.canvas_rect.y + 2.0, MARKER_GLYPH * 2.0, MARKER_GLYPH))));
         }
         items.push(SpatialItem {
             id,
@@ -579,20 +476,15 @@ fn push_now_marker(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialIt
     let Some(now_x) = snapshot.resolution.now_x else {
         return;
     };
-    let rect = RectF::new(
-        snapshot.canvas_rect.x + now_x,
-        snapshot.canvas_rect.y,
-        2.0,
-        snapshot.canvas_rect.height,
-    );
+    let rect = RectF::new(snapshot.canvas_rect.x + now_x, snapshot.canvas_rect.y, 2.0, snapshot.canvas_rect.height);
     items.push(SpatialItem {
-        id: timeline_spatial_id(TimelineProjectionKey::Now),
-        role: SpatialItemRole::Guide,
-        bounds: rect_to_world(rect),
-        z_order: NOW_Z,
+        id:         timeline_spatial_id(TimelineProjectionKey::Now),
+        role:       SpatialItemRole::Guide,
+        bounds:     rect_to_world(rect),
+        z_order:    NOW_Z,
         primitives: vec![SpatialPrimitive::Line {
-            from: WorldPoint::new(rect.x as f64, rect.y as f64),
-            to: WorldPoint::new(rect.x as f64, (rect.y + rect.height) as f64),
+            from:   WorldPoint::new(rect.x as f64, rect.y as f64),
+            to:     WorldPoint::new(rect.x as f64, (rect.y + rect.height) as f64),
             stroke: SpatialStrokeRole::Default,
         }],
     });
@@ -622,10 +514,7 @@ impl TimelineSpatialSnapshot {
     }
 }
 
-fn arrow_endpoints(
-    snapshot: &TimelineSpatialSnapshot,
-    arrow: &ArrowDescriptor,
-) -> Option<(RouteEndpoint, RouteEndpoint)> {
+fn arrow_endpoints(snapshot: &TimelineSpatialSnapshot, arrow: &ArrowDescriptor) -> Option<(RouteEndpoint, RouteEndpoint)> {
     let from_descriptor = snapshot.frame.interval(arrow.from)?;
     let to_descriptor = snapshot.frame.interval(arrow.to)?;
     let from_index = snapshot.frame.index_of(arrow.from)?;
@@ -661,7 +550,7 @@ fn arrow_endpoints(
                 },
                 from_bar.y + from_bar.height / 2.0,
             ),
-            dir: match arrow.from_edge {
+            dir:   match arrow.from_edge {
                 IntervalEdge::Start => RouteDirection::Left,
                 IntervalEdge::End => RouteDirection::Right,
             },
@@ -674,7 +563,7 @@ fn arrow_endpoints(
                 },
                 to_bar.y + to_bar.height / 2.0,
             ),
-            dir: match arrow.to_edge {
+            dir:   match arrow.to_edge {
                 IntervalEdge::Start => RouteDirection::Left,
                 IntervalEdge::End => RouteDirection::Right,
             },
@@ -690,17 +579,10 @@ fn timeline_projection_keys(snapshot: &TimelineSpatialSnapshot) -> Vec<TimelineP
             keys.extend((0..lane_count).map(|lane| TimelineProjectionKey::Lane { row, lane }));
         }
     } else {
-        keys.extend(
-            snapshot
-                .rows
-                .iter()
-                .map(|row| TimelineProjectionKey::Row(row.id)),
-        );
+        keys.extend(snapshot.rows.iter().map(|row| TimelineProjectionKey::Row(row.id)));
         for row in &snapshot.rows {
             let lane_count = snapshot.lane_count(row.id);
-            keys.extend(
-                (0..lane_count).map(|lane| TimelineProjectionKey::Lane { row: row.id, lane }),
-            );
+            keys.extend((0..lane_count).map(|lane| TimelineProjectionKey::Lane { row: row.id, lane }));
         }
     }
     keys.extend(
@@ -709,10 +591,7 @@ fn timeline_projection_keys(snapshot: &TimelineSpatialSnapshot) -> Vec<TimelineP
             .bands
             .iter()
             .enumerate()
-            .map(|(index, band)| TimelineProjectionKey::Band {
-                index,
-                row: band.row,
-            }),
+            .map(|(index, band)| TimelineProjectionKey::Band { index, row: band.row }),
     );
     keys.extend(
         snapshot
@@ -730,39 +609,23 @@ fn timeline_projection_keys(snapshot: &TimelineSpatialSnapshot) -> Vec<TimelineP
             .enumerate()
             .map(|(index, _)| TimelineProjectionKey::NonWorkingSpan(index)),
     );
-    keys.extend(
-        snapshot
-            .frame
-            .intervals
-            .iter()
-            .map(|interval| TimelineProjectionKey::Interval {
-                id: interval.id,
-                layer: interval.layer,
-            }),
-    );
+    keys.extend(snapshot.frame.intervals.iter().map(|interval| TimelineProjectionKey::Interval {
+        id:    interval.id,
+        layer: interval.layer,
+    }));
     keys.extend(
         snapshot
             .frame
             .markers
             .iter()
             .enumerate()
-            .map(|(index, marker)| TimelineProjectionKey::Marker {
-                index,
-                ts: marker.ts,
-            }),
+            .map(|(index, marker)| TimelineProjectionKey::Marker { index, ts: marker.ts }),
     );
-    keys.extend(
-        snapshot
-            .frame
-            .arrows
-            .iter()
-            .enumerate()
-            .map(|(index, arrow)| TimelineProjectionKey::Arrow {
-                index,
-                from: arrow.from,
-                to: arrow.to,
-            }),
-    );
+    keys.extend(snapshot.frame.arrows.iter().enumerate().map(|(index, arrow)| TimelineProjectionKey::Arrow {
+        index,
+        from: arrow.from,
+        to: arrow.to,
+    }));
     if snapshot.resolution.now_x.is_some() {
         keys.push(TimelineProjectionKey::Now);
     }
@@ -788,21 +651,11 @@ fn timeline_spatial_id(key: TimelineProjectionKey) -> SpatialItemId {
         TimelineProjectionKey::Row(row) => mix_timeline_projection_id(ROW_KIND, row),
         TimelineProjectionKey::Lane { row, lane } => mix_many(LANE_KIND, &[row, u64::from(lane)]),
         TimelineProjectionKey::Band { index, row } => mix_many(BAND_KIND, &[index as u64, row]),
-        TimelineProjectionKey::GridLine(index) => {
-            mix_timeline_projection_id(GRID_KIND, index as u64)
-        }
-        TimelineProjectionKey::NonWorkingSpan(index) => {
-            mix_timeline_projection_id(NON_WORKING_KIND, index as u64)
-        }
-        TimelineProjectionKey::Interval { id, layer } => {
-            mix_many(INTERVAL_KIND, &[id.0, interval_layer_discriminator(layer)])
-        }
-        TimelineProjectionKey::Marker { index, ts } => {
-            mix_many(MARKER_KIND, &[index as u64, ts.0 as u64])
-        }
-        TimelineProjectionKey::Arrow { index, from, to } => {
-            mix_many(ARROW_KIND, &[index as u64, from.0, to.0])
-        }
+        TimelineProjectionKey::GridLine(index) => mix_timeline_projection_id(GRID_KIND, index as u64),
+        TimelineProjectionKey::NonWorkingSpan(index) => mix_timeline_projection_id(NON_WORKING_KIND, index as u64),
+        TimelineProjectionKey::Interval { id, layer } => mix_many(INTERVAL_KIND, &[id.0, interval_layer_discriminator(layer)]),
+        TimelineProjectionKey::Marker { index, ts } => mix_many(MARKER_KIND, &[index as u64, ts.0 as u64]),
+        TimelineProjectionKey::Arrow { index, from, to } => mix_many(ARROW_KIND, &[index as u64, from.0, to.0]),
         TimelineProjectionKey::Now => mix_timeline_projection_id(NOW_KIND, 0),
     };
     if value == 0 {
@@ -828,12 +681,7 @@ fn interval_layer_discriminator(layer: IntervalLayer) -> u64 {
 }
 
 fn rect_to_world(rect: RectF) -> WorldRect {
-    WorldRect::new(
-        rect.x as f64,
-        rect.y as f64,
-        rect.width as f64,
-        rect.height as f64,
-    )
+    WorldRect::new(rect.x as f64, rect.y as f64, rect.width as f64, rect.height as f64)
 }
 
 fn diamond_path(center_x: f32, center_y: f32, half: f32) -> Path {
@@ -887,13 +735,7 @@ fn derive_timeline_revision(
         value = mix_revision(value, x0.to_bits() as u64);
         value = mix_revision(value, x1.to_bits() as u64);
     }
-    value = mix_revision(
-        value,
-        resolution
-            .now_x
-            .map(|x| x.to_bits() as u64)
-            .unwrap_or(u64::MAX),
-    );
+    value = mix_revision(value, resolution.now_x.map(|x| x.to_bits() as u64).unwrap_or(u64::MAX));
     value = mix_revision(value, geometry.anchor().0 as u64);
     value = mix_revision(value, time_scale_discriminator(geometry.scale()));
     value = mix_revision(value, geometry.px_per_unit().to_bits() as u64);

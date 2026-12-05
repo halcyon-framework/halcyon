@@ -28,15 +28,19 @@
 //!
 //! Run with: cargo run --release --example renderer_opacity_reference
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::Label;
-use halcyon::utils::id::WidgetInternalId;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, RoundedCorners},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::Label,
+    utils::id::WidgetInternalId,
+};
 
 // Layout constants
 const CELL_SIZE: f32 = 80.0;
@@ -74,9 +78,7 @@ fn main() {
     let window_width = PADDING * 2.0 + ROW_LABEL_WIDTH + (CELL_SIZE + CELL_GAP) * 5.0;
     let window_height = PADDING * 2.0 + COL_HEADER_HEIGHT + (CELL_SIZE + CELL_GAP) * 4.0 + 60.0;
 
-    let app = App::new(
-        AppConfig::new("Renderer Opacity Reference").with_size(window_width, window_height),
-    );
+    let app = App::new(AppConfig::new("Renderer Opacity Reference").with_size(window_width, window_height));
     app.run(OpacityReferenceScreen::new());
 }
 
@@ -86,9 +88,7 @@ struct OpacityReferenceScreen {
 
 impl OpacityReferenceScreen {
     fn new() -> Self {
-        Self {
-            placeholder: Label::new(""),
-        }
+        Self { placeholder: Label::new("") }
     }
 }
 
@@ -109,9 +109,7 @@ struct OpacityReferenceWidget {
 
 impl OpacityReferenceWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 
     /// Draw a single cell at the given row/column with the specified alpha
@@ -134,23 +132,12 @@ impl OpacityReferenceWidget {
             1 => {
                 // Row B: RoundedRect (path pipeline with radius)
                 let radius = 8.0;
-                cx.scene.push_rounded_rect(
-                    cell_rect,
-                    fg_color,
-                    RoundedCorners::uniform(radius),
-                    2,
-                    cx.scene_key,
-                );
+                cx.scene
+                    .push_rounded_rect(cell_rect, fg_color, RoundedCorners::uniform(radius), 2, cx.scene_key);
             }
             2 => {
                 // Row C: Path (zero-radius rounded rect = square via path pipeline)
-                cx.scene.push_rounded_rect(
-                    cell_rect,
-                    fg_color,
-                    RoundedCorners::uniform(0.0),
-                    2,
-                    cx.scene_key,
-                );
+                cx.scene.push_rounded_rect(cell_rect, fg_color, RoundedCorners::uniform(0.0), 2, cx.scene_key);
             }
             3 => {
                 // Row D: Text glyphs - fill entire cell with text
@@ -161,14 +148,7 @@ impl OpacityReferenceWidget {
                     let font_size = 32.0;
                     let text_y = y + CELL_SIZE / 2.0 - font_size / 2.0;
                     let text_x = x + 8.0;
-                    cx.scene.push_text_probe(
-                        (text_x, text_y),
-                        text,
-                        font_size,
-                        fg_color,
-                        2,
-                        cx.scene_key,
-                    );
+                    cx.scene.push_text_probe((text_x, text_y), text, font_size, fg_color, 2, cx.scene_key);
                 }
             }
             _ => {}
@@ -182,14 +162,7 @@ impl OpacityReferenceWidget {
             let label_x = x + 4.0;
             // Label uses the same alpha as the cell content
             let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-            cx.scene.push_text_probe(
-                (label_x, label_y),
-                &label,
-                11.0,
-                label_color,
-                3,
-                cx.scene_key,
-            );
+            cx.scene.push_text_probe((label_x, label_y), &label, 11.0, label_color, 3, cx.scene_key);
         }
     }
 }
@@ -204,12 +177,7 @@ impl WidgetDowncast for OpacityReferenceWidget {
 }
 
 impl Widget for OpacityReferenceWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -227,20 +195,14 @@ impl Widget for OpacityReferenceWidget {
                 let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
                 let y = PADDING;
                 let header = format!("a={:.2}", alpha);
-                cx.scene
-                    .push_text_probe((x, y), &header, 12.0, Color::WHITE, 1, cx.scene_key);
+                cx.scene.push_text_probe((x, y), &header, 12.0, Color::WHITE, 1, cx.scene_key);
             }
 
             // Row labels
             for (row, &name) in ROW_NAMES.iter().enumerate() {
                 let x = PADDING;
-                let y = PADDING
-                    + COL_HEADER_HEIGHT
-                    + row as f32 * (CELL_SIZE + CELL_GAP)
-                    + CELL_SIZE / 2.0
-                    - 6.0;
-                cx.scene
-                    .push_text_probe((x, y), name, 12.0, Color::WHITE, 1, cx.scene_key);
+                let y = PADDING + COL_HEADER_HEIGHT + row as f32 * (CELL_SIZE + CELL_GAP) + CELL_SIZE / 2.0 - 6.0;
+                cx.scene.push_text_probe((x, y), name, 12.0, Color::WHITE, 1, cx.scene_key);
             }
         }
 
@@ -255,14 +217,8 @@ impl Widget for OpacityReferenceWidget {
         #[cfg(debug_assertions)]
         {
             let footer_y = rect.height - 40.0;
-            cx.scene.push_text_probe(
-                (PADDING, footer_y),
-                "All rows should appear identical at each alpha level.",
-                12.0,
-                Color::WHITE,
-                1,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_text_probe((PADDING, footer_y), "All rows should appear identical at each alpha level.", 12.0, Color::WHITE, 1, cx.scene_key);
             cx.scene.push_text_probe(
                 (PADDING, footer_y + 16.0),
                 "Mismatch = alpha handling bug in that pipeline.",

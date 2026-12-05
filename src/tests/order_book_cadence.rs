@@ -1,8 +1,12 @@
-use crate::core::widget::{UpdateContext, Widget};
-use crate::model::order_book::{BookLevel, BookSide, LevelClassification};
-use crate::plot::MarketDetailLink;
-use crate::widgets::aligned_order_book::AlignedOrderBook;
-use crate::widgets::order_book::{OrderBook, OrderBookUpdate, PriceDirection};
+use crate::{
+    core::widget::{UpdateContext, Widget},
+    model::order_book::{BookLevel, BookSide, LevelClassification},
+    plot::MarketDetailLink,
+    widgets::{
+        aligned_order_book::AlignedOrderBook,
+        order_book::{OrderBook, OrderBookUpdate, PriceDirection},
+    },
+};
 
 fn side(price: f64, quantity: f64) -> BookSide {
     BookSide {
@@ -23,12 +27,12 @@ fn side_with_quantities(base_price: f64, quantities: &[f64]) -> BookSide {
             .iter()
             .enumerate()
             .map(|(index, quantity)| BookLevel {
-                price: base_price + index as f64,
-                quantity: *quantity,
-                cumulative: quantities[..=index].iter().sum(),
-                order_count: None,
+                price:          base_price + index as f64,
+                quantity:       *quantity,
+                cumulative:     quantities[..=index].iter().sum(),
+                order_count:    None,
                 classification: LevelClassification::Normal,
-                metadata: Vec::new(),
+                metadata:       Vec::new(),
             })
             .collect(),
     }
@@ -36,8 +40,7 @@ fn side_with_quantities(base_price: f64, quantities: &[f64]) -> BookSide {
 
 #[test]
 fn aligned_order_book_idle_receiver_is_update_work_not_animation() {
-    let (mut book, _tx) =
-        AlignedOrderBook::new(MarketDetailLink::new(90.0, 110.0)).with_update_channel();
+    let (mut book, _tx) = AlignedOrderBook::new(MarketDetailLink::new(90.0, 110.0)).with_update_channel();
     let mut update = UpdateContext::new(None);
 
     assert!(book.needs_update());
@@ -50,8 +53,7 @@ fn aligned_order_book_idle_receiver_is_update_work_not_animation() {
 
 #[test]
 fn aligned_order_book_coalesces_a_burst_into_one_visible_paint_change() {
-    let (mut book, tx) =
-        AlignedOrderBook::new(MarketDetailLink::new(90.0, 110.0)).with_update_channel();
+    let (mut book, tx) = AlignedOrderBook::new(MarketDetailLink::new(90.0, 110.0)).with_update_channel();
     let mut update = UpdateContext::new(None);
     book.project_viewport_for_test(300.0, 200.0);
 
@@ -65,19 +67,11 @@ fn aligned_order_book_coalesces_a_burst_into_one_visible_paint_change() {
 
     update.begin_widget_update();
     book.update(1.0 / 120.0, &mut update);
-    assert_eq!(
-        update.take_widget_invalidations(),
-        (true, false, false),
-        "the final visible snapshot is projected once and invalidates only paint"
-    );
+    assert_eq!(update.take_widget_invalidations(), (true, false, false), "the final visible snapshot is projected once and invalidates only paint");
 
     update.begin_widget_update();
     book.update(0.0, &mut update);
-    assert_eq!(
-        update.take_widget_invalidations(),
-        (false, false, false),
-        "an idle channel does not regenerate paint"
-    );
+    assert_eq!(update.take_widget_invalidations(), (false, false, false), "an idle channel does not regenerate paint");
 
     tx.send(OrderBookUpdate::Snapshot {
         bids: side(99.0, 4.0),
@@ -86,11 +80,7 @@ fn aligned_order_book_coalesces_a_burst_into_one_visible_paint_change() {
     .unwrap();
     update.begin_widget_update();
     book.update(0.0, &mut update);
-    assert_eq!(
-        update.take_widget_invalidations(),
-        (false, false, false),
-        "an identical final snapshot is not a visible change"
-    );
+    assert_eq!(update.take_widget_invalidations(), (false, false, false), "an identical final snapshot is not a visible change");
 }
 
 #[test]
@@ -118,26 +108,15 @@ fn order_book_channel_invalidates_descendant_paint_without_parent_animation() {
     }
     update.begin_widget_update();
     book.update(1.0 / 120.0, &mut update);
-    assert_eq!(
-        update.take_widget_invalidations(),
-        (true, true, false),
-        "shared row presentation changes regenerate the retained child subtree"
-    );
+    assert_eq!(update.take_widget_invalidations(), (true, true, false), "shared row presentation changes regenerate the retained child subtree");
     assert!(!book.needs_animation());
     assert!(!body.needs_animation());
 
-    tx.send(OrderBookUpdate::Bids(side_with_quantities(
-        96.0,
-        &[1.0, 1.0, 2.0, 1.0],
-    )))
-    .unwrap();
+    tx.send(OrderBookUpdate::Bids(side_with_quantities(96.0, &[1.0, 1.0, 2.0, 1.0]))).unwrap();
     update.begin_widget_update();
     book.update(1.0 / 120.0, &mut update);
     assert_eq!(update.take_widget_invalidations(), (true, true, false));
-    assert!(
-        body.needs_animation(),
-        "the row body that paints flashes owns their animation cadence"
-    );
+    assert!(body.needs_animation(), "the row body that paints flashes owns their animation cadence");
 }
 
 #[test]
@@ -149,18 +128,10 @@ fn order_book_row_count_change_requests_layout_but_identical_data_is_idle() {
     tx.send(OrderBookUpdate::Bids(bids.clone())).unwrap();
     update.begin_widget_update();
     book.update(1.0 / 120.0, &mut update);
-    assert_eq!(
-        update.take_widget_invalidations(),
-        (true, false, true),
-        "row topology changes the scrollable body extent"
-    );
+    assert_eq!(update.take_widget_invalidations(), (true, false, true), "row topology changes the scrollable body extent");
 
     tx.send(OrderBookUpdate::Bids(bids)).unwrap();
     update.begin_widget_update();
     book.update(0.0, &mut update);
-    assert_eq!(
-        update.take_widget_invalidations(),
-        (false, false, false),
-        "an identical authoritative snapshot is not a visible change"
-    );
+    assert_eq!(update.take_widget_invalidations(), (false, false, false), "an identical authoritative snapshot is not a visible change");
 }

@@ -74,30 +74,10 @@ fn assets() -> Result<Vec<FontAsset>, Box<dyn std::error::Error>> {
         ("Arial Italic.ttf", "Arial", FontWeight::Regular, true),
         ("Arial Bold Italic.ttf", "Arial", FontWeight::Bold, true),
         ("Courier New.ttf", "Courier New", FontWeight::Regular, false),
-        (
-            "Courier New Bold.ttf",
-            "Courier New",
-            FontWeight::Bold,
-            false,
-        ),
-        (
-            "Courier New Italic.ttf",
-            "Courier New",
-            FontWeight::Regular,
-            true,
-        ),
-        (
-            "Courier New Bold Italic.ttf",
-            "Courier New",
-            FontWeight::Bold,
-            true,
-        ),
-        (
-            "Arial Unicode.ttf",
-            "Arial Unicode MS",
-            FontWeight::Regular,
-            false,
-        ),
+        ("Courier New Bold.ttf", "Courier New", FontWeight::Bold, false),
+        ("Courier New Italic.ttf", "Courier New", FontWeight::Regular, true),
+        ("Courier New Bold Italic.ttf", "Courier New", FontWeight::Bold, true),
+        ("Arial Unicode.ttf", "Arial Unicode MS", FontWeight::Regular, false),
     ] {
         let id = manager.load_font_file(&format!("/System/Library/Fonts/Supplemental/{file}"))?;
         let face = manager.get_face(id).ok_or("loaded font missing")?;
@@ -108,46 +88,37 @@ fn assets() -> Result<Vec<FontAsset>, Box<dyn std::error::Error>> {
             .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
             .find_map(|n| n.to_string())
             .ok_or("font family metadata unavailable")?;
-        if actual_family != family
-            || FontWeight::from_value(parsed.weight().to_number()) != weight
-            || parsed.is_italic() != italic
-        {
+        if actual_family != family || FontWeight::from_value(parsed.weight().to_number()) != weight || parsed.is_italic() != italic {
             return Err("font metadata does not match selected role".into());
         }
         result.push(FontAsset {
             family_name: actual_family,
-            weight: face.weight,
-            italic: face.italic,
-            data: face.data.clone(),
+            weight:      face.weight,
+            italic:      face.italic,
+            data:        face.data.clone(),
         });
     }
     Ok(result)
 }
 struct Reader {
-    document: Arc<MarkdownDocument>,
+    document:    Arc<MarkdownDocument>,
     placeholder: Label,
-    observer: AppFrameObserver,
-    reported: bool,
+    observer:    AppFrameObserver,
+    reported:    bool,
 }
 impl Screen for Reader {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(20.0))));
         cx.tree.set_flex(root, FlexParams::flexible(1.0));
-        let scroll = cx.tree.add_child(
-            root,
-            Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(true)),
-            None,
-            0,
-        );
+        let scroll = cx
+            .tree
+            .add_child(root, Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(true)), None, 0);
         cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
         let reader = cx.tree.add_child(
             scroll,
             Box::new(
-                MarkdownView::new(
-                    self.document.clone(),
-                    MarkdownStyle::new("Arial", "Courier New").unwrap(),
-                )
-                .with_selection_policy(TextSelectionPolicy::Enabled),
+                MarkdownView::new(self.document.clone(), MarkdownStyle::new("Arial", "Courier New").unwrap())
+                    .with_selection_policy(TextSelectionPolicy::Enabled),
             ),
             None,
             0,
@@ -170,9 +141,11 @@ impl Screen for Reader {
         // update. This requests no tick/redraw, retains no history and emits once.
         if !self.reported {
             if let Some(receipt) = self.observer.latest() {
-                if receipt.surfaces().iter().any(|surface| {
-                    surface.output_produced() && surface.submitted() && surface.presented_called()
-                }) {
+                if receipt
+                    .surfaces()
+                    .iter()
+                    .any(|surface| surface.output_produced() && surface.submitted() && surface.presented_called())
+                {
                     eprintln!("HAL390_NATIVE_FRAME {receipt:?}");
                     self.reported = true;
                 }

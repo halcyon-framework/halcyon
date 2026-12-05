@@ -13,9 +13,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::column::ColumnModel;
-use super::column_config::ColumnConfigurationState;
-use super::data_adapter::SortSpec;
+use super::{column::ColumnModel, column_config::ColumnConfigurationState, data_adapter::SortSpec};
 
 // =============================================================================
 // ViewConfigKey — Instance-scoped identity
@@ -28,17 +26,14 @@ use super::data_adapter::SortSpec;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ViewConfigKey {
     pub app_namespace: String,
-    pub widget_type: String,
-    pub view_id: String,
+    pub widget_type:   String,
+    pub view_id:       String,
 }
 
 impl ViewConfigKey {
     /// Build the storage key string.
     pub fn storage_key(&self) -> String {
-        format!(
-            "{}:{}:{}",
-            self.app_namespace, self.widget_type, self.view_id
-        )
+        format!("{}:{}:{}", self.app_namespace, self.widget_type, self.view_id)
     }
 
     /// Check if this key enables persistence (view_id must be non-empty).
@@ -56,11 +51,11 @@ impl ViewConfigKey {
 /// `data` is `serde_json::Value` — typed deserialization happens AFTER normalization.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ViewConfigEnvelope {
-    pub schema: String,
-    pub widget_type: String,
-    pub view_id: String,
+    pub schema:         String,
+    pub widget_type:    String,
+    pub view_id:        String,
     pub structure_hash: String,
-    pub data: serde_json::Value,
+    pub data:           serde_json::Value,
 }
 
 // =============================================================================
@@ -122,8 +117,7 @@ pub fn compute_structure_hash(model: &ColumnModel) -> String {
 /// 5. Filter preferred widths and hidden/pinned sets to valid IDs only
 /// 6. Ensure at least one visible column
 pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) -> serde_json::Value {
-    let live_ids: std::collections::HashSet<u64> =
-        live_model.columns().iter().map(|c| c.id.raw()).collect();
+    let live_ids: std::collections::HashSet<u64> = live_model.columns().iter().map(|c| c.id.raw()).collect();
 
     // Extract column_order or default to empty.
     let saved_order: Vec<u64> = raw_data
@@ -132,10 +126,7 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
         .unwrap_or_default();
 
     // Keep known IDs in saved order.
-    let mut reconciled_order: Vec<u64> = saved_order
-        .into_iter()
-        .filter(|id| live_ids.contains(id))
-        .collect();
+    let mut reconciled_order: Vec<u64> = saved_order.into_iter().filter(|id| live_ids.contains(id)).collect();
 
     // Append new live columns not in saved order.
     let saved_set: std::collections::HashSet<u64> = reconciled_order.iter().copied().collect();
@@ -160,10 +151,7 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
     let pinned_left: Vec<u64> = filter_set("pinned_left");
     let pinned_right: Vec<u64> = filter_set("pinned_right");
     let mut preferred_widths = serde_json::Map::new();
-    if let Some(saved_widths) = raw_data
-        .get("preferred_widths")
-        .and_then(|value| value.as_object())
-    {
+    if let Some(saved_widths) = raw_data.get("preferred_widths").and_then(|value| value.as_object()) {
         for (raw_id, value) in saved_widths {
             let Some(id) = raw_id.parse::<u64>().ok() else {
                 continue;
@@ -176,17 +164,11 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
             }
         }
     }
-    let sort = raw_data
-        .get("sort")
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
+    let sort = raw_data.get("sort").cloned().unwrap_or(serde_json::Value::Null);
 
     // Ensure at least one visible column.
     let hidden_set: std::collections::HashSet<u64> = hidden.iter().copied().collect();
-    let visible_count = reconciled_order
-        .iter()
-        .filter(|id| !hidden_set.contains(id))
-        .count();
+    let visible_count = reconciled_order.iter().filter(|id| !hidden_set.contains(id)).count();
     let final_hidden = if visible_count == 0 {
         // Drop all hidden to make everything visible.
         Vec::new()
@@ -212,23 +194,11 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
 ///
 /// Tolerates extra unknown fields. Injects missing fields with defaults.
 pub fn normalize_json(raw: &serde_json::Value) -> serde_json::Value {
-    let column_order = raw
-        .get("column_order")
-        .cloned()
-        .unwrap_or(serde_json::json!([]));
-    let preferred_widths = raw
-        .get("preferred_widths")
-        .cloned()
-        .unwrap_or(serde_json::json!({}));
+    let column_order = raw.get("column_order").cloned().unwrap_or(serde_json::json!([]));
+    let preferred_widths = raw.get("preferred_widths").cloned().unwrap_or(serde_json::json!({}));
     let hidden = raw.get("hidden").cloned().unwrap_or(serde_json::json!([]));
-    let pinned_left = raw
-        .get("pinned_left")
-        .cloned()
-        .unwrap_or(serde_json::json!([]));
-    let pinned_right = raw
-        .get("pinned_right")
-        .cloned()
-        .unwrap_or(serde_json::json!([]));
+    let pinned_left = raw.get("pinned_left").cloned().unwrap_or(serde_json::json!([]));
+    let pinned_right = raw.get("pinned_right").cloned().unwrap_or(serde_json::json!([]));
     let sort = raw.get("sort").cloned().unwrap_or(serde_json::Value::Null);
 
     serde_json::json!({
@@ -262,11 +232,11 @@ pub fn save_column_config(model: &ColumnModel, key: &ViewConfigKey, store: &dyn 
     let canonical = normalize_json(&data_json);
 
     let envelope = ViewConfigEnvelope {
-        schema: "halcyon.view.config".to_string(),
-        widget_type: key.widget_type.clone(),
-        view_id: key.view_id.clone(),
+        schema:         "halcyon.view.config".to_string(),
+        widget_type:    key.widget_type.clone(),
+        view_id:        key.view_id.clone(),
         structure_hash: compute_structure_hash(model),
-        data: canonical,
+        data:           canonical,
     };
 
     let envelope_json = serde_json::to_value(&envelope).unwrap_or(serde_json::json!({}));
@@ -274,12 +244,7 @@ pub fn save_column_config(model: &ColumnModel, key: &ViewConfigKey, store: &dyn 
 }
 
 /// Save a requested sort preference without treating it as applied provider truth.
-pub fn save_sort_preference(
-    model: &ColumnModel,
-    spec: &SortSpec,
-    key: &ViewConfigKey,
-    store: &dyn ViewConfigStore,
-) {
+pub fn save_sort_preference(model: &ColumnModel, spec: &SortSpec, key: &ViewConfigKey, store: &dyn ViewConfigStore) {
     if !key.is_persistence_enabled() {
         return;
     }
@@ -288,11 +253,11 @@ pub fn save_sort_preference(
     let mut data = serde_json::to_value(&state).unwrap_or(serde_json::json!({}));
     data["sort"] = serde_json::to_value(spec).unwrap_or(serde_json::Value::Null);
     let envelope = ViewConfigEnvelope {
-        schema: "halcyon.view.config".to_string(),
-        widget_type: key.widget_type.clone(),
-        view_id: key.view_id.clone(),
+        schema:         "halcyon.view.config".to_string(),
+        widget_type:    key.widget_type.clone(),
+        view_id:        key.view_id.clone(),
         structure_hash: compute_structure_hash(model),
-        data: normalize_json(&data),
+        data:           normalize_json(&data),
     };
     if let Ok(value) = serde_json::to_value(envelope) {
         store.save(key, &value);
@@ -300,26 +265,16 @@ pub fn save_sort_preference(
 }
 
 /// Decode a persisted requested sort preference for provider revalidation.
-pub fn sort_preference_from_raw_json(
-    key: &ViewConfigKey,
-    raw: &serde_json::Value,
-) -> Option<SortSpec> {
+pub fn sort_preference_from_raw_json(key: &ViewConfigKey, raw: &serde_json::Value) -> Option<SortSpec> {
     let envelope = serde_json::from_value::<ViewConfigEnvelope>(raw.clone()).ok()?;
-    if envelope.schema != "halcyon.view.config"
-        || envelope.widget_type != key.widget_type
-        || envelope.view_id != key.view_id
-    {
+    if envelope.schema != "halcyon.view.config" || envelope.widget_type != key.widget_type || envelope.view_id != key.view_id {
         return None;
     }
     serde_json::from_value(envelope.data.get("sort")?.clone()).ok()
 }
 
 /// Remove only the saved sort preference while preserving column presentation.
-pub fn clear_sort_preference(
-    model: &ColumnModel,
-    key: &ViewConfigKey,
-    store: &dyn ViewConfigStore,
-) {
+pub fn clear_sort_preference(model: &ColumnModel, key: &ViewConfigKey, store: &dyn ViewConfigStore) {
     if !key.is_persistence_enabled() {
         return;
     }
@@ -327,11 +282,11 @@ pub fn clear_sort_preference(
     let mut data = serde_json::to_value(&state).unwrap_or(serde_json::json!({}));
     data["sort"] = serde_json::Value::Null;
     let envelope = ViewConfigEnvelope {
-        schema: "halcyon.view.config".to_string(),
-        widget_type: key.widget_type.clone(),
-        view_id: key.view_id.clone(),
+        schema:         "halcyon.view.config".to_string(),
+        widget_type:    key.widget_type.clone(),
+        view_id:        key.view_id.clone(),
         structure_hash: compute_structure_hash(model),
-        data: normalize_json(&data),
+        data:           normalize_json(&data),
     };
     if let Ok(value) = serde_json::to_value(envelope) {
         store.save(key, &value);
@@ -341,11 +296,7 @@ pub fn clear_sort_preference(
 /// Load and apply persisted column configuration.
 ///
 /// Returns true if configuration was loaded and applied.
-pub fn load_and_apply_column_config(
-    substrate: &mut super::TabularSubstrate,
-    key: &ViewConfigKey,
-    store: &dyn ViewConfigStore,
-) -> bool {
+pub fn load_and_apply_column_config(substrate: &mut super::TabularSubstrate, key: &ViewConfigKey, store: &dyn ViewConfigStore) -> bool {
     if !key.is_persistence_enabled() {
         return false;
     }
@@ -393,11 +344,7 @@ pub fn load_and_apply_column_config(
 ///
 /// Useful when the store has been read separately to avoid borrow conflicts.
 /// Returns true if configuration was applied.
-pub fn apply_raw_config_json(
-    substrate: &mut super::TabularSubstrate,
-    key: &ViewConfigKey,
-    raw: serde_json::Value,
-) -> bool {
+pub fn apply_raw_config_json(substrate: &mut super::TabularSubstrate, key: &ViewConfigKey, raw: serde_json::Value) -> bool {
     let Some(config) = column_config_from_raw_json(key, raw, substrate.column_model()) else {
         return false;
     };
@@ -405,11 +352,7 @@ pub fn apply_raw_config_json(
 }
 
 /// Decode raw config JSON against the live column model.
-pub fn column_config_from_raw_json(
-    key: &ViewConfigKey,
-    raw: serde_json::Value,
-    model: &ColumnModel,
-) -> Option<ColumnConfigurationState> {
+pub fn column_config_from_raw_json(key: &ViewConfigKey, raw: serde_json::Value, model: &ColumnModel) -> Option<ColumnConfigurationState> {
     let Ok(envelope) = serde_json::from_value::<ViewConfigEnvelope>(raw) else {
         return None;
     };

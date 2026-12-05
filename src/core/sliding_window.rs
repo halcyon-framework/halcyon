@@ -1,6 +1,6 @@
 pub struct SlidingWindowIter<'a, T> {
-    buffer: &'a [Option<T>], // Direct reference to the slice of the buffer
-    end: usize,
+    buffer:  &'a [Option<T>], // Direct reference to the slice of the buffer
+    end:     usize,
     current: usize,
 }
 
@@ -28,8 +28,8 @@ impl<'a, T> Iterator for SlidingWindowIter<'a, T> {
 }
 
 pub struct SlidingWindowIterRev<'a, T> {
-    buffer: &'a [Option<T>],
-    end: usize,     // Represents the logical end of iteration (inclusive).
+    buffer:  &'a [Option<T>],
+    end:     usize, // Represents the logical end of iteration (inclusive).
     current: isize, // Use isize to support wrapping around at 0.
 }
 
@@ -42,18 +42,11 @@ impl<'a, T> Iterator for SlidingWindowIterRev<'a, T> {
         } else {
             let item = unsafe {
                 // Safety guaranteed by buffer invariants.
-                self.buffer
-                    .get(self.current as usize)
-                    .and_then(Option::as_ref)
-                    .unwrap_unchecked()
+                self.buffer.get(self.current as usize).and_then(Option::as_ref).unwrap_unchecked()
             };
 
             // Decrement current, wrap around if necessary.
-            self.current = if self.current == 0 {
-                self.end as isize
-            } else {
-                self.current - 1
-            };
+            self.current = if self.current == 0 { self.end as isize } else { self.current - 1 };
             Some(item)
         }
     }
@@ -61,10 +54,10 @@ impl<'a, T> Iterator for SlidingWindowIterRev<'a, T> {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd)]
 pub struct SlidingWindow<T> {
-    buffer: Box<[Option<T>]>,
+    buffer:   Box<[Option<T>]>,
     capacity: usize,
-    head: usize,
-    size: usize,
+    head:     usize,
+    size:     usize,
 }
 
 impl<T> SlidingWindow<T>
@@ -149,11 +142,7 @@ where
 
     #[inline]
     pub fn tail(&self) -> Option<&T> {
-        if self.is_empty() {
-            None
-        } else {
-            self.buffer[self.head].as_ref()
-        }
+        if self.is_empty() { None } else { self.buffer[self.head].as_ref() }
     }
 
     #[inline]

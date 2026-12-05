@@ -11,21 +11,25 @@
 // events. The demo does NOT consume Escape. The framework owns Escape for
 // capture release and focus reset.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::runtime::actions::Shortcut;
-use halcyon::widgets::{ConflictInfo, KeybindEditor};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        widget::Widget,
+    },
+    prelude::*,
+    runtime::actions::Shortcut,
+    widgets::{ConflictInfo, KeybindEditor},
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 const NUM_EDITORS: usize = 3;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== KeybindEditor Demo ===");
     println!("Features:");
@@ -46,14 +50,14 @@ fn main() {
 
 struct KeybindEditorDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
     /// Shared binding model. `bindings[i]` is the current value of editor i.
-    bindings: Rc<RefCell<[Option<Shortcut>; NUM_EDITORS]>>,
+    bindings:      Rc<RefCell<[Option<Shortcut>; NUM_EDITORS]>>,
     /// Set by an editor's on_change after the model is mutated; consumed by
     /// take_rebuild_flag to trigger a fresh tree build that picks up the new
     /// model state (including displaced editors).
-    dirty: Rc<Cell<bool>>,
-    commit_count: Rc<Cell<u32>>,
+    dirty:         Rc<Cell<bool>>,
+    commit_count:  Rc<Cell<u32>>,
 }
 
 impl KeybindEditorDemoScreen {
@@ -61,10 +65,10 @@ impl KeybindEditorDemoScreen {
         let initial_2 = Shortcut::ctrl_shift(KeyCode::Character('S'));
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            bindings: Rc::new(RefCell::new([None, Some(initial_2), None])),
-            dirty: Rc::new(Cell::new(false)),
-            commit_count: Rc::new(Cell::new(0)),
+            placeholder:   Label::new(""),
+            bindings:      Rc::new(RefCell::new([None, Some(initial_2), None])),
+            dirty:         Rc::new(Cell::new(false)),
+            commit_count:  Rc::new(Cell::new(0)),
         }
     }
 }
@@ -86,23 +90,14 @@ fn make_on_change(
         if let Some(new) = v {
             for i in 0..b.len() {
                 if i != idx && b[i] == Some(new) {
-                    println!(
-                        "[DISPLACE] Editor #{} cleared (was bound to {:?})",
-                        i + 1,
-                        b[i]
-                    );
+                    println!("[DISPLACE] Editor #{} cleared (was bound to {:?})", i + 1, b[i]);
                     b[i] = None;
                 }
             }
         }
         b[idx] = v;
         commit_count.set(commit_count.get() + 1);
-        println!(
-            "[CALLBACK #{}] bound = {:?} (total commits: {})",
-            idx + 1,
-            v,
-            commit_count.get()
-        );
+        println!("[CALLBACK #{}] bound = {:?} (total commits: {})", idx + 1, v, commit_count.get());
         dirty.set(true);
     }
 }
@@ -113,71 +108,44 @@ impl Screen for KeybindEditorDemoScreen {
 
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(12.0)));
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
 
-        cx.tree
-            .add_child(root, Box::new(Label::new("KeybindEditor Demo")), None, 1);
+        cx.tree.add_child(root, Box::new(Label::new("KeybindEditor Demo")), None, 1);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
 
-        let content = cx
-            .tree
-            .add_child(root, Box::new(Flex::column().with_spacing(10.0)), None, 3);
+        let content = cx.tree.add_child(root, Box::new(Flex::column().with_spacing(10.0)), None, 3);
 
         // Editor #1.
-        cx.tree
-            .add_child(content, Box::new(Label::new("Editor #1:")), None, 0);
+        cx.tree.add_child(content, Box::new(Label::new("Editor #1:")), None, 0);
         let editor_1 = KeybindEditor::new()
             .with_placeholder("(no binding)")
             .with_value(snapshot[0])
-            .on_change(make_on_change(
-                0,
-                self.bindings.clone(),
-                self.dirty.clone(),
-                self.commit_count.clone(),
-            ));
+            .on_change(make_on_change(0, self.bindings.clone(), self.dirty.clone(), self.commit_count.clone()));
         cx.tree.add_child(content, Box::new(editor_1), None, 1);
 
-        cx.tree
-            .add_child(content, Box::new(FixedSpacer::vertical(4.0)), None, 2);
+        cx.tree.add_child(content, Box::new(FixedSpacer::vertical(4.0)), None, 2);
 
         // Editor #2 — pre-bound (Ctrl+Shift+S).
-        cx.tree
-            .add_child(content, Box::new(Label::new("Editor #2:")), None, 3);
+        cx.tree.add_child(content, Box::new(Label::new("Editor #2:")), None, 3);
         let editor_2 = KeybindEditor::new()
             .with_placeholder("(no binding)")
             .with_value(snapshot[1])
-            .on_change(make_on_change(
-                1,
-                self.bindings.clone(),
-                self.dirty.clone(),
-                self.commit_count.clone(),
-            ));
+            .on_change(make_on_change(1, self.bindings.clone(), self.dirty.clone(), self.commit_count.clone()));
         cx.tree.add_child(content, Box::new(editor_2), None, 4);
 
-        cx.tree
-            .add_child(content, Box::new(FixedSpacer::vertical(4.0)), None, 5);
+        cx.tree.add_child(content, Box::new(FixedSpacer::vertical(4.0)), None, 5);
 
         // Editor #3 — has external-conflict warning for Ctrl+S (synthetic
         // "Save" action). Displacement still applies for in-app conflicts.
-        cx.tree.add_child(
-            content,
-            Box::new(Label::new(
-                "Editor #3 (Ctrl+S → external 'Save' conflict warning):",
-            )),
-            None,
-            6,
-        );
+        cx.tree
+            .add_child(content, Box::new(Label::new("Editor #3 (Ctrl+S → external 'Save' conflict warning):")), None, 6);
         let editor_3 = KeybindEditor::new()
             .with_placeholder("(no binding)")
             .with_value(snapshot[2])
             .with_conflict_check(|s| {
-                let ctrl_s_lower =
-                    Shortcut::new(KeyCode::Character('s'), true, false, false, false);
-                let ctrl_s_upper =
-                    Shortcut::new(KeyCode::Character('S'), true, false, false, false);
+                let ctrl_s_lower = Shortcut::new(KeyCode::Character('s'), true, false, false, false);
+                let ctrl_s_upper = Shortcut::new(KeyCode::Character('S'), true, false, false, false);
                 if s == ctrl_s_lower || s == ctrl_s_upper {
                     Some(ConflictInfo {
                         message: "Already bound to: Save (external)".into(),
@@ -186,28 +154,15 @@ impl Screen for KeybindEditorDemoScreen {
                     None
                 }
             })
-            .on_change(make_on_change(
-                2,
-                self.bindings.clone(),
-                self.dirty.clone(),
-                self.commit_count.clone(),
-            ));
+            .on_change(make_on_change(2, self.bindings.clone(), self.dirty.clone(), self.commit_count.clone()));
         cx.tree.add_child(content, Box::new(editor_3), None, 7);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
-
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new(
-                "Click to capture | Backspace clears | Escape cancels | Same shortcut → displaces",
-            )),
-            None,
-            5,
-        );
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
 
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(12.0)), None, 6);
+            .add_child(root, Box::new(Label::new("Click to capture | Backspace clears | Escape cancels | Same shortcut → displaces")), None, 5);
+
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(12.0)), None, 6);
 
         &mut self.placeholder
     }

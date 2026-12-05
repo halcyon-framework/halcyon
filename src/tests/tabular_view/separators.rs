@@ -11,8 +11,7 @@
 // =============================================================================
 
 use crate::widgets::tabular_view::{
-    Column, ColumnGeometryTable, ColumnModel, SEPARATOR_COLOR, SEPARATOR_HOVER_COLOR,
-    SEPARATOR_WIDTH, SeparatorSegment, emit_column_separators,
+    Column, ColumnGeometryTable, ColumnModel, SEPARATOR_COLOR, SEPARATOR_HOVER_COLOR, SEPARATOR_WIDTH, SeparatorSegment, emit_column_separators,
 };
 
 use crate::core::paint::Color;

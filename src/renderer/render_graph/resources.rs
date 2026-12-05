@@ -26,19 +26,19 @@ pub enum ResourceRef {
 #[derive(Debug, Clone)]
 pub struct AttachmentDesc {
     /// Debug label for the attachment.
-    pub label: &'static str,
+    pub label:       &'static str,
     /// Size specification.
-    pub size: AttachmentSize,
+    pub size:        AttachmentSize,
     /// Texture format.
-    pub format: TextureFormat,
+    pub format:      TextureFormat,
     /// Sample count (1 = no MSAA).
-    pub samples: u32,
+    pub samples:     u32,
     /// Clear color if load op is Clear.
     pub clear_color: Option<wgpu::Color>,
     /// Load operation.
-    pub load_op: wgpu::LoadOp<wgpu::Color>,
+    pub load_op:     wgpu::LoadOp<wgpu::Color>,
     /// Store operation.
-    pub store_op: wgpu::StoreOp,
+    pub store_op:    wgpu::StoreOp,
 }
 
 /// Attachment size specification.
@@ -52,10 +52,7 @@ pub enum AttachmentSize {
 
 impl AttachmentSize {
     /// Full swapchain size (1:1).
-    pub const SWAPCHAIN_FULL: Self = Self::SwapchainRelative {
-        factor_x: 1.0,
-        factor_y: 1.0,
-    };
+    pub const SWAPCHAIN_FULL: Self = Self::SwapchainRelative { factor_x: 1.0, factor_y: 1.0 };
 }
 
 /// Logical buffer descriptor.
@@ -66,7 +63,7 @@ pub struct BufferDesc {
     /// Debug label for the buffer.
     pub label: &'static str,
     /// Buffer size in bytes.
-    pub size: u64,
+    pub size:  u64,
     /// Buffer usage flags.
     pub usage: wgpu::BufferUsages,
 }

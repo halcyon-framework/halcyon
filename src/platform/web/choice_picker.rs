@@ -1,22 +1,22 @@
 //! HAL-400 browser transport. The UA receives the original SELECT gesture.
 
-use super::text_input::Listener;
-use super::{AppLoopEvent, Handler};
-use crate::core::event_router::host_choice::{
-    ChoiceLease, ChoicePlacement, ChoiceReply, ChoiceRequest, ChoiceTarget, HostOffer,
-    choice_options,
+use super::{AppLoopEvent, Handler, text_input::Listener};
+use crate::{
+    core::{
+        event_router::host_choice::{ChoiceLease, ChoicePlacement, ChoiceReply, ChoiceRequest, ChoiceTarget, HostOffer, choice_options},
+        math::RectF,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    model::selection_resolver::OptionId,
 };
-use crate::core::math::RectF;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::model::selection_resolver::OptionId;
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
-use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    rc::{Rc, Weak},
+    time::Duration,
+};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{
-    Event, HtmlCanvasElement, HtmlElement, HtmlOptionElement, HtmlSelectElement, PointerEvent,
-};
+use web_sys::{Event, HtmlCanvasElement, HtmlElement, HtmlOptionElement, HtmlSelectElement, PointerEvent};
 use web_time::Instant;
 use winit::platform::web::WindowExtWebSys;
 
@@ -25,12 +25,7 @@ pub(crate) fn create_input_overlay() -> Option<HtmlElement> {
     if window.navigator().max_touch_points() == 0 {
         return None;
     }
-    let overlay = window
-        .document()?
-        .create_element("div")
-        .ok()?
-        .dyn_into::<HtmlElement>()
-        .ok()?;
+    let overlay = window.document()?.create_element("div").ok()?.dyn_into::<HtmlElement>().ok()?;
     overlay
         .style()
         .set_css_text("position:fixed;inset:0;pointer-events:none;z-index:1;touch-action:none");
@@ -39,19 +34,19 @@ pub(crate) fn create_input_overlay() -> Option<HtmlElement> {
 
 struct Selector {
     placement: ChoicePlacement,
-    element: HtmlSelectElement,
-    selected: Option<OptionId>,
-    visible: bool,
-    used: bool,
+    element:   HtmlSelectElement,
+    selected:  Option<OptionId>,
+    visible:   bool,
+    used:      bool,
 }
 
 #[derive(Default)]
 struct Selectors {
-    nodes: Vec<Selector>,
-    contacts: HashMap<i32, HtmlSelectElement>,
-    trusted_up: Option<(PointerEvent, ChoiceTarget)>,
-    active: Option<(HtmlSelectElement, ChoiceLease)>,
-    activation: Option<HtmlSelectElement>,
+    nodes:        Vec<Selector>,
+    contacts:     HashMap<i32, HtmlSelectElement>,
+    trusted_up:   Option<(PointerEvent, ChoiceTarget)>,
+    active:       Option<(HtmlSelectElement, ChoiceLease)>,
+    activation:   Option<HtmlSelectElement>,
     input_sample: Option<SelectInputSample>,
 }
 
@@ -62,10 +57,10 @@ struct SelectInputSample {
 }
 
 struct State {
-    overlay: HtmlElement,
-    canvas: HtmlCanvasElement,
-    window: winit::window::WindowId,
-    handler: Weak<RefCell<Option<Handler>>>,
+    overlay:   HtmlElement,
+    canvas:    HtmlCanvasElement,
+    window:    winit::window::WindowId,
+    handler:   Weak<RefCell<Option<Handler>>>,
     selectors: RefCell<Selectors>,
     listeners: RefCell<Vec<Listener>>,
 }
@@ -74,14 +69,8 @@ struct State {
 pub(crate) struct BrowserChoiceBridge(Rc<State>);
 
 impl BrowserChoiceBridge {
-    pub(super) fn install(
-        window: &winit::window::Window,
-        overlay: HtmlElement,
-        handler: &Rc<RefCell<Option<Handler>>>,
-    ) -> Result<Self, JsValue> {
-        let canvas = window
-            .canvas()
-            .ok_or_else(|| JsValue::from_str("Missing choice canvas"))?;
+    pub(super) fn install(window: &winit::window::Window, overlay: HtmlElement, handler: &Rc<RefCell<Option<Handler>>>) -> Result<Self, JsValue> {
+        let canvas = window.canvas().ok_or_else(|| JsValue::from_str("Missing choice canvas"))?;
         let state = Rc::new(State {
             overlay,
             canvas,
@@ -102,16 +91,14 @@ impl BrowserChoiceBridge {
             "blur",
         ] {
             let weak = Rc::downgrade(&state);
-            state.listeners.borrow_mut().push(Listener::install(
-                state.overlay.as_ref(),
-                kind,
-                true,
-                move |event| {
+            state
+                .listeners
+                .borrow_mut()
+                .push(Listener::install(state.overlay.as_ref(), kind, true, move |event| {
                     if let Some(state) = weak.upgrade() {
                         Self(state).event(kind, event);
                     }
-                },
-            )?);
+                })?);
         }
         state
             .canvas
@@ -122,10 +109,7 @@ impl BrowserChoiceBridge {
     }
 
     fn event(&self, kind: &str, event: Event) {
-        let Some(element) = event
-            .target()
-            .and_then(|target| target.dyn_into::<HtmlSelectElement>().ok())
-        else {
+        let Some(element) = event.target().and_then(|target| target.dyn_into::<HtmlSelectElement>().ok()) else {
             return;
         };
         if !event.is_trusted() {
@@ -157,14 +141,9 @@ impl BrowserChoiceBridge {
                 selectors.activation = None;
                 if let Some(pointer) = event.dyn_ref::<PointerEvent>()
                     && pointer.pointer_type() == "touch"
-                    && selectors
-                        .nodes
-                        .iter()
-                        .any(|node| node.visible && !node.used && node.element == element)
+                    && selectors.nodes.iter().any(|node| node.visible && !node.used && node.element == element)
                 {
-                    selectors
-                        .contacts
-                        .insert(pointer.pointer_id(), element.clone());
+                    selectors.contacts.insert(pointer.pointer_id(), element.clone());
                     let _ = element.set_pointer_capture(pointer.pointer_id());
                 }
             }
@@ -186,9 +165,9 @@ impl BrowserChoiceBridge {
             }
             "mousedown" | "click" => {
                 if selectors.activation.as_ref() != Some(&element)
-                    || event.dyn_ref::<PointerEvent>().is_some_and(|pointer| {
-                        matches!(pointer.pointer_type().as_str(), "mouse" | "pen")
-                    })
+                    || event
+                        .dyn_ref::<PointerEvent>()
+                        .is_some_and(|pointer| matches!(pointer.pointer_type().as_str(), "mouse" | "pen"))
                 {
                     event.prevent_default();
                 }
@@ -198,27 +177,18 @@ impl BrowserChoiceBridge {
             }
             "contextmenu" => event.prevent_default(),
             "change" | "blur" => {
-                if !selectors
-                    .active
-                    .as_ref()
-                    .is_some_and(|(target, _)| target == &element)
-                {
+                if !selectors.active.as_ref().is_some_and(|(target, _)| target == &element) {
                     return;
                 }
                 let (_, lease) = selectors.active.take().unwrap();
-                let selection = (kind == "change")
-                    .then(|| element.value().parse().ok().map(OptionId::from_raw))
-                    .flatten();
+                let selection = (kind == "change").then(|| element.value().parse().ok().map(OptionId::from_raw)).flatten();
                 selectors.activation = None;
                 if let Some(node) = selectors.nodes.iter().find(|node| node.element == element) {
                     set_selected(&element, node.selected);
                 }
                 let _ = element.style().set_property("pointer-events", "none");
                 drop(selectors);
-                self.emit(AppLoopEvent::BrowserChoice(ChoiceReply {
-                    lease,
-                    selection,
-                }));
+                self.emit(AppLoopEvent::BrowserChoice(ChoiceReply { lease, selection }));
                 if kind == "change" {
                     self.release_selector_focus(&element);
                 }
@@ -227,17 +197,8 @@ impl BrowserChoiceBridge {
         }
     }
 
-    fn input_sample(
-        &self,
-        pointer: &PointerEvent,
-        phase: winit::event::TouchPhase,
-    ) -> Option<SelectInputSample> {
-        let performance = self
-            .0
-            .canvas
-            .owner_document()?
-            .default_view()?
-            .performance()?;
+    fn input_sample(&self, pointer: &PointerEvent, phase: winit::event::TouchPhase) -> Option<SelectInputSample> {
+        let performance = self.0.canvas.owner_document()?.default_view()?.performance()?;
         let now = performance.now();
         let ingress = Instant::now();
         let instant = |stamp: f64| {
@@ -246,8 +207,7 @@ impl BrowserChoiceBridge {
         };
         let mut times = VecDeque::new();
         let coalesces = phase == winit::event::TouchPhase::Moved
-            && js_sys::Reflect::get(pointer.as_ref(), &JsValue::from_str("getCoalescedEvents"))
-                .is_ok_and(|method| method.is_function());
+            && js_sys::Reflect::get(pointer.as_ref(), &JsValue::from_str("getCoalescedEvents")).is_ok_and(|method| method.is_function());
         if coalesces {
             for event in pointer.get_coalesced_events().iter() {
                 let event: PointerEvent = event.dyn_into().ok()?;
@@ -266,10 +226,7 @@ impl BrowserChoiceBridge {
     pub(crate) fn take_input_time(&self, touch: &winit::event::Touch) -> Option<Instant> {
         let mut selectors = self.0.selectors.borrow_mut();
         let sample = selectors.input_sample.as_mut()?;
-        if sample.phase != touch.phase
-            || sample.event.pointer_id() as u64 != touch.id
-            || sample.event.event_phase() == 0
-        {
+        if sample.phase != touch.phase || sample.event.pointer_id() as u64 != touch.id || sample.event.event_phase() == 0 {
             return None;
         }
         sample.times.pop_front()
@@ -307,11 +264,9 @@ impl BrowserChoiceBridge {
         }
         let selectors = self.0.selectors.borrow();
         let (event, target) = selectors.trusted_up.as_ref()?;
-        (event.event_phase() != 0 && event.pointer_id() as u64 == contact).then(|| {
-            HostOffer::RenderedSelect {
-                contact,
-                target: target.clone(),
-            }
+        (event.event_phase() != 0 && event.pointer_id() as u64 == contact).then(|| HostOffer::RenderedSelect {
+            contact,
+            target: target.clone(),
         })
     }
 
@@ -331,9 +286,7 @@ impl BrowserChoiceBridge {
         else {
             return false;
         };
-        if node.element.length() as usize != request.items.len()
-            || node.selected != request.selected
-        {
+        if node.element.length() as usize != request.items.len() || node.selected != request.selected {
             return false;
         }
         node.used = true;
@@ -352,27 +305,17 @@ impl BrowserChoiceBridge {
     }
 
     pub(crate) fn has_focus(&self) -> bool {
-        self.0
-            .selectors
-            .borrow()
-            .active
-            .as_ref()
-            .is_some_and(|(element, _)| {
-                element.owner_document().is_some_and(|doc| {
-                    doc.has_focus().unwrap_or(false)
-                        && doc.active_element().as_ref() == Some(element.as_ref())
-                })
-            })
+        self.0.selectors.borrow().active.as_ref().is_some_and(|(element, _)| {
+            element
+                .owner_document()
+                .is_some_and(|doc| doc.has_focus().unwrap_or(false) && doc.active_element().as_ref() == Some(element.as_ref()))
+        })
     }
 
     pub(crate) fn retain(&self, live: Option<&ChoiceLease>) {
         let retired = {
             let mut selectors = self.0.selectors.borrow_mut();
-            if selectors
-                .active
-                .as_ref()
-                .is_some_and(|(_, lease)| live != Some(lease))
-            {
+            if selectors.active.as_ref().is_some_and(|(_, lease)| live != Some(lease)) {
                 selectors.activation = None;
                 selectors.active.take().map(|(element, _)| element)
             } else {
@@ -390,11 +333,7 @@ impl BrowserChoiceBridge {
             self.project(tree, Vec::new(), None);
             return;
         };
-        self.project(
-            tree,
-            tree.host_choice_placements(root, basis.visible),
-            Some(basis),
-        );
+        self.project(tree, tree.host_choice_placements(root, basis.visible), Some(basis));
     }
 
     pub(crate) fn clear(&self, tree: &WidgetTree) {
@@ -402,42 +341,27 @@ impl BrowserChoiceBridge {
         self.project(tree, Vec::new(), None);
     }
 
-    fn project(
-        &self,
-        tree: &WidgetTree,
-        placements: Vec<ChoicePlacement>,
-        basis: Option<CanvasBasis>,
-    ) {
+    fn project(&self, tree: &WidgetTree, placements: Vec<ChoicePlacement>, basis: Option<CanvasBasis>) {
         let mut selectors = self.0.selectors.borrow_mut();
         for node in &mut selectors.nodes {
             node.visible = false;
         }
         if let Some(basis) = basis {
-            let active_element = selectors
-                .active
-                .as_ref()
-                .map(|(element, _)| element.clone());
+            let active_element = selectors.active.as_ref().map(|(element, _)| element.clone());
             self.0
                 .overlay
                 .style()
-                .set_property(
-                    "cursor",
-                    &self
-                        .0
-                        .canvas
-                        .style()
-                        .get_property_value("cursor")
-                        .unwrap_or_default(),
-                )
+                .set_property("cursor", &self.0.canvas.style().get_property_value("cursor").unwrap_or_default())
                 .ok();
             for placement in placements {
                 let Some(options) = choice_options(tree, &placement.target.mount) else {
                     continue;
                 };
-                if let Some(node) = selectors.nodes.iter_mut().find(|node| {
-                    node.placement.target == placement.target
-                        && (!node.used || active_element.as_ref() == Some(&node.element))
-                }) {
+                if let Some(node) = selectors
+                    .nodes
+                    .iter_mut()
+                    .find(|node| node.placement.target == placement.target && (!node.used || active_element.as_ref() == Some(&node.element)))
+                {
                     if node.selected != options.selected {
                         set_selected(&node.element, options.selected);
                         node.selected = options.selected;
@@ -445,11 +369,7 @@ impl BrowserChoiceBridge {
                     project_rect(&node.element, &basis, &placement);
                     node.placement = placement;
                     node.visible = true;
-                } else if let Ok(element) = self.make_selector(
-                    options.items,
-                    options.groups.map(|groups| groups.as_ref()),
-                    options.selected,
-                ) {
+                } else if let Ok(element) = self.make_selector(options.items, options.groups.map(|groups| groups.as_ref()), options.selected) {
                     project_rect(&element, &basis, &placement);
                     selectors.nodes.push(Selector {
                         placement,
@@ -461,21 +381,12 @@ impl BrowserChoiceBridge {
                 }
             }
         }
-        let Selectors {
-            nodes,
-            contacts,
-            active,
-            ..
-        } = &mut *selectors;
+        let Selectors { nodes, contacts, active, .. } = &mut *selectors;
         nodes.retain(|node| {
             if node.visible {
                 return true;
             }
-            if contacts.values().any(|element| *element == node.element)
-                || active
-                    .as_ref()
-                    .is_some_and(|(element, _)| *element == node.element)
-            {
+            if contacts.values().any(|element| *element == node.element) || active.as_ref().is_some_and(|(element, _)| *element == node.element) {
                 let _ = node.element.style().set_property("pointer-events", "none");
                 return true;
             }
@@ -490,20 +401,12 @@ impl BrowserChoiceBridge {
         groups: Option<&crate::widgets::combo_box::ChoiceGroups>,
         selected: Option<OptionId>,
     ) -> Result<HtmlSelectElement, JsValue> {
-        let document = self
-            .0
-            .canvas
-            .owner_document()
-            .ok_or_else(|| JsValue::from_str("Detached choice canvas"))?;
-        let element = document
-            .create_element("select")?
-            .dyn_into::<HtmlSelectElement>()?;
+        let document = self.0.canvas.owner_document().ok_or_else(|| JsValue::from_str("Detached choice canvas"))?;
+        let element = document.create_element("select")?.dyn_into::<HtmlSelectElement>()?;
         element.set_tab_index(-1);
         let append_options = |parent: &web_sys::Element, items: &[(OptionId, String)]| {
             for (id, label) in items {
-                let option = document
-                    .create_element("option")?
-                    .dyn_into::<HtmlOptionElement>()?;
+                let option = document.create_element("option")?.dyn_into::<HtmlOptionElement>()?;
                 option.set_value(&id.raw().to_string());
                 option.set_text_content(Some(label));
                 parent.append_child(&option)?;
@@ -513,9 +416,7 @@ impl BrowserChoiceBridge {
         if let Some(groups) = groups {
             let boundaries = groups.boundaries();
             for (group_index, (start, title)) in boundaries.iter().enumerate() {
-                let end = boundaries
-                    .get(group_index + 1)
-                    .map_or(items.len(), |(start, _)| *start);
+                let end = boundaries.get(group_index + 1).map_or(items.len(), |(start, _)| *start);
                 let group = document.create_element("optgroup")?;
                 group.set_attribute("label", title)?;
                 append_options(&group, &items[*start..end])?;
@@ -546,7 +447,7 @@ fn set_selected(element: &HtmlSelectElement, selected: Option<OptionId>) {
 }
 
 struct CanvasBasis {
-    bounds: web_sys::DomRect,
+    bounds:  web_sys::DomRect,
     x_scale: f64,
     y_scale: f64,
     visible: RectF,

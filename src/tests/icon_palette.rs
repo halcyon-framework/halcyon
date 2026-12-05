@@ -1,6 +1,8 @@
-use crate::core::icon::{IconId, IconRenderMode, IconRole, LayerRole};
-use crate::core::icon_palette::{deserialize_palette, load_registry, serialize_palette};
-use crate::core::icons::builtin_registry;
+use crate::core::{
+    icon::{IconId, IconRenderMode, IconRole, LayerRole},
+    icon_palette::{deserialize_palette, load_registry, serialize_palette},
+    icons::builtin_registry,
+};
 
 const ALL_IDS: [IconId; 12] = [
     IconId::CLOSE,
@@ -64,11 +66,7 @@ fn test_round_trip_batch() {
     assert_eq!(result.len(), 12);
     for (original, deserialized) in icons.iter().zip(result.iter()) {
         assert_eq!(deserialized.id, original.id);
-        assert_eq!(
-            deserialized.path_hash, original.path_hash,
-            "path_hash mismatch for {:?}",
-            original.name
-        );
+        assert_eq!(deserialized.path_hash, original.path_hash, "path_hash mismatch for {:?}", original.name);
     }
 }
 
@@ -76,10 +74,7 @@ fn test_round_trip_batch() {
 fn test_invalid_magic() {
     let data = b"NOPE\x01\x00\x00\x00";
     let result = deserialize_palette(data);
-    assert!(matches!(
-        result,
-        Err(crate::core::icon_palette::PaletteError::InvalidMagic)
-    ));
+    assert!(matches!(result, Err(crate::core::icon_palette::PaletteError::InvalidMagic)));
 }
 
 #[test]
@@ -89,12 +84,7 @@ fn test_unsupported_version() {
     data.extend_from_slice(&99u16.to_le_bytes());
     data.extend_from_slice(&0u16.to_le_bytes());
     let result = deserialize_palette(&data);
-    assert!(matches!(
-        result,
-        Err(crate::core::icon_palette::PaletteError::UnsupportedVersion(
-            99
-        ))
-    ));
+    assert!(matches!(result, Err(crate::core::icon_palette::PaletteError::UnsupportedVersion(99))));
 }
 
 #[test]

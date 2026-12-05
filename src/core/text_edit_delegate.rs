@@ -65,14 +65,15 @@
 
 use std::cell::Cell;
 
-use crate::core::editing::{
-    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op, move_end,
-    move_end_select, move_home, move_home_select, move_left_collapse, move_left_select,
-    move_right_collapse, move_right_select, move_word_left, move_word_left_select, move_word_right,
-    move_word_right_select,
+use crate::core::{
+    editing::{
+        ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op, move_end, move_end_select, move_home, move_home_select,
+        move_left_collapse, move_left_select, move_right_collapse, move_right_select, move_word_left, move_word_left_select, move_word_right,
+        move_word_right_select,
+    },
+    editing_history::{EditKind, EditSnapshot, UndoHistory},
+    event::Modifiers,
 };
-use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
-use crate::core::event::Modifiers;
 
 // ============================================================================
 // Debug Assertions (zero cost in release)
@@ -81,29 +82,14 @@ use crate::core::event::Modifiers;
 /// Assert cursor position is valid for document length.
 #[inline]
 fn debug_assert_cursor_in_bounds(cursor: &TextCursor, doc_len: usize) {
-    debug_assert!(
-        cursor.pos <= doc_len,
-        "cursor.pos ({}) must be <= doc_len ({})",
-        cursor.pos,
-        doc_len
-    );
+    debug_assert!(cursor.pos <= doc_len, "cursor.pos ({}) must be <= doc_len ({})", cursor.pos, doc_len);
 }
 
 /// Assert selection bounds are valid for document length.
 #[inline]
 fn debug_assert_selection_in_bounds(selection: &Selection, doc_len: usize) {
-    debug_assert!(
-        selection.anchor <= doc_len,
-        "selection.anchor ({}) must be <= doc_len ({})",
-        selection.anchor,
-        doc_len
-    );
-    debug_assert!(
-        selection.head <= doc_len,
-        "selection.head ({}) must be <= doc_len ({})",
-        selection.head,
-        doc_len
-    );
+    debug_assert!(selection.anchor <= doc_len, "selection.anchor ({}) must be <= doc_len ({})", selection.anchor, doc_len);
+    debug_assert!(selection.head <= doc_len, "selection.head ({}) must be <= doc_len ({})", selection.head, doc_len);
 }
 
 /// Assert cursor position lies on a cluster boundary.
@@ -115,25 +101,15 @@ fn debug_assert_cursor_on_boundary(cursor: &TextCursor, boundaries: &[ClusterBou
         return;
     }
     // Cursor can be at byte_start of any boundary, or at byte_end of the last boundary (end of doc)
-    let on_boundary = boundaries.iter().any(|b| b.byte_start == cursor.pos)
-        || cursor.pos == boundaries.last().map(|b| b.byte_end).unwrap_or(0);
-    debug_assert!(
-        on_boundary,
-        "cursor.pos ({}) must be on a cluster boundary",
-        cursor.pos
-    );
+    let on_boundary = boundaries.iter().any(|b| b.byte_start == cursor.pos) || cursor.pos == boundaries.last().map(|b| b.byte_end).unwrap_or(0);
+    debug_assert!(on_boundary, "cursor.pos ({}) must be on a cluster boundary", cursor.pos);
 }
 
 /// Assert cursor and selection are coherent after mutation.
 /// After editing operations, cursor.pos should equal selection.head.
 #[inline]
 fn debug_assert_cursor_selection_coherent(cursor: &TextCursor, selection: &Selection) {
-    debug_assert!(
-        cursor.pos == selection.head,
-        "cursor.pos ({}) must equal selection.head ({}) after mutation",
-        cursor.pos,
-        selection.head
-    );
+    debug_assert!(cursor.pos == selection.head, "cursor.pos ({}) must equal selection.head ({}) after mutation", cursor.pos, selection.head);
 }
 
 // ============================================================================
@@ -141,13 +117,7 @@ fn debug_assert_cursor_selection_coherent(cursor: &TextCursor, selection: &Selec
 // ============================================================================
 
 /// Update caret blink state based on elapsed time.
-pub fn update_caret_blink(
-    focused: bool,
-    last_blink_ms: &Cell<u64>,
-    caret_visible: &Cell<bool>,
-    now_ms: u64,
-    blink_interval_ms: u64,
-) {
+pub fn update_caret_blink(focused: bool, last_blink_ms: &Cell<u64>, caret_visible: &Cell<bool>, now_ms: u64, blink_interval_ms: u64) {
     if !focused {
         return;
     }
@@ -155,9 +125,7 @@ pub fn update_caret_blink(
     if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
         // SPEC-HAL-146: Open paint-mutation allow window for caret blink updates
         let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-        crate::core::rect_authority::assert_paint_mutation_authorized(
-            "update_caret_blink: caret_visible/last_blink_ms",
-        );
+        crate::core::rect_authority::assert_paint_mutation_authorized("update_caret_blink: caret_visible/last_blink_ms");
         caret_visible.set(!caret_visible.get());
         last_blink_ms.set(now_ms);
     }
@@ -248,13 +216,7 @@ pub fn perform_redo(
 // ============================================================================
 
 /// Handle Left arrow key with all modifier combinations.
-pub fn handle_left_key(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-    modifiers: &Modifiers,
-) {
+pub fn handle_left_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str, modifiers: &Modifiers) {
     #[cfg(target_os = "macos")]
     let word_mod = modifiers.alt;
     #[cfg(not(target_os = "macos"))]
@@ -277,13 +239,7 @@ pub fn handle_left_key(
 }
 
 /// Handle Right arrow key with all modifier combinations.
-pub fn handle_right_key(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-    modifiers: &Modifiers,
-) {
+pub fn handle_right_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str, modifiers: &Modifiers) {
     #[cfg(target_os = "macos")]
     let word_mod = modifiers.alt;
     #[cfg(not(target_os = "macos"))]
@@ -306,12 +262,7 @@ pub fn handle_right_key(
 }
 
 /// Handle Home key with shift modifier.
-pub fn handle_home_key(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    shift: bool,
-) {
+pub fn handle_home_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], shift: bool) {
     if shift {
         move_home_select(cursor, selection, boundaries);
     } else {
@@ -323,12 +274,7 @@ pub fn handle_home_key(
 }
 
 /// Handle End key with shift modifier.
-pub fn handle_end_key(
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    boundaries: &[ClusterBoundary],
-    shift: bool,
-) {
+pub fn handle_end_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], shift: bool) {
     if shift {
         move_end_select(cursor, selection, boundaries);
     } else {
@@ -357,19 +303,8 @@ pub fn get_selection_text<'a>(text: &'a str, selection: &Selection) -> Option<&'
 /// Perform cut operation - delete selection.
 /// Call AFTER copying to clipboard.
 /// Caller must record edit with EditKind::Cut.
-pub fn perform_cut(
-    document_content: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-) {
-    apply_edit_op(
-        document_content,
-        selection,
-        cursor,
-        boundaries,
-        TextEditOp::Delete,
-    );
+pub fn perform_cut(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
+    apply_edit_op(document_content, selection, cursor, boundaries, TextEditOp::Delete);
 
     debug_assert_cursor_in_bounds(cursor, document_content.len());
     debug_assert_selection_in_bounds(selection, document_content.len());
@@ -386,13 +321,7 @@ pub fn normalize_paste_newlines(mut text: String) -> String {
 
 /// Perform paste insertion.
 /// Caller must record edit with EditKind::Paste.
-pub fn perform_paste(
-    document_content: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-) {
+pub fn perform_paste(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], text: &str) {
     apply_insert_op(document_content, selection, cursor, boundaries, text);
 
     debug_assert_cursor_in_bounds(cursor, document_content.len());
@@ -406,13 +335,7 @@ pub fn perform_paste(
 
 /// Perform text insertion.
 /// Caller must record edit.
-pub fn perform_text_insert(
-    document_content: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-    text: &str,
-) {
+pub fn perform_text_insert(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], text: &str) {
     apply_insert_op(document_content, selection, cursor, boundaries, text);
 
     debug_assert_cursor_in_bounds(cursor, document_content.len());
@@ -422,46 +345,23 @@ pub fn perform_text_insert(
 
 /// Determine edit kind for text insertion based on selection state.
 pub fn edit_kind_for_insert(selection: &Selection) -> EditKind {
-    if selection.anchor != selection.head {
-        EditKind::SelectionDelete
-    } else {
-        EditKind::Insert
-    }
+    if selection.anchor != selection.head { EditKind::SelectionDelete } else { EditKind::Insert }
 }
 
 /// Determine edit kind for backspace based on selection state.
 pub fn edit_kind_for_backspace(selection: &Selection) -> EditKind {
-    if selection.anchor != selection.head {
-        EditKind::SelectionDelete
-    } else {
-        EditKind::Backspace
-    }
+    if selection.anchor != selection.head { EditKind::SelectionDelete } else { EditKind::Backspace }
 }
 
 /// Determine edit kind for delete based on selection state.
 pub fn edit_kind_for_delete(selection: &Selection) -> EditKind {
-    if selection.anchor != selection.head {
-        EditKind::SelectionDelete
-    } else {
-        EditKind::Delete
-    }
+    if selection.anchor != selection.head { EditKind::SelectionDelete } else { EditKind::Delete }
 }
 
 /// Perform backspace operation.
 /// Caller must record edit.
-pub fn perform_backspace(
-    document_content: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-) {
-    apply_edit_op(
-        document_content,
-        selection,
-        cursor,
-        boundaries,
-        TextEditOp::Backspace,
-    );
+pub fn perform_backspace(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
+    apply_edit_op(document_content, selection, cursor, boundaries, TextEditOp::Backspace);
 
     debug_assert_cursor_in_bounds(cursor, document_content.len());
     debug_assert_selection_in_bounds(selection, document_content.len());
@@ -470,19 +370,8 @@ pub fn perform_backspace(
 
 /// Perform delete operation.
 /// Caller must record edit.
-pub fn perform_delete(
-    document_content: &mut String,
-    selection: &mut Selection,
-    cursor: &mut TextCursor,
-    boundaries: &[ClusterBoundary],
-) {
-    apply_edit_op(
-        document_content,
-        selection,
-        cursor,
-        boundaries,
-        TextEditOp::Delete,
-    );
+pub fn perform_delete(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
+    apply_edit_op(document_content, selection, cursor, boundaries, TextEditOp::Delete);
 
     debug_assert_cursor_in_bounds(cursor, document_content.len());
     debug_assert_selection_in_bounds(selection, document_content.len());

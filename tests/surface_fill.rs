@@ -1,19 +1,24 @@
-use halcyon::core::appearance::{
-    AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
-    AppearanceImageSource, AppearanceSelector, AppearanceSurface, ButtonAppearanceConfiguration,
-    ButtonAppearanceContract, ButtonAppearanceDefinition,
+use halcyon::{
+    core::{
+        appearance::{
+            AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy, AppearanceImageSource, AppearanceSelector, AppearanceSurface,
+            ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
+        },
+        math::RectF,
+        paint::{
+            Color, ColorStop, GradientDef, GradientKind, InvalidSurfaceNinePatch, NinePatchDestinationInsets, NinePatchSourceInsets, PaintSink, SurfaceFill,
+            SurfaceGradient, SurfaceImage, SurfaceNinePatch,
+        },
+        scene::{ImageNode, ImageTextureSource, SceneBuilder, SceneNode},
+        scene_identity::SceneNodeKey,
+        theme::Theme,
+    },
+    widgets::button::{Button, ButtonAppearanceError},
 };
-use halcyon::core::math::RectF;
-use halcyon::core::paint::{
-    Color, ColorStop, GradientDef, GradientKind, InvalidSurfaceNinePatch, NinePatchDestinationInsets,
-    NinePatchSourceInsets, PaintSink, SurfaceFill, SurfaceGradient, SurfaceImage, SurfaceNinePatch,
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
 };
-use halcyon::core::scene::{ImageNode, ImageTextureSource, SceneBuilder, SceneNode};
-use halcyon::core::scene_identity::SceneNodeKey;
-use halcyon::core::theme::Theme;
-use halcyon::widgets::button::{Button, ButtonAppearanceError};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 struct CountingAllocator;
 thread_local! {
@@ -49,19 +54,19 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn gradient() -> GradientDef {
     GradientDef {
-        kind: GradientKind::Linear,
+        kind:  GradientKind::Linear,
         stops: vec![
             ColorStop {
                 offset: 0.0,
-                color: Color::from_srgb(0.2, 0.4, 0.8, 0.5),
+                color:  Color::from_srgb(0.2, 0.4, 0.8, 0.5),
             },
             ColorStop {
                 offset: 1.0,
-                color: Color::from_srgb(0.8, 0.4, 0.2, 1.0),
+                color:  Color::from_srgb(0.8, 0.4, 0.2, 1.0),
             },
         ],
-        p0: (0.0, 0.0),
-        p1: (1.0, 1.0),
+        p0:    (0.0, 0.0),
+        p1:    (1.0, 1.0),
     }
 }
 
@@ -96,12 +101,7 @@ fn surface_fill_gradient_is_bounded_immutable_and_uses_existing_definition() {
     let clone = frozen.clone();
     assert!(std::ptr::eq(frozen.definition(), clone.definition()));
     let mut scene = SceneBuilder::new();
-    scene.push_surface_fill(
-        RectF::new(0.0, 0.0, 40.0, 20.0),
-        &SurfaceFill::Gradient(frozen.clone()),
-        3,
-        None,
-    );
+    scene.push_surface_fill(RectF::new(0.0, 0.0, 40.0, 20.0), &SurfaceFill::Gradient(frozen.clone()), 3, None);
     let scene = scene.build();
     let SceneNode::GradientRect(node) = &scene.root[0] else {
         panic!("existing GradientRect required")
@@ -134,12 +134,7 @@ fn surface_fill_image_preserves_current_binding_uv_and_straight_tint() {
         tint,
     };
     let mut scene = SceneBuilder::new();
-    scene.push_surface_fill(
-        RectF::new(0.0, 0.0, 40.0, 20.0),
-        &SurfaceFill::Image(image),
-        3,
-        None,
-    );
+    scene.push_surface_fill(RectF::new(0.0, 0.0, 40.0, 20.0), &SurfaceFill::Image(image), 3, None);
     let scene = scene.build();
     let SceneNode::Image(node) = &scene.root[0] else {
         panic!("existing Image required")
@@ -155,11 +150,7 @@ fn surface_fill_image_preserves_current_binding_uv_and_straight_tint() {
     assert!(matches!(request, SurfaceFill::Image(_)));
 }
 
-fn nine_patch_images(
-    material: SurfaceNinePatch,
-    destination: RectF,
-    key: Option<SceneNodeKey>,
-) -> Vec<ImageNode> {
+fn nine_patch_images(material: SurfaceNinePatch, destination: RectF, key: Option<SceneNodeKey>) -> Vec<ImageNode> {
     let mut scene = SceneBuilder::new();
     scene.push_surface_fill(destination, &SurfaceFill::NinePatch(material), 7, key);
     scene
@@ -181,9 +172,7 @@ fn surface_nine_patch_validation_distinguishes_malformed_classes_without_clampin
     let source = NinePatchSourceInsets::all(0.25);
     let destination = NinePatchDestinationInsets::new(2.0, 3.0, 4.0, 5.0);
     let tint = Color::WHITE;
-    let make = |uv, source, destination, tint| {
-        SurfaceNinePatch::new(42_u64, uv, source, destination, tint)
-    };
+    let make = |uv, source, destination, tint| SurfaceNinePatch::new(42_u64, uv, source, destination, tint);
     let valid = make(uv, source, destination, tint).unwrap();
     assert_eq!(*valid.source(), 42);
     assert_eq!(valid.uv_rect(), uv);
@@ -199,10 +188,7 @@ fn surface_nine_patch_validation_distinguishes_malformed_classes_without_clampin
         RectF::new(f32::NAN, 0.0, 1.0, 1.0),
         RectF::new(0.0, 0.0, f32::INFINITY, 1.0),
     ] {
-        assert_eq!(
-            make(invalid, source, destination, tint),
-            Err(InvalidSurfaceNinePatch::UvRect)
-        );
+        assert_eq!(make(invalid, source, destination, tint), Err(InvalidSurfaceNinePatch::UvRect));
     }
     for invalid in [
         NinePatchSourceInsets::new(0.0, 0.5, 0.0, 0.5),
@@ -212,20 +198,14 @@ fn surface_nine_patch_validation_distinguishes_malformed_classes_without_clampin
         NinePatchSourceInsets::all(f32::INFINITY),
         NinePatchSourceInsets::all(f32::MAX),
     ] {
-        assert_eq!(
-            make(uv, invalid, destination, tint),
-            Err(InvalidSurfaceNinePatch::SourceSplits)
-        );
+        assert_eq!(make(uv, invalid, destination, tint), Err(InvalidSurfaceNinePatch::SourceSplits));
     }
     for invalid in [
         NinePatchDestinationInsets::all(-1.0),
         NinePatchDestinationInsets::new(f32::NAN, 0.0, 0.0, 0.0),
         NinePatchDestinationInsets::all(f32::INFINITY),
     ] {
-        assert_eq!(
-            make(uv, source, invalid, tint),
-            Err(InvalidSurfaceNinePatch::DestinationInsets)
-        );
+        assert_eq!(make(uv, source, invalid, tint), Err(InvalidSurfaceNinePatch::DestinationInsets));
     }
     for invalid in [
         Color::from_linear(f32::NAN, 1.0, 1.0, 1.0),
@@ -233,10 +213,7 @@ fn surface_nine_patch_validation_distinguishes_malformed_classes_without_clampin
         Color::from_linear(1.25, 1.0, 1.0, 1.0),
         Color::from_linear(1.0, -0.25, 1.0, 1.0),
     ] {
-        assert_eq!(
-            make(uv, source, destination, invalid),
-            Err(InvalidSurfaceNinePatch::Tint)
-        );
+        assert_eq!(make(uv, source, destination, invalid), Err(InvalidSurfaceNinePatch::Tint));
     }
 }
 
@@ -265,42 +242,15 @@ fn surface_nine_patch_asymmetric_mapping_preserves_image_tint_z_clip_and_one_key
     };
     assert_eq!(clip.rect, clip_rect);
     let expected = [
-        (
-            RectF::new(10.0, 20.0, 10.0, 6.0),
-            RectF::new(0.125, 0.25, 0.125, 0.125),
-        ),
-        (
-            RectF::new(20.0, 20.0, 56.0, 6.0),
-            RectF::new(0.25, 0.25, 0.3125, 0.125),
-        ),
-        (
-            RectF::new(76.0, 20.0, 14.0, 6.0),
-            RectF::new(0.5625, 0.25, 0.0625, 0.125),
-        ),
-        (
-            RectF::new(10.0, 26.0, 10.0, 36.0),
-            RectF::new(0.125, 0.375, 0.125, 0.125),
-        ),
-        (
-            RectF::new(20.0, 26.0, 56.0, 36.0),
-            RectF::new(0.25, 0.375, 0.3125, 0.125),
-        ),
-        (
-            RectF::new(76.0, 26.0, 14.0, 36.0),
-            RectF::new(0.5625, 0.375, 0.0625, 0.125),
-        ),
-        (
-            RectF::new(10.0, 62.0, 10.0, 18.0),
-            RectF::new(0.125, 0.5, 0.125, 0.25),
-        ),
-        (
-            RectF::new(20.0, 62.0, 56.0, 18.0),
-            RectF::new(0.25, 0.5, 0.3125, 0.25),
-        ),
-        (
-            RectF::new(76.0, 62.0, 14.0, 18.0),
-            RectF::new(0.5625, 0.5, 0.0625, 0.25),
-        ),
+        (RectF::new(10.0, 20.0, 10.0, 6.0), RectF::new(0.125, 0.25, 0.125, 0.125)),
+        (RectF::new(20.0, 20.0, 56.0, 6.0), RectF::new(0.25, 0.25, 0.3125, 0.125)),
+        (RectF::new(76.0, 20.0, 14.0, 6.0), RectF::new(0.5625, 0.25, 0.0625, 0.125)),
+        (RectF::new(10.0, 26.0, 10.0, 36.0), RectF::new(0.125, 0.375, 0.125, 0.125)),
+        (RectF::new(20.0, 26.0, 56.0, 36.0), RectF::new(0.25, 0.375, 0.3125, 0.125)),
+        (RectF::new(76.0, 26.0, 14.0, 36.0), RectF::new(0.5625, 0.375, 0.0625, 0.125)),
+        (RectF::new(10.0, 62.0, 10.0, 18.0), RectF::new(0.125, 0.5, 0.125, 0.25)),
+        (RectF::new(20.0, 62.0, 56.0, 18.0), RectF::new(0.25, 0.5, 0.3125, 0.25)),
+        (RectF::new(76.0, 62.0, 14.0, 18.0), RectF::new(0.5625, 0.5, 0.0625, 0.25)),
     ];
     assert_eq!(clip.children.len(), expected.len());
     for (index, (node, (rect, uv_rect))) in clip.children.iter().zip(expected).enumerate() {
@@ -341,26 +291,15 @@ fn surface_nine_patch_small_destination_collapses_independent_axes_and_preserves
         assert!(rect.x >= destination.x && rect.y >= destination.y);
         assert!(rect.right() <= destination.right() && rect.bottom() <= destination.bottom());
         for other in &images[index + 1..] {
-            assert!(
-                rect.right() <= other.rect.x
-                    || other.rect.right() <= rect.x
-                    || rect.bottom() <= other.rect.y
-                    || other.rect.bottom() <= rect.y
-            );
+            assert!(rect.right() <= other.rect.x || other.rect.right() <= rect.x || rect.bottom() <= other.rect.y || other.rect.bottom() <= rect.y);
         }
     }
     let equality = nine_patch_images(material, RectF::new(0.0, 0.0, 40.0, 36.0), None);
     assert_eq!(equality.len(), 4);
     assert_eq!(equality[0].rect, RectF::new(0.0, 0.0, 30.0, 12.0));
     assert_eq!(equality[3].rect, RectF::new(30.0, 12.0, 10.0, 24.0));
-    let zero_insets = SurfaceNinePatch::new(
-        *material.source(),
-        material.uv_rect(),
-        material.source_splits(),
-        NinePatchDestinationInsets::all(0.0),
-        material.tint(),
-    )
-    .unwrap();
+    let zero_insets =
+        SurfaceNinePatch::new(*material.source(), material.uv_rect(), material.source_splits(), NinePatchDestinationInsets::all(0.0), material.tint()).unwrap();
     let center = nine_patch_images(zero_insets, destination, None);
     assert_eq!(center.len(), 1);
     assert_eq!(center[0].rect, destination);
@@ -407,44 +346,26 @@ fn surface_nine_patch_zero_source_strips_omit_cells_and_key_the_first_remaining_
     assert_eq!(images[0].uv_rect, RectF::new(0.0, 0.0, 0.75, 0.75));
     assert_eq!(images[0].key, Some(key));
     assert!(images[1..].iter().all(|image| image.key.is_none()));
-    assert!(images.iter().all(|image| {
-        image.rect.width > 0.0
-            && image.rect.height > 0.0
-            && image.uv_rect.width > 0.0
-            && image.uv_rect.height > 0.0
-    }));
-}
-
-#[test]
-fn surface_nine_patch_empty_destination_emits_no_primitive_or_key() {
-    let material = SurfaceNinePatch::new(
-        42,
-        RectF::new(0.0, 0.0, 1.0, 1.0),
-        NinePatchSourceInsets::all(0.25),
-        NinePatchDestinationInsets::all(8.0),
-        Color::WHITE,
-    )
-    .unwrap();
     assert!(
-        nine_patch_images(
-            material,
-            RectF::new(10.0, 20.0, 0.0, 32.0),
-            Some(SceneNodeKey::new(123)),
-        )
-        .is_empty()
+        images
+            .iter()
+            .all(|image| { image.rect.width > 0.0 && image.rect.height > 0.0 && image.uv_rect.width > 0.0 && image.uv_rect.height > 0.0 })
     );
 }
 
 #[test]
+fn surface_nine_patch_empty_destination_emits_no_primitive_or_key() {
+    let material =
+        SurfaceNinePatch::new(42, RectF::new(0.0, 0.0, 1.0, 1.0), NinePatchSourceInsets::all(0.25), NinePatchDestinationInsets::all(8.0), Color::WHITE)
+            .unwrap();
+    assert!(nine_patch_images(material, RectF::new(10.0, 20.0, 0.0, 32.0), Some(SceneNodeKey::new(123)),).is_empty());
+}
+
+#[test]
 fn surface_nine_patch_lowering_does_not_allocate_cell_storage() {
-    let material = SurfaceNinePatch::new(
-        42,
-        RectF::new(0.0, 0.0, 1.0, 1.0),
-        NinePatchSourceInsets::all(0.25),
-        NinePatchDestinationInsets::all(8.0),
-        Color::WHITE,
-    )
-    .unwrap();
+    let material =
+        SurfaceNinePatch::new(42, RectF::new(0.0, 0.0, 1.0, 1.0), NinePatchSourceInsets::all(0.25), NinePatchDestinationInsets::all(8.0), Color::WHITE)
+            .unwrap();
     let fill = SurfaceFill::NinePatch(material);
     let destination = RectF::new(0.0, 0.0, 40.0, 32.0);
     let mut scene = SceneBuilder::new();
@@ -476,7 +397,7 @@ fn surface_nine_patch_appearance_value_is_valid_but_unadmitted_button_source_rem
     values.resting.as_mut().unwrap().surface = surface.clone();
     let configuration = ButtonAppearanceConfiguration::new(
         AppearanceConfigurationId {
-            owner: AppearanceConfigurationOwner::Framework,
+            owner:      AppearanceConfigurationOwner::Framework,
             generation: 123,
         },
         contract,
@@ -487,9 +408,7 @@ fn surface_nine_patch_appearance_value_is_valid_but_unadmitted_button_source_rem
         vec![],
     )
     .unwrap();
-    let style = configuration
-        .prepare_style(selector, AppearanceFallbackPolicy::Reject)
-        .unwrap();
+    let style = configuration.prepare_style(selector, AppearanceFallbackPolicy::Reject).unwrap();
     let mut button = Button::with_text("unadmitted NinePatch pending");
     match button.set_appearance(style, None).unwrap_err() {
         ButtonAppearanceError::PendingCapabilityAdmission { surface: rejected } => {

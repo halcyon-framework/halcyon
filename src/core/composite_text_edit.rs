@@ -3,18 +3,20 @@
 //! The handle identifies real mounts; it never grants a Widget borrow. The
 //! transaction carries owned values between separate host and child scopes.
 
-use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
-use crate::utils::id::TreeWidgetId;
+use crate::{
+    core::widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree},
+    utils::id::TreeWidgetId,
+};
 
 /// Exact tree/host/child concrete-instance association. A replacement never
 /// rebinds an existing handle, even when a tree ID is preserved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompositeEditorId {
-    pub(crate) host: TreeWidgetId,
-    pub(crate) child: TreeWidgetId,
-    pub(crate) host_mount: WidgetMountToken,
+    pub(crate) host:        TreeWidgetId,
+    pub(crate) child:       TreeWidgetId,
+    pub(crate) host_mount:  WidgetMountToken,
     pub(crate) child_mount: WidgetMountToken,
-    pub(crate) relation: u64,
+    pub(crate) relation:    u64,
 }
 
 impl CompositeEditorId {
@@ -29,13 +31,13 @@ impl CompositeEditorId {
 /// Fully owned canonical editing observation, independent of shaping storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompositeEditSnapshot {
-    pub id: CompositeEditorId,
-    pub session: u64,
-    pub text: String,
-    pub revision: u64,
-    pub cursor: usize,
+    pub id:               CompositeEditorId,
+    pub session:          u64,
+    pub text:             String,
+    pub revision:         u64,
+    pub cursor:           usize,
     pub selection_anchor: usize,
-    pub selection_focus: usize,
+    pub selection_focus:  usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,24 +63,24 @@ impl CompositeEditOutcome {
 /// This is a synchronous result, never a queued intent or next-frame receipt.
 #[derive(Debug, Clone)]
 pub struct CompositeEditReply {
-    pub id: Option<CompositeEditorId>,
-    pub session: Option<u64>,
-    pub snapshot: Option<CompositeEditSnapshot>,
-    pub outcome: CompositeEditOutcome,
-    pub handled: bool,
-    pub stage: u8,
+    pub id:                          Option<CompositeEditorId>,
+    pub session:                     Option<u64>,
+    pub snapshot:                    Option<CompositeEditSnapshot>,
+    pub outcome:                     CompositeEditOutcome,
+    pub handled:                     bool,
+    pub stage:                       u8,
     pub host_action_already_emitted: bool,
 }
 
 impl CompositeEditReply {
     fn observed(snapshot: CompositeEditSnapshot) -> Self {
         Self {
-            id: Some(snapshot.id.clone()),
-            session: Some(snapshot.session),
-            snapshot: Some(snapshot),
-            outcome: CompositeEditOutcome::Unchanged,
-            handled: false,
-            stage: 1,
+            id:                          Some(snapshot.id.clone()),
+            session:                     Some(snapshot.session),
+            snapshot:                    Some(snapshot),
+            outcome:                     CompositeEditOutcome::Unchanged,
+            handled:                     false,
+            stage:                       1,
             host_action_already_emitted: false,
         }
     }
@@ -110,19 +112,30 @@ impl CompositeEditReply {
 #[derive(Debug, Clone)]
 pub(crate) enum CompositeEditOperation {
     ForwardCurrentInput,
-    PlaceTouchCaret { local_x: f32 },
+    PlaceTouchCaret {
+        local_x: f32,
+    },
     #[cfg(any(target_arch = "wasm32", test))]
     BrowserText(crate::core::event_router::browser_text::BrowserTextAction),
     ObserveAndActivity,
-    SeedForEntry { text: String, select_all: bool },
-    SeedForEntryThenCurrentInput { text: String, select_all: bool },
+    SeedForEntry {
+        text:       String,
+        select_all: bool,
+    },
+    SeedForEntryThenCurrentInput {
+        text:       String,
+        select_all: bool,
+    },
     ClearAfterTagCommand,
-    ResetAfterResolverCommit { text: String, select_all: bool },
+    ResetAfterResolverCommit {
+        text:       String,
+        select_all: bool,
+    },
     RetireDelegation,
 }
 
 pub(crate) struct CompositeEditRequest {
-    pub(crate) operation: CompositeEditOperation,
+    pub(crate) operation:    CompositeEditOperation,
     pub(crate) continuation: crate::widgets::composite_edit_host::CompositeHostContinuation,
 }
 
@@ -139,41 +152,35 @@ pub(crate) enum CompositeEditOrigin {
 /// appearance remains unchanged; these facts qualify only its subordinate role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompositeDelegationFacts {
-    pub(crate) relation: u64,
-    pub(crate) session: u64,
-    pub(crate) host: TreeWidgetId,
+    pub(crate) relation:              u64,
+    pub(crate) session:               u64,
+    pub(crate) host:                  TreeWidgetId,
     pub(crate) presentation_revision: u64,
-    pub(crate) host_facts: crate::core::appearance::FrameworkAppearanceFacts,
+    pub(crate) host_facts:            crate::core::appearance::FrameworkAppearanceFacts,
 }
 
 pub(crate) struct CompositeEditorRelation {
-    pub(crate) id: CompositeEditorId,
-    pub(crate) session: u64,
+    pub(crate) id:        CompositeEditorId,
+    pub(crate) session:   u64,
     pub(crate) delegated: bool,
-    pub(crate) ready: bool,
+    pub(crate) ready:     bool,
 }
 
 #[derive(Default)]
 pub(crate) struct CompositeEditorRegistry {
     pub(crate) next_relation: u64,
-    pub(crate) relations: Vec<CompositeEditorRelation>,
+    pub(crate) relations:     Vec<CompositeEditorRelation>,
     pub(crate) choice_owners: Vec<(TreeWidgetId, WidgetMountToken)>,
-    pub(crate) manifests: std::collections::HashMap<
-        TreeWidgetId,
-        (
-            WidgetMountToken,
-            crate::engines::cell_mechanics::CompositeChoiceManifest,
-        ),
-    >,
+    pub(crate) manifests:     std::collections::HashMap<TreeWidgetId, (WidgetMountToken, crate::engines::cell_mechanics::CompositeChoiceManifest)>,
 }
 
 /// Scoped post-route authority. It cannot escape the Screen closure or expose a
 /// mutable peer. All operations settle before returning to its caller.
 pub struct CompositeEditorOwnerContext<'a> {
-    pub(crate) tree: &'a mut WidgetTree,
-    pub(crate) router: &'a mut crate::core::event_router::EventRouter,
-    pub(crate) domain: &'a mut crate::core::event::InteractionDomainState,
-    pub(crate) text_engine: &'a mut dyn crate::core::text_engine::TextEngine,
+    pub(crate) tree:          &'a mut WidgetTree,
+    pub(crate) router:        &'a mut crate::core::event_router::EventRouter,
+    pub(crate) domain:        &'a mut crate::core::event::InteractionDomainState,
+    pub(crate) text_engine:   &'a mut dyn crate::core::text_engine::TextEngine,
     pub(crate) frame_time_ms: u64,
 }
 
@@ -182,10 +189,7 @@ impl CompositeEditorOwnerContext<'_> {
         self.tree.composite_editor_id(host)
     }
 
-    pub fn snapshot(
-        &self,
-        id: &CompositeEditorId,
-    ) -> Result<CompositeEditSnapshot, CompositeEditOutcome> {
+    pub fn snapshot(&self, id: &CompositeEditorId) -> Result<CompositeEditSnapshot, CompositeEditOutcome> {
         self.tree.composite_editor_snapshot(id)
     }
 
@@ -200,10 +204,7 @@ impl CompositeEditorOwnerContext<'_> {
         self.router.run_composite_owner_operation(
             self.tree,
             id,
-            CompositeEditOperation::ResetAfterResolverCommit {
-                text,
-                select_all: false,
-            },
+            CompositeEditOperation::ResetAfterResolverCommit { text, select_all: false },
             self.domain,
             self.text_engine,
             self.frame_time_ms,
@@ -214,81 +215,44 @@ impl CompositeEditorOwnerContext<'_> {
     /// obtaining its draft only through the qualified child transaction.
     pub fn force_commit(&mut self, id: &CompositeEditorId) -> Result<i64, CompositeEditOutcome> {
         self.tree.validate_composite_editor(id)?;
-        let host = self
-            .tree
-            .find_by_id(id.host)
-            .ok_or(CompositeEditOutcome::Retired)?;
-        let Some(request) = crate::widgets::composite_edit_host::force_commit_request(
-            self.tree.node(host).unwrap().widget.as_ref(),
-        ) else {
-            return crate::widgets::composite_edit_host::committed_integer(
-                self.tree.node(host).unwrap().widget.as_ref(),
-            )
-            .ok_or(CompositeEditOutcome::Unavailable);
+        let host = self.tree.find_by_id(id.host).ok_or(CompositeEditOutcome::Retired)?;
+        let Some(request) = crate::widgets::composite_edit_host::force_commit_request(self.tree.node(host).unwrap().widget.as_ref()) else {
+            return crate::widgets::composite_edit_host::committed_integer(self.tree.node(host).unwrap().widget.as_ref())
+                .ok_or(CompositeEditOutcome::Unavailable);
         };
-        let reply = self.router.run_composite_owner_request(
-            self.tree,
-            id,
-            request,
-            self.domain,
-            self.text_engine,
-            self.frame_time_ms,
-        );
+        let reply = self
+            .router
+            .run_composite_owner_request(self.tree, id, request, self.domain, self.text_engine, self.frame_time_ms);
         if !reply.applied() {
             return Err(reply.outcome);
         }
         self.tree.validate_composite_editor(id)?;
-        crate::widgets::composite_edit_host::committed_integer(
-            self.tree.node(host).unwrap().widget.as_ref(),
-        )
-        .ok_or(CompositeEditOutcome::Unavailable)
+        crate::widgets::composite_edit_host::committed_integer(self.tree.node(host).unwrap().widget.as_ref()).ok_or(CompositeEditOutcome::Unavailable)
     }
 
-    pub fn sync_combo_box(
-        &mut self,
-        id: &CompositeEditorId,
-        spec: crate::engines::cell_source::ComboBoxCellEditorSpec,
-    ) -> CompositeEditReply {
+    pub fn sync_combo_box(&mut self, id: &CompositeEditorId, spec: crate::engines::cell_source::ComboBoxCellEditorSpec) -> CompositeEditReply {
         if let Err(error) = self.tree.validate_composite_editor(id) {
             return CompositeEditReply::failure_for(id, error);
         }
         let before = self.unchanged(id);
         let host = self.tree.find_by_id(id.host).unwrap();
         let (operation, options_changed) =
-            match crate::widgets::composite_edit_host::prepare_combo_sync(
-                self.tree.node_mut(host).unwrap().widget.as_mut(),
-                &spec,
-            ) {
+            match crate::widgets::composite_edit_host::prepare_combo_sync(self.tree.node_mut(host).unwrap().widget.as_mut(), &spec) {
                 Ok(operation) => operation,
                 Err(error) => return CompositeEditReply::failure_for(id, error),
             };
-        let mut reply = if before
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.text == spec.current_value)
-        {
-            crate::widgets::composite_edit_host::observe(
-                self.tree.node_mut(host).unwrap().widget.as_mut(),
-                &before,
-            );
+        let mut reply = if before.snapshot.as_ref().is_some_and(|snapshot| snapshot.text == spec.current_value) {
+            crate::widgets::composite_edit_host::observe(self.tree.node_mut(host).unwrap().widget.as_mut(), &before);
             before
         } else {
-            self.router.run_composite_owner_operation(
-                self.tree,
-                id,
-                operation,
-                self.domain,
-                self.text_engine,
-                self.frame_time_ms,
-            )
+            self.router
+                .run_composite_owner_operation(self.tree, id, operation, self.domain, self.text_engine, self.frame_time_ms)
         };
         if reply.applied() {
             if let Err(error) = self.tree.validate_composite_editor(id) {
                 return CompositeEditReply::failure_for(id, error);
             }
-            let input_changed = match crate::widgets::composite_edit_host::finish_combo_sync(
-                self.tree.node_mut(host).unwrap().widget.as_mut(),
-            ) {
+            let input_changed = match crate::widgets::composite_edit_host::finish_combo_sync(self.tree.node_mut(host).unwrap().widget.as_mut()) {
                 Ok(changed) => changed,
                 Err(error) => return CompositeEditReply::failure_for(id, error),
             };
@@ -300,11 +264,7 @@ impl CompositeEditorOwnerContext<'_> {
         reply
     }
 
-    pub fn set_tag_items(
-        &mut self,
-        id: &CompositeEditorId,
-        items: Vec<crate::widgets::tag_input::TagItem>,
-    ) -> CompositeEditReply {
+    pub fn set_tag_items(&mut self, id: &CompositeEditorId, items: Vec<crate::widgets::tag_input::TagItem>) -> CompositeEditReply {
         let reply = self.unchanged(id);
         if !reply.applied() {
             return reply;
@@ -322,11 +282,7 @@ impl CompositeEditorOwnerContext<'_> {
         }
     }
 
-    pub fn set_tag_policy(
-        &mut self,
-        id: &CompositeEditorId,
-        policy: crate::widgets::tag_input::TagInputPolicy,
-    ) -> CompositeEditReply {
+    pub fn set_tag_policy(&mut self, id: &CompositeEditorId, policy: crate::widgets::tag_input::TagInputPolicy) -> CompositeEditReply {
         let reply = self.router.run_composite_owner_operation(
             self.tree,
             id,
@@ -342,10 +298,7 @@ impl CompositeEditorOwnerContext<'_> {
             return CompositeEditReply::failure_for(id, error);
         }
         let host = self.tree.find_by_id(id.host).unwrap();
-        if let Err(error) = crate::widgets::composite_edit_host::apply_tag_policy(
-            self.tree.node_mut(host).unwrap().widget.as_mut(),
-            policy,
-        ) {
+        if let Err(error) = crate::widgets::composite_edit_host::apply_tag_policy(self.tree.node_mut(host).unwrap().widget.as_mut(), policy) {
             return CompositeEditReply::failure_for(id, error);
         }
         self.tree.mark_layout_dirty(host);
@@ -359,31 +312,21 @@ impl CompositeEditorOwnerContext<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::rect_authority::LayoutAuthorityGuard;
-    use crate::widgets::{combo_box::ComboBox, flex::Flex, text_field::TextField};
+    use crate::{
+        core::rect_authority::LayoutAuthorityGuard,
+        widgets::{combo_box::ComboBox, flex::Flex, text_field::TextField},
+    };
 
     #[test]
     fn composite_editor_construction_owns_a_real_protected_child() {
         let mut tree = WidgetTree::new();
-        let host = tree.create_root(
-            Box::new(ComboBox::simple(vec!["one".into()]).with_smooth_caret_prototype(false)),
-            None,
-            0,
-        );
-        let id = tree
-            .composite_editor_id(tree.node(host).unwrap().id())
-            .unwrap();
+        let host = tree.create_root(Box::new(ComboBox::simple(vec!["one".into()]).with_smooth_caret_prototype(false)), None, 0);
+        let id = tree.composite_editor_id(tree.node(host).unwrap().id()).unwrap();
         let child = tree.composite_child(&id).unwrap();
         assert_eq!(tree.children(host), vec![child]);
         let widget = tree.node(child).unwrap().widget();
         assert!(widget.as_any().is::<TextField>());
-        assert!(
-            !widget
-                .as_any()
-                .downcast_ref::<TextField>()
-                .unwrap()
-                .smooth_caret_prototype_enabled()
-        );
+        assert!(!widget.as_any().downcast_ref::<TextField>().unwrap().smooth_caret_prototype_enabled());
         assert!(!widget.focusable());
         assert!(!widget.capture_eligible());
         assert!(!widget.hit_testable());
@@ -400,9 +343,7 @@ mod tests {
     fn composite_editor_layout_lease_preserves_relation_and_child_guard() {
         let mut tree = WidgetTree::new();
         let host = tree.create_root(Box::new(ComboBox::simple(vec![])), None, 0);
-        let id = tree
-            .composite_editor_id(tree.node(host).unwrap().id())
-            .unwrap();
+        let id = tree.composite_editor_id(tree.node(host).unwrap().id()).unwrap();
         let child = tree.composite_child(&id).unwrap();
         let _layout = LayoutAuthorityGuard::enter();
         let (host_widget, _, host_rect) = tree.take_widget(host).unwrap();
@@ -428,66 +369,35 @@ mod tests {
         let successor = tree.composite_editor_id(host_id).unwrap();
         assert_ne!(original, successor);
         assert_eq!(original.host(), successor.host());
-        assert_eq!(
-            tree.validate_composite_editor(&original),
-            Err(CompositeEditOutcome::Retired)
-        );
+        assert_eq!(tree.validate_composite_editor(&original), Err(CompositeEditOutcome::Retired));
         assert!(tree.find_by_id(original.child()).is_none());
         tree.remove_node(root);
-        assert_eq!(
-            tree.validate_composite_editor(&successor),
-            Err(CompositeEditOutcome::Retired)
-        );
-        assert!(
-            tree.composite_editors
-                .as_ref()
-                .unwrap()
-                .relations
-                .is_empty()
-        );
+        assert_eq!(tree.validate_composite_editor(&successor), Err(CompositeEditOutcome::Retired));
+        assert!(tree.composite_editors.as_ref().unwrap().relations.is_empty());
     }
 }
 
 impl WidgetTree {
-    pub(crate) fn assemble_composite_editor(
-        &mut self,
-        host_node: crate::core::widget_tree::NodeId,
-    ) {
-        let is_choice_owner = self
-            .node_mut(host_node)
-            .is_some_and(|node| node.widget.composite_choice_owner_mut().is_some());
+    pub(crate) fn assemble_composite_editor(&mut self, host_node: crate::core::widget_tree::NodeId) {
+        let is_choice_owner = self.node_mut(host_node).is_some_and(|node| node.widget.composite_choice_owner_mut().is_some());
         if is_choice_owner {
             let owner = self.node(host_node).unwrap().id;
             let mount = self.concrete_mount(owner).unwrap();
-            self.composite_editors
-                .get_or_insert_with(Default::default)
-                .choice_owners
-                .push((owner, mount));
+            self.composite_editors.get_or_insert_with(Default::default).choice_owners.push((owner, mount));
         }
-        let Some(seed) = self.node(host_node).and_then(|node| {
-            crate::widgets::composite_edit_host::construction_seed(node.widget.as_ref())
-        }) else {
+        let Some(seed) = self
+            .node(host_node)
+            .and_then(|node| crate::widgets::composite_edit_host::construction_seed(node.widget.as_ref()))
+        else {
             return;
         };
         let host = self.node(host_node).unwrap().id;
-        let child_node = self.add_child(
-            host_node,
-            Box::new(crate::widgets::text_field::TextField::from_composite_seed(
-                seed,
-            )),
-            None,
-            0,
-        );
+        let child_node = self.add_child(host_node, Box::new(crate::widgets::text_field::TextField::from_composite_seed(seed)), None, 0);
         let child = self.node(child_node).unwrap().id;
         let host_mount = self.concrete_mount(host).expect("installed composite host");
-        let child_mount = self
-            .concrete_mount(child)
-            .expect("installed composite child");
+        let child_mount = self.concrete_mount(child).expect("installed composite child");
         let registry = self.composite_editors.get_or_insert_with(Default::default);
-        registry.next_relation = registry
-            .next_relation
-            .checked_add(1)
-            .expect("HAL-101 composite relation generation exhausted");
+        registry.next_relation = registry.next_relation.checked_add(1).expect("HAL-101 composite relation generation exhausted");
         let id = CompositeEditorId {
             host,
             child,
@@ -496,10 +406,10 @@ impl WidgetTree {
             relation: registry.next_relation,
         };
         registry.relations.push(CompositeEditorRelation {
-            id: id.clone(),
-            session: 0,
+            id:        id.clone(),
+            session:   0,
             delegated: false,
-            ready: true,
+            ready:     true,
         });
         self.node_mut(child_node).unwrap().composite_editor_child = true;
         let host_widget = self.node_mut(host_node).unwrap().widget.as_mut();
@@ -510,21 +420,13 @@ impl WidgetTree {
             .filter(|combo| combo.has_seeded_display_selection())
             .map(|_| id.clone());
         let bound = crate::widgets::composite_edit_host::bind(host_widget, id, child_node);
-        assert!(
-            bound,
-            "HAL-101 composite construction cannot publish an unbound child"
-        );
+        assert!(bound, "HAL-101 composite construction cannot publish an unbound child");
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if let Some(id) = seeded_selection {
             // Capture the new child's canonical revision before its first host projection.
-            let snapshot = self
-                .composite_editor_snapshot(&id)
-                .expect("newly bound child");
+            let snapshot = self.composite_editor_snapshot(&id).expect("newly bound child");
             let reply = CompositeEditReply::observed(snapshot);
-            assert!(crate::widgets::composite_edit_host::observe(
-                self.node_mut(host_node).unwrap().widget.as_mut(),
-                &reply,
-            ));
+            assert!(crate::widgets::composite_edit_host::observe(self.node_mut(host_node).unwrap().widget.as_mut(), &reply,));
         }
     }
 
@@ -541,9 +443,7 @@ impl WidgetTree {
             .filter(|relation| relation.id.host == owner)
             .map(|relation| relation.id.child)
             .collect();
-        registry
-            .relations
-            .retain(|relation| relation.id.host != owner && relation.id.child != owner);
+        registry.relations.retain(|relation| relation.id.host != owner && relation.id.child != owner);
         registry.choice_owners.retain(|(id, _)| *id != owner);
         registry.manifests.remove(&owner);
         for child in children {
@@ -553,35 +453,22 @@ impl WidgetTree {
         }
     }
 
-    pub(crate) fn composite_editor_id(
-        &self,
-        host: TreeWidgetId,
-    ) -> Result<CompositeEditorId, CompositeEditOutcome> {
+    pub(crate) fn composite_editor_id(&self, host: TreeWidgetId) -> Result<CompositeEditorId, CompositeEditOutcome> {
         let id = self
             .composite_editors
             .as_ref()
-            .and_then(|registry| {
-                registry
-                    .relations
-                    .iter()
-                    .find(|relation| relation.id.host == host)
-            })
+            .and_then(|registry| registry.relations.iter().find(|relation| relation.id.host == host))
             .map(|relation| relation.id.clone())
             .ok_or(CompositeEditOutcome::Unavailable)?;
         self.validate_composite_editor(&id)?;
         Ok(id)
     }
 
-    pub(crate) fn validate_composite_editor(
-        &self,
-        id: &CompositeEditorId,
-    ) -> Result<(), CompositeEditOutcome> {
+    pub(crate) fn validate_composite_editor(&self, id: &CompositeEditorId) -> Result<(), CompositeEditOutcome> {
         if !id.host_mount.is_live() || !id.child_mount.is_live() {
             return Err(CompositeEditOutcome::Retired);
         }
-        if self.concrete_mount(id.host).as_ref() != Some(&id.host_mount)
-            || self.concrete_mount(id.child).as_ref() != Some(&id.child_mount)
-        {
+        if self.concrete_mount(id.host).as_ref() != Some(&id.host_mount) || self.concrete_mount(id.child).as_ref() != Some(&id.child_mount) {
             return Err(CompositeEditOutcome::Stale);
         }
         if !self
@@ -591,45 +478,26 @@ impl WidgetTree {
         {
             return Err(CompositeEditOutcome::Retired);
         }
-        let host = self
-            .find_by_id(id.host)
-            .ok_or(CompositeEditOutcome::Retired)?;
+        let host = self.find_by_id(id.host).ok_or(CompositeEditOutcome::Retired)?;
         let host_node = self.node(host).ok_or(CompositeEditOutcome::Retired)?;
-        if !host_node.widget_layout_lease
-            && crate::widgets::composite_edit_host::bound_id(host_node.widget.as_ref()) != Some(id)
-        {
+        if !host_node.widget_layout_lease && crate::widgets::composite_edit_host::bound_id(host_node.widget.as_ref()) != Some(id) {
             return Err(CompositeEditOutcome::Stale);
         }
         let child = self
-            .node(
-                self.find_by_id(id.child)
-                    .ok_or(CompositeEditOutcome::Retired)?,
-            )
+            .node(self.find_by_id(id.child).ok_or(CompositeEditOutcome::Retired)?)
             .ok_or(CompositeEditOutcome::Retired)?;
-        if child.parent != Some(host)
-            || !child.composite_editor_child
-            || !child
-                .widget
-                .as_any()
-                .is::<crate::widgets::text_field::TextField>()
-        {
+        if child.parent != Some(host) || !child.composite_editor_child || !child.widget.as_any().is::<crate::widgets::text_field::TextField>() {
             return Err(CompositeEditOutcome::Stale);
         }
         Ok(())
     }
 
-    pub(crate) fn composite_child(
-        &self,
-        id: &CompositeEditorId,
-    ) -> Option<crate::core::widget_tree::NodeId> {
+    pub(crate) fn composite_child(&self, id: &CompositeEditorId) -> Option<crate::core::widget_tree::NodeId> {
         self.validate_composite_editor(id).ok()?;
         self.find_by_id(id.child)
     }
 
-    pub(crate) fn composite_editor_snapshot(
-        &self,
-        id: &CompositeEditorId,
-    ) -> Result<CompositeEditSnapshot, CompositeEditOutcome> {
+    pub(crate) fn composite_editor_snapshot(&self, id: &CompositeEditorId) -> Result<CompositeEditSnapshot, CompositeEditOutcome> {
         self.validate_composite_editor(id)?;
         let relation = self
             .composite_editors
@@ -649,11 +517,13 @@ impl WidgetTree {
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn active_composite_text_session(
-        &self, host: TreeWidgetId,
-    ) -> Option<(CompositeEditorId, u64)> {
+    pub(crate) fn active_composite_text_session(&self, host: TreeWidgetId) -> Option<(CompositeEditorId, u64)> {
         let id = self.composite_editor_id(host).ok()?;
-        let relation = self.composite_editors.as_ref()?.relations.iter()
+        let relation = self
+            .composite_editors
+            .as_ref()?
+            .relations
+            .iter()
             .find(|relation| relation.id == id && relation.ready && relation.delegated)?;
         Some((id, relation.session))
     }
@@ -663,38 +533,24 @@ impl WidgetTree {
         child: TreeWidgetId,
         appearance: &crate::core::appearance::FrameworkAppearanceSnapshot,
     ) -> Option<CompositeDelegationFacts> {
-        let relation = self
-            .composite_editors
-            .as_ref()?
-            .relations
-            .iter()
-            .find(|relation| relation.id.child == child)?;
+        let relation = self.composite_editors.as_ref()?.relations.iter().find(|relation| relation.id.child == child)?;
         self.validate_composite_editor(&relation.id).ok()?;
         let host_facts = appearance.for_owner(relation.id.host);
-        let host = self
-            .find_by_id(relation.id.host)
-            .and_then(|host| self.node(host))?;
+        let host = self.find_by_id(relation.id.host).and_then(|host| self.node(host))?;
         if !crate::widgets::composite_edit_host::editing_policy(host.widget.as_ref())?.enabled {
             return None;
         }
         if !crate::widgets::composite_edit_host::active(host.widget.as_ref()) {
             return None;
         }
-        if !relation.ready
-            || !relation.delegated
-            || !host_facts.keyboard_captured()
-            || !host_facts.window_active()
-            || !host_facts.interaction_domain_active()
-        {
+        if !relation.ready || !relation.delegated || !host_facts.keyboard_captured() || !host_facts.window_active() || !host_facts.interaction_domain_active() {
             return None;
         }
         Some(CompositeDelegationFacts {
             relation: relation.id.relation,
             session: relation.session,
             host: relation.id.host,
-            presentation_revision: crate::widgets::composite_edit_host::presentation_revision(
-                host.widget.as_ref(),
-            ),
+            presentation_revision: crate::widgets::composite_edit_host::presentation_revision(host.widget.as_ref()),
             host_facts,
         })
     }
@@ -712,30 +568,22 @@ impl WidgetTree {
         if cx.widget_id != id.child {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Stale);
         }
-        if !cx
-            .composite_edit_authority()
-            .is_some_and(|(authority, _, _)| authority == id)
-        {
+        if !cx.composite_edit_authority().is_some_and(|(authority, _, _)| authority == id) {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::WrongPhase);
         }
-        if cx.composite_edit_origin() == Some(CompositeEditOrigin::CurrentInput)
-            && (!cx.composite_edit_has_capture() || !self.composite_editor_ready(id))
-        {
+        if cx.composite_edit_origin() == Some(CompositeEditOrigin::CurrentInput) && (!cx.composite_edit_has_capture() || !self.composite_editor_ready(id)) {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Unavailable);
         }
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if cx.composite_edit_origin() == Some(CompositeEditOrigin::HostChoice)
             && (!self.composite_editor_ready(id)
-                || !matches!(operation, CompositeEditOperation::ObserveAndActivity
-                    | CompositeEditOperation::ResetAfterResolverCommit { .. }))
+                || !matches!(operation, CompositeEditOperation::ObserveAndActivity | CompositeEditOperation::ResetAfterResolverCommit { .. }))
         {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Unavailable);
         }
         let policy = self
             .node(self.find_by_id(id.host).unwrap())
-            .and_then(|node| {
-                crate::widgets::composite_edit_host::editing_policy(node.widget.as_ref())
-            });
+            .and_then(|node| crate::widgets::composite_edit_host::editing_policy(node.widget.as_ref()));
         let before = self.composite_editor_snapshot(id).unwrap();
         let relation = self
             .composite_editors
@@ -746,19 +594,12 @@ impl WidgetTree {
             .find(|relation| relation.id == *id)
             .unwrap();
         match &operation {
-            CompositeEditOperation::SeedForEntry { .. }
-            | CompositeEditOperation::SeedForEntryThenCurrentInput { .. } => {
-                relation.session = relation
-                    .session
-                    .checked_add(1)
-                    .expect("HAL-101 session generation exhausted");
+            CompositeEditOperation::SeedForEntry { .. } | CompositeEditOperation::SeedForEntryThenCurrentInput { .. } => {
+                relation.session = relation.session.checked_add(1).expect("HAL-101 session generation exhausted");
                 relation.delegated = true;
             }
             CompositeEditOperation::RetireDelegation => {
-                relation.session = relation
-                    .session
-                    .checked_add(1)
-                    .expect("HAL-101 session generation exhausted");
+                relation.session = relation.session.checked_add(1).expect("HAL-101 session generation exhausted");
                 relation.delegated = false;
             }
             CompositeEditOperation::ForwardCurrentInput | CompositeEditOperation::PlaceTouchCaret { .. }
@@ -808,19 +649,13 @@ impl WidgetTree {
 
     pub(crate) fn composite_editor_ready(&self, id: &CompositeEditorId) -> bool {
         self.validate_composite_editor(id).is_ok()
-            && self.composite_editors.as_ref().is_some_and(|registry| {
-                registry
-                    .relations
-                    .iter()
-                    .any(|relation| relation.id == *id && relation.ready)
-            })
+            && self
+                .composite_editors
+                .as_ref()
+                .is_some_and(|registry| registry.relations.iter().any(|relation| relation.id == *id && relation.ready))
     }
 
-    pub(crate) fn set_composite_editor_ready(
-        &mut self,
-        id: &CompositeEditorId,
-        ready: bool,
-    ) -> Result<(), CompositeEditOutcome> {
+    pub(crate) fn set_composite_editor_ready(&mut self, id: &CompositeEditorId, ready: bool) -> Result<(), CompositeEditOutcome> {
         self.validate_composite_editor(id)?;
         let relation = self
             .composite_editors
@@ -835,10 +670,7 @@ impl WidgetTree {
         if !ready {
             relation.delegated = false;
             if changed {
-                relation.session = relation
-                    .session
-                    .checked_add(1)
-                    .expect("HAL-101 composite session generation exhausted");
+                relation.session = relation.session.checked_add(1).expect("HAL-101 composite session generation exhausted");
             }
         }
         if changed {
@@ -846,10 +678,7 @@ impl WidgetTree {
                 if !ready
                     && let Some(node) = self.node_mut(host)
                     && matches!(node.resident_cell_host, crate::core::widget_tree::ResidentCellHost::Choice)
-                    && let Some(combo) = node
-                        .widget
-                        .as_any_mut()
-                        .downcast_mut::<crate::widgets::combo_box::ComboBox>()
+                    && let Some(combo) = node.widget.as_any_mut().downcast_mut::<crate::widgets::combo_box::ComboBox>()
                 {
                     combo.retire_cell_choice_popup_input();
                 }
@@ -873,8 +702,7 @@ impl WidgetTree {
         if let crate::core::widget_tree::ResidentCellHost::DateTime { ready } = host.resident_cell_host {
             return ready;
         }
-        crate::widgets::composite_edit_host::bound_id(host.widget.as_ref())
-            .is_some_and(|id| id.host == host.id && self.composite_editor_ready(id))
+        crate::widgets::composite_edit_host::bound_id(host.widget.as_ref()).is_some_and(|id| id.host == host.id && self.composite_editor_ready(id))
     }
 
     pub(crate) fn composite_presentation_visible(&self, node_id: NodeId) -> bool {
@@ -884,10 +712,7 @@ impl WidgetTree {
         if node.resident_cell_host != crate::core::widget_tree::ResidentCellHost::None {
             // A retained offscreen editor has no current cell placement. Its
             // interaction pin by itself confers no inline or overlay output.
-            return self.composite_choice_input_ready(node)
-                && self
-                    .get_rect(node_id)
-                    .is_some_and(|rect| rect.width > 0.0 && rect.height > 0.0);
+            return self.composite_choice_input_ready(node) && self.get_rect(node_id).is_some_and(|rect| rect.width > 0.0 && rect.height > 0.0);
         }
         !node.composite_editor_child || self.composite_child_presentation_visible(node.id)
     }
@@ -899,21 +724,18 @@ impl WidgetTree {
         if !node.composite_editor_child {
             return true;
         }
-        let Some(relation) = self.composite_editors.as_ref().and_then(|registry| {
-            registry
-                .relations
-                .iter()
-                .find(|relation| relation.id.child == child)
-        }) else {
+        let Some(relation) = self
+            .composite_editors
+            .as_ref()
+            .and_then(|registry| registry.relations.iter().find(|relation| relation.id.child == child))
+        else {
             return false;
         };
         self.composite_editor_ready(&relation.id)
             && self
                 .find_by_id(relation.id.host)
                 .and_then(|host| self.node(host))
-                .is_some_and(|host| {
-                    crate::widgets::composite_edit_host::visible(host.widget.as_ref())
-                })
+                .is_some_and(|host| crate::widgets::composite_edit_host::visible(host.widget.as_ref()))
     }
 
     pub(crate) fn record_composite_choice_manifest(
@@ -930,26 +752,25 @@ impl WidgetTree {
         let Some(registry) = self.composite_editors.as_mut() else {
             return;
         };
-        if registry
-            .choice_owners
-            .iter()
-            .any(|(id, token)| *id == owner && *token == mount)
-        {
+        if registry.choice_owners.iter().any(|(id, token)| *id == owner && *token == mount) {
             registry.manifests.insert(owner, (mount, manifest));
         }
     }
 
     /// An existing Layout manifest is an unconsumed Phase-2 transaction.
     pub(crate) fn has_pending_composite_choice_work(&self) -> bool {
-        self.composite_editors.as_ref().is_some_and(|registry| registry.manifests.iter()
-            .any(|(owner, (mount, _))| self.concrete_mount(*owner).as_ref() == Some(mount)))
+        self.composite_editors.as_ref().is_some_and(|registry| {
+            registry
+                .manifests
+                .iter()
+                .any(|(owner, (mount, _))| self.concrete_mount(*owner).as_ref() == Some(mount))
+        })
     }
 
-    pub(crate) fn composite_choice_owner_mounts(&self)
-        -> Vec<(TreeWidgetId, crate::core::widget_tree::WidgetMountToken)> {
-        self.composite_editors.as_ref().map_or_else(Vec::new, |registry| {
-            registry.choice_owners.iter().map(|(owner, mount)| (*owner, mount.clone())).collect()
-        })
+    pub(crate) fn composite_choice_owner_mounts(&self) -> Vec<(TreeWidgetId, crate::core::widget_tree::WidgetMountToken)> {
+        self.composite_editors
+            .as_ref()
+            .map_or_else(Vec::new, |registry| registry.choice_owners.iter().map(|(owner, mount)| (*owner, mount.clone())).collect())
     }
 
     pub(crate) fn process_composite_choice_work(
@@ -963,16 +784,20 @@ impl WidgetTree {
     }
 
     pub(crate) fn process_composite_choice_work_in_root(
-        &mut self, router: &mut crate::core::event_router::EventRouter,
+        &mut self,
+        router: &mut crate::core::event_router::EventRouter,
         domain: &mut crate::core::event::InteractionDomainState,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
-        frame_time_ms: u64, root: Option<NodeId>,
+        frame_time_ms: u64,
+        root: Option<NodeId>,
     ) {
-        use crate::engines::cell_mechanics::{
-            CompositeChoiceMountFacts, CompositeChoiceSettlement as Settlement,
-            CompositeChoiceWork as Work, ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
+        use crate::{
+            core::widget_tree::ResidentCellHost,
+            engines::cell_mechanics::{
+                CompositeChoiceMountFacts, CompositeChoiceSettlement as Settlement, CompositeChoiceWork as Work, ResidentCellFamily, ResidentCellSpec,
+                ResidentCellTarget,
+            },
         };
-        use crate::core::widget_tree::ResidentCellHost;
         let Some(registry) = self.composite_editors.as_ref() else {
             return;
         };
@@ -996,7 +821,9 @@ impl WidgetTree {
             let Some(owner_node) = self.find_by_id(owner) else {
                 continue;
             };
-            if root.is_some_and(|root| !self.is_descendant_or_same(owner_node, root)) { continue; }
+            if root.is_some_and(|root| !self.is_descendant_or_same(owner_node, root)) {
+                continue;
+            }
             let manifest = self
                 .composite_editors
                 .as_mut()
@@ -1014,18 +841,15 @@ impl WidgetTree {
                 .filter_map(|(role, target)| {
                     let host = self.find_by_id(target.owner())?;
                     let node = self.node(host)?;
-                    if node.parent != Some(owner_node)
-                        || node.resident_cell_host == ResidentCellHost::None
-                        || !target.valid(self)
-                    {
+                    if node.parent != Some(owner_node) || node.resident_cell_host == ResidentCellHost::None || !target.valid(self) {
                         return None;
                     }
-                    let pinned = interaction_owners
-                        .iter()
-                        .any(|owner| self.is_descendant_of_node(*owner, host))
+                    let pinned = interaction_owners.iter().any(|owner| self.is_descendant_of_node(*owner, host))
                         || match &target {
                             ResidentCellTarget::Choice(id) => self.composite_choice_has_active_editor(id, node),
-                            ResidentCellTarget::DateTime(_) => node.widget.as_any()
+                            ResidentCellTarget::DateTime(_) => node
+                                .widget
+                                .as_any()
                                 .downcast_ref::<crate::widgets::DateTimePicker>()
                                 .is_some_and(|picker| picker.window_popup_open()),
                         };
@@ -1037,9 +861,7 @@ impl WidgetTree {
                 .unwrap()
                 .widget
                 .composite_choice_owner_mut()
-                .map(|mut source| {
-                    source.owner_mut().collect_composite_choice_work(manifest, &mounts)
-                })
+                .map(|mut source| source.owner_mut().collect_composite_choice_work(manifest, &mounts))
                 .unwrap_or_default();
             // The source Widget/provider borrow has ended. Each work item is an
             // owned value and each structural/data operation requalifies owner.
@@ -1057,10 +879,10 @@ impl WidgetTree {
                         }
                         let target = match family {
                             ResidentCellFamily::Choice => self.composite_editor_id(host).map(ResidentCellTarget::Choice),
-                            ResidentCellFamily::DateTime if qualification.is_ok()
-                                && self.node(node).is_some_and(|node| node.widget.as_any().is::<crate::widgets::DateTimePicker>()) => {
-                                self.concrete_mount(host).map(ResidentCellTarget::DateTime)
-                                    .ok_or(CompositeEditOutcome::Stale)
+                            ResidentCellFamily::DateTime
+                                if qualification.is_ok() && self.node(node).is_some_and(|node| node.widget.as_any().is::<crate::widgets::DateTimePicker>()) =>
+                            {
+                                self.concrete_mount(host).map(ResidentCellTarget::DateTime).ok_or(CompositeEditOutcome::Stale)
                             }
                             ResidentCellFamily::DateTime => Err(CompositeEditOutcome::Unavailable),
                         };
@@ -1083,21 +905,26 @@ impl WidgetTree {
                             }
                         }
                     }
-                    Work::Sync {
-                        role,
-                        target,
-                        spec,
-                        factory,
-                    } => {
-                        let valid = target.valid(self) && self.find_by_id(target.owner())
-                            .and_then(|node| self.node(node)).is_some_and(|node| node.parent == Some(owner_node));
+                    Work::Sync { role, target, spec, factory } => {
+                        let valid = target.valid(self)
+                            && self
+                                .find_by_id(target.owner())
+                                .and_then(|node| self.node(node))
+                                .is_some_and(|node| node.parent == Some(owner_node));
                         if !valid {
-                            Settlement::Rejected { role, outcome: CompositeEditOutcome::Stale }
+                            Settlement::Rejected {
+                                role,
+                                outcome: CompositeEditOutcome::Stale,
+                            }
                         } else {
                             match (&target, spec) {
                                 (ResidentCellTarget::Choice(id), ResidentCellSpec::Choice(spec)) => {
                                     let mut cx = CompositeEditorOwnerContext {
-                                        tree: self, router, domain, text_engine, frame_time_ms,
+                                        tree: self,
+                                        router,
+                                        domain,
+                                        text_engine,
+                                        frame_time_ms,
                                     };
                                     let reply = factory.sync_combo_box_editor(&mut cx, id, spec);
                                     if let Some(node) = cx.tree.find_by_id(id.host) {
@@ -1111,26 +938,37 @@ impl WidgetTree {
                                 (ResidentCellTarget::DateTime(_), ResidentCellSpec::DateTime(spec)) => {
                                     let node = self.find_by_id(target.owner()).unwrap();
                                     let qualified = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id).is_ok();
-                                    let reply = qualified.then(|| factory.sync_date_time_editor(
-                                        self.node_mut(node).unwrap().widget.as_mut(), &spec,
-                                    )).flatten();
+                                    let reply = qualified
+                                        .then(|| factory.sync_date_time_editor(self.node_mut(node).unwrap().widget.as_mut(), &spec))
+                                        .flatten();
                                     match reply {
                                         Some(Ok(changed)) => {
                                             self.set_resident_date_ready(&target, true, router, domain, text_engine);
-                                            if changed { self.mark_paint_dirty(node); }
-                                            Settlement::Synced { role, outcome: if changed {
-                                                CompositeEditOutcome::Applied
-                                            } else { CompositeEditOutcome::Unchanged } }
+                                            if changed {
+                                                self.mark_paint_dirty(node);
+                                            }
+                                            Settlement::Synced {
+                                                role,
+                                                outcome: if changed { CompositeEditOutcome::Applied } else { CompositeEditOutcome::Unchanged },
+                                            }
                                         }
                                         other => {
                                             self.set_resident_date_ready(&target, false, router, domain, text_engine);
-                                            Settlement::NonReady { role, reason: if other.is_some() {
-                                                crate::engines::cell_mechanics::CompositeChoiceReadiness::Error
-                                            } else { crate::engines::cell_mechanics::CompositeChoiceReadiness::Unavailable } }
+                                            Settlement::NonReady {
+                                                role,
+                                                reason: if other.is_some() {
+                                                    crate::engines::cell_mechanics::CompositeChoiceReadiness::Error
+                                                } else {
+                                                    crate::engines::cell_mechanics::CompositeChoiceReadiness::Unavailable
+                                                },
+                                            }
                                         }
                                     }
                                 }
-                                _ => Settlement::Rejected { role, outcome: CompositeEditOutcome::Unavailable },
+                                _ => Settlement::Rejected {
+                                    role,
+                                    outcome: CompositeEditOutcome::Unavailable,
+                                },
                             }
                         }
                     }
@@ -1140,11 +978,7 @@ impl WidgetTree {
                         owner: target_owner,
                         target,
                     } => {
-                        if target.valid(self)
-                            && self.node(node).is_some_and(|node| {
-                                node.id == target_owner && node.parent == Some(owner_node)
-                            })
-                        {
+                        if target.valid(self) && self.node(node).is_some_and(|node| node.id == target_owner && node.parent == Some(owner_node)) {
                             self.remove_node(node);
                             Settlement::Removed { role }
                         } else {
@@ -1154,14 +988,12 @@ impl WidgetTree {
                             }
                         }
                     }
-                    Work::NonReady {
-                        role,
-                        target,
-                        reason,
-                    } => {
+                    Work::NonReady { role, target, reason } => {
                         if let Some(target) = target {
                             match &target {
-                                ResidentCellTarget::Choice(id) => { let _ = self.set_composite_editor_ready(id, false); }
+                                ResidentCellTarget::Choice(id) => {
+                                    let _ = self.set_composite_editor_ready(id, false);
+                                }
                                 ResidentCellTarget::DateTime(_) => self.set_resident_date_ready(&target, false, router, domain, text_engine),
                             }
                         }
@@ -1171,10 +1003,7 @@ impl WidgetTree {
                 if self.concrete_mount(owner).as_ref() != Some(&mount) {
                     break;
                 }
-                if let Some(mut source) = self
-                    .node_mut(owner_node)
-                    .and_then(|node| node.widget.composite_choice_owner_mut())
-                {
+                if let Some(mut source) = self.node_mut(owner_node).and_then(|node| node.widget.composite_choice_owner_mut()) {
                     source.owner_mut().settle_composite_choice_work(settlement);
                 }
             }
@@ -1190,25 +1019,34 @@ impl WidgetTree {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
         use crate::core::widget_tree::ResidentCellHost;
-        if !target.valid(self) { return; }
-        let Some(node) = self.find_by_id(target.owner()) else { return; };
+        if !target.valid(self) {
+            return;
+        }
+        let Some(node) = self.find_by_id(target.owner()) else {
+            return;
+        };
         let current = self.node(node).unwrap().resident_cell_host;
-        if !matches!(current, ResidentCellHost::DateTime { .. }) || current == (ResidentCellHost::DateTime { ready }) { return; }
+        if !matches!(current, ResidentCellHost::DateTime { .. }) || current == (ResidentCellHost::DateTime { ready }) {
+            return;
+        }
         if !ready {
-            let pointers: Vec<_> = domain.pointer_capture_manager.active_pointers().into_iter()
+            let pointers: Vec<_> = domain
+                .pointer_capture_manager
+                .active_pointers()
+                .into_iter()
                 .filter(|pointer| domain.pointer_capture_manager.current_capture(*pointer) == Some(target.owner()))
                 .collect();
-            if domain.focus_manager.focused() == Some(target.owner())
-                && domain.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
-                router.handle_engine_action(self, crate::runtime::actions::ActionId::RELEASE_CAPTURE,
-                    None, domain, text_engine, None);
+            if domain.focus_manager.focused() == Some(target.owner()) && domain.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                router.handle_engine_action(self, crate::runtime::actions::ActionId::RELEASE_CAPTURE, None, domain, text_engine, None);
             }
             for pointer in pointers {
                 if domain.pointer_capture_manager.current_capture(pointer) == Some(target.owner()) {
                     router.cancel_pointer_session(pointer, crate::core::event::CancellationReason::SystemCancel, domain);
                 }
             }
-            if !target.valid(self) { return; }
+            if !target.valid(self) {
+                return;
+            }
         }
         let widget = self.node_mut(node).unwrap();
         widget.resident_cell_host = ResidentCellHost::DateTime { ready };
@@ -1219,11 +1057,7 @@ impl WidgetTree {
         self.mark_paint_dirty(node);
     }
 
-    fn composite_choice_has_active_editor(
-        &self,
-        target: &CompositeEditorId,
-        node: &WidgetNode,
-    ) -> bool {
+    fn composite_choice_has_active_editor(&self, target: &CompositeEditorId, node: &WidgetNode) -> bool {
         use crate::widgets::{combo_box::ComboBox, composite_edit_host};
         self.composite_editors.as_ref().is_some_and(|registry| {
             registry.relations.iter().any(|relation| {

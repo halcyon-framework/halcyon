@@ -8,9 +8,7 @@
 
 #![allow(non_snake_case, unused_comparisons, unused_variables)]
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op};
 
 // ============================================================================
 // Helper: Create minimal boundaries for ASCII text (one boundary per byte)
@@ -21,17 +19,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -43,17 +41,17 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (byte_idx, ch) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: byte_idx,
-            byte_end: byte_idx + ch.len_utf8(),
+            byte_end:   byte_idx + ch.len_utf8(),
             line_index: 0,
-            x_logical: boundaries.len() as f32 * 10.0,
+            x_logical:  boundaries.len() as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -73,12 +71,7 @@ fn cursor_is_byte_index_SPEC_107_1_1() {
         let cursor = TextCursor::at(pos);
 
         // Assert: cursor.pos is a valid byte index (can slice at this position)
-        assert!(
-            pos <= text.len(),
-            "cursor.pos {} must be <= text.len() {}",
-            cursor.pos,
-            text.len()
-        );
+        assert!(pos <= text.len(), "cursor.pos {} must be <= text.len() {}", cursor.pos, text.len());
 
         // Assert: can safely index up to this position
         let _ = &text[..pos]; // Would panic if invalid
@@ -102,12 +95,7 @@ fn cursor_within_bounds_after_insert_SPEC_107_1_2() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "XYZ");
 
     // Assert: cursor within bounds after insert
-    assert!(
-        cursor.pos <= text.len(),
-        "cursor.pos {} must be <= text.len() {} after insert",
-        cursor.pos,
-        text.len()
-    );
+    assert!(cursor.pos <= text.len(), "cursor.pos {} must be <= text.len() {} after insert", cursor.pos, text.len());
     assert!(cursor.pos >= 0, "cursor.pos must be >= 0");
 }
 
@@ -121,21 +109,10 @@ fn cursor_within_bounds_after_delete_SPEC_107_1_2() {
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     // Assert: cursor within bounds after delete
-    assert!(
-        cursor.pos <= text.len(),
-        "cursor.pos {} must be <= text.len() {} after backspace",
-        cursor.pos,
-        text.len()
-    );
+    assert!(cursor.pos <= text.len(), "cursor.pos {} must be <= text.len() {} after backspace", cursor.pos, text.len());
     assert!(cursor.pos >= 0, "cursor.pos must be >= 0");
 }
 
@@ -160,12 +137,7 @@ fn cursor_never_splits_utf8_codepoint_SPEC_107_1_3() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X");
 
     // Assert: cursor.pos is a valid char boundary
-    assert!(
-        text.is_char_boundary(cursor.pos),
-        "cursor.pos {} must be a char boundary in {:?}",
-        cursor.pos,
-        text
-    );
+    assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be a char boundary in {:?}", cursor.pos, text);
 }
 
 #[test]
@@ -182,11 +154,7 @@ fn cursor_at_char_boundary_after_utf8_insert_SPEC_107_1_3() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "é");
 
     // Assert: cursor is at valid char boundary
-    assert!(
-        text.is_char_boundary(cursor.pos),
-        "cursor.pos {} must be char boundary after inserting multi-byte char",
-        cursor.pos
-    );
+    assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after inserting multi-byte char", cursor.pos);
 }
 
 // ============================================================================
@@ -221,19 +189,10 @@ fn backspace_at_start_is_noop_SPEC_107_1_5() {
     let mut cursor = TextCursor::at(0);
     let mut selection = Selection::at(0);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     // Assert: text unchanged
-    assert_eq!(
-        text, original_text,
-        "Backspace at start must not modify text"
-    );
+    assert_eq!(text, original_text, "Backspace at start must not modify text");
 
     // Assert: cursor unchanged
     assert_eq!(cursor.pos, 0, "Backspace at start must not move cursor");
@@ -251,13 +210,7 @@ fn delete_at_end_is_noop_SPEC_107_1_5() {
     let mut cursor = TextCursor::at(end_pos);
     let mut selection = Selection::at(end_pos);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
     // Assert: text unchanged
     assert_eq!(text, original_text, "Delete at end must not modify text");
@@ -284,22 +237,10 @@ fn cursor_advances_by_inserted_length_SPEC_107_1_6() {
     let insert_str = "XYZ";
     let insert_len = insert_str.len();
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        insert_str,
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, insert_str);
 
     // Assert: cursor advanced by exactly insert_len
-    assert_eq!(
-        cursor.pos,
-        old_pos + insert_len,
-        "cursor.pos must be old_pos ({}) + insert_len ({})",
-        old_pos,
-        insert_len
-    );
+    assert_eq!(cursor.pos, old_pos + insert_len, "cursor.pos must be old_pos ({}) + insert_len ({})", old_pos, insert_len);
 }
 
 #[test]
@@ -317,21 +258,10 @@ fn cursor_advances_by_multibyte_insert_length_SPEC_107_1_6() {
     let insert_len = insert_str.len();
     assert_eq!(insert_len, 6);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        insert_str,
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, insert_str);
 
     // Assert: cursor advanced by byte length, not char count
-    assert_eq!(
-        cursor.pos,
-        old_pos + insert_len,
-        "cursor.pos must advance by byte length ({}), not char count",
-        insert_len
-    );
+    assert_eq!(cursor.pos, old_pos + insert_len, "cursor.pos must advance by byte length ({}), not char count", insert_len);
 }
 
 // ============================================================================
@@ -349,20 +279,10 @@ fn cursor_moves_back_on_backspace_SPEC_107_1_7() {
     let mut cursor = TextCursor::at(old_pos);
     let mut selection = Selection::at(old_pos);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     // Assert: cursor moved back by 1 (ASCII char)
-    assert_eq!(
-        cursor.pos,
-        old_pos - 1,
-        "Backspace must move cursor back by deleted cluster size"
-    );
+    assert_eq!(cursor.pos, old_pos - 1, "Backspace must move cursor back by deleted cluster size");
     assert_eq!(text, "ABDE");
 }
 
@@ -377,19 +297,10 @@ fn cursor_stays_on_delete_SPEC_107_1_7() {
     let mut cursor = TextCursor::at(old_pos);
     let mut selection = Selection::at(old_pos);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
     // Assert: cursor position unchanged (Delete removes forward)
-    assert_eq!(
-        cursor.pos, old_pos,
-        "Delete must not move cursor (removes forward)"
-    );
+    assert_eq!(cursor.pos, old_pos, "Delete must not move cursor (removes forward)");
     assert_eq!(text, "ABDE");
 }
 
@@ -413,14 +324,8 @@ fn selection_collapses_to_cursor_after_insert_SPEC_107_1_8() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X");
 
     // Assert: selection collapsed to cursor
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "selection.anchor must equal cursor.pos after insert"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "selection.head must equal cursor.pos after insert"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "selection.anchor must equal cursor.pos after insert");
+    assert_eq!(selection.head, cursor.pos, "selection.head must equal cursor.pos after insert");
 }
 
 #[test]
@@ -436,23 +341,11 @@ fn selection_collapses_to_cursor_after_delete_SPEC_107_1_8() {
     selection.anchor = 2;
     selection.head = 5;
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     // Assert: selection collapsed to cursor
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "selection.anchor must equal cursor.pos after delete"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "selection.head must equal cursor.pos after delete"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "selection.anchor must equal cursor.pos after delete");
+    assert_eq!(selection.head, cursor.pos, "selection.head must equal cursor.pos after delete");
 }
 
 // ============================================================================
@@ -480,10 +373,7 @@ fn cursor_at_valid_boundary_after_insert_SPEC_107_1_9() {
         cursor_is_valid_boundary,
         "cursor.pos {} must be a valid boundary after insert. Boundaries: {:?}",
         cursor.pos,
-        new_boundaries
-            .iter()
-            .map(|b| b.byte_start)
-            .collect::<Vec<_>>()
+        new_boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
     );
 }
 
@@ -497,13 +387,7 @@ fn cursor_at_valid_boundary_after_delete_SPEC_107_1_9() {
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     // Rebuild boundaries for new text
     let new_boundaries = make_ascii_boundaries(&text);
@@ -514,9 +398,6 @@ fn cursor_at_valid_boundary_after_delete_SPEC_107_1_9() {
         cursor_is_valid_boundary,
         "cursor.pos {} must be a valid boundary after delete. Boundaries: {:?}",
         cursor.pos,
-        new_boundaries
-            .iter()
-            .map(|b| b.byte_start)
-            .collect::<Vec<_>>()
+        new_boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
     );
 }

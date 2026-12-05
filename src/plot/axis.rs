@@ -41,11 +41,11 @@ pub enum ScalePolicy {
 #[derive(Debug, Clone, Copy)]
 pub struct AxisFormatContext {
     /// The value being formatted.
-    pub value: f64,
+    pub value:         f64,
     /// Visible range minimum on this axis.
-    pub range_min: f64,
+    pub range_min:     f64,
     /// Visible range maximum on this axis.
-    pub range_max: f64,
+    pub range_max:     f64,
     /// Distance between adjacent ticks.
     pub tick_interval: f64,
 }
@@ -53,16 +53,16 @@ pub struct AxisFormatContext {
 /// Axis configuration for one dimension of a Plot.
 pub struct Axis {
     /// Coordinate interpretation and formatting.
-    pub kind: AxisKind,
+    pub kind:         AxisKind,
     /// How this axis auto-scales in response to visible data.
     pub scale_policy: ScalePolicy,
     /// Label formatting callback (context → display string).
     /// Consumer provides domain-specific formatting via with_formatter().
-    pub formatter: Option<Box<dyn Fn(AxisFormatContext) -> String>>,
+    pub formatter:    Option<Box<dyn Fn(AxisFormatContext) -> String>>,
     /// Whether axis labels are visible.
-    pub show_labels: bool,
+    pub show_labels:  bool,
     /// Whether gridlines are drawn for this axis.
-    pub show_grid: bool,
+    pub show_grid:    bool,
 }
 
 impl Axis {

@@ -3,50 +3,42 @@
 //! Icons are authored using `IconBuilder` geometric primitives.
 //! Stroke-style icons use thin filled polygons (~1.5px width).
 
-use crate::core::icon::*;
-use crate::core::icon_builder::IconBuilder;
+use crate::core::{icon::*, icon_builder::IconBuilder};
 
 fn def_close() -> IconDefinition {
-    IconBuilder::new(24.0)
-        .line(5.5, 5.5, 18.5, 18.5, 2.2)
-        .line(18.5, 5.5, 5.5, 18.5, 2.2)
-        .build(
-            IconId::CLOSE,
-            "close",
-            IconRole::Action,
-            IconRenderMode::Stroke,
-        )
+    IconBuilder::new(24.0).line(5.5, 5.5, 18.5, 18.5, 2.2).line(18.5, 5.5, 5.5, 18.5, 2.2).build(
+        IconId::CLOSE,
+        "close",
+        IconRole::Action,
+        IconRenderMode::Stroke,
+    )
 }
 
 fn def_chevron_right() -> IconDefinition {
-    IconBuilder::new(24.0)
-        .line(9.0, 6.0, 15.0, 12.0, 1.5)
-        .line(15.0, 12.0, 9.0, 18.0, 1.5)
-        .build(
-            IconId::CHEVRON_RIGHT,
-            "chevron-right",
-            IconRole::Navigation,
-            IconRenderMode::Stroke,
-        )
+    IconBuilder::new(24.0).line(9.0, 6.0, 15.0, 12.0, 1.5).line(15.0, 12.0, 9.0, 18.0, 1.5).build(
+        IconId::CHEVRON_RIGHT,
+        "chevron-right",
+        IconRole::Navigation,
+        IconRenderMode::Stroke,
+    )
 }
 
 fn def_chevron_down() -> IconDefinition {
-    IconBuilder::new(24.0)
-        .line(6.0, 9.0, 12.0, 15.0, 1.5)
-        .line(12.0, 15.0, 18.0, 9.0, 1.5)
-        .build(
-            IconId::CHEVRON_DOWN,
-            "chevron-down",
-            IconRole::Navigation,
-            IconRenderMode::Stroke,
-        )
+    IconBuilder::new(24.0).line(6.0, 9.0, 12.0, 15.0, 1.5).line(12.0, 15.0, 18.0, 9.0, 1.5).build(
+        IconId::CHEVRON_DOWN,
+        "chevron-down",
+        IconRole::Navigation,
+        IconRenderMode::Stroke,
+    )
 }
 
 fn def_chevron_left() -> IconDefinition {
-    IconBuilder::new(24.0)
-        .line(15.0, 6.0, 9.0, 12.0, 1.5)
-        .line(9.0, 12.0, 15.0, 18.0, 1.5)
-        .build(IconId::CHEVRON_LEFT, "chevron-left", IconRole::Navigation, IconRenderMode::Stroke)
+    IconBuilder::new(24.0).line(15.0, 6.0, 9.0, 12.0, 1.5).line(9.0, 12.0, 15.0, 18.0, 1.5).build(
+        IconId::CHEVRON_LEFT,
+        "chevron-left",
+        IconRole::Navigation,
+        IconRenderMode::Stroke,
+    )
 }
 
 fn def_plus() -> IconDefinition {
@@ -60,36 +52,27 @@ fn def_plus() -> IconDefinition {
 
 fn def_minus() -> IconDefinition {
     // Original authored as manual rect — rect() preserves vertex order.
-    IconBuilder::new(24.0).rect(5.0, 11.0, 14.0, 2.0).build(
-        IconId::MINUS,
-        "minus",
-        IconRole::Action,
-        IconRenderMode::Fill,
-    )
+    IconBuilder::new(24.0)
+        .rect(5.0, 11.0, 14.0, 2.0)
+        .build(IconId::MINUS, "minus", IconRole::Action, IconRenderMode::Fill)
 }
 
 fn def_check() -> IconDefinition {
-    IconBuilder::new(24.0)
-        .line(6.0, 12.0, 10.0, 17.0, 1.5)
-        .line(10.0, 17.0, 18.0, 7.0, 1.5)
-        .build(
-            IconId::CHECK,
-            "check",
-            IconRole::Status,
-            IconRenderMode::Stroke,
-        )
+    IconBuilder::new(24.0).line(6.0, 12.0, 10.0, 17.0, 1.5).line(10.0, 17.0, 18.0, 7.0, 1.5).build(
+        IconId::CHECK,
+        "check",
+        IconRole::Status,
+        IconRenderMode::Stroke,
+    )
 }
 
 fn def_search() -> IconDefinition {
-    IconBuilder::new(24.0)
-        .ring(10.0, 10.0, 4.25, 5.75)
-        .line(14.0, 14.0, 19.0, 19.0, 1.5)
-        .build(
-            IconId::SEARCH,
-            "search",
-            IconRole::Action,
-            IconRenderMode::Stroke,
-        )
+    IconBuilder::new(24.0).ring(10.0, 10.0, 4.25, 5.75).line(14.0, 14.0, 19.0, 19.0, 1.5).build(
+        IconId::SEARCH,
+        "search",
+        IconRole::Action,
+        IconRenderMode::Stroke,
+    )
 }
 
 fn def_arrow_up() -> IconDefinition {
@@ -97,12 +80,7 @@ fn def_arrow_up() -> IconDefinition {
         .line(12.0, 19.0, 12.0, 7.0, 1.5)
         .line(12.0, 5.0, 7.0, 10.0, 1.5)
         .line(12.0, 5.0, 17.0, 10.0, 1.5)
-        .build(
-            IconId::ARROW_UP,
-            "arrow-up",
-            IconRole::Navigation,
-            IconRenderMode::Stroke,
-        )
+        .build(IconId::ARROW_UP, "arrow-up", IconRole::Navigation, IconRenderMode::Stroke)
 }
 
 fn def_arrow_down() -> IconDefinition {
@@ -110,23 +88,13 @@ fn def_arrow_down() -> IconDefinition {
         .line(12.0, 5.0, 12.0, 17.0, 1.5)
         .line(12.0, 19.0, 7.0, 14.0, 1.5)
         .line(12.0, 19.0, 17.0, 14.0, 1.5)
-        .build(
-            IconId::ARROW_DOWN,
-            "arrow-down",
-            IconRole::Navigation,
-            IconRenderMode::Stroke,
-        )
+        .build(IconId::ARROW_DOWN, "arrow-down", IconRole::Navigation, IconRenderMode::Stroke)
 }
 
 fn def_warning() -> IconDefinition {
     IconBuilder::new(24.0)
         .polygon(&[(12.0, 4.0), (21.0, 20.0), (3.0, 20.0)])
-        .build(
-            IconId::WARNING,
-            "warning",
-            IconRole::Status,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::WARNING, "warning", IconRole::Status, IconRenderMode::Fill)
 }
 
 fn def_folder() -> IconDefinition {
@@ -143,12 +111,7 @@ fn def_folder() -> IconDefinition {
         // Layer 2: folder tab (highlight tone)
         .layer(LayerRole::Highlight)
         .polygon(&[(2.0, 3.0), (11.0, 3.0), (13.0, 7.0), (2.0, 7.0)])
-        .build(
-            IconId::FOLDER,
-            "folder",
-            IconRole::Structural,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::FOLDER, "folder", IconRole::Structural, IconRenderMode::Fill)
 }
 
 fn def_file() -> IconDefinition {
@@ -158,13 +121,7 @@ fn def_file() -> IconDefinition {
     IconBuilder::new(24.0)
         // Layer 0: page body with corner cut (base tone)
         .layer(LayerRole::Base)
-        .polygon(&[
-            (4.0, 2.0),
-            (16.0, 2.0),
-            (20.0, 6.0),
-            (20.0, 22.0),
-            (4.0, 22.0),
-        ])
+        .polygon(&[(4.0, 2.0), (16.0, 2.0), (20.0, 6.0), (20.0, 22.0), (4.0, 22.0)])
         // Layer 1: fold face — the visible folded triangle (highlight tone)
         .layer(LayerRole::Highlight)
         .polygon(&[(16.0, 2.0), (20.0, 6.0), (16.0, 6.0)])
@@ -172,12 +129,7 @@ fn def_file() -> IconDefinition {
         .layer(LayerRole::Shadow)
         .line(16.0, 6.0, 20.0, 6.0, 0.6)
         .line(16.0, 2.0, 16.0, 6.0, 0.6)
-        .build(
-            IconId::FILE,
-            "file",
-            IconRole::Structural,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::FILE, "file", IconRole::Structural, IconRenderMode::Fill)
 }
 
 fn def_folder_open() -> IconDefinition {
@@ -194,12 +146,7 @@ fn def_folder_open() -> IconDefinition {
         // Layer 2: Highlight (lid top edge)
         .layer(LayerRole::Highlight)
         .polygon(&[(2.0, 2.0), (11.0, 2.0), (13.0, 5.0), (2.0, 5.0)])
-        .build(
-            IconId::FOLDER_OPEN,
-            "folder-open",
-            IconRole::Structural,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::FOLDER_OPEN, "folder-open", IconRole::Structural, IconRenderMode::Fill)
 }
 
 fn def_calendar() -> IconDefinition {
@@ -227,12 +174,7 @@ fn def_calendar() -> IconDefinition {
         .rect(7.0, 17.0, 2.0, 2.0)
         .rect(11.0, 17.0, 2.0, 2.0)
         .rect(15.0, 17.0, 2.0, 2.0)
-        .build(
-            IconId::CALENDAR,
-            "calendar",
-            IconRole::Entity,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::CALENDAR, "calendar", IconRole::Entity, IconRenderMode::Fill)
 }
 
 fn def_select_all() -> IconDefinition {
@@ -245,12 +187,7 @@ fn def_select_all() -> IconDefinition {
         .layer(LayerRole::Highlight)
         .line(9.0, 13.0, 12.0, 17.0, 1.8)
         .line(12.0, 17.0, 19.0, 9.0, 1.8)
-        .build(
-            IconId::SELECT_ALL,
-            "select-all",
-            IconRole::Action,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::SELECT_ALL, "select-all", IconRole::Action, IconRenderMode::Fill)
 }
 
 fn def_clear_all() -> IconDefinition {
@@ -263,12 +200,7 @@ fn def_clear_all() -> IconDefinition {
         .layer(LayerRole::Shadow)
         .line(8.0, 8.0, 16.0, 16.0, 1.5)
         .line(16.0, 8.0, 8.0, 16.0, 1.5)
-        .build(
-            IconId::CLEAR_ALL,
-            "clear-all",
-            IconRole::Action,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::CLEAR_ALL, "clear-all", IconRole::Action, IconRenderMode::Fill)
 }
 
 fn def_settings() -> IconDefinition {
@@ -295,12 +227,7 @@ fn def_settings() -> IconDefinition {
             (*x, *y) = (24.0 - *y, *x);
         }
     }
-    builder.build(
-        IconId::SETTINGS,
-        "settings",
-        IconRole::Action,
-        IconRenderMode::Fill,
-    )
+    builder.build(IconId::SETTINGS, "settings", IconRole::Action, IconRenderMode::Fill)
 }
 
 fn def_globe() -> IconDefinition {
@@ -332,12 +259,7 @@ fn def_globe() -> IconDefinition {
             (2.5, 12.0),
             (3.0, 10.0),
         ])
-        .build(
-            IconId::GLOBE,
-            "globe",
-            IconRole::Status,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::GLOBE, "globe", IconRole::Status, IconRenderMode::Fill)
 }
 
 fn def_mail() -> IconDefinition {
@@ -356,14 +278,7 @@ fn def_mail() -> IconDefinition {
         .layer(LayerRole::Base)
         .rect(4.5, 5.0, 15.0, 1.5)
         .layer(LayerRole::Base)
-        .polygon(&[
-            (4.5, 6.5),
-            (12.0, 12.0),
-            (19.5, 6.5),
-            (19.5, 8.25),
-            (12.0, 13.75),
-            (4.5, 8.25),
-        ])
+        .polygon(&[(4.5, 6.5), (12.0, 12.0), (19.5, 6.5), (19.5, 8.25), (12.0, 13.75), (4.5, 8.25)])
         .build(IconId::MAIL, "mail", IconRole::Entity, IconRenderMode::Fill)
 }
 
@@ -407,12 +322,7 @@ fn def_briefcase() -> IconDefinition {
             (11.0, 13.5),
             (4.5, 13.5),
         ])
-        .build(
-            IconId::BRIEFCASE,
-            "briefcase",
-            IconRole::Entity,
-            IconRenderMode::Fill,
-        )
+        .build(IconId::BRIEFCASE, "briefcase", IconRole::Entity, IconRenderMode::Fill)
 }
 
 // ============================================================================
@@ -432,8 +342,7 @@ fn def_sun() -> IconDefinition {
         .layer(LayerRole::Base);
     for angle in [45.0_f32, 135.0, 225.0, 315.0] {
         let (sin, cos) = angle.to_radians().sin_cos();
-        builder = builder.line(12.0 + 7.5 * cos, 12.0 + 7.5 * sin,
-            12.0 + 10.0 * cos, 12.0 + 10.0 * sin, 2.0);
+        builder = builder.line(12.0 + 7.5 * cos, 12.0 + 7.5 * sin, 12.0 + 10.0 * cos, 12.0 + 10.0 * sin, 2.0);
     }
     builder.build(IconId::SUN, "sun", IconRole::Action, IconRenderMode::Fill)
 }
@@ -511,32 +420,10 @@ mod tests {
         assert_eq!(globe.default_mode, IconRenderMode::Fill);
         assert_eq!(globe.layers.len(), 5);
         for layer in &globe.layers[2..4] {
-            assert_eq!(
-                layer
-                    .path
-                    .commands
-                    .iter()
-                    .filter(|c| matches!(c, PathCommand::CubicTo(..)))
-                    .count(),
-                4
-            );
-            assert_eq!(
-                layer
-                    .path
-                    .commands
-                    .iter()
-                    .filter(|c| matches!(c, PathCommand::LineTo(..)))
-                    .count(),
-                1,
-                "one end cap, no angular meridian segments"
-            );
+            assert_eq!(layer.path.commands.iter().filter(|c| matches!(c, PathCommand::CubicTo(..))).count(), 4);
+            assert_eq!(layer.path.commands.iter().filter(|c| matches!(c, PathCommand::LineTo(..))).count(), 1, "one end cap, no angular meridian segments");
             let bounds = layer.path.bounds();
-            assert!(
-                bounds.x >= 2.0
-                    && bounds.y >= 2.0
-                    && bounds.right() <= 22.0
-                    && bounds.bottom() <= 22.0
-            );
+            assert!(bounds.x >= 2.0 && bounds.y >= 2.0 && bounds.right() <= 22.0 && bounds.bottom() <= 22.0);
         }
     }
 }

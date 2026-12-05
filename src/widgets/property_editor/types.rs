@@ -52,16 +52,16 @@ pub enum PropertyNodeKind {
 /// `src/engines/cell_source/mod.rs`).
 pub struct PropertyNode {
     /// Stable identifier. Maps 1:1 to HTS NodeMeta.node_id.
-    pub node_id: u64,
+    pub node_id:   u64,
     /// Display name shown in the tree column.
-    pub label: String,
+    pub label:     String,
     /// Parent node_id (None for root-level properties).
     pub parent_id: Option<u64>,
     /// Row archetype (SPEC-HAL-260A §5.5.1). Governs paint, hit-test,
     /// focus, navigation, selection, and edit behavior. PE's
     /// `PropertyDataSource` impl projects this to the core `RowArchetype`
     /// (`{Data, Band}`) at the `CellSource::row_archetype` trait boundary.
-    pub kind: PropertyNodeKind,
+    pub kind:      PropertyNodeKind,
 }
 
 // ----------------------------------------------------------------------------

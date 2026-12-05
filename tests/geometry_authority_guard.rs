@@ -5,8 +5,7 @@
 // (cx.theme.borders, cx.theme.padding, cx.theme.radii, cx.theme.spacing)
 // only occurs within layout() functions, not in paint() or handle_event().
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
 /// Files to check (framework widgets only, excluding demos)
 const WIDGET_FILES: &[&str] = &[
@@ -171,14 +170,7 @@ fn geometry_authority_enforcement() {
 #[test]
 fn widget_files_exist() {
     // Sanity check: at least some widget files should exist
-    let existing: Vec<_> = WIDGET_FILES
-        .iter()
-        .filter(|f| Path::new(f).exists())
-        .collect();
+    let existing: Vec<_> = WIDGET_FILES.iter().filter(|f| Path::new(f).exists()).collect();
 
-    assert!(
-        existing.len() >= 5,
-        "Expected at least 5 widget files to exist, found {}",
-        existing.len()
-    );
+    assert!(existing.len() >= 5, "Expected at least 5 widget files to exist, found {}", existing.len());
 }

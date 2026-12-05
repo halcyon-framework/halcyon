@@ -1,9 +1,6 @@
 // SPEC-HAL-052 Stage 15: Soft-Wrap Cursor Grid Tests
 
-use halcyon::core::editing::{
-    ClusterBoundary, CursorAffinity, Selection, SoftWrapGrid, TextCursor, move_down,
-    move_down_select, move_up, move_up_select,
-};
+use halcyon::core::editing::{ClusterBoundary, CursorAffinity, Selection, SoftWrapGrid, TextCursor, move_down, move_down_select, move_up, move_up_select};
 
 // ============================================================================
 // Test Helpers
@@ -15,17 +12,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -111,28 +108,28 @@ fn make_variable_width_boundaries() -> (String, Vec<ClusterBoundary>) {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 45.0,
+            x_logical:  45.0,
         },
     ];
     (text, boundaries)
@@ -146,28 +143,28 @@ fn make_ligature_boundaries() -> (String, Vec<ClusterBoundary>) {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1, // 'a'
+            byte_end:   1, // 'a'
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 4, // "ffi" ligature
+            byte_end:   4, // "ffi" ligature
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5, // 'b'
+            byte_end:   5, // 'b'
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
     ];
 
@@ -183,53 +180,53 @@ fn make_multiline_ligature_boundaries() -> (String, Vec<ClusterBoundary>) {
         // Line 0
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1, // 'a'
+            byte_end:   1, // 'a'
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 4, // "ffi" ligature
+            byte_end:   4, // "ffi" ligature
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5, // '\n'
+            byte_end:   5, // '\n'
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Line 1
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6, // 'b'
+            byte_end:   6, // 'b'
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7, // 'c'
+            byte_end:   7, // 'c'
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 8, // 'd'
+            byte_end:   8, // 'd'
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 8,
-            byte_end: 9, // 'e'
+            byte_end:   9, // 'e'
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 9,
-            byte_end: 9,
+            byte_end:   9,
             line_index: 1,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
     ];
 
@@ -722,12 +719,7 @@ fn test_softwrap_move_down_within_paragraph() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Should move to line 1
-    let new_line = grid.find_visual_line_for_index(
-        boundaries
-            .iter()
-            .position(|b| b.byte_start == cursor.pos)
-            .unwrap(),
-    );
+    let new_line = grid.find_visual_line_for_index(boundaries.iter().position(|b| b.byte_start == cursor.pos).unwrap());
     assert_eq!(new_line, 1);
 }
 
@@ -744,12 +736,7 @@ fn test_softwrap_move_up_within_paragraph() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Should move to line 0
-    let new_line = grid.find_visual_line_for_index(
-        boundaries
-            .iter()
-            .position(|b| b.byte_start == cursor.pos)
-            .unwrap(),
-    );
+    let new_line = grid.find_visual_line_for_index(boundaries.iter().position(|b| b.byte_start == cursor.pos).unwrap());
     assert_eq!(new_line, 0);
 }
 
@@ -773,10 +760,7 @@ fn test_softwrap_preferred_x_across_lines() {
     // Should match original x
     assert!(cursor.preferred_x.is_some());
     // The returned position should have similar x
-    let new_idx = boundaries
-        .iter()
-        .position(|b| b.byte_start == cursor.pos)
-        .unwrap();
+    let new_idx = boundaries.iter().position(|b| b.byte_start == cursor.pos).unwrap();
     let new_x = boundaries[new_idx].x_logical;
     assert!((new_x - px).abs() < 15.0); // Within reasonable tolerance
 }
@@ -836,11 +820,7 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
 
     for (i, (byte_start, _)) in chars.iter().enumerate() {
-        let byte_end = if i + 1 < chars.len() {
-            chars[i + 1].0
-        } else {
-            text.len()
-        };
+        let byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { text.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -851,9 +831,9 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -866,11 +846,7 @@ fn make_utf8_multiline_boundaries(text: &str) -> Vec<ClusterBoundary> {
 
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (i, (byte_start, c)) in chars.iter().enumerate() {
-        let byte_end = if i + 1 < chars.len() {
-            chars[i + 1].0
-        } else {
-            text.len()
-        };
+        let byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { text.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,

@@ -5,32 +5,25 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::composite_text_edit::{
-    CompositeEditOperation, CompositeEditReply, CompositeEditorId,
-};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
-};
-use crate::core::layout::{
-    Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements,
-    ControlSideRequirements, LayoutResult, ResolvedControlParts,
-};
-use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{
-    Color, ColorStop, GradientDef, GradientKind, LAYER_CONTENT, RoundedCorners, TrackDisplayStyle,
-    ZIndex,
-};
-use crate::core::paragraph::TextAlign;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::form_binder::{BindingKey, ChangeWriter};
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::composite_edit_host::{
-    CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
-    CompositeHostStep,
+use crate::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        composite_text_edit::{CompositeEditOperation, CompositeEditReply, CompositeEditorId},
+        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        layout::{
+            Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements, ControlSideRequirements, LayoutResult, ResolvedControlParts,
+        },
+        math::{Point, RectF, Size, snap_to_physical},
+        paint::{Color, ColorStop, GradientDef, GradientKind, LAYER_CONTENT, RoundedCorners, TrackDisplayStyle, ZIndex},
+        paragraph::TextAlign,
+        text_engine::compute_control_text_baseline_y,
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::form_binder::{BindingKey, ChangeWriter},
+    utils::id::WidgetInternalId,
+    widgets::composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
 };
 
 // Shared paint-only material for the scalar and range controls. All coverage is
@@ -41,48 +34,43 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
         rect,
         radius,
         &GradientDef {
-            kind: GradientKind::Linear,
+            kind:  GradientKind::Linear,
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: colors.borders.shadow,
+                    color:  colors.borders.shadow,
                 },
                 ColorStop {
                     offset: 1.0,
-                    color: colors.borders.highlight,
+                    color:  colors.borders.highlight,
                 },
             ],
-            p0: (0.0, 0.0),
-            p1: (0.0, 1.0),
+            p0:    (0.0, 0.0),
+            p1:    (0.0, 1.0),
         },
         z,
         cx.scene_key,
     );
     let edge = cx.one_px().min(rect.height * 0.5).min(rect.width * 0.5);
-    let inner = RectF::new(
-        rect.x + edge,
-        rect.y + edge,
-        (rect.width - 2.0 * edge).max(0.0),
-        (rect.height - 2.0 * edge).max(0.0),
-    );
+    let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
         cx.scene.push_gradient_rect(
             inner,
             (radius - edge).max(0.0),
             &GradientDef {
-                kind: GradientKind::Linear,
+                kind:  GradientKind::Linear,
                 stops: vec![
                     ColorStop {
                         offset: 0.0,
-                        color: colors.surfaces.content.lerp(colors.borders.shadow, 0.12),
+                        color:  colors.surfaces.content.lerp(colors.borders.shadow, 0.12),
                     },
                     ColorStop {
                         offset: 1.0,
-                        color: colors.surfaces.content.lerp(colors.borders.highlight, 0.22),
+                        color:  colors.surfaces.content.lerp(colors.borders.highlight, 0.22),
                     },
                 ],
-                p0: (0.0, 0.0),
-                p1: (0.0, 1.0),
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
             },
             z + 1,
             None,
@@ -90,17 +78,9 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
     }
 }
 
-pub(crate) fn paint_track_fill(
-    cx: &mut PaintContext,
-    rect: RectF,
-    radius: f32,
-    color: Color,
-    disabled: bool,
-    z: ZIndex,
-) {
+pub(crate) fn paint_track_fill(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
     if disabled {
-        cx.scene
-            .push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
+        cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
     // Put the lighting ridge inside the rounded coverage rather than on its
@@ -111,141 +91,99 @@ pub(crate) fn paint_track_fill(
         rect,
         radius,
         &GradientDef {
-            kind: GradientKind::Linear,
+            kind:  GradientKind::Linear,
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: color.darken(0.08),
+                    color:  color.darken(0.08),
                 },
                 ColorStop {
                     offset: highlight,
-                    color: color.lighten(0.28),
+                    color:  color.lighten(0.28),
                 },
-                ColorStop {
-                    offset: 0.58,
-                    color,
-                },
+                ColorStop { offset: 0.58, color },
                 ColorStop {
                     offset: 1.0,
-                    color: color.darken(0.25),
+                    color:  color.darken(0.25),
                 },
             ],
-            p0: (0.0, 0.0),
-            p1: (0.0, 1.0),
+            p0:    (0.0, 0.0),
+            p1:    (0.0, 1.0),
         },
         z,
         None,
     );
 }
 
-pub(crate) fn paint_track_thumb(
-    cx: &mut PaintContext,
-    rect: RectF,
-    color: Color,
-    pressed: bool,
-    disabled: bool,
-    z: ZIndex,
-) {
+pub(crate) fn paint_track_thumb(cx: &mut PaintContext, rect: RectF, color: Color, pressed: bool, disabled: bool, z: ZIndex) {
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
-pub(super) fn paint_stock_track_thumb(
-    cx: &mut PaintContext,
-    rect: RectF,
-    recipe: crate::core::theme::SliderTrackRecipe,
-    shadow_layer: ZIndex,
-) {
+pub(super) fn paint_stock_track_thumb(cx: &mut PaintContext, rect: RectF, recipe: crate::core::theme::SliderTrackRecipe, shadow_layer: ZIndex) {
     let (offset, blur, color) = cx.theme.control_contact_shadow();
     cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
     paint_track_thumb_with_edge(cx, rect, recipe.thumb, recipe.thumb_edge, false, false, shadow_layer + 1);
 }
 
-pub(super) fn paint_stock_track_indicator(
-    cx: &mut PaintContext,
-    thumb: RectF,
-    recipe: crate::core::theme::SliderTrackRecipe,
-    z: ZIndex,
-) {
+pub(super) fn paint_stock_track_indicator(cx: &mut PaintContext, thumb: RectF, recipe: crate::core::theme::SliderTrackRecipe, z: ZIndex) {
     let diameter = 4.0_f32.min(thumb.width.min(thumb.height) * 0.25);
-    if diameter <= 0.0 { return; }
+    if diameter <= 0.0 {
+        return;
+    }
     let center = thumb.center();
     let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
-    cx.scene.push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
+    cx.scene
+        .push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
 }
 
-pub(super) fn paint_track_thumb_with_edge(
-    cx: &mut PaintContext,
-    rect: RectF,
-    color: Color,
-    edge_color: Color,
-    pressed: bool,
-    disabled: bool,
-    z: ZIndex,
-) {
+pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, color: Color, edge_color: Color, pressed: bool, disabled: bool, z: ZIndex) {
     let radius = rect.height * 0.5;
     if disabled {
-        cx.scene
-            .push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
+        cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
     cx.scene.push_gradient_rect(
         rect,
         radius,
         &GradientDef {
-            kind: GradientKind::Linear,
+            kind:  GradientKind::Linear,
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: edge_color.darken(0.12),
+                    color:  edge_color.darken(0.12),
                 },
                 ColorStop {
                     offset: 1.0,
-                    color: edge_color.darken(0.32),
+                    color:  edge_color.darken(0.32),
                 },
             ],
-            p0: (0.0, 0.0),
-            p1: (0.0, 1.0),
+            p0:    (0.0, 0.0),
+            p1:    (0.0, 1.0),
         },
         z,
         None,
     );
     let edge = cx.one_px().min(radius);
-    let inner = RectF::new(
-        rect.x + edge,
-        rect.y + edge,
-        (rect.width - 2.0 * edge).max(0.0),
-        (rect.height - 2.0 * edge).max(0.0),
-    );
+    let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
         cx.scene.push_gradient_rect(
             inner,
             (radius - edge).max(0.0),
             &GradientDef {
-                kind: GradientKind::Linear,
+                kind:  GradientKind::Linear,
                 stops: vec![
                     ColorStop {
                         offset: 0.0,
-                        color: if pressed {
-                            color.darken(0.10)
-                        } else {
-                            color.lighten(0.08)
-                        },
+                        color:  if pressed { color.darken(0.10) } else { color.lighten(0.08) },
                     },
-                    ColorStop {
-                        offset: 0.45,
-                        color,
-                    },
+                    ColorStop { offset: 0.45, color },
                     ColorStop {
                         offset: 1.0,
-                        color: if pressed {
-                            color.lighten(0.12)
-                        } else {
-                            color.darken(0.10)
-                        },
+                        color:  if pressed { color.lighten(0.12) } else { color.darken(0.10) },
                     },
                 ],
-                p0: (0.0, 0.0),
-                p1: (0.0, 1.0),
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
             },
             z + 1,
             None,
@@ -260,10 +198,10 @@ pub(super) fn paint_track_thumb_with_edge(
 /// Slider state vector.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderState {
-    pub value: f32,
+    pub value:    f32,
     pub disabled: bool,
-    pub focused: bool,
-    pub active: bool,
+    pub focused:  bool,
+    pub active:   bool,
 }
 
 /// Semantic events for the slider — closed set.
@@ -280,8 +218,8 @@ pub enum SliderEvent {
 /// Domain specification for the slider.
 #[derive(Copy, Clone, Debug)]
 pub struct SliderDomain {
-    pub min: f32,
-    pub max: f32,
+    pub min:  f32,
+    pub max:  f32,
     /// Optional step. When set, values snap to multiples of step relative to min.
     pub step: Option<f32>,
 }
@@ -315,11 +253,7 @@ impl SliderDomain {
     /// Normalized position [0, 1] for a given value.
     pub(crate) fn normalize(&self, value: f32) -> f32 {
         let range = self.max - self.min;
-        if range <= 0.0 {
-            0.0
-        } else {
-            ((value - self.min) / range).clamp(0.0, 1.0)
-        }
+        if range <= 0.0 { 0.0 } else { ((value - self.min) / range).clamp(0.0, 1.0) }
     }
 
     /// Denormalize a [0, 1] position to a domain value.
@@ -350,11 +284,7 @@ pub enum SliderLabelSide {
 ///
 /// Returns `Some(new_value)` when value actually changes.
 /// Returns `None` otherwise.
-pub fn reduce_slider(
-    state: &mut SliderState,
-    event: SliderEvent,
-    domain: &SliderDomain,
-) -> Option<f32> {
+pub fn reduce_slider(state: &mut SliderState, event: SliderEvent, domain: &SliderDomain) -> Option<f32> {
     // SPEC-HAL-210 INV-G1: Disabled is absolute
     if state.disabled {
         return None;
@@ -403,58 +333,58 @@ pub fn reduce_slider(
 /// SPEC-HAL-210 INV-A2: Single scalar value (f32).
 /// SPEC-HAL-210 INV-F1: Emits via ChangeWriter::set_f32.
 pub struct Slider {
-    id: WidgetInternalId,
-    state: SliderState,
-    domain: SliderDomain,
+    id:                          WidgetInternalId,
+    state:                       SliderState,
+    domain:                      SliderDomain,
     /// SPEC-HAL-210 INV-C3: Owned value label. None = no value display.
-    label: Option<String>,
-    label_side: SliderLabelSide,
+    label:                       Option<String>,
+    label_side:                  SliderLabelSide,
     /// Pre-formatted value text buffer. Updated on value change to avoid per-frame allocation.
-    value_text: String,
+    value_text:                  String,
     /// Format function for value display. Default: "{value:.1}".
-    value_formatter: Option<Box<dyn Fn(f32) -> String>>,
+    value_formatter:             Option<Box<dyn Fn(f32) -> String>>,
     /// Show value label.
-    show_value: bool,
+    show_value:                  bool,
     /// Callback invoked on value change.
-    on_value_changed: Option<Box<dyn FnMut(f32)>>,
+    on_value_changed:            Option<Box<dyn FnMut(f32)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding: Option<(BindingKey, ChangeWriter)>,
+    binding:                     Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
-    layout_bounds: Cell<Size>,
+    layout_bounds:               Cell<Size>,
     /// Cached geometry from layout for use in handle_event.
-    cached_track_length: f32,
+    cached_track_length:         f32,
     /// One Layout-owned geometry used by the editor, painter and input gate.
-    layout_parts: Option<ResolvedControlParts>,
-    aligned_allocation: bool,
-    cached_thumb_diameter: f32,
+    layout_parts:                Option<ResolvedControlParts>,
+    aligned_allocation:          bool,
+    cached_thumb_diameter:       f32,
     /// Layout-measured label rect relative to the track end and control center.
-    cached_label_rect: Option<RectF>,
+    cached_label_rect:           Option<RectF>,
     /// Layout-reserved width for the label, value field, and their gaps.
-    cached_part_width: f32,
+    cached_part_width:           f32,
     /// Actual rendered track width from last paint.
-    cached_paint_width: Cell<f32>,
-    cached_thumb_snapped: Cell<f32>,
-    hover_t: Cell<f32>,
-    hover_anim: Cell<Option<TransitionHandle>>,
-    drag_anim: Cell<Option<TransitionHandle>>,
-    thumb_render_t: Cell<f32>,
-    thumb_anim: Cell<Option<TransitionHandle>>,
-    retiring_thumb_animations: Vec<TransitionHandle>,
-    display_style: TrackDisplayStyle,
+    cached_paint_width:          Cell<f32>,
+    cached_thumb_snapped:        Cell<f32>,
+    hover_t:                     Cell<f32>,
+    hover_anim:                  Cell<Option<TransitionHandle>>,
+    drag_anim:                   Cell<Option<TransitionHandle>>,
+    thumb_render_t:              Cell<f32>,
+    thumb_anim:                  Cell<Option<TransitionHandle>>,
+    retiring_thumb_animations:   Vec<TransitionHandle>,
+    display_style:               TrackDisplayStyle,
     /// Tree-owned direct editor relation and source-qualified draft projection.
-    value_field: CompositeEditorState,
+    value_field:                 CompositeEditorState,
     /// Whether value field is in edit mode.
-    value_editing: bool,
-    value_entry_pending: bool,
+    value_editing:               bool,
+    value_entry_pending:         bool,
     /// Value when editing started (for revert on Escape).
-    value_edit_start: f32,
+    value_edit_start:            f32,
     /// Which side the value field appears on (Left or Right).
-    value_field_side: ValueFieldSide,
+    value_field_side:            ValueFieldSide,
     /// Cached widget-local x where the track starts. Set in paint, read by
     /// x_to_value/x_to_value_bar so hit-testing matches the side-aware paint.
-    cached_track_offset_x: Cell<f32>,
+    cached_track_offset_x:       Cell<f32>,
     /// Cached from layout for enter_value_edit (EventContext has no theme).
-    cached_font_size: f32,
+    cached_font_size:            f32,
     /// Cached from layout for enter_value_edit (EventContext has no theme).
     cached_text_field_padding_x: f32,
 }
@@ -494,7 +424,7 @@ impl Slider {
     }
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
-            enabled: !self.state.disabled,
+            enabled:   !self.state.disabled,
             read_only: false,
         }
     }
@@ -515,9 +445,7 @@ impl Slider {
                 self.value_editing = false;
                 self.value_entry_pending = false;
             }
-            return CompositeHostStep::Done {
-                handled: reply.handled,
-            };
+            return CompositeHostStep::Done { handled: reply.handled };
         }
         if matches!(continuation, CompositeSliderContinuation::Commit) {
             let text = self.value_field.text().to_owned();
@@ -525,10 +453,7 @@ impl Slider {
             cx.invalidate_layout();
             return CompositeHostStep::Done { handled: true };
         }
-        if matches!(
-            continuation,
-            CompositeSliderContinuation::Entry | CompositeSliderContinuation::Input
-        ) {
+        if matches!(continuation, CompositeSliderContinuation::Entry | CompositeSliderContinuation::Input) {
             // A combined entry/current-pointer operation keeps the Input
             // continuation; its applied reply also completes the entry seed.
             self.value_entry_pending = false;
@@ -539,11 +464,7 @@ impl Slider {
     }
     /// Create a new slider with the given domain.
     pub fn new(min: f32, max: f32) -> Self {
-        let domain = SliderDomain {
-            min,
-            max,
-            step: None,
-        };
+        let domain = SliderDomain { min, max, step: None };
         let value = domain.constrain(min);
         Self {
             id: WidgetInternalId::new(),
@@ -577,10 +498,7 @@ impl Slider {
             thumb_anim: Cell::new(None),
             retiring_thumb_animations: Vec::new(),
             display_style: TrackDisplayStyle::Track,
-            value_field: CompositeEditorState::new(
-                TextAlign::Center,
-                CompositeEditorFilter::Decimal,
-            ),
+            value_field: CompositeEditorState::new(TextAlign::Center, CompositeEditorFilter::Decimal),
             value_editing: false,
             value_entry_pending: false,
             value_edit_start: 0.0,
@@ -738,27 +656,14 @@ impl Slider {
     /// Convert a local X position to a domain value.
     /// Convert a local X position to a domain value using cached geometry.
     fn x_to_value(&self, local_x: f32) -> f32 {
-        let track_w = self
-            .aligned_parts()
-            .map_or(self.cached_paint_width.get(), |p| p.body.width);
-        let thumb_d = if self.aligned_allocation {
-            self.cached_thumb_diameter
-        } else {
-            self.cached_thumb_snapped.get()
-        };
+        let track_w = self.aligned_parts().map_or(self.cached_paint_width.get(), |p| p.body.width);
+        let thumb_d = if self.aligned_allocation { self.cached_thumb_diameter } else { self.cached_thumb_snapped.get() };
         let thumb_radius = thumb_d * 0.5;
         let usable = track_w - thumb_d;
         // Translate widget-local x to track-local x (track may be offset when
         // value field is on the left).
-        let track_local_x = local_x
-            - self
-                .aligned_parts()
-                .map_or(self.cached_track_offset_x.get(), |p| p.body.x);
-        let t = if usable > 0.0 {
-            ((track_local_x - thumb_radius) / usable).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let track_local_x = local_x - self.aligned_parts().map_or(self.cached_track_offset_x.get(), |p| p.body.x);
+        let t = if usable > 0.0 { ((track_local_x - thumb_radius) / usable).clamp(0.0, 1.0) } else { 0.0 };
         self.domain.denormalize(t)
     }
 
@@ -781,21 +686,14 @@ impl Slider {
 
     /// Convert a local X position to a domain value for bar style (no thumb offset).
     fn x_to_value_bar(&self, local_x: f32) -> f32 {
-        let track_local_x = local_x
-            - self
-                .aligned_parts()
-                .map_or(self.cached_track_offset_x.get(), |p| p.body.x);
-        let width = self
-            .aligned_parts()
-            .map_or(self.cached_paint_width.get(), |p| p.body.width);
+        let track_local_x = local_x - self.aligned_parts().map_or(self.cached_track_offset_x.get(), |p| p.body.x);
+        let width = self.aligned_parts().map_or(self.cached_paint_width.get(), |p| p.body.width);
         let t = (track_local_x / width).clamp(0.0, 1.0);
         self.domain.denormalize(t)
     }
 
     fn value_field_rect(&self) -> RectF {
-        self.layout_parts
-            .and_then(|p| p.value)
-            .unwrap_or(RectF::zero())
+        self.layout_parts.and_then(|p| p.value).unwrap_or(RectF::zero())
     }
 
     fn set_touch_track_value(&mut self, cx: &mut EventContext, position: Point) {
@@ -808,23 +706,15 @@ impl Slider {
         let value = match self.display_style {
             TrackDisplayStyle::Track => self.x_to_value(position.x),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.x_to_value_bar(position.x),
-            TrackDisplayStyle::Radial => {
-                self.angle_to_value(position.x, position.y, self.cached_track_length)
-            }
+            TrackDisplayStyle::Radial => self.angle_to_value(position.x, position.y, self.cached_track_length),
         };
         self.on_semantic_event(SliderEvent::SetValue(value));
         cx.invalidate_paint();
     }
 
     fn aligned_body_has_travel(&self) -> bool {
-        self.aligned_parts().is_none_or(|p| {
-            p.body.width
-                > if self.display_style == TrackDisplayStyle::Track {
-                    self.cached_thumb_diameter
-                } else {
-                    0.0
-                }
-        })
+        self.aligned_parts()
+            .is_none_or(|p| p.body.width > if self.display_style == TrackDisplayStyle::Track { self.cached_thumb_diameter } else { 0.0 })
     }
 
     fn label_rect(&self) -> Option<RectF> {
@@ -835,29 +725,14 @@ impl Slider {
         let theme = cx.theme;
         if let (Some(label_text), Some(label_rect)) = (&self.label, self.label_rect()) {
             let run = cx.text_engine.shape(label_text, theme.typography.font_size);
-            let text_color = if self.state.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine.draw(
-                &run,
-                rect.x + label_rect.x,
-                rect.y + label_rect.y,
-                text_color,
-                LAYER_CONTENT,
-                cx.scene,
-            );
+            let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            cx.text_engine
+                .draw(&run, rect.x + label_rect.x, rect.y + label_rect.y, text_color, LAYER_CONTENT, cx.scene);
         }
 
         if let Some(value) = self.layout_parts.and_then(|p| p.value) {
             let font_size = theme.typography.input_font_size;
-            let value_rect = RectF::new(
-                rect.x + value.x,
-                rect.y + value.y,
-                value.width,
-                value.height,
-            );
+            let value_rect = RectF::new(rect.x + value.x, rect.y + value.y, value.width, value.height);
             let field_state = if self.state.disabled {
                 ControlChromeState::Disabled
             } else if self.value_editing && cx.has_capture() {
@@ -865,14 +740,12 @@ impl Slider {
             } else {
                 ControlChromeState::Idle
             };
-            let standalone = cx.cell_editor_presentation()
-                == crate::core::appearance::CellEditorPresentation::Standalone;
+            let standalone = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
             let style = if standalone { theme.ordinary_input_chrome(field_state) } else { theme.input_chrome(field_state) };
             let recipe = standalone.then(|| theme.input_surface_recipe(&style)).flatten();
             let emphasized = field_state == ControlChromeState::Captured;
             if recipe.is_some() {
-                crate::widgets::text_field::paint_bounded_input_surface(cx, value_rect, &style,
-                    emphasized, recipe.as_ref());
+                crate::widgets::text_field::paint_bounded_input_surface(cx, value_rect, &style, emphasized, recipe.as_ref());
             } else {
                 crate::widgets::text_field::paint_input_surface(cx, value_rect, &style, emphasized);
             }
@@ -881,27 +754,11 @@ impl Slider {
                 let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
                 let centered_x = value_rect.x + (value_rect.width - text_w) / 2.0;
                 let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        rect.height,
-                        metrics.ascent,
-                        metrics.descent,
-                        theme.typography.baseline_offset,
-                    );
+                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let run = cx.text_engine.shape(&self.value_text, font_size);
-                let text_color = if self.state.disabled {
-                    theme.colors.typography.muted
-                } else {
-                    theme.colors.typography.primary
-                };
-                cx.text_engine.draw(
-                    &run,
-                    centered_x,
-                    baseline_y - metrics.ascent,
-                    text_color,
-                    LAYER_CONTENT + 3 + u32::from(recipe.is_some()),
-                    cx.scene,
-                );
+                let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+                cx.text_engine
+                    .draw(&run, centered_x, baseline_y - metrics.ascent, text_color, LAYER_CONTENT + 3 + u32::from(recipe.is_some()), cx.scene);
             }
         }
     }
@@ -909,11 +766,7 @@ impl Slider {
     fn focus_cue_width(cx: &PaintContext, captured: bool) -> f32 {
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,
-            if captured {
-                ControlChromeState::Captured
-            } else {
-                ControlChromeState::Focused
-            },
+            if captured { ControlChromeState::Captured } else { ControlChromeState::Focused },
             ControlValidationState::Neutral,
         );
         if captured && chrome.focus_width == cx.theme.focus_ring.focused_width {
@@ -930,11 +783,7 @@ impl Slider {
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
         let track = self.display_style == TrackDisplayStyle::Track;
         let captured = track && cx.has_capture();
-        if self.state.disabled
-            || self.value_editing
-            || (!track && self.track_is_active(cx))
-            || (!captured && !cx.has_focus_cue())
-        {
+        if self.state.disabled || self.value_editing || (!track && self.track_is_active(cx)) || (!captured && !cx.has_focus_cue()) {
             return;
         }
         if track && cx.theme.ordinary_control_focus() {
@@ -950,25 +799,19 @@ impl Slider {
         );
         let width = Self::focus_cue_width(cx, captured);
         // Keep the Track cue separate from the thumb fill.
-        let gap = if track {
-            2.0 * cx.one_px()
-        } else {
-            0.0
-        };
+        let gap = if track { 2.0 * cx.one_px() } else { 0.0 };
         let outset = width + gap;
         let expanded = target.expand(outset);
-        let cue_rect = if expanded.left() >= bounds.left()
-            && expanded.right() <= bounds.right()
-            && expanded.top() >= bounds.top()
-            && expanded.bottom() <= bounds.bottom()
-        {
-            expanded
-        } else {
-            let Some(clipped) = expanded.intersection(&bounds) else {
-                return;
+        let cue_rect =
+            if expanded.left() >= bounds.left() && expanded.right() <= bounds.right() && expanded.top() >= bounds.top() && expanded.bottom() <= bounds.bottom()
+            {
+                expanded
+            } else {
+                let Some(clipped) = expanded.intersection(&bounds) else {
+                    return;
+                };
+                clipped
             };
-            clipped
-        };
         let radius = match self.display_style {
             TrackDisplayStyle::Track => target.height * 0.5,
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => 0.0,
@@ -1007,9 +850,7 @@ impl Slider {
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
 
-        let parts = self
-            .layout_parts
-            .expect("Slider must be laid out before Paint");
+        let parts = self.layout_parts.expect("Slider must be laid out before Paint");
         let actual_track_w = parts.body.width;
         let track_x = rect.x + parts.body.x;
 
@@ -1019,18 +860,14 @@ impl Slider {
         let bb = snap_to_physical(track_y + track_thickness, scale);
         let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
         let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        let thumb_diameter_snapped =
-            snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale)
-                - thumb_y_snapped;
+        let thumb_diameter_snapped = snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale) - thumb_y_snapped;
         // Keep the cue outside the visible track, with the thumb touching
         // each visible endpoint. Label/value placement retains the outer slot.
-        let cue_outset =
-            Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px;
+        let cue_outset = Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px;
         let inset = if self.aligned_allocation {
             0.0
         } else {
-            ((cue_outset / one_px).ceil() * one_px)
-                .min(((slot_right - slot_left - thumb_diameter_snapped) * 0.5).max(0.0))
+            ((cue_outset / one_px).ceil() * one_px).min(((slot_right - slot_left - thumb_diameter_snapped) * 0.5).max(0.0))
         };
         let bx = slot_left + inset;
         let br = slot_right - inset;
@@ -1058,31 +895,16 @@ impl Slider {
         let fill_width = thumb_center_x - bx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(bx, by, fill_width, bh);
-            let fill_color = if self.state.disabled {
-                theme.colors.borders.default
-            } else {
-                accent
-            };
+            let fill_color = if self.state.disabled { theme.colors.borders.default } else { accent };
             paint_track_fill(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
         }
-        let thumb_rect = RectF::new(
-            thumb_x_snapped,
-            thumb_y_snapped,
-            thumb_diameter_snapped,
-            thumb_diameter_snapped,
-        );
-        let thumb_color = if self.state.disabled {
-            theme.colors.typography.muted
-        } else {
-            accent
-        };
+        let thumb_rect = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_diameter_snapped, thumb_diameter_snapped);
+        let thumb_color = if self.state.disabled { theme.colors.typography.muted } else { accent };
 
         if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
             paint_stock_track_thumb(cx, thumb_rect, recipe, 5);
         } else {
-            paint_track_thumb(
-                cx, thumb_rect, thumb_color, false, self.state.disabled, 5,
-            );
+            paint_track_thumb(cx, thumb_rect, thumb_color, false, self.state.disabled, 5);
         }
 
         self.paint_focus_cue(cx, thumb_rect, rect);
@@ -1096,8 +918,7 @@ impl Slider {
         }
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
-        let (accent, accent_hover) =
-            theme.track_accent_colors(cx.has_capture() && !self.value_editing);
+        let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture() && !self.value_editing);
         let bar_height = geom.bar_height;
 
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
@@ -1107,9 +928,7 @@ impl Slider {
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
 
-        let parts = self
-            .layout_parts
-            .expect("Slider must be laid out before Paint");
+        let parts = self.layout_parts.expect("Slider must be laid out before Paint");
         let actual_track_w = parts.body.width;
         let track_x = rect.x + parts.body.x;
 
@@ -1126,28 +945,16 @@ impl Slider {
         let snapped_bar = RectF::new(bx, by, bw, bh);
 
         // Background fill
-        cx.scene
-            .push_rect(snapped_bar, theme.colors.surfaces.content, 1, None);
+        cx.scene.push_rect(snapped_bar, theme.colors.surfaces.content, 1, None);
 
         // Sunken border: shadow top-left, highlight bottom-right
         let shadow = theme.colors.borders.shadow;
         let highlight = theme.colors.borders.highlight;
+        cx.scene.push_rect(RectF::new(bx, by, bw, one_px), shadow, 2, None);
+        cx.scene.push_rect(RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px), shadow, 2, None);
+        cx.scene.push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 2, None);
         cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 2, None);
-        cx.scene.push_rect(
-            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
-            2,
-            None,
-        );
-        cx.scene
-            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 2, None);
-        cx.scene.push_rect(
-            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
-            2,
-            None,
-        );
+            .push_rect(RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px), highlight, 2, None);
 
         // Fill from left to value position
         let t = self.thumb_render_t.get();
@@ -1183,17 +990,8 @@ impl Slider {
         } else {
             theme.colors.borders.strong
         };
-        let handle_rect = RectF::new(
-            handle_x - handle_w * 0.5,
-            bar_y - handle_overhang,
-            handle_w,
-            bar_height + handle_overhang * 2.0,
-        );
-        let painted_handle = if self.track_is_active(cx) {
-            handle_rect.expand(handle_w * 0.25)
-        } else {
-            handle_rect
-        };
+        let handle_rect = RectF::new(handle_x - handle_w * 0.5, bar_y - handle_overhang, handle_w, bar_height + handle_overhang * 2.0);
+        let painted_handle = if self.track_is_active(cx) { handle_rect.expand(handle_w * 0.25) } else { handle_rect };
         cx.scene.push_rect(painted_handle, handle_color, 4, None);
 
         self.paint_focus_cue(cx, handle_rect, rect);
@@ -1202,12 +1000,8 @@ impl Slider {
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
-        let (accent, accent_hover) =
-            theme.track_accent_colors(cx.has_capture() && !self.value_editing);
-        let body = self
-            .layout_parts
-            .expect("Slider must be laid out before Paint")
-            .body;
+        let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture() && !self.value_editing);
+        let body = self.layout_parts.expect("Slider must be laid out before Paint").body;
         let size = body.width;
         let track_offset_x = body.x;
         let track_x = rect.x + track_offset_x;
@@ -1286,7 +1080,7 @@ impl Slider {
         if cx
             .request_composite_edit(
                 CompositeEditOperation::SeedForEntry {
-                    text: self.value_text.clone(),
+                    text:       self.value_text.clone(),
                     select_all: true,
                 },
                 CompositeHostContinuation::Slider(CompositeSliderContinuation::Entry),
@@ -1300,18 +1094,10 @@ impl Slider {
         cx.invalidate_layout();
     }
 
-    fn forward_value_event(
-        &mut self,
-        cx: &mut EventContext,
-        event: &Event,
-        phase: EventPhase,
-    ) -> bool {
+    fn forward_value_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let _ = (event, phase);
-        cx.request_composite_edit(
-            CompositeEditOperation::ForwardCurrentInput,
-            CompositeHostContinuation::Slider(CompositeSliderContinuation::Input),
-        )
-        .is_ok()
+        cx.request_composite_edit(CompositeEditOperation::ForwardCurrentInput, CompositeHostContinuation::Slider(CompositeSliderContinuation::Input))
+            .is_ok()
     }
 
     /// Commit value edit: parse, clamp, update value.
@@ -1367,12 +1153,7 @@ impl WidgetDowncast for Slider {
 }
 
 impl Widget for Slider {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.slider;
         self.layout_parts = None;
         self.aligned_allocation = false;
@@ -1382,24 +1163,14 @@ impl Widget for Slider {
             let metrics = cx.text_engine.font_metrics(font_size);
             RectF::new(
                 geom.label_gap,
-                compute_control_text_baseline_y(
-                    0.0,
-                    metrics.ascent,
-                    metrics.descent,
-                    cx.theme.typography.baseline_offset,
-                ) - metrics.ascent,
+                compute_control_text_baseline_y(0.0, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent,
                 width,
                 metrics.ascent + metrics.descent,
             )
         });
-        self.cached_part_width = self
-            .cached_label_rect
-            .map_or(0.0, |rect| rect.x + rect.width);
+        self.cached_part_width = self.cached_label_rect.map_or(0.0, |rect| rect.x + rect.width);
         if self.display_style == TrackDisplayStyle::Radial {
-            assert!(
-                self.label_side == SliderLabelSide::Right || self.label.is_none(),
-                "Slider left captions require a horizontal display style"
-            );
+            assert!(self.label_side == SliderLabelSide::Right || self.label.is_none(), "Slider left captions require a horizontal display style");
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
             self.cached_track_length = size;
             self.cached_thumb_diameter = geom.thumb_diameter;
@@ -1408,10 +1179,7 @@ impl Widget for Slider {
             let mut height = size;
             if self.label.is_some() || self.show_value {
                 let font_size = if self.show_value {
-                    cx.theme
-                        .typography
-                        .input_font_size
-                        .max(cx.theme.typography.font_size)
+                    cx.theme.typography.input_font_size.max(cx.theme.typography.font_size)
                 } else {
                     cx.theme.typography.font_size
                 };
@@ -1452,10 +1220,7 @@ impl Widget for Slider {
                     if self.value_field_side == ValueFieldSide::Left {
                         0.0
                     } else {
-                        body_x
-                            + size
-                            + self.cached_label_rect.map_or(0.0, |r| r.x + r.width)
-                            + geom.label_gap
+                        body_x + size + self.cached_label_rect.map_or(0.0, |r| r.x + r.width) + geom.label_gap
                     },
                     0.0,
                     value_width,
@@ -1468,21 +1233,15 @@ impl Widget for Slider {
                 value,
             });
             if let Some(value) = value {
-                self.value_field.layout(
-                    cx,
-                    Constraints::tight(Size::new(value.width, value.height)),
-                    value.x,
-                    value.y,
-                );
+                self.value_field
+                    .layout(cx, Constraints::tight(Size::new(value.width, value.height)), value.x, value.y);
             }
             return LayoutResult::fit(self.layout_bounds.get());
         }
 
         let track_height = match self.display_style {
             TrackDisplayStyle::Track => geom.thumb_diameter, // Height accommodates thumb
-            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                cx.theme.geometry.track_bar.bar_height
-            }
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => cx.theme.geometry.track_bar.bar_height,
             TrackDisplayStyle::Radial => unreachable!(),
         };
         let track_width = geom.track_length;
@@ -1498,10 +1257,7 @@ impl Widget for Slider {
 
         if self.label.is_some() || self.show_value {
             let font_size = if self.show_value {
-                cx.theme
-                    .typography
-                    .input_font_size
-                    .max(cx.theme.typography.font_size)
+                cx.theme.typography.input_font_size.max(cx.theme.typography.font_size)
             } else {
                 cx.theme.typography.font_size
             };
@@ -1533,15 +1289,12 @@ impl Widget for Slider {
                     .filter(|_| self.label_side == SliderLabelSide::Left)
                     .map(|r| ControlPartRequirement {
                         width: r.width,
-                        gap: geom.label_gap,
+                        gap:   geom.label_gap,
                     }),
-                value: (self.show_value && self.value_field_side == ValueFieldSide::Left)
-                    .then_some(ControlPartRequirement {
-                        width: self.cached_part_width
-                            - self.cached_label_rect.map_or(0.0, |r| r.x + r.width)
-                            - geom.label_gap,
-                        gap: geom.label_gap,
-                    }),
+                value: (self.show_value && self.value_field_side == ValueFieldSide::Left).then_some(ControlPartRequirement {
+                    width: self.cached_part_width - self.cached_label_rect.map_or(0.0, |r| r.x + r.width) - geom.label_gap,
+                    gap:   geom.label_gap,
+                }),
             },
             trailing: ControlSideRequirements {
                 label: self
@@ -1549,15 +1302,12 @@ impl Widget for Slider {
                     .filter(|_| self.label_side == SliderLabelSide::Right)
                     .map(|r| ControlPartRequirement {
                         width: r.width,
-                        gap: geom.label_gap,
+                        gap:   geom.label_gap,
                     }),
-                value: (self.show_value && self.value_field_side == ValueFieldSide::Right)
-                    .then_some(ControlPartRequirement {
-                        width: self.cached_part_width
-                            - self.cached_label_rect.map_or(0.0, |r| r.x + r.width)
-                            - geom.label_gap,
-                        gap: geom.label_gap,
-                    }),
+                value: (self.show_value && self.value_field_side == ValueFieldSide::Right).then_some(ControlPartRequirement {
+                    width: self.cached_part_width - self.cached_label_rect.map_or(0.0, |r| r.x + r.width) - geom.label_gap,
+                    gap:   geom.label_gap,
+                }),
             },
             body_width: track_width,
             height,
@@ -1579,11 +1329,7 @@ impl Widget for Slider {
             }
             None if self.label_side == SliderLabelSide::Left && self.label.is_some() => {
                 self.aligned_allocation = true;
-                crate::core::layout::ControlPartColumns::new(
-                    size.width,
-                    requirements.leading,
-                    requirements.trailing,
-                )
+                crate::core::layout::ControlPartColumns::new(size.width, requirements.leading, requirements.trailing)
             }
             None => crate::core::layout::ControlPartColumns::with_trailing_order(
                 size.width,
@@ -1599,22 +1345,12 @@ impl Widget for Slider {
         }
         self.cached_track_length = parts.body.width;
         if let Some(value) = parts.value {
-            self.value_field.layout(
-                cx,
-                Constraints::tight(Size::new(value.width, value.height)),
-                value.x,
-                value.y,
-            );
+            self.value_field
+                .layout(cx, Constraints::tight(Size::new(value.width, value.height)), value.x, value.y);
         }
         self.layout_parts = Some(parts);
         self.layout_bounds.set(size);
-        LayoutResult::new(
-            size,
-            Size::new(
-                columns.content_width().max(size.width),
-                height.max(size.height),
-            ),
-        )
+        LayoutResult::new(size, Size::new(columns.content_width().max(size.width), height.max(size.height)))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -1633,12 +1369,10 @@ impl Widget for Slider {
                     self.thumb_render_t.set(value);
                 } else {
                     self.thumb_anim.set(None);
-                    self.thumb_render_t
-                        .set(self.domain.normalize(self.state.value));
+                    self.thumb_render_t.set(self.domain.normalize(self.state.value));
                 }
             } else {
-                self.thumb_render_t
-                    .set(self.domain.normalize(self.state.value));
+                self.thumb_render_t.set(self.domain.normalize(self.state.value));
             }
         }
 
@@ -1669,16 +1403,8 @@ impl Widget for Slider {
         if let Event::Pointer(pe) = event {
             if self.show_value
                 && !self.state.active
-                && RectF::new(
-                    0.0,
-                    0.0,
-                    self.layout_bounds.get().width,
-                    self.layout_bounds.get().height,
-                )
-                .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
-                && self
-                    .value_field_rect()
-                    .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
+                && RectF::new(0.0, 0.0, self.layout_bounds.get().width, self.layout_bounds.get().height).contains(Point::new(pe.local_pos.0, pe.local_pos.1))
+                && self.value_field_rect().contains(Point::new(pe.local_pos.0, pe.local_pos.1))
             {
                 cx.request_cursor(crate::core::event::CursorIcon::Text);
             }
@@ -1694,9 +1420,7 @@ impl Widget for Slider {
                         KeyCode::Enter => {
                             let _ = cx.request_composite_edit(
                                 CompositeEditOperation::ObserveAndActivity,
-                                CompositeHostContinuation::Slider(
-                                    CompositeSliderContinuation::Commit,
-                                ),
+                                CompositeHostContinuation::Slider(CompositeSliderContinuation::Commit),
                             );
                             return true;
                         }
@@ -1716,20 +1440,14 @@ impl Widget for Slider {
                 let (local_x, local_y) = pe.local_pos;
                 let vr = self.value_field_rect();
                 if (vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)))
-                    || (cx.has_pointer_capture()
-                        && matches!(pe.kind, PointerEventKind::Move | PointerEventKind::Up))
+                    || (cx.has_pointer_capture() && matches!(pe.kind, PointerEventKind::Move | PointerEventKind::Up))
                 {
                     // Escape preserves the draft while releasing Capture.
                     // A new primary press must reacquire the real host authority,
                     // including fused double/triple presses, before child input.
                     if cx.keyboard_mode == KeyboardAuthorityMode::Navigation
                         && pe.button == Some(PointerButton::Primary)
-                        && matches!(
-                            pe.kind,
-                            PointerEventKind::Down
-                                | PointerEventKind::DoubleClick
-                                | PointerEventKind::TripleClick
-                        )
+                        && matches!(pe.kind, PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick)
                     {
                         cx.request_keyboard_capture();
                     }
@@ -1737,9 +1455,7 @@ impl Widget for Slider {
                     if self.forward_value_event(cx, event, phase) {
                         return true;
                     }
-                } else if pe.kind == PointerEventKind::Down
-                    || pe.kind == PointerEventKind::DoubleClick
-                {
+                } else if pe.kind == PointerEventKind::Down || pe.kind == PointerEventKind::DoubleClick {
                     // Click outside value field → cancel edit, fall through
                     // to normal slider handling (track click, drag, etc.)
                     self.cancel_value_edit();
@@ -1761,15 +1477,10 @@ impl Widget for Slider {
                 // SPEC-HAL-210 INV-D3: Full-area hit testing
                 let (local_x, local_y) = pe.local_pos;
                 let bounds = self.layout_bounds.get();
-                let inside = local_x >= 0.0
-                    && local_x <= bounds.width
-                    && local_y >= 0.0
-                    && local_y <= bounds.height;
+                let inside = local_x >= 0.0 && local_x <= bounds.width && local_y >= 0.0 && local_y <= bounds.height;
 
                 match pe.kind {
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick => {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
@@ -1784,18 +1495,13 @@ impl Widget for Slider {
                                 }
                             }
 
-                            if self
-                                .label_rect()
-                                .is_some_and(|rect| rect.contains(Point::new(local_x, local_y)))
-                            {
+                            if self.label_rect().is_some_and(|rect| rect.contains(Point::new(local_x, local_y))) {
                                 self.on_semantic_event(SliderEvent::FocusGain);
                                 return true;
                             }
 
                             if let Some(parts) = self.aligned_parts() {
-                                if !self.aligned_body_has_travel()
-                                    || !parts.body.contains(Point::new(local_x, local_y))
-                                {
+                                if !self.aligned_body_has_travel() || !parts.body.contains(Point::new(local_x, local_y)) {
                                     return false;
                                 }
                             }
@@ -1809,12 +1515,8 @@ impl Widget for Slider {
                             // SPEC-HAL-210 INV-B1: Set value on click position
                             let raw = match self.display_style {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),
-                                TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                                    self.x_to_value_bar(local_x)
-                                }
-                                TrackDisplayStyle::Radial => {
-                                    self.angle_to_value(local_x, local_y, self.cached_track_length)
-                                }
+                                TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.x_to_value_bar(local_x),
+                                TrackDisplayStyle::Radial => self.angle_to_value(local_x, local_y, self.cached_track_length),
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             cx.capture_pointer(PointerButton::Primary);
@@ -1822,17 +1524,15 @@ impl Widget for Slider {
                                 if let Some(handle) = self.thumb_anim.take() {
                                     cx.cancel_animation(handle);
                                 }
-                                if pe.pointer_type == crate::core::event::PointerType::Mouse
-                                    && pe.id == crate::core::event::PointerId::MOUSE
-                                {
+                                if pe.pointer_type == crate::core::event::PointerType::Mouse && pe.id == crate::core::event::PointerId::MOUSE {
                                     cx.request_cursor(crate::core::event::CursorIcon::Hidden);
                                 }
                             } else {
                                 let keep_alive = Animation {
-                                    from: 0.0,
-                                    to: 1.0,
+                                    from:     0.0,
+                                    to:       1.0,
                                     duration: 3600.0,
-                                    easing: Easing::Linear,
+                                    easing:   Easing::Linear,
                                 };
                                 if let Some(handle) = cx.start_animation(keep_alive) {
                                     self.drag_anim.set(Some(handle));
@@ -1852,12 +1552,8 @@ impl Widget for Slider {
                             self.thumb_anim.set(None);
                             let raw = match self.display_style {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),
-                                TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                                    self.x_to_value_bar(local_x)
-                                }
-                                TrackDisplayStyle::Radial => {
-                                    self.angle_to_value(local_x, local_y, self.cached_track_length)
-                                }
+                                TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.x_to_value_bar(local_x),
+                                TrackDisplayStyle::Radial => self.angle_to_value(local_x, local_y, self.cached_track_length),
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             if self.display_style == TrackDisplayStyle::Track
@@ -1898,16 +1594,14 @@ impl Widget for Slider {
                             }
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
-                                self.on_semantic_event(SliderEvent::Adjust(
-                                    self.domain.small_delta(),
-                                ));
+                                self.on_semantic_event(SliderEvent::Adjust(self.domain.small_delta()));
                                 let new_t = self.domain.normalize(self.state.value);
                                 if (new_t - old_t).abs() > 0.001 {
                                     let anim = Animation {
-                                        from: old_t,
-                                        to: new_t,
+                                        from:     old_t,
+                                        to:       new_t,
                                         duration: 0.08,
-                                        easing: Easing::EaseOut,
+                                        easing:   Easing::EaseOut,
                                     };
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
@@ -1923,16 +1617,14 @@ impl Widget for Slider {
                             }
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
-                                self.on_semantic_event(SliderEvent::Adjust(
-                                    -self.domain.small_delta(),
-                                ));
+                                self.on_semantic_event(SliderEvent::Adjust(-self.domain.small_delta()));
                                 let new_t = self.domain.normalize(self.state.value);
                                 if (new_t - old_t).abs() > 0.001 {
                                     let anim = Animation {
-                                        from: old_t,
-                                        to: new_t,
+                                        from:     old_t,
+                                        to:       new_t,
                                         duration: 0.08,
-                                        easing: Easing::EaseOut,
+                                        easing:   Easing::EaseOut,
                                     };
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
@@ -1945,16 +1637,14 @@ impl Widget for Slider {
                         KeyCode::PageUp => {
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
-                                self.on_semantic_event(SliderEvent::Adjust(
-                                    self.domain.large_delta(),
-                                ));
+                                self.on_semantic_event(SliderEvent::Adjust(self.domain.large_delta()));
                                 let new_t = self.domain.normalize(self.state.value);
                                 if (new_t - old_t).abs() > 0.001 {
                                     let anim = Animation {
-                                        from: old_t,
-                                        to: new_t,
+                                        from:     old_t,
+                                        to:       new_t,
                                         duration: 0.08,
-                                        easing: Easing::EaseOut,
+                                        easing:   Easing::EaseOut,
                                     };
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
@@ -1967,16 +1657,14 @@ impl Widget for Slider {
                         KeyCode::PageDown => {
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
-                                self.on_semantic_event(SliderEvent::Adjust(
-                                    -self.domain.large_delta(),
-                                ));
+                                self.on_semantic_event(SliderEvent::Adjust(-self.domain.large_delta()));
                                 let new_t = self.domain.normalize(self.state.value);
                                 if (new_t - old_t).abs() > 0.001 {
                                     let anim = Animation {
-                                        from: old_t,
-                                        to: new_t,
+                                        from:     old_t,
+                                        to:       new_t,
                                         duration: 0.08,
-                                        easing: Easing::EaseOut,
+                                        easing:   Easing::EaseOut,
                                     };
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
@@ -2003,11 +1691,7 @@ impl Widget for Slider {
                         _ => {}
                     }
                 }
-                if self.value_editing {
-                    self.forward_value_event(cx, event, phase)
-                } else {
-                    false
-                }
+                if self.value_editing { self.forward_value_event(cx, event, phase) } else { false }
             }
             // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain unmodified h/l in
             // Capture mode act as small-delta decrement/increment, mirroring
@@ -2015,25 +1699,17 @@ impl Widget for Slider {
             // Event::Text (not KeyDown) for unmodified letter keys per the
             // platform layer. Widget-owned interpretation in Capture mode.
             Event::Text(te) => {
-                if !self.value_editing
-                    && self.state.focused
-                    && cx.keyboard_mode == KeyboardAuthorityMode::Capture
-                    && (te.text == "h" || te.text == "l")
-                {
-                    let delta = if te.text == "l" {
-                        self.domain.small_delta()
-                    } else {
-                        -self.domain.small_delta()
-                    };
+                if !self.value_editing && self.state.focused && cx.keyboard_mode == KeyboardAuthorityMode::Capture && (te.text == "h" || te.text == "l") {
+                    let delta = if te.text == "l" { self.domain.small_delta() } else { -self.domain.small_delta() };
                     let old_t = self.thumb_render_t.get();
                     self.on_semantic_event(SliderEvent::Adjust(delta));
                     let new_t = self.domain.normalize(self.state.value);
                     if (new_t - old_t).abs() > 0.001 {
                         let anim = Animation {
-                            from: old_t,
-                            to: new_t,
+                            from:     old_t,
+                            to:       new_t,
                             duration: 0.08,
-                            easing: Easing::EaseOut,
+                            easing:   Easing::EaseOut,
                         };
                         if let Some(handle) = cx.start_animation(anim) {
                             self.thumb_anim.set(Some(handle));
@@ -2073,10 +1749,7 @@ impl Widget for Slider {
         if self.value_editing {
             self.cancel_value_edit();
         }
-        let _ = cx.request_composite_edit(
-            CompositeEditOperation::RetireDelegation,
-            CompositeHostContinuation::Slider(CompositeSliderContinuation::Retire),
-        );
+        let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Slider(CompositeSliderContinuation::Retire));
         self.on_semantic_event(SliderEvent::FocusLoss);
     }
 
@@ -2089,10 +1762,10 @@ impl Widget for Slider {
             return;
         }
         let anim = Animation {
-            from: self.hover_t.get(),
-            to: 1.0,
+            from:     self.hover_t.get(),
+            to:       1.0,
             duration: 0.08,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
@@ -2107,10 +1780,10 @@ impl Widget for Slider {
             return;
         }
         let anim = Animation {
-            from: self.hover_t.get(),
-            to: 0.0,
+            from:     self.hover_t.get(),
+            to:       0.0,
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
@@ -2131,7 +1804,9 @@ impl Widget for Slider {
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
-        if self.retiring_thumb_animations.first()
+        if self
+            .retiring_thumb_animations
+            .first()
             .is_some_and(|handle| cx.sample_animation::<f32>(*handle).is_some())
         {
             for handle in self.retiring_thumb_animations.drain(..) {
@@ -2151,9 +1826,7 @@ impl Widget for Slider {
         } else if self.label_rect().is_some_and(|rect| rect.contains(position)) {
             Some(TouchTarget::Control)
         } else {
-            (self.aligned_body_has_travel()
-                && self.aligned_parts().is_none_or(|parts| parts.body.contains(position)))
-                .then_some(TouchTarget::Track)
+            (self.aligned_body_has_travel() && self.aligned_parts().is_none_or(|parts| parts.body.contains(position))).then_some(TouchTarget::Track)
         }
     }
 
@@ -2164,10 +1837,12 @@ impl Widget for Slider {
                 self.enter_value_edit(cx);
                 true
             }
-            TouchTarget::Editor => cx.request_composite_edit(
-                CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
-                CompositeHostContinuation::Slider(CompositeSliderContinuation::Input),
-            ).is_ok(),
+            TouchTarget::Editor => cx
+                .request_composite_edit(
+                    CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
+                    CompositeHostContinuation::Slider(CompositeSliderContinuation::Input),
+                )
+                .is_ok(),
             TouchTarget::Track => {
                 self.set_touch_track_value(cx, tap.local_position);
                 true
@@ -2183,21 +1858,18 @@ impl Widget for Slider {
 
     fn touch_drag_axis(&self, target: crate::core::event::TouchTarget) -> Option<crate::core::event::GestureAxis> {
         use crate::core::event::GestureAxis;
-        (target == crate::core::event::TouchTarget::Track).then_some(
-            if self.display_style == TrackDisplayStyle::Radial { GestureAxis::Any } else { GestureAxis::Horizontal }
-        )
+        (target == crate::core::event::TouchTarget::Track).then_some(if self.display_style == TrackDisplayStyle::Radial {
+            GestureAxis::Any
+        } else {
+            GestureAxis::Horizontal
+        })
     }
 
     fn on_touch_drag_motion(&mut self, cx: &mut EventContext, motion: crate::core::event::TouchDragMotion) {
         self.set_touch_track_value(cx, motion.local_position);
     }
 
-    fn on_pointer_capture_cancel(
-        &mut self,
-        cx: &mut EventContext,
-        pointer: crate::core::event::PointerId,
-        _: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer: crate::core::event::PointerId, _: crate::core::event::CancellationReason) {
         if self.display_style == TrackDisplayStyle::Track && pointer == crate::core::event::PointerId::MOUSE {
             self.state.active = false;
             if let Some(handle) = self.drag_anim.take() {
@@ -2216,7 +1888,7 @@ impl Widget for Slider {
             if cx
                 .request_composite_edit(
                     CompositeEditOperation::SeedForEntry {
-                        text: self.value_field.text().to_owned(),
+                        text:       self.value_field.text().to_owned(),
                         select_all: false,
                     },
                     CompositeHostContinuation::Slider(CompositeSliderContinuation::Entry),
@@ -2230,10 +1902,7 @@ impl Widget for Slider {
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.value_entry_pending = false;
-        let _ = cx.request_composite_edit(
-            CompositeEditOperation::RetireDelegation,
-            CompositeHostContinuation::Slider(CompositeSliderContinuation::Retire),
-        );
+        let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Slider(CompositeSliderContinuation::Retire));
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -2244,8 +1913,10 @@ impl Widget for Slider {
 #[cfg(test)]
 #[test]
 fn track_availability_retires_owned_thumb_playback() {
-    use crate::core::animation::{AnimationContext, AnimationSample, Timeline};
-    use crate::core::widget_tree::{WidgetAvailabilityError, WidgetTree};
+    use crate::core::{
+        animation::{AnimationContext, AnimationSample, Timeline},
+        widget_tree::{WidgetAvailabilityError, WidgetTree},
+    };
 
     let mut timeline = Timeline::new();
     timeline.update(0.0).unwrap();

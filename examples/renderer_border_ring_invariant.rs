@@ -9,15 +9,19 @@
 //! Expected: All borders should have uniform thickness on all sides.
 //! No seams, no side-dependent thickness variations.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::Label;
-use halcyon::utils::id::WidgetInternalId;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, RoundedCorners},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::Label,
+    utils::id::WidgetInternalId,
+};
 
 const CELL_SIZE: f32 = 80.0;
 const CELL_GAP: f32 = 16.0;
@@ -57,9 +61,7 @@ struct BorderInvariantScreen {
 
 impl BorderInvariantScreen {
     fn new() -> Self {
-        Self {
-            placeholder: Label::new(""),
-        }
+        Self { placeholder: Label::new("") }
     }
 }
 
@@ -80,41 +82,20 @@ struct BorderInvariantWidget {
 
 impl BorderInvariantWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 
-    fn draw_bordered_rect(
-        &self,
-        cx: &mut PaintContext,
-        x: f32,
-        y: f32,
-        radius: f32,
-        border_width: f32,
-    ) {
+    fn draw_bordered_rect(&self, cx: &mut PaintContext, x: f32, y: f32, radius: f32, border_width: f32) {
         let rect = RectF::new(x, y, CELL_SIZE, CELL_SIZE);
 
         // Fill with dark background
         let fill_color = Color::from_srgb(0.15, 0.15, 0.2, 1.0);
-        cx.scene.push_rounded_rect(
-            rect,
-            fill_color,
-            RoundedCorners::uniform(radius),
-            1,
-            cx.scene_key,
-        );
+        cx.scene.push_rounded_rect(rect, fill_color, RoundedCorners::uniform(radius), 1, cx.scene_key);
 
         // Draw border using push_border_rounded_rect (routes through ring mesh)
         let border_color = Color::from_srgb(0.4, 0.7, 1.0, 1.0);
-        cx.scene.push_border_rounded_rect(
-            rect,
-            border_color,
-            border_width,
-            RoundedCorners::uniform(radius),
-            2,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_border_rounded_rect(rect, border_color, border_width, RoundedCorners::uniform(radius), 2, cx.scene_key);
     }
 }
 
@@ -128,12 +109,7 @@ impl WidgetDowncast for BorderInvariantWidget {
 }
 
 impl Widget for BorderInvariantWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -148,22 +124,14 @@ impl Widget for BorderInvariantWidget {
             for (col, &radius) in RADII.iter().enumerate() {
                 let x = PADDING + col as f32 * (CELL_SIZE + CELL_GAP);
                 let header = format!("r={}", radius as i32);
-                cx.scene
-                    .push_text_probe((x, 12.0), &header, 12.0, Color::WHITE, 10, cx.scene_key);
+                cx.scene.push_text_probe((x, 12.0), &header, 12.0, Color::WHITE, 10, cx.scene_key);
             }
 
             // Row labels (border width values)
             for (row, &bw) in BORDER_WIDTHS.iter().enumerate() {
                 let y = PADDING + row as f32 * (CELL_SIZE + CELL_GAP) + CELL_SIZE / 2.0;
                 let label = format!("bw={}", bw as i32);
-                cx.scene.push_text_probe(
-                    (rect.width - 50.0, y),
-                    &label,
-                    12.0,
-                    Color::WHITE,
-                    10,
-                    cx.scene_key,
-                );
+                cx.scene.push_text_probe((rect.width - 50.0, y), &label, 12.0, Color::WHITE, 10, cx.scene_key);
             }
         }
 
@@ -183,14 +151,8 @@ impl Widget for BorderInvariantWidget {
         #[cfg(debug_assertions)]
         {
             let footer_y = rect.height - 50.0;
-            cx.scene.push_text_probe(
-                (PADDING, footer_y),
-                "All borders should have UNIFORM thickness on all sides.",
-                12.0,
-                Color::WHITE,
-                10,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_text_probe((PADDING, footer_y), "All borders should have UNIFORM thickness on all sides.", 12.0, Color::WHITE, 10, cx.scene_key);
             cx.scene.push_text_probe(
                 (PADDING, footer_y + 16.0),
                 "Varying thickness = ring mesh triangulation bug.",

@@ -1,12 +1,13 @@
 //! HAL372's fixed whole-source presentation ABI and controlled shader transform.
 //! Source qualification, time and target publication remain with their owners.
 
-use super::context::{ControlledResourceLease3D, DynamicStorageLease3D, NormalCpuPendingCharge3D};
-use super::material_api::{PbrScene3D, PbrSourceError3D};
 use super::{
     Context3D, Context3DError, GeometryIndices, ModelPlacement3, PolicyBudget3D, WorldPoint3,
+    appearance::ObjectBlockBytes,
+    context::{ControlledResourceLease3D, DynamicStorageLease3D, NormalCpuPendingCharge3D},
+    material_api::{PbrScene3D, PbrSourceError3D},
+    pbr::PbrError3D,
 };
-use super::{appearance::ObjectBlockBytes, pbr::PbrError3D};
 use std::{
     fmt,
     marker::PhantomData,
@@ -18,8 +19,8 @@ use std::{
 };
 
 struct CpuPacket {
-    vertices: Arc<[super::geometry::PbrVertexSource3D]>,
-    indices: GeometryIndices,
+    vertices:  Arc<[super::geometry::PbrVertexSource3D]>,
+    indices:   GeometryIndices,
     placement: ModelPlacement3,
 }
 
@@ -28,7 +29,7 @@ struct CpuPacket {
 pub struct PbrObjectRevealExtentCpuJob3D {
     packets: Vec<CpuPacket>,
     // Must be dropped after every worker-held source Arc, including cancellation.
-    ticket: Arc<()>,
+    ticket:  Arc<()>,
 }
 
 /// UI-only source association and original-source retention escrow.
@@ -39,10 +40,10 @@ pub struct PbrObjectRevealExtentCpuJob3D {
 /// ```
 pub struct PbrObjectRevealExtentPending3D {
     context: Context3D,
-    source: PbrScene3D,
-    ticket: Option<Arc<()>>,
-    charge: Option<Box<NormalCpuPendingCharge3D>>,
-    _ui: PhantomData<Rc<()>>,
+    source:  PbrScene3D,
+    ticket:  Option<Arc<()>>,
+    charge:  Option<Box<NormalCpuPendingCharge3D>>,
+    _ui:     PhantomData<Rc<()>>,
 }
 
 impl Drop for PbrObjectRevealExtentPending3D {
@@ -66,15 +67,15 @@ pub enum PbrObjectRevealExtentCpuError3D {
 pub struct PbrObjectRevealExtentCpuResult3D {
     minimum: [f64; 3],
     maximum: [f64; 3],
-    axis: usize,
-    ticket: Arc<()>,
+    axis:    usize,
+    ticket:  Arc<()>,
 }
 
 struct Extent {
-    source: PbrScene3D,
+    source:  PbrScene3D,
     minimum: [f64; 3],
     maximum: [f64; 3],
-    axis: usize,
+    axis:    usize,
     _charge: DynamicStorageLease3D,
 }
 
@@ -82,41 +83,36 @@ struct Extent {
 #[derive(Clone)]
 pub struct PbrObjectRevealExtent3D {
     inner: Arc<Extent>,
-    _ui: PhantomData<Rc<()>>,
+    _ui:   PhantomData<Rc<()>>,
 }
 
 /// Explicit whole-current-source request; geometry/semantics remain unchanged.
 #[derive(Debug, Clone)]
 pub struct PbrObjectRevealRequest3D {
-    pub source: PbrScene3D,
+    pub source:           PbrScene3D,
     pub request_revision: u64,
-    pub duration: std::time::Duration,
-    pub enabled: bool,
-    pub extent: Option<PbrObjectRevealExtent3D>,
+    pub duration:         std::time::Duration,
+    pub enabled:          bool,
+    pub extent:           Option<PbrObjectRevealExtent3D>,
 }
 
 #[derive(Clone)]
 pub(crate) struct ObjectRevealFrame3D {
-    pub(crate) extent: PbrObjectRevealExtent3D,
+    pub(crate) extent:   PbrObjectRevealExtent3D,
     pub(crate) progress: f32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct ObjectRevealTail3D {
-    progress: f32,
+    progress:   f32,
     lower_axis: f32,
-    span_axis: f32,
-    axis: u32,
+    span_axis:  f32,
+    axis:       u32,
 }
 
 impl ObjectRevealTail3D {
-    fn checked(
-        progress: f32,
-        lower_axis: f32,
-        span_axis: f32,
-        axis: u32,
-    ) -> Result<Self, PbrError3D> {
+    fn checked(progress: f32, lower_axis: f32, span_axis: f32, axis: u32) -> Result<Self, PbrError3D> {
         if !progress.is_finite()
             || !(0.0..=1.0).contains(&progress)
             || !lower_axis.is_finite()
@@ -125,9 +121,7 @@ impl ObjectRevealTail3D {
             || !(lower_axis + span_axis).is_finite()
             || axis > 2
         {
-            return Err(PbrError3D::Association(
-                "unqualified Object128 reveal parameters",
-            ));
+            return Err(PbrError3D::Association("unqualified Object128 reveal parameters"));
         }
         Ok(Self {
             progress,
@@ -153,20 +147,17 @@ fn refusal(cause: &'static str) -> PbrSourceError3D {
 }
 fn cpu_budget(requested: usize, maximum: usize) -> PbrSourceError3D {
     Context3DError::PolicyBudgetExceeded {
-        budget: PolicyBudget3D::RetainedDynamicCpuBytes,
+        budget:    PolicyBudget3D::RetainedDynamicCpuBytes,
         requested: requested as u64,
-        maximum: maximum as u64,
+        maximum:   maximum as u64,
     }
     .into()
 }
 fn bytes(count: usize, size: usize) -> Result<usize, PbrSourceError3D> {
-    count
-        .checked_mul(size)
-        .ok_or_else(|| refusal("reveal CPU size overflow"))
+    count.checked_mul(size).ok_or_else(|| refusal("reveal CPU size overflow"))
 }
 fn sum(a: usize, b: usize) -> Result<usize, PbrSourceError3D> {
-    a.checked_add(b)
-        .ok_or_else(|| refusal("reveal CPU size overflow"))
+    a.checked_add(b).ok_or_else(|| refusal("reveal CPU size overflow"))
 }
 fn vector<T>(count: usize) -> Result<Vec<T>, PbrSourceError3D> {
     let mut value = Vec::new();
@@ -179,15 +170,12 @@ fn vector<T>(count: usize) -> Result<Vec<T>, PbrSourceError3D> {
 #[derive(Clone, Copy, Default)]
 struct Allocation {
     address: usize,
-    bytes: usize,
+    bytes:   usize,
 }
 
 // Fixed-pass address radix sort: O(packet count), without source-array reads or
 // a data-dependent hash table allocation on the UI owner.
-fn allocation_bytes(
-    values: &mut Vec<Allocation>,
-    scratch: &mut Vec<Allocation>,
-) -> Result<usize, PbrSourceError3D> {
+fn allocation_bytes(values: &mut Vec<Allocation>, scratch: &mut Vec<Allocation>) -> Result<usize, PbrSourceError3D> {
     scratch.resize(values.len(), Allocation::default());
     for shift in (0..usize::BITS).step_by(8) {
         let mut buckets = [0usize; 256];
@@ -229,9 +217,7 @@ fn live_source(context: &Context3D, source: &PbrScene3D) -> Result<(), PbrSource
     if context.device_failure().is_some() {
         return Err(refusal("reveal Device has failed"));
     }
-    if !Arc::ptr_eq(&source.0.snapshot, &source.0.model.snapshot)
-        || source.0.snapshot.packets.len() != source.0.model.placements.len()
-    {
+    if !Arc::ptr_eq(&source.0.snapshot, &source.0.model.snapshot) || source.0.snapshot.packets.len() != source.0.model.placements.len() {
         return Err(refusal("reveal source/model association mismatch"));
     }
     Ok(())
@@ -242,13 +228,7 @@ impl Context3D {
         &self,
         source: &PbrScene3D,
         maximum_cpu_bytes: usize,
-    ) -> Result<
-        (
-            PbrObjectRevealExtentCpuJob3D,
-            PbrObjectRevealExtentPending3D,
-        ),
-        PbrSourceError3D,
-    > {
+    ) -> Result<(PbrObjectRevealExtentCpuJob3D, PbrObjectRevealExtentPending3D), PbrSourceError3D> {
         live_source(self, source)?;
         let count = source.0.snapshot.packets.len();
         if count == 0 {
@@ -256,10 +236,7 @@ impl Context3D {
         }
         let rows = bytes(count, 2)?;
         let persistent = sum(
-            bytes(
-                count,
-                std::mem::size_of::<CpuPacket>() + std::mem::size_of::<ControlledResourceLease3D>(),
-            )?,
+            bytes(count, std::mem::size_of::<CpuPacket>() + std::mem::size_of::<ControlledResourceLease3D>())?,
             std::mem::size_of::<PbrObjectRevealExtentCpuJob3D>()
                 + std::mem::size_of::<PbrObjectRevealExtentPending3D>()
                 + std::mem::size_of::<PbrObjectRevealExtentCpuResult3D>()
@@ -272,47 +249,36 @@ impl Context3D {
             return Err(cpu_budget(peak, maximum_cpu_bytes));
         }
         let ticket = Arc::new(());
-        let mut charge =
-            self.reserve_normal_cpu_charge(persistent as u64, Arc::downgrade(&ticket))?;
+        let mut charge = self.reserve_normal_cpu_charge(persistent as u64, Arc::downgrade(&ticket))?;
         let _scratch_charge = self.reserve_dynamic_storage(0, 0, 0, scratch_bytes as u64)?;
         let mut allocations = vector(rows)?;
         let mut scratch = vector(rows)?;
         // Only addresses/lengths are inspected before the budget admits captures.
         for packet in source.0.snapshot.packets.iter() {
-            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
-                geometry, material, ..
-            } = packet
-            else {
+            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, material, .. } = packet else {
                 return Err(refusal("reveal requires a complete PBR-only source"));
             };
             if !geometry.ownership.belongs_to(self) || !material.belongs_to(self) {
                 return Err(Context3DError::ContextMismatch.into());
             }
             let geometry = &geometry.data.source;
-            let elements = if geometry.indices.is_indexed() {
-                geometry.indices.len()
-            } else {
-                geometry.vertices.len()
-            };
+            let elements = if geometry.indices.is_indexed() { geometry.indices.len() } else { geometry.vertices.len() };
             if elements == 0 || elements % 3 != 0 {
                 return Err(refusal("reveal requires complete PBR triangles"));
             }
             allocations.push(Allocation {
                 address: Arc::as_ptr(&geometry.vertices) as *const () as usize,
-                bytes: bytes(
-                    geometry.vertices.len(),
-                    std::mem::size_of::<super::geometry::PbrVertexSource3D>(),
-                )?,
+                bytes:   bytes(geometry.vertices.len(), std::mem::size_of::<super::geometry::PbrVertexSource3D>())?,
             });
             match &geometry.indices {
                 GeometryIndices::Unindexed => {}
                 GeometryIndices::U16(v) => allocations.push(Allocation {
                     address: Arc::as_ptr(v) as *const () as usize,
-                    bytes: bytes(v.len(), 2)?,
+                    bytes:   bytes(v.len(), 2)?,
                 }),
                 GeometryIndices::U32(v) => allocations.push(Allocation {
                     address: Arc::as_ptr(v) as *const () as usize,
-                    bytes: bytes(v.len(), 4)?,
+                    bytes:   bytes(v.len(), 4)?,
                 }),
             }
         }
@@ -322,15 +288,8 @@ impl Context3D {
         }
         let mut packets = vector(count)?;
         let mut escrow = vector(count)?;
-        for (packet, &placement) in source
-            .0
-            .snapshot
-            .packets
-            .iter()
-            .zip(source.0.model.placements.iter())
-        {
-            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet
-            else {
+        for (packet, &placement) in source.0.snapshot.packets.iter().zip(source.0.model.placements.iter()) {
+            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet else {
                 unreachable!("validated packet closure")
             };
             packets.push(CpuPacket {
@@ -348,10 +307,10 @@ impl Context3D {
             },
             PbrObjectRevealExtentPending3D {
                 context: self.clone(),
-                source: source.clone(),
-                ticket: Some(ticket),
-                charge: Some(charge),
-                _ui: PhantomData,
+                source:  source.clone(),
+                ticket:  Some(ticket),
+                charge:  Some(charge),
+                _ui:     PhantomData,
             },
         ))
     }
@@ -365,12 +324,7 @@ impl Context3D {
         if !self.same_resource_family(&pending.context) {
             return Err(Context3DError::ContextMismatch.into());
         }
-        if !pending.source.same_identity(current)
-            || !pending
-                .ticket
-                .as_ref()
-                .is_some_and(|t| Arc::ptr_eq(t, &result.ticket))
-        {
+        if !pending.source.same_identity(current) || !pending.ticket.as_ref().is_some_and(|t| Arc::ptr_eq(t, &result.ticket)) {
             return Err(refusal("stale/mismatched reveal extent result"));
         }
         live_source(self, current)?;
@@ -378,22 +332,19 @@ impl Context3D {
         let charge = self.reserve_dynamic_storage(0, 0, 0, retained as u64)?;
         Ok(PbrObjectRevealExtent3D {
             inner: Arc::new(Extent {
-                source: current.clone(),
+                source:  current.clone(),
                 minimum: result.minimum,
                 maximum: result.maximum,
-                axis: result.axis,
+                axis:    result.axis,
                 _charge: charge,
             }),
-            _ui: PhantomData,
+            _ui:   PhantomData,
         })
     }
 }
 
 impl PbrObjectRevealExtentCpuJob3D {
-    pub fn verify(
-        self,
-        cancel: Arc<AtomicBool>,
-    ) -> Result<PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentCpuError3D> {
+    pub fn verify(self, cancel: Arc<AtomicBool>) -> Result<PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentCpuError3D> {
         let mut minimum = [f64::INFINITY; 3];
         let mut maximum = [f64::NEG_INFINITY; 3];
         for packet in &self.packets {
@@ -405,11 +356,7 @@ impl PbrObjectRevealExtentCpuJob3D {
             let scale = glam::DVec3::new(f64::from(s.x()), f64::from(s.y()), f64::from(s.z()));
             let t = packet.placement.translation();
             let translation = glam::DVec3::new(t.x(), t.y(), t.z());
-            let count = if packet.indices.is_indexed() {
-                packet.indices.len()
-            } else {
-                packet.vertices.len()
-            };
+            let count = if packet.indices.is_indexed() { packet.indices.len() } else { packet.vertices.len() };
             for corner in 0..count {
                 if cancel.load(Ordering::Acquire) {
                     return Err(PbrObjectRevealExtentCpuError3D::Cancelled);
@@ -424,10 +371,7 @@ impl PbrObjectRevealExtentCpuJob3D {
                     .get(index)
                     .ok_or_else(|| refusal("reveal index exceeds source vertices"))?
                     .position;
-                let world = q
-                    * (glam::DVec3::new(f64::from(p.x()), f64::from(p.y()), f64::from(p.z()))
-                        * scale)
-                    + translation;
+                let world = q * (glam::DVec3::new(f64::from(p.x()), f64::from(p.y()), f64::from(p.z())) * scale) + translation;
                 if !world.is_finite() {
                     return Err(refusal("reveal source-world arithmetic is nonfinite").into());
                 }
@@ -470,26 +414,14 @@ impl PbrObjectRevealExtent3D {
         std::ptr::eq(self.inner.source.0.as_ref(), source)
     }
 
-    pub(crate) fn parameters(
-        &self,
-        progress: f32,
-        origin: WorldPoint3,
-    ) -> Result<ObjectRevealTail3D, PbrError3D> {
+    pub(crate) fn parameters(&self, progress: f32, origin: WorldPoint3) -> Result<ObjectRevealTail3D, PbrError3D> {
         let i = self.inner.axis;
         let origin = [origin.x(), origin.y(), origin.z()][i];
-        let k = self
-            .inner
-            .source
-            .0
-            .direct
-            .as_ref()
-            .map_or(1.0, |d| d.meters_per_scene_unit);
+        let k = self.inner.source.0.direct.as_ref().map_or(1.0, |d| d.meters_per_scene_unit);
         let lower = ((self.inner.minimum[i] - origin) * k) as f32;
         let span = ((self.inner.maximum[i] - self.inner.minimum[i]) * k) as f32;
         if lower + span <= lower {
-            return Err(PbrError3D::Association(
-                "reveal extent collapses in render-relative f32 frame",
-            ));
+            return Err(PbrError3D::Association("reveal extent collapses in render-relative f32 frame"));
         }
         ObjectRevealTail3D::checked(progress, lower, span, i as u32)
     }
@@ -498,11 +430,11 @@ impl PbrObjectRevealExtent3D {
 #[repr(C, align(16))]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Object128Reveal {
-    original: ObjectBlockBytes,
-    progress: f32,
+    original:   ObjectBlockBytes,
+    progress:   f32,
     lower_axis: f32,
-    span_axis: f32,
-    axis: u32,
+    span_axis:  f32,
+    axis:       u32,
 }
 
 const _: [(); 128] = [(); std::mem::size_of::<Object128Reveal>()];
@@ -514,13 +446,7 @@ const _: [(); 124] = [(); std::mem::offset_of!(Object128Reveal, axis)];
 
 impl Object128Reveal {
     #[cfg(test)]
-    pub(crate) fn checked(
-        original: ObjectBlockBytes,
-        progress: f32,
-        lower_axis: f32,
-        span_axis: f32,
-        axis: u32,
-    ) -> Result<Self, PbrError3D> {
+    pub(crate) fn checked(original: ObjectBlockBytes, progress: f32, lower_axis: f32, span_axis: f32, axis: u32) -> Result<Self, PbrError3D> {
         ObjectRevealTail3D::checked(progress, lower_axis, span_axis, axis)?;
         Ok(Self {
             original,
@@ -534,9 +460,9 @@ impl Object128Reveal {
 
 // Exact controlled-source anchors. A changed original is a typed refusal, never
 // an unnoticed partial transform or an application-programmable shader seam.
-const OBJECT112: &str =
-    "struct Object112 { model_relative:mat4x4<f32>, normal_to_world:mat3x3<f32> }";
-const OBJECT128: &str = "struct Object128Reveal { model_relative:mat4x4<f32>, normal_to_world:mat3x3<f32>, progress:f32, lower_axis:f32, span_axis:f32, axis:u32 }";
+const OBJECT112: &str = "struct Object112 { model_relative:mat4x4<f32>, normal_to_world:mat3x3<f32> }";
+const OBJECT128: &str =
+    "struct Object128Reveal { model_relative:mat4x4<f32>, normal_to_world:mat3x3<f32>, progress:f32, lower_axis:f32, span_axis:f32, axis:u32 }";
 const OBJECT_BINDING: &str = "@group(1) @binding(0) var<uniform> object:Object112;";
 const REVEAL_BINDING: &str = "@group(1) @binding(0) var<uniform> object:Object128Reveal;";
 const VISIBLE: &str = r#"
@@ -567,18 +493,12 @@ pub(crate) fn controlled_material_source(
     } else {
         material
     };
-    if reveal {
-        shader_source(source)
-    } else {
-        Ok(source)
-    }
+    if reveal { shader_source(source) } else { Ok(source) }
 }
 
 fn replace_one(source: &mut String, original: &str, replacement: &str) -> Result<(), PbrError3D> {
     if source.matches(original).count() != 1 {
-        return Err(PbrError3D::Association(
-            "controlled reveal shader anchor changed",
-        ));
+        return Err(PbrError3D::Association("controlled reveal shader anchor changed"));
     }
     *source = source.replacen(original, replacement, 1);
     Ok(())
@@ -604,16 +524,13 @@ pub(crate) fn shader_source(mut source: String) -> Result<String, PbrError3D> {
     let mut transformed = 0;
     for (name, anchor) in entries {
         if source.contains(&format!("@fragment fn {name}(")) {
-            let replacement =
-                format!("{anchor}\n if !object_reveal_visible(i.position) {{discard;}}");
+            let replacement = format!("{anchor}\n if !object_reveal_visible(i.position) {{discard;}}");
             replace_one(&mut source, anchor, &replacement)?;
             transformed += 1;
         }
     }
     if transformed == 0 {
-        return Err(PbrError3D::Association(
-            "controlled reveal color entry absent",
-        ));
+        return Err(PbrError3D::Association("controlled reveal color entry absent"));
     }
     source.push_str(VISIBLE);
     Ok(source)
@@ -623,13 +540,14 @@ pub(crate) fn shader_source(mut source: String) -> Result<String, PbrError3D> {
 mod tests {
     use std::sync::Arc;
 
-    use crate::renderer::wgpu_renderer::WgpuRenderer;
-    use crate::three_d::{Context3D, indirect::Presence3D, mip_sampling::SamplingFamily3D};
+    use crate::{
+        renderer::wgpu_renderer::WgpuRenderer,
+        three_d::{Context3D, indirect::Presence3D, mip_sampling::SamplingFamily3D},
+    };
 
     #[test]
     fn hal372_real_device_object128_color_and_complete_shadow_pipelines() {
-        let renderer = pollster::block_on(WgpuRenderer::new_headless())
-            .expect("HAL372 actual backend pipeline proof requires a Device");
+        let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("HAL372 actual backend pipeline proof requires a Device");
         let info = renderer.headless_adapter_for_test();
         eprintln!("HAL372 Object128 pipeline Device: {info:?}");
         if cfg!(target_os = "macos") {
@@ -638,12 +556,8 @@ mod tests {
         let context = Context3D::new(renderer.gpu_resources()).unwrap();
         let profile = Presence3D(7);
         let original = context.mip_program(profile).unwrap();
-        let reveal = context
-            .reveal_program(profile, SamplingFamily3D::V2)
-            .unwrap();
-        let again = context
-            .reveal_program(profile, SamplingFamily3D::V2)
-            .unwrap();
+        let reveal = context.reveal_program(profile, SamplingFamily3D::V2).unwrap();
+        let again = context.reveal_program(profile, SamplingFamily3D::V2).unwrap();
         assert!(Arc::ptr_eq(&reveal, &again));
         assert!(!Arc::ptr_eq(&original, &reveal));
         assert_eq!(original.object_binding_bytes, 112);

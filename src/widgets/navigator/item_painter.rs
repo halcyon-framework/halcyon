@@ -1,9 +1,9 @@
 // SPEC-HAL-310 S5: ItemPainter delegate for custom item rendering.
 
-use crate::core::math::RectF;
-use crate::core::widget::PaintContext;
-use crate::widgets::tabular_view::data_adapter::DataSource;
-use crate::widgets::tabular_view::row::RowId;
+use crate::{
+    core::{math::RectF, widget::PaintContext},
+    widgets::tabular_view::{data_adapter::DataSource, row::RowId},
+};
 
 /// Consumer-provided delegate for painting item content.
 ///
@@ -17,14 +17,5 @@ use crate::widgets::tabular_view::row::RowId;
 /// `focused` is true if this item has keyboard focus AND
 ///   the Navigator container has focus.
 pub trait ItemPainter {
-    fn paint_item(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        row_id: RowId,
-        selected: bool,
-        hovered: bool,
-        focused: bool,
-        data: &dyn DataSource,
-    );
+    fn paint_item(&self, cx: &mut PaintContext, rect: RectF, row_id: RowId, selected: bool, hovered: bool, focused: bool, data: &dyn DataSource);
 }

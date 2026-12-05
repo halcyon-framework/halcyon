@@ -1,5 +1,7 @@
-use crate::renderer::mesh_cache::PixelSnapMode;
-use crate::renderer::path::{FillRule, Path, PathFillError, PathMesh, tessellate_and_snap};
+use crate::renderer::{
+    mesh_cache::PixelSnapMode,
+    path::{FillRule, Path, PathFillError, PathMesh, tessellate_and_snap},
+};
 
 #[test]
 fn test_content_hash_deterministic() {
@@ -52,18 +54,8 @@ fn test_snap_center_mode() {
     for v in &mesh.vertices {
         let phys_x = v[0] * dpr;
         let phys_y = v[1] * dpr;
-        assert!(
-            (phys_x - phys_x.round()).abs() < 0.001,
-            "x={} not snapped to physical pixel center (phys={})",
-            v[0],
-            phys_x
-        );
-        assert!(
-            (phys_y - phys_y.round()).abs() < 0.001,
-            "y={} not snapped to physical pixel center (phys={})",
-            v[1],
-            phys_y
-        );
+        assert!((phys_x - phys_x.round()).abs() < 0.001, "x={} not snapped to physical pixel center (phys={})", v[0], phys_x);
+        assert!((phys_y - phys_y.round()).abs() < 0.001, "y={} not snapped to physical pixel center (phys={})", v[1], phys_y);
     }
 }
 
@@ -86,20 +78,8 @@ fn test_snap_edge_mode() {
         let phys_y = v[1] * dpr;
         let frac_x = phys_x - phys_x.floor();
         let frac_y = phys_y - phys_y.floor();
-        assert!(
-            (frac_x - 0.5).abs() < 0.001,
-            "x={} not snapped to physical pixel edge (phys={}, frac={})",
-            v[0],
-            phys_x,
-            frac_x
-        );
-        assert!(
-            (frac_y - 0.5).abs() < 0.001,
-            "y={} not snapped to physical pixel edge (phys={}, frac={})",
-            v[1],
-            phys_y,
-            frac_y
-        );
+        assert!((frac_x - 0.5).abs() < 0.001, "x={} not snapped to physical pixel edge (phys={}, frac={})", v[0], phys_x, frac_x);
+        assert!((frac_y - 0.5).abs() < 0.001, "y={} not snapped to physical pixel edge (phys={}, frac={})", v[1], phys_y, frac_y);
     }
 }
 
@@ -133,8 +113,7 @@ fn safely_away_from_edge(a: Point, b: Point, p: Point, margin: f64) -> bool {
     if length_squared == 0.0 {
         return true;
     }
-    let t = (((p[0] - a[0]) * direction[0] + (p[1] - a[1]) * direction[1]) / length_squared)
-        .clamp(0.0, 1.0);
+    let t = (((p[0] - a[0]) * direction[0] + (p[1] - a[1]) * direction[1]) / length_squared).clamp(0.0, 1.0);
     (p[0] - (a[0] + t * direction[0])).hypot(p[1] - (a[1] + t * direction[1])) > margin
 }
 
@@ -157,42 +136,21 @@ fn winding_at(contours: &[Vec<Point>], point: Point, margin: f64) -> Option<i32>
 }
 
 fn separated_by_edge(a: [Point; 3], b: [Point; 3]) -> bool {
-    (0..3).any(|i| {
-        b.iter()
-            .all(|&point| orient(a[i], a[(i + 1) % 3], point) <= 1e-8)
-    })
+    (0..3).any(|i| b.iter().all(|&point| orient(a[i], a[(i + 1) % 3], point) <= 1e-8))
 }
 
-fn check_coverage(
-    label: &str,
-    mesh: &PathMesh,
-    contours: &[Vec<Point>],
-    rule: FillRule,
-    margin: f64,
-) {
+fn check_coverage(label: &str, mesh: &PathMesh, contours: &[Vec<Point>], rule: FillRule, margin: f64) {
     assert_eq!(mesh.indices.len() % 3, 0, "{label}");
-    assert!(
-        mesh.vertices.iter().flatten().all(|v| v.is_finite()),
-        "{label}"
-    );
+    assert!(mesh.vertices.iter().flatten().all(|v| v.is_finite()), "{label}");
     let triangles: Vec<[Point; 3]> = mesh
         .indices
         .chunks_exact(3)
-        .map(|indices| {
-            [indices[0], indices[1], indices[2]].map(|i| mesh.vertices[i as usize].map(f64::from))
-        })
+        .map(|indices| [indices[0], indices[1], indices[2]].map(|i| mesh.vertices[i as usize].map(f64::from)))
         .collect();
     for (index, &[a, b, c]) in triangles.iter().enumerate() {
-        assert!(
-            orient(a, b, c) > 0.0,
-            "{label} non-CCW or degenerate triangle"
-        );
+        assert!(orient(a, b, c) > 0.0, "{label} non-CCW or degenerate triangle");
         for &other in &triangles[..index] {
-            assert!(
-                separated_by_edge([a, b, c], other) || separated_by_edge(other, [a, b, c]),
-                "{label} triangles overlap: {:?} {other:?}",
-                [a, b, c],
-            );
+            assert!(separated_by_edge([a, b, c], other) || separated_by_edge(other, [a, b, c]), "{label} triangles overlap: {:?} {other:?}", [a, b, c],);
         }
     }
     let mut expected_filled = 0;
@@ -208,13 +166,9 @@ fn check_coverage(
                 FillRule::EvenOdd => winding % 2 != 0,
             };
             let actual = triangles.iter().any(|&[a, b, c]| {
-                [
-                    orient(a, b, point),
-                    orient(b, c, point),
-                    orient(c, a, point),
-                ]
-                .into_iter()
-                .all(|side| side >= -1e-8)
+                [orient(a, b, point), orient(b, c, point), orient(c, a, point)]
+                    .into_iter()
+                    .all(|side| side >= -1e-8)
             });
             assert_eq!(actual, expected, "{label} {rule:?} at {point:?}");
             expected_filled += usize::from(expected);
@@ -260,44 +214,16 @@ fn compound_fill_matches_independent_winding_and_partitions_coverage() {
     let hole: Vec<_> = inner.iter().copied().rev().collect();
     let reversed_outer: Vec<_> = outer.iter().copied().rev().collect();
     let cases = [
-        (
-            "disconnected",
-            vec![rect(1.0, 1.0, 8.0, 8.0), rect(12.0, 3.0, 21.0, 11.0)],
-        ),
-        (
-            "overlap",
-            vec![rect(1.0, 1.0, 9.0, 9.0), rect(5.0, 5.0, 13.0, 13.0)],
-        ),
+        ("disconnected", vec![rect(1.0, 1.0, 8.0, 8.0), rect(12.0, 3.0, 21.0, 11.0)]),
+        ("overlap", vec![rect(1.0, 1.0, 9.0, 9.0), rect(5.0, 5.0, 13.0, 13.0)]),
         ("same-winding nesting", vec![outer.clone(), inner]),
-        (
-            "nested island",
-            vec![outer.clone(), hole, rect(8.0, 8.0, 14.0, 14.0)],
-        ),
-        (
-            "coincident same winding",
-            vec![outer.clone(), outer.clone()],
-        ),
+        ("nested island", vec![outer.clone(), hole, rect(8.0, 8.0, 14.0, 14.0)]),
+        ("coincident same winding", vec![outer.clone(), outer.clone()]),
         ("coincident opposite winding", vec![outer, reversed_outer]),
-        (
-            "bow-tie",
-            vec![vec![[1.0, 1.0], [12.0, 12.0], [1.0, 12.0], [12.0, 1.0]]],
-        ),
-        (
-            "touching and shared collinear edges",
-            vec![
-                rect(1.0, 1.0, 9.0, 9.0),
-                rect(9.0, 3.0, 16.0, 14.0),
-                rect(16.0, 14.0, 20.0, 18.0),
-            ],
-        ),
-        (
-            "collinear overlapping edges",
-            vec![rect(1.0, 1.0, 9.0, 9.0), rect(5.0, 1.0, 13.0, 9.0)],
-        ),
-        (
-            "zero area and repeated points",
-            vec![vec![[1.0, 3.0], [1.0, 3.0], [5.0, 3.0], [11.0, 3.0]]],
-        ),
+        ("bow-tie", vec![vec![[1.0, 1.0], [12.0, 12.0], [1.0, 12.0], [12.0, 1.0]]]),
+        ("touching and shared collinear edges", vec![rect(1.0, 1.0, 9.0, 9.0), rect(9.0, 3.0, 16.0, 14.0), rect(16.0, 14.0, 20.0, 18.0)]),
+        ("collinear overlapping edges", vec![rect(1.0, 1.0, 9.0, 9.0), rect(5.0, 1.0, 13.0, 9.0)]),
+        ("zero area and repeated points", vec![vec![[1.0, 3.0], [1.0, 3.0], [5.0, 3.0], [11.0, 3.0]]]),
     ];
 
     for (label, mut contours) in cases {
@@ -324,15 +250,10 @@ fn compound_fill_subdivides_quadratic_and_cubic_contours() {
     path.close();
 
     let parameters = (0..=128).map(|step| f64::from(step) / 128.0);
-    let quad = parameters
-        .clone()
-        .map(|t| [2.0 + 12.0 * t, 13.0 - 40.0 * t * (1.0 - t)]);
+    let quad = parameters.clone().map(|t| [2.0 + 12.0 * t, 13.0 - 40.0 * t * (1.0 - t)]);
     let cubic = parameters.map(|t| {
         let u = 1.0 - t;
-        [
-            12.0 + 15.0 * (3.0 * u * t.powi(2) + t.powi(3)),
-            12.0 - 42.0 * t * u,
-        ]
+        [12.0 + 15.0 * (3.0 * u * t.powi(2) + t.powi(3)), 12.0 - 42.0 * t * u]
     });
     let contours = [quad.collect(), cubic.collect()];
     for rule in [FillRule::NonZero, FillRule::EvenOdd] {
@@ -347,20 +268,12 @@ fn compound_fill_snaps_source_edges_before_computing_intersections() {
     let projected = vec![vec![[0.0, 0.0], [5.0, 3.0], [0.0, 3.0], [5.0, 0.0]]];
     let mesh = tessellate_and_snap(&polygon_path(&source), PixelSnapMode::Center, 1.0);
     assert!(mesh.vertices.contains(&[2.5, 1.5]));
-    check_coverage(
-        "projected bow-tie",
-        &mesh,
-        &projected,
-        FillRule::NonZero,
-        0.04,
-    );
+    check_coverage("projected bow-tie", &mesh, &projected, FillRule::NonZero, 0.04);
 }
 
 #[test]
 fn compound_fill_distinguishes_empty_coverage_from_invalid_source() {
-    let empty = Path::new()
-        .try_to_mesh_with_fill_rule(FillRule::NonZero)
-        .unwrap();
+    let empty = Path::new().try_to_mesh_with_fill_rule(FillRule::NonZero).unwrap();
     assert!(empty.indices.is_empty() && empty.vertices.is_empty());
 
     use crate::renderer::path::PathCommand::*;
@@ -370,17 +283,10 @@ fn compound_fill_distinguishes_empty_coverage_from_invalid_source() {
         vec![MoveTo(0.0, f32::NAN)],
         vec![MoveTo(0.0, 0.0), LineTo(f32::INFINITY, 0.0)],
         vec![MoveTo(0.0, 0.0), QuadTo(f32::INFINITY, 1.0, 2.0, 3.0)],
-        vec![
-            MoveTo(0.0, 0.0),
-            CubicTo(0.0, f32::MAX, 0.0, 1.0, f32::MAX, 0.0),
-        ],
+        vec![MoveTo(0.0, 0.0), CubicTo(0.0, f32::MAX, 0.0, 1.0, f32::MAX, 0.0)],
     ] {
         let path = Path { commands };
-        assert_eq!(
-            path.try_to_mesh_with_fill_rule(FillRule::EvenOdd)
-                .unwrap_err(),
-            PathFillError::InvalidSource,
-        );
+        assert_eq!(path.try_to_mesh_with_fill_rule(FillRule::EvenOdd).unwrap_err(), PathFillError::InvalidSource,);
         assert!(path.to_mesh().indices.is_empty());
     }
 }

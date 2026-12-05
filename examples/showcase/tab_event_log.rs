@@ -16,18 +16,18 @@
 // detail panel; MultiExpand allows several open at once). 200 deterministic
 // entries span all six severity levels. Data is in-memory and reproducible.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use super::ShowcaseScreen;
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::tabular::row_expansion::ExpansionPolicy;
-use halcyon::prelude::*;
-use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel};
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{app::ScreenFrameContext, layout::FlexParams, scroll_container::HorizontalScrollLink, widget_tree::NodeId},
+    model::tabular::row_expansion::ExpansionPolicy,
+    prelude::*,
+    widgets::{
+        event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel},
+        scroll_area::ScrollArea,
+    },
+};
 
 // Footer height (matches the standalone demo).
 const FOOTER_HEIGHT: f32 = 24.0;
@@ -105,8 +105,7 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
              0.42.0 protocol=grpc content_length=4096 \
              compression=zstd"
         );
-        let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string())
-            .with_detail(detail);
+        let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string()).with_detail(detail);
         entries.push(entry);
     }
     entries
@@ -153,14 +152,10 @@ impl ShowcaseScreen {
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
             .with_horizontal_freeze(hscroll_freeze);
-        let scroll_area_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx.tree.add_child(list_view_id, Box::new(scroll_area), None, 0);
 
         // ListViewBody is the content of the ScrollArea.
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         // Wire ScrollArea to its content.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
@@ -170,7 +165,6 @@ impl ShowcaseScreen {
         }
 
         // Footer is the second child of the ListView.
-        cx.tree
-            .add_child(list_view_id, Box::new(footer_widget), None, 0);
+        cx.tree.add_child(list_view_id, Box::new(footer_widget), None, 0);
     }
 }

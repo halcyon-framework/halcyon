@@ -2,13 +2,12 @@
 // SPEC-HAL-020C: Binding Registry — Layered Binding Tables
 // ============================================================================
 
-use crate::core::event::{BindingKey, KeyCode, Modifiers, PhysicalKeyCode};
-use crate::runtime::actions::{ActionId, Shortcut};
+use crate::{
+    core::event::{BindingKey, KeyCode, Modifiers, PhysicalKeyCode},
+    runtime::actions::{ActionId, Shortcut},
+};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::OnceLock;
+use std::{cmp::Reverse, collections::HashMap, fmt, sync::OnceLock};
 
 // ============================================================================
 // InputPattern
@@ -20,77 +19,67 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputPattern {
-    pub key: BindingKey,
-    pub ctrl: bool,
-    pub alt: bool,
+    pub key:   BindingKey,
+    pub ctrl:  bool,
+    pub alt:   bool,
     pub shift: bool,
-    pub meta: bool,
+    pub meta:  bool,
 }
 
 impl InputPattern {
     pub fn from_key_modifiers(key: KeyCode, modifiers: Modifiers) -> Self {
         Self {
-            key: key.into(),
-            ctrl: modifiers.ctrl,
-            alt: modifiers.alt,
+            key:   key.into(),
+            ctrl:  modifiers.ctrl,
+            alt:   modifiers.alt,
             shift: modifiers.shift,
-            meta: modifiers.meta,
+            meta:  modifiers.meta,
         }
     }
 
     pub fn key_only(key: KeyCode) -> Self {
         Self {
-            key: key.into(),
-            ctrl: false,
-            alt: false,
+            key:   key.into(),
+            ctrl:  false,
+            alt:   false,
             shift: false,
-            meta: false,
+            meta:  false,
         }
     }
 
     fn is_supported(self) -> bool {
-        !matches!(
-            self.key,
-            BindingKey::Logical(KeyCode::Unknown) | BindingKey::Physical(PhysicalKeyCode::Unknown)
-        )
+        !matches!(self.key, BindingKey::Logical(KeyCode::Unknown) | BindingKey::Physical(PhysicalKeyCode::Unknown))
     }
 
     fn modifier_index(self) -> u8 {
         modifier_index(Modifiers {
-            ctrl: self.ctrl,
-            alt: self.alt,
+            ctrl:  self.ctrl,
+            alt:   self.alt,
             shift: self.shift,
-            meta: self.meta,
+            meta:  self.meta,
         })
     }
 }
 
 fn modifier_index(modifiers: Modifiers) -> u8 {
-    u8::from(modifiers.ctrl)
-        | (u8::from(modifiers.alt) << 1)
-        | (u8::from(modifiers.shift) << 2)
-        | (u8::from(modifiers.meta) << 3)
+    u8::from(modifiers.ctrl) | (u8::from(modifiers.alt) << 1) | (u8::from(modifiers.shift) << 2) | (u8::from(modifiers.meta) << 3)
 }
 
 impl From<&Shortcut> for InputPattern {
     fn from(shortcut: &Shortcut) -> Self {
         Self {
-            key: shortcut.key,
-            ctrl: shortcut.ctrl,
-            alt: shortcut.alt,
+            key:   shortcut.key,
+            ctrl:  shortcut.ctrl,
+            alt:   shortcut.alt,
             shift: shortcut.shift,
-            meta: shortcut.meta,
+            meta:  shortcut.meta,
         }
     }
 }
 
 impl InputPattern {
-    pub fn from_physical_key_modifiers(
-        key: PhysicalKeyCode,
-        modifiers: Modifiers,
-    ) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
-        Shortcut::from_physical_key_and_modifiers(key, modifiers)
-            .map(|shortcut| Self::from(&shortcut))
+    pub fn from_physical_key_modifiers(key: PhysicalKeyCode, modifiers: Modifiers) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
+        Shortcut::from_physical_key_and_modifiers(key, modifiers).map(|shortcut| Self::from(&shortcut))
     }
 }
 
@@ -135,13 +124,13 @@ pub enum BindingPriority {
 /// A single binding entry.
 #[derive(Debug, Clone, Copy)]
 pub struct Binding {
-    pub pattern: InputPattern,
+    pub pattern:   InputPattern,
     pub action_id: ActionId,
-    pub layer: BindingLayer,
-    pub priority: BindingPriority,
+    pub layer:     BindingLayer,
+    pub priority:  BindingPriority,
     /// Optional tag for batch removal (e.g., "navigation_mode", "capture_mode").
     /// Runtime layers use this to add/remove groups of bindings atomically.
-    pub tag: Option<&'static str>,
+    pub tag:       Option<&'static str>,
 }
 
 /// A checked override assigns an action or explicitly masks the exact input pattern.
@@ -155,9 +144,9 @@ pub enum BindingTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfiguredBinding {
-    pub pattern: InputPattern,
-    pub target: BindingTarget,
-    pub layer: BindingLayer,
+    pub pattern:  InputPattern,
+    pub target:   BindingTarget,
+    pub layer:    BindingLayer,
     pub priority: BindingPriority,
 }
 
@@ -197,16 +186,9 @@ impl fmt::Display for BindingConfigurationError {
             Self::UnsupportedVersion(version) => {
                 write!(f, "unsupported binding configuration version {version}")
             }
-            Self::UnsupportedKey { index, pattern } => write!(
-                f,
-                "binding {index} has an unsupported key: {:?}",
-                pattern.key
-            ),
+            Self::UnsupportedKey { index, pattern } => write!(f, "binding {index} has an unsupported key: {:?}", pattern.key),
             Self::HardPriority { index } => write!(f, "binding {index} cannot author a Hard entry"),
-            Self::ProtectedPattern { index, pattern } => write!(
-                f,
-                "binding {index} conflicts with a Hard entry for {pattern:?}"
-            ),
+            Self::ProtectedPattern { index, pattern } => write!(f, "binding {index} conflicts with a Hard entry for {pattern:?}"),
             Self::UnknownAction { index, action } => {
                 write!(f, "binding {index} names undeclared action {}", action.0)
             }
@@ -226,21 +208,21 @@ impl std::error::Error for BindingConfigurationError {
 /// A currently effective binding, after layer, priority and tombstone resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectiveBinding {
-    pub pattern: InputPattern,
+    pub pattern:   InputPattern,
     pub action_id: ActionId,
-    pub layer: BindingLayer,
-    pub priority: BindingPriority,
-    ordinal: usize,
+    pub layer:     BindingLayer,
+    pub priority:  BindingPriority,
+    ordinal:       usize,
 }
 
 impl EffectiveBinding {
     pub fn shortcut(self) -> Shortcut {
         Shortcut {
-            key: self.pattern.key,
-            ctrl: self.pattern.ctrl,
-            alt: self.pattern.alt,
+            key:   self.pattern.key,
+            ctrl:  self.pattern.ctrl,
+            alt:   self.pattern.alt,
             shift: self.pattern.shift,
-            meta: self.pattern.meta,
+            meta:  self.pattern.meta,
         }
     }
 
@@ -252,21 +234,21 @@ impl EffectiveBinding {
 /// The winning assignment and an exact-pattern entry it masks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BindingConflict {
-    pub winner: ConfiguredBinding,
+    pub winner:   ConfiguredBinding,
     pub shadowed: ConfiguredBinding,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct BindingEntry {
     assignment: ConfiguredBinding,
-    tag: Option<&'static str>,
-    authored: bool,
+    tag:        Option<&'static str>,
+    authored:   bool,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct ResolvedBinding {
     assignment: ConfiguredBinding,
-    ordinal: usize,
+    ordinal:    usize,
 }
 
 impl ResolvedBinding {
@@ -286,8 +268,8 @@ impl ResolvedBinding {
 
 #[derive(Debug, Clone, Default)]
 struct ResolvedBindings {
-    inputs: HashMap<InputPattern, ResolvedBinding>,
-    actions: HashMap<ActionId, Vec<EffectiveBinding>>,
+    inputs:                 HashMap<InputPattern, ResolvedBinding>,
+    actions:                HashMap<ActionId, Vec<EffectiveBinding>>,
     physical_modifier_mask: u16,
 }
 
@@ -303,13 +285,7 @@ impl ResolvedBindings {
                         .get(&assignment.pattern)
                         .is_none_or(|current| assignment.priority >= current.assignment.priority)
                 {
-                    table.inputs.insert(
-                        assignment.pattern,
-                        ResolvedBinding {
-                            assignment,
-                            ordinal,
-                        },
-                    );
+                    table.inputs.insert(assignment.pattern, ResolvedBinding { assignment, ordinal });
                 }
             }
         }
@@ -317,20 +293,10 @@ impl ResolvedBindings {
             if matches!(binding.pattern.key, BindingKey::Physical(_)) {
                 table.physical_modifier_mask |= 1 << binding.pattern.modifier_index();
             }
-            table
-                .actions
-                .entry(binding.action_id)
-                .or_default()
-                .push(binding);
+            table.actions.entry(binding.action_id).or_default().push(binding);
         }
         for bindings in table.actions.values_mut() {
-            bindings.sort_unstable_by_key(|binding| {
-                (
-                    Reverse(binding.priority),
-                    Reverse(binding.layer),
-                    binding.ordinal,
-                )
-            });
+            bindings.sort_unstable_by_key(|binding| (Reverse(binding.priority), Reverse(binding.layer), binding.ordinal));
         }
         table
     }
@@ -338,7 +304,7 @@ impl ResolvedBindings {
 
 #[derive(Debug, Clone)]
 pub struct BindingRegistry {
-    layers: [Vec<BindingEntry>; 4],
+    layers:   [Vec<BindingEntry>; 4],
     resolved: OnceLock<ResolvedBindings>,
     revision: u64,
 }
@@ -346,7 +312,7 @@ pub struct BindingRegistry {
 impl BindingRegistry {
     pub fn new() -> Self {
         Self {
-            layers: std::array::from_fn(|_| Vec::new()),
+            layers:   std::array::from_fn(|_| Vec::new()),
             resolved: OnceLock::new(),
             revision: 0,
         }
@@ -356,13 +322,13 @@ impl BindingRegistry {
     pub fn add(&mut self, binding: Binding) {
         self.layers[binding.layer as usize].push(BindingEntry {
             assignment: ConfiguredBinding {
-                pattern: binding.pattern,
-                target: BindingTarget::Action(binding.action_id),
-                layer: binding.layer,
+                pattern:  binding.pattern,
+                target:   BindingTarget::Action(binding.action_id),
+                layer:    binding.layer,
                 priority: binding.priority,
             },
-            tag: binding.tag,
-            authored: false,
+            tag:        binding.tag,
+            authored:   false,
         });
         self.invalidate();
     }
@@ -398,18 +364,13 @@ impl BindingRegistry {
         mut is_declared: impl FnMut(ActionId) -> bool,
     ) -> Result<(), BindingConfigurationError> {
         if configuration.version != BindingConfiguration::VERSION {
-            return Err(BindingConfigurationError::UnsupportedVersion(
-                configuration.version,
-            ));
+            return Err(BindingConfigurationError::UnsupportedVersion(configuration.version));
         }
         for (index, entry) in configuration.entries.iter().enumerate() {
             self.validate_configured(*entry, index, &mut is_declared)?;
         }
         configuration.entries.sort_by_key(|entry| entry.layer);
-        if self
-            .authored_entries()
-            .eq(configuration.entries.iter().copied())
-        {
+        if self.authored_entries().eq(configuration.entries.iter().copied()) {
             return Ok(());
         }
         for layer in &mut self.layers {
@@ -431,34 +392,21 @@ impl BindingRegistry {
     }
 
     fn authored_entries(&self) -> impl Iterator<Item = ConfiguredBinding> + '_ {
-        self.layers
-            .iter()
-            .flatten()
-            .filter(|entry| entry.authored)
-            .map(|entry| entry.assignment)
+        self.layers.iter().flatten().filter(|entry| entry.authored).map(|entry| entry.assignment)
     }
 
     pub fn configuration_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(&self.configuration())
     }
 
-    pub fn load_configuration_json(
-        &mut self,
-        source: &str,
-        is_declared: impl FnMut(ActionId) -> bool,
-    ) -> Result<(), BindingConfigurationError> {
-        let configuration =
-            serde_json::from_str(source).map_err(BindingConfigurationError::InvalidJson)?;
+    pub fn load_configuration_json(&mut self, source: &str, is_declared: impl FnMut(ActionId) -> bool) -> Result<(), BindingConfigurationError> {
+        let configuration = serde_json::from_str(source).map_err(BindingConfigurationError::InvalidJson)?;
         self.replace_configuration(configuration, is_declared)
     }
 
     /// Set a checked authored assignment in its existing layer.
     /// Use `BindingTarget::Remove` to mask lower-priority or lower-layer entries.
-    pub fn set_override(
-        &mut self,
-        assignment: ConfiguredBinding,
-        mut is_declared: impl FnMut(ActionId) -> bool,
-    ) -> Result<(), BindingConfigurationError> {
+    pub fn set_override(&mut self, assignment: ConfiguredBinding, mut is_declared: impl FnMut(ActionId) -> bool) -> Result<(), BindingConfigurationError> {
         self.validate_configured(assignment, 0, &mut is_declared)?;
         let layer = &mut self.layers[assignment.layer as usize];
         let matching = |entry: &BindingEntry| entry.assignment.pattern == assignment.pattern;
@@ -466,11 +414,7 @@ impl BindingRegistry {
             .iter()
             .rfind(|entry| matching(entry))
             .is_some_and(|entry| entry.authored && entry.assignment == assignment)
-            && layer
-                .iter()
-                .filter(|entry| entry.authored && matching(entry))
-                .count()
-                == 1
+            && layer.iter().filter(|entry| entry.authored && matching(entry)).count() == 1
         {
             return Ok(());
         }
@@ -509,10 +453,12 @@ impl BindingRegistry {
         if assignment.priority == BindingPriority::Hard {
             return Err(BindingConfigurationError::HardPriority { index });
         }
-        if self.layers.iter().flatten().any(|entry| {
-            entry.assignment.pattern == pattern
-                && entry.assignment.priority == BindingPriority::Hard
-        }) {
+        if self
+            .layers
+            .iter()
+            .flatten()
+            .any(|entry| entry.assignment.pattern == pattern && entry.assignment.priority == BindingPriority::Hard)
+        {
             return Err(BindingConfigurationError::ProtectedPattern { index, pattern });
         }
         if let BindingTarget::Action(action) = assignment.target
@@ -529,8 +475,7 @@ impl BindingRegistry {
     }
 
     fn table(&self) -> &ResolvedBindings {
-        self.resolved
-            .get_or_init(|| ResolvedBindings::build(&self.layers))
+        self.resolved.get_or_init(|| ResolvedBindings::build(&self.layers))
     }
 
     /// Materialize the coherent effective lookup and display projections, if dirty.
@@ -545,8 +490,7 @@ impl BindingRegistry {
 
     /// O(1) settled lookup. A tombstone or unsupported key has no action.
     pub fn lookup(&self, pattern: &InputPattern) -> Option<ActionId> {
-        self.lookup_binding(pattern)
-            .map(|binding| binding.action_id)
+        self.lookup_binding(pattern).map(|binding| binding.action_id)
     }
 
     pub fn lookup_binding(&self, pattern: &InputPattern) -> Option<EffectiveBinding> {
@@ -554,30 +498,16 @@ impl BindingRegistry {
     }
 
     /// Resolve logical and physical candidates once, with the ordinary precedence.
-    pub fn lookup_key(
-        &self,
-        logical: KeyCode,
-        physical: PhysicalKeyCode,
-        modifiers: Modifiers,
-    ) -> Option<ActionId> {
-        self.lookup_key_binding(logical, physical, modifiers)
-            .map(|binding| binding.action_id)
+    pub fn lookup_key(&self, logical: KeyCode, physical: PhysicalKeyCode, modifiers: Modifiers) -> Option<ActionId> {
+        self.lookup_key_binding(logical, physical, modifiers).map(|binding| binding.action_id)
     }
 
-    pub fn lookup_key_binding(
-        &self,
-        logical: KeyCode,
-        physical: PhysicalKeyCode,
-        modifiers: Modifiers,
-    ) -> Option<EffectiveBinding> {
+    pub fn lookup_key_binding(&self, logical: KeyCode, physical: PhysicalKeyCode, modifiers: Modifiers) -> Option<EffectiveBinding> {
         let logical = self.lookup_binding(&InputPattern::from_key_modifiers(logical, modifiers));
         let physical = InputPattern::from_physical_key_modifiers(physical, modifiers)
             .ok()
             .and_then(|pattern| self.lookup_binding(&pattern));
-        logical
-            .into_iter()
-            .chain(physical)
-            .max_by_key(|binding| binding.precedence())
+        logical.into_iter().chain(physical).max_by_key(|binding| binding.precedence())
     }
 
     /// Effective bindings in display order: highest priority, latest layer,
@@ -591,11 +521,7 @@ impl BindingRegistry {
     }
 
     /// Apply presentation-context eligibility without changing the matcher.
-    pub fn preferred_binding_where(
-        &self,
-        action: ActionId,
-        admits: impl FnMut(&EffectiveBinding) -> bool,
-    ) -> Option<EffectiveBinding> {
+    pub fn preferred_binding_where(&self, action: ActionId, admits: impl FnMut(&EffectiveBinding) -> bool) -> Option<EffectiveBinding> {
         self.effective_bindings(action).iter().copied().find(admits)
     }
 
@@ -613,11 +539,10 @@ impl BindingRegistry {
             .flat_map(|layer| layer.iter().enumerate())
             .filter_map(move |(ordinal, entry)| {
                 let winner = table.inputs.get(&entry.assignment.pattern)?;
-                (winner.ordinal != ordinal || winner.assignment.layer != entry.assignment.layer)
-                    .then_some(BindingConflict {
-                        winner: winner.assignment,
-                        shadowed: entry.assignment,
-                    })
+                (winner.ordinal != ordinal || winner.assignment.layer != entry.assignment.layer).then_some(BindingConflict {
+                    winner:   winner.assignment,
+                    shadowed: entry.assignment,
+                })
             })
     }
 

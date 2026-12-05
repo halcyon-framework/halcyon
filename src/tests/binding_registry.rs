@@ -1,29 +1,30 @@
-use crate::core::event::KeyCode;
-use crate::runtime::actions::{ActionId, Shortcut};
-use crate::runtime::binding_registry::*;
+use crate::{
+    core::event::KeyCode,
+    runtime::{
+        actions::{ActionId, Shortcut},
+        binding_registry::*,
+    },
+};
 
 #[test]
 fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
     use crate::core::event::{
-        BindingKey, KeyEvent, KeyboardCaptureInterruptionReason as Reason, KeyboardKeyReservation,
-        Modifiers, PhysicalBindingUnavailable as Unavailable, PhysicalKeyCode,
+        BindingKey, KeyEvent, KeyboardCaptureInterruptionReason as Reason, KeyboardKeyReservation, Modifiers, PhysicalBindingUnavailable as Unavailable,
+        PhysicalKeyCode,
     };
-    assert_eq!(
-        Shortcut::from_physical_response(None, None),
-        Err(Unavailable::Unobserved)
-    );
+    assert_eq!(Shortcut::from_physical_response(None, None), Err(Unavailable::Unobserved));
     let key = KeyEvent {
-        key_code: KeyCode::Character('ф'),
+        key_code:     KeyCode::Character('ф'),
         physical_key: PhysicalKeyCode::KeyA,
-        is_down: true,
-        is_repeat: false,
-        modifiers: Modifiers {
-            ctrl: true,
-            meta: true,
+        is_down:      true,
+        is_repeat:    false,
+        modifiers:    Modifiers {
+            ctrl:  true,
+            meta:  true,
             shift: false,
-            alt: false,
+            alt:   false,
         },
-        text: None,
+        text:         None,
     };
     let binding = Shortcut::from_physical_response(Some(&key), None).unwrap();
     assert_eq!(binding.key, BindingKey::Physical(PhysicalKeyCode::KeyA));
@@ -49,22 +50,14 @@ fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
             physical_key: physical,
             ..key.clone()
         };
-        assert_eq!(
-            Shortcut::from_physical_response(Some(&reserved), None),
-            Err(Unavailable::Reserved(reason))
-        );
+        assert_eq!(Shortcut::from_physical_response(Some(&reserved), None), Err(Unavailable::Reserved(reason)));
     }
     let f12 = KeyEvent {
         key_code: KeyCode::F12,
         physical_key: PhysicalKeyCode::F12,
         ..key.clone()
     };
-    assert_eq!(
-        Shortcut::from_physical_response(Some(&f12), None)
-            .unwrap()
-            .key,
-        BindingKey::Physical(PhysicalKeyCode::F12)
-    );
+    assert_eq!(Shortcut::from_physical_response(Some(&f12), None).unwrap().key, BindingKey::Physical(PhysicalKeyCode::F12));
     let fullscreen = KeyEvent {
         key_code: KeyCode::Character('F'),
         physical_key: PhysicalKeyCode::KeyJ,
@@ -74,32 +67,19 @@ fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
         },
         ..key.clone()
     };
-    assert_eq!(
-        Shortcut::from_physical_response(Some(&fullscreen), None),
-        Err(Unavailable::Reserved(Reason::Reserved(
-            KeyboardKeyReservation::Fullscreen
-        ))),
-    );
+    assert_eq!(Shortcut::from_physical_response(Some(&fullscreen), None), Err(Unavailable::Reserved(Reason::Reserved(KeyboardKeyReservation::Fullscreen))),);
     let other_layout_observation = KeyEvent {
         key_code: KeyCode::Character('ф'),
         physical_key: PhysicalKeyCode::KeyF,
         ..fullscreen
     };
-    assert_eq!(
-        Shortcut::from_physical_response(Some(&other_layout_observation), None)
-            .unwrap()
-            .key,
-        BindingKey::Physical(PhysicalKeyCode::KeyF),
-    );
+    assert_eq!(Shortcut::from_physical_response(Some(&other_layout_observation), None).unwrap().key, BindingKey::Physical(PhysicalKeyCode::KeyF),);
     let clipboard = KeyEvent {
         key_code: KeyCode::Character('v'),
         physical_key: PhysicalKeyCode::KeyV,
         ..key.clone()
     };
-    assert!(
-        Shortcut::from_physical_response(Some(&clipboard), Some(KeyboardKeyReservation::Clipboard))
-            .is_ok()
-    );
+    assert!(Shortcut::from_physical_response(Some(&clipboard), Some(KeyboardKeyReservation::Clipboard)).is_ok());
     assert_eq!(
         Shortcut::from_physical_response(
             Some(&KeyEvent {
@@ -128,13 +108,12 @@ fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
 fn physical_keyboard_bindings_keep_identity_modifiers_and_single_action() {
     use crate::core::event::{BindingKey, KeyEvent, Modifiers, PhysicalKeyCode};
     let modifiers = Modifiers {
-        ctrl: true,
-        meta: false,
-        alt: false,
+        ctrl:  true,
+        meta:  false,
+        alt:   false,
         shift: true,
     };
-    let physical =
-        Shortcut::from_physical_key_and_modifiers(PhysicalKeyCode::KeyA, modifiers).unwrap();
+    let physical = Shortcut::from_physical_key_and_modifiers(PhysicalKeyCode::KeyA, modifiers).unwrap();
     let logical = Shortcut::from_key_and_modifiers(KeyCode::Character('ф'), modifiers);
     assert_ne!(physical, logical);
     assert_eq!(physical.key, BindingKey::Physical(PhysicalKeyCode::KeyA));
@@ -158,16 +137,8 @@ fn physical_keyboard_bindings_keep_identity_modifiers_and_single_action() {
     }));
     let mut registry = BindingRegistry::new();
     for (pattern, action_id, priority) in [
-        (
-            InputPattern::from(&logical),
-            ActionId::FOCUS_NEXT,
-            BindingPriority::Normal,
-        ),
-        (
-            InputPattern::from(&physical),
-            ActionId::ENTER_WIDGET,
-            BindingPriority::Hard,
-        ),
+        (InputPattern::from(&logical), ActionId::FOCUS_NEXT, BindingPriority::Normal),
+        (InputPattern::from(&physical), ActionId::ENTER_WIDGET, BindingPriority::Hard),
     ] {
         registry.add(Binding {
             pattern,
@@ -177,25 +148,11 @@ fn physical_keyboard_bindings_keep_identity_modifiers_and_single_action() {
             tag: None,
         });
     }
-    assert_eq!(
-        registry.lookup_key(key.key_code, key.physical_key, modifiers),
-        Some(ActionId::ENTER_WIDGET)
-    );
-    assert_eq!(
-        registry.lookup_key(KeyCode::Character('ф'), PhysicalKeyCode::KeyB, modifiers),
-        Some(ActionId::FOCUS_NEXT)
-    );
-    assert_eq!(
-        registry.lookup_key(KeyCode::Character('a'), PhysicalKeyCode::KeyA, modifiers),
-        Some(ActionId::ENTER_WIDGET)
-    );
-    assert_eq!(
-        registry.lookup_key(KeyCode::Character('a'), PhysicalKeyCode::KeyB, modifiers),
-        None
-    );
-    assert!(
-        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Unknown, modifiers).is_err()
-    );
+    assert_eq!(registry.lookup_key(key.key_code, key.physical_key, modifiers), Some(ActionId::ENTER_WIDGET));
+    assert_eq!(registry.lookup_key(KeyCode::Character('ф'), PhysicalKeyCode::KeyB, modifiers), Some(ActionId::FOCUS_NEXT));
+    assert_eq!(registry.lookup_key(KeyCode::Character('a'), PhysicalKeyCode::KeyA, modifiers), Some(ActionId::ENTER_WIDGET));
+    assert_eq!(registry.lookup_key(KeyCode::Character('a'), PhysicalKeyCode::KeyB, modifiers), None);
+    assert!(InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Unknown, modifiers).is_err());
     assert_ne!(
         InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Digit1, modifiers).unwrap(),
         InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Numpad1, modifiers).unwrap()
@@ -207,8 +164,7 @@ fn physical_keyboard_binding_conflicts_follow_priority_layer_and_order() {
     use crate::core::event::{Modifiers, PhysicalKeyCode};
     let modifiers = Modifiers::default();
     let logical = InputPattern::from_key_modifiers(KeyCode::Character('ф'), modifiers);
-    let physical =
-        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::KeyA, modifiers).unwrap();
+    let physical = InputPattern::from_physical_key_modifiers(PhysicalKeyCode::KeyA, modifiers).unwrap();
     let add = |registry: &mut BindingRegistry, pattern, layer, priority, action_id| {
         registry.add(Binding {
             pattern,
@@ -218,64 +174,20 @@ fn physical_keyboard_binding_conflicts_follow_priority_layer_and_order() {
             tag: None,
         });
     };
-    let lookup = |registry: &mut BindingRegistry| {
-        registry.lookup_key(KeyCode::Character('ф'), PhysicalKeyCode::KeyA, modifiers)
-    };
+    let lookup = |registry: &mut BindingRegistry| registry.lookup_key(KeyCode::Character('ф'), PhysicalKeyCode::KeyA, modifiers);
     let mut registry = BindingRegistry::new();
-    add(
-        &mut registry,
-        logical,
-        BindingLayer::App,
-        BindingPriority::Normal,
-        ActionId(800),
-    );
-    add(
-        &mut registry,
-        physical,
-        BindingLayer::Runtime,
-        BindingPriority::Soft,
-        ActionId(801),
-    );
+    add(&mut registry, logical, BindingLayer::App, BindingPriority::Normal, ActionId(800));
+    add(&mut registry, physical, BindingLayer::Runtime, BindingPriority::Soft, ActionId(801));
     assert_eq!(lookup(&mut registry), Some(ActionId(800)));
-    add(
-        &mut registry,
-        physical,
-        BindingLayer::Runtime,
-        BindingPriority::Normal,
-        ActionId(802),
-    );
+    add(&mut registry, physical, BindingLayer::Runtime, BindingPriority::Normal, ActionId(802));
     assert_eq!(lookup(&mut registry), Some(ActionId(802)));
-    add(
-        &mut registry,
-        logical,
-        BindingLayer::Runtime,
-        BindingPriority::Normal,
-        ActionId(803),
-    );
+    add(&mut registry, logical, BindingLayer::Runtime, BindingPriority::Normal, ActionId(803));
     assert_eq!(lookup(&mut registry), Some(ActionId(803)));
-    add(
-        &mut registry,
-        physical,
-        BindingLayer::Runtime,
-        BindingPriority::Normal,
-        ActionId(804),
-    );
+    add(&mut registry, physical, BindingLayer::Runtime, BindingPriority::Normal, ActionId(804));
     assert_eq!(lookup(&mut registry), Some(ActionId(804)));
-    add(
-        &mut registry,
-        logical,
-        BindingLayer::System,
-        BindingPriority::Hard,
-        ActionId::RELEASE_CAPTURE,
-    );
+    add(&mut registry, logical, BindingLayer::System, BindingPriority::Hard, ActionId::RELEASE_CAPTURE);
     assert_eq!(lookup(&mut registry), Some(ActionId::RELEASE_CAPTURE));
-    add(
-        &mut registry,
-        physical,
-        BindingLayer::App,
-        BindingPriority::Hard,
-        ActionId::ENTER_WIDGET,
-    );
+    add(&mut registry, physical, BindingLayer::App, BindingPriority::Hard, ActionId::ENTER_WIDGET);
     assert_eq!(lookup(&mut registry), Some(ActionId::ENTER_WIDGET));
 }
 
@@ -391,26 +303,26 @@ fn test_remove_all_runtime() {
 
     // System binding
     reg.add(Binding {
-        pattern: pattern_a,
+        pattern:   pattern_a,
         action_id: system_action,
-        layer: BindingLayer::System,
-        priority: BindingPriority::Normal,
-        tag: None,
+        layer:     BindingLayer::System,
+        priority:  BindingPriority::Normal,
+        tag:       None,
     });
     // Runtime bindings
     reg.add(Binding {
-        pattern: pattern_a,
+        pattern:   pattern_a,
         action_id: runtime_action_a,
-        layer: BindingLayer::Runtime,
-        priority: BindingPriority::Normal,
-        tag: Some("mode"),
+        layer:     BindingLayer::Runtime,
+        priority:  BindingPriority::Normal,
+        tag:       Some("mode"),
     });
     reg.add(Binding {
-        pattern: pattern_b,
+        pattern:   pattern_b,
         action_id: runtime_action_b,
-        layer: BindingLayer::Runtime,
-        priority: BindingPriority::Normal,
-        tag: Some("mode"),
+        layer:     BindingLayer::Runtime,
+        priority:  BindingPriority::Normal,
+        tag:       Some("mode"),
     });
 
     // Runtime overrides system for pattern_a
@@ -473,10 +385,10 @@ fn test_from_conversions() {
 
     let key = KeyCode::Character('p');
     let mods = Modifiers {
-        ctrl: true,
-        alt: false,
+        ctrl:  true,
+        alt:   false,
         shift: true,
-        meta: false,
+        meta:  false,
     };
 
     let from_method = InputPattern::from_key_modifiers(key, mods);
@@ -516,10 +428,7 @@ fn test_app_actions_not_engine() {
 #[test]
 fn test_keyboard_mode_default() {
     use crate::core::event::KeyboardAuthorityMode;
-    assert_eq!(
-        KeyboardAuthorityMode::default(),
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(KeyboardAuthorityMode::default(), KeyboardAuthorityMode::Navigation);
 }
 
 #[test]
@@ -536,10 +445,7 @@ fn configured_bindings_are_versioned_and_replace_atomically() {
     let unrelated = ActionId(1001);
     let keys = ['a', 'b', 'c'].map(|key| InputPattern::key_only(KeyCode::Character(key)));
     let [default, hard, alternative] = keys;
-    for (pattern, priority) in [
-        (default, BindingPriority::Normal),
-        (hard, BindingPriority::Hard),
-    ] {
+    for (pattern, priority) in [(default, BindingPriority::Normal), (hard, BindingPriority::Hard)] {
         registry.add(Binding {
             pattern,
             action_id: action,
@@ -550,9 +456,9 @@ fn configured_bindings_are_versioned_and_replace_atomically() {
     }
 
     let remove = ConfiguredBinding {
-        pattern: default,
-        target: BindingTarget::Remove,
-        layer: BindingLayer::User,
+        pattern:  default,
+        target:   BindingTarget::Remove,
+        layer:    BindingLayer::User,
         priority: BindingPriority::Normal,
     };
     let install = ConfiguredBinding {
@@ -573,28 +479,25 @@ fn configured_bindings_are_versioned_and_replace_atomically() {
     assert_eq!(
         registry.conflicts().collect::<Vec<_>>(),
         vec![BindingConflict {
-            winner: remove,
+            winner:   remove,
             shadowed: ConfiguredBinding {
-                pattern: default,
-                target: BindingTarget::Action(action),
-                layer: BindingLayer::System,
+                pattern:  default,
+                target:   BindingTarget::Action(action),
+                layer:    BindingLayer::System,
                 priority: BindingPriority::Normal,
             },
         }]
     );
 
     let data = registry.configuration_json().unwrap();
-    assert_eq!(
-        serde_json::from_str::<BindingConfiguration>(&data).unwrap(),
-        registry.configuration()
-    );
+    assert_eq!(serde_json::from_str::<BindingConfiguration>(&data).unwrap(), registry.configuration());
     registry.load_configuration_json(&data, declared).unwrap();
     assert_eq!(registry.effective_revision(), revision);
     assert!(matches!(
         registry.replace_configuration(
             BindingConfiguration {
                 version: 2,
-                entries: vec![remove]
+                entries: vec![remove],
             },
             declared,
         ),
@@ -626,14 +529,11 @@ fn configured_bindings_are_versioned_and_replace_atomically() {
             declared
         ),
         Err(BindingConfigurationError::UnknownAction {
-            index: 0,
-            action: ActionId(999)
+            index:  0,
+            action: ActionId(999),
         }),
     ));
-    assert!(matches!(
-        registry.load_configuration_json("{}", declared),
-        Err(BindingConfigurationError::InvalidJson(_)),
-    ));
+    assert!(matches!(registry.load_configuration_json("{}", declared), Err(BindingConfigurationError::InvalidJson(_)),));
     assert_eq!(registry.configuration_json().unwrap(), data);
     assert_eq!(registry.effective_revision(), revision);
 
@@ -649,13 +549,12 @@ fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
     let action = ActionId(1000);
     let mut registry = BindingRegistry::new();
     let modifiers = Modifiers {
-        ctrl: true,
-        alt: false,
+        ctrl:  true,
+        alt:   false,
         shift: true,
-        meta: false,
+        meta:  false,
     };
-    let physical =
-        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::KeyQ, modifiers).unwrap();
+    let physical = InputPattern::from_physical_key_modifiers(PhysicalKeyCode::KeyQ, modifiers).unwrap();
     let logical = InputPattern::from_key_modifiers(KeyCode::Character('й'), modifiers);
     let earlier = InputPattern::key_only(KeyCode::F3);
     let later = InputPattern::key_only(KeyCode::F4);
@@ -663,11 +562,7 @@ fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
         (logical, BindingLayer::App, BindingPriority::Normal),
         (earlier, BindingLayer::User, BindingPriority::Normal),
         (later, BindingLayer::User, BindingPriority::Normal),
-        (
-            InputPattern::key_only(KeyCode::Unknown),
-            BindingLayer::Runtime,
-            BindingPriority::Normal,
-        ),
+        (InputPattern::key_only(KeyCode::Unknown), BindingLayer::Runtime, BindingPriority::Normal),
     ] {
         registry.add(Binding {
             pattern,
@@ -679,9 +574,9 @@ fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
     }
 
     let assignment = ConfiguredBinding {
-        pattern: physical,
-        target: BindingTarget::Action(action),
-        layer: BindingLayer::User,
+        pattern:  physical,
+        target:   BindingTarget::Action(action),
+        layer:    BindingLayer::User,
         priority: BindingPriority::Normal,
     };
     let mask = ConfiguredBinding {
@@ -690,28 +585,15 @@ fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
         ..assignment
     };
     registry
-        .replace_configuration(BindingConfiguration::new(vec![assignment, mask]), |id| {
-            id == action
-        })
+        .replace_configuration(BindingConfiguration::new(vec![assignment, mask]), |id| id == action)
         .unwrap();
     let effective = registry.effective_bindings(action);
-    assert_eq!(
-        effective
-            .iter()
-            .map(|binding| binding.pattern)
-            .collect::<Vec<_>>(),
-        [earlier, later, physical]
-    );
+    assert_eq!(effective.iter().map(|binding| binding.pattern).collect::<Vec<_>>(), [earlier, later, physical]);
     assert_eq!(registry.preferred_binding(action).unwrap().pattern, earlier);
     let physical_hint = registry
-        .preferred_binding_where(action, |hint| {
-            matches!(hint.pattern.key, BindingKey::Physical(_))
-        })
+        .preferred_binding_where(action, |hint| matches!(hint.pattern.key, BindingKey::Physical(_)))
         .unwrap();
-    assert_eq!(
-        physical_hint.shortcut(),
-        Shortcut::from_physical_key_and_modifiers(PhysicalKeyCode::KeyQ, modifiers).unwrap()
-    );
+    assert_eq!(physical_hint.shortcut(), Shortcut::from_physical_key_and_modifiers(PhysicalKeyCode::KeyQ, modifiers).unwrap());
     assert!(registry.has_effective_physical_binding(modifiers));
     assert!(!registry.has_effective_physical_binding(Modifiers {
         ctrl: false,
@@ -719,25 +601,14 @@ fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
         ..modifiers
     }));
     assert_eq!(registry.lookup(&logical), None);
-    assert_eq!(
-        registry.lookup_key_binding(KeyCode::Character('й'), PhysicalKeyCode::KeyQ, modifiers),
-        Some(physical_hint)
-    );
-    assert_eq!(
-        registry.lookup_key(KeyCode::Character('й'), PhysicalKeyCode::KeyW, modifiers),
-        None
-    );
+    assert_eq!(registry.lookup_key_binding(KeyCode::Character('й'), PhysicalKeyCode::KeyQ, modifiers), Some(physical_hint));
+    assert_eq!(registry.lookup_key(KeyCode::Character('й'), PhysicalKeyCode::KeyW, modifiers), None);
 
     let serialized = registry.configuration_json().unwrap();
     let mut restored = BindingRegistry::new();
-    restored
-        .load_configuration_json(&serialized, |id| id == action)
-        .unwrap();
+    restored.load_configuration_json(&serialized, |id| id == action).unwrap();
     assert_eq!(restored.configuration(), registry.configuration());
-    assert_eq!(
-        restored.preferred_binding(action).unwrap().pattern,
-        physical
-    );
+    assert_eq!(restored.preferred_binding(action).unwrap().pattern, physical);
 
     let unsupported = ConfiguredBinding {
         pattern: InputPattern {
@@ -746,8 +617,5 @@ fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
         },
         ..assignment
     };
-    assert!(matches!(
-        restored.set_override(unsupported, |id| id == action),
-        Err(BindingConfigurationError::UnsupportedKey { index: 0, .. }),
-    ));
+    assert!(matches!(restored.set_override(unsupported, |id| id == action), Err(BindingConfigurationError::UnsupportedKey { index: 0, .. }),));
 }

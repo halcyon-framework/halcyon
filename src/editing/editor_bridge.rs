@@ -10,9 +10,13 @@
 //! TabularSubstrate knows nothing about ComboBox.
 //! EditorBridge is the seam.
 
-use crate::model::selection_resolver::CommittedValue;
-use crate::widgets::combo_box::ComboBox;
-use crate::widgets::tabular_view::{ColumnId, EditIntent, EditPayload, RowId};
+use crate::{
+    model::selection_resolver::CommittedValue,
+    widgets::{
+        combo_box::ComboBox,
+        tabular_view::{ColumnId, EditIntent, EditPayload, RowId},
+    },
+};
 
 use crate::core::widget::Widget;
 
@@ -22,18 +26,14 @@ use crate::core::widget::Widget;
 /// This is the consumer-side contract for resolver-driven editor widgets.
 /// It is not a widget. It does not render. It does not layout.
 pub struct EditorBridge {
-    row_id: RowId,
+    row_id:    RowId,
     column_id: ColumnId,
-    editor: Box<dyn Widget>,
+    editor:    Box<dyn Widget>,
 }
 
 impl EditorBridge {
     pub fn new(row_id: RowId, column_id: ColumnId, editor: Box<dyn Widget>) -> Self {
-        Self {
-            row_id,
-            column_id,
-            editor,
-        }
+        Self { row_id, column_id, editor }
     }
 
     /// Poll the editor widget for a committed value.

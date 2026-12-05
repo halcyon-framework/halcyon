@@ -1,25 +1,26 @@
 //! HAL-400. A host presents choices, while the original ComboBox resolves them.
 
 use super::{EventRouter, InputPipelinePhase, WidgetInput};
-use crate::core::animation::AnimationContext;
-use crate::core::event::{
-    EventPhase, InteractionDomainState, PointerRouteOrigin, QualifiedTouchMotion,
-    TouchPressIdentity, TouchTarget, WindowId,
-};
-use crate::core::math::{Point, RectF};
-use crate::core::text_engine::TextEngine;
-use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
-use crate::model::selection_resolver::OptionId;
 #[cfg(any(target_os = "ios", test))]
 use crate::widgets::combo_box::ChoiceDisplayRow;
-use crate::widgets::combo_box::{ChoiceGroups, ComboBox};
+use crate::{
+    core::{
+        animation::AnimationContext,
+        event::{EventPhase, InteractionDomainState, PointerRouteOrigin, QualifiedTouchMotion, TouchPressIdentity, TouchTarget, WindowId},
+        math::{Point, RectF},
+        text_engine::TextEngine,
+        widget_tree::{NodeId, WidgetMountToken, WidgetTree},
+    },
+    model::selection_resolver::OptionId,
+    widgets::combo_box::{ChoiceGroups, ComboBox},
+};
 use std::sync::Arc;
 
 pub(crate) struct ChoiceOptions<'a> {
-    pub revision: u64,
-    pub items: &'a [(OptionId, String)],
-    pub groups: Option<&'a Arc<ChoiceGroups>>,
-    pub selected: Option<OptionId>,
+    pub revision:   u64,
+    pub items:      &'a [(OptionId, String)],
+    pub groups:     Option<&'a Arc<ChoiceGroups>>,
+    pub selected:   Option<OptionId>,
     pub popup_open: bool,
     #[cfg(any(target_arch = "wasm32", test))]
     pub affordance: Option<f32>,
@@ -27,46 +28,41 @@ pub(crate) struct ChoiceOptions<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChoiceTarget {
-    pub mount: WidgetMountToken,
+    pub mount:    WidgetMountToken,
     pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) struct ChoicePlacement {
-    pub target: ChoiceTarget,
-    pub rect: RectF,
+    pub target:  ChoiceTarget,
+    pub rect:    RectF,
     pub exposed: Vec<RectF>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChoiceLease {
-    pub press: TouchPressIdentity,
+    pub press:  TouchPressIdentity,
     pub target: ChoiceTarget,
 }
 
 pub(crate) struct ChoiceRequest {
-    pub lease: ChoiceLease,
+    pub lease:     ChoiceLease,
     #[cfg(any(target_arch = "wasm32", test))]
     pub projected: ChoiceTarget,
-    pub items: Vec<(OptionId, String)>,
+    pub items:     Vec<(OptionId, String)>,
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(
-            dead_code,
-            reason = "HAL-401 grouped snapshot; Web SELECT already projects ChoiceOptions at the qualified revision"
-        )
+        allow(dead_code, reason = "HAL-401 grouped snapshot; Web SELECT already projects ChoiceOptions at the qualified revision")
     )]
-    pub groups: Option<Arc<ChoiceGroups>>,
-    pub selected: Option<OptionId>,
+    pub groups:    Option<Arc<ChoiceGroups>>,
+    pub selected:  Option<OptionId>,
 }
 
 #[cfg(any(target_os = "ios", test))]
 impl ChoiceRequest {
     pub(crate) fn picker_row_count(&self) -> usize {
-        self.groups
-            .as_ref()
-            .map_or(self.items.len(), |groups| groups.row_count())
+        self.groups.as_ref().map_or(self.items.len(), |groups| groups.row_count())
     }
 
     pub(crate) fn picker_row(&self, row: isize) -> Option<ChoiceDisplayRow> {
@@ -90,9 +86,7 @@ impl ChoiceRequest {
             .selected
             .and_then(|selected| self.items.iter().position(|(id, _)| *id == selected))
             .unwrap_or(0);
-        self.groups
-            .as_ref()
-            .map_or(item, |groups| groups.item_row(item))
+        self.groups.as_ref().map_or(item, |groups| groups.item_row(item))
     }
 
     pub(crate) fn picker_reply(&self, row: Option<isize>) -> ChoiceReply {
@@ -108,7 +102,7 @@ impl ChoiceRequest {
 }
 
 pub(crate) struct ChoiceReply {
-    pub lease: ChoiceLease,
+    pub lease:     ChoiceLease,
     pub selection: Option<OptionId>,
 }
 
@@ -122,18 +116,18 @@ pub(crate) enum HostOffer {
 }
 
 struct ActiveChoice {
-    lease: ChoiceLease,
-    root: NodeId,
-    root_rect: RectF,
-    geometry: crate::core::event::PendingTouchTap,
-    at: Point,
+    lease:       ChoiceLease,
+    root:        NodeId,
+    root_rect:   RectF,
+    geometry:    crate::core::event::PendingTouchTap,
+    at:          Point,
     focus_epoch: u64,
 }
 
 #[derive(Default)]
 pub(super) struct HostChoice {
-    offer: Option<HostOffer>,
-    active: Option<ActiveChoice>,
+    offer:   Option<HostOffer>,
+    active:  Option<ActiveChoice>,
     request: Option<ChoiceRequest>,
 }
 
@@ -148,24 +142,14 @@ impl EventRouter {
     }
 
     pub(crate) fn retire_host_choice(&mut self, lease: &ChoiceLease) {
-        if self
-            .host_choice
-            .active
-            .as_ref()
-            .is_some_and(|active| &active.lease == lease)
-        {
+        if self.host_choice.active.as_ref().is_some_and(|active| &active.lease == lease) {
             self.host_choice.active = None;
             self.host_choice.request = None;
         }
     }
 
     pub(crate) fn retire_host_choice_window(&mut self, window: WindowId) {
-        if self
-            .host_choice
-            .active
-            .as_ref()
-            .is_some_and(|active| active.lease.press.window == window)
-        {
+        if self.host_choice.active.as_ref().is_some_and(|active| active.lease.press.window == window) {
             self.host_choice.active = None;
             self.host_choice.request = None;
         }
@@ -197,17 +181,14 @@ impl EventRouter {
         };
         #[cfg(any(target_arch = "wasm32", test))]
         let projected = ChoiceTarget {
-            mount: pending.mount.clone(),
+            mount:    pending.mount.clone(),
             revision: options.revision,
         };
         let admitted = match self.host_choice.offer.as_ref() {
             #[cfg(any(target_os = "ios", test))]
             Some(HostOffer::Native(window)) => *window == motion.press.window,
             #[cfg(any(target_arch = "wasm32", test))]
-            Some(HostOffer::RenderedSelect {
-                contact,
-                target: offered,
-            }) => motion.native_contact == *contact && &projected == offered,
+            Some(HostOffer::RenderedSelect { contact, target: offered }) => motion.native_contact == *contact && &projected == offered,
             #[cfg(target_arch = "wasm32")]
             Some(HostOffer::MissingTrustedSelect) => false,
             None => return false,
@@ -223,14 +204,7 @@ impl EventRouter {
         let selected = options.selected;
         let owner = pending.mount.owner();
         if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
-            self.handle_engine_action(
-                tree,
-                crate::runtime::actions::ActionId::RELEASE_CAPTURE,
-                Some(root),
-                state,
-                text_engine,
-                None,
-            );
+            self.handle_engine_action(tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE, Some(root), state, text_engine, None);
         }
         tree.dismiss_nonmodal_popup(owner);
         let Some(current) = choice_options(tree, &pending.mount) else {
@@ -245,15 +219,12 @@ impl EventRouter {
             return true;
         }
         let target = ChoiceTarget {
-            mount: pending.mount.clone(),
+            mount:    pending.mount.clone(),
             revision: current.revision,
         };
         let mut geometry = pending.clone();
         geometry.popup_revision = Some(current.revision);
-        let lease = ChoiceLease {
-            press: motion.press,
-            target,
-        };
+        let lease = ChoiceLease { press: motion.press, target };
         self.host_choice.active = Some(ActiveChoice {
             lease: lease.clone(),
             root,
@@ -273,13 +244,7 @@ impl EventRouter {
         true
     }
 
-    pub(crate) fn current_host_choice(
-        &mut self,
-        tree: &WidgetTree,
-        root: NodeId,
-        state: &InteractionDomainState,
-        window: WindowId,
-    ) -> Option<&ChoiceLease> {
+    pub(crate) fn current_host_choice(&mut self, tree: &WidgetTree, root: NodeId, state: &InteractionDomainState, window: WindowId) -> Option<&ChoiceLease> {
         let active = self.host_choice.active.as_ref()?;
         if active.lease.press.window != window {
             return None;
@@ -290,17 +255,11 @@ impl EventRouter {
             && active.lease.press.domain == state.focus_manager.interaction_domain_id()
             && state.focus_manager.focused() == Some(owner)
             && state.focus_manager.browser_focus_epoch() == active.focus_epoch
-            && choice_options(tree, &active.lease.target.mount).is_some_and(|options| {
-                !options.popup_open && options.revision == active.lease.target.revision
-            })
-            && tree
-                .touch_dismissible_popup_in_root(active.at, Some(owner), Some(root))
-                .is_none()
+            && choice_options(tree, &active.lease.target.mount).is_some_and(|options| !options.popup_open && options.revision == active.lease.target.revision)
+            && tree.touch_dismissible_popup_in_root(active.at, Some(owner), Some(root)).is_none()
             && tree
                 .hit_test_for_routing_in_root(active.at.x, active.at.y, Some(root))
-                .and_then(|(hit, origin)| {
-                    Self::touch_tap_at(tree, &hit, origin, active.at, Some(root))
-                })
+                .and_then(|(hit, origin)| Self::touch_tap_at(tree, &hit, origin, active.at, Some(root)))
                 .as_ref()
                 == Some(&active.geometry);
         if !current {
@@ -319,9 +278,7 @@ impl EventRouter {
         text_engine: &mut dyn TextEngine,
         animation: Option<AnimationContext<'_>>,
     ) -> bool {
-        if self.current_host_choice(tree, root, state, reply.lease.press.window)
-            != Some(&reply.lease)
-        {
+        if self.current_host_choice(tree, root, state, reply.lease.press.window) != Some(&reply.lease) {
             return false;
         }
         self.retire_host_choice(&reply.lease);
@@ -354,10 +311,7 @@ impl EventRouter {
     }
 }
 
-pub(crate) fn choice_options<'a>(
-    tree: &'a WidgetTree,
-    mount: &WidgetMountToken,
-) -> Option<ChoiceOptions<'a>> {
+pub(crate) fn choice_options<'a>(tree: &'a WidgetTree, mount: &WidgetMountToken) -> Option<ChoiceOptions<'a>> {
     let node_id = tree.find_by_id(mount.owner())?;
     let node = tree.node(node_id)?;
     if !mount.is_live()
@@ -367,10 +321,7 @@ pub(crate) fn choice_options<'a>(
     {
         return None;
     }
-    node.widget
-        .as_any()
-        .downcast_ref::<ComboBox>()?
-        .host_choice_options()
+    node.widget.as_any().downcast_ref::<ComboBox>()?.host_choice_options()
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -384,12 +335,7 @@ pub(crate) fn subtract_cover(rect: RectF, cover: RectF) -> Vec<RectF> {
         RectF::new(rect.x, rect.y, rect.width, overlap.y - rect.y),
         RectF::new(rect.x, bottom, rect.width, rect.y + rect.height - bottom),
         RectF::new(rect.x, overlap.y, overlap.x - rect.x, overlap.height),
-        RectF::new(
-            right,
-            overlap.y,
-            rect.x + rect.width - right,
-            overlap.height,
-        ),
+        RectF::new(right, overlap.y, rect.x + rect.width - right, overlap.height),
     ]
     .into_iter()
     .filter(|piece| piece.width > 0.0 && piece.height > 0.0)

@@ -14,16 +14,19 @@
 //
 // =============================================================================
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::ColumnScrollDomain;
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::tabular_view::column::ColumnScrollDomain,
+};
 
 use super::body::TreeViewCore;
 
@@ -40,7 +43,7 @@ const FOOTER_INTERACTION_SEPARATOR_LAYER: u32 = 2;
 /// Default handle_event returns false (pure visual). TreeView owns resize logic
 /// for the footer band via Y-acceptance expansion.
 pub struct TreeViewFooter {
-    id: WidgetInternalId,
+    id:   WidgetInternalId,
     core: Rc<RefCell<TreeViewCore>>,
 }
 
@@ -79,12 +82,7 @@ impl Widget for TreeViewFooter {
         self.id
     }
 
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let size = Size::new(constraints.max_width, constraints.max_height);
         LayoutResult::new(size, size)
     }
@@ -102,21 +100,13 @@ impl Widget for TreeViewFooter {
         if let Some(recipe) = theme.data_view_band_recipe() {
             cx.scene.push_gradient_rect(rect, 0.0, &recipe.footer, FOOTER_BACKGROUND_LAYER, None);
         } else {
-            cx.scene.push_rect(
-                rect,
-                theme.colors.list.header_background,
-                FOOTER_BACKGROUND_LAYER,
-                None,
-            );
+            cx.scene.push_rect(rect, theme.colors.list.header_background, FOOTER_BACKGROUND_LAYER, None);
         }
 
         // Scroll-domain: footer is outside ScrollArea (same as header).
         // For scrollable columns: visual_x = rect.x + slot.x - scroll_x
         // For pinned columns (future): visual_x = rect.x + slot.x
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
 
         // Clip footer content.
         cx.scene.begin_clip(rect, None);
@@ -140,22 +130,12 @@ impl Widget for TreeViewFooter {
             };
             let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-            cx.scene.push_rect(
-                sep_rect,
-                theme.colors.borders.default,
-                FOOTER_SEPARATOR_LAYER,
-                None,
-            );
+            cx.scene.push_rect(sep_rect, theme.colors.borders.default, FOOTER_SEPARATOR_LAYER, None);
         }
 
         // Footer top border.
         let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
-        cx.scene.push_rect(
-            border_rect,
-            theme.colors.borders.default,
-            FOOTER_BORDER_LAYER,
-            None,
-        );
+        cx.scene.push_rect(border_rect, theme.colors.borders.default, FOOTER_BORDER_LAYER, None);
 
         // ---- Hovered/active separators (above border) ----
         for slot in inter_column_slots {
@@ -170,18 +150,9 @@ impl Widget for TreeViewFooter {
                 snapped_x + slot.x
             };
             let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
-            let (sep_w, sep_color) = if is_active {
-                (2.0, theme.colors.borders.focus)
-            } else {
-                (2.0, theme.colors.borders.default)
-            };
+            let (sep_w, sep_color) = if is_active { (2.0, theme.colors.borders.focus) } else { (2.0, theme.colors.borders.default) };
             let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
-            cx.scene.push_rect(
-                sep_rect,
-                sep_color,
-                FOOTER_INTERACTION_SEPARATOR_LAYER,
-                None,
-            );
+            cx.scene.push_rect(sep_rect, sep_color, FOOTER_INTERACTION_SEPARATOR_LAYER, None);
         }
 
         cx.scene.end_clip();

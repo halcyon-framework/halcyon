@@ -9,19 +9,15 @@
 /// INV-296-AA1: Pure data. No widget references. No callbacks. Polls only.
 #[derive(Debug, Clone)]
 pub struct AxisAuthority {
-    min: f64,
-    max: f64,
+    min:        f64,
+    max:        f64,
     generation: u64,
 }
 
 impl AxisAuthority {
     /// Create a new AxisAuthority with the given range.
     pub fn new(min: f64, max: f64) -> Self {
-        Self {
-            min,
-            max,
-            generation: 0,
-        }
+        Self { min, max, generation: 0 }
     }
 
     /// Get the current range.

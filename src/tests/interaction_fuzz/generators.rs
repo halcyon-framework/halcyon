@@ -1,23 +1,22 @@
 //! SPEC-HAL-346 deterministic interaction generator registry.
 
-use super::list_view_resize::{
-    LIST_VIEW_RESIZE_COL_INDEX_WIDTH, LIST_VIEW_RESIZE_COL_NAME_WIDTH,
-    LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL,
+use super::{
+    list_view_resize::{LIST_VIEW_RESIZE_COL_INDEX_WIDTH, LIST_VIEW_RESIZE_COL_NAME_WIDTH, LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL},
+    registry::{
+        InteractionFixtureDefinition, InteractionFixtureKind, LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
+        TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
+    },
+    tree_view_projection::TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH,
 };
-use super::registry::{
-    InteractionFixtureDefinition, InteractionFixtureKind, LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-    LIST_VIEW_RESIZE_LV2_FIXTURE_ID, TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
+use crate::core::{
+    event::{KeyCode, Modifiers},
+    interaction_fuzz::{
+        CoverageKey, EndpointTeleportationMode, IntentCommandClass, InteractionDriver, InteractionDriverResult, InteractionIntentCommand,
+        InteractionIntentTarget, KeyboardNavigationPolicy, PointerApproach, PointerCaptureTransitionClass, PointerMoveExposureClass, PointerPathPolicy,
+        PointerPathPolicyClass, PointerPathSampleCountClass, WheelDeltaMode,
+    },
+    math::Point,
 };
-use super::tree_view_projection::TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH;
-use crate::core::event::{KeyCode, Modifiers};
-use crate::core::interaction_fuzz::{
-    CoverageKey, EndpointTeleportationMode, IntentCommandClass, InteractionDriver,
-    InteractionDriverResult, InteractionIntentCommand, InteractionIntentTarget,
-    KeyboardNavigationPolicy, PointerApproach, PointerCaptureTransitionClass,
-    PointerMoveExposureClass, PointerPathPolicy, PointerPathPolicyClass,
-    PointerPathSampleCountClass, WheelDeltaMode,
-};
-use crate::core::math::Point;
 
 pub const GEN_346_RSZ1_ID: &str = "GEN-346-RSZ1";
 pub const GEN_346_RSZ2_ID: &str = "GEN-346-RSZ2";
@@ -57,8 +56,7 @@ const SCR1_CLASSES: &[InteractionGeneratorClass] = &[
     InteractionGeneratorClass::IncidentalInteractionGenerator,
     InteractionGeneratorClass::ResizeGenerator,
 ];
-const KBD1_CLASSES: &[InteractionGeneratorClass] =
-    &[InteractionGeneratorClass::KeyboardNavigationGenerator];
+const KBD1_CLASSES: &[InteractionGeneratorClass] = &[InteractionGeneratorClass::KeyboardNavigationGenerator];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InteractionGeneratorClass {
@@ -102,10 +100,7 @@ pub struct GeneratedInteractionTarget {
 
 impl GeneratedInteractionTarget {
     fn spatial(class: GeneratedTargetClass, point: Point) -> Self {
-        Self {
-            class,
-            point: Some(point),
-        }
+        Self { class, point: Some(point) }
     }
 
     fn non_spatial(class: GeneratedTargetClass) -> Self {
@@ -113,8 +108,7 @@ impl GeneratedInteractionTarget {
     }
 
     fn point(&self) -> Point {
-        self.point
-            .expect("spatial generated interaction target must have a point")
+        self.point.expect("spatial generated interaction target must have a point")
     }
 
     fn intent_target(
@@ -125,29 +119,21 @@ impl GeneratedInteractionTarget {
         generator_seed: u64,
         role: &'static str,
     ) -> InteractionIntentTarget {
-        generated_intent_target(
-            fixture,
-            generator_id,
-            root_seed,
-            generator_seed,
-            self.class,
-            self.point(),
-            role,
-        )
+        generated_intent_target(fixture, generator_id, root_seed, generator_seed, self.class, self.point(), role)
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct GeneratedInteractionScenario {
-    pub generator_id: &'static str,
-    pub fixture_id: &'static str,
-    pub root_seed: u64,
-    pub generator_seed: u64,
-    pub generator_classes: &'static [InteractionGeneratorClass],
-    pub intended_target: GeneratedInteractionTarget,
+    pub generator_id:       &'static str,
+    pub fixture_id:         &'static str,
+    pub root_seed:          u64,
+    pub generator_seed:     u64,
+    pub generator_classes:  &'static [InteractionGeneratorClass],
+    pub intended_target:    GeneratedInteractionTarget,
     pub incidental_targets: Vec<GeneratedInteractionTarget>,
-    pub intent_commands: Vec<InteractionIntentCommand>,
-    pub expected_coverage: Vec<CoverageKey>,
+    pub intent_commands:    Vec<InteractionIntentCommand>,
+    pub expected_coverage:  Vec<CoverageKey>,
 }
 
 impl GeneratedInteractionScenario {
@@ -186,19 +172,15 @@ impl GeneratedInteractionScenario {
 
 #[derive(Debug, Clone, Copy)]
 pub struct InteractionGeneratorDefinition {
-    pub generator_id: &'static str,
-    pub fixture_id: &'static str,
-    pub kind: InteractionGeneratorKind,
+    pub generator_id:      &'static str,
+    pub fixture_id:        &'static str,
+    pub kind:              InteractionGeneratorKind,
     pub generator_classes: &'static [InteractionGeneratorClass],
-    builder: fn(InteractionFixtureDefinition, u64) -> Option<GeneratedInteractionScenario>,
+    builder:               fn(InteractionFixtureDefinition, u64) -> Option<GeneratedInteractionScenario>,
 }
 
 impl InteractionGeneratorDefinition {
-    pub fn build(
-        self,
-        fixture: InteractionFixtureDefinition,
-        root_seed: u64,
-    ) -> Option<GeneratedInteractionScenario> {
+    pub fn build(self, fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
         if self.fixture_id != fixture.fixture_id {
             return None;
         }
@@ -208,81 +190,81 @@ impl InteractionGeneratorDefinition {
 
 pub const INTERACTION_GENERATOR_REGISTRY: [InteractionGeneratorDefinition; 11] = [
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_RSZ1_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::SeparatorResize,
+        generator_id:      GEN_346_RSZ1_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::SeparatorResize,
         generator_classes: RSZ_CLASSES,
-        builder: build_rsz1,
+        builder:           build_rsz1,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_RSZ1_ID,
-        fixture_id: TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::SeparatorResize,
+        generator_id:      GEN_346_RSZ1_ID,
+        fixture_id:        TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::SeparatorResize,
         generator_classes: RSZ_CLASSES,
-        builder: build_rsz1,
+        builder:           build_rsz1,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_RSZ2_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
-        kind: InteractionGeneratorKind::ResizeWhileHorizontallyScrolled,
+        generator_id:      GEN_346_RSZ2_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::ResizeWhileHorizontallyScrolled,
         generator_classes: RSZ_CLASSES,
-        builder: build_rsz2,
+        builder:           build_rsz2,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_RSZ3_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::FirstDragThenSubsequentDrag,
+        generator_id:      GEN_346_RSZ3_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::FirstDragThenSubsequentDrag,
         generator_classes: RSZ_CLASSES,
-        builder: build_rsz3,
+        builder:           build_rsz3,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_RSZ4_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::InverseDragRestoration,
+        generator_id:      GEN_346_RSZ4_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::InverseDragRestoration,
         generator_classes: RSZ_CLASSES,
-        builder: build_rsz4,
+        builder:           build_rsz4,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_SCR1_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::WheelScrollThenResize,
+        generator_id:      GEN_346_SCR1_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::WheelScrollThenResize,
         generator_classes: SCR1_CLASSES,
-        builder: build_scr1,
+        builder:           build_scr1,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_FOC1_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::FocusKeyboardNavigationSmoke,
+        generator_id:      GEN_346_FOC1_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::FocusKeyboardNavigationSmoke,
         generator_classes: KBD1_CLASSES,
-        builder: build_foc1,
+        builder:           build_foc1,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_PTH1_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::IncidentalPointerPathToResize,
+        generator_id:      GEN_346_PTH1_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::IncidentalPointerPathToResize,
         generator_classes: PTH1_CLASSES,
-        builder: build_pth1,
+        builder:           build_pth1,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_PTH2_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::OvershootThenCorrectToSeparator,
+        generator_id:      GEN_346_PTH2_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::OvershootThenCorrectToSeparator,
         generator_classes: PTH1_CLASSES,
-        builder: build_pth2,
+        builder:           build_pth2,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_PTH3_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::HoverPauseBeforeAction,
+        generator_id:      GEN_346_PTH3_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::HoverPauseBeforeAction,
         generator_classes: PTH1_CLASSES,
-        builder: build_pth3,
+        builder:           build_pth3,
     },
     InteractionGeneratorDefinition {
-        generator_id: GEN_346_KBD1_ID,
-        fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-        kind: InteractionGeneratorKind::KeyboardTraversalBeforeActivation,
+        generator_id:      GEN_346_KBD1_ID,
+        fixture_id:        LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind:              InteractionGeneratorKind::KeyboardTraversalBeforeActivation,
         generator_classes: KBD1_CLASSES,
-        builder: build_kbd1,
+        builder:           build_kbd1,
     },
 ];
 
@@ -297,33 +279,21 @@ pub fn find_interaction_generator(generator_id: &str) -> Option<InteractionGener
         .find(|definition| definition.generator_id == generator_id)
 }
 
-pub fn generate_scenarios_for_fixture(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Vec<GeneratedInteractionScenario> {
+pub fn generate_scenarios_for_fixture(fixture: InteractionFixtureDefinition, root_seed: u64) -> Vec<GeneratedInteractionScenario> {
     INTERACTION_GENERATOR_REGISTRY
         .iter()
         .filter_map(|definition| definition.build(fixture, root_seed))
         .collect()
 }
 
-fn build_rsz1(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_rsz1(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if !is_shared_tabular_resize_fixture(fixture.kind) {
         return None;
     }
 
     let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, RSZ1_GENERATOR_SEED);
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_RSZ1_ID,
-        root_seed,
-        RSZ1_GENERATOR_SEED,
-        "drag_start",
-    );
+    let drag_start = separator.intent_target(fixture, GEN_346_RSZ1_ID, root_seed, RSZ1_GENERATOR_SEED, "drag_start");
     let drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_RSZ1_ID,
@@ -356,9 +326,7 @@ fn build_rsz1(
             CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
@@ -366,25 +334,14 @@ fn build_rsz1(
     })
 }
 
-fn build_rsz2(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
-    if fixture.kind != InteractionFixtureKind::ListViewResize
-        || fixture.initial_horizontal_scroll <= 0.0
-    {
+fn build_rsz2(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
+    if fixture.kind != InteractionFixtureKind::ListViewResize || fixture.initial_horizontal_scroll <= 0.0 {
         return None;
     }
 
     let separator = scrolled_name_separator_target(fixture.initial_horizontal_scroll);
     let drag_dx = resize_delta(root_seed, RSZ2_GENERATOR_SEED);
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_RSZ2_ID,
-        root_seed,
-        RSZ2_GENERATOR_SEED,
-        "drag_start",
-    );
+    let drag_start = separator.intent_target(fixture, GEN_346_RSZ2_ID, root_seed, RSZ2_GENERATOR_SEED, "drag_start");
     let drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_RSZ2_ID,
@@ -408,9 +365,9 @@ fn build_rsz2(
             drag_start,
             drag_end,
             PointerPathPolicy::Jittered {
-                steps: 7,
+                steps:     7,
                 amplitude: 1.25,
-                seed: root_seed ^ RSZ2_GENERATOR_SEED,
+                seed:      root_seed ^ RSZ2_GENERATOR_SEED,
             },
         )],
         expected_coverage: vec![
@@ -421,9 +378,7 @@ fn build_rsz2(
             CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
@@ -431,10 +386,7 @@ fn build_rsz2(
     })
 }
 
-fn build_rsz3(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_rsz3(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
@@ -442,31 +394,15 @@ fn build_rsz3(
     let separator = first_separator_target(fixture);
     let first_drag_dx = resize_delta(root_seed, RSZ3_GENERATOR_SEED);
     let subsequent_drag_dx = first_drag_dx * 0.5;
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_RSZ3_ID,
-        root_seed,
-        RSZ3_GENERATOR_SEED,
-        "first_drag_start",
-    );
+    let drag_start = separator.intent_target(fixture, GEN_346_RSZ3_ID, root_seed, RSZ3_GENERATOR_SEED, "first_drag_start");
     let first_drag_end_point = Point::new(separator.point().x + first_drag_dx, separator.point().y);
-    let first_drag_end = resize_drag_endpoint(
-        fixture,
-        GEN_346_RSZ3_ID,
-        root_seed,
-        RSZ3_GENERATOR_SEED,
-        first_drag_end_point,
-        "first_drag_end",
-    );
+    let first_drag_end = resize_drag_endpoint(fixture, GEN_346_RSZ3_ID, root_seed, RSZ3_GENERATOR_SEED, first_drag_end_point, "first_drag_end");
     let subsequent_drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_RSZ3_ID,
         root_seed,
         RSZ3_GENERATOR_SEED,
-        Point::new(
-            separator.point().x + first_drag_dx + subsequent_drag_dx,
-            separator.point().y,
-        ),
+        Point::new(separator.point().x + first_drag_dx + subsequent_drag_dx, separator.point().y),
         "subsequent_drag_end",
     );
     Some(GeneratedInteractionScenario {
@@ -481,16 +417,8 @@ fn build_rsz3(
             Point::new(separator.point().x - 18.0, HEADER_SEPARATOR_Y),
         )],
         intent_commands: vec![
-            InteractionIntentCommand::drag_pointer_to_targets(
-                drag_start,
-                first_drag_end.clone(),
-                PointerPathPolicy::Linear { steps: 6 },
-            ),
-            InteractionIntentCommand::drag_pointer_to_targets(
-                first_drag_end,
-                subsequent_drag_end,
-                PointerPathPolicy::Linear { steps: 5 },
-            ),
+            InteractionIntentCommand::drag_pointer_to_targets(drag_start, first_drag_end.clone(), PointerPathPolicy::Linear { steps: 6 }),
+            InteractionIntentCommand::drag_pointer_to_targets(first_drag_end, subsequent_drag_end, PointerPathPolicy::Linear { steps: 5 }),
         ],
         expected_coverage: vec![
             CoverageKey::IntentCommandClass(IntentCommandClass::DragPointerTo),
@@ -500,9 +428,7 @@ fn build_rsz3(
             CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
@@ -510,40 +436,17 @@ fn build_rsz3(
     })
 }
 
-fn build_rsz4(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_rsz4(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
 
     let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, RSZ4_GENERATOR_SEED);
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_RSZ4_ID,
-        root_seed,
-        RSZ4_GENERATOR_SEED,
-        "forward_drag_start",
-    );
+    let drag_start = separator.intent_target(fixture, GEN_346_RSZ4_ID, root_seed, RSZ4_GENERATOR_SEED, "forward_drag_start");
     let drag_end_point = Point::new(separator.point().x + drag_dx, separator.point().y);
-    let drag_end = resize_drag_endpoint(
-        fixture,
-        GEN_346_RSZ4_ID,
-        root_seed,
-        RSZ4_GENERATOR_SEED,
-        drag_end_point,
-        "forward_drag_end",
-    );
-    let restore_end = resize_drag_endpoint(
-        fixture,
-        GEN_346_RSZ4_ID,
-        root_seed,
-        RSZ4_GENERATOR_SEED,
-        separator.point(),
-        "restore_drag_end",
-    );
+    let drag_end = resize_drag_endpoint(fixture, GEN_346_RSZ4_ID, root_seed, RSZ4_GENERATOR_SEED, drag_end_point, "forward_drag_end");
+    let restore_end = resize_drag_endpoint(fixture, GEN_346_RSZ4_ID, root_seed, RSZ4_GENERATOR_SEED, separator.point(), "restore_drag_end");
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_RSZ4_ID,
         fixture_id: fixture.fixture_id,
@@ -556,16 +459,8 @@ fn build_rsz4(
             Point::new(separator.point().x - 20.0, HEADER_SEPARATOR_Y),
         )],
         intent_commands: vec![
-            InteractionIntentCommand::drag_pointer_to_targets(
-                drag_start,
-                drag_end.clone(),
-                PointerPathPolicy::Linear { steps: 6 },
-            ),
-            InteractionIntentCommand::drag_pointer_to_targets(
-                drag_end,
-                restore_end,
-                PointerPathPolicy::Linear { steps: 6 },
-            ),
+            InteractionIntentCommand::drag_pointer_to_targets(drag_start, drag_end.clone(), PointerPathPolicy::Linear { steps: 6 }),
+            InteractionIntentCommand::drag_pointer_to_targets(drag_end, restore_end, PointerPathPolicy::Linear { steps: 6 }),
         ],
         expected_coverage: vec![
             CoverageKey::IntentCommandClass(IntentCommandClass::DragPointerTo),
@@ -575,9 +470,7 @@ fn build_rsz4(
             CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
@@ -585,34 +478,16 @@ fn build_rsz4(
     })
 }
 
-fn build_scr1(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_scr1(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
 
-    let row_cell = GeneratedInteractionTarget::spatial(
-        GeneratedTargetClass::RowCell,
-        Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 32.0, BODY_CELL_Y),
-    );
+    let row_cell = GeneratedInteractionTarget::spatial(GeneratedTargetClass::RowCell, Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 32.0, BODY_CELL_Y));
     let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, SCR1_GENERATOR_SEED);
-    let wheel_target = row_cell.intent_target(
-        fixture,
-        GEN_346_SCR1_ID,
-        root_seed,
-        SCR1_GENERATOR_SEED,
-        "wheel_target",
-    );
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_SCR1_ID,
-        root_seed,
-        SCR1_GENERATOR_SEED,
-        "drag_start",
-    );
+    let wheel_target = row_cell.intent_target(fixture, GEN_346_SCR1_ID, root_seed, SCR1_GENERATOR_SEED, "wheel_target");
+    let drag_start = separator.intent_target(fixture, GEN_346_SCR1_ID, root_seed, SCR1_GENERATOR_SEED, "drag_start");
     let drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_SCR1_ID,
@@ -637,14 +512,10 @@ fn build_scr1(
                 WheelDeltaMode::Pixels,
                 PointerPathPolicy::EdgeAware {
                     approach: PointerApproach::HorizontalFirst,
-                    steps: 4,
+                    steps:    4,
                 },
             ),
-            InteractionIntentCommand::drag_pointer_to_targets(
-                drag_start,
-                drag_end,
-                PointerPathPolicy::Linear { steps: 6 },
-            ),
+            InteractionIntentCommand::drag_pointer_to_targets(drag_start, drag_end, PointerPathPolicy::Linear { steps: 6 }),
         ],
         expected_coverage: vec![
             CoverageKey::IntentCommandClass(IntentCommandClass::WheelAtTarget),
@@ -661,10 +532,7 @@ fn build_scr1(
     })
 }
 
-fn build_foc1(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_foc1(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
@@ -679,12 +547,8 @@ fn build_foc1(
         root_seed,
         generator_seed: FOC1_GENERATOR_SEED,
         generator_classes: KBD1_CLASSES,
-        intended_target: GeneratedInteractionTarget::non_spatial(
-            GeneratedTargetClass::KeyboardTraversalStep,
-        ),
-        incidental_targets: vec![GeneratedInteractionTarget::non_spatial(
-            GeneratedTargetClass::KeyboardTraversalStep,
-        )],
+        intended_target: GeneratedInteractionTarget::non_spatial(GeneratedTargetClass::KeyboardTraversalStep),
+        incidental_targets: vec![GeneratedInteractionTarget::non_spatial(GeneratedTargetClass::KeyboardTraversalStep)],
         intent_commands: vec![InteractionIntentCommand::keyboard_navigation(
             keys,
             None,
@@ -699,45 +563,18 @@ fn build_foc1(
     })
 }
 
-fn build_pth1(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_pth1(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
 
-    let outside = GeneratedInteractionTarget::spatial(
-        GeneratedTargetClass::OutsideListView,
-        Point::new(OUTSIDE_LIST_VIEW_X, OUTSIDE_LIST_VIEW_Y),
-    );
-    let row_cell = GeneratedInteractionTarget::spatial(
-        GeneratedTargetClass::RowCell,
-        Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 40.0, BODY_CELL_Y),
-    );
+    let outside = GeneratedInteractionTarget::spatial(GeneratedTargetClass::OutsideListView, Point::new(OUTSIDE_LIST_VIEW_X, OUTSIDE_LIST_VIEW_Y));
+    let row_cell = GeneratedInteractionTarget::spatial(GeneratedTargetClass::RowCell, Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 40.0, BODY_CELL_Y));
     let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, PTH1_GENERATOR_SEED);
-    let outside_target = outside.intent_target(
-        fixture,
-        GEN_346_PTH1_ID,
-        root_seed,
-        PTH1_GENERATOR_SEED,
-        "outside_move",
-    );
-    let row_cell_target = row_cell.intent_target(
-        fixture,
-        GEN_346_PTH1_ID,
-        root_seed,
-        PTH1_GENERATOR_SEED,
-        "row_cell_move",
-    );
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_PTH1_ID,
-        root_seed,
-        PTH1_GENERATOR_SEED,
-        "drag_start",
-    );
+    let outside_target = outside.intent_target(fixture, GEN_346_PTH1_ID, root_seed, PTH1_GENERATOR_SEED, "outside_move");
+    let row_cell_target = row_cell.intent_target(fixture, GEN_346_PTH1_ID, root_seed, PTH1_GENERATOR_SEED, "row_cell_move");
+    let drag_start = separator.intent_target(fixture, GEN_346_PTH1_ID, root_seed, PTH1_GENERATOR_SEED, "drag_start");
     let drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_PTH1_ID,
@@ -760,15 +597,15 @@ fn build_pth1(
                 outside_target,
                 PointerPathPolicy::EdgeAware {
                     approach: PointerApproach::HorizontalFirst,
-                    steps: 4,
+                    steps:    4,
                 },
             ),
             InteractionIntentCommand::move_pointer_to_target(
                 row_cell_target,
                 PointerPathPolicy::Jittered {
-                    steps: 5,
+                    steps:     5,
                     amplitude: 1.5,
-                    seed: root_seed ^ PTH1_GENERATOR_SEED,
+                    seed:      root_seed ^ PTH1_GENERATOR_SEED,
                 },
             ),
             InteractionIntentCommand::drag_pointer_to_targets(
@@ -776,7 +613,7 @@ fn build_pth1(
                 drag_end,
                 PointerPathPolicy::EdgeAware {
                     approach: PointerApproach::VerticalFirst,
-                    steps: 6,
+                    steps:    6,
                 },
             ),
         ],
@@ -791,9 +628,7 @@ fn build_pth1(
             CoverageKey::CrossedHoverTargetClass("row_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("outside_list_view".to_string()),
             CoverageKey::IncidentalRouteTargetClass("row_cell".to_string()),
@@ -802,34 +637,16 @@ fn build_pth1(
     })
 }
 
-fn build_pth2(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_pth2(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
 
-    let row_cell = GeneratedInteractionTarget::spatial(
-        GeneratedTargetClass::RowCell,
-        Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 44.0, BODY_CELL_Y),
-    );
+    let row_cell = GeneratedInteractionTarget::spatial(GeneratedTargetClass::RowCell, Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 44.0, BODY_CELL_Y));
     let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, PTH2_GENERATOR_SEED);
-    let row_cell_target = row_cell.intent_target(
-        fixture,
-        GEN_346_PTH2_ID,
-        root_seed,
-        PTH2_GENERATOR_SEED,
-        "row_cell_move",
-    );
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_PTH2_ID,
-        root_seed,
-        PTH2_GENERATOR_SEED,
-        "drag_start",
-    );
+    let row_cell_target = row_cell.intent_target(fixture, GEN_346_PTH2_ID, root_seed, PTH2_GENERATOR_SEED, "row_cell_move");
+    let drag_start = separator.intent_target(fixture, GEN_346_PTH2_ID, root_seed, PTH2_GENERATOR_SEED, "drag_start");
     let drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_PTH2_ID,
@@ -850,7 +667,7 @@ fn build_pth2(
             InteractionIntentCommand::move_pointer_to_target(
                 row_cell_target,
                 PointerPathPolicy::OvershootCorrect {
-                    overshoot: 14.0,
+                    overshoot:        14.0,
                     correction_steps: 3,
                 },
             ),
@@ -858,7 +675,7 @@ fn build_pth2(
                 drag_start,
                 drag_end,
                 PointerPathPolicy::OvershootCorrect {
-                    overshoot: 12.0,
+                    overshoot:        12.0,
                     correction_steps: 4,
                 },
             ),
@@ -872,9 +689,7 @@ fn build_pth2(
             CoverageKey::CrossedHoverTargetClass("row_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("row_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
@@ -882,30 +697,15 @@ fn build_pth2(
     })
 }
 
-fn build_pth3(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_pth3(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
 
     let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, PTH3_GENERATOR_SEED);
-    let hover_target = separator.intent_target(
-        fixture,
-        GEN_346_PTH3_ID,
-        root_seed,
-        PTH3_GENERATOR_SEED,
-        "hover_target",
-    );
-    let drag_start = separator.intent_target(
-        fixture,
-        GEN_346_PTH3_ID,
-        root_seed,
-        PTH3_GENERATOR_SEED,
-        "drag_start",
-    );
+    let hover_target = separator.intent_target(fixture, GEN_346_PTH3_ID, root_seed, PTH3_GENERATOR_SEED, "hover_target");
+    let drag_start = separator.intent_target(fixture, GEN_346_PTH3_ID, root_seed, PTH3_GENERATOR_SEED, "drag_start");
     let drag_end = resize_drag_endpoint(
         fixture,
         GEN_346_PTH3_ID,
@@ -929,7 +729,7 @@ fn build_pth3(
             InteractionIntentCommand::move_pointer_to_target(
                 hover_target,
                 PointerPathPolicy::HoverPause {
-                    steps: 5,
+                    steps:        5,
                     hover_frames: 3,
                 },
             ),
@@ -937,7 +737,7 @@ fn build_pth3(
                 drag_start,
                 drag_end,
                 PointerPathPolicy::HoverPause {
-                    steps: 5,
+                    steps:        5,
                     hover_frames: 2,
                 },
             ),
@@ -951,9 +751,7 @@ fn build_pth3(
             CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
             CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
-            CoverageKey::CaptureTransitionClass(
-                PointerCaptureTransitionClass::DragThresholdCrossed,
-            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed),
             CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
             CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
@@ -961,24 +759,15 @@ fn build_pth3(
     })
 }
 
-fn build_kbd1(
-    fixture: InteractionFixtureDefinition,
-    root_seed: u64,
-) -> Option<GeneratedInteractionScenario> {
+fn build_kbd1(fixture: InteractionFixtureDefinition, root_seed: u64) -> Option<GeneratedInteractionScenario> {
     if fixture.kind != InteractionFixtureKind::ListViewResize {
         return None;
     }
 
     let (keys, activation) = match (root_seed ^ KBD1_GENERATOR_SEED) % 3 {
         0 => (vec![KeyCode::Tab, KeyCode::Down], Some(KeyCode::Enter)),
-        1 => (
-            vec![KeyCode::Tab, KeyCode::Tab, KeyCode::Up],
-            Some(KeyCode::Space),
-        ),
-        _ => (
-            vec![KeyCode::Down, KeyCode::Down, KeyCode::End],
-            Some(KeyCode::Enter),
-        ),
+        1 => (vec![KeyCode::Tab, KeyCode::Tab, KeyCode::Up], Some(KeyCode::Space)),
+        _ => (vec![KeyCode::Down, KeyCode::Down, KeyCode::End], Some(KeyCode::Enter)),
     };
 
     Some(GeneratedInteractionScenario {
@@ -987,12 +776,8 @@ fn build_kbd1(
         root_seed,
         generator_seed: KBD1_GENERATOR_SEED,
         generator_classes: KBD1_CLASSES,
-        intended_target: GeneratedInteractionTarget::non_spatial(
-            GeneratedTargetClass::KeyboardActivationTarget,
-        ),
-        incidental_targets: vec![GeneratedInteractionTarget::non_spatial(
-            GeneratedTargetClass::KeyboardTraversalStep,
-        )],
+        intended_target: GeneratedInteractionTarget::non_spatial(GeneratedTargetClass::KeyboardActivationTarget),
+        incidental_targets: vec![GeneratedInteractionTarget::non_spatial(GeneratedTargetClass::KeyboardTraversalStep)],
         intent_commands: vec![InteractionIntentCommand::keyboard_navigation(
             keys,
             activation,
@@ -1001,19 +786,14 @@ fn build_kbd1(
         )],
         expected_coverage: vec![
             CoverageKey::IntentCommandClass(IntentCommandClass::KeyboardNavigation),
-            CoverageKey::KeyboardNavigationPolicy(
-                KeyboardNavigationPolicy::TraversalBeforeActivation,
-            ),
+            CoverageKey::KeyboardNavigationPolicy(KeyboardNavigationPolicy::TraversalBeforeActivation),
             CoverageKey::IncidentalRouteTargetClass("keyboard_traversal_step".to_string()),
         ],
     })
 }
 
 fn is_shared_tabular_resize_fixture(kind: InteractionFixtureKind) -> bool {
-    matches!(
-        kind,
-        InteractionFixtureKind::ListViewResize | InteractionFixtureKind::TreeViewProjection
-    )
+    matches!(kind, InteractionFixtureKind::ListViewResize | InteractionFixtureKind::TreeViewProjection)
 }
 
 fn first_column_width(fixture: InteractionFixtureDefinition) -> f32 {
@@ -1024,21 +804,13 @@ fn first_column_width(fixture: InteractionFixtureDefinition) -> f32 {
 }
 
 fn first_separator_target(fixture: InteractionFixtureDefinition) -> GeneratedInteractionTarget {
-    GeneratedInteractionTarget::spatial(
-        GeneratedTargetClass::Separator,
-        Point::new(first_column_width(fixture) - 1.0, HEADER_SEPARATOR_Y),
-    )
+    GeneratedInteractionTarget::spatial(GeneratedTargetClass::Separator, Point::new(first_column_width(fixture) - 1.0, HEADER_SEPARATOR_Y))
 }
 
 fn scrolled_name_separator_target(initial_horizontal_scroll: f32) -> GeneratedInteractionTarget {
     GeneratedInteractionTarget::spatial(
         GeneratedTargetClass::Separator,
-        Point::new(
-            LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH
-                - initial_horizontal_scroll
-                - 1.0,
-            HEADER_SEPARATOR_Y,
-        ),
+        Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH - initial_horizontal_scroll - 1.0, HEADER_SEPARATOR_Y),
     )
 }
 
@@ -1050,15 +822,7 @@ fn resize_drag_endpoint(
     point: Point,
     role: &'static str,
 ) -> InteractionIntentTarget {
-    generated_intent_target(
-        fixture,
-        generator_id,
-        root_seed,
-        generator_seed,
-        GeneratedTargetClass::ResizeDragEndpoint,
-        point,
-        role,
-    )
+    generated_intent_target(fixture, generator_id, root_seed, generator_seed, GeneratedTargetClass::ResizeDragEndpoint, point, role)
 }
 
 fn generated_intent_target(
@@ -1107,10 +871,7 @@ fn generated_target_id(
         GeneratedTargetClass::OutsideListView => {
             format!("{}.outside_list_view.left_probe", fixture.fixture_id)
         }
-        GeneratedTargetClass::ResizeDragEndpoint => format!(
-            "{}.resize_drag_endpoint.{}.{}.seed_{:016x}",
-            fixture.fixture_id, generator_id, role, root_seed
-        ),
+        GeneratedTargetClass::ResizeDragEndpoint => format!("{}.resize_drag_endpoint.{}.{}.seed_{:016x}", fixture.fixture_id, generator_id, role, root_seed),
         GeneratedTargetClass::KeyboardTraversalStep => {
             format!("{}.keyboard_traversal_step", fixture.fixture_id)
         }
@@ -1144,26 +905,16 @@ fn generated_intent_target_class_token(class: GeneratedTargetClass) -> &'static 
     }
 }
 
-fn push_target_exposure_coverage(
-    keys: &mut Vec<CoverageKey>,
-    target: GeneratedInteractionTarget,
-    incidental: bool,
-) {
+fn push_target_exposure_coverage(keys: &mut Vec<CoverageKey>, target: GeneratedInteractionTarget, incidental: bool) {
     let target_class = generated_target_class_token(target.class);
     if target.point.is_some() {
-        keys.push(CoverageKey::CrossedHoverTargetClass(
-            target_class.to_string(),
-        ));
+        keys.push(CoverageKey::CrossedHoverTargetClass(target_class.to_string()));
     }
     if target.class == GeneratedTargetClass::Separator {
-        keys.push(CoverageKey::CrossedSeparatorClass(
-            "header_separator".to_string(),
-        ));
+        keys.push(CoverageKey::CrossedSeparatorClass("header_separator".to_string()));
     }
     if incidental {
-        keys.push(CoverageKey::IncidentalRouteTargetClass(
-            target_class.to_string(),
-        ));
+        keys.push(CoverageKey::IncidentalRouteTargetClass(target_class.to_string()));
     }
 }
 
@@ -1190,8 +941,10 @@ fn resize_delta(root_seed: u64, generator_seed: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::interaction_fuzz::{PointerPathSegment, PrimitiveCommandClass};
-    use crate::tests::interaction_fuzz::registry::find_interaction_fixture;
+    use crate::{
+        core::interaction_fuzz::{PointerPathSegment, PrimitiveCommandClass},
+        tests::interaction_fuzz::registry::find_interaction_fixture,
+    };
 
     #[test]
     fn generator_registry_order_is_deterministic() {
@@ -1220,12 +973,9 @@ mod tests {
 
     #[test]
     fn resize_generators_bind_to_expected_fixtures() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
-        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID)
-            .expect("lv2 fixture must be registered");
-        let tv1 = find_interaction_fixture(TREE_VIEW_PROJECTION_TV1_FIXTURE_ID)
-            .expect("tv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
+        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID).expect("lv2 fixture must be registered");
+        let tv1 = find_interaction_fixture(TREE_VIEW_PROJECTION_TV1_FIXTURE_ID).expect("tv1 fixture must be registered");
 
         let rsz1 = find_interaction_generator(GEN_346_RSZ1_ID)
             .expect("rsz1 generator must be registered")
@@ -1264,18 +1014,13 @@ mod tests {
         assert!(!rsz3.uses_instant_pointer_path());
         assert!(!rsz4.uses_instant_pointer_path());
         assert_eq!(tv1_rsz1.intent_commands.len(), 1);
-        assert_eq!(
-            tv1_rsz1.intended_target.point().x,
-            TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH - 1.0
-        );
+        assert_eq!(tv1_rsz1.intended_target.point().x, TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH - 1.0);
         assert_eq!(rsz3.intent_commands.len(), 2);
         assert_eq!(rsz4.intent_commands.len(), 2);
         assert_eq!(rsz2.intended_target.class, GeneratedTargetClass::Separator);
         assert_eq!(
             rsz2.intended_target.point().x,
-            LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH
-                - LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL
-                - 1.0
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH - LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL - 1.0
         );
 
         assert!(
@@ -1288,8 +1033,7 @@ mod tests {
 
     #[test]
     fn scr1_generator_wheels_at_cell_before_resize() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let scr1 = find_interaction_generator(GEN_346_SCR1_ID)
             .expect("scr1 generator must be registered")
             .build(lv1, 13)
@@ -1298,19 +1042,12 @@ mod tests {
         assert_eq!(scr1.generator_classes, SCR1_CLASSES);
         assert_eq!(scr1.intended_target.class, GeneratedTargetClass::Separator);
         assert_eq!(scr1.incidental_targets.len(), 1);
-        assert_eq!(
-            scr1.incidental_targets[0].class,
-            GeneratedTargetClass::RowCell
-        );
+        assert_eq!(scr1.incidental_targets[0].class, GeneratedTargetClass::RowCell);
         assert!(!scr1.uses_instant_pointer_path());
-        assert!(matches!(
-            scr1.intent_commands[0],
-            InteractionIntentCommand::WheelAtTarget { .. }
-        ));
+        assert!(matches!(scr1.intent_commands[0], InteractionIntentCommand::WheelAtTarget { .. }));
 
         let mut driver = InteractionDriver::new();
-        scr1.execute(&mut driver)
-            .expect("scr1 must execute through the interaction driver");
+        scr1.execute(&mut driver).expect("scr1 must execute through the interaction driver");
         let metrics = driver.trace_metrics();
 
         assert_eq!(metrics.intent_count, 2);
@@ -1334,35 +1071,24 @@ mod tests {
 
     #[test]
     fn foc1_generator_emits_focus_traversal_without_activation() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let foc1 = find_interaction_generator(GEN_346_FOC1_ID)
             .expect("foc1 generator must be registered")
             .build(lv1, 17)
             .expect("foc1 must build against lv1");
 
         assert_eq!(foc1.generator_classes, KBD1_CLASSES);
-        assert_eq!(
-            foc1.intended_target.class,
-            GeneratedTargetClass::KeyboardTraversalStep
-        );
+        assert_eq!(foc1.intended_target.class, GeneratedTargetClass::KeyboardTraversalStep);
         assert_eq!(foc1.intended_target.point, None);
         assert_eq!(foc1.incidental_targets.len(), 1);
-        assert_eq!(
-            foc1.incidental_targets[0].class,
-            GeneratedTargetClass::KeyboardTraversalStep
-        );
+        assert_eq!(foc1.incidental_targets[0].class, GeneratedTargetClass::KeyboardTraversalStep);
 
         let mut driver = InteractionDriver::new();
-        foc1.execute(&mut driver)
-            .expect("foc1 must execute through the interaction driver");
+        foc1.execute(&mut driver).expect("foc1 must execute through the interaction driver");
         let metrics = driver.trace_metrics();
 
         assert_eq!(metrics.intent_count, 1);
-        assert_eq!(
-            metrics.intent_steps[0].keyboard_navigation_policy,
-            Some(KeyboardNavigationPolicy::ArrowTraversal)
-        );
+        assert_eq!(metrics.intent_steps[0].keyboard_navigation_policy, Some(KeyboardNavigationPolicy::ArrowTraversal));
         assert_eq!(metrics.pointer_sample_count, 0);
         assert_eq!(
             driver
@@ -1380,8 +1106,7 @@ mod tests {
 
     #[test]
     fn pth1_generator_uses_non_instant_incidental_path() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let pth1 = find_interaction_generator(GEN_346_PTH1_ID)
             .expect("pth1 generator must be registered")
             .build(lv1, 11)
@@ -1395,16 +1120,11 @@ mod tests {
                 .iter()
                 .any(|target| target.class == GeneratedTargetClass::OutsideListView)
         );
-        assert!(
-            pth1.incidental_targets
-                .iter()
-                .any(|target| target.class == GeneratedTargetClass::RowCell)
-        );
+        assert!(pth1.incidental_targets.iter().any(|target| target.class == GeneratedTargetClass::RowCell));
         assert!(!pth1.uses_instant_pointer_path());
 
         let mut driver = InteractionDriver::new();
-        pth1.execute(&mut driver)
-            .expect("pth1 must execute through the interaction driver");
+        pth1.execute(&mut driver).expect("pth1 must execute through the interaction driver");
         let metrics = driver.trace_metrics();
 
         assert_eq!(metrics.intent_count, 3);
@@ -1440,8 +1160,7 @@ mod tests {
 
     #[test]
     fn pth2_generator_uses_overshoot_correction_path() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let pth2 = find_interaction_generator(GEN_346_PTH2_ID)
             .expect("pth2 generator must be registered")
             .build(lv1, 29)
@@ -1450,21 +1169,20 @@ mod tests {
         assert_eq!(pth2.generator_classes, PTH1_CLASSES);
         assert_eq!(pth2.intended_target.class, GeneratedTargetClass::Separator);
         assert_eq!(pth2.incidental_targets.len(), 1);
-        assert_eq!(
-            pth2.incidental_targets[0].class,
-            GeneratedTargetClass::RowCell
-        );
+        assert_eq!(pth2.incidental_targets[0].class, GeneratedTargetClass::RowCell);
         assert!(!pth2.uses_instant_pointer_path());
 
         let mut driver = InteractionDriver::new();
-        pth2.execute(&mut driver)
-            .expect("pth2 must execute through the interaction driver");
+        pth2.execute(&mut driver).expect("pth2 must execute through the interaction driver");
         let metrics = driver.trace_metrics();
 
         assert_eq!(metrics.intent_count, 2);
-        assert!(metrics.intent_steps.iter().all(|intent| {
-            intent.path_policy_class == Some(PointerPathPolicyClass::OvershootCorrect)
-        }));
+        assert!(
+            metrics
+                .intent_steps
+                .iter()
+                .all(|intent| { intent.path_policy_class == Some(PointerPathPolicyClass::OvershootCorrect) })
+        );
         for key in pth2.expected_coverage.iter() {
             assert!(driver.coverage().contains(key));
         }
@@ -1472,8 +1190,7 @@ mod tests {
 
     #[test]
     fn pth3_generator_uses_hover_pause_path() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let pth3 = find_interaction_generator(GEN_346_PTH3_ID)
             .expect("pth3 generator must be registered")
             .build(lv1, 31)
@@ -1482,15 +1199,11 @@ mod tests {
         assert_eq!(pth3.generator_classes, PTH1_CLASSES);
         assert_eq!(pth3.intended_target.class, GeneratedTargetClass::Separator);
         assert_eq!(pth3.incidental_targets.len(), 1);
-        assert_eq!(
-            pth3.incidental_targets[0].class,
-            GeneratedTargetClass::HeaderCell
-        );
+        assert_eq!(pth3.incidental_targets[0].class, GeneratedTargetClass::HeaderCell);
         assert!(!pth3.uses_instant_pointer_path());
 
         let mut driver = InteractionDriver::new();
-        pth3.execute(&mut driver)
-            .expect("pth3 must execute through the interaction driver");
+        pth3.execute(&mut driver).expect("pth3 must execute through the interaction driver");
         let metrics = driver.trace_metrics();
 
         assert_eq!(metrics.intent_count, 2);
@@ -1507,42 +1220,28 @@ mod tests {
 
     #[test]
     fn kbd1_generator_emits_traversal_before_activation() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let kbd1 = find_interaction_generator(GEN_346_KBD1_ID)
             .expect("kbd1 generator must be registered")
             .build(lv1, 23)
             .expect("kbd1 must build against lv1");
 
         assert_eq!(kbd1.generator_classes, KBD1_CLASSES);
-        assert_eq!(
-            kbd1.intended_target.class,
-            GeneratedTargetClass::KeyboardActivationTarget
-        );
+        assert_eq!(kbd1.intended_target.class, GeneratedTargetClass::KeyboardActivationTarget);
         assert_eq!(kbd1.intended_target.point, None);
         assert_eq!(kbd1.incidental_targets.len(), 1);
-        assert_eq!(
-            kbd1.incidental_targets[0].class,
-            GeneratedTargetClass::KeyboardTraversalStep
-        );
+        assert_eq!(kbd1.incidental_targets[0].class, GeneratedTargetClass::KeyboardTraversalStep);
         assert_eq!(kbd1.incidental_targets[0].point, None);
         assert!(!kbd1.uses_instant_pointer_path());
 
         let mut driver = InteractionDriver::new();
-        kbd1.execute(&mut driver)
-            .expect("kbd1 must execute through the interaction driver");
+        kbd1.execute(&mut driver).expect("kbd1 must execute through the interaction driver");
         let metrics = driver.trace_metrics();
 
         assert_eq!(metrics.intent_count, 1);
-        assert_eq!(
-            metrics.intent_steps[0].command_class,
-            IntentCommandClass::KeyboardNavigation
-        );
+        assert_eq!(metrics.intent_steps[0].command_class, IntentCommandClass::KeyboardNavigation);
         assert_eq!(metrics.intent_steps[0].path_policy_class, None);
-        assert_eq!(
-            metrics.intent_steps[0].keyboard_navigation_policy,
-            Some(KeyboardNavigationPolicy::TraversalBeforeActivation)
-        );
+        assert_eq!(metrics.intent_steps[0].keyboard_navigation_policy, Some(KeyboardNavigationPolicy::TraversalBeforeActivation));
         assert!(metrics.primitive_step_count >= 6);
         assert_eq!(metrics.pointer_sample_count, 0);
         for key in kbd1.expected_coverage.iter() {
@@ -1552,10 +1251,8 @@ mod tests {
 
     #[test]
     fn generator_fixture_query_is_deterministic_and_fixture_scoped() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
-        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID)
-            .expect("lv2 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
+        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID).expect("lv2 fixture must be registered");
 
         let lv1_scenarios = generate_scenarios_for_fixture(lv1, 19);
         let lv2_scenarios = generate_scenarios_for_fixture(lv2, 19);
@@ -1582,18 +1279,14 @@ mod tests {
 
     #[test]
     fn generated_spatial_intents_use_probe_derived_targets() {
-        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
-            .expect("lv1 fixture must be registered");
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID).expect("lv1 fixture must be registered");
         let scenarios = generate_scenarios_for_fixture(lv1, 19);
 
         for scenario in scenarios {
             for command in scenario.intent_commands.iter() {
                 for target in spatial_intent_targets(command) {
                     assert_eq!(target.source_probe_id, "list_view_resize_probe");
-                    assert_ne!(
-                        target.source_probe_id,
-                        "interaction_driver.synthetic_point_target"
-                    );
+                    assert_ne!(target.source_probe_id, "interaction_driver.synthetic_point_target");
                     assert_eq!(target.coordinate_space, "logical_window");
                     assert!(target.target_id.starts_with(scenario.fixture_id));
                     assert_ne!(target.probe_epoch, 0);
@@ -1604,15 +1297,13 @@ mod tests {
 
     #[test]
     fn generated_probe_targets_survive_replay_artifact_serialisation() {
-        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID)
-            .expect("lv2 fixture must be registered");
+        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID).expect("lv2 fixture must be registered");
         let rsz2 = find_interaction_generator(GEN_346_RSZ2_ID)
             .expect("rsz2 generator must be registered")
             .build(lv2, 7)
             .expect("rsz2 must build against lv2");
 
-        let InteractionIntentCommand::DragPointerTo { from, to, .. } = &rsz2.intent_commands[0]
-        else {
+        let InteractionIntentCommand::DragPointerTo { from, to, .. } = &rsz2.intent_commands[0] else {
             panic!("rsz2 must emit a drag intent");
         };
         assert_eq!(from.target_id, "lv2.column_separator.name_description");
@@ -1624,8 +1315,7 @@ mod tests {
         assert_eq!(to.source_probe_id, "list_view_resize_probe");
 
         let mut driver = InteractionDriver::new();
-        rsz2.execute(&mut driver)
-            .expect("rsz2 must execute through the interaction driver");
+        rsz2.execute(&mut driver).expect("rsz2 must execute through the interaction driver");
         let artifact = crate::core::interaction_fuzz::InteractionReplayArtifact::from_driver(
             crate::core::interaction_fuzz::ReplayMode::ExactIntent,
             rsz2.fixture_id,
@@ -1635,10 +1325,7 @@ mod tests {
         );
         let value = serde_json::to_value(&artifact).expect("artifact should convert to JSON value");
         let from_target = &value["intent_trace"][0]["intent_command"]["from"];
-        assert_eq!(
-            from_target["target_id"],
-            "lv2.column_separator.name_description"
-        );
+        assert_eq!(from_target["target_id"], "lv2.column_separator.name_description");
         assert_eq!(from_target["source_probe_id"], "list_view_resize_probe");
         assert!(from_target.get("x").is_none());
         assert_eq!(from_target["resolved_point"]["x"], from.resolved_point.x);

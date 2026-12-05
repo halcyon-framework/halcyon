@@ -3,12 +3,18 @@
 // Emits exactly one action per selection.
 // Selection emitted to external sink immediately. Zero memory after emission.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use crate::core::math::RectF;
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_surface::MenuSurface;
+use crate::{
+    core::math::RectF,
+    model::{
+        menu_item::{MenuItem, MenuItemId},
+        menu_surface::MenuSurface,
+    },
+};
 
 /// External selection sink. Written by controller, read by caller.
 /// Controller retains zero knowledge of emitted values.
@@ -18,14 +24,14 @@ pub type SelectionSink = Rc<Cell<Option<MenuItemId>>>;
 /// Items are temporary (injected at show, cleared at dismiss).
 /// Selection is emitted to an external sink — no internal selection state.
 pub struct DropdownMenuController {
-    surface: MenuSurface,
+    surface:     MenuSurface,
     anchor_rect: Option<RectF>,
 }
 
 impl DropdownMenuController {
     fn new(selection_sink: SelectionSink) -> Self {
         Self {
-            surface: MenuSurface::new(selection_sink),
+            surface:     MenuSurface::new(selection_sink),
             anchor_rect: None,
         }
     }
@@ -37,12 +43,7 @@ impl DropdownMenuController {
         self.surface.show(items);
     }
 
-    pub(crate) fn show_actions(
-        &mut self,
-        anchor: RectF,
-        items: Vec<MenuItem>,
-        slots: &[MenuItemId],
-    ) {
+    pub(crate) fn show_actions(&mut self, anchor: RectF, items: Vec<MenuItem>, slots: &[MenuItemId]) {
         self.anchor_rect = Some(anchor);
         self.surface.show_projected_actions(items, slots.iter().copied());
     }

@@ -2,11 +2,15 @@
 // Visibility coordinator. Delegates interaction to MenuSurface (SPEC-HAL-223).
 // Selection emitted to external sink immediately. Zero memory after emission.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_surface::MenuSurface;
+use crate::model::{
+    menu_item::{MenuItem, MenuItemId},
+    menu_surface::MenuSurface,
+};
 
 /// External selection sink. Written by controller, read by caller.
 /// Controller retains zero knowledge of emitted values.

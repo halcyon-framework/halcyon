@@ -2,15 +2,13 @@
 // Integration tests proving overlay surfaces are explicitly layered, LIFO-ordered,
 // and auto-terminated by navigation path changes.
 
-use halcyon::compositor::Compositor;
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, OverlayKind,
-    SurfaceTerminationReason,
-};
-use halcyon::model::navigation_host::{
-    GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent,
-    NavigationNodeId, NavigationState,
+use halcyon::{
+    compositor::Compositor,
+    core::{
+        math::RectF,
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, OverlayKind, SurfaceTerminationReason},
+    },
+    model::navigation_host::{GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent, NavigationNodeId, NavigationState},
 };
 use std::any::Any;
 
@@ -47,12 +45,7 @@ fn open_overlay_creates_one_surface_above_active() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     assert_eq!(compositor.surface_count(), 1);
 
     let overlay_id = orch.open_overlay(OverlayKind::Modal, &mut compositor);
@@ -70,12 +63,7 @@ fn multiple_overlays_stack_lifo() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
     let overlay_2 = orch.open_overlay(OverlayKind::Popover, &mut compositor);
@@ -98,12 +86,7 @@ fn close_top_overlay_restores_focus() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
     let overlay_2 = orch.open_overlay(OverlayKind::Popover, &mut compositor);
@@ -129,12 +112,7 @@ fn close_all_overlays_restores_focus_to_nav_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
@@ -154,12 +132,7 @@ fn navigation_step_change_auto_terminates_overlays() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
     let overlay_2 = orch.open_overlay(OverlayKind::Popover, &mut compositor);
@@ -197,12 +170,7 @@ fn deny_navigation_does_not_mutate_overlay_stack() {
     let mut host = NavigationHost::new(nid(1));
     host.set_guard(Box::new(DenyAllGuard));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
 

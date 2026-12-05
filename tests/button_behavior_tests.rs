@@ -3,19 +3,23 @@
 // Tests that verify buttons only respond to Primary (left) mouse button,
 // ignoring Secondary (right) and other buttons.
 
-use halcyon::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
+use halcyon::{
+    core::{
+        event::{
+            Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
+        },
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    utils::id::WidgetInternalId,
+    widgets::{
+        button::{Button, ButtonState},
+        label::Label,
+    },
 };
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::button::{Button, ButtonState};
-use halcyon::widgets::label::Label;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 // ============================================================================
 // Minimal container for tree structure
@@ -27,9 +31,7 @@ struct TestContainer {
 
 impl TestContainer {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -43,12 +45,7 @@ impl WidgetDowncast for TestContainer {
 }
 
 impl Widget for TestContainer {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(400.0, 200.0))
     }
 
@@ -106,11 +103,7 @@ fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
 // Helper: Create pointer event
 // ============================================================================
 
-fn pointer_event(
-    kind: PointerEventKind,
-    button: Option<PointerButton>,
-    local_pos: (f32, f32),
-) -> Event {
+fn pointer_event(kind: PointerEventKind, button: Option<PointerButton>, local_pos: (f32, f32)) -> Event {
     Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
         global_pos: local_pos,
@@ -150,33 +143,18 @@ fn test_right_click_does_not_press_button() {
     button.state = ButtonState::Hovered;
 
     // Right-click down - should NOT change state to Pressed
-    let right_down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Secondary),
-        (50.0, 20.0),
-    );
+    let right_down = pointer_event(PointerEventKind::Down, Some(PointerButton::Secondary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &right_down, EventPhase::Target);
 
     // Event should NOT be consumed
-    assert!(
-        !consumed,
-        "Right-click down should not be consumed by button"
-    );
+    assert!(!consumed, "Right-click down should not be consumed by button");
 
     // State should still be Hovered, NOT Pressed
-    assert_eq!(
-        button.state,
-        ButtonState::Hovered,
-        "Right-click should NOT change button to Pressed state"
-    );
+    assert_eq!(button.state, ButtonState::Hovered, "Right-click should NOT change button to Pressed state");
 
     // No callback should have fired
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "Right-click should not trigger callback"
-    );
+    assert_eq!(*click_count.borrow(), 0, "Right-click should not trigger callback");
 }
 
 // ============================================================================
@@ -193,38 +171,22 @@ fn test_right_click_does_not_activate() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // Right-click down
-    let right_down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Secondary),
-        (50.0, 20.0),
-    );
+    let right_down = pointer_event(PointerEventKind::Down, Some(PointerButton::Secondary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &right_down, EventPhase::Target);
     assert!(!consumed, "Right-click down should not be consumed");
 
     // Right-click up
-    let right_up = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Secondary),
-        (50.0, 20.0),
-    );
+    let right_up = pointer_event(PointerEventKind::Up, Some(PointerButton::Secondary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &right_up, EventPhase::Target);
     assert!(!consumed, "Right-click up should not be consumed");
 
     // Callback should NOT have fired
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "Right-click should not trigger activation callback"
-    );
+    assert_eq!(*click_count.borrow(), 0, "Right-click should not trigger activation callback");
 
     // Button should remain in Normal state
-    assert_eq!(
-        button.state,
-        ButtonState::Normal,
-        "Button should remain Normal after right-click"
-    );
+    assert_eq!(button.state, ButtonState::Normal, "Button should remain Normal after right-click");
 }
 
 // ============================================================================
@@ -241,32 +203,18 @@ fn test_right_click_does_not_capture_pointer() {
     button.state = ButtonState::Hovered;
 
     // Right-click down - should NOT capture pointer
-    let right_down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Secondary),
-        (50.0, 20.0),
-    );
+    let right_down = pointer_event(PointerEventKind::Down, Some(PointerButton::Secondary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &right_down, EventPhase::Target);
 
     // Event should NOT be consumed (no capture happened)
-    assert!(
-        !consumed,
-        "Right-click should not consume event (no capture)"
-    );
+    assert!(!consumed, "Right-click should not consume event (no capture)");
 
     // Capture should NOT have been requested
-    assert!(
-        cx.is_capture_requested().is_none(),
-        "Right-click should not request pointer capture"
-    );
+    assert!(cx.is_capture_requested().is_none(), "Right-click should not request pointer capture");
 
     // State should still be Hovered (no capture transition to Pressed)
-    assert_eq!(
-        button.state,
-        ButtonState::Hovered,
-        "Right-click should not trigger capture/press transition"
-    );
+    assert_eq!(button.state, ButtonState::Hovered, "Right-click should not trigger capture/press transition");
 }
 
 // ============================================================================
@@ -283,11 +231,7 @@ fn test_left_click_still_works() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // Left-click down (Primary button)
-    let left_down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let left_down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &left_down, EventPhase::Target);
 
@@ -295,26 +239,15 @@ fn test_left_click_still_works() {
     assert!(consumed, "Left-click down should be consumed by button");
 
     // Button should be Pressed
-    assert_eq!(
-        button.state,
-        ButtonState::Pressed,
-        "Left-click should change button to Pressed state"
-    );
+    assert_eq!(button.state, ButtonState::Pressed, "Left-click should change button to Pressed state");
 
     // Capture should have been requested
-    assert!(
-        cx.is_capture_requested().is_some(),
-        "Left-click should request pointer capture"
-    );
+    assert!(cx.is_capture_requested().is_some(), "Left-click should request pointer capture");
 
     // Left-click up
     // Note: bounds check will use Size::zero() since we didn't run layout,
     // so we test with position (0, 0) to be "inside" the zero bounds
-    let left_up = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let left_up = pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &left_up, EventPhase::Target);
 
@@ -322,11 +255,7 @@ fn test_left_click_still_works() {
     assert!(consumed, "Left-click up should be consumed by button");
 
     // Button should be Normal after release
-    assert_eq!(
-        button.state,
-        ButtonState::Normal,
-        "Button should be Normal after left-click release"
-    );
+    assert_eq!(button.state, ButtonState::Normal, "Button should be Normal after left-click release");
 
     // Note: Callback might not fire because bounds = Size::zero() and (0,0) is on the edge
     // The important verification is that the state machine works for Primary button
@@ -346,32 +275,18 @@ fn test_double_click_activates_button() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // DoubleClick event (InputFusion emits this when second click is within threshold)
-    let double_click = pointer_event(
-        PointerEventKind::DoubleClick,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let double_click = pointer_event(PointerEventKind::DoubleClick, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &double_click, EventPhase::Target);
 
     // Event should be consumed
-    assert!(
-        consumed,
-        "DoubleClick should be consumed by button (treated as Down)"
-    );
+    assert!(consumed, "DoubleClick should be consumed by button (treated as Down)");
 
     // Button should be Pressed
-    assert_eq!(
-        button.state,
-        ButtonState::Pressed,
-        "DoubleClick should change button to Pressed state"
-    );
+    assert_eq!(button.state, ButtonState::Pressed, "DoubleClick should change button to Pressed state");
 
     // Capture should have been requested
-    assert!(
-        cx.is_capture_requested().is_some(),
-        "DoubleClick should request pointer capture"
-    );
+    assert!(cx.is_capture_requested().is_some(), "DoubleClick should request pointer capture");
 }
 
 // ============================================================================
@@ -388,32 +303,18 @@ fn test_triple_click_activates_button() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // TripleClick event
-    let triple_click = pointer_event(
-        PointerEventKind::TripleClick,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let triple_click = pointer_event(PointerEventKind::TripleClick, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &triple_click, EventPhase::Target);
 
     // Event should be consumed
-    assert!(
-        consumed,
-        "TripleClick should be consumed by button (treated as Down)"
-    );
+    assert!(consumed, "TripleClick should be consumed by button (treated as Down)");
 
     // Button should be Pressed
-    assert_eq!(
-        button.state,
-        ButtonState::Pressed,
-        "TripleClick should change button to Pressed state"
-    );
+    assert_eq!(button.state, ButtonState::Pressed, "TripleClick should change button to Pressed state");
 
     // Capture should have been requested
-    assert!(
-        cx.is_capture_requested().is_some(),
-        "TripleClick should request pointer capture"
-    );
+    assert!(cx.is_capture_requested().is_some(), "TripleClick should request pointer capture");
 }
 
 // ============================================================================
@@ -427,31 +328,19 @@ fn test_auxiliary_click_does_not_activate() {
     let root = tree.root().unwrap();
 
     // Auxiliary (middle mouse) click down
-    let aux_down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Auxiliary),
-        (50.0, 20.0),
-    );
+    let aux_down = pointer_event(PointerEventKind::Down, Some(PointerButton::Auxiliary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &aux_down, EventPhase::Target);
     assert!(!consumed, "Auxiliary click down should not be consumed");
 
     // Auxiliary click up
-    let aux_up = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Auxiliary),
-        (50.0, 20.0),
-    );
+    let aux_up = pointer_event(PointerEventKind::Up, Some(PointerButton::Auxiliary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     let consumed = button.handle_event(&mut cx, &aux_up, EventPhase::Target);
     assert!(!consumed, "Auxiliary click up should not be consumed");
 
     // Callback should NOT have fired
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "Auxiliary click should not trigger callback"
-    );
+    assert_eq!(*click_count.borrow(), 0, "Auxiliary click should not trigger callback");
 }
 
 // ============================================================================
@@ -472,33 +361,18 @@ fn test_keyboard_activation_fires_callback() {
     // Simulate keyboard press (called by event router for Space/Enter)
     button.on_keyboard_activate(&mut cx);
 
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "KeyDown alone must not activate the button"
-    );
-    assert!(
-        button.keyboard_pulse_active.get(),
-        "KeyDown should arm the keyboard activation cycle"
-    );
+    assert_eq!(*click_count.borrow(), 0, "KeyDown alone must not activate the button");
+    assert!(button.keyboard_pulse_active.get(), "KeyDown should arm the keyboard activation cycle");
 
     let key_up = key_event(KeyCode::Enter, false);
     let consumed = button.handle_event(&mut cx, &key_up, EventPhase::Target);
     assert!(consumed, "Activation KeyUp should be consumed");
 
     // Callback should fire exactly once on key release.
-    assert_eq!(
-        *click_count.borrow(),
-        1,
-        "Keyboard release should fire callback exactly once"
-    );
+    assert_eq!(*click_count.borrow(), 1, "Keyboard release should fire callback exactly once");
 
     // State should be Normal after the release cycle.
-    assert_eq!(
-        button.state,
-        ButtonState::Normal,
-        "Keyboard release should leave button state Normal"
-    );
+    assert_eq!(button.state, ButtonState::Normal, "Keyboard release should leave button state Normal");
 }
 
 #[test]
@@ -515,11 +389,7 @@ fn test_keyboard_activation_multiple_times() {
     }
 
     // Each press/release cycle should emit exactly once.
-    assert_eq!(
-        *click_count.borrow(),
-        3,
-        "Each keyboard press/release cycle should emit once"
-    );
+    assert_eq!(*click_count.borrow(), 3, "Each keyboard press/release cycle should emit once");
 }
 
 // ============================================================================
@@ -543,11 +413,7 @@ fn test_focus_lifecycle() {
     button.on_blur(&mut cx);
 
     // No callbacks fired just from focus changes
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "Focus changes should not fire callback"
-    );
+    assert_eq!(*click_count.borrow(), 0, "Focus changes should not fire callback");
 }
 
 #[test]
@@ -555,10 +421,7 @@ fn test_accepts_keyboard_activation() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (button, _tree) = setup_button_test(click_count);
 
-    assert!(
-        button.accepts_keyboard_activation(),
-        "Button should accept keyboard activation"
-    );
+    assert!(button.accepts_keyboard_activation(), "Button should accept keyboard activation");
 }
 
 // ============================================================================
@@ -584,20 +447,12 @@ fn regression_keyboard_activation_emits_exactly_once() {
     assert_eq!(*click_count.borrow(), 0);
 
     button.on_keyboard_activate(&mut cx);
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "on_keyboard_activate must not emit before KeyUp"
-    );
+    assert_eq!(*click_count.borrow(), 0, "on_keyboard_activate must not emit before KeyUp");
 
     let key_up = key_event(KeyCode::Enter, false);
     button.handle_event(&mut cx, &key_up, EventPhase::Target);
 
-    assert_eq!(
-        *click_count.borrow(),
-        1,
-        "keyboard activation cycle must emit exactly once"
-    );
+    assert_eq!(*click_count.borrow(), 1, "keyboard activation cycle must emit exactly once");
 }
 
 // ============================================================================
@@ -606,12 +461,16 @@ fn regression_keyboard_activation_emits_exactly_once() {
 
 #[test]
 fn test_paint_does_not_emit_callback() {
-    use halcyon::core::rect_authority::{enter_paint_authority, exit_paint_authority};
-    use halcyon::core::scene::SceneBuilder;
-    use halcyon::core::theme::Theme;
-    use halcyon::core::widget::PaintContext;
-    use halcyon::core::widget_tree::OverlayHitRegion;
-    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use halcyon::{
+        core::{
+            rect_authority::{enter_paint_authority, exit_paint_authority},
+            scene::SceneBuilder,
+            theme::Theme,
+            widget::PaintContext,
+            widget_tree::OverlayHitRegion,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
     use std::collections::HashMap;
 
     let click_count = Rc::new(RefCell::new(0u32));
@@ -666,37 +525,21 @@ fn test_pointer_release_outside_cancels() {
     let root = tree.root().unwrap();
 
     // Press at (0,0) - on the edge of zero-size bounds
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
     assert_eq!(button.state, ButtonState::Pressed);
 
     // Release outside (any position > 0 is outside zero-size bounds)
-    let up_outside = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Primary),
-        (1.0, 1.0),
-    );
+    let up_outside = pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (1.0, 1.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &up_outside, EventPhase::Target);
 
     // Callback should NOT have fired (released outside)
-    assert_eq!(
-        *click_count.borrow(),
-        0,
-        "Release outside should cancel (not fire callback)"
-    );
+    assert_eq!(*click_count.borrow(), 0, "Release outside should cancel (not fire callback)");
 
     // State should reset to Normal
-    assert_eq!(
-        button.state,
-        ButtonState::Normal,
-        "State should reset to Normal after cancel"
-    );
+    assert_eq!(button.state, ButtonState::Normal, "State should reset to Normal after cancel");
 }
 
 #[test]
@@ -706,29 +549,17 @@ fn test_pointer_release_inside_fires() {
     let root = tree.root().unwrap();
 
     // Press at (0,0) - on the edge of zero-size bounds
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
 
     // Release at (0,0) - still inside (on edge)
-    let up_inside = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let up_inside = pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &up_inside, EventPhase::Target);
 
     // Callback SHOULD have fired
-    assert_eq!(
-        *click_count.borrow(),
-        1,
-        "Release inside should fire callback"
-    );
+    assert_eq!(*click_count.borrow(), 1, "Release inside should fire callback");
 }
 
 // ============================================================================
@@ -743,28 +574,17 @@ fn test_pressed_visual_starts_on_primary_down() {
     let root = tree.root().unwrap();
 
     // Initial state: pressed_t should be 0.0
-    assert!(
-        button.pressed_t.get() < 0.001,
-        "pressed_t should start at 0.0"
-    );
+    assert!(button.pressed_t.get() < 0.001, "pressed_t should start at 0.0");
 
     // Primary pointer down
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
 
     // pressed_anim should have been set (even if None due to no capability)
     // The animation handle is set, but value won't be resolved without Timeline
     // This test verifies the code path executes without panic
-    assert_eq!(
-        button.state,
-        ButtonState::Pressed,
-        "State should be Pressed after down"
-    );
+    assert_eq!(button.state, ButtonState::Pressed, "State should be Pressed after down");
 }
 
 #[test]
@@ -774,11 +594,7 @@ fn test_pressed_visual_clears_on_up() {
     let root = tree.root().unwrap();
 
     // Simulate press
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
 
@@ -786,20 +602,12 @@ fn test_pressed_visual_clears_on_up() {
     button.pressed_t.set(1.0);
 
     // Release at (0,0) - inside bounds
-    let up = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let up = pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &up, EventPhase::Target);
 
     // State should be Normal after release
-    assert_eq!(
-        button.state,
-        ButtonState::Normal,
-        "State should be Normal after up"
-    );
+    assert_eq!(button.state, ButtonState::Normal, "State should be Normal after up");
 
     // pressed_anim should have been set for fade-out
     // (animation target is 0.0, pressed_t will animate toward it)
@@ -815,11 +623,7 @@ fn test_pressed_visual_clears_on_leave_during_press() {
     button.layout_bounds = Size::new(100.0, 40.0);
 
     // Press inside
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
     assert_eq!(button.state, ButtonState::Pressed);
@@ -837,11 +641,7 @@ fn test_pressed_visual_clears_on_leave_during_press() {
     button.handle_event(&mut cx, &move_outside, EventPhase::Target);
 
     // State should change to Normal (pointer left during press)
-    assert_eq!(
-        button.state,
-        ButtonState::Normal,
-        "State should be Normal after leaving bounds during press"
-    );
+    assert_eq!(button.state, ButtonState::Normal, "State should be Normal after leaving bounds during press");
 
     // pressed_anim should have been set for fade-out
 }
@@ -855,21 +655,14 @@ fn test_pressed_visual_no_animation_without_capability() {
     let root = tree.root().unwrap();
 
     // EventContext with None animation capability (default in get_event_context)
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (0.0, 0.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (0.0, 0.0));
     let mut cx = get_event_context(&mut tree, root);
 
     // This should not panic even without animation capability
     button.handle_event(&mut cx, &down, EventPhase::Target);
 
     // pressed_anim should be None (no capability to start animation)
-    assert!(
-        button.pressed_anim.get().is_none(),
-        "pressed_anim should be None without animation capability"
-    );
+    assert!(button.pressed_anim.get().is_none(), "pressed_anim should be None without animation capability");
 
     // State machine should still work
     assert_eq!(button.state, ButtonState::Pressed);
@@ -886,29 +679,17 @@ fn test_pressed_visual_does_not_affect_click_semantics() {
     button.layout_bounds = Size::new(100.0, 40.0);
 
     // Press inside
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
 
     // Release inside
-    let up = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let up = pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &up, EventPhase::Target);
 
     // Callback should have fired exactly once
-    assert_eq!(
-        *click_count.borrow(),
-        1,
-        "Click callback should fire normally with pressed visuals"
-    );
+    assert_eq!(*click_count.borrow(), 1, "Click callback should fire normally with pressed visuals");
 }
 
 #[test]
@@ -926,10 +707,7 @@ fn test_keyboard_activation_does_not_start_pressed_animation() {
     button.on_keyboard_activate(&mut cx);
 
     // pressed_anim should still be None (keyboard activation doesn't trigger it)
-    assert!(
-        button.pressed_anim.get().is_none(),
-        "Keyboard activation should NOT start pressed animation"
-    );
+    assert!(button.pressed_anim.get().is_none(), "Keyboard activation should NOT start pressed animation");
 
     let key_up = key_event(KeyCode::Enter, false);
     button.handle_event(&mut cx, &key_up, EventPhase::Target);
@@ -958,22 +736,10 @@ fn test_button_on_mount_resets_animation_state() {
     button.on_mount();
 
     // Verify all animation caches are neutral (zero)
-    assert!(
-        button.hover_t.get() < 0.001,
-        "on_mount must reset hover_t to 0.0"
-    );
-    assert!(
-        button.pressed_t.get() < 0.001,
-        "on_mount must reset pressed_t to 0.0"
-    );
-    assert!(
-        button.hover_anim.get().is_none(),
-        "on_mount must clear hover_anim"
-    );
-    assert!(
-        button.pressed_anim.get().is_none(),
-        "on_mount must clear pressed_anim"
-    );
+    assert!(button.hover_t.get() < 0.001, "on_mount must reset hover_t to 0.0");
+    assert!(button.pressed_t.get() < 0.001, "on_mount must reset pressed_t to 0.0");
+    assert!(button.hover_anim.get().is_none(), "on_mount must clear hover_anim");
+    assert!(button.pressed_anim.get().is_none(), "on_mount must clear pressed_anim");
 }
 
 #[test]
@@ -997,33 +763,13 @@ fn test_multiple_buttons_no_startup_visual_contamination() {
 
     // Verify ALL buttons have neutral animation state
     for (i, button) in buttons.iter().enumerate() {
-        assert!(
-            button.hover_t.get() < 0.001,
-            "Button {} hover_t should be 0.0 at mount",
-            i
-        );
-        assert!(
-            button.pressed_t.get() < 0.001,
-            "Button {} pressed_t should be 0.0 at mount",
-            i
-        );
-        assert!(
-            button.hover_anim.get().is_none(),
-            "Button {} hover_anim should be None at mount",
-            i
-        );
-        assert!(
-            button.pressed_anim.get().is_none(),
-            "Button {} pressed_anim should be None at mount",
-            i
-        );
+        assert!(button.hover_t.get() < 0.001, "Button {} hover_t should be 0.0 at mount", i);
+        assert!(button.pressed_t.get() < 0.001, "Button {} pressed_t should be 0.0 at mount", i);
+        assert!(button.hover_anim.get().is_none(), "Button {} hover_anim should be None at mount", i);
+        assert!(button.pressed_anim.get().is_none(), "Button {} pressed_anim should be None at mount", i);
         // These are the alpha values used in paint() - both must be < 0.001
         // to avoid rendering overlays
-        assert!(
-            button.hover_t.get() < 0.001 && button.pressed_t.get() < 0.001,
-            "Button {} would render visual contamination (hover/pressed overlay)",
-            i
-        );
+        assert!(button.hover_t.get() < 0.001 && button.pressed_t.get() < 0.001, "Button {} would render visual contamination (hover/pressed overlay)", i);
     }
 }
 
@@ -1070,10 +816,7 @@ fn regression_ghost_button_hover_leave_without_animation() {
     );
 
     // hover_anim should be None (no animation started)
-    assert!(
-        button.hover_anim.get().is_none(),
-        "hover_anim should be None when animation capability is absent"
-    );
+    assert!(button.hover_anim.get().is_none(), "hover_anim should be None when animation capability is absent");
 
     // State should be Normal
     assert_eq!(button.state, ButtonState::Normal);
@@ -1097,11 +840,7 @@ fn regression_ghost_button_hover_enter_without_animation() {
     button.on_hover_enter(&mut cx);
 
     // hover_t MUST be 1.0 (snapped immediately)
-    assert!(
-        (button.hover_t.get() - 1.0).abs() < 0.001,
-        "hover_t must be 1.0 after on_hover_enter without animation capability. Got {}",
-        button.hover_t.get()
-    );
+    assert!((button.hover_t.get() - 1.0).abs() < 0.001, "hover_t must be 1.0 after on_hover_enter without animation capability. Got {}", button.hover_t.get());
 
     // State should be Hovered
     assert_eq!(button.state, ButtonState::Hovered);
@@ -1118,27 +857,15 @@ fn regression_ghost_button_pressed_release_without_animation() {
     button.layout_bounds = Size::new(100.0, 40.0);
 
     // Press button (PointerDown)
-    let down = pointer_event(
-        PointerEventKind::Down,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let down = pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &down, EventPhase::Target);
 
     // pressed_t should be 1.0 (snapped immediately due to no animation)
-    assert!(
-        (button.pressed_t.get() - 1.0).abs() < 0.001,
-        "pressed_t must be 1.0 after PointerDown without animation. Got {}",
-        button.pressed_t.get()
-    );
+    assert!((button.pressed_t.get() - 1.0).abs() < 0.001, "pressed_t must be 1.0 after PointerDown without animation. Got {}", button.pressed_t.get());
 
     // Release button (PointerUp)
-    let up = pointer_event(
-        PointerEventKind::Up,
-        Some(PointerButton::Primary),
-        (50.0, 20.0),
-    );
+    let up = pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (50.0, 20.0));
     let mut cx = get_event_context(&mut tree, root);
     button.handle_event(&mut cx, &up, EventPhase::Target);
 

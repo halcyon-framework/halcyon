@@ -11,8 +11,7 @@
 // The projection is computed during layout_tree() and is read-only for the
 // remainder of the frame.
 
-use crate::core::math::RectF;
-use crate::utils::id::TreeWidgetId;
+use crate::{core::math::RectF, utils::id::TreeWidgetId};
 
 /// SPEC-HAL-131C: Stable logical item identity.
 ///
@@ -34,13 +33,13 @@ impl LogicalItemId {
 #[derive(Debug, Clone)]
 pub struct InputProjectionEntry {
     /// Stable logical identity (INV-INPUT-IDENTITY-1)
-    pub logical_id: LogicalItemId,
+    pub logical_id:      LogicalItemId,
     /// Bounds in content space (before scroll transform)
-    pub content_bounds: RectF,
+    pub content_bounds:  RectF,
     /// If realized, the widget that represents this item
     pub realized_widget: Option<TreeWidgetId>,
     /// Logical index in the container (for ordered containers like List)
-    pub logical_index: usize,
+    pub logical_index:   usize,
 }
 
 /// SPEC-HAL-131C: Input projection snapshot for a virtualizing container.
@@ -50,15 +49,15 @@ pub struct InputProjectionEntry {
 #[derive(Debug, Clone, Default)]
 pub struct InputProjection {
     /// The owning container's widget ID
-    pub container_id: Option<TreeWidgetId>,
+    pub container_id:    Option<TreeWidgetId>,
     /// Absolute bounds of the container's viewport
     pub viewport_bounds: RectF,
     /// Scroll offset applied to content
-    pub scroll_offset: (f32, f32),
+    pub scroll_offset:   (f32, f32),
     /// All logical items (realized and unrealized)
-    entries: Vec<InputProjectionEntry>,
+    entries:             Vec<InputProjectionEntry>,
     /// Total content extent (for bounds checking)
-    pub content_extent: (f32, f32),
+    pub content_extent:  (f32, f32),
 }
 
 impl InputProjection {
@@ -148,9 +147,7 @@ impl InputProjection {
     /// Uses binary search for efficient lookup with variable heights.
     pub fn item_at_y(&self, content_y: f32) -> Option<&InputProjectionEntry> {
         // Binary search for item containing content_y
-        let idx = self
-            .entries
-            .partition_point(|e| e.content_bounds.y + e.content_bounds.height <= content_y);
+        let idx = self.entries.partition_point(|e| e.content_bounds.y + e.content_bounds.height <= content_y);
         if idx < self.entries.len() {
             let entry = &self.entries[idx];
             if entry.content_bounds.y <= content_y {
@@ -168,17 +165,17 @@ impl InputProjection {
 #[derive(Debug, Clone)]
 pub struct ProjectedHitResult {
     /// Logical identity of the hit target (stable across realization)
-    pub logical_item_id: Option<LogicalItemId>,
+    pub logical_item_id:    Option<LogicalItemId>,
     /// Logical index in container (for ordered containers)
-    pub logical_index: Option<usize>,
+    pub logical_index:      Option<usize>,
     /// Widget ID if the item is currently realized
     pub realized_widget_id: Option<TreeWidgetId>,
     /// The container that owns this projection
-    pub container_id: TreeWidgetId,
+    pub container_id:       TreeWidgetId,
     /// Local position within the item's bounds
-    pub local_pos: (f32, f32),
+    pub local_pos:          (f32, f32),
     /// The item's bounds in content space
-    pub item_bounds: RectF,
+    pub item_bounds:        RectF,
 }
 
 /// SPEC-HAL-131C: Trait for widgets that provide input projection data.
@@ -257,7 +254,7 @@ pub enum ProjectedAction {
     /// Selection action (click with optional modifiers)
     Select {
         /// Whether Shift modifier was held
-        shift: bool,
+        shift:       bool,
         /// Whether Ctrl/Cmd modifier was held
         ctrl_or_cmd: bool,
     },
@@ -271,7 +268,7 @@ impl ProjectedAction {
     /// Create a Select action from modifiers.
     pub fn select_with_modifiers(modifiers: crate::core::event::Modifiers) -> Self {
         Self::Select {
-            shift: modifiers.shift,
+            shift:       modifiers.shift,
             ctrl_or_cmd: modifiers.ctrl || modifiers.meta,
         }
     }
@@ -290,17 +287,14 @@ impl ProjectedAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusAnchorHint {
     /// Logical identity of the focused item (stable across realization).
-    pub logical_id: LogicalItemId,
+    pub logical_id:    LogicalItemId,
     /// Logical index in the container.
     pub logical_index: usize,
 }
 
 impl FocusAnchorHint {
     pub const fn new(logical_id: LogicalItemId, logical_index: usize) -> Self {
-        Self {
-            logical_id,
-            logical_index,
-        }
+        Self { logical_id, logical_index }
     }
 }
 
@@ -326,10 +320,10 @@ mod tests {
 
         // Add a realized item
         proj.add_entry(InputProjectionEntry {
-            logical_id: LogicalItemId::new(100),
-            content_bounds: RectF::new(0.0, 0.0, 200.0, 50.0),
+            logical_id:      LogicalItemId::new(100),
+            content_bounds:  RectF::new(0.0, 0.0, 200.0, 50.0),
             realized_widget: Some(TreeWidgetId(10)),
-            logical_index: 0,
+            logical_index:   0,
         });
 
         let hit = proj.hit_test(100.0, 25.0);
@@ -347,10 +341,10 @@ mod tests {
 
         // Add an unrealized item at content Y=150
         proj.add_entry(InputProjectionEntry {
-            logical_id: LogicalItemId::new(3),
-            content_bounds: RectF::new(0.0, 150.0, 200.0, 50.0),
+            logical_id:      LogicalItemId::new(3),
+            content_bounds:  RectF::new(0.0, 150.0, 200.0, 50.0),
             realized_widget: None, // Unrealized!
-            logical_index: 3,
+            logical_index:   3,
         });
 
         // Hit at viewport Y=50 -> content Y=150
@@ -367,10 +361,10 @@ mod tests {
         proj.set_container(TreeWidgetId(1), RectF::new(0.0, 0.0, 200.0, 500.0));
 
         proj.add_entry(InputProjectionEntry {
-            logical_id: LogicalItemId::new(1),
-            content_bounds: RectF::new(0.0, 0.0, 200.0, 50.0),
+            logical_id:      LogicalItemId::new(1),
+            content_bounds:  RectF::new(0.0, 0.0, 200.0, 50.0),
             realized_widget: None,
-            logical_index: 0,
+            logical_index:   0,
         });
 
         // Hit below the item
@@ -383,16 +377,16 @@ mod tests {
         let mut proj = InputProjection::new();
 
         proj.add_entry(InputProjectionEntry {
-            logical_id: LogicalItemId::new(1),
-            content_bounds: RectF::new(0.0, 0.0, 100.0, 50.0),
+            logical_id:      LogicalItemId::new(1),
+            content_bounds:  RectF::new(0.0, 0.0, 100.0, 50.0),
             realized_widget: None,
-            logical_index: 0,
+            logical_index:   0,
         });
         proj.add_entry(InputProjectionEntry {
-            logical_id: LogicalItemId::new(2),
-            content_bounds: RectF::new(0.0, 50.0, 100.0, 50.0),
+            logical_id:      LogicalItemId::new(2),
+            content_bounds:  RectF::new(0.0, 50.0, 100.0, 50.0),
             realized_widget: Some(TreeWidgetId(5)),
-            logical_index: 1,
+            logical_index:   1,
         });
 
         let found = proj.find_by_id(LogicalItemId::new(2));

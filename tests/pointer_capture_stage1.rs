@@ -8,22 +8,23 @@
 //
 // Stage 1 scope: capture manager logic only, no gesture arbitration.
 
-use halcyon::core::event::{
-    CaptureError, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton,
-    PointerButtonsState, PointerCaptureManager, PointerDevice, PointerEventKind, PointerId,
-    WindowId,
+use halcyon::{
+    core::{
+        event::{
+            CaptureError, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerCaptureManager, PointerDevice,
+            PointerEventKind, PointerId, WindowId,
+        },
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Test Widget: Records events for verification
@@ -31,24 +32,19 @@ use std::time::Instant;
 
 /// A test widget that records received events and can request capture
 struct CaptureTestWidget {
-    internal_id: WidgetInternalId,
+    internal_id:             WidgetInternalId,
     #[allow(dead_code)]
-    name: &'static str,
+    name:                    &'static str,
     /// Records (local_x, local_y) of received pointer events
-    received_events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>,
+    received_events:         Rc<RefCell<Vec<(f32, f32, &'static str)>>>,
     /// If true, requests capture on PointerDown
     request_capture_on_down: bool,
     /// If true, releases capture on PointerUp
-    release_on_up: bool,
+    release_on_up:           bool,
 }
 
 impl CaptureTestWidget {
-    fn new(
-        name: &'static str,
-        events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>,
-        request_capture_on_down: bool,
-        release_on_up: bool,
-    ) -> Self {
+    fn new(name: &'static str, events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>, request_capture_on_down: bool, release_on_up: bool) -> Self {
         Self {
             internal_id: WidgetInternalId::new(),
             name,
@@ -69,12 +65,7 @@ impl WidgetDowncast for CaptureTestWidget {
 }
 
 impl Widget for CaptureTestWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -84,12 +75,7 @@ impl Widget for CaptureTestWidget {
         self.internal_id
     }
 
-    fn handle_event(
-        &mut self,
-        cx: &mut EventContext,
-        event: &halcyon::core::event::Event,
-        phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &halcyon::core::event::Event, phase: halcyon::core::event::EventPhase) -> bool {
         // Only handle events in Target phase to avoid consuming during Capture/Bubble
         if phase != EventPhase::Target {
             return false;
@@ -105,9 +91,7 @@ impl Widget for CaptureTestWidget {
                 PointerEventKind::TripleClick => "triple",
                 PointerEventKind::DragStart => "dragstart",
             };
-            self.received_events
-                .borrow_mut()
-                .push((pe.local_pos.0, pe.local_pos.1, kind_str));
+            self.received_events.borrow_mut().push((pe.local_pos.0, pe.local_pos.1, kind_str));
 
             // INV-PC1: Explicit capture request (not implicit on down)
             if matches!(pe.kind, PointerEventKind::Down) && self.request_capture_on_down {
@@ -139,44 +123,15 @@ fn setup_two_widgets(
     let _guard = LayoutAuthorityGuard::enter();
 
     // Root container: 200x100
-    let root = tree.create_root(
-        Box::new(CaptureTestWidget::new(
-            "root",
-            Rc::new(RefCell::new(Vec::new())),
-            false,
-            false,
-        )),
-        None,
-        0,
-    );
+    let root = tree.create_root(Box::new(CaptureTestWidget::new("root", Rc::new(RefCell::new(Vec::new())), false, false)), None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
 
     // Widget A: left side (0-100, 0-100)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(CaptureTestWidget::new(
-            "A",
-            events_a,
-            widget_a_captures,
-            true,
-        )),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(CaptureTestWidget::new("A", events_a, widget_a_captures, true)), None, 0);
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 100.0));
 
     // Widget B: right side (100-200, 0-100)
-    let widget_b = tree.add_child(
-        root,
-        Box::new(CaptureTestWidget::new(
-            "B",
-            events_b,
-            widget_b_captures,
-            true,
-        )),
-        None,
-        0,
-    );
+    let widget_b = tree.add_child(root, Box::new(CaptureTestWidget::new("B", events_b, widget_b_captures, true)), None, 0);
     tree.set_rect(widget_b, RectF::new(100.0, 0.0, 100.0, 100.0));
 
     // Compute positions for hit-testing
@@ -202,11 +157,11 @@ fn route_pointer_down(
     router.route_input_event(
         tree,
         FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(x, y),
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pos:         Point::new(x, y),
+            device:      PointerDevice::Mouse,
+            button:      PointerButton::Primary,
             click_count: 1,
         },
         Some(root),
@@ -230,11 +185,11 @@ fn route_pointer_move(
         tree,
         FusedInputEvent::PointerMove {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(x, y),
-            delta: (0.0, 0.0),
-            device: PointerDevice::Mouse,
-            buttons: PointerButtonsState {
+            time:      Instant::now(),
+            pos:       Point::new(x, y),
+            delta:     (0.0, 0.0),
+            device:    PointerDevice::Mouse,
+            buttons:   PointerButtonsState {
                 primary: true,
                 ..PointerButtonsState::default()
             },
@@ -260,10 +215,10 @@ fn route_pointer_up(
         tree,
         FusedInputEvent::PointerUp {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(x, y),
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
+            time:      Instant::now(),
+            pos:       Point::new(x, y),
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
         },
         Some(root),
         text_engine,
@@ -293,10 +248,7 @@ fn capture_exclusive_per_pointer() {
 
     // Widget B tries to capture same pointer - must fail (INV-PC2)
     let result = manager.request_capture(PointerId::MOUSE, widget_b);
-    assert!(
-        matches!(result, Err(CaptureError::AlreadyCaptured { by }) if by == widget_a),
-        "Second widget capture must fail with AlreadyCaptured"
-    );
+    assert!(matches!(result, Err(CaptureError::AlreadyCaptured { by }) if by == widget_a), "Second widget capture must fail with AlreadyCaptured");
 
     // Widget A still has capture
     assert_eq!(manager.current_capture(PointerId::MOUSE), Some(widget_a));
@@ -331,50 +283,23 @@ fn capture_blocks_other_widgets() {
     let mut text_engine = FontManagerTextEngine::new();
 
     // 1. Press down on Widget A (x=50, y=50) - A receives and captures
-    route_pointer_down(
-        &mut router,
-        &mut tree,
-        root,
-        &mut text_engine,
-        &mut domain_state,
-        50.0,
-        50.0,
-    );
+    route_pointer_down(&mut router, &mut tree, root, &mut text_engine, &mut domain_state, 50.0, 50.0);
 
-    assert!(
-        domain_state
-            .pointer_capture_manager
-            .is_captured(PointerId::MOUSE),
-        "A should have capture after down"
-    );
+    assert!(domain_state.pointer_capture_manager.is_captured(PointerId::MOUSE), "A should have capture after down");
 
     // Clear events to track only move
     events_a.borrow_mut().clear();
     events_b.borrow_mut().clear();
 
     // 2. Move to Widget B's area (x=150, y=50) - should still go to A
-    route_pointer_move(
-        &mut router,
-        &mut tree,
-        root,
-        &mut text_engine,
-        &mut domain_state,
-        150.0,
-        50.0,
-    );
+    route_pointer_move(&mut router, &mut tree, root, &mut text_engine, &mut domain_state, 150.0, 50.0);
 
     // Widget A should receive the move event (routing bypass)
     let a_events = events_a.borrow();
     let b_events = events_b.borrow();
 
-    assert!(
-        !a_events.is_empty(),
-        "Widget A should receive move event during capture"
-    );
-    assert!(
-        b_events.is_empty(),
-        "Widget B should NOT receive events when A has capture"
-    );
+    assert!(!a_events.is_empty(), "Widget A should receive move event during capture");
+    assert!(b_events.is_empty(), "Widget B should NOT receive events when A has capture");
 
     // The local_pos for A should be relative to A's position
     // A is at (0,0) with size 100x100
@@ -408,42 +333,19 @@ fn pointer_up_delivered_after_leave() {
     let mut text_engine = FontManagerTextEngine::new();
 
     // 1. Press down on Widget A - captures
-    route_pointer_down(
-        &mut router,
-        &mut tree,
-        root,
-        &mut text_engine,
-        &mut domain_state,
-        50.0,
-        50.0,
-    );
+    route_pointer_down(&mut router, &mut tree, root, &mut text_engine, &mut domain_state, 50.0, 50.0);
 
-    assert!(
-        domain_state
-            .pointer_capture_manager
-            .is_captured(PointerId::MOUSE)
-    );
+    assert!(domain_state.pointer_capture_manager.is_captured(PointerId::MOUSE));
 
     events_a.borrow_mut().clear();
 
     // 2. Pointer leaves window bounds (simulate with position outside tree)
     // 3. PointerUp at position outside window - A must still receive it
-    route_pointer_up(
-        &mut router,
-        &mut tree,
-        root,
-        &mut text_engine,
-        &mut domain_state,
-        500.0,
-        500.0,
-    );
+    route_pointer_up(&mut router, &mut tree, root, &mut text_engine, &mut domain_state, 500.0, 500.0);
 
     // INV-PC6: Widget A must receive pointer-up
     let a_events = events_a.borrow();
-    assert!(
-        a_events.iter().any(|(_, _, kind)| *kind == "up"),
-        "Widget A must receive pointer-up even when pointer is outside bounds"
-    );
+    assert!(a_events.iter().any(|(_, _, kind)| *kind == "up"), "Widget A must receive pointer-up even when pointer is outside bounds");
 }
 
 // ============================================================================
@@ -468,46 +370,15 @@ fn capture_released_on_up() {
     let mut text_engine = FontManagerTextEngine::new();
 
     // 1. Press down on Widget A - captures
-    route_pointer_down(
-        &mut router,
-        &mut tree,
-        root,
-        &mut text_engine,
-        &mut domain_state,
-        50.0,
-        50.0,
-    );
+    route_pointer_down(&mut router, &mut tree, root, &mut text_engine, &mut domain_state, 50.0, 50.0);
 
-    assert!(
-        domain_state
-            .pointer_capture_manager
-            .is_captured(PointerId::MOUSE),
-        "Should have capture after down"
-    );
+    assert!(domain_state.pointer_capture_manager.is_captured(PointerId::MOUSE), "Should have capture after down");
 
     // 2. Release - INV-PC3: capture ends
-    route_pointer_up(
-        &mut router,
-        &mut tree,
-        root,
-        &mut text_engine,
-        &mut domain_state,
-        50.0,
-        50.0,
-    );
+    route_pointer_up(&mut router, &mut tree, root, &mut text_engine, &mut domain_state, 50.0, 50.0);
 
-    assert!(
-        !domain_state
-            .pointer_capture_manager
-            .is_captured(PointerId::MOUSE),
-        "Capture should be released after pointer up"
-    );
-    assert_eq!(
-        domain_state
-            .pointer_capture_manager
-            .current_capture(PointerId::MOUSE),
-        None
-    );
+    assert!(!domain_state.pointer_capture_manager.is_captured(PointerId::MOUSE), "Capture should be released after pointer up");
+    assert_eq!(domain_state.pointer_capture_manager.current_capture(PointerId::MOUSE), None);
 }
 
 // ============================================================================
@@ -563,9 +434,5 @@ fn capture_released_on_widget_destruction() {
     manager.release_all_for_widget(widget_a);
 
     assert_eq!(manager.current_capture(pointer_0), None);
-    assert_eq!(
-        manager.current_capture(pointer_1),
-        Some(widget_b),
-        "Widget B's capture should be unaffected"
-    );
+    assert_eq!(manager.current_capture(pointer_1), Some(widget_b), "Widget B's capture should be unaffected");
 }

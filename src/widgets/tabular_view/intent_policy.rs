@@ -31,10 +31,14 @@
 //
 // =============================================================================
 
-use super::intents::{ActivationIntent, ExpansionIntent, SelectionIntent, TabularIntent};
-use super::row::RowId;
-use crate::core::event::{KeyCode, Modifiers};
-use crate::core::ordered_selection::{SelectionInteractionModel, SelectionMode};
+use super::{
+    intents::{ActivationIntent, ExpansionIntent, SelectionIntent, TabularIntent},
+    row::RowId,
+};
+use crate::core::{
+    event::{KeyCode, Modifiers},
+    ordered_selection::{SelectionInteractionModel, SelectionMode},
+};
 
 // =============================================================================
 // Policy Configuration Enums
@@ -101,15 +105,15 @@ pub enum SubcontrolBehavior {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntentInput {
     Click {
-        target: RowId,
-        modifiers: Modifiers,
+        target:        RowId,
+        modifiers:     Modifiers,
         is_subcontrol: bool,
     },
     DoubleClick {
         target: RowId,
     },
     DragStart {
-        target: RowId,
+        target:    RowId,
         modifiers: Modifiers,
     },
     DragMove {
@@ -117,7 +121,7 @@ pub enum IntentInput {
     },
     DragEnd,
     KeyPress {
-        key: KeyCode,
+        key:       KeyCode,
         modifiers: Modifiers,
     },
 }
@@ -129,13 +133,13 @@ pub enum IntentInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntentContext {
     /// Whether the widget is focused.
-    pub focused: bool,
+    pub focused:              bool,
     /// Whether a selection anchor exists.
-    pub has_anchor: bool,
+    pub has_anchor:           bool,
     /// Whether inline editing is active.
-    pub is_editing: bool,
+    pub is_editing:           bool,
     /// Current focused row, if any.
-    pub focused_row: Option<RowId>,
+    pub focused_row:          Option<RowId>,
     /// SPEC-HAL-313: Whether the currently focused row is expanded.
     /// Used by h/l key interpretation to decide fall-through behavior.
     pub focused_row_expanded: bool,
@@ -145,10 +149,10 @@ impl IntentContext {
     /// Default context for testing: unfocused, no anchor, not editing, no focused row.
     pub fn default_test() -> Self {
         Self {
-            focused: false,
-            has_anchor: false,
-            is_editing: false,
-            focused_row: None,
+            focused:              false,
+            has_anchor:           false,
+            is_editing:           false,
+            focused_row:          None,
             focused_row_expanded: false,
         }
     }
@@ -169,60 +173,60 @@ impl IntentContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TabularIntentPolicy {
     /// How many items may be selected simultaneously.
-    pub selection_mode: SelectionMode,
+    pub selection_mode:      SelectionMode,
     /// When activation callbacks fire.
-    pub activation_mode: ActivationMode,
+    pub activation_mode:     ActivationMode,
     /// Whether Shift+click/Shift+nav performs range selection.
-    pub range_selection: RangePolicy,
+    pub range_selection:     RangePolicy,
     /// Whether pointer drag performs range selection.
-    pub drag_selection: DragPolicy,
+    pub drag_selection:      DragPolicy,
     /// Whether clicking a subcontrol selects the parent row.
     pub subcontrol_behavior: SubcontrolBehavior,
     /// Immediate vs transactional selection model.
-    pub interaction_model: SelectionInteractionModel,
+    pub interaction_model:   SelectionInteractionModel,
     /// SPEC-HAL-313: Whether row expansion is enabled.
     /// When true, Enter/Space/h/l/i/double-click emit ExpansionIntent
     /// instead of their default semantics.
-    pub expansion_enabled: bool,
+    pub expansion_enabled:   bool,
 }
 
 impl TabularIntentPolicy {
     /// Single selection, click-to-activate, no range, no drag.
     pub fn single() -> Self {
         Self {
-            selection_mode: SelectionMode::Single,
-            activation_mode: ActivationMode::OnClick,
-            range_selection: RangePolicy::Disabled,
-            drag_selection: DragPolicy::Disabled,
+            selection_mode:      SelectionMode::Single,
+            activation_mode:     ActivationMode::OnClick,
+            range_selection:     RangePolicy::Disabled,
+            drag_selection:      DragPolicy::Disabled,
             subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
-            interaction_model: SelectionInteractionModel::Immediate,
-            expansion_enabled: false,
+            interaction_model:   SelectionInteractionModel::Immediate,
+            expansion_enabled:   false,
         }
     }
 
     /// Multi selection, double-click-to-activate, Shift range, range drag.
     pub fn multi() -> Self {
         Self {
-            selection_mode: SelectionMode::Multi,
-            activation_mode: ActivationMode::OnDoubleClick,
-            range_selection: RangePolicy::ShiftRange,
-            drag_selection: DragPolicy::RangeOnDrag,
+            selection_mode:      SelectionMode::Multi,
+            activation_mode:     ActivationMode::OnDoubleClick,
+            range_selection:     RangePolicy::ShiftRange,
+            drag_selection:      DragPolicy::RangeOnDrag,
             subcontrol_behavior: SubcontrolBehavior::ClickDoesNotSelectRow,
-            interaction_model: SelectionInteractionModel::Immediate,
-            expansion_enabled: false,
+            interaction_model:   SelectionInteractionModel::Immediate,
+            expansion_enabled:   false,
         }
     }
 
     /// No selection allowed (focus-only navigation).
     pub fn focus_only() -> Self {
         Self {
-            selection_mode: SelectionMode::None,
-            activation_mode: ActivationMode::ExplicitOnly,
-            range_selection: RangePolicy::Disabled,
-            drag_selection: DragPolicy::Disabled,
+            selection_mode:      SelectionMode::None,
+            activation_mode:     ActivationMode::ExplicitOnly,
+            range_selection:     RangePolicy::Disabled,
+            drag_selection:      DragPolicy::Disabled,
             subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
-            interaction_model: SelectionInteractionModel::Immediate,
-            expansion_enabled: false,
+            interaction_model:   SelectionInteractionModel::Immediate,
+            expansion_enabled:   false,
         }
     }
 
@@ -248,9 +252,7 @@ impl TabularIntentPolicy {
             }
             IntentInput::DragMove { target } => self.interpret_drag_move(*target),
             IntentInput::DragEnd => Vec::new(),
-            IntentInput::KeyPress { key, modifiers } => {
-                self.interpret_key_press(*key, *modifiers, context)
-            }
+            IntentInput::KeyPress { key, modifiers } => self.interpret_key_press(*key, *modifiers, context),
         }
     }
 
@@ -258,12 +260,7 @@ impl TabularIntentPolicy {
     // Pointer interpretation — SPEC-HAL-200 §8.3
     // =========================================================================
 
-    fn interpret_click(
-        &self,
-        target: RowId,
-        modifiers: Modifiers,
-        is_subcontrol: bool,
-    ) -> Vec<TabularIntent> {
+    fn interpret_click(&self, target: RowId, modifiers: Modifiers, is_subcontrol: bool) -> Vec<TabularIntent> {
         // §8.3 Subcontrol Click
         if is_subcontrol && self.subcontrol_behavior == SubcontrolBehavior::ClickDoesNotSelectRow {
             return Vec::new();
@@ -281,44 +278,32 @@ impl TabularIntentPolicy {
 
         if is_ctrl_or_cmd {
             // §8.3 Ctrl/Cmd+Click
-            intents.push(TabularIntent::Selection(SelectionIntent::ToggleRow {
-                row_id: target,
-            }));
+            intents.push(TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: target }));
         } else if is_shift {
             // §8.3 Shift+Click
             match (self.range_selection, self.selection_mode) {
                 (RangePolicy::Disabled, _) => {
                     // Same as plain click
-                    intents.push(TabularIntent::Selection(SelectionIntent::SelectRow {
-                        row_id: target,
-                    }));
+                    intents.push(TabularIntent::Selection(SelectionIntent::SelectRow { row_id: target }));
                 }
                 (RangePolicy::ShiftRange, SelectionMode::None) => {
                     // No effect (already handled above, but defensive)
                 }
                 (RangePolicy::ShiftRange, SelectionMode::Single) => {
                     // Range not meaningful for single
-                    intents.push(TabularIntent::Selection(SelectionIntent::SelectRow {
-                        row_id: target,
-                    }));
+                    intents.push(TabularIntent::Selection(SelectionIntent::SelectRow { row_id: target }));
                 }
                 (RangePolicy::ShiftRange, SelectionMode::Multi) => {
-                    intents.push(TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                        row_id: target,
-                    }));
+                    intents.push(TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: target }));
                 }
             }
         } else {
             // §8.3 Plain Click (no modifiers)
-            intents.push(TabularIntent::Selection(SelectionIntent::SelectRow {
-                row_id: target,
-            }));
+            intents.push(TabularIntent::Selection(SelectionIntent::SelectRow { row_id: target }));
 
             // Activation on plain click only
             if self.activation_mode == ActivationMode::OnClick {
-                intents.push(TabularIntent::Activation(ActivationIntent::Activate {
-                    row_id: target,
-                }));
+                intents.push(TabularIntent::Activation(ActivationIntent::Activate { row_id: target }));
             }
         }
 
@@ -328,13 +313,9 @@ impl TabularIntentPolicy {
     fn interpret_double_click(&self, target: RowId) -> Vec<TabularIntent> {
         // SPEC-HAL-313: Expansion takes priority over activation on double-click.
         if self.expansion_enabled {
-            vec![TabularIntent::Expansion(ExpansionIntent::Toggle {
-                row_id: target,
-            })]
+            vec![TabularIntent::Expansion(ExpansionIntent::Toggle { row_id: target })]
         } else if self.activation_mode == ActivationMode::OnDoubleClick {
-            vec![TabularIntent::Activation(ActivationIntent::Activate {
-                row_id: target,
-            })]
+            vec![TabularIntent::Activation(ActivationIntent::Activate { row_id: target })]
         } else {
             Vec::new()
         }
@@ -348,9 +329,7 @@ impl TabularIntentPolicy {
         match self.drag_selection {
             DragPolicy::Disabled => Vec::new(),
             DragPolicy::RangeOnDrag => {
-                vec![TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id: target,
-                })]
+                vec![TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: target })]
             }
         }
     }
@@ -359,12 +338,7 @@ impl TabularIntentPolicy {
     // Keyboard interpretation — SPEC-HAL-200 §8.4
     // =========================================================================
 
-    fn interpret_key_press(
-        &self,
-        key: KeyCode,
-        modifiers: Modifiers,
-        context: &IntentContext,
-    ) -> Vec<TabularIntent> {
+    fn interpret_key_press(&self, key: KeyCode, modifiers: Modifiers, context: &IntentContext) -> Vec<TabularIntent> {
         match key {
             // Navigation keys: Up/Down/Home/End/PageUp/PageDown, plus vim-style j/k.
             //
@@ -391,9 +365,7 @@ impl TabularIntentPolicy {
                     if self.expansion_enabled {
                         vec![TabularIntent::Expansion(ExpansionIntent::Toggle { row_id })]
                     } else {
-                        vec![TabularIntent::Activation(ActivationIntent::Activate {
-                            row_id,
-                        })]
+                        vec![TabularIntent::Activation(ActivationIntent::Activate { row_id })]
                     }
                 } else {
                     Vec::new()
@@ -427,9 +399,7 @@ impl TabularIntentPolicy {
             KeyCode::Character('h') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
                     if context.focused_row_expanded {
-                        vec![TabularIntent::Expansion(ExpansionIntent::Collapse {
-                            row_id,
-                        })]
+                        vec![TabularIntent::Expansion(ExpansionIntent::Collapse { row_id })]
                     } else {
                         Vec::new()
                     }
@@ -457,9 +427,7 @@ impl TabularIntentPolicy {
             // (via synthetic KeyEvent from Event::Text handler).
             KeyCode::Character('i') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
-                    vec![TabularIntent::Activation(ActivationIntent::Activate {
-                        row_id,
-                    })]
+                    vec![TabularIntent::Activation(ActivationIntent::Activate { row_id })]
                 } else {
                     Vec::new()
                 }
@@ -475,11 +443,7 @@ impl TabularIntentPolicy {
     /// Convention: The widget resolves the navigation target row before calling
     /// interpret(), and provides it as context.focused_row. The policy uses
     /// this pre-resolved row for selection intents.
-    fn interpret_navigation(
-        &self,
-        modifiers: Modifiers,
-        context: &IntentContext,
-    ) -> Vec<TabularIntent> {
+    fn interpret_navigation(&self, modifiers: Modifiers, context: &IntentContext) -> Vec<TabularIntent> {
         if self.selection_mode == SelectionMode::None {
             return Vec::new();
         }
@@ -497,19 +461,12 @@ impl TabularIntentPolicy {
         }
 
         // §8.4: Shift + Multi + ShiftRange → ExtendToRow
-        if is_shift
-            && self.range_selection == RangePolicy::ShiftRange
-            && self.selection_mode == SelectionMode::Multi
-        {
-            return vec![TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                row_id,
-            })];
+        if is_shift && self.range_selection == RangePolicy::ShiftRange && self.selection_mode == SelectionMode::Multi {
+            return vec![TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id })];
         }
 
         // §8.4: Plain or Shift+Single/Disabled → SelectRow
-        vec![TabularIntent::Selection(SelectionIntent::SelectRow {
-            row_id,
-        })]
+        vec![TabularIntent::Selection(SelectionIntent::SelectRow { row_id })]
     }
 
     fn interpret_space(&self, context: &IntentContext) -> Vec<TabularIntent> {
@@ -519,12 +476,8 @@ impl TabularIntentPolicy {
 
         match self.selection_mode {
             SelectionMode::None => Vec::new(),
-            SelectionMode::Single => vec![TabularIntent::Selection(SelectionIntent::SelectRow {
-                row_id,
-            })],
-            SelectionMode::Multi => vec![TabularIntent::Selection(SelectionIntent::ToggleRow {
-                row_id,
-            })],
+            SelectionMode::Single => vec![TabularIntent::Selection(SelectionIntent::SelectRow { row_id })],
+            SelectionMode::Multi => vec![TabularIntent::Selection(SelectionIntent::ToggleRow { row_id })],
         }
     }
 }

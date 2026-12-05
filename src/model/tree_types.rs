@@ -51,7 +51,7 @@ impl Default for TreeNodeId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProjectedNode {
     pub node_id: TreeNodeId,
-    pub depth: u16,
+    pub depth:   u16,
 }
 
 /// Adapter trait for tree topology supply.

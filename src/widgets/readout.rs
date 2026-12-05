@@ -9,18 +9,20 @@ pub use compact::{LabelValueReadout, StatusBadge};
 // metrics, not interactive-control metrics; when readout geometry tokens exist,
 // these constants should migrate to theme geometry.
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, ZIndex};
-use crate::core::text_engine::TextEngine;
-use crate::core::text_selection::{
-    ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans,
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        paint::{Color, ZIndex},
+        text_engine::TextEngine,
+        text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::tooltip::TooltipPayload,
+    utils::id::WidgetInternalId,
 };
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::tooltip::TooltipPayload;
-use crate::utils::id::WidgetInternalId;
 
 /// Overflow behavior for compact readout text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +41,8 @@ impl Default for ReadoutTextOverflow {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ReadoutTypography {
-    label_size: f32,
-    value_size: f32,
+    label_size:        f32,
+    value_size:        f32,
     label_line_height: f32,
 }
 
@@ -75,21 +77,15 @@ impl Default for ReadoutTypography {
 
 #[derive(Debug, Clone)]
 pub struct ReadoutTextRegion {
-    key: u64,
-    rect: RectF,
-    text: String,
+    key:       u64,
+    rect:      RectF,
+    text:      String,
     font_size: f32,
-    overflow: ReadoutTextOverflow,
+    overflow:  ReadoutTextOverflow,
 }
 
 impl ReadoutTextRegion {
-    fn new(
-        key: u64,
-        rect: RectF,
-        text: impl Into<String>,
-        font_size: f32,
-        overflow: ReadoutTextOverflow,
-    ) -> Self {
+    fn new(key: u64, rect: RectF, text: impl Into<String>, font_size: f32, overflow: ReadoutTextOverflow) -> Self {
         Self {
             key,
             rect,
@@ -101,7 +97,7 @@ impl ReadoutTextRegion {
 }
 
 struct FittedText {
-    display: String,
+    display:    String,
     source_len: usize,
 }
 
@@ -130,15 +126,8 @@ fn one_physical_px(scale: f32) -> f32 {
 }
 
 fn finite_readout_width(constraints: Constraints, natural_width: f32) -> f32 {
-    let width = if constraints.max_width.is_finite() {
-        constraints.max_width
-    } else {
-        natural_width
-    };
-    width
-        .max(constraints.min_width)
-        .min(constraints.max_width)
-        .max(0.0)
+    let width = if constraints.max_width.is_finite() { constraints.max_width } else { natural_width };
+    width.max(constraints.min_width).min(constraints.max_width).max(0.0)
 }
 
 fn readout_border(cx: &mut PaintContext, rect: RectF, color: Color, z: ZIndex) {
@@ -146,24 +135,13 @@ fn readout_border(cx: &mut PaintContext, rect: RectF, color: Color, z: ZIndex) {
     cx.scene.push_border_rect(rect, color, px, z, None);
 }
 
-fn readout_horizontal_rule(
-    cx: &mut PaintContext,
-    x: f32,
-    y: f32,
-    width: f32,
-    color: Color,
-    z: ZIndex,
-) {
+fn readout_horizontal_rule(cx: &mut PaintContext, x: f32, y: f32, width: f32, color: Color, z: ZIndex) {
     let scale = cx.scene.scale_factor();
     let x0 = snap_to_physical(x, scale);
     let x1 = snap_to_physical(x + width, scale);
     let y0 = snap_to_physical(y, scale);
-    cx.scene.push_rect(
-        RectF::new(x0, y0, (x1 - x0).max(0.0), one_physical_px(scale)),
-        color,
-        z,
-        None,
-    );
+    cx.scene
+        .push_rect(RectF::new(x0, y0, (x1 - x0).max(0.0), one_physical_px(scale)), color, z, None);
 }
 
 fn readout_text_region(
@@ -188,57 +166,30 @@ fn readout_text_region(
             if visible_start >= visible_end {
                 return None;
             }
-            Some(selection_spans(
-                &run,
-                visible_start,
-                visible_end,
-                run.height,
-                0.0,
-                cx.theme.text_selection_color(),
-            ))
+            Some(selection_spans(&run, visible_start, visible_end, run.height, 0.0, cx.theme.text_selection_color()))
         })
         .unwrap_or_default();
     cx.scene.begin_clip(rect, None);
     let y = rect.y + ((rect.height - run.height) * 0.5).max(0.0);
     if highlight_spans.is_empty() {
-        cx.text_engine.draw(
-            &run,
-            rect.x,
-            y,
-            color,
-            crate::core::paint::LAYER_CONTENT + 1,
-            cx.scene,
-        );
+        cx.text_engine.draw(&run, rect.x, y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
     } else {
-        cx.text_engine.draw_with_backgrounds(
-            &run,
-            rect.x,
-            y,
-            color,
-            highlight_spans,
-            crate::core::paint::LAYER_CONTENT + 1,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw_with_backgrounds(&run, rect.x, y, color, highlight_spans, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
     }
     cx.scene.end_clip();
 }
 
-fn fit_readout_text(
-    text_engine: &mut dyn TextEngine,
-    text: &str,
-    size: f32,
-    width: f32,
-    overflow: ReadoutTextOverflow,
-) -> FittedText {
+fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, width: f32, overflow: ReadoutTextOverflow) -> FittedText {
     if width <= 0.0 || text.is_empty() {
         return FittedText {
-            display: String::new(),
+            display:    String::new(),
             source_len: 0,
         };
     }
     if overflow == ReadoutTextOverflow::Clip {
         return FittedText {
-            display: text.to_string(),
+            display:    text.to_string(),
             source_len: text.len(),
         };
     }
@@ -246,7 +197,7 @@ fn fit_readout_text(
     let full = text_engine.shape(text, size);
     if full.width <= width {
         return FittedText {
-            display: text.to_string(),
+            display:    text.to_string(),
             source_len: text.len(),
         };
     }
@@ -254,7 +205,7 @@ fn fit_readout_text(
     let suffix = "...";
     if text_engine.shape(suffix, size).width > width {
         return FittedText {
-            display: String::new(),
+            display:    String::new(),
             source_len: 0,
         };
     }
@@ -282,20 +233,10 @@ fn fit_readout_text(
 
 fn text_offset_for_region(cx: &mut EventContext<'_>, region: &ReadoutTextRegion, x: f32) -> usize {
     let local_x = (x - region.rect.x).max(0.0);
-    let fitted = fit_readout_text(
-        cx.text_engine(),
-        &region.text,
-        region.font_size,
-        region.rect.width,
-        region.overflow,
-    );
+    let fitted = fit_readout_text(cx.text_engine(), &region.text, region.font_size, region.rect.width, region.overflow);
     let run = cx.text_engine().shape(&fitted.display, region.font_size);
     let offset = hit_test_run(&run, local_x);
-    if offset >= fitted.source_len {
-        region.text.len()
-    } else {
-        offset
-    }
+    if offset >= fitted.source_len { region.text.len() } else { offset }
 }
 
 fn handle_readout_selection(
@@ -315,12 +256,7 @@ fn handle_readout_selection(
     match event {
         Event::Pointer(pe)
             if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                && matches!(
-                    pe.kind,
-                    PointerEventKind::Down
-                        | PointerEventKind::DoubleClick
-                        | PointerEventKind::TripleClick
-                )
+                && matches!(pe.kind, PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick)
                 && pe.button == Some(PointerButton::Primary) =>
         {
             let Some(region) = hit_region else {
@@ -342,10 +278,7 @@ fn handle_readout_selection(
             }
             false
         }
-        Event::Pointer(pe)
-            if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                && pe.kind == PointerEventKind::Move =>
-        {
+        Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == PointerEventKind::Move => {
             if !selection.is_dragging() {
                 return false;
             }
@@ -357,9 +290,7 @@ fn handle_readout_selection(
             true
         }
         Event::Pointer(pe)
-            if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                && pe.kind == PointerEventKind::Up
-                && pe.button == Some(PointerButton::Primary) =>
+            if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == PointerEventKind::Up && pe.button == Some(PointerButton::Primary) =>
         {
             if selection.is_dragging() {
                 selection.pointer_up();
@@ -368,9 +299,7 @@ fn handle_readout_selection(
             }
             false
         }
-        Event::Key(ke)
-            if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape =>
-        {
+        Event::Key(ke) if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape => {
             if selection.has_selection() {
                 selection.clear();
                 *active_key = None;
@@ -419,27 +348,21 @@ pub struct ReadoutColumn {
 impl ReadoutColumn {
     /// Creates a column with a proportional base width.
     pub fn new(title: impl Into<String>, width: f32) -> Self {
-        Self {
-            title: title.into(),
-            width,
-        }
+        Self { title: title.into(), width }
     }
 }
 
 /// A compact text cell for [`ReadoutTable`].
 #[derive(Clone, Debug)]
 pub struct ReadoutCell {
-    text: String,
+    text:   String,
     strong: bool,
 }
 
 impl ReadoutCell {
     /// Creates a table cell. Strong cells use primary text color.
     pub fn new(text: impl Into<String>, strong: bool) -> Self {
-        Self {
-            text: text.into(),
-            strong,
-        }
+        Self { text: text.into(), strong }
     }
 
     /// Creates a secondary-weight cell.
@@ -455,14 +378,14 @@ impl ReadoutCell {
 
 /// Paint-only compact table for small readouts, ledgers, and state matrices.
 pub struct ReadoutTable {
-    id: WidgetInternalId,
-    columns: Vec<ReadoutColumn>,
-    rows: Vec<Vec<ReadoutCell>>,
-    overflow: ReadoutTextOverflow,
-    selection_policy: TextSelectionPolicy,
+    id:                   WidgetInternalId,
+    columns:              Vec<ReadoutColumn>,
+    rows:                 Vec<Vec<ReadoutCell>>,
+    overflow:             ReadoutTextOverflow,
+    selection_policy:     TextSelectionPolicy,
     active_selection_key: Option<u64>,
-    text_selection: ReadOnlyTextSelection,
-    layout_size: Size,
+    text_selection:       ReadOnlyTextSelection,
+    layout_size:          Size,
 }
 
 impl ReadoutTable {
@@ -511,28 +434,13 @@ impl ReadoutTable {
         let row_h = 22.0;
         let pad_x = 8.0;
         let total_width: f32 = self.columns.iter().map(|column| column.width).sum();
-        let scale = if total_width > 0.0 {
-            ((rect.width - pad_x * 2.0) / total_width).max(0.35)
-        } else {
-            1.0
-        };
+        let scale = if total_width > 0.0 { ((rect.width - pad_x * 2.0) / total_width).max(0.35) } else { 1.0 };
 
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 4);
-        cx.scene.push_rect(
-            RectF::new(rect.x + 1.0, rect.y + 1.0, rect.width - 2.0, header_h),
-            colors.surfaces.level2,
-            2,
-            None,
-        );
-        readout_horizontal_rule(
-            cx,
-            rect.x + 1.0,
-            rect.y + header_h,
-            rect.width - 2.0,
-            colors.borders.default,
-            4,
-        );
+        cx.scene
+            .push_rect(RectF::new(rect.x + 1.0, rect.y + 1.0, rect.width - 2.0, header_h), colors.surfaces.level2, 2, None);
+        readout_horizontal_rule(cx, rect.x + 1.0, rect.y + header_h, rect.width - 2.0, colors.borders.default, 4);
 
         let mut x = rect.x + pad_x;
         for (column_index, column) in self.columns.iter().enumerate() {
@@ -551,34 +459,14 @@ impl ReadoutTable {
 
         for (row_index, row) in self.rows.iter().enumerate() {
             let y = rect.y + header_h + row_index as f32 * row_h + 1.0;
-            let fill = if row_index % 2 == 0 {
-                colors.surfaces.level1
-            } else {
-                colors.surfaces.base0
-            };
-            cx.scene.push_rect(
-                RectF::new(rect.x + 1.0, y, rect.width - 2.0, row_h),
-                fill,
-                1,
-                None,
-            );
-            readout_horizontal_rule(
-                cx,
-                rect.x + 1.0,
-                y + row_h - 1.0,
-                rect.width - 2.0,
-                colors.borders.subtle,
-                3,
-            );
+            let fill = if row_index % 2 == 0 { colors.surfaces.level1 } else { colors.surfaces.base0 };
+            cx.scene.push_rect(RectF::new(rect.x + 1.0, y, rect.width - 2.0, row_h), fill, 1, None);
+            readout_horizontal_rule(cx, rect.x + 1.0, y + row_h - 1.0, rect.width - 2.0, colors.borders.subtle, 3);
 
             let mut x = rect.x + pad_x;
             for (column_index, (cell, column)) in row.iter().zip(self.columns.iter()).enumerate() {
                 let width = column.width * scale;
-                let color = if cell.strong {
-                    colors.typography.primary
-                } else {
-                    colors.typography.secondary
-                };
+                let color = if cell.strong { colors.typography.primary } else { colors.typography.secondary };
                 readout_text_region(
                     cx,
                     RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0),
@@ -594,11 +482,7 @@ impl ReadoutTable {
     }
 
     fn selection_for_key(&self, key: u64) -> Option<&ReadOnlyTextSelection> {
-        if self.active_selection_key == Some(key) {
-            Some(&self.text_selection)
-        } else {
-            None
-        }
+        if self.active_selection_key == Some(key) { Some(&self.text_selection) } else { None }
     }
 
     fn text_region_at(&self, x: f32, y: f32) -> Option<ReadoutTextRegion> {
@@ -621,20 +505,13 @@ impl ReadoutTable {
         }
     }
 
-    fn text_region_matching(
-        &self,
-        mut matches: impl FnMut(u64, RectF) -> bool,
-    ) -> Option<ReadoutTextRegion> {
+    fn text_region_matching(&self, mut matches: impl FnMut(u64, RectF) -> bool) -> Option<ReadoutTextRegion> {
         let rect = RectF::new(0.0, 0.0, self.layout_size.width, self.layout_size.height);
         let header_h = 24.0;
         let row_h = 22.0;
         let pad_x = 8.0;
         let total_width: f32 = self.columns.iter().map(|column| column.width).sum();
-        let scale = if total_width > 0.0 {
-            ((rect.width - pad_x * 2.0) / total_width).max(0.35)
-        } else {
-            1.0
-        };
+        let scale = if total_width > 0.0 { ((rect.width - pad_x * 2.0) / total_width).max(0.35) } else { 1.0 };
 
         let mut x = rect.x + pad_x;
         for (column_index, column) in self.columns.iter().enumerate() {
@@ -642,13 +519,7 @@ impl ReadoutTable {
             let text_rect = RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0);
             let key = readout_table_key(0, 0, column_index);
             if matches(key, text_rect) {
-                return Some(ReadoutTextRegion::new(
-                    key,
-                    text_rect,
-                    column.title.clone(),
-                    10.5,
-                    self.overflow,
-                ));
+                return Some(ReadoutTextRegion::new(key, text_rect, column.title.clone(), 10.5, self.overflow));
             }
             x += width;
         }
@@ -661,13 +532,7 @@ impl ReadoutTable {
                 let text_rect = RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0);
                 let key = readout_table_key(1, row_index, column_index);
                 if matches(key, text_rect) {
-                    return Some(ReadoutTextRegion::new(
-                        key,
-                        text_rect,
-                        cell.text.clone(),
-                        12.0,
-                        self.overflow,
-                    ));
+                    return Some(ReadoutTextRegion::new(key, text_rect, cell.text.clone(), 12.0, self.overflow));
                 }
                 x += width;
             }
@@ -676,10 +541,7 @@ impl ReadoutTable {
     }
 
     fn clear_active_selection(&mut self) -> bool {
-        if self.active_selection_key.is_none()
-            && !self.text_selection.has_selection()
-            && !self.text_selection.is_dragging()
-        {
+        if self.active_selection_key.is_none() && !self.text_selection.has_selection() && !self.text_selection.is_dragging() {
             return false;
         }
         self.active_selection_key = None;
@@ -699,17 +561,9 @@ impl WidgetDowncast for ReadoutTable {
 }
 
 impl Widget for ReadoutTable {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
-        self.layout_size = Size::new(
-            finite_readout_width(constraints, self.natural_width()),
-            height,
-        );
+        self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), height);
         LayoutResult::fit(self.layout_size)
     }
 
@@ -719,27 +573,10 @@ impl Widget for ReadoutTable {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let (hit_region, active_region) = match event {
-            Event::Pointer(pe) => (
-                self.text_region_at(pe.local_pos.0, pe.local_pos.1),
-                self.active_selection_key
-                    .and_then(|key| self.text_region_by_key(key)),
-            ),
-            _ => (
-                None,
-                self.active_selection_key
-                    .and_then(|key| self.text_region_by_key(key)),
-            ),
+            Event::Pointer(pe) => (self.text_region_at(pe.local_pos.0, pe.local_pos.1), self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
+            _ => (None, self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
         };
-        handle_readout_selection(
-            self.selection_policy,
-            &mut self.active_selection_key,
-            &mut self.text_selection,
-            hit_region,
-            active_region,
-            cx,
-            event,
-            phase,
-        )
+        handle_readout_selection(self.selection_policy, &mut self.active_selection_key, &mut self.text_selection, hit_region, active_region, cx, event, phase)
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -770,20 +607,20 @@ impl Widget for ReadoutTable {
 /// A label/value field inside [`StatusGrid`].
 #[derive(Clone, Debug)]
 pub struct StatusGridCell {
-    label: String,
-    value: String,
+    label:   String,
+    value:   String,
     tooltip: Option<TooltipPayload>,
-    tone: Option<StatusGridTone>,
+    tone:    Option<StatusGridTone>,
 }
 
 impl StatusGridCell {
     /// Creates a status cell.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
-            label: label.into(),
-            value: value.into(),
+            label:   label.into(),
+            value:   value.into(),
             tooltip: None,
-            tone: None,
+            tone:    None,
         }
     }
 
@@ -803,20 +640,20 @@ impl StatusGridCell {
 /// A full-width label/value row inside [`StatusGrid`].
 #[derive(Clone, Debug)]
 pub struct StatusGridWideRow {
-    label: String,
-    value: String,
+    label:   String,
+    value:   String,
     tooltip: Option<TooltipPayload>,
-    tone: Option<StatusGridTone>,
+    tone:    Option<StatusGridTone>,
 }
 
 impl StatusGridWideRow {
     /// Creates a full-width status row.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
-            label: label.into(),
-            value: value.into(),
+            label:   label.into(),
+            value:   value.into(),
             tooltip: None,
-            tone: None,
+            tone:    None,
         }
     }
 
@@ -836,20 +673,20 @@ impl StatusGridWideRow {
 /// A compact repeated label/value metric inside [`StatusGrid`].
 #[derive(Clone, Debug)]
 pub struct StatusGridMetric {
-    label: String,
-    value: String,
+    label:   String,
+    value:   String,
     tooltip: Option<TooltipPayload>,
-    tone: Option<StatusGridTone>,
+    tone:    Option<StatusGridTone>,
 }
 
 impl StatusGridMetric {
     /// Creates a compact metric pair.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
-            label: label.into(),
-            value: value.into(),
+            label:   label.into(),
+            value:   value.into(),
             tooltip: None,
-            tone: None,
+            tone:    None,
         }
     }
 
@@ -889,45 +726,22 @@ const STATUS_GRID_MARKER_SIZE: f32 = 5.0;
 const STATUS_GRID_MARKER_GAP: f32 = 5.0;
 const STATUS_GRID_RAIL_WIDTH: f32 = 3.0;
 
-fn status_grid_value_text_rect(
-    rect: RectF,
-    tone: Option<StatusGridTone>,
-    presentation: StatusGridTonePresentation,
-) -> RectF {
+fn status_grid_value_text_rect(rect: RectF, tone: Option<StatusGridTone>, presentation: StatusGridTonePresentation) -> RectF {
     if tone.is_none() || presentation == StatusGridTonePresentation::EdgeRail {
         return rect;
     }
     let reserve = STATUS_GRID_MARKER_SIZE + STATUS_GRID_MARKER_GAP;
-    RectF::new(
-        rect.x + reserve,
-        rect.y,
-        (rect.width - reserve).max(0.0),
-        rect.height,
-    )
+    RectF::new(rect.x + reserve, rect.y, (rect.width - reserve).max(0.0), rect.height)
 }
 
 fn status_grid_marker_rect(rect: RectF) -> RectF {
-    RectF::new(
-        rect.x,
-        rect.y + ((rect.height - STATUS_GRID_MARKER_SIZE) * 0.5).max(0.0),
-        STATUS_GRID_MARKER_SIZE,
-        STATUS_GRID_MARKER_SIZE,
-    )
+    RectF::new(rect.x, rect.y + ((rect.height - STATUS_GRID_MARKER_SIZE) * 0.5).max(0.0), STATUS_GRID_MARKER_SIZE, STATUS_GRID_MARKER_SIZE)
 }
 
-fn status_grid_tone_rect(
-    item_rect: RectF,
-    value_rect: RectF,
-    presentation: StatusGridTonePresentation,
-) -> RectF {
+fn status_grid_tone_rect(item_rect: RectF, value_rect: RectF, presentation: StatusGridTonePresentation) -> RectF {
     match presentation {
         StatusGridTonePresentation::InlineMarker => status_grid_marker_rect(value_rect),
-        StatusGridTonePresentation::EdgeRail => RectF::new(
-            item_rect.x,
-            item_rect.y,
-            STATUS_GRID_RAIL_WIDTH.min(item_rect.width),
-            item_rect.height,
-        ),
+        StatusGridTonePresentation::EdgeRail => RectF::new(item_rect.x, item_rect.y, STATUS_GRID_RAIL_WIDTH.min(item_rect.width), item_rect.height),
     }
 }
 
@@ -952,49 +766,23 @@ fn paint_status_grid_value(
     selection: Option<&ReadOnlyTextSelection>,
 ) {
     if let Some(tone) = tone {
-        cx.scene.push_rect(
-            status_grid_tone_rect(item_rect, rect, presentation),
-            status_grid_tone_color(cx, tone),
-            5,
-            None,
-        );
+        cx.scene
+            .push_rect(status_grid_tone_rect(item_rect, rect, presentation), status_grid_tone_color(cx, tone), 5, None);
     }
-    readout_text_region(
-        cx,
-        status_grid_value_text_rect(rect, tone, presentation),
-        value,
-        size,
-        cx.theme.colors.typography.primary,
-        overflow,
-        selection,
-    );
+    readout_text_region(cx, status_grid_value_text_rect(rect, tone, presentation), value, size, cx.theme.colors.typography.primary, overflow, selection);
 }
 
 fn status_grid_cell_label_rect(cell: RectF, typography: ReadoutTypography) -> RectF {
     let height = typography.label_region_height();
-    RectF::new(
-        cell.x + 7.0,
-        cell.y + 10.0 - height * 0.5,
-        cell.width - 14.0,
-        height,
-    )
+    RectF::new(cell.x + 7.0, cell.y + 10.0 - height * 0.5, cell.width - 14.0, height)
 }
 
 fn status_grid_wide_label_rect(row_rect: RectF, typography: ReadoutTypography) -> RectF {
     let height = typography.label_region_height();
-    RectF::new(
-        row_rect.x + 7.0,
-        row_rect.y + 13.0 - height * 0.5,
-        82.0,
-        height,
-    )
+    RectF::new(row_rect.x + 7.0, row_rect.y + 13.0 - height * 0.5, 82.0, height)
 }
 
-fn register_status_grid_tooltip(
-    cx: &mut PaintContext,
-    rect: RectF,
-    tooltip: Option<&TooltipPayload>,
-) {
+fn register_status_grid_tooltip(cx: &mut PaintContext, rect: RectF, tooltip: Option<&TooltipPayload>) {
     if let Some(tooltip) = tooltip {
         cx.register_tooltip(rect, tooltip.clone());
     }
@@ -1002,18 +790,18 @@ fn register_status_grid_tooltip(
 
 /// Paint-only status dashboard for small state readouts.
 pub struct StatusGrid {
-    id: WidgetInternalId,
-    columns: usize,
-    cells: Vec<StatusGridCell>,
-    wide_rows: Vec<StatusGridWideRow>,
-    metrics: Vec<StatusGridMetric>,
-    tone_presentation: StatusGridTonePresentation,
-    overflow: ReadoutTextOverflow,
-    selection_policy: TextSelectionPolicy,
+    id:                   WidgetInternalId,
+    columns:              usize,
+    cells:                Vec<StatusGridCell>,
+    wide_rows:            Vec<StatusGridWideRow>,
+    metrics:              Vec<StatusGridMetric>,
+    tone_presentation:    StatusGridTonePresentation,
+    overflow:             ReadoutTextOverflow,
+    selection_policy:     TextSelectionPolicy,
     active_selection_key: Option<u64>,
-    text_selection: ReadOnlyTextSelection,
-    layout_size: Size,
-    typography: ReadoutTypography,
+    text_selection:       ReadOnlyTextSelection,
+    layout_size:          Size,
+    typography:           ReadoutTypography,
 }
 
 impl StatusGrid {
@@ -1091,12 +879,7 @@ impl StatusGrid {
     }
 
     /// Replaces all projected readout data in one pass.
-    pub fn set_readout(
-        &mut self,
-        cells: Vec<StatusGridCell>,
-        wide_rows: Vec<StatusGridWideRow>,
-        metrics: Vec<StatusGridMetric>,
-    ) {
+    pub fn set_readout(&mut self, cells: Vec<StatusGridCell>, wide_rows: Vec<StatusGridWideRow>, metrics: Vec<StatusGridMetric>) {
         self.cells = cells;
         self.wide_rows = wide_rows;
         self.metrics = metrics;
@@ -1105,12 +888,7 @@ impl StatusGrid {
 
     /// Computes the natural height for the configured readout.
     pub fn natural_height(&self) -> f32 {
-        status_grid_height(
-            self.columns,
-            self.cells.len(),
-            self.wide_rows.len(),
-            !self.metrics.is_empty(),
-        )
+        status_grid_height(self.columns, self.cells.len(), self.wide_rows.len(), !self.metrics.is_empty())
     }
 
     fn natural_width(&self) -> f32 {
@@ -1172,8 +950,7 @@ impl StatusGrid {
         selection: Option<&ReadOnlyTextSelection>,
     ) {
         let columns = columns.max(1);
-        let typography =
-            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        let typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         let colors = &cx.theme.colors;
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
@@ -1181,9 +958,7 @@ impl StatusGrid {
         let pad = 8.0;
         let gap = 6.0;
         let cell_h = 34.0;
-        let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32))
-            / columns as f32)
-            .max(80.0);
+        let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32)) / columns as f32).max(80.0);
 
         for (index, cell_data) in cells.iter().enumerate() {
             let col = index % columns;
@@ -1195,11 +970,7 @@ impl StatusGrid {
             readout_border(cx, cell, colors.borders.default, 4);
             register_status_grid_tooltip(cx, cell, cell_data.tooltip.as_ref());
             let label_key = status_grid_key(0, index);
-            let label_selection = if active_key == Some(label_key) {
-                selection
-            } else {
-                None
-            };
+            let label_selection = if active_key == Some(label_key) { selection } else { None };
             readout_text_region(
                 cx,
                 status_grid_cell_label_rect(cell, typography),
@@ -1210,11 +981,7 @@ impl StatusGrid {
                 label_selection,
             );
             let value_key = status_grid_key(1, index);
-            let value_selection = if active_key == Some(value_key) {
-                selection
-            } else {
-                None
-            };
+            let value_selection = if active_key == Some(value_key) { selection } else { None };
             paint_status_grid_value(
                 cx,
                 cell,
@@ -1229,21 +996,15 @@ impl StatusGrid {
         }
 
         let cell_rows = cells.len().div_ceil(columns);
-        let mut y =
-            rect.y + pad + cell_rows as f32 * cell_h + cell_rows.saturating_sub(1) as f32 * gap;
+        let mut y = rect.y + pad + cell_rows as f32 * cell_h + cell_rows.saturating_sub(1) as f32 * gap;
         for (row_index, row) in wide_rows.iter().enumerate() {
             y += gap;
             let row_rect = RectF::new(rect.x + pad, y, rect.width - pad * 2.0, 26.0);
-            cx.scene
-                .push_rect(row_rect, colors.surfaces.level1, 2, None);
+            cx.scene.push_rect(row_rect, colors.surfaces.level1, 2, None);
             readout_border(cx, row_rect, colors.borders.default, 4);
             register_status_grid_tooltip(cx, row_rect, row.tooltip.as_ref());
             let label_key = status_grid_key(2, row_index);
-            let label_selection = if active_key == Some(label_key) {
-                selection
-            } else {
-                None
-            };
+            let label_selection = if active_key == Some(label_key) { selection } else { None };
             readout_text_region(
                 cx,
                 status_grid_wide_label_rect(row_rect, typography),
@@ -1254,20 +1015,11 @@ impl StatusGrid {
                 label_selection,
             );
             let value_key = status_grid_key(3, row_index);
-            let value_selection = if active_key == Some(value_key) {
-                selection
-            } else {
-                None
-            };
+            let value_selection = if active_key == Some(value_key) { selection } else { None };
             paint_status_grid_value(
                 cx,
                 row_rect,
-                RectF::new(
-                    row_rect.x + 94.0,
-                    row_rect.y + 2.0,
-                    row_rect.width - 101.0,
-                    22.0,
-                ),
+                RectF::new(row_rect.x + 94.0, row_rect.y + 2.0, row_rect.width - 101.0, 22.0),
                 &row.value,
                 typography.value_size,
                 overflow,
@@ -1281,8 +1033,7 @@ impl StatusGrid {
         if !metrics.is_empty() {
             y += gap;
             let metric_rect = RectF::new(rect.x + pad, y, rect.width - pad * 2.0, 24.0);
-            cx.scene
-                .push_rect(metric_rect, colors.surfaces.level1, 2, None);
+            cx.scene.push_rect(metric_rect, colors.surfaces.level1, 2, None);
             readout_border(cx, metric_rect, colors.borders.default, 4);
             let metric_w = (metric_rect.width - 12.0) / metrics.len() as f32;
             for (index, metric) in metrics.iter().enumerate() {
@@ -1290,11 +1041,7 @@ impl StatusGrid {
                 let item_rect = RectF::new(x, metric_rect.y, metric_w, metric_rect.height);
                 register_status_grid_tooltip(cx, item_rect, metric.tooltip.as_ref());
                 let label_key = status_grid_key(4, index);
-                let label_selection = if active_key == Some(label_key) {
-                    selection
-                } else {
-                    None
-                };
+                let label_selection = if active_key == Some(label_key) { selection } else { None };
                 readout_text_region(
                     cx,
                     RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0),
@@ -1305,20 +1052,11 @@ impl StatusGrid {
                     label_selection,
                 );
                 let value_key = status_grid_key(5, index);
-                let value_selection = if active_key == Some(value_key) {
-                    selection
-                } else {
-                    None
-                };
+                let value_selection = if active_key == Some(value_key) { selection } else { None };
                 paint_status_grid_value(
                     cx,
                     item_rect,
-                    RectF::new(
-                        x + metric_w * 0.58,
-                        metric_rect.y + 3.0,
-                        metric_w * 0.38,
-                        18.0,
-                    ),
+                    RectF::new(x + metric_w * 0.58, metric_rect.y + 3.0, metric_w * 0.38, 18.0),
                     &metric.value,
                     typography.value_size,
                     overflow,
@@ -1351,10 +1089,7 @@ impl StatusGrid {
     }
 
     fn clear_active_selection(&mut self) -> bool {
-        if self.active_selection_key.is_none()
-            && !self.text_selection.has_selection()
-            && !self.text_selection.is_dragging()
-        {
+        if self.active_selection_key.is_none() && !self.text_selection.has_selection() && !self.text_selection.is_dragging() {
             return false;
         }
         self.active_selection_key = None;
@@ -1362,10 +1097,7 @@ impl StatusGrid {
         true
     }
 
-    fn text_region_matching(
-        &self,
-        mut matches: impl FnMut(u64, RectF) -> bool,
-    ) -> Option<ReadoutTextRegion> {
+    fn text_region_matching(&self, mut matches: impl FnMut(u64, RectF) -> bool) -> Option<ReadoutTextRegion> {
         status_grid_region_matching(
             self.layout_size,
             self.columns,
@@ -1391,18 +1123,9 @@ impl WidgetDowncast for StatusGrid {
 }
 
 impl Widget for StatusGrid {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        self.typography =
-            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
-        self.layout_size = Size::new(
-            finite_readout_width(constraints, self.natural_width()),
-            self.natural_height(),
-        );
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        self.typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), self.natural_height());
         LayoutResult::fit(self.layout_size)
     }
 
@@ -1412,27 +1135,10 @@ impl Widget for StatusGrid {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let (hit_region, active_region) = match event {
-            Event::Pointer(pe) => (
-                self.text_region_at(pe.local_pos.0, pe.local_pos.1),
-                self.active_selection_key
-                    .and_then(|key| self.text_region_by_key(key)),
-            ),
-            _ => (
-                None,
-                self.active_selection_key
-                    .and_then(|key| self.text_region_by_key(key)),
-            ),
+            Event::Pointer(pe) => (self.text_region_at(pe.local_pos.0, pe.local_pos.1), self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
+            _ => (None, self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
         };
-        handle_readout_selection(
-            self.selection_policy,
-            &mut self.active_selection_key,
-            &mut self.text_selection,
-            hit_region,
-            active_region,
-            cx,
-            event,
-            phase,
-        )
+        handle_readout_selection(self.selection_policy, &mut self.active_selection_key, &mut self.text_selection, hit_region, active_region, cx, event, phase)
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1476,9 +1182,7 @@ fn status_grid_region_matching(
     let pad = 8.0;
     let gap = 6.0;
     let cell_h = 34.0;
-    let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32))
-        / columns as f32)
-        .max(80.0);
+    let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32)) / columns as f32).max(80.0);
 
     for (index, cell_data) in cells.iter().enumerate() {
         let col = index % columns;
@@ -1490,29 +1194,13 @@ fn status_grid_region_matching(
         let label_rect = status_grid_cell_label_rect(cell, typography);
         let label_key = status_grid_key(0, index);
         if matches(label_key, label_rect) {
-            return Some(ReadoutTextRegion::new(
-                label_key,
-                label_rect,
-                cell_data.label.clone(),
-                typography.label_size,
-                overflow,
-            ));
+            return Some(ReadoutTextRegion::new(label_key, label_rect, cell_data.label.clone(), typography.label_size, overflow));
         }
 
-        let value_rect = status_grid_value_text_rect(
-            RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
-            cell_data.tone,
-            tone_presentation,
-        );
+        let value_rect = status_grid_value_text_rect(RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0), cell_data.tone, tone_presentation);
         let value_key = status_grid_key(1, index);
         if matches(value_key, value_rect) {
-            return Some(ReadoutTextRegion::new(
-                value_key,
-                value_rect,
-                cell_data.value.clone(),
-                typography.value_size,
-                overflow,
-            ));
+            return Some(ReadoutTextRegion::new(value_key, value_rect, cell_data.value.clone(), typography.value_size, overflow));
         }
     }
 
@@ -1525,34 +1213,14 @@ fn status_grid_region_matching(
         let label_rect = status_grid_wide_label_rect(row_rect, typography);
         let label_key = status_grid_key(2, row_index);
         if matches(label_key, label_rect) {
-            return Some(ReadoutTextRegion::new(
-                label_key,
-                label_rect,
-                row.label.clone(),
-                typography.label_size,
-                overflow,
-            ));
+            return Some(ReadoutTextRegion::new(label_key, label_rect, row.label.clone(), typography.label_size, overflow));
         }
 
-        let value_rect = status_grid_value_text_rect(
-            RectF::new(
-                row_rect.x + 94.0,
-                row_rect.y + 2.0,
-                row_rect.width - 101.0,
-                22.0,
-            ),
-            row.tone,
-            tone_presentation,
-        );
+        let value_rect =
+            status_grid_value_text_rect(RectF::new(row_rect.x + 94.0, row_rect.y + 2.0, row_rect.width - 101.0, 22.0), row.tone, tone_presentation);
         let value_key = status_grid_key(3, row_index);
         if matches(value_key, value_rect) {
-            return Some(ReadoutTextRegion::new(
-                value_key,
-                value_rect,
-                row.value.clone(),
-                typography.value_size,
-                overflow,
-            ));
+            return Some(ReadoutTextRegion::new(value_key, value_rect, row.value.clone(), typography.value_size, overflow));
         }
 
         y = row_rect.bottom();
@@ -1568,34 +1236,14 @@ fn status_grid_region_matching(
             let label_rect = RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0);
             let label_key = status_grid_key(4, index);
             if matches(label_key, label_rect) {
-                return Some(ReadoutTextRegion::new(
-                    label_key,
-                    label_rect,
-                    metric.label.clone(),
-                    typography.label_size,
-                    overflow,
-                ));
+                return Some(ReadoutTextRegion::new(label_key, label_rect, metric.label.clone(), typography.label_size, overflow));
             }
 
-            let value_rect = status_grid_value_text_rect(
-                RectF::new(
-                    x + metric_w * 0.58,
-                    metric_rect.y + 3.0,
-                    metric_w * 0.38,
-                    18.0,
-                ),
-                metric.tone,
-                tone_presentation,
-            );
+            let value_rect =
+                status_grid_value_text_rect(RectF::new(x + metric_w * 0.58, metric_rect.y + 3.0, metric_w * 0.38, 18.0), metric.tone, tone_presentation);
             let value_key = status_grid_key(5, index);
             if matches(value_key, value_rect) {
-                return Some(ReadoutTextRegion::new(
-                    value_key,
-                    value_rect,
-                    metric.value.clone(),
-                    typography.value_size,
-                    overflow,
-                ));
+                return Some(ReadoutTextRegion::new(value_key, value_rect, metric.value.clone(), typography.value_size, overflow));
             }
         }
     }
@@ -1603,12 +1251,7 @@ fn status_grid_region_matching(
     None
 }
 
-fn status_grid_height(
-    columns: usize,
-    cell_count: usize,
-    wide_row_count: usize,
-    has_metrics: bool,
-) -> f32 {
+fn status_grid_height(columns: usize, cell_count: usize, wide_row_count: usize, has_metrics: bool) -> f32 {
     let columns = columns.max(1);
     let cell_rows = cell_count.div_ceil(columns);
     let pad_top = 8.0;
@@ -1645,15 +1288,15 @@ impl KeyValueItem {
 
 /// Paint-only label/value strip for footer policy and compact readouts.
 pub struct KeyValueStrip {
-    id: WidgetInternalId,
-    columns: usize,
-    items: Vec<KeyValueItem>,
-    overflow: ReadoutTextOverflow,
-    selection_policy: TextSelectionPolicy,
+    id:                   WidgetInternalId,
+    columns:              usize,
+    items:                Vec<KeyValueItem>,
+    overflow:             ReadoutTextOverflow,
+    selection_policy:     TextSelectionPolicy,
     active_selection_key: Option<u64>,
-    text_selection: ReadOnlyTextSelection,
-    layout_size: Size,
-    typography: ReadoutTypography,
+    text_selection:       ReadOnlyTextSelection,
+    layout_size:          Size,
+    typography:           ReadoutTypography,
 }
 
 impl KeyValueStrip {
@@ -1705,8 +1348,7 @@ impl KeyValueStrip {
     /// Paints the strip into an existing readout surface.
     pub fn paint_strip(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
-        let typography =
-            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        let typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
         let columns = self.columns.max(1);
@@ -1718,11 +1360,7 @@ impl KeyValueStrip {
             let x = rect.x + 8.0 + col as f32 * (item_w + 6.0);
             let y = rect.y + 6.0 + row as f32 * item_h;
             let label_key = key_value_strip_key(0, index);
-            let label_selection = if self.active_selection_key == Some(label_key) {
-                Some(&self.text_selection)
-            } else {
-                None
-            };
+            let label_selection = if self.active_selection_key == Some(label_key) { Some(&self.text_selection) } else { None };
             readout_text_region(
                 cx,
                 RectF::new(x, y, item_w * 0.34, 18.0),
@@ -1733,11 +1371,7 @@ impl KeyValueStrip {
                 label_selection,
             );
             let value_key = key_value_strip_key(1, index);
-            let value_selection = if self.active_selection_key == Some(value_key) {
-                Some(&self.text_selection)
-            } else {
-                None
-            };
+            let value_selection = if self.active_selection_key == Some(value_key) { Some(&self.text_selection) } else { None };
             readout_text_region(
                 cx,
                 RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0),
@@ -1758,25 +1392,12 @@ impl KeyValueStrip {
         self.text_region_matching(|candidate, _| candidate == key)
     }
 
-    fn text_region_matching(
-        &self,
-        mut matches: impl FnMut(u64, RectF) -> bool,
-    ) -> Option<ReadoutTextRegion> {
-        key_value_strip_region_matching(
-            self.layout_size,
-            self.columns,
-            &self.items,
-            self.overflow,
-            self.typography,
-            &mut matches,
-        )
+    fn text_region_matching(&self, mut matches: impl FnMut(u64, RectF) -> bool) -> Option<ReadoutTextRegion> {
+        key_value_strip_region_matching(self.layout_size, self.columns, &self.items, self.overflow, self.typography, &mut matches)
     }
 
     fn clear_active_selection(&mut self) -> bool {
-        if self.active_selection_key.is_none()
-            && !self.text_selection.has_selection()
-            && !self.text_selection.is_dragging()
-        {
+        if self.active_selection_key.is_none() && !self.text_selection.has_selection() && !self.text_selection.is_dragging() {
             return false;
         }
         self.active_selection_key = None;
@@ -1807,25 +1428,13 @@ fn key_value_strip_region_matching(
         let label_rect = RectF::new(x, y, item_w * 0.34, 18.0);
         let label_key = key_value_strip_key(0, index);
         if matches(label_key, label_rect) {
-            return Some(ReadoutTextRegion::new(
-                label_key,
-                label_rect,
-                item.label.clone(),
-                typography.label_size,
-                overflow,
-            ));
+            return Some(ReadoutTextRegion::new(label_key, label_rect, item.label.clone(), typography.label_size, overflow));
         }
 
         let value_rect = RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0);
         let value_key = key_value_strip_key(1, index);
         if matches(value_key, value_rect) {
-            return Some(ReadoutTextRegion::new(
-                value_key,
-                value_rect,
-                item.value.clone(),
-                typography.value_size,
-                overflow,
-            ));
+            return Some(ReadoutTextRegion::new(value_key, value_rect, item.value.clone(), typography.value_size, overflow));
         }
     }
 
@@ -1843,18 +1452,9 @@ impl WidgetDowncast for KeyValueStrip {
 }
 
 impl Widget for KeyValueStrip {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        self.typography =
-            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
-        self.layout_size = Size::new(
-            finite_readout_width(constraints, self.natural_width()),
-            self.natural_height(),
-        );
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        self.typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), self.natural_height());
         LayoutResult::fit(self.layout_size)
     }
 
@@ -1864,27 +1464,10 @@ impl Widget for KeyValueStrip {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let (hit_region, active_region) = match event {
-            Event::Pointer(pe) => (
-                self.text_region_at(pe.local_pos.0, pe.local_pos.1),
-                self.active_selection_key
-                    .and_then(|key| self.text_region_by_key(key)),
-            ),
-            _ => (
-                None,
-                self.active_selection_key
-                    .and_then(|key| self.text_region_by_key(key)),
-            ),
+            Event::Pointer(pe) => (self.text_region_at(pe.local_pos.0, pe.local_pos.1), self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
+            _ => (None, self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
         };
-        handle_readout_selection(
-            self.selection_policy,
-            &mut self.active_selection_key,
-            &mut self.text_selection,
-            hit_region,
-            active_region,
-            cx,
-            event,
-            phase,
-        )
+        handle_readout_selection(self.selection_policy, &mut self.active_selection_key, &mut self.text_selection, hit_region, active_region, cx, event, phase)
     }
 
     fn id(&self) -> WidgetInternalId {

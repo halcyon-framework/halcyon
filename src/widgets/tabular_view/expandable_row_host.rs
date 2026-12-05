@@ -20,11 +20,14 @@
 
 use std::collections::HashMap;
 
-use crate::core::widget::Widget;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, RowExpansion};
-use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::row::RowId;
+use crate::{
+    core::{
+        widget::Widget,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    model::tabular::row_expansion::{ExpandedHeightPolicy, RowExpansion},
+    widgets::{scroll_area::ScrollArea, tabular_view::row::RowId},
+};
 
 /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
 ///
@@ -49,8 +52,8 @@ impl ExpandableRowHost {
     /// Create a new host with no factory.
     pub fn new() -> Self {
         Self {
-            factory: None,
-            mounted: HashMap::new(),
+            factory:      None,
+            mounted:      HashMap::new(),
             last_version: 0,
         }
     }
@@ -90,12 +93,7 @@ impl ExpandableRowHost {
     /// # Returns
     /// Vec of (RowId, is_mounted) changes. `true` = newly mounted, `false` = newly unmounted.
     /// Empty Vec = nothing changed.
-    pub fn sync(
-        &mut self,
-        expansion: &RowExpansion,
-        tree: &mut WidgetTree,
-        parent_node: NodeId,
-    ) -> Vec<(RowId, bool)> {
+    pub fn sync(&mut self, expansion: &RowExpansion, tree: &mut WidgetTree, parent_node: NodeId) -> Vec<(RowId, bool)> {
         // Fast path: no factory → nothing to do.
         let Some(ref factory) = self.factory else {
             return Vec::new();
@@ -110,12 +108,7 @@ impl ExpandableRowHost {
         let mut changes = Vec::new();
 
         // Unmount rows that are no longer expanded.
-        let to_unmount: Vec<RowId> = self
-            .mounted
-            .keys()
-            .copied()
-            .filter(|id| !expansion.is_expanded(*id))
-            .collect();
+        let to_unmount: Vec<RowId> = self.mounted.keys().copied().filter(|id| !expansion.is_expanded(*id)).collect();
 
         for row_id in to_unmount {
             if let Some(node_id) = self.mounted.remove(&row_id) {
@@ -125,10 +118,7 @@ impl ExpandableRowHost {
         }
 
         // Mount rows that are newly expanded.
-        let to_mount: Vec<RowId> = expansion
-            .expanded_rows()
-            .filter(|id| !self.mounted.contains_key(id))
-            .collect();
+        let to_mount: Vec<RowId> = expansion.expanded_rows().filter(|id| !self.mounted.contains_key(id)).collect();
 
         let height_policy = expansion.height_policy();
 
@@ -146,13 +136,7 @@ impl ExpandableRowHost {
     ///
     /// Returns the NodeId of the top-level mounted node (ScrollArea for Cap,
     /// raw widget for Fixed/Natural).
-    fn mount_widget(
-        &self,
-        widget: Box<dyn Widget>,
-        height_policy: ExpandedHeightPolicy,
-        tree: &mut WidgetTree,
-        parent_node: NodeId,
-    ) -> NodeId {
+    fn mount_widget(&self, widget: Box<dyn Widget>, height_policy: ExpandedHeightPolicy, tree: &mut WidgetTree, parent_node: NodeId) -> NodeId {
         match height_policy {
             ExpandedHeightPolicy::Cap(_) => {
                 // Wrap in ScrollArea for overflow scrolling.
@@ -200,9 +184,7 @@ impl ExpandableRowHost {
 
     /// Iterate over all mounted (RowId, NodeId) pairs.
     pub fn mounted_entries(&self) -> impl Iterator<Item = (RowId, NodeId)> + '_ {
-        self.mounted
-            .iter()
-            .map(|(&row_id, &node_id)| (row_id, node_id))
+        self.mounted.iter().map(|(&row_id, &node_id)| (row_id, node_id))
     }
 
     // =========================================================================

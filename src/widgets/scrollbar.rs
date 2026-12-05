@@ -44,9 +44,7 @@
 //
 // =============================================================================
 
-use crate::core::math::RectF;
-use crate::core::paint::Color;
-use crate::core::theme::ColorSpec;
+use crate::core::{math::RectF, paint::Color, theme::ColorSpec};
 
 // =============================================================================
 // SPEC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers
@@ -148,14 +146,14 @@ pub enum ScrollbarState {
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarConfig {
     /// Width of the scrollbar track (vertical) or height (horizontal)
-    pub thickness: f32,
+    pub thickness:      f32,
     /// Minimum thumb size (never smaller than this)
     pub min_thumb_size: f32,
     /// Corner radius for rounded thumb
-    pub corner_radius: f32,
+    pub corner_radius:  f32,
     /// Extra hit area expansion (makes scrollbar easier to click)
     /// The hit area extends this many pixels beyond the visual track
-    pub hit_expansion: f32,
+    pub hit_expansion:  f32,
 }
 
 // =============================================================================
@@ -185,13 +183,13 @@ impl Default for ScrollbarConfig {
     fn default() -> Self {
         Self {
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
-            thickness: 10.0,
+            thickness:      10.0,
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
             min_thumb_size: 22.0,
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
-            corner_radius: 5.0,
+            corner_radius:  5.0,
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
-            hit_expansion: 6.0,
+            hit_expansion:  6.0,
         }
     }
 }
@@ -208,9 +206,9 @@ impl Default for ScrollbarConfig {
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarLayout {
     /// Track rectangle (full scrollbar area, already accounts for corner exclusion)
-    pub track: RectF,
+    pub track:    RectF,
     /// Thumb rectangle (draggable portion)
-    pub thumb: RectF,
+    pub thumb:    RectF,
     /// Hit rect for pointer detection (may be expanded for easier clicking)
     pub hit_rect: RectF,
 }
@@ -218,8 +216,8 @@ pub struct ScrollbarLayout {
 impl ScrollbarLayout {
     pub(super) fn translated(self, x: f32, y: f32) -> Self {
         Self {
-            track: self.track.translate(x, y),
-            thumb: self.thumb.translate(x, y),
+            track:    self.track.translate(x, y),
+            thumb:    self.thumb.translate(x, y),
             hit_rect: self.hit_rect.translate(x, y),
         }
     }
@@ -231,23 +229,23 @@ pub(super) const OVERLAY_SCROLLBAR_HIDE_DELAY_SECS: f32 = 1.5;
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarV {
     /// Current visual state
-    pub state: ScrollbarState,
+    pub state:             ScrollbarState,
     /// Whether thumb is being dragged
-    pub dragging: bool,
+    pub dragging:          bool,
     /// Drag start position (Y coordinate, global)
-    pub drag_start_y: f32,
+    pub drag_start_y:      f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
     /// SPEC-HAL-086 Stage 10: Track top (global coords) at drag start
-    pub drag_track_top: f32,
+    pub drag_track_top:    f32,
     /// SPEC-HAL-086 Stage 10: Track bottom (global coords) at drag start
     pub drag_track_bottom: f32,
     /// SPEC-HAL-086 Stage 10: Thumb height at drag start
-    pub drag_thumb_len: f32,
+    pub drag_thumb_len:    f32,
     /// SPEC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
-    pub drag_max_scroll: f32,
+    pub drag_max_scroll:   f32,
     /// Configuration
-    pub config: ScrollbarConfig,
+    pub config:            ScrollbarConfig,
 }
 
 impl Default for ScrollbarV {
@@ -259,15 +257,15 @@ impl Default for ScrollbarV {
 impl ScrollbarV {
     pub fn new() -> Self {
         Self {
-            state: ScrollbarState::Normal,
-            dragging: false,
-            drag_start_y: 0.0,
+            state:             ScrollbarState::Normal,
+            dragging:          false,
+            drag_start_y:      0.0,
             drag_start_scroll: 0.0,
-            drag_track_top: 0.0,
+            drag_track_top:    0.0,
             drag_track_bottom: 0.0,
-            drag_thumb_len: 0.0,
-            drag_max_scroll: 0.0,
-            config: ScrollbarConfig::default(),
+            drag_thumb_len:    0.0,
+            drag_max_scroll:   0.0,
+            config:            ScrollbarConfig::default(),
         }
     }
 
@@ -289,14 +287,7 @@ impl ScrollbarV {
     /// - `viewport`: Visible viewport height (used for max_scroll calculation)
     /// - `scroll`: Current scroll offset
     #[must_use = "ScrollbarLayout must be used for render and hit-testing"]
-    pub fn layout(
-        &self,
-        widget_rect: RectF,
-        track_limit: f32,
-        content: f32,
-        viewport: f32,
-        scroll: f32,
-    ) -> ScrollbarLayout {
+    pub fn layout(&self, widget_rect: RectF, track_limit: f32, content: f32, viewport: f32, scroll: f32) -> ScrollbarLayout {
         // INV-L1: widget_rect must be local-space (origin at 0,0)
         debug_assert!(
             widget_rect.x == 0.0 && widget_rect.y == 0.0,
@@ -309,50 +300,26 @@ impl ScrollbarV {
         let max_scroll = (content - viewport).max(0.0);
 
         // Track positioned at right edge of widget, height limited by track_limit
-        let track = RectF::new(
-            widget_rect.x + widget_rect.width - thickness,
-            widget_rect.y,
-            thickness,
-            track_limit,
-        );
+        let track = RectF::new(widget_rect.x + widget_rect.width - thickness, widget_rect.y, thickness, track_limit);
 
         // Thumb height proportional to track/content ratio (like the old geometry() method)
-        let ratio = if content > 0.0 {
-            (track_limit / content).min(1.0)
-        } else {
-            1.0
-        };
-        let thumb_height = (track_limit * ratio)
-            .max(self.config.min_thumb_size)
-            .min(track_limit);
+        let ratio = if content > 0.0 { (track_limit / content).min(1.0) } else { 1.0 };
+        let thumb_height = (track_limit * ratio).max(self.config.min_thumb_size).min(track_limit);
 
         // Thumb Y position based on scroll position
         // FIX C2: Clamp scroll_ratio to [0, 1] to prevent thumb overdraw.
         // Without clamping, transient scroll > max_scroll causes thumb to escape track.
         let available_track = track_limit - thumb_height;
-        let scroll_ratio = if max_scroll > 0.0 {
-            (scroll / max_scroll).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let scroll_ratio = if max_scroll > 0.0 { (scroll / max_scroll).clamp(0.0, 1.0) } else { 0.0 };
         let thumb_y = widget_rect.y + available_track * scroll_ratio;
 
         let thumb = RectF::new(track.x, thumb_y, thickness, thumb_height);
 
         // Hit rect extends to the left for easier clicking
         let expansion = self.config.hit_expansion;
-        let hit_rect = RectF::new(
-            widget_rect.x + widget_rect.width - thickness - expansion,
-            widget_rect.y,
-            thickness + expansion,
-            track_limit,
-        );
+        let hit_rect = RectF::new(widget_rect.x + widget_rect.width - thickness - expansion, widget_rect.y, thickness + expansion, track_limit);
 
-        ScrollbarLayout {
-            track,
-            thumb,
-            hit_rect,
-        }
+        ScrollbarLayout { track, thumb, hit_rect }
     }
 
     /// Begin drag operation
@@ -367,15 +334,7 @@ impl ScrollbarV {
     /// - `track_bottom`: Bottom of track in global coords
     /// - `thumb_len`: Thumb height in pixels
     /// - `max_scroll`: Maximum scroll offset
-    pub fn begin_drag(
-        &mut self,
-        y: f32,
-        current_scroll: f32,
-        track_top: f32,
-        track_bottom: f32,
-        thumb_len: f32,
-        max_scroll: f32,
-    ) {
+    pub fn begin_drag(&mut self, y: f32, current_scroll: f32, track_top: f32, track_bottom: f32, thumb_len: f32, max_scroll: f32) {
         self.dragging = true;
         self.drag_start_y = y;
         self.drag_start_scroll = current_scroll;
@@ -439,23 +398,23 @@ impl ScrollbarV {
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarH {
     /// Current visual state
-    pub state: ScrollbarState,
+    pub state:             ScrollbarState,
     /// Whether thumb is being dragged
-    pub dragging: bool,
+    pub dragging:          bool,
     /// Drag start position (X coordinate, global)
-    pub drag_start_x: f32,
+    pub drag_start_x:      f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
     /// SPEC-HAL-086 Stage 10: Track left (global coords) at drag start
-    pub drag_track_left: f32,
+    pub drag_track_left:   f32,
     /// SPEC-HAL-086 Stage 10: Track right (global coords) at drag start
-    pub drag_track_right: f32,
+    pub drag_track_right:  f32,
     /// SPEC-HAL-086 Stage 10: Thumb width at drag start
-    pub drag_thumb_len: f32,
+    pub drag_thumb_len:    f32,
     /// SPEC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
-    pub drag_max_scroll: f32,
+    pub drag_max_scroll:   f32,
     /// Configuration
-    pub config: ScrollbarConfig,
+    pub config:            ScrollbarConfig,
 }
 
 impl Default for ScrollbarH {
@@ -467,15 +426,15 @@ impl Default for ScrollbarH {
 impl ScrollbarH {
     pub fn new() -> Self {
         Self {
-            state: ScrollbarState::Normal,
-            dragging: false,
-            drag_start_x: 0.0,
+            state:             ScrollbarState::Normal,
+            dragging:          false,
+            drag_start_x:      0.0,
             drag_start_scroll: 0.0,
-            drag_track_left: 0.0,
-            drag_track_right: 0.0,
-            drag_thumb_len: 0.0,
-            drag_max_scroll: 0.0,
-            config: ScrollbarConfig::default(),
+            drag_track_left:   0.0,
+            drag_track_right:  0.0,
+            drag_thumb_len:    0.0,
+            drag_max_scroll:   0.0,
+            config:            ScrollbarConfig::default(),
         }
     }
 
@@ -497,14 +456,7 @@ impl ScrollbarH {
     /// - `viewport`: Visible viewport width (used for max_scroll calculation)
     /// - `scroll`: Current scroll offset
     #[must_use = "ScrollbarLayout must be used for render and hit-testing"]
-    pub fn layout(
-        &self,
-        widget_rect: RectF,
-        track_limit: f32,
-        content: f32,
-        viewport: f32,
-        scroll: f32,
-    ) -> ScrollbarLayout {
+    pub fn layout(&self, widget_rect: RectF, track_limit: f32, content: f32, viewport: f32, scroll: f32) -> ScrollbarLayout {
         // INV-L1: widget_rect must be local-space (origin at 0,0)
         debug_assert!(
             widget_rect.x == 0.0 && widget_rect.y == 0.0,
@@ -517,65 +469,33 @@ impl ScrollbarH {
         let max_scroll = (content - viewport).max(0.0);
 
         // Track positioned at bottom edge of widget, width limited by track_limit
-        let track = RectF::new(
-            widget_rect.x,
-            widget_rect.y + widget_rect.height - thickness,
-            track_limit,
-            thickness,
-        );
+        let track = RectF::new(widget_rect.x, widget_rect.y + widget_rect.height - thickness, track_limit, thickness);
 
         // Thumb width proportional to track/content ratio (like the old geometry() method)
-        let ratio = if content > 0.0 {
-            (track_limit / content).min(1.0)
-        } else {
-            1.0
-        };
-        let thumb_width = (track_limit * ratio)
-            .max(self.config.min_thumb_size)
-            .min(track_limit);
+        let ratio = if content > 0.0 { (track_limit / content).min(1.0) } else { 1.0 };
+        let thumb_width = (track_limit * ratio).max(self.config.min_thumb_size).min(track_limit);
 
         // Thumb X position based on scroll position
         // FIX C2: Clamp scroll_ratio to [0, 1] to prevent thumb overdraw.
         // Without clamping, transient scroll > max_scroll causes thumb to escape track.
         let available_track = track_limit - thumb_width;
-        let scroll_ratio = if max_scroll > 0.0 {
-            (scroll / max_scroll).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let scroll_ratio = if max_scroll > 0.0 { (scroll / max_scroll).clamp(0.0, 1.0) } else { 0.0 };
         let thumb_x = widget_rect.x + available_track * scroll_ratio;
 
         let thumb = RectF::new(thumb_x, track.y, thumb_width, thickness);
 
         // Hit rect extends upward for easier clicking
         let expansion = self.config.hit_expansion;
-        let hit_rect = RectF::new(
-            widget_rect.x,
-            widget_rect.y + widget_rect.height - thickness - expansion,
-            track_limit,
-            thickness + expansion,
-        );
+        let hit_rect = RectF::new(widget_rect.x, widget_rect.y + widget_rect.height - thickness - expansion, track_limit, thickness + expansion);
 
-        ScrollbarLayout {
-            track,
-            thumb,
-            hit_rect,
-        }
+        ScrollbarLayout { track, thumb, hit_rect }
     }
 
     /// Begin drag operation
     ///
     /// SPEC-HAL-086 Stage 10: Captures full track geometry at drag start
     /// for correct thumb→scroll mapping throughout the drag session.
-    pub fn begin_drag(
-        &mut self,
-        x: f32,
-        current_scroll: f32,
-        track_left: f32,
-        track_right: f32,
-        thumb_len: f32,
-        max_scroll: f32,
-    ) {
+    pub fn begin_drag(&mut self, x: f32, current_scroll: f32, track_left: f32, track_right: f32, thumb_len: f32, max_scroll: f32) {
         self.dragging = true;
         self.drag_start_x = x;
         self.drag_start_scroll = current_scroll;

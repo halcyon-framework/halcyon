@@ -35,18 +35,19 @@
 #[cfg(test)]
 mod tests {
     use super::super::{
-        CancellationReason, CaptureError, CaptureMode, ClickTracker, Event, EventPhase, FocusEvent,
-        FocusManager, FusedInputEvent, GestureArbiter, GestureAxis, GestureCandidate,
-        GestureCandidateId, GestureCommitError, GestureCommitResult, GestureKind, GestureRegistry,
-        GestureSessionId, HitTestResult, ImeEvent, InputPipelinePhase, KeyCode, KeyEvent, KeyState,
-        Modifiers, PointerButton, PointerButtonsState, PointerCapture, PointerCaptureManager,
-        PointerDevice, PointerEvent, PointerEventKind, PointerId, PointerType, RawButtonState,
-        RawInputEvent, ScrollAlign, ScrollIntent, ScrollSource, ShortcutId, ShortcutScope,
-        TextInputEvent, WheelDelta, WindowEvent,
+        CancellationReason, CaptureError, CaptureMode, ClickTracker, Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, GestureArbiter, GestureAxis,
+        GestureCandidate, GestureCandidateId, GestureCommitError, GestureCommitResult, GestureKind, GestureRegistry, GestureSessionId, HitTestResult, ImeEvent,
+        InputPipelinePhase, KeyCode, KeyEvent, KeyState, Modifiers, PointerButton, PointerButtonsState, PointerCapture, PointerCaptureManager, PointerDevice,
+        PointerEvent, PointerEventKind, PointerId, PointerType, RawButtonState, RawInputEvent, ScrollAlign, ScrollIntent, ScrollSource, ShortcutId,
+        ShortcutScope, TextInputEvent, WheelDelta, WindowEvent,
     };
-    use crate::core::math::{Point, RectF};
-    use crate::core::widget_tree::NodeId;
-    use crate::utils::id::TreeWidgetId;
+    use crate::{
+        core::{
+            math::{Point, RectF},
+            widget_tree::NodeId,
+        },
+        utils::id::TreeWidgetId,
+    };
     use std::time::{Duration, Instant};
 
     // ========================================================================

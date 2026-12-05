@@ -1,11 +1,15 @@
 // SPEC-HAL-011: FixedSpacer Widget
 // A simple spacer with fixed dimensions. No children, no events, no painting.
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 /// Fixed-size spacer widget.
 ///
@@ -21,8 +25,8 @@ use crate::utils::id::WidgetInternalId;
 /// tree.add_child(row, Box::new(FixedSpacer::horizontal(50.0)), None, 0);
 /// ```
 pub struct FixedSpacer {
-    id: WidgetInternalId,
-    width: f32,
+    id:     WidgetInternalId,
+    width:  f32,
     height: f32,
 }
 
@@ -59,19 +63,9 @@ impl WidgetDowncast for FixedSpacer {
 }
 
 impl Widget for FixedSpacer {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Return fixed size, clamped to constraints
-        let size = Size::new(
-            self.width
-                .clamp(constraints.min_width, constraints.max_width),
-            self.height
-                .clamp(constraints.min_height, constraints.max_height),
-        );
+        let size = Size::new(self.width.clamp(constraints.min_width, constraints.max_width), self.height.clamp(constraints.min_height, constraints.max_height));
         LayoutResult::fit(size)
     }
 

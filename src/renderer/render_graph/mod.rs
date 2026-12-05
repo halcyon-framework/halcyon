@@ -44,14 +44,10 @@ pub mod topology;
 
 pub use builder::{GraphError, RenderGraphBuilder};
 pub use executor::{
-    BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, PassDrawScope,
-    PipelineBuffers, RenderResources, TargetDrawContext,
+    BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, PassDrawScope, PipelineBuffers, RenderResources, TargetDrawContext,
 };
 pub use graph::RenderGraph;
 pub use pass::{PassExecutionError, PassExecutor, RenderPassNode, RenderPassNodeId};
 pub use passes::{MainPassExecutor, OverlayPassExecutor};
-pub use resources::{
-    AttachmentDesc, AttachmentHandle, AttachmentSize, BufferDesc, BufferHandle, ResourceDescriptor,
-    ResourceRef,
-};
+pub use resources::{AttachmentDesc, AttachmentHandle, AttachmentSize, BufferDesc, BufferHandle, ResourceDescriptor, ResourceRef};
 pub use topology::RenderGraphTopology;

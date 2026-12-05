@@ -31,90 +31,83 @@ pub enum ShapeType {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ShapeVertex {
-    pub position: [f32; 2],
-    pub local_pos: [f32; 2],
-    pub color: [f32; 4],
+    pub position:      [f32; 2],
+    pub local_pos:     [f32; 2],
+    pub color:         [f32; 4],
     /// Circle/Ellipse: center/radius. Line/Polyline: one segment start/end.
-    pub params0: [f32; 4],
+    pub params0:       [f32; 4],
     /// Line/Polyline: `[half_width, halo_radius, halo_intensity, halo_falloff]`.
     /// Ordinary shapes keep the last three lanes at zero. Polylines are expanded
     /// into per-segment vertices by the renderer integration pass.
-    pub params1: [f32; 4],
+    pub params1:       [f32; 4],
     /// Luminous contours: start/end ownership-plane normals. Ordinary shapes use zero.
-    pub params2: [f32; 4],
+    pub params2:       [f32; 4],
     /// Luminous contours: `[core_lift, inner_radius, inner_intensity, front_opacity_boost]`.
-    pub params3: [f32; 4],
+    pub params3:       [f32; 4],
     /// Luminous contours: front gain at the analytic region start/end.
     pub contour_gains: [f32; 2],
-    pub shape_type: u32,
-    _pad: u32,
+    pub shape_type:    u32,
+    _pad:              u32,
 }
 
 impl ShapeVertex {
     pub const ATTRIBUTES: [wgpu::VertexAttribute; 9] = [
         wgpu::VertexAttribute {
-            offset: 0,
+            offset:          0,
             shader_location: 0,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 8,
+            offset:          8,
             shader_location: 1,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 16,
+            offset:          16,
             shader_location: 2,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 32,
+            offset:          32,
             shader_location: 3,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 48,
+            offset:          48,
             shader_location: 4,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 64,
+            offset:          64,
             shader_location: 5,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 80,
+            offset:          80,
             shader_location: 6,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 96,
+            offset:          96,
             shader_location: 7,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 104,
+            offset:          104,
             shader_location: 8,
-            format: wgpu::VertexFormat::Uint32,
+            format:          wgpu::VertexFormat::Uint32,
         },
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &Self::ATTRIBUTES,
         }
     }
 
-    pub fn new(
-        position: [f32; 2],
-        local_pos: [f32; 2],
-        color: [f32; 4],
-        params0: [f32; 4],
-        params1: [f32; 4],
-        shape_type: ShapeType,
-    ) -> Self {
+    pub fn new(position: [f32; 2], local_pos: [f32; 2], color: [f32; 4], params0: [f32; 4], params1: [f32; 4], shape_type: ShapeType) -> Self {
         Self {
             position,
             local_pos,
@@ -158,7 +151,7 @@ impl ShapeVertex {
 /// The pipeline is intentionally narrow: one triangle-list pipeline, one
 /// globals bind group layout, and all shape parameters are per-vertex.
 pub struct ShapePipeline {
-    layout: Option<Arc<wgpu::PipelineLayout>>,
+    layout:   Option<Arc<wgpu::PipelineLayout>>,
     pipeline: Option<wgpu::RenderPipeline>,
 }
 
@@ -172,37 +165,31 @@ impl ShapePipeline {
     ///
     /// # Returns
     /// A ready ShapePipeline instance
-    pub fn new(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        globals_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, globals_layout: &wgpu::BindGroupLayout) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Shape SDF Shader"),
+            label:  Some("Shape SDF Shader"),
             source: wgpu::ShaderSource::Wgsl(SHAPE_SHADER_SRC.into()),
         });
 
-        let layout = Arc::new(
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Shape Pipeline Layout"),
-                bind_group_layouts: &[Some(globals_layout)],
-                immediate_size: 0,
-            }),
-        );
+        let layout = Arc::new(device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label:              Some("Shape Pipeline Layout"),
+            bind_group_layouts: &[Some(globals_layout)],
+            immediate_size:     0,
+        }));
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Shape SDF Pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(ShapeVertex::desc())],
+            label:          Some("Shape SDF Pipeline"),
+            layout:         Some(&layout),
+            vertex:         wgpu::VertexState {
+                module:              &shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(ShapeVertex::desc())],
                 compilation_options: Default::default(),
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
+            fragment:       Some(wgpu::FragmentState {
+                module:              &shader,
+                entry_point:         Some("fs_main"),
+                targets:             &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState {
                         color: wgpu::BlendComponent::OVER,
@@ -212,21 +199,21 @@ impl ShapePipeline {
                 })],
                 compilation_options: Default::default(),
             }),
-            primitive: wgpu::PrimitiveState {
+            primitive:      wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache:          None,
         });
 
         Self {
-            layout: Some(layout),
+            layout:   Some(layout),
             pipeline: Some(pipeline),
         }
     }
@@ -265,7 +252,7 @@ impl ShapePipeline {
 impl Default for ShapePipeline {
     fn default() -> Self {
         Self {
-            layout: None,
+            layout:   None,
             pipeline: None,
         }
     }
@@ -299,23 +286,16 @@ mod tests {
         assert_eq!(
             desc.attributes[8],
             wgpu::VertexAttribute {
-                offset: 104,
+                offset:          104,
                 shader_location: 8,
-                format: wgpu::VertexFormat::Uint32,
+                format:          wgpu::VertexFormat::Uint32,
             }
         );
     }
 
     #[test]
     fn test_shape_vertex_constructor_sets_type_and_padding() {
-        let vertex = ShapeVertex::new(
-            [1.0, 2.0],
-            [3.0, 4.0],
-            [0.25, 0.5, 0.75, 1.0],
-            [5.0, 6.0, 7.0, 8.0],
-            [9.0, 10.0, 11.0, 12.0],
-            ShapeType::Polyline,
-        );
+        let vertex = ShapeVertex::new([1.0, 2.0], [3.0, 4.0], [0.25, 0.5, 0.75, 1.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0], ShapeType::Polyline);
 
         assert_eq!(vertex.position, [1.0, 2.0]);
         assert_eq!(vertex.local_pos, [3.0, 4.0]);

@@ -1,33 +1,36 @@
 //! A small example of a native screen and a button that updates a counter.
 //! Run with `cargo run --example hello_world`.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::appearance::ButtonMaterialPolicy;
-use halcyon::core::composition::{flex, widget};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{EdgeInsets, FlexParams};
-use halcyon::core::widget_tree::{WidgetHandle, WidgetTree};
-use halcyon::prelude::{Button, Flex, Label};
-use std::cell::Cell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        composition::{flex, widget},
+        event::FusedInputEvent,
+        layout::{EdgeInsets, FlexParams},
+        widget_tree::{WidgetHandle, WidgetTree},
+    },
+    prelude::{Button, Flex, Label},
+};
+use std::{cell::Cell, rc::Rc};
 
 fn main() {
     let mut config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
     config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     App::new(config).run(HelloWorld {
-        rebuild: true,
-        clicks: 0,
-        pending_clicks: Rc::new(Cell::new(0)),
-        status: None,
+        rebuild:          true,
+        clicks:           0,
+        pending_clicks:   Rc::new(Cell::new(0)),
+        status:           None,
         displayed_clicks: 0,
     });
 }
 
 struct HelloWorld {
-    rebuild: bool,
-    clicks: u64,
-    pending_clicks: Rc<Cell<u64>>,
-    status: Option<WidgetHandle<Label>>,
+    rebuild:          bool,
+    clicks:           u64,
+    pending_clicks:   Rc<Cell<u64>>,
+    status:           Option<WidgetHandle<Label>>,
     displayed_clicks: u64,
 }
 
@@ -35,19 +38,12 @@ impl Screen for HelloWorld {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let pending_clicks = Rc::clone(&self.pending_clicks);
         let button = Button::with_text("Click me").on_click(move || {
-            pending_clicks.set(
-                pending_clicks
-                    .get()
-                    .checked_add(1)
-                    .expect("pending click count overflow"),
-            );
+            pending_clicks.set(pending_clicks.get().checked_add(1).expect("pending click count overflow"));
         });
         self.displayed_clicks = self.clicks;
         let ((), (), status) = cx
             .mount(flex(
-                Flex::column()
-                    .with_padding(EdgeInsets::all(20.0))
-                    .with_spacing(12.0),
+                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
                 (
                     widget(Label::new("Hello, world!")).with_flex(FlexParams::fixed(24.0)),
                     widget(button).with_flex(FlexParams::fixed(42.0)),
@@ -66,10 +62,7 @@ impl Screen for HelloWorld {
 
     fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
         let pending = self.pending_clicks.replace(0);
-        self.clicks = self
-            .clicks
-            .checked_add(pending)
-            .expect("click count overflow");
+        self.clicks = self.clicks.checked_add(pending).expect("click count overflow");
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {

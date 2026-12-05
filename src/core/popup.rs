@@ -40,13 +40,7 @@ impl PopupInteractionPolicy {
 /// - Horizontally: left-aligned to fit within viewport
 ///
 /// Returns: (popup_rect, opened_above)
-pub fn compute_popup_rect(
-    anchor: RectF,
-    popup_w: f32,
-    popup_h: f32,
-    viewport_w: f32,
-    viewport_h: f32,
-) -> (RectF, bool) {
+pub fn compute_popup_rect(anchor: RectF, popup_w: f32, popup_h: f32, viewport_w: f32, viewport_h: f32) -> (RectF, bool) {
     // Vertical: prefer below, fall back to above
     let below_y = anchor.y + anchor.height;
     let above_y = anchor.y - popup_h;
@@ -59,11 +53,7 @@ pub fn compute_popup_rect(
         (above_y, true)
     } else {
         // Neither fits — pick whichever has more space
-        if (viewport_h - below_y) >= anchor.y {
-            (below_y, false)
-        } else {
-            (above_y, true)
-        }
+        if (viewport_h - below_y) >= anchor.y { (below_y, false) } else { (above_y, true) }
     };
 
     // Horizontal: prefer left-aligned with anchor, shift if clips right edge

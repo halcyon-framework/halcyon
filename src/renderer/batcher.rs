@@ -43,26 +43,25 @@
 //! - Independent of HashMap iteration order
 //! - Stable across multiple runs with identical input
 
-use crate::compositor::{SceneKey, SurfaceId};
-use crate::core::math::{Point, RectF};
-use crate::core::paint::{
-    ControlSubtreeMember, EffectivePaintOrder, LuminousContourAppearance, LuminousContourFronts,
-    visit_luminous_contour_regions,
+use crate::{
+    compositor::{SceneKey, SurfaceId},
+    core::{
+        math::{Point, RectF},
+        paint::{ControlSubtreeMember, EffectivePaintOrder, LuminousContourAppearance, LuminousContourFronts, visit_luminous_contour_regions},
+        scene::{Color, ImageTextureSource, LuminousContourNode, PathNode, SceneNode, TextBackgroundSpan, ZIndex},
+    },
+    renderer::{
+        custom_render_prepare::ImageOccurrenceRecorder,
+        mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode},
+        path::{FillContours, Path, PathDebugMode, PathDraw, PathFillError, PathMesh, StrokeCap, StrokeJoin, StrokeParams},
+        pipelines::shape_pipeline::ShapeType,
+    },
 };
-use crate::core::scene::{
-    Color, ImageTextureSource, LuminousContourNode, PathNode, SceneNode, TextBackgroundSpan, ZIndex,
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    sync::Arc,
 };
-use crate::renderer::custom_render_prepare::ImageOccurrenceRecorder;
-use crate::renderer::mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode};
-use crate::renderer::path::{
-    FillContours, Path, PathDebugMode, PathDraw, PathFillError, PathMesh, StrokeCap, StrokeJoin,
-    StrokeParams,
-};
-use crate::renderer::pipelines::shape_pipeline::ShapeType;
-use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
 // ============================================================================
 // SPEC-R-004 Stage 18: Path Sort Key for Deterministic Ordering
@@ -90,17 +89,17 @@ use std::sync::Arc;
 pub struct PathSortKey {
     pub effective_order: EffectivePaintOrder,
     /// Z-index: primary draw order
-    pub z_index: u32,
+    pub z_index:         u32,
     /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
     /// This comes before clip_id to ensure primitive type ordering is preserved
     /// even when optional primitives (caret) are absent.
-    pub sort_bias: u32,
+    pub sort_bias:       u32,
     /// Clip buffer index: secondary grouping
-    pub clip_id: u32,
+    pub clip_id:         u32,
     /// Stroke flag: 0 = fill, 1 = stroke
-    pub stroke_flag: u32,
+    pub stroke_flag:     u32,
     /// Debug mode as ordinal: 0 = None, 1 = Vertices, 2 = Edges, 3 = Triangles
-    pub debug_mode: u32,
+    pub debug_mode:      u32,
     /// Insertion order: stable tiebreaker
     pub insertion_order: u32,
 }
@@ -110,11 +109,11 @@ impl PathSortKey {
     pub fn from_path_draw(path: &PathDraw) -> Self {
         Self {
             effective_order: path.effective_order(),
-            z_index: path.z_index,
-            sort_bias: path.sort_bias,
-            clip_id: path.clip_id,
-            stroke_flag: path.stroke_flag,
-            debug_mode: Self::debug_mode_ordinal(path.debug),
+            z_index:         path.z_index,
+            sort_bias:       path.sort_bias,
+            clip_id:         path.clip_id,
+            stroke_flag:     path.stroke_flag,
+            debug_mode:      Self::debug_mode_ordinal(path.debug),
             insertion_order: path.insertion_order,
         }
     }
@@ -179,46 +178,34 @@ const MAX_CLIP_STACK_DEPTH: usize = 64;
 pub struct ClipState {
     /// Effective clip rectangle in logical coordinates.
     /// This is the intersection of all clips in the current stack.
-    pub rect: RectF,
+    pub rect:    RectF,
     /// SPEC-R-020 Stage 3: Optional rounded corners for the current clip.
     /// Only the topmost rounded clip in the stack is tracked (no nesting yet).
     pub rounded: Option<crate::core::scene::RoundedCorners>,
     /// Deterministic hash of the clip stack state.
     /// Depends only on stack depth and each rect's exact f32 components.
     /// SPEC-R-020 Stage 3: Also incorporates rounded corner values if present.
-    pub hash: u64,
+    pub hash:    u64,
 }
 
 impl ClipState {
     /// Create a ClipState with no clipping (full viewport).
     pub fn none() -> Self {
         Self {
-            rect: RectF::zero(),
+            rect:    RectF::zero(),
             rounded: None,
-            hash: 0,
+            hash:    0,
         }
     }
 
     /// Create a ClipState from a specific rect and hash.
     pub fn new(rect: RectF, hash: u64) -> Self {
-        Self {
-            rect,
-            rounded: None,
-            hash,
-        }
+        Self { rect, rounded: None, hash }
     }
 
     /// SPEC-R-020 Stage 3: Create a ClipState with rounded corners.
-    pub fn with_rounded(
-        rect: RectF,
-        rounded: Option<crate::core::scene::RoundedCorners>,
-        hash: u64,
-    ) -> Self {
-        Self {
-            rect,
-            rounded,
-            hash,
-        }
+    pub fn with_rounded(rect: RectF, rounded: Option<crate::core::scene::RoundedCorners>, hash: u64) -> Self {
+        Self { rect, rounded, hash }
     }
 
     /// Returns true if this clip state has no effective clipping.
@@ -241,10 +228,10 @@ impl Default for ClipState {
 /// SPEC-R-020 Stage 3: Internal clip stack entry with rect + optional rounded corners.
 #[derive(Debug, Clone, Copy)]
 struct ClipStackEntry {
-    rect: RectF,
+    rect:        RectF,
     // HAL386: original scroll-projected geometry; legacy intersection is unchanged.
     source_rect: RectF,
-    rounded: Option<crate::core::scene::RoundedCorners>,
+    rounded:     Option<crate::core::scene::RoundedCorners>,
 }
 
 // ============================================================================
@@ -294,25 +281,25 @@ pub enum PipelineId {
 /// This ensures batches are strictly grouped by Z-layer first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawBatchKey {
-    pub(crate) modal_band: Option<crate::core::paint::ModalPaintBand>,
+    pub(crate) modal_band:     Option<crate::core::paint::ModalPaintBand>,
     pub control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Z-layer for ordering (batches cannot cross Z boundaries)
     /// SPEC-R-002: Primary sort key - z_layer is always compared first
-    pub z_layer: ZIndex,
+    pub z_layer:               ZIndex,
     /// Hash of the current clip stack state
-    pub clip_hash: u64,
+    pub clip_hash:             u64,
     /// Pipeline type (rect, text, line, image, shape)
-    pub pipeline: PipelineId,
+    pub pipeline:              PipelineId,
     /// Optional texture ID for text/image batches
-    pub texture_id: Option<u64>,
-    pub image_generation: Option<std::num::NonZeroU64>,
+    pub texture_id:            Option<u64>,
+    pub image_generation:      Option<std::num::NonZeroU64>,
     /// SPEC-R-003: Shape type ID for batching different shape types.
     /// 0 = Circle, 1 = Ellipse, 2 = Line, 3 = Polyline.
     ///
     /// INVARIANT: Must be `Some(id)` iff `pipeline == PipelineId::Shape`.
     /// Shape batches MUST be partitioned by type - different shape types
     /// cannot share a batch even with matching clip/z-layer.
-    pub shape_type_id: Option<u8>,
+    pub shape_type_id:         Option<u8>,
 }
 
 impl std::hash::Hash for DrawBatchKey {
@@ -337,11 +324,7 @@ impl Ord for DrawBatchKey {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.effective_order()
             .cmp(&other.effective_order())
-            .then_with(|| {
-                self.control_subtree_order
-                    .is_some()
-                    .cmp(&other.control_subtree_order.is_some())
-            })
+            .then_with(|| self.control_subtree_order.is_some().cmp(&other.control_subtree_order.is_some()))
             .then_with(|| self.clip_hash.cmp(&other.clip_hash))
             .then_with(|| self.pipeline.cmp(&other.pipeline))
             .then_with(|| self.texture_id.cmp(&other.texture_id))
@@ -372,12 +355,7 @@ impl DrawBatchKey {
         EffectivePaintOrder::new(self.z_layer, self.control_subtree_order.clone()).with_modal_band(self.modal_band)
     }
 
-    pub fn new(
-        pipeline: PipelineId,
-        clip_hash: u64,
-        texture_id: Option<u64>,
-        z_layer: ZIndex,
-    ) -> Self {
+    pub fn new(pipeline: PipelineId, clip_hash: u64, texture_id: Option<u64>, z_layer: ZIndex) -> Self {
         Self {
             z_layer,
             control_subtree_order: None,
@@ -408,43 +386,23 @@ impl DrawBatchKey {
     /// SPEC-R-013-v2: Create a key for shadow primitives.
     /// shadow_params_hash groups shadows with identical params into the same batch.
     pub fn shadow(clip_hash: u64, shadow_params_hash: u64, z_layer: ZIndex) -> Self {
-        Self::new(
-            PipelineId::Shadow,
-            clip_hash,
-            Some(shadow_params_hash),
-            z_layer,
-        )
+        Self::new(PipelineId::Shadow, clip_hash, Some(shadow_params_hash), z_layer)
     }
 
     /// SPEC-R-012-v2: Create a key for gradient primitives.
     pub fn gradient(clip_hash: u64, gradient_params_hash: u64, z_layer: ZIndex) -> Self {
-        Self::new(
-            PipelineId::Gradient,
-            clip_hash,
-            Some(gradient_params_hash),
-            z_layer,
-        )
+        Self::new(PipelineId::Gradient, clip_hash, Some(gradient_params_hash), z_layer)
     }
 
     /// SPEC-HAL-272: Batch key for a color-picker SV square.
     /// The parameter hash includes the complete projected SV geometry and hue.
     pub fn color_picker_sv(clip_hash: u64, params_hash: u64, z_layer: ZIndex) -> Self {
-        Self::new(
-            PipelineId::ColorPickerSv,
-            clip_hash,
-            Some(params_hash),
-            z_layer,
-        )
+        Self::new(PipelineId::ColorPickerSv, clip_hash, Some(params_hash), z_layer)
     }
 
     /// SPEC-HAL-278: Batch key for a radial gauge.
     pub fn radial_gauge(clip_hash: u64, param_hash: u64, z_layer: ZIndex) -> Self {
-        Self::new(
-            PipelineId::RadialGauge,
-            clip_hash,
-            Some(param_hash),
-            z_layer,
-        )
+        Self::new(PipelineId::RadialGauge, clip_hash, Some(param_hash), z_layer)
     }
 
     /// SPEC-R-022: Create a key for SDF rounded rect primitives.
@@ -493,20 +451,20 @@ impl BufferRange {
 #[derive(Debug, Clone)]
 pub struct DrawBatch {
     /// Unique ID for this batch
-    pub id: DrawBatchId,
+    pub id:           DrawBatchId,
     /// Key determining batch properties
-    pub key: DrawBatchKey,
+    pub key:          DrawBatchKey,
     /// Range of vertices in the vertex buffer
     pub vertex_range: BufferRange,
     /// Range of indices in the index buffer
-    pub index_range: BufferRange,
+    pub index_range:  BufferRange,
     /// SPEC-R-001 Stage 2: ClipState snapshot for this batch.
     /// Invariant: clip_state.hash == key.clip_hash
-    pub clip_state: ClipState,
+    pub clip_state:   ClipState,
     /// SPEC-HAL-081A: Compositor surface scene_key this batch belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
     /// Typed as SceneKey to guarantee non-zero.
-    pub scene_key: SceneKey,
+    pub scene_key:    SceneKey,
 }
 
 impl DrawBatch {
@@ -514,14 +472,7 @@ impl DrawBatch {
     ///
     /// SPEC-HAL-081A: The scene_key MUST come from the compositor snapshot.
     /// There is no default - the caller must provide the scene_key explicitly.
-    pub fn new(
-        id: DrawBatchId,
-        key: DrawBatchKey,
-        vertex_range: BufferRange,
-        index_range: BufferRange,
-        clip_state: ClipState,
-        scene_key: SceneKey,
-    ) -> Self {
+    pub fn new(id: DrawBatchId, key: DrawBatchKey, vertex_range: BufferRange, index_range: BufferRange, clip_state: ClipState, scene_key: SceneKey) -> Self {
         Self {
             id,
             key,
@@ -542,16 +493,16 @@ impl DrawBatch {
 #[derive(Debug, Clone)]
 pub struct FlatPrimitive {
     /// Batch key for this primitive
-    pub key: DrawBatchKey,
+    pub key:        DrawBatchKey,
     /// Primitive data
-    pub data: PrimitiveData,
+    pub data:       PrimitiveData,
     /// SPEC-R-001 Stage 2: ClipState snapshot at primitive insertion time.
     /// Invariant: clip_state.hash == key.clip_hash
     pub clip_state: ClipState,
     /// SPEC-R-002: Monotonically increasing insertion order key.
     /// Used for deterministic ordering within batches.
     /// NOT part of DrawBatchKey - only used for intra-batch sorting.
-    pub order_key: u32,
+    pub order_key:  u32,
 }
 
 /// Primitive vertex/index data
@@ -559,25 +510,25 @@ pub struct FlatPrimitive {
 pub enum PrimitiveData {
     /// HAL385: an order barrier, not ordinary geometry or an Image binding.
     FrostedGlass {
-        rect: RectF,
-        corners: crate::core::paint::RoundedCorners,
+        rect:       RectF,
+        corners:    crate::core::paint::RoundedCorners,
         appearance: crate::core::paint::FrostedGlassAppearance,
-        ancestor: Option<(RectF,[f32;4])>,
-        ordinal: u64,
-        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        ancestor:   Option<(RectF, [f32; 4])>,
+        ordinal:    u64,
+        node_key:   Option<crate::core::scene_identity::SceneNodeKey>,
     },
     /// HAL386: one ordinal per actual occurrence, never an Image identity/hash.
     AnalyticSurface {
-        rect: RectF,
-        corners: crate::core::paint::RoundedCorners,
+        rect:     RectF,
+        corners:  crate::core::paint::RoundedCorners,
         material: crate::core::paint::SurfaceAnalytic,
         ancestor: Option<(RectF, [f32; 4])>,
-        ordinal: u64,
+        ordinal:  u64,
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
     },
     LocalAmbientGlow {
-        rect: RectF,
-        bounds: RectF,
+        rect:       RectF,
+        bounds:     RectF,
         appearance: crate::core::paint::LocalAmbientGlowAppearance,
     },
     /// Rectangle: 4 vertices, 6 indices
@@ -585,72 +536,68 @@ pub enum PrimitiveData {
     /// Border rectangle: fill + stroke with optional rounded corners.
     /// INV-BORDER-GEOMETRY-01: Border conforms to shape geometry.
     BorderRect {
-        rect: RectF,
-        fill_color: Color,
+        rect:         RectF,
+        fill_color:   Color,
         border_color: Color,
         border_width: f32,
-        radius: f32,
+        radius:       f32,
     },
     /// Rounded rectangle.
     /// SPEC-HAL-085: Routes through rect pipeline with shader-based corner AA.
     /// Shape silhouette is computed in fragment shader, not tessellated geometry.
-    RoundedRect {
-        rect: RectF,
-        color: Color,
-        radius: f32,
-    },
+    RoundedRect { rect: RectF, color: Color, radius: f32 },
     /// Text with optional background spans (selection/caret)
     /// SPEC-EXIT-A1: backgrounds rendered before glyphs via downsample_u sentinel
     Text {
-        binding: Option<crate::core::text_engine::TextBinding>,
-        position: crate::core::math::Point,
-        text: String,
-        font_size: f32,
-        color: Color,
+        binding:     Option<crate::core::text_engine::TextBinding>,
+        position:    crate::core::math::Point,
+        text:        String,
+        font_size:   f32,
+        color:       Color,
         /// SPEC-EXIT-A1: Background spans for selection/caret (rendered with downsample_u < 0)
         backgrounds: Vec<TextBackgroundSpan>,
     },
     /// Image quad
     Image {
-        rect: RectF,
+        rect:       RectF,
         texture_id: u64,
-        uv_rect: RectF,
-        tint: Color,
+        uv_rect:    RectF,
+        tint:       Color,
     },
     // SPEC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
     /// Circle shape
     Circle {
         center: crate::core::math::Point,
         radius: f32,
-        color: Color,
+        color:  Color,
     },
     /// Ellipse shape
     Ellipse {
         center: crate::core::math::Point,
-        radii: crate::core::math::Point,
-        color: Color,
+        radii:  crate::core::math::Point,
+        color:  Color,
     },
     /// Line segment
     Line {
-        a: crate::core::math::Point,
-        b: crate::core::math::Point,
+        a:     crate::core::math::Point,
+        b:     crate::core::math::Point,
         width: f32,
         color: Color,
     },
     /// Polyline (connected line segments)
     Polyline {
         points: Vec<crate::core::math::Point>,
-        width: f32,
-        color: Color,
+        width:  f32,
+        color:  Color,
     },
     /// SPEC-HAL-358: Shared contour geometry plus inline front ranges.
     LuminousContour {
-        points: Arc<[Point]>,
-        core_width: f32,
-        color: Color,
-        appearance: LuminousContourAppearance,
-        fronts: LuminousContourFronts,
-        total_length: f32,
+        points:        Arc<[Point]>,
+        core_width:    f32,
+        color:         Color,
+        appearance:    LuminousContourAppearance,
+        fronts:        LuminousContourFronts,
+        total_length:  f32,
         scroll_offset: (f32, f32),
     },
     /// SPEC-R-013-v2: Shadow effect (drop, inner, ring)
@@ -658,18 +605,14 @@ pub enum PrimitiveData {
         /// Expanded quad rect (includes blur expansion)
         quad_rect: RectF,
         /// Shadow color (premultiplied RGBA)
-        color: Color,
+        color:     Color,
         /// Shadow offset for SDF evaluation
-        offset: (f32, f32),
+        offset:    (f32, f32),
         /// Shadow params for per-batch uniform
-        params: ShadowParamsData,
+        params:    ShadowParamsData,
     },
     /// SPEC-R-012-v2: Gradient-filled rectangle
-    GradientRect {
-        rect: RectF,
-        radius: f32,
-        params: GradientParamsData,
-    },
+    GradientRect { rect: RectF, radius: f32, params: GradientParamsData },
     /// SPEC-HAL-272: Saturation/value square for the color picker.
     /// `rect`   — bounding rect in logical pixels
     /// `hue`    — hue in 0..1
@@ -677,38 +620,38 @@ pub enum PrimitiveData {
     ColorPickerSv { rect: RectF, hue: f32, radius: f32 },
     /// SPEC-HAL-278: Radial gauge arc.
     RadialGauge {
-        rect: RectF,
-        fill: f32,
-        thickness: f32,
-        track_color: [f32; 4],
-        fill_color: [f32; 4],
+        rect:                RectF,
+        fill:                f32,
+        thickness:           f32,
+        track_color:         [f32; 4],
+        fill_color:          [f32; 4],
         fill_color_negative: [f32; 4],
-        start_angle: f32,
-        sweep_angle: f32,
-        origin_fill: f32,
-        mode: u32,
-        fill_style: u32,
-        zone_count: u32,
-        zones: [(f32, f32, [f32; 4]); 4],
-        major_divisions: u32,
-        minor_per_major: u32,
-        tick_length_major: f32,
-        tick_length_minor: f32,
-        tick_color: [f32; 4],
+        start_angle:         f32,
+        sweep_angle:         f32,
+        origin_fill:         f32,
+        mode:                u32,
+        fill_style:          u32,
+        zone_count:          u32,
+        zones:               [(f32, f32, [f32; 4]); 4],
+        major_divisions:     u32,
+        minor_per_major:     u32,
+        tick_length_major:   f32,
+        tick_length_minor:   f32,
+        tick_color:          [f32; 4],
     },
     /// SPEC-R-022: SDF-evaluated rounded rect (fill + optional border).
     /// Shape evaluated analytically in fragment shader — no tessellation.
     SdfRect {
         /// Expanded quad rect (rect + 1px AA padding on each side)
-        quad_rect: RectF,
-        fill_color: Color,
-        border_color: Color,
+        quad_rect:      RectF,
+        fill_color:     Color,
+        border_color:   Color,
         /// Rect center for SDF evaluation (in logical coords)
-        rect_center: (f32, f32),
+        rect_center:    (f32, f32),
         /// Rect half-size for SDF evaluation
         rect_half_size: (f32, f32),
-        radius: f32,
-        border_width: f32,
+        radius:         f32,
+        border_width:   f32,
     },
 }
 
@@ -716,26 +659,29 @@ pub enum PrimitiveData {
 /// Gradients with identical params batch together.
 #[derive(Debug, Clone)]
 pub struct GradientParamsData {
-    pub rect_origin: (f32, f32),
-    pub rect_size: (f32, f32),
-    pub p0: (f32, f32),
-    pub p1: (f32, f32),
+    pub rect_origin:   (f32, f32),
+    pub rect_size:     (f32, f32),
+    pub p0:            (f32, f32),
+    pub p1:            (f32, f32),
     pub corner_radius: f32,
-    pub kind: u32,
-    pub stops: Vec<GradientStopData>,
+    pub kind:          u32,
+    pub stops:         Vec<GradientStopData>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct GradientStopData {
     /// Linear premultiplied RGBA
-    pub color: [f32; 4],
+    pub color:  [f32; 4],
     pub offset: f32,
 }
 
 impl From<&crate::core::paint::ColorStop> for GradientStopData {
     fn from(stop: &crate::core::paint::ColorStop) -> Self {
         let a = stop.color.a;
-        Self { color: [stop.color.r * a, stop.color.g * a, stop.color.b * a, a], offset: stop.offset }
+        Self {
+            color:  [stop.color.r * a, stop.color.g * a, stop.color.b * a, a],
+            offset: stop.offset,
+        }
     }
 }
 
@@ -777,12 +723,12 @@ impl GradientParamsData {
 /// Shadows with identical params batch together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShadowParamsData {
-    pub shape_center: (f32, f32),
+    pub shape_center:    (f32, f32),
     pub shape_half_size: (f32, f32),
-    pub shape_radius: f32,
-    pub sigma: f32,
-    pub mode: u32,
-    pub spread: f32,
+    pub shape_radius:    f32,
+    pub sigma:           f32,
+    pub mode:            u32,
+    pub spread:          f32,
 }
 
 impl ShadowParamsData {
@@ -807,23 +753,23 @@ impl ShadowParamsData {
 #[derive(Debug, Default, Clone)]
 pub struct FrameBatches {
     /// Ordered list of batches (render in order)
-    pub batches: Vec<DrawBatch>,
+    pub batches:                 Vec<DrawBatch>,
     /// Total rect vertex count across all rect batches
-    pub total_vertices: u32,
+    pub total_vertices:          u32,
     /// Total rect index count across all rect batches
-    pub total_indices: u32,
+    pub total_indices:           u32,
     /// SPEC-HAL-263: Total image vertex count across all image batches
-    pub total_image_vertices: u32,
+    pub total_image_vertices:    u32,
     /// SPEC-HAL-263: Total image index count across all image batches
-    pub total_image_indices: u32,
+    pub total_image_indices:     u32,
     /// SPEC-R-004 Stage 12: Path draws for the path pipeline.
     /// These are handled separately from batched primitives because path rendering
     /// uses a different pipeline with tessellated geometry.
-    pub paths: Vec<PathDraw>,
+    pub paths:                   Vec<PathDraw>,
     /// SPEC-R-004 Stage 13: Unique clip rectangles for path rendering.
     /// Index 0 is always the fullscreen clip (no clipping).
     /// PathDraw.clip_id indexes into this array.
-    pub path_clips: Vec<RectF>,
+    pub path_clips:              Vec<RectF>,
     /// Index of first batch with z_layer >= LAYER_OVERLAY (1000).
     /// Batches [0..overlay_start_batch_idx) are underlay (drawn before text).
     /// Batches [overlay_start_batch_idx..] are overlay (drawn after text).
@@ -833,13 +779,13 @@ pub struct FrameBatches {
 impl FrameBatches {
     pub fn new() -> Self {
         Self {
-            batches: Vec::new(),
-            total_vertices: 0,
-            total_indices: 0,
-            total_image_vertices: 0,
-            total_image_indices: 0,
-            paths: Vec::new(),
-            path_clips: Vec::new(),
+            batches:                 Vec::new(),
+            total_vertices:          0,
+            total_indices:           0,
+            total_image_vertices:    0,
+            total_image_indices:     0,
+            paths:                   Vec::new(),
+            path_clips:              Vec::new(),
             overlay_start_batch_idx: 0,
         }
     }
@@ -860,7 +806,7 @@ impl FrameBatches {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LocalAmbientGlowClipRefusal {
-    pub node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    pub node_key:           Option<crate::core::scene_identity::SceneNodeKey>,
     pub rounded_clip_depth: usize,
 }
 
@@ -868,11 +814,11 @@ pub(super) struct LocalAmbientGlowClipRefusal {
 pub(super) enum AnalyticSurfaceRefusal {
     UnsupportedClip {
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
-        depth: usize,
+        depth:    usize,
     },
     InvalidClip {
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
-        depth: usize,
+        depth:    usize,
     },
     InvalidTarget {
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
@@ -891,55 +837,55 @@ pub(super) enum AnalyticSurfaceRefusal {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
-    modal_band: Option<crate::core::paint::ModalPaintBand>,
-    has_bloom: bool,
-    bloom_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)>,
-    frosted_glass_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>,crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)>,
-    frosted_glass_count: usize,
-    analytic_surface_refusal: Option<AnalyticSurfaceRefusal>,
-    analytic_surface_count: usize,
+    modal_band:                 Option<crate::core::paint::ModalPaintBand>,
+    has_bloom:                  bool,
+    bloom_refusal:              Option<(Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)>,
+    frosted_glass_refusal:      Option<(Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)>,
+    frosted_glass_count:        usize,
+    analytic_surface_refusal:   Option<AnalyticSurfaceRefusal>,
+    analytic_surface_count:     usize,
     local_ambient_glow_refusal: Option<LocalAmbientGlowClipRefusal>,
-    control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
+    control_subtree_order:      Option<Arc<[ControlSubtreeMember]>>,
     /// Flattened primitives collected during scene traversal
-    primitives: Vec<FlatPrimitive>,
+    primitives:                 Vec<FlatPrimitive>,
     /// SPEC-R-001: Stack of effective clip rectangles.
     /// Each entry is the intersection of all parent clips up to that point.
     /// SPEC-R-020 Stage 3: Now stores rect + optional rounded corners.
-    clip_stack: Vec<ClipStackEntry>,
+    clip_stack:                 Vec<ClipStackEntry>,
     /// SPEC-R-001: Current clip state (snapshot of stack top + hash).
     /// Updated on every push_clip/pop_clip operation.
-    current_clip_state: ClipState,
+    current_clip_state:         ClipState,
     /// SPEC-HAL-086 Stage 7: Stack of scroll offsets for nested scroll containers.
     /// Each entry is a single scroll container's offset.
-    scroll_offset_stack: Vec<(f32, f32)>,
+    scroll_offset_stack:        Vec<(f32, f32)>,
     /// SPEC-HAL-086 Stage 7: Current cumulative scroll offset (sum of stack).
     /// Applied to all primitive positions during insertion.
-    current_scroll_offset: (f32, f32),
+    current_scroll_offset:      (f32, f32),
     /// Next batch ID
-    next_batch_id: u32,
+    next_batch_id:              u32,
     /// SPEC-R-002: Next order key to assign to primitives.
     /// Incremented after each primitive insertion.
-    next_order_key: u32,
+    next_order_key:             u32,
     /// SPEC-R-004 Stage 18: Next insertion order for path draws.
     /// Incremented after each path insertion for deterministic ordering.
-    next_path_order: u32,
+    next_path_order:            u32,
     /// SPEC-R-004 Stage 12: Accumulated path draws.
     /// Path draws are kept separate from batched primitives because they use
     /// a different pipeline with tessellated geometry.
-    path_draws: Vec<PathDraw>,
+    path_draws:                 Vec<PathDraw>,
     /// SPEC-R-004 Stage 13: Maps ClipState.hash → clip_id for path rendering.
     /// Index 0 is reserved for "no clip" (fullscreen).
-    path_clip_registry: HashMap<u64, u32>,
+    path_clip_registry:         HashMap<u64, u32>,
     /// SPEC-R-004 Stage 13: Ordered list of unique clip rects for path rendering.
     /// Index corresponds to clip_id. Index 0 is fullscreen (placeholder).
-    path_clip_rects: Vec<RectF>,
+    path_clip_rects:            Vec<RectF>,
     /// SPEC-HAL-081A: Current compositor surface scene_key.
     /// All batches and path draws created during this frame will be tagged with this key.
     ///
     /// **Contract Strictness**: This is set via `begin_frame(scene_key)` and is mandatory.
     /// The scene_key MUST come from the compositor snapshot, not from defaults.
     /// The type is non-optional - "unset scene key" is unrepresentable by construction.
-    current_scene_key: SceneKey,
+    current_scene_key:          SceneKey,
 }
 
 impl Batcher {
@@ -951,28 +897,28 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
-            modal_band: None,
-            has_bloom: false,
-            bloom_refusal: None,
-            frosted_glass_refusal: None,
-            frosted_glass_count: 0,
-            control_subtree_order: None,
-            analytic_surface_refusal: None,
-            analytic_surface_count: 0,
+            modal_band:                 None,
+            has_bloom:                  false,
+            bloom_refusal:              None,
+            frosted_glass_refusal:      None,
+            frosted_glass_count:        0,
+            control_subtree_order:      None,
+            analytic_surface_refusal:   None,
+            analytic_surface_count:     0,
             local_ambient_glow_refusal: None,
-            primitives: Vec::new(),
-            clip_stack: Vec::new(),
-            current_clip_state: ClipState::none(),
-            scroll_offset_stack: Vec::new(),
-            current_scroll_offset: (0.0, 0.0),
-            next_batch_id: 0,
-            next_order_key: 0,
-            next_path_order: 0,
-            path_draws: Vec::new(),
-            path_clip_registry: HashMap::new(),
-            path_clip_rects: Vec::new(),
+            primitives:                 Vec::new(),
+            clip_stack:                 Vec::new(),
+            current_clip_state:         ClipState::none(),
+            scroll_offset_stack:        Vec::new(),
+            current_scroll_offset:      (0.0, 0.0),
+            next_batch_id:              0,
+            next_order_key:             0,
+            next_path_order:            0,
+            path_draws:                 Vec::new(),
+            path_clip_registry:         HashMap::new(),
+            path_clip_rects:            Vec::new(),
             // SPEC-HAL-081A: Placeholder - will be overwritten by begin_frame(scene_key)
-            current_scene_key: SceneKey::BASE,
+            current_scene_key:          SceneKey::BASE,
         }
     }
 
@@ -1011,8 +957,8 @@ impl Batcher {
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
         self.has_bloom = false;
         self.bloom_refusal = None;
-        self.frosted_glass_refusal=None;
-        self.frosted_glass_count=0;
+        self.frosted_glass_refusal = None;
+        self.frosted_glass_count = 0;
         self.analytic_surface_refusal = None;
         self.analytic_surface_count = 0;
         self.local_ambient_glow_refusal = None;
@@ -1034,30 +980,12 @@ impl Batcher {
         self.current_scene_key = scene_key;
 
         // SPEC-HAL-163: Debug assertion guarding INV-BATCHER-RESET
-        debug_assert!(
-            self.primitives.is_empty(),
-            "INV-BATCHER-RESET violated: primitives not cleared"
-        );
-        debug_assert!(
-            self.clip_stack.is_empty(),
-            "INV-BATCHER-RESET violated: clip_stack not cleared"
-        );
-        debug_assert!(
-            self.scroll_offset_stack.is_empty(),
-            "INV-BATCHER-RESET violated: scroll_offset_stack not cleared"
-        );
-        debug_assert!(
-            self.path_draws.is_empty(),
-            "INV-BATCHER-RESET violated: path_draws not cleared"
-        );
-        debug_assert!(
-            self.path_clip_registry.is_empty(),
-            "INV-BATCHER-RESET violated: path_clip_registry not cleared"
-        );
-        debug_assert!(
-            self.path_clip_rects.is_empty(),
-            "INV-BATCHER-RESET violated: path_clip_rects not cleared"
-        );
+        debug_assert!(self.primitives.is_empty(), "INV-BATCHER-RESET violated: primitives not cleared");
+        debug_assert!(self.clip_stack.is_empty(), "INV-BATCHER-RESET violated: clip_stack not cleared");
+        debug_assert!(self.scroll_offset_stack.is_empty(), "INV-BATCHER-RESET violated: scroll_offset_stack not cleared");
+        debug_assert!(self.path_draws.is_empty(), "INV-BATCHER-RESET violated: path_draws not cleared");
+        debug_assert!(self.path_clip_registry.is_empty(), "INV-BATCHER-RESET violated: path_clip_registry not cleared");
+        debug_assert!(self.path_clip_rects.is_empty(), "INV-BATCHER-RESET violated: path_clip_rects not cleared");
     }
 
     /// SPEC-HAL-081A: Get the current compositor surface scene_key.
@@ -1096,11 +1024,7 @@ impl Batcher {
                 // HAL386 final rounded-clip admission must return its typed Build
                 // refusal rather than abort before the analytic leaf is visited.
                 // Legacy ClipState intersection/projection is unchanged.
-                rounded.is_some()
-                    || (rect.x.is_finite()
-                        && rect.y.is_finite()
-                        && rect.width.is_finite()
-                        && rect.height.is_finite()),
+                rounded.is_some() || (rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite()),
                 "SPEC-R-001: Clip rect must be finite, got {:?}",
                 rect
             );
@@ -1125,12 +1049,7 @@ impl Batcher {
         if let Some(current) = self.current_clip() {
             let current_area = current.width * current.height;
             let new_area = effective_clip.width * effective_clip.height;
-            debug_assert!(
-                new_area <= current_area + f32::EPSILON,
-                "SPEC-R-001: Push clip must shrink or equal area (was {}, now {})",
-                current_area,
-                new_area
-            );
+            debug_assert!(new_area <= current_area + f32::EPSILON, "SPEC-R-001: Push clip must shrink or equal area (was {}, now {})", current_area, new_area);
         }
 
         // SPEC-R-020 Stage 3: Push clip with optional rounded corners
@@ -1176,12 +1095,7 @@ impl Batcher {
     /// Content is shifted by -offset (scroll moves content up/left).
     fn apply_scroll_to_rect(&self, rect: RectF) -> RectF {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
-        RectF::new(
-            rect.x - scroll_x,
-            rect.y - scroll_y,
-            rect.width,
-            rect.height,
-        )
+        RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height)
     }
 
     /// SPEC-HAL-086 Stage 7: Apply scroll offset to a point.
@@ -1269,10 +1183,7 @@ impl Batcher {
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
-            data: PrimitiveData::Rect {
-                rect: scrolled_rect,
-                color,
-            },
+            data: PrimitiveData::Rect { rect: scrolled_rect, color },
             clip_state,
             order_key,
         });
@@ -1287,15 +1198,7 @@ impl Batcher {
     ///
     /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
     /// When radius > 0, border is rendered as rounded ring (outer - inner).
-    pub fn add_border_rect(
-        &mut self,
-        rect: RectF,
-        fill_color: Color,
-        border_color: Color,
-        border_width: f32,
-        radius: f32,
-        z_index: ZIndex,
-    ) {
+    pub fn add_border_rect(&mut self, rect: RectF, fill_color: Color, border_color: Color, border_width: f32, radius: f32, z_index: ZIndex) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
@@ -1346,12 +1249,7 @@ impl Batcher {
 
         // Expand quad by 1px for AA blending room
         let expand = 1.0;
-        let quad_rect = RectF::new(
-            scrolled_rect.x - expand,
-            scrolled_rect.y - expand,
-            scrolled_rect.width + expand * 2.0,
-            scrolled_rect.height + expand * 2.0,
-        );
+        let quad_rect = RectF::new(scrolled_rect.x - expand, scrolled_rect.y - expand, scrolled_rect.width + expand * 2.0, scrolled_rect.height + expand * 2.0);
 
         let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
         let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
@@ -1418,12 +1316,7 @@ impl Batcher {
 
         // Expand quad by 1px for AA + border outer edge
         let expand = 1.0;
-        let quad_rect = RectF::new(
-            scrolled_rect.x - expand,
-            scrolled_rect.y - expand,
-            scrolled_rect.width + expand * 2.0,
-            scrolled_rect.height + expand * 2.0,
-        );
+        let quad_rect = RectF::new(scrolled_rect.x - expand, scrolled_rect.y - expand, scrolled_rect.width + expand * 2.0, scrolled_rect.height + expand * 2.0);
 
         let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
         let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
@@ -1432,12 +1325,7 @@ impl Batcher {
 
         // Premultiply colors
         let fill_premul = Color::premul(fill_color.r, fill_color.g, fill_color.b, fill_color.a);
-        let border_premul = Color::premul(
-            border_color.r,
-            border_color.g,
-            border_color.b,
-            border_color.a,
-        );
+        let border_premul = Color::premul(border_color.r, border_color.g, border_color.b, border_color.a);
 
         let clip_state = self.clip_state();
         let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
@@ -1511,14 +1399,7 @@ impl Batcher {
     /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
     /// SPEC-R-002: Assigns monotonically increasing order_key.
     /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
-    pub fn add_image(
-        &mut self,
-        rect: RectF,
-        texture_id: u64,
-        uv_rect: RectF,
-        tint: Color,
-        z_index: ZIndex,
-    ) {
+    pub fn add_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: Color, z_index: ZIndex) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::image(clip_state.hash, texture_id, z_index);
@@ -1545,11 +1426,7 @@ impl Batcher {
         z_index: ZIndex,
     ) {
         self.add_image(rect, identity.texture_id(), uv_rect, tint, z_index);
-        self.primitives
-            .last_mut()
-            .expect("new Image primitive")
-            .key
-            .image_generation = Some(identity.generation());
+        self.primitives.last_mut().expect("new Image primitive").key.image_generation = Some(identity.generation());
     }
 
     // SPEC-R-003: Shape primitive methods.
@@ -1559,13 +1436,7 @@ impl Batcher {
     /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
     /// SPEC-R-002: Assigns monotonically increasing order_key.
     /// SPEC-HAL-086 Stage 7: Scroll is applied by add_path.
-    pub fn add_circle(
-        &mut self,
-        center: crate::core::math::Point,
-        radius: f32,
-        color: Color,
-        z_index: ZIndex,
-    ) {
+    pub fn add_circle(&mut self, center: crate::core::math::Point, radius: f32, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || radius <= 0.0 {
             return;
         }
@@ -1586,13 +1457,7 @@ impl Batcher {
     /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
     /// SPEC-R-002: Assigns monotonically increasing order_key.
     /// SPEC-HAL-086 Stage 7: Scroll is applied by add_path.
-    pub fn add_ellipse(
-        &mut self,
-        center: crate::core::math::Point,
-        radii: crate::core::math::Point,
-        color: Color,
-        z_index: ZIndex,
-    ) {
+    pub fn add_ellipse(&mut self, center: crate::core::math::Point, radii: crate::core::math::Point, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || radii.x <= 0.0 || radii.y <= 0.0 {
             return;
         }
@@ -1609,14 +1474,7 @@ impl Batcher {
     }
 
     /// Add a line segment — routed through the path stroke pipeline.
-    pub fn add_line(
-        &mut self,
-        a: crate::core::math::Point,
-        b: crate::core::math::Point,
-        width: f32,
-        color: Color,
-        z_index: ZIndex,
-    ) {
+    pub fn add_line(&mut self, a: crate::core::math::Point, b: crate::core::math::Point, width: f32, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || width <= 0.0 {
             return;
         }
@@ -1636,8 +1494,8 @@ impl Batcher {
         if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
             let path_mesh = PathMesh {
                 vertices: stroke_mesh.vertices,
-                indices: stroke_mesh.indices,
-                bounds: stroke_mesh.bounds,
+                indices:  stroke_mesh.indices,
+                bounds:   stroke_mesh.bounds,
             };
             let color_arr = [color.r, color.g, color.b, color.a];
             let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key());
@@ -1646,13 +1504,7 @@ impl Batcher {
     }
 
     /// Add a polyline — routed through the path stroke pipeline.
-    pub fn add_polyline(
-        &mut self,
-        points: Vec<crate::core::math::Point>,
-        width: f32,
-        color: Color,
-        z_index: ZIndex,
-    ) {
+    pub fn add_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || width <= 0.0 || points.len() < 2 {
             return;
         }
@@ -1674,8 +1526,8 @@ impl Batcher {
         if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
             let path_mesh = PathMesh {
                 vertices: stroke_mesh.vertices,
-                indices: stroke_mesh.indices,
-                bounds: stroke_mesh.bounds,
+                indices:  stroke_mesh.indices,
+                bounds:   stroke_mesh.bounds,
             };
             let color_arr = [color.r, color.g, color.b, color.a];
             let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key());
@@ -1689,21 +1541,17 @@ impl Batcher {
             return;
         }
         let clip_state = self.clip_state();
-        let key = DrawBatchKey::shape(
-            clip_state.hash,
-            ShapeType::LuminousContour as u8,
-            node.z_index(),
-        );
+        let key = DrawBatchKey::shape(clip_state.hash, ShapeType::LuminousContour as u8, node.z_index());
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::LuminousContour {
-                points: node.points().clone(),
-                core_width: node.core_width(),
-                color: node.color(),
-                appearance: node.appearance(),
-                fronts: node.fronts(),
-                total_length: node.total_length(),
+                points:        node.points().clone(),
+                core_width:    node.core_width(),
+                color:         node.color(),
+                appearance:    node.appearance(),
+                fronts:        node.fronts(),
+                total_length:  node.total_length(),
                 scroll_offset: self.current_scroll(),
             },
             clip_state,
@@ -1720,16 +1568,15 @@ impl Batcher {
         if !node.appearance().is_visible() {
             return;
         }
-        if let Some(index) = self.clip_stack.iter().position(|entry| {
-            entry
-                .rounded
-                .is_some_and(|r| r.tl > 0.0 || r.tr > 0.0 || r.bl > 0.0 || r.br > 0.0)
-        }) {
-            self.local_ambient_glow_refusal
-                .get_or_insert(LocalAmbientGlowClipRefusal {
-                    node_key: node.key(),
-                    rounded_clip_depth: index + 1,
-                });
+        if let Some(index) = self
+            .clip_stack
+            .iter()
+            .position(|entry| entry.rounded.is_some_and(|r| r.tl > 0.0 || r.tr > 0.0 || r.bl > 0.0 || r.br > 0.0))
+        {
+            self.local_ambient_glow_refusal.get_or_insert(LocalAmbientGlowClipRefusal {
+                node_key:           node.key(),
+                rounded_clip_depth: index + 1,
+            });
             return;
         }
         let clip_state = self.clip_state();
@@ -1737,11 +1584,7 @@ impl Batcher {
         let rect = self.apply_scroll_to_rect(node.rect());
         let bounds = self.apply_scroll_to_rect(node.bounds());
         self.primitives.push(FlatPrimitive {
-            key: DrawBatchKey::shape(
-                clip_state.hash,
-                ShapeType::LocalAmbientGlow as u8,
-                node.z_index(),
-            ),
+            key: DrawBatchKey::shape(clip_state.hash, ShapeType::LocalAmbientGlow as u8, node.z_index()),
             data: PrimitiveData::LocalAmbientGlow {
                 rect,
                 bounds,
@@ -1760,9 +1603,7 @@ impl Batcher {
     }
 
     // Capture the same original ancestor for normal glass and the optional optical source.
-    fn optical_ancestor(&self, check_rectangular: bool)
-        -> Result<Option<(RectF, [f32; 4])>, crate::renderer::BloomBuildRefusal>
-    {
+    fn optical_ancestor(&self, check_rectangular: bool) -> Result<Option<(RectF, [f32; 4])>, crate::renderer::BloomBuildRefusal> {
         use crate::renderer::BloomBuildRefusal;
         let mut ancestor = None;
         for (i, entry) in self.clip_stack.iter().enumerate() {
@@ -1773,10 +1614,10 @@ impl Batcher {
             let radii = entry.rounded.map(|r| [r.tl, r.tr, r.bl, r.br]).unwrap_or([0.0; 4]);
             let positive = radii.iter().any(|r| *r > 0.0);
             if ![raw.x, raw.y, raw.width, raw.height, raw.right(), raw.bottom()]
-                .into_iter().all(|v| v.is_finite() && v.abs() <= 1_048_576.0)
+                .into_iter()
+                .all(|v| v.is_finite() && v.abs() <= 1_048_576.0)
                 || radii.iter().any(|v| !v.is_finite() || *v < 0.0)
-                || (positive && (raw.width <= 0.0 || raw.height <= 0.0
-                    || radii.iter().any(|v| *v > raw.width.min(raw.height) * 0.5)))
+                || (positive && (raw.width <= 0.0 || raw.height <= 0.0 || radii.iter().any(|v| *v > raw.width.min(raw.height) * 0.5)))
             {
                 return Err(BloomBuildRefusal::InvalidClip { depth: i + 1 });
             }
@@ -1787,10 +1628,11 @@ impl Batcher {
         Ok(ancestor)
     }
 
-    pub(super) fn bloom_admission(&self, surface: crate::compositor::SurfaceId, scale: f32)
-        -> Result<Option<crate::renderer::bloom::BloomOccurrence>,
-            (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)>
-    {
+    pub(super) fn bloom_admission(
+        &self,
+        surface: crate::compositor::SurfaceId,
+        scale: f32,
+    ) -> Result<Option<crate::renderer::bloom::BloomOccurrence>, (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)> {
         if let Some(ref refusal) = self.bloom_refusal {
             return Err(refusal.clone());
         }
@@ -1807,13 +1649,16 @@ impl Batcher {
         let has_bloom = node.material().glass_optics().and_then(|o| o.bloom()).is_some();
         self.has_bloom |= has_bloom;
         let geometry = node.material().validate_geometry(rect, node.corners());
-        if geometry == Ok(false) { return; }
+        if geometry == Ok(false) {
+            return;
+        }
         let margin = node.material().halo_extent() + 2.0 / scale;
         let invalid_target = !scale.is_finite()
             || !(0.25..=8.0).contains(&scale)
             || geometry.is_err()
             || [rect.x - margin, rect.y - margin, rect.right() + margin, rect.bottom() + margin]
-                .into_iter().any(|v| !v.is_finite() || v.abs() > 1_048_576.0);
+                .into_iter()
+                .any(|v| !v.is_finite() || v.abs() > 1_048_576.0);
         if invalid_target {
             if has_bloom {
                 let reason = if geometry == Err(crate::core::paint::AnalyticSurfaceError::UnsupportedBloomOpacity) {
@@ -1844,13 +1689,19 @@ impl Batcher {
             }
         };
         if self.current_clip().is_some_and(|c| c.width <= 0.0 || c.height <= 0.0) {
-            if has_bloom { self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry)); }
+            if has_bloom {
+                self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry));
+            }
             return;
         }
         // Bound both the ordinal and counter even while rejecting a larger scene.
-        if self.analytic_surface_count > 512 { return; }
+        if self.analytic_surface_count > 512 {
+            return;
+        }
         self.analytic_surface_count += 1;
-        if self.analytic_surface_count > 512 { return; }
+        if self.analytic_surface_count > 512 {
+            return;
+        }
         let ordinal = self.analytic_surface_count as u64;
         let clip_state = self.clip_state();
         let order_key = self.next_order_key();
@@ -1870,14 +1721,15 @@ impl Batcher {
     }
 
     fn add_frosted_glass(&mut self, node: &crate::core::scene::FrostedGlassNode) {
-        use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal as Refusal;
-        use crate::renderer::BloomBuildRefusal as Bloom;
+        use crate::renderer::{BloomBuildRefusal as Bloom, draw_plan_builder::FrostedGlassBuildRefusal as Refusal};
         let rect = self.apply_scroll_to_rect(node.rect());
         let key = node.key();
         let has_bloom = node.appearance().glass_optics().and_then(|o| o.bloom()).is_some();
         self.has_bloom |= has_bloom;
         let geometry = node.appearance().validate_geometry(rect, node.corners());
-        if geometry == Ok(false) { return; }
+        if geometry == Ok(false) {
+            return;
+        }
         if geometry.is_err() {
             if has_bloom {
                 let reason = if geometry == Err(crate::core::paint::FrostedGlassError::UnsupportedBloomOpacity) {
@@ -1898,43 +1750,67 @@ impl Batcher {
                 return;
             }
             Err(reason) => {
-                self.frosted_glass_refusal.get_or_insert((key, match reason {
-                    Bloom::InvalidClip { depth } => Refusal::InvalidClip { depth },
-                    Bloom::UnsupportedClip { depth } => Refusal::UnsupportedClip { depth },
-                    _ => unreachable!("optical ancestor refusal"),
-                }));
+                self.frosted_glass_refusal.get_or_insert((
+                    key,
+                    match reason {
+                        Bloom::InvalidClip { depth } => Refusal::InvalidClip { depth },
+                        Bloom::UnsupportedClip { depth } => Refusal::UnsupportedClip { depth },
+                        _ => unreachable!("optical ancestor refusal"),
+                    },
+                ));
                 return;
             }
         };
         if self.current_clip().is_some_and(|r| r.width <= 0.0 || r.height <= 0.0) {
-            if has_bloom { self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry)); }
+            if has_bloom {
+                self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry));
+            }
             return;
         }
         self.frosted_glass_count = self.frosted_glass_count.saturating_add(1).min(17);
-        if self.frosted_glass_count > 16 { return; }
+        if self.frosted_glass_count > 16 {
+            return;
+        }
         let ordinal = self.frosted_glass_count as u64;
         let clip_state = self.clip_state();
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key: DrawBatchKey::new(PipelineId::FrostedGlass, clip_state.hash, Some(ordinal), node.z_index()),
             data: PrimitiveData::FrostedGlass {
-                rect, corners: node.corners(), appearance: node.appearance().clone(), ancestor, ordinal, node_key: key,
+                rect,
+                corners: node.corners(),
+                appearance: node.appearance().clone(),
+                ancestor,
+                ordinal,
+                node_key: key,
             },
             clip_state,
             order_key,
         });
     }
 
-    pub(crate) fn frosted_glass_admission(&self)->Result<usize,(Option<crate::core::scene_identity::SceneNodeKey>,crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)> {
+    pub(crate) fn frosted_glass_admission(
+        &self,
+    ) -> Result<usize, (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)> {
         use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal;
-        if let Some(ref error)=self.frosted_glass_refusal {return Err(error.clone());}
+        if let Some(ref error) = self.frosted_glass_refusal {
+            return Err(error.clone());
+        }
         // INV-385-ORDER: no same-effective-order item can move across a marker.
-        for (index,p) in self.primitives.iter().enumerate() {
-            let PrimitiveData::FrostedGlass{node_key,..}=&p.data else {continue};
-            let order=p.key.effective_order();
-            if self.primitives.iter().enumerate().any(|(i,other)|i!=index && other.key.effective_order()==order)
-                || self.path_draws.iter().any(|path|!path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty() && path.effective_order()==order) {
-                return Err((*node_key,FrostedGlassBuildRefusal::AmbiguousOrder));
+        for (index, p) in self.primitives.iter().enumerate() {
+            let PrimitiveData::FrostedGlass { node_key, .. } = &p.data else { continue };
+            let order = p.key.effective_order();
+            if self
+                .primitives
+                .iter()
+                .enumerate()
+                .any(|(i, other)| i != index && other.key.effective_order() == order)
+                || self
+                    .path_draws
+                    .iter()
+                    .any(|path| !path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty() && path.effective_order() == order)
+            {
+                return Err((*node_key, FrostedGlassBuildRefusal::AmbiguousOrder));
             }
         }
         Ok(self.frosted_glass_count)
@@ -2027,13 +1903,7 @@ impl Batcher {
     }
 
     /// SPEC-R-012-v2: Add a gradient rect primitive.
-    pub fn add_gradient_rect(
-        &mut self,
-        rect: RectF,
-        radius: f32,
-        gradient: &crate::core::paint::GradientDef,
-        z_index: ZIndex,
-    ) {
+    pub fn add_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: &crate::core::paint::GradientDef, z_index: ZIndex) {
         use crate::core::paint;
 
         let scrolled_rect = self.apply_scroll_to_rect(rect);
@@ -2044,11 +1914,7 @@ impl Batcher {
         };
 
         // Color is already linear; premultiply exactly once for interpolation.
-        let stops: Vec<GradientStopData> = gradient
-            .stops
-            .iter()
-            .map(GradientStopData::from)
-            .collect();
+        let stops: Vec<GradientStopData> = gradient.stops.iter().map(GradientStopData::from).collect();
 
         let params = GradientParamsData {
             rect_origin: (scrolled_rect.x, scrolled_rect.y),
@@ -2078,14 +1944,7 @@ impl Batcher {
     }
 
     /// SPEC-HAL-272: Add a color picker SV area primitive.
-    pub fn add_color_picker_sv(
-        &mut self,
-        rect: RectF,
-        hue: f32,
-        radius: f32,
-        z_index: ZIndex,
-        scene_key: Option<crate::core::scene_identity::SceneNodeKey>,
-    ) {
+    pub fn add_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: ZIndex, scene_key: Option<crate::core::scene_identity::SceneNodeKey>) {
         let _ = scene_key;
         let rect = self.apply_scroll_to_rect(rect);
         let clip_hash = self.clip_state().hash;
@@ -2129,35 +1988,19 @@ impl Batcher {
         let clip_hash = self.clip_state().hash;
         let param_hash = {
             let mut h = fill.to_bits() as u64;
-            h = h
-                .wrapping_mul(0x517cc1b727220a95)
-                .wrapping_add(thickness.to_bits() as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(thickness.to_bits() as u64);
             for &c in &track_color {
-                h = h
-                    .wrapping_mul(0x517cc1b727220a95)
-                    .wrapping_add(c.to_bits() as u64);
+                h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(c.to_bits() as u64);
             }
             for &c in &fill_color {
-                h = h
-                    .wrapping_mul(0x517cc1b727220a95)
-                    .wrapping_add(c.to_bits() as u64);
+                h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(c.to_bits() as u64);
             }
-            h = h
-                .wrapping_mul(0x517cc1b727220a95)
-                .wrapping_add(start_angle.to_bits() as u64);
-            h = h
-                .wrapping_mul(0x517cc1b727220a95)
-                .wrapping_add(sweep_angle.to_bits() as u64);
-            h = h
-                .wrapping_mul(0x517cc1b727220a95)
-                .wrapping_add(origin_fill.to_bits() as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(start_angle.to_bits() as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(sweep_angle.to_bits() as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(origin_fill.to_bits() as u64);
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(mode as u64);
-            h = h
-                .wrapping_mul(0x517cc1b727220a95)
-                .wrapping_add(fill_style as u64);
-            h = h
-                .wrapping_mul(0x517cc1b727220a95)
-                .wrapping_add(zone_count as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(fill_style as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(zone_count as u64);
             h
         };
         let key = DrawBatchKey::radial_gauge(clip_hash, param_hash, z_index);
@@ -2265,12 +2108,7 @@ impl Batcher {
         }
         // Stage 19: Bounds in scroll-adjusted space (matches transform).
         let mesh_bounds = path_draw.mesh.bounds;
-        path_draw.bounds = RectF::new(
-            mesh_bounds.x - scroll_x,
-            mesh_bounds.y - scroll_y,
-            mesh_bounds.width,
-            mesh_bounds.height,
-        );
+        path_draw.bounds = RectF::new(mesh_bounds.x - scroll_x, mesh_bounds.y - scroll_y, mesh_bounds.width, mesh_bounds.height);
         // SPEC-HAL-081A: scene_key is now required at PathDraw construction (typed SceneKey)
         self.path_draws.push(path_draw);
     }
@@ -2282,13 +2120,7 @@ impl Batcher {
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can drive scene flattening. External code
     /// must go through the compositor → DrawPlanBuilder path.
-    pub(super) fn flatten_scene(
-        &mut self,
-        nodes: &[SceneNode],
-        mesh_cache: &mut MeshCache,
-        scale_factor: f32,
-        current_frame: u64,
-    ) {
+    pub(super) fn flatten_scene(&mut self, nodes: &[SceneNode], mesh_cache: &mut MeshCache, scale_factor: f32, current_frame: u64) {
         let mut target = None;
         for node in nodes {
             self.flatten_node(node, mesh_cache, scale_factor, current_frame, &mut target);
@@ -2322,11 +2154,7 @@ impl Batcher {
 
         FillContours::validate_scale(scale_factor)?;
         let mut contours = node.path.flatten_fill()?;
-        let snap_mode = if node.is_stroke {
-            PixelSnapMode::Edge
-        } else {
-            PixelSnapMode::Center
-        };
+        let snap_mode = if node.is_stroke { PixelSnapMode::Edge } else { PixelSnapMode::Center };
         let key = MeshCacheKey {
             path_hash: node.path.content_hash(),
             render_width_q: MeshCacheKey::quantize_size(contours.bounds.width),
@@ -2364,18 +2192,14 @@ impl Batcher {
     ) {
         let first_primitive = self.primitives.len();
         let first_path = self.path_draws.len();
-        let is_container = matches!(
-            node,
-            SceneNode::RetainedFragment(_)
-                | SceneNode::Clip(_)
-                | SceneNode::Scroll(_)
-                | SceneNode::Layer(_)
-        );
+        let is_container = matches!(node, SceneNode::RetainedFragment(_) | SceneNode::Clip(_) | SceneNode::Scroll(_) | SceneNode::Layer(_));
         match node {
             SceneNode::RetainedFragment(fragment) => {
                 let enclosing = self.control_subtree_order.clone();
                 let enclosing_band = self.modal_band;
-                if let Some(band) = fragment.modal_band { self.modal_band = Some(band); }
+                if let Some(band) = fragment.modal_band {
+                    self.modal_band = Some(band);
+                }
                 if let Some(member) = fragment.control_subtree_member {
                     let mut members = enclosing.as_deref().unwrap_or(&[]).to_vec();
                     members.push(member);
@@ -2442,20 +2266,12 @@ impl Batcher {
                 );
             }
             SceneNode::Image(image_node) => match image_node.texture_source {
-                ImageTextureSource::Registered(texture_id) => self.add_image(
-                    image_node.rect,
-                    texture_id,
-                    image_node.uv_rect,
-                    image_node.tint,
-                    image_node.z_index,
-                ),
-                ImageTextureSource::Admitted(identity) => self.add_admitted_image(
-                    image_node.rect,
-                    identity,
-                    image_node.uv_rect,
-                    image_node.tint,
-                    image_node.z_index,
-                ),
+                ImageTextureSource::Registered(texture_id) => {
+                    self.add_image(image_node.rect, texture_id, image_node.uv_rect, image_node.tint, image_node.z_index)
+                }
+                ImageTextureSource::Admitted(identity) => {
+                    self.add_admitted_image(image_node.rect, identity, image_node.uv_rect, image_node.tint, image_node.z_index)
+                }
                 ImageTextureSource::TargetBound(id) => {
                     let Some((surface, recorder)) = target.as_mut() else {
                         return;
@@ -2464,21 +2280,12 @@ impl Batcher {
                         return;
                     };
                     let binding = resolved.binding();
-                    self.add_image(
-                        image_node.rect,
-                        binding.texture_id(),
-                        image_node.uv_rect,
-                        image_node.tint,
-                        image_node.z_index,
-                    );
+                    self.add_image(image_node.rect, binding.texture_id(), image_node.uv_rect, image_node.tint, image_node.z_index);
                     if let Some(primitive) = self.primitives.get_mut(first_primitive) {
                         if binding.canonical_over_neutral() {
                             primitive.key.pipeline = PipelineId::CanonicalOverNeutral;
                         }
-                        primitive.key.control_subtree_order = Self::subtree_order_at_z(
-                            primitive.key.z_layer,
-                            &self.control_subtree_order,
-                        );
+                        primitive.key.control_subtree_order = Self::subtree_order_at_z(primitive.key.z_layer, &self.control_subtree_order);
                         primitive.key.modal_band = self.modal_band;
                         resolved.record_inserted(scale_factor, primitive);
                     }
@@ -2512,37 +2319,16 @@ impl Batcher {
             }
             // SPEC-R-003: Shape primitives route through the path fill/stroke pipeline.
             SceneNode::Circle(circle_node) => {
-                self.add_circle(
-                    circle_node.center,
-                    circle_node.radius,
-                    circle_node.color,
-                    circle_node.z_index,
-                );
+                self.add_circle(circle_node.center, circle_node.radius, circle_node.color, circle_node.z_index);
             }
             SceneNode::Ellipse(ellipse_node) => {
-                self.add_ellipse(
-                    ellipse_node.center,
-                    ellipse_node.radii,
-                    ellipse_node.color,
-                    ellipse_node.z_index,
-                );
+                self.add_ellipse(ellipse_node.center, ellipse_node.radii, ellipse_node.color, ellipse_node.z_index);
             }
             SceneNode::Line(line_node) => {
-                self.add_line(
-                    line_node.a,
-                    line_node.b,
-                    line_node.width,
-                    line_node.color,
-                    line_node.z_index,
-                );
+                self.add_line(line_node.a, line_node.b, line_node.width, line_node.color, line_node.z_index);
             }
             SceneNode::Polyline(polyline_node) => {
-                self.add_polyline(
-                    polyline_node.points.clone(),
-                    polyline_node.width,
-                    polyline_node.color,
-                    polyline_node.z_index,
-                );
+                self.add_polyline(polyline_node.points.clone(), polyline_node.width, polyline_node.color, polyline_node.z_index);
             }
             SceneNode::LuminousContour(node) => self.add_luminous_contour(node),
             SceneNode::LocalAmbientGlow(node) => self.add_local_ambient_glow(node),
@@ -2551,18 +2337,8 @@ impl Batcher {
             // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
                 // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
-                let color = [
-                    path_node.color.r,
-                    path_node.color.g,
-                    path_node.color.b,
-                    path_node.color.a,
-                ];
-                let (mesh, debug_contours) = match Self::resolve_path_mesh(
-                    path_node,
-                    mesh_cache,
-                    scale_factor,
-                    current_frame,
-                ) {
+                let color = [path_node.color.r, path_node.color.g, path_node.color.b, path_node.color.a];
+                let (mesh, debug_contours) = match Self::resolve_path_mesh(path_node, mesh_cache, scale_factor, current_frame) {
                     Ok(geometry) => geometry,
                     Err(error) => {
                         tracing::error!(%error, rule = ?path_node.fill_rule, scale_factor, "path fill refused");
@@ -2644,36 +2420,24 @@ impl Batcher {
         if !is_container {
             for primitive in &mut self.primitives[first_primitive..] {
                 primitive.key.modal_band = self.modal_band;
-                primitive.key.control_subtree_order =
-                    Self::subtree_order_at_z(primitive.key.z_layer, &self.control_subtree_order);
+                primitive.key.control_subtree_order = Self::subtree_order_at_z(primitive.key.z_layer, &self.control_subtree_order);
             }
             for path in &mut self.path_draws[first_path..] {
                 path.modal_band = self.modal_band;
-                path.control_subtree_order =
-                    Self::subtree_order_at_z(path.z_index, &self.control_subtree_order);
+                path.control_subtree_order = Self::subtree_order_at_z(path.z_index, &self.control_subtree_order);
             }
         }
     }
 
-    fn subtree_order_at_z(
-        z_index: u32,
-        order: &Option<Arc<[ControlSubtreeMember]>>,
-    ) -> Option<Arc<[ControlSubtreeMember]>> {
-        (z_index < crate::core::paint::LAYER_OVERLAY)
-            .then(|| order.clone())
-            .flatten()
+    fn subtree_order_at_z(z_index: u32, order: &Option<Arc<[ControlSubtreeMember]>>) -> Option<Arc<[ControlSubtreeMember]>> {
+        (z_index < crate::core::paint::LAYER_OVERLAY).then(|| order.clone()).flatten()
     }
 
     /// SPEC-R-004 Stage 17: Emit debug overlay primitives for path visualization.
     ///
     /// This emits additional primitives (rects for vertices, lines for edges/triangles)
     /// purely through existing CPU-side batching. No GPU code touched.
-    fn emit_path_debug_overlays(
-        &mut self,
-        mesh: &crate::renderer::path::PathMesh,
-        mode: PathDebugMode,
-        contours: Option<&FillContours>,
-    ) {
+    fn emit_path_debug_overlays(&mut self, mesh: &crate::renderer::path::PathMesh, mode: PathDebugMode, contours: Option<&FillContours>) {
         use crate::core::math::Point;
 
         // Debug overlay color: bright magenta for visibility
@@ -2697,13 +2461,7 @@ impl Batcher {
             PathDebugMode::Edges => {
                 if let Some(contours) = contours {
                     for ([ax, ay], [bx, by]) in contours.edges() {
-                        self.add_line(
-                            Point::new(ax, ay),
-                            Point::new(bx, by),
-                            1.0,
-                            debug_color,
-                            debug_z,
-                        );
+                        self.add_line(Point::new(ax, ay), Point::new(bx, by), 1.0, debug_color, debug_z);
                     }
                 } else {
                     // Supplied meshes retain their vertex-sequence diagnostic.
@@ -2763,11 +2521,7 @@ impl Batcher {
         // This ensures deterministic draw order regardless of scene graph traversal order.
         // Full key comparison ensures batches appear in DrawBatchKey order (z_layer first).
         // order_key is the tiebreaker within identical keys (preserves insertion order).
-        self.primitives.sort_by(|a, b| {
-            a.key
-                .cmp(&b.key)
-                .then_with(|| a.order_key.cmp(&b.order_key))
-        });
+        self.primitives.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.order_key.cmp(&b.order_key)));
 
         let mut frame = FrameBatches::new();
         let mut current_batch: Option<BatchBuilder> = None;
@@ -2808,29 +2562,17 @@ impl Batcher {
                 // SPEC-R-001 Stage 2: Use ClipState from primitive
                 // SPEC-HAL-081A: Pass validated scene_key from compositor
                 let (v_start, i_start) = match prim.key.pipeline {
-                    PipelineId::Image | PipelineId::CanonicalOverNeutral => {
-                        (image_vertex_offset, image_index_offset)
-                    }
+                    PipelineId::Image | PipelineId::CanonicalOverNeutral => (image_vertex_offset, image_index_offset),
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
                     PipelineId::Gradient => (gradient_vertex_offset, gradient_index_offset),
                     PipelineId::AnalyticSurface => (analytic_vertex_offset, analytic_index_offset),
-                    PipelineId::ColorPickerSv => {
-                        (color_picker_sv_vertex_offset, color_picker_sv_index_offset)
-                    }
-                    PipelineId::RadialGauge => {
-                        (radial_gauge_vertex_offset, radial_gauge_index_offset)
-                    }
+                    PipelineId::ColorPickerSv => (color_picker_sv_vertex_offset, color_picker_sv_index_offset),
+                    PipelineId::RadialGauge => (radial_gauge_vertex_offset, radial_gauge_index_offset),
                     PipelineId::SdfRect => (sdf_rect_vertex_offset, sdf_rect_index_offset),
                     PipelineId::Shape => (shape_vertex_offset, shape_index_offset),
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
-                current_batch = Some(BatchBuilder::new(
-                    prim.key.clone(),
-                    prim.clip_state,
-                    v_start,
-                    i_start,
-                    self.current_scene_key,
-                ));
+                current_batch = Some(BatchBuilder::new(prim.key.clone(), prim.clip_state, v_start, i_start, self.current_scene_key));
             }
 
             // Add primitive to current batch, advancing pipeline-appropriate offset
@@ -2912,8 +2654,7 @@ impl Batcher {
                 // If same z_index, sort_bias must be <= (non-decreasing)
                 if a.effective_order() == b.effective_order() {
                     debug_assert!(
-                        a.sort_bias <= b.sort_bias
-                            || (a.sort_bias == b.sort_bias && a.clip_id <= b.clip_id),
+                        a.sort_bias <= b.sort_bias || (a.sort_bias == b.sort_bias && a.clip_id <= b.clip_id),
                         "INV-PATH-ORDER-STABILITY: paths with same z_index must be sorted by sort_bias. \
                          z={} but sort_bias {} > {}",
                         a.z_index,
@@ -2986,25 +2727,19 @@ fn ellipse_path(center: Point, rx: f32, ry: f32) -> Path {
 /// SPEC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
 /// SPEC-HAL-081A: Carries scene_key for compositor surface routing.
 struct BatchBuilder {
-    key: DrawBatchKey,
-    clip_state: ClipState,
+    key:          DrawBatchKey,
+    clip_state:   ClipState,
     vertex_start: u32,
-    index_start: u32,
+    index_start:  u32,
     vertex_count: u32,
-    index_count: u32,
+    index_count:  u32,
     /// SPEC-HAL-081A: Compositor surface scene_key for this batch.
     /// Typed as SceneKey to guarantee non-zero.
-    scene_key: SceneKey,
+    scene_key:    SceneKey,
 }
 
 impl BatchBuilder {
-    fn new(
-        key: DrawBatchKey,
-        clip_state: ClipState,
-        vertex_start: u32,
-        index_start: u32,
-        scene_key: SceneKey,
-    ) -> Self {
+    fn new(key: DrawBatchKey, clip_state: ClipState, vertex_start: u32, index_start: u32, scene_key: SceneKey) -> Self {
         Self {
             key,
             clip_state,
@@ -3041,7 +2776,7 @@ impl BatchBuilder {
 /// Calculate vertex and index count for a primitive
 pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
-        PrimitiveData::FrostedGlass {..} => (0,0),
+        PrimitiveData::FrostedGlass { .. } => (0, 0),
         PrimitiveData::LocalAmbientGlow { .. } => (4, 6),
         PrimitiveData::AnalyticSurface { .. } => (4, 6),
         PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
@@ -3065,20 +2800,16 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
             (segment_count * 4, segment_count * 6)
         }
         PrimitiveData::LuminousContour {
-            points,
-            fronts,
-            total_length,
-            ..
+            points, fronts, total_length, ..
         } => {
-            let segment_count =
-                visit_luminous_contour_regions(points, *total_length, fronts, |_| {});
+            let segment_count = visit_luminous_contour_regions(points, *total_length, fronts, |_| {});
             (segment_count * 4, segment_count * 6)
         }
-        PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
-        PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
+        PrimitiveData::Shadow { .. } => (4, 6),        // One quad per shadow
+        PrimitiveData::GradientRect { .. } => (4, 6),  // One quad per gradient rect
         PrimitiveData::ColorPickerSv { .. } => (4, 6), // SPEC-HAL-272: One quad per SV square
-        PrimitiveData::RadialGauge { .. } => (4, 6), // SPEC-HAL-278: One quad per gauge
-        PrimitiveData::SdfRect { .. } => (4, 6), // SPEC-R-022: One quad per SDF rect
+        PrimitiveData::RadialGauge { .. } => (4, 6),   // SPEC-HAL-278: One quad per gauge
+        PrimitiveData::SdfRect { .. } => (4, 6),       // SPEC-R-022: One quad per SDF rect
     }
 }
 
@@ -3096,11 +2827,7 @@ mod tests {
     use crate::renderer::path::FillRule;
 
     fn debug_path_draw_count(batcher: &Batcher) -> usize {
-        batcher
-            .path_draws()
-            .iter()
-            .filter(|path| path.color == [1.0, 0.0, 1.0, 1.0])
-            .count()
+        batcher.path_draws().iter().filter(|path| path.color == [1.0, 0.0, 1.0, 1.0]).count()
     }
 
     fn first_sdf_rect_metrics(batcher: &Batcher) -> (RectF, (f32, f32), (f32, f32), f32) {
@@ -3146,12 +2873,7 @@ mod tests {
     fn test_r001_native_nested_clip_same_rect() {
         use crate::core::scene::RoundedCorners;
 
-        let rect = RectF::new(
-            f32::from_bits(0x4515f513),
-            f32::from_bits(0x4532533c),
-            f32::from_bits(0x42893387),
-            f32::from_bits(0x42d6f831),
-        );
+        let rect = RectF::new(f32::from_bits(0x4515f513), f32::from_bits(0x4532533c), f32::from_bits(0x42893387), f32::from_bits(0x42d6f831));
         let rounded = RoundedCorners {
             tl: 4.0,
             tr: 8.0,
@@ -3180,24 +2902,13 @@ mod tests {
         let content = RectF::new(rect.x + 32.0, rect.y + 44.0, rect.width, rect.height);
         batcher.push_clip(content, Some(rounded));
         let child = batcher.clip_state();
-        let expected = RectF::new(
-            rect.x + 24.0,
-            rect.y + 32.0,
-            rect.width - 24.0,
-            rect.height - 32.0,
-        );
+        let expected = RectF::new(rect.x + 24.0, rect.y + 32.0, rect.width - 24.0, rect.height - 32.0);
         assert_eq!(child.rect, expected);
         assert_eq!(child.rounded, Some(rounded));
         assert!(child.rect.width <= rect.width && child.rect.height <= rect.height);
         assert!(child.rect.width * child.rect.height <= rect.width * rect.height);
-        assert!(
-            f64::from(child.rect.x) + f64::from(child.rect.width)
-                <= f64::from(rect.x) + f64::from(rect.width)
-        );
-        assert!(
-            f64::from(child.rect.y) + f64::from(child.rect.height)
-                <= f64::from(rect.y) + f64::from(rect.height)
-        );
+        assert!(f64::from(child.rect.x) + f64::from(child.rect.width) <= f64::from(rect.x) + f64::from(rect.width));
+        assert!(f64::from(child.rect.y) + f64::from(child.rect.height) <= f64::from(rect.y) + f64::from(rect.height));
         assert!(f64::from(child.rect.x) >= f64::from(content.x) - 8.0);
         assert!(f64::from(child.rect.y) >= f64::from(content.y) - 12.0);
         batcher.add_rect(content, Color::WHITE, 1);
@@ -3219,10 +2930,7 @@ mod tests {
 
         batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
         batcher.push_clip(RectF::new(50.0, 50.0, 100.0, 100.0), None);
-        assert_eq!(
-            batcher.current_clip(),
-            Some(RectF::new(50.0, 50.0, 50.0, 50.0))
-        );
+        assert_eq!(batcher.current_clip(), Some(RectF::new(50.0, 50.0, 50.0, 50.0)));
         batcher.add_rect(RectF::new(50.0, 50.0, 1.0, 1.0), Color::WHITE, 2);
         batcher.pop_clip();
         batcher.pop_clip();
@@ -3301,27 +3009,19 @@ mod tests {
         builder.push_line(start, end, 3.0, green, 1, None);
         builder.push_polyline(points.clone(), 2.0, blue, 1, None);
         let scene = builder.build();
-        let [SceneNode::Circle(circle), SceneNode::Ellipse(ellipse), SceneNode::Line(line), SceneNode::Polyline(polyline)] =
-            scene.root.as_slice()
+        let [
+            SceneNode::Circle(circle),
+            SceneNode::Ellipse(ellipse),
+            SceneNode::Line(line),
+            SceneNode::Polyline(polyline),
+        ] = scene.root.as_slice()
         else {
             panic!("expected one scene node for each shape, in authoring order");
         };
-        assert_eq!(
-            (circle.center, circle.radius, circle.color, circle.z_index, circle.key),
-            (circle_center, 50.0, red, 1, None)
-        );
-        assert_eq!(
-            (ellipse.center, ellipse.radii, ellipse.color, ellipse.z_index, ellipse.key),
-            (ellipse_center, ellipse_radii, blue, 1, None)
-        );
-        assert_eq!(
-            (line.a, line.b, line.width, line.color, line.z_index, line.key),
-            (start, end, 3.0, green, 1, None)
-        );
-        assert_eq!(
-            (&polyline.points, polyline.width, polyline.color, polyline.z_index, polyline.key),
-            (&points, 2.0, blue, 1, None)
-        );
+        assert_eq!((circle.center, circle.radius, circle.color, circle.z_index, circle.key), (circle_center, 50.0, red, 1, None));
+        assert_eq!((ellipse.center, ellipse.radii, ellipse.color, ellipse.z_index, ellipse.key), (ellipse_center, ellipse_radii, blue, 1, None));
+        assert_eq!((line.a, line.b, line.width, line.color, line.z_index, line.key), (start, end, 3.0, green, 1, None));
+        assert_eq!((&polyline.points, polyline.width, polyline.color, polyline.z_index, polyline.key), (&points, 2.0, blue, 1, None));
     }
 
     #[test]
@@ -3354,12 +3054,7 @@ mod tests {
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
-        batcher.add_ellipse(
-            Point::new(50.0, 60.0),
-            Point::new(20.0, 10.0),
-            Color::from_linear(0.25, 0.5, 0.75, 1.0),
-            9,
-        );
+        batcher.add_ellipse(Point::new(50.0, 60.0), Point::new(20.0, 10.0), Color::from_linear(0.25, 0.5, 0.75, 1.0), 9);
 
         assert!(batcher.primitives().is_empty());
         assert_eq!(batcher.path_draws().len(), 1);
@@ -3383,12 +3078,7 @@ mod tests {
         batcher.add_circle(Point::new(0.0, 0.0), 10.0, Color::TRANSPARENT, 0);
         batcher.add_ellipse(Point::new(0.0, 0.0), Point::new(0.0, 10.0), Color::WHITE, 0);
         batcher.add_ellipse(Point::new(0.0, 0.0), Point::new(10.0, 0.0), Color::WHITE, 0);
-        batcher.add_ellipse(
-            Point::new(0.0, 0.0),
-            Point::new(10.0, 10.0),
-            Color::TRANSPARENT,
-            0,
-        );
+        batcher.add_ellipse(Point::new(0.0, 0.0), Point::new(10.0, 10.0), Color::TRANSPARENT, 0);
 
         assert!(batcher.primitives().is_empty());
         assert!(batcher.path_draws().is_empty());
@@ -3399,27 +3089,23 @@ mod tests {
         let circle = PrimitiveData::Circle {
             center: Point::new(10.0, 20.0),
             radius: 5.0,
-            color: Color::WHITE,
+            color:  Color::WHITE,
         };
         let ellipse = PrimitiveData::Ellipse {
             center: Point::new(10.0, 20.0),
-            radii: Point::new(8.0, 4.0),
-            color: Color::WHITE,
+            radii:  Point::new(8.0, 4.0),
+            color:  Color::WHITE,
         };
         let line = PrimitiveData::Line {
-            a: Point::new(0.0, 0.0),
-            b: Point::new(10.0, 0.0),
+            a:     Point::new(0.0, 0.0),
+            b:     Point::new(10.0, 0.0),
             width: 2.0,
             color: Color::WHITE,
         };
         let polyline = PrimitiveData::Polyline {
-            points: vec![
-                Point::new(0.0, 0.0),
-                Point::new(10.0, 0.0),
-                Point::new(10.0, 10.0),
-            ],
-            width: 2.0,
-            color: Color::WHITE,
+            points: vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0), Point::new(10.0, 10.0)],
+            width:  2.0,
+            color:  Color::WHITE,
         };
 
         assert_eq!(primitive_vertex_index_count(&circle), (4, 6));
@@ -3430,27 +3116,12 @@ mod tests {
 
     #[test]
     fn luminous_contour_routes_only_to_shape_and_counts_single_owner_regions() {
-        let points: Arc<[Point]> = Arc::from([
-            Point::new(0.0, 0.0),
-            Point::new(10.0, 0.0),
-            Point::new(10.0, 10.0),
-        ]);
+        let points: Arc<[Point]> = Arc::from([Point::new(0.0, 0.0), Point::new(10.0, 0.0), Point::new(10.0, 10.0)]);
         let appearance = LuminousContourAppearance::try_new(5.0, 0.12, 3.5).unwrap();
-        let fronts = LuminousContourFronts::try_from_slice(&[
-            crate::core::paint::LuminousContourFront::try_new(10.0, 3.0, 0.8).unwrap(),
-        ])
-        .unwrap();
+        let fronts = LuminousContourFronts::try_from_slice(&[crate::core::paint::LuminousContourFront::try_new(10.0, 3.0, 0.8).unwrap()]).unwrap();
         let mut builder = crate::core::scene::SceneBuilder::new();
         builder
-            .push_luminous_contour(
-                points.clone(),
-                2.0,
-                Color::WHITE,
-                appearance,
-                fronts,
-                4,
-                None,
-            )
+            .push_luminous_contour(points.clone(), 2.0, Color::WHITE, appearance, fronts, 4, None)
             .unwrap();
         let scene = builder.build();
         let mut batcher = Batcher::new();
@@ -3464,10 +3135,7 @@ mod tests {
         assert_eq!(batcher.primitives().len(), 1);
         let primitive = &batcher.primitives()[0];
         assert_eq!(primitive.key.pipeline, PipelineId::Shape);
-        assert_eq!(
-            primitive.key.shape_type_id,
-            Some(ShapeType::LuminousContour as u8)
-        );
+        assert_eq!(primitive.key.shape_type_id, Some(ShapeType::LuminousContour as u8));
         assert_eq!(primitive.key.z_layer, 4);
         assert_eq!(primitive.key.clip_hash, primitive.clip_state.hash);
         assert_eq!(primitive.clip_state.rect, clip);
@@ -3499,10 +3167,7 @@ mod tests {
                         2.0,
                         Color::from_linear(0.25, 0.06, 0.015, alpha),
                         appearance,
-                        LuminousContourFronts::try_from_slice(&[
-                            crate::core::paint::LuminousContourFront::try_new(16.0, 4.0, 1.0).unwrap(),
-                        ])
-                        .unwrap(),
+                        LuminousContourFronts::try_from_slice(&[crate::core::paint::LuminousContourFront::try_new(16.0, 4.0, 1.0).unwrap()]).unwrap(),
                         4,
                         None,
                     )
@@ -3511,16 +3176,10 @@ mod tests {
                 let mut batcher = Batcher::new();
                 batcher.begin_frame(SceneKey::BASE);
                 batcher.flatten_scene(&scene.root, &mut MeshCache::new(), 1.0, 0);
-                assert_eq!(
-                    batcher.primitives().len(),
-                    usize::from(alpha >= 0.001 || boost > 0.0)
-                );
+                assert_eq!(batcher.primitives().len(), usize::from(alpha >= 0.001 || boost > 0.0));
                 assert!(batcher.path_draws().is_empty());
                 if let Some(primitive) = batcher.primitives().first() {
-                    let PrimitiveData::LuminousContour {
-                        color, appearance, ..
-                    } = &primitive.data
-                    else {
+                    let PrimitiveData::LuminousContour { color, appearance, .. } = &primitive.data else {
                         panic!("expected one ordinary luminous-contour primitive");
                     };
                     assert_eq!(color.a, alpha);
@@ -3536,12 +3195,7 @@ mod tests {
     fn ordinary_polyline_keeps_its_path_route_when_luminous_support_exists() {
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
-        batcher.add_polyline(
-            vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)],
-            2.0,
-            Color::WHITE,
-            1,
-        );
+        batcher.add_polyline(vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)], 2.0, Color::WHITE, 1);
 
         assert!(batcher.primitives().is_empty());
         assert_eq!(batcher.path_draws().len(), 1);
@@ -3733,10 +3387,7 @@ mod tests {
 
         // Verify invariant: clip_state.hash == key.clip_hash for each primitive
         for prim in primitives {
-            assert_eq!(
-                prim.clip_state.hash, prim.key.clip_hash,
-                "SPEC-R-001 Stage 2 invariant: clip_state.hash must equal key.clip_hash"
-            );
+            assert_eq!(prim.clip_state.hash, prim.key.clip_hash, "SPEC-R-001 Stage 2 invariant: clip_state.hash must equal key.clip_hash");
         }
 
         // First primitive should have no clip (hash = 0)
@@ -3810,14 +3461,8 @@ mod tests {
         assert_eq!(prims1.len(), prims2.len());
 
         for (p1, p2) in prims1.iter().zip(prims2.iter()) {
-            assert_eq!(
-                p1.clip_state.hash, p2.clip_state.hash,
-                "SPEC-R-001 Stage 2: Identical sequences must produce identical hashes"
-            );
-            assert_eq!(
-                p1.clip_state.rect, p2.clip_state.rect,
-                "SPEC-R-001 Stage 2: Identical sequences must produce identical rects"
-            );
+            assert_eq!(p1.clip_state.hash, p2.clip_state.hash, "SPEC-R-001 Stage 2: Identical sequences must produce identical hashes");
+            assert_eq!(p1.clip_state.rect, p2.clip_state.rect, "SPEC-R-001 Stage 2: Identical sequences must produce identical rects");
         }
     }
 
@@ -3883,24 +3528,13 @@ mod tests {
 
             // Invariant 2: is_none() implies hash == 0
             if batch.clip_state.is_none() {
-                assert_eq!(
-                    batch.clip_state.hash, 0,
-                    "SPEC-R-001: ClipState.is_none() but hash != 0 ({})",
-                    batch.clip_state.hash
-                );
-                assert_eq!(
-                    batch.key.clip_hash, 0,
-                    "SPEC-R-001: ClipState.is_none() but key.clip_hash != 0 ({})",
-                    batch.key.clip_hash
-                );
+                assert_eq!(batch.clip_state.hash, 0, "SPEC-R-001: ClipState.is_none() but hash != 0 ({})", batch.clip_state.hash);
+                assert_eq!(batch.key.clip_hash, 0, "SPEC-R-001: ClipState.is_none() but key.clip_hash != 0 ({})", batch.key.clip_hash);
             }
 
             // Invariant 3: non-none implies hash != 0
             if !batch.clip_state.is_none() {
-                assert_ne!(
-                    batch.clip_state.hash, 0,
-                    "SPEC-R-001: ClipState has clip but hash == 0"
-                );
+                assert_ne!(batch.clip_state.hash, 0, "SPEC-R-001: ClipState has clip but hash == 0");
             }
         }
     }
@@ -3927,10 +3561,7 @@ mod tests {
         let primitives = batcher.primitives();
         assert_eq!(primitives.len(), 5);
         for i in 0..primitives.len() {
-            assert_eq!(
-                primitives[i].order_key, i as u32,
-                "SPEC-R-002: order_key should equal insertion index"
-            );
+            assert_eq!(primitives[i].order_key, i as u32, "SPEC-R-002: order_key should equal insertion index");
         }
 
         // Build batches - sorting should preserve order since all have same z_layer
@@ -3943,10 +3574,7 @@ mod tests {
         // Verify primitives are still in insertion order after sort
         let primitives_after = batcher.primitives();
         for i in 0..primitives_after.len() {
-            assert_eq!(
-                primitives_after[i].order_key, i as u32,
-                "SPEC-R-002: primitives should preserve insertion order after sort (same z_layer)"
-            );
+            assert_eq!(primitives_after[i].order_key, i as u32, "SPEC-R-002: primitives should preserve insertion order after sort (same z_layer)");
         }
     }
 
@@ -3969,11 +3597,7 @@ mod tests {
 
         // After sort: z=0 (order 1,3), z=1 (order 2), z=2 (order 0,4)
         // Should produce 3 batches (one per z-layer)
-        assert_eq!(
-            frame_batches.batch_count(),
-            3,
-            "SPEC-R-002: should have 3 batches (one per z-layer)"
-        );
+        assert_eq!(frame_batches.batch_count(), 3, "SPEC-R-002: should have 3 batches (one per z-layer)");
 
         // Verify primitives are sorted by (z_layer, order_key)
         let primitives = batcher.primitives();
@@ -4022,23 +3646,11 @@ mod tests {
         let frame_batches = batcher.build_batches();
 
         // Must have exactly 3 distinct batches (one per z-layer: 1, 2, 3)
-        assert_eq!(
-            frame_batches.batch_count(),
-            3,
-            "SPEC-R-002 Stage 2: different z_layers must produce distinct batches"
-        );
+        assert_eq!(frame_batches.batch_count(), 3, "SPEC-R-002 Stage 2: different z_layers must produce distinct batches");
 
         // Batches must be in ascending z-order
-        let z_layers: Vec<ZIndex> = frame_batches
-            .batches
-            .iter()
-            .map(|b| b.key.z_layer)
-            .collect();
-        assert_eq!(
-            z_layers,
-            vec![1, 2, 3],
-            "SPEC-R-002 Stage 2: batches must be in ascending z-order"
-        );
+        let z_layers: Vec<ZIndex> = frame_batches.batches.iter().map(|b| b.key.z_layer).collect();
+        assert_eq!(z_layers, vec![1, 2, 3], "SPEC-R-002 Stage 2: batches must be in ascending z-order");
 
         // Verify DrawBatchKey ordering: z_layer is primary comparison key
         let key_z1 = DrawBatchKey::rect(0, 1);
@@ -4052,11 +3664,7 @@ mod tests {
         // Verify z_layer trumps clip_hash in ordering
         let key_z1_clip100 = DrawBatchKey::rect(100, 1);
         let key_z2_clip0 = DrawBatchKey::rect(0, 2);
-        assert_eq!(
-            key_z1_clip100.cmp(&key_z2_clip0),
-            Ordering::Less,
-            "SPEC-R-002 Stage 2: z_layer must be compared before clip_hash"
-        );
+        assert_eq!(key_z1_clip100.cmp(&key_z2_clip0), Ordering::Less, "SPEC-R-002 Stage 2: z_layer must be compared before clip_hash");
     }
 
     #[test]
@@ -4129,19 +3737,12 @@ mod tests {
         }
 
         // Verify z_layers are in ascending order across the batch sequence
-        let z_layers: Vec<_> = frame_batches
-            .batches
-            .iter()
-            .map(|b| b.key.z_layer)
-            .collect();
+        let z_layers: Vec<_> = frame_batches.batches.iter().map(|b| b.key.z_layer).collect();
 
         // Verify sorted (non-decreasing)
         let mut sorted_z = z_layers.clone();
         sorted_z.sort();
-        assert_eq!(
-            z_layers, sorted_z,
-            "SPEC-R-002 Stage 3: z_layers must be in non-decreasing order"
-        );
+        assert_eq!(z_layers, sorted_z, "SPEC-R-002 Stage 3: z_layers must be in non-decreasing order");
     }
 
     // ========================================================================
@@ -4171,11 +3772,7 @@ mod tests {
         let batches2 = batcher2.build_batches();
 
         // Batch count and z-layer sequence must be identical
-        assert_eq!(
-            batches1.batch_count(),
-            batches2.batch_count(),
-            "SPEC-R-002 Stage 4: position changes must not affect batch count"
-        );
+        assert_eq!(batches1.batch_count(), batches2.batch_count(), "SPEC-R-002 Stage 4: position changes must not affect batch count");
         for i in 0..batches1.batch_count() {
             assert_eq!(
                 batches1.batches[i].key.z_layer, batches2.batches[i].key.z_layer,
@@ -4221,35 +3818,21 @@ mod tests {
         let batches5 = batcher5.build_batches();
 
         for i in 1..batches5.batches.len() {
-            assert!(
-                batches5.batches[i - 1].key <= batches5.batches[i].key,
-                "SPEC-R-002 Stage 4: batch[{}].key must be <= batch[{}].key",
-                i - 1,
-                i
-            );
+            assert!(batches5.batches[i - 1].key <= batches5.batches[i].key, "SPEC-R-002 Stage 4: batch[{}].key must be <= batch[{}].key", i - 1, i);
         }
 
         // Test 4: Verify geometry (RectF) does NOT affect DrawBatchKey
         let key1 = DrawBatchKey::rect(0, 0);
         let key2 = DrawBatchKey::rect(0, 0);
-        assert_eq!(
-            key1, key2,
-            "SPEC-R-002 Stage 4: DrawBatchKey must not contain geometry"
-        );
+        assert_eq!(key1, key2, "SPEC-R-002 Stage 4: DrawBatchKey must not contain geometry");
 
         // Test 5: Verify only z_layer, clip_hash, pipeline, texture_id, shape_type_id affect key
         let key_z0 = DrawBatchKey::rect(0, 0);
         let key_z1 = DrawBatchKey::rect(0, 1);
         let key_clip = DrawBatchKey::rect(123, 0);
 
-        assert_ne!(
-            key_z0, key_z1,
-            "Different z_layer must produce different keys"
-        );
-        assert_ne!(
-            key_z0, key_clip,
-            "Different clip_hash must produce different keys"
-        );
+        assert_ne!(key_z0, key_z1, "Different z_layer must produce different keys");
+        assert_ne!(key_z0, key_clip, "Different clip_hash must produce different keys");
         assert!(key_z0 < key_z1, "z_layer=0 must sort before z_layer=1");
     }
 
@@ -4267,8 +3850,8 @@ mod tests {
         // Create a simple triangle mesh
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Add path draw (Stage 18: z_index = 0)
@@ -4290,24 +3873,18 @@ mod tests {
         // Create two meshes
         let mesh1 = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
         let mesh2 = PathMesh {
             vertices: vec![[20.0, 0.0], [30.0, 0.0], [25.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(20.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(20.0, 0.0, 10.0, 10.0),
         };
 
         // Add two path draws (Stage 18: z_index = 0)
-        batcher.add_path(
-            PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
-        batcher.add_path(
-            PathDraw::stroke(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
+        batcher.add_path(PathDraw::stroke(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -4335,13 +3912,10 @@ mod tests {
         batcher.begin_frame(SceneKey::BASE);
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(
-            PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE), 0);
         let frame2 = batcher.build_batches();
         assert!(frame2.has_paths());
     }
@@ -4356,13 +3930,10 @@ mod tests {
         // Add only paths, no rects
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(
-            PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -4386,13 +3957,10 @@ mod tests {
         // Add path
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(
-            PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -4408,13 +3976,12 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Test with_transform builder
-        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE)
-            .with_transform([2.0, 0.0, 100.0, 0.0, 2.0, 200.0]);
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_transform([2.0, 0.0, 100.0, 0.0, 2.0, 200.0]);
 
         assert_eq!(path_draw.transform, [2.0, 0.0, 100.0, 0.0, 2.0, 200.0]);
     }
@@ -4425,8 +3992,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Default clip_id is 0
@@ -4452,13 +4019,10 @@ mod tests {
         // No clip active - path should get clip_id = 0
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(
-            PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE), 0);
 
         // Verify clip_id = 0 (fullscreen)
         assert_eq!(batcher.path_draws()[0].clip_id, 0);
@@ -4480,13 +4044,10 @@ mod tests {
         // Add path inside clip - should get clip_id = 1
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(
-            PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE), 0);
 
         // Verify clip_id = 1 (first registered clip)
         assert_eq!(batcher.path_draws()[0].clip_id, 1);
@@ -4506,42 +4067,30 @@ mod tests {
 
         let mesh1 = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
         let mesh2 = mesh1.clone();
         let mesh3 = mesh1.clone();
         let mesh4 = mesh1.clone();
 
         // Path at root level (no clip) → clip_id = 0
-        batcher.add_path(
-            PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Push first clip
         batcher.push_clip(RectF::new(0.0, 0.0, 500.0, 500.0), None);
         // Path inside first clip → clip_id = 1
-        batcher.add_path(
-            PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Push nested clip (intersects with parent)
         batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0), None);
         // Path inside nested clip → clip_id = 2
-        batcher.add_path(
-            PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0], SceneKey::BASE), 0);
 
         // Pop back to first clip
         batcher.pop_clip();
         // Path back at first clip level → clip_id = 1 (reused)
-        batcher.add_path(
-            PathDraw::fill(mesh4, [1.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh4, [1.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Verify clip_ids
         assert_eq!(batcher.path_draws()[0].clip_id, 0); // no clip
@@ -4562,16 +4111,13 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Push clip and add path
         batcher.push_clip(RectF::new(50.0, 60.0, 70.0, 80.0), None);
-        batcher.add_path(
-            PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -4598,8 +4144,8 @@ mod tests {
 
         let mesh1 = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
         let mesh2 = mesh1.clone();
 
@@ -4607,20 +4153,11 @@ mod tests {
         batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0), None);
 
         // Add two paths at same clip level - should get same clip_id
-        batcher.add_path(
-            PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
-        batcher.add_path(
-            PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Both should have same clip_id
-        assert_eq!(
-            batcher.path_draws()[0].clip_id,
-            batcher.path_draws()[1].clip_id
-        );
+        assert_eq!(batcher.path_draws()[0].clip_id, batcher.path_draws()[1].clip_id);
         assert_eq!(batcher.path_draws()[0].clip_id, 1);
 
         // Only one clip rect should be registered (reuse)
@@ -4637,8 +4174,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[10.0, 20.0], [30.0, 20.0], [20.0, 40.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(10.0, 20.0, 20.0, 20.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(10.0, 20.0, 20.0, 20.0),
         };
 
         // Default PathDraw has identity transform [1, 0, 0, 0, 1, 0]
@@ -4664,13 +4201,12 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Translation by (100, 200): [1, 0, 100, 0, 1, 200]
-        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE)
-            .with_transform([1.0, 0.0, 100.0, 0.0, 1.0, 200.0]);
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_transform([1.0, 0.0, 100.0, 0.0, 1.0, 200.0]);
 
         assert_eq!(path_draw.transform, [1.0, 0.0, 100.0, 0.0, 1.0, 200.0]);
 
@@ -4691,13 +4227,12 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Scale by 2x: [2, 0, 0, 0, 2, 0]
-        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE)
-            .with_transform([2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_transform([2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
 
         assert_eq!(path_draw.transform, [2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
 
@@ -4718,13 +4253,12 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // 90° CCW rotation: [cos(90), -sin(90), 0, sin(90), cos(90), 0] = [0, -1, 0, 1, 0, 0]
-        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE)
-            .with_transform([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_transform([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
 
         // Apply to point (10, 0) - should rotate to (0, 10)
         let [m00, m01, m02, m10, m11, m12] = path_draw.transform;
@@ -4745,14 +4279,13 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Create path with custom transform (scale + rotation, zero translation per PM-004)
         let transform = [2.0, 0.5, 0.0, -0.5, 2.0, 0.0];
-        let path_draw =
-            PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE).with_transform(transform);
+        let path_draw = PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE).with_transform(transform);
 
         batcher.add_path(path_draw, 0);
 
@@ -4779,14 +4312,13 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0]],
-            indices: vec![],
-            bounds: RectF::zero(),
+            indices:  vec![],
+            bounds:   RectF::zero(),
         };
 
         // Set up a distinguishable transform
         let transform = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let path_draw =
-            PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_transform(transform);
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_transform(transform);
 
         // Verify layout interpretation
         // transform_0 (float32x4) should be: transform[0..4]
@@ -4804,8 +4336,10 @@ mod tests {
 
     #[test]
     fn test_SPEC_r004_stage15_path_color_from_scene_node() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::Path;
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::Path,
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -4846,20 +4380,16 @@ mod tests {
         let c = Color::from_srgb(0.2, 0.4, 0.8, 0.5);
         let expected_color = [c.r, c.g, c.b, c.a];
         for j in 0..4 {
-            assert!(
-                (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
-                "color[{}] mismatch: {} vs {}",
-                j,
-                frame.paths[0].color[j],
-                expected_color[j]
-            );
+            assert!((frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6, "color[{}] mismatch: {} vs {}", j, frame.paths[0].color[j], expected_color[j]);
         }
     }
 
     #[test]
     fn test_SPEC_r004_stage15_multiple_colored_paths() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::Path;
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::Path,
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -4904,11 +4434,7 @@ mod tests {
         assert_eq!(frame.paths.len(), 3);
 
         // Verify colors in correct order
-        let expected_colors: [[f32; 4]; 3] = [
-            [1.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.8],
-            [0.0, 0.0, 1.0, 0.5],
-        ];
+        let expected_colors: [[f32; 4]; 3] = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.8], [0.0, 0.0, 1.0, 0.5]];
 
         for (i, expected) in expected_colors.iter().enumerate() {
             for j in 0..4 {
@@ -4926,8 +4452,10 @@ mod tests {
 
     #[test]
     fn test_SPEC_r004_stage15_path_with_precomputed_mesh_color() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -4941,8 +4469,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let path_node = PathNode {
@@ -4973,20 +4501,16 @@ mod tests {
         let c = Color::from_srgb(0.5, 0.25, 0.75, 0.9);
         let expected_color = [c.r, c.g, c.b, c.a];
         for j in 0..4 {
-            assert!(
-                (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
-                "color[{}] mismatch: {} vs {}",
-                j,
-                frame.paths[0].color[j],
-                expected_color[j]
-            );
+            assert!((frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6, "color[{}] mismatch: {} vs {}", j, frame.paths[0].color[j], expected_color[j]);
         }
     }
 
     #[test]
     fn test_SPEC_r004_stage15_scene_builder_push_path() {
-        use crate::core::scene::{Color, SceneBuilder};
-        use crate::renderer::path::Path;
+        use crate::{
+            core::scene::{Color, SceneBuilder},
+            renderer::path::Path,
+        };
 
         let mut builder = SceneBuilder::new();
 
@@ -5013,13 +4537,7 @@ mod tests {
         let c = Color::from_srgb(0.3, 0.6, 0.9, 1.0);
         let expected_color = [c.r, c.g, c.b, c.a];
         for j in 0..4 {
-            assert!(
-                (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
-                "color[{}] mismatch: {} vs {}",
-                j,
-                frame.paths[0].color[j],
-                expected_color[j]
-            );
+            assert!((frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6, "color[{}] mismatch: {} vs {}", j, frame.paths[0].color[j], expected_color[j]);
         }
     }
 
@@ -5029,8 +4547,10 @@ mod tests {
 
     #[test]
     fn test_SPEC_r004_stage16_path_stroke_flag_from_scene_node() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::Path;
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::Path,
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5067,16 +4587,15 @@ mod tests {
         assert_eq!(frame.paths.len(), 1);
 
         // Verify stroke_flag = 1 (stroke)
-        assert_eq!(
-            frame.paths[0].stroke_flag, 1,
-            "stroke path should have stroke_flag = 1"
-        );
+        assert_eq!(frame.paths[0].stroke_flag, 1, "stroke path should have stroke_flag = 1");
     }
 
     #[test]
     fn test_SPEC_r004_stage16_path_fill_stroke_flag_default_zero() {
-        use crate::core::scene::{Color, SceneBuilder};
-        use crate::renderer::path::Path;
+        use crate::{
+            core::scene::{Color, SceneBuilder},
+            renderer::path::Path,
+        };
 
         let mut builder = SceneBuilder::new();
 
@@ -5102,16 +4621,15 @@ mod tests {
         assert_eq!(frame.paths.len(), 1);
 
         // Verify stroke_flag = 0 (fill)
-        assert_eq!(
-            frame.paths[0].stroke_flag, 0,
-            "fill path should have stroke_flag = 0"
-        );
+        assert_eq!(frame.paths[0].stroke_flag, 0, "fill path should have stroke_flag = 0");
     }
 
     #[test]
     fn test_SPEC_r004_stage16_stroke_vs_fill_only_flag_differs() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::Path;
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::Path,
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5175,16 +4693,15 @@ mod tests {
 
         // Only stroke_flag differs
         assert_eq!(frame.paths[0].stroke_flag, 0, "first path should be fill");
-        assert_eq!(
-            frame.paths[1].stroke_flag, 1,
-            "second path should be stroke"
-        );
+        assert_eq!(frame.paths[1].stroke_flag, 1, "second path should be stroke");
     }
 
     #[test]
     fn test_SPEC_r004_stage16_stroke_with_precomputed_mesh() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5198,8 +4715,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let path_node = PathNode {
@@ -5226,10 +4743,7 @@ mod tests {
         assert_eq!(frame.paths.len(), 1);
 
         // Verify stroke_flag = 1 even with pre-computed mesh
-        assert_eq!(
-            frame.paths[0].stroke_flag, 1,
-            "stroke path with mesh should have stroke_flag = 1"
-        );
+        assert_eq!(frame.paths[0].stroke_flag, 1, "stroke path with mesh should have stroke_flag = 1");
     }
 
     // ========================================================================
@@ -5238,8 +4752,10 @@ mod tests {
 
     #[test]
     fn test_stage17_vertices_overlay() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5253,8 +4769,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let path_node = PathNode {
@@ -5277,19 +4793,17 @@ mod tests {
         assert_eq!(batcher.path_draws().len(), 1, "should have 1 path draw");
 
         // Vertex overlays are emitted as rects
-        let rect_count = batcher
-            .primitives()
-            .iter()
-            .filter(|p| matches!(p.data, PrimitiveData::Rect { .. }))
-            .count();
+        let rect_count = batcher.primitives().iter().filter(|p| matches!(p.data, PrimitiveData::Rect { .. })).count();
 
         assert_eq!(rect_count, 3, "should have 3 vertex marker rects");
     }
 
     #[test]
     fn test_stage17_edges_overlay() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5297,8 +4811,8 @@ mod tests {
         // Create a square with 4 vertices (5 points including close)
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]],
-            indices: vec![0, 1, 2, 0, 2, 3], // 2 triangles
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2, 0, 2, 3], // 2 triangles
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let mut path = Path::new();
@@ -5331,30 +4845,17 @@ mod tests {
     }
 
     fn assert_debug_edge_segments(batcher: &Batcher, expected: &[[[f32; 2]; 2]]) {
-        let mut lines = batcher
-            .path_draws()
-            .iter()
-            .filter(|draw| draw.color == [1.0, 0.0, 1.0, 1.0]);
+        let mut lines = batcher.path_draws().iter().filter(|draw| draw.color == [1.0, 0.0, 1.0, 1.0]);
         for &expected_segment in expected {
             let draw = lines.next().expect("source contour edge");
-            let &[start_left, start_right, end_left, end_right] = draw.mesh.vertices.as_slice()
-            else {
+            let &[start_left, start_right, end_left, end_right] = draw.mesh.vertices.as_slice() else {
                 panic!("edge diagnostic must emit a butt-capped segment");
             };
             assert_eq!(draw.mesh.indices.len(), 6);
             let midpoint = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-            let segment = [
-                midpoint(start_left, start_right),
-                midpoint(end_left, end_right),
-            ];
+            let segment = [midpoint(start_left, start_right), midpoint(end_left, end_right)];
             for (actual, expected) in segment.into_iter().zip(expected_segment) {
-                assert!(
-                    actual
-                        .into_iter()
-                        .zip(expected)
-                        .all(|(a, b)| (a - b).abs() < 1e-5),
-                    "expected endpoint {expected:?}, got {actual:?}",
-                );
+                assert!(actual.into_iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5), "expected endpoint {expected:?}, got {actual:?}",);
             }
         }
         assert!(lines.next().is_none(), "unexpected edge or bridge");
@@ -5363,13 +4864,7 @@ mod tests {
     #[test]
     fn test_stage17_generated_square_edges_follow_the_closed_contour() {
         let mut builder = crate::core::scene::SceneBuilder::new();
-        builder.push_path_debug(
-            Path::rounded_rect(2.0, 3.0, 6.0, 6.0, 0.0),
-            Color::WHITE,
-            PathDebugMode::Edges,
-            0,
-            None,
-        );
+        builder.push_path_debug(Path::rounded_rect(2.0, 3.0, 6.0, 6.0, 0.0), Color::WHITE, PathDebugMode::Edges, 0, None);
         let scene = builder.build();
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5402,15 +4897,15 @@ mod tests {
         let scale = 1.25_f32;
         let bounds = path.bounds();
         let key = MeshCacheKey {
-            path_hash: path.content_hash(),
-            render_width_q: MeshCacheKey::quantize_size(bounds.width),
+            path_hash:       path.content_hash(),
+            render_width_q:  MeshCacheKey::quantize_size(bounds.width),
             render_height_q: MeshCacheKey::quantize_size(bounds.height),
-            stroke_width_q: 0,
-            is_fill: true,
-            fill_rule: FillRule::NonZero,
-            dpr_q: MeshCacheKey::quantize_dpr(scale),
-            dpr_bits: scale.to_bits(),
-            snap_mode: PixelSnapMode::Center,
+            stroke_width_q:  0,
+            is_fill:         true,
+            fill_rule:       FillRule::NonZero,
+            dpr_q:           MeshCacheKey::quantize_dpr(scale),
+            dpr_bits:        scale.to_bits(),
+            snap_mode:       PixelSnapMode::Center,
         };
         let mut builder = crate::core::scene::SceneBuilder::with_scale_factor(scale);
         builder.push_path_debug(path, Color::WHITE, PathDebugMode::Edges, 0, None);
@@ -5442,8 +4937,10 @@ mod tests {
 
     #[test]
     fn test_stage17_triangles_overlay() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5451,8 +4948,8 @@ mod tests {
         // Create a single triangle mesh
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
-            indices: vec![0, 1, 2], // 1 triangle
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2], // 1 triangle
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let mut path = Path::new();
@@ -5485,8 +4982,10 @@ mod tests {
 
     #[test]
     fn test_stage17_debug_none_no_overlays() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5494,8 +4993,8 @@ mod tests {
         // Create a path with debug = None
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let mut path = Path::new();
@@ -5526,22 +5025,18 @@ mod tests {
         let overlay_count = batcher
             .primitives()
             .iter()
-            .filter(|p| {
-                matches!(p.data, PrimitiveData::Rect { .. })
-                    || matches!(p.data, PrimitiveData::Line { .. })
-            })
+            .filter(|p| matches!(p.data, PrimitiveData::Rect { .. }) || matches!(p.data, PrimitiveData::Line { .. }))
             .count();
 
-        assert_eq!(
-            overlay_count, 0,
-            "should have zero overlays when debug=None"
-        );
+        assert_eq!(overlay_count, 0, "should have zero overlays when debug=None");
     }
 
     #[test]
     fn test_stage17_debug_none_explicit() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5549,8 +5044,8 @@ mod tests {
         // Create a path with debug = Some(PathDebugMode::None)
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let mut path = Path::new();
@@ -5578,22 +5073,18 @@ mod tests {
         let overlay_count = batcher
             .primitives()
             .iter()
-            .filter(|p| {
-                matches!(p.data, PrimitiveData::Rect { .. })
-                    || matches!(p.data, PrimitiveData::Line { .. })
-            })
+            .filter(|p| matches!(p.data, PrimitiveData::Rect { .. }) || matches!(p.data, PrimitiveData::Line { .. }))
             .count();
 
-        assert_eq!(
-            overlay_count, 0,
-            "should have zero overlays when debug=Some(None)"
-        );
+        assert_eq!(overlay_count, 0, "should have zero overlays when debug=Some(None)");
     }
 
     #[test]
     fn test_stage17_scene_builder_debug() {
-        use crate::core::scene::SceneBuilder;
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::SceneBuilder,
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         // Test push_path_debug
         let mut builder = SceneBuilder::new();
@@ -5627,18 +5118,11 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
-        builder2.push_path_with_mesh_debug(
-            path2,
-            mesh,
-            Color::WHITE,
-            PathDebugMode::Triangles,
-            0,
-            None,
-        );
+        builder2.push_path_with_mesh_debug(path2, mesh, Color::WHITE, PathDebugMode::Triangles, 0, None);
 
         let scene2 = builder2.build();
         assert_eq!(scene2.root.len(), 1);
@@ -5658,8 +5142,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Default has no debug
@@ -5667,19 +5151,19 @@ mod tests {
         assert_eq!(pd1.debug, None);
 
         // with_debug sets the mode
-        let pd2 = PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0], SceneKey::BASE)
-            .with_debug(PathDebugMode::Vertices);
+        let pd2 = PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_debug(PathDebugMode::Vertices);
         assert_eq!(pd2.debug, Some(PathDebugMode::Vertices));
 
-        let pd3 = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE)
-            .with_debug(PathDebugMode::Triangles);
+        let pd3 = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0], SceneKey::BASE).with_debug(PathDebugMode::Triangles);
         assert_eq!(pd3.debug, Some(PathDebugMode::Triangles));
     }
 
     #[test]
     fn test_stage17_multiple_triangles_overlay() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5687,8 +5171,8 @@ mod tests {
         // Create a mesh with 2 triangles (a square)
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]],
-            indices: vec![0, 1, 2, 0, 2, 3], // 2 triangles
-            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+            indices:  vec![0, 1, 2, 0, 2, 3], // 2 triangles
+            bounds:   RectF::new(0.0, 0.0, 100.0, 100.0),
         };
 
         let mut path = Path::new();
@@ -5728,38 +5212,38 @@ mod tests {
         // Test that PathSortKey provides correct ordering
         let key1 = PathSortKey {
             effective_order: EffectivePaintOrder::scalar(0),
-            z_index: 0,
-            sort_bias: 0,
-            clip_id: 0,
-            stroke_flag: 0,
-            debug_mode: 0,
+            z_index:         0,
+            sort_bias:       0,
+            clip_id:         0,
+            stroke_flag:     0,
+            debug_mode:      0,
             insertion_order: 0,
         };
         let key2 = PathSortKey {
             effective_order: EffectivePaintOrder::scalar(1),
-            z_index: 1,
-            sort_bias: 0,
-            clip_id: 0,
-            stroke_flag: 0,
-            debug_mode: 0,
+            z_index:         1,
+            sort_bias:       0,
+            clip_id:         0,
+            stroke_flag:     0,
+            debug_mode:      0,
             insertion_order: 0,
         };
         let key3 = PathSortKey {
             effective_order: EffectivePaintOrder::scalar(0),
-            z_index: 0,
-            sort_bias: 0,
-            clip_id: 1,
-            stroke_flag: 0,
-            debug_mode: 0,
+            z_index:         0,
+            sort_bias:       0,
+            clip_id:         1,
+            stroke_flag:     0,
+            debug_mode:      0,
             insertion_order: 0,
         };
         let key4 = PathSortKey {
             effective_order: EffectivePaintOrder::scalar(0),
-            z_index: 0,
-            sort_bias: 0,
-            clip_id: 0,
-            stroke_flag: 1,
-            debug_mode: 0,
+            z_index:         0,
+            sort_bias:       0,
+            clip_id:         0,
+            stroke_flag:     1,
+            debug_mode:      0,
             insertion_order: 0,
         };
 
@@ -5770,10 +5254,7 @@ mod tests {
         assert!(key1 < key3, "clip_id 0 < clip_id 1 when z equal");
 
         // stroke_flag is tertiary (when z and clip equal)
-        assert!(
-            key1 < key4,
-            "stroke_flag 0 < stroke_flag 1 when z,clip equal"
-        );
+        assert!(key1 < key4, "stroke_flag 0 < stroke_flag 1 when z,clip equal");
     }
 
     #[test]
@@ -5787,23 +5268,14 @@ mod tests {
 
             let mesh = PathMesh {
                 vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-                indices: vec![0, 1, 2],
-                bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+                indices:  vec![0, 1, 2],
+                bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
             };
 
             // Add paths in specific order with different z values
-            batcher.add_path(
-                PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-                2,
-            );
-            batcher.add_path(
-                PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-                0,
-            );
-            batcher.add_path(
-                PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE),
-                1,
-            );
+            batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 2);
+            batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
+            batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE), 1);
 
             batcher.build_batches()
         };
@@ -5816,16 +5288,8 @@ mod tests {
 
         // Verify paths are in identical order (sorted by z_index)
         for i in 0..frame1.paths.len() {
-            assert_eq!(
-                frame1.paths[i].z_index, frame2.paths[i].z_index,
-                "path {} z_index mismatch",
-                i
-            );
-            assert_eq!(
-                frame1.paths[i].color, frame2.paths[i].color,
-                "path {} color mismatch",
-                i
-            );
+            assert_eq!(frame1.paths[i].z_index, frame2.paths[i].z_index, "path {} z_index mismatch", i);
+            assert_eq!(frame1.paths[i].color, frame2.paths[i].color, "path {} color mismatch", i);
         }
 
         // Verify sorted order: z=0 (green), z=1 (blue), z=2 (red)
@@ -5840,42 +5304,24 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         // Create scene with forward order
         let mut batcher1 = Batcher::new();
         batcher1.begin_frame(SceneKey::BASE);
-        batcher1.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
-        batcher1.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            1,
-        );
-        batcher1.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE),
-            2,
-        );
+        batcher1.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
+        batcher1.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 1);
+        batcher1.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE), 2);
         let frame1 = batcher1.build_batches();
 
         // Create scene with reverse input order (same z values)
         let mut batcher2 = Batcher::new();
         batcher2.begin_frame(SceneKey::BASE);
-        batcher2.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE),
-            2,
-        );
-        batcher2.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            1,
-        );
-        batcher2.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher2.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE), 2);
+        batcher2.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 1);
+        batcher2.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
         let frame2 = batcher2.build_batches();
 
         // Both should produce identical z_index ordering
@@ -5895,22 +5341,16 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
         // Add stroke before fill at same z_index
-        batcher.add_path(
-            PathDraw::stroke(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::stroke(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -5921,8 +5361,10 @@ mod tests {
 
     #[test]
     fn test_stage18_debug_overlays_stable() {
-        use crate::core::scene::{Color, PathNode, SceneNode};
-        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+        use crate::{
+            core::scene::{Color, PathNode, SceneNode},
+            renderer::path::{Path, PathDebugMode, PathMesh},
+        };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
@@ -5930,8 +5372,8 @@ mod tests {
         // Create path with debug overlay
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         let mut path = Path::new();
@@ -5961,11 +5403,7 @@ mod tests {
         // Debug rects should be at z = u32::MAX - 1
         for prim in batcher.primitives() {
             if matches!(prim.data, PrimitiveData::Rect { .. }) {
-                assert_eq!(
-                    prim.key.z_layer,
-                    u32::MAX - 1,
-                    "debug overlay rects should be at z = u32::MAX - 1"
-                );
+                assert_eq!(prim.key.z_layer, u32::MAX - 1, "debug overlay rects should be at z = u32::MAX - 1");
             }
         }
     }
@@ -5976,18 +5414,15 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
         // Add normal path
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Add path with debug mode
         let mut debug_path = PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE);
@@ -6011,8 +5446,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         let mut batcher = Batcher::new();
@@ -6020,18 +5455,9 @@ mod tests {
 
         // Add three paths with identical z, clip, stroke, debug
         // Only insertion order should differ
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
+        batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
+        batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -6052,8 +5478,8 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         let mut batcher = Batcher::new();
@@ -6066,11 +5492,7 @@ mod tests {
         batcher.add_path(path_draw, 5);
 
         // After add_path, z_index should be assigned from the parameter
-        assert_eq!(
-            batcher.path_draws()[0].z_index,
-            5,
-            "z_index should be assigned by add_path"
-        );
+        assert_eq!(batcher.path_draws()[0].z_index, 5, "z_index should be assigned by add_path");
     }
 
     #[test]
@@ -6079,25 +5501,19 @@ mod tests {
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            indices:  vec![0, 1, 2],
+            bounds:   RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
         // Add path with no clip (clip_id = 0)
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Push clip and add path (clip_id = 1)
         batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         let frame = batcher.build_batches();
 
@@ -6119,28 +5535,16 @@ mod tests {
         let original_bounds = RectF::new(10.0, 20.0, 30.0, 40.0);
         let mesh = PathMesh {
             vertices: vec![[10.0, 20.0], [40.0, 20.0], [25.0, 60.0]],
-            indices: vec![0, 1, 2],
-            bounds: original_bounds,
+            indices:  vec![0, 1, 2],
+            bounds:   original_bounds,
         };
 
         // Create PathDraw - bounds should be copied from mesh
         let path_draw = PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE);
-        assert_eq!(
-            path_draw.bounds.x, original_bounds.x,
-            "PathDraw.bounds.x should match mesh"
-        );
-        assert_eq!(
-            path_draw.bounds.y, original_bounds.y,
-            "PathDraw.bounds.y should match mesh"
-        );
-        assert_eq!(
-            path_draw.bounds.width, original_bounds.width,
-            "PathDraw.bounds.width should match mesh"
-        );
-        assert_eq!(
-            path_draw.bounds.height, original_bounds.height,
-            "PathDraw.bounds.height should match mesh"
-        );
+        assert_eq!(path_draw.bounds.x, original_bounds.x, "PathDraw.bounds.x should match mesh");
+        assert_eq!(path_draw.bounds.y, original_bounds.y, "PathDraw.bounds.y should match mesh");
+        assert_eq!(path_draw.bounds.width, original_bounds.width, "PathDraw.bounds.width should match mesh");
+        assert_eq!(path_draw.bounds.height, original_bounds.height, "PathDraw.bounds.height should match mesh");
 
         // Add to batcher and build
         let mut batcher = Batcher::new();
@@ -6150,22 +5554,10 @@ mod tests {
 
         // Verify bounds propagated to frame
         assert_eq!(frame.paths.len(), 1);
-        assert_eq!(
-            frame.paths[0].bounds.x, original_bounds.x,
-            "Frame path bounds.x should match original"
-        );
-        assert_eq!(
-            frame.paths[0].bounds.y, original_bounds.y,
-            "Frame path bounds.y should match original"
-        );
-        assert_eq!(
-            frame.paths[0].bounds.width, original_bounds.width,
-            "Frame path bounds.width should match original"
-        );
-        assert_eq!(
-            frame.paths[0].bounds.height, original_bounds.height,
-            "Frame path bounds.height should match original"
-        );
+        assert_eq!(frame.paths[0].bounds.x, original_bounds.x, "Frame path bounds.x should match original");
+        assert_eq!(frame.paths[0].bounds.y, original_bounds.y, "Frame path bounds.y should match original");
+        assert_eq!(frame.paths[0].bounds.width, original_bounds.width, "Frame path bounds.width should match original");
+        assert_eq!(frame.paths[0].bounds.height, original_bounds.height, "Frame path bounds.height should match original");
     }
 
     #[test]
@@ -6180,36 +5572,27 @@ mod tests {
 
         let mesh1 = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
-            indices: vec![0, 1, 2],
-            bounds: bounds1,
+            indices:  vec![0, 1, 2],
+            bounds:   bounds1,
         };
         let mesh2 = PathMesh {
             vertices: vec![[100.0, 100.0], [120.0, 100.0], [110.0, 120.0]],
-            indices: vec![0, 1, 2],
-            bounds: bounds2,
+            indices:  vec![0, 1, 2],
+            bounds:   bounds2,
         };
         let mesh3 = PathMesh {
             vertices: vec![[200.0, 200.0], [230.0, 200.0], [215.0, 230.0]],
-            indices: vec![0, 1, 2],
-            bounds: bounds3,
+            indices:  vec![0, 1, 2],
+            bounds:   bounds3,
         };
 
         // Add paths with different z_index (out of order)
         // z=2 (red, bounds1), z=0 (green, bounds2), z=1 (blue, bounds3)
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
-        batcher.add_path(
-            PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            2,
-        ); // z=2, bounds1
-        batcher.add_path(
-            PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        ); // z=0, bounds2
-        batcher.add_path(
-            PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0], SceneKey::BASE),
-            1,
-        ); // z=1, bounds3
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 2); // z=2, bounds1
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0], SceneKey::BASE), 0); // z=0, bounds2
+        batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0], SceneKey::BASE), 1); // z=1, bounds3
         let frame = batcher.build_batches();
 
         // After sorting by z_index: z=0 (green/bounds2), z=1 (blue/bounds3), z=2 (red/bounds1)
@@ -6217,39 +5600,18 @@ mod tests {
 
         // z=0 should have bounds2 (green)
         assert_eq!(frame.paths[0].z_index, 0);
-        assert_eq!(
-            frame.paths[0].bounds.x, bounds2.x,
-            "z=0 path should have bounds2"
-        );
-        assert_eq!(
-            frame.paths[0].color,
-            [0.0, 1.0, 0.0, 1.0],
-            "z=0 should be green"
-        );
+        assert_eq!(frame.paths[0].bounds.x, bounds2.x, "z=0 path should have bounds2");
+        assert_eq!(frame.paths[0].color, [0.0, 1.0, 0.0, 1.0], "z=0 should be green");
 
         // z=1 should have bounds3 (blue)
         assert_eq!(frame.paths[1].z_index, 1);
-        assert_eq!(
-            frame.paths[1].bounds.x, bounds3.x,
-            "z=1 path should have bounds3"
-        );
-        assert_eq!(
-            frame.paths[1].color,
-            [0.0, 0.0, 1.0, 1.0],
-            "z=1 should be blue"
-        );
+        assert_eq!(frame.paths[1].bounds.x, bounds3.x, "z=1 path should have bounds3");
+        assert_eq!(frame.paths[1].color, [0.0, 0.0, 1.0, 1.0], "z=1 should be blue");
 
         // z=2 should have bounds1 (red)
         assert_eq!(frame.paths[2].z_index, 2);
-        assert_eq!(
-            frame.paths[2].bounds.x, bounds1.x,
-            "z=2 path should have bounds1"
-        );
-        assert_eq!(
-            frame.paths[2].color,
-            [1.0, 0.0, 0.0, 1.0],
-            "z=2 should be red"
-        );
+        assert_eq!(frame.paths[2].bounds.x, bounds1.x, "z=2 path should have bounds1");
+        assert_eq!(frame.paths[2].color, [1.0, 0.0, 0.0, 1.0], "z=2 should be red");
     }
 
     #[test]
@@ -6268,14 +5630,10 @@ mod tests {
         batcher.begin_frame(SceneKey::BASE);
 
         // Add a regular path
-        batcher.add_path(
-            PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE),
-            0,
-        );
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0], SceneKey::BASE), 0);
 
         // Add a path with debug mode enabled (this uses push_path_debug internally)
-        let debug_path = PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE)
-            .with_debug(PathDebugMode::Triangles);
+        let debug_path = PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0], SceneKey::BASE).with_debug(PathDebugMode::Triangles);
         batcher.add_path(debug_path, 0);
 
         let frame = batcher.build_batches();
@@ -6285,25 +5643,12 @@ mod tests {
         assert_eq!(frame.paths.len(), 2, "Should have exactly 2 path draws");
 
         // Both should have bounds set correctly
-        assert_eq!(
-            frame.paths[0].bounds.x, bounds.x,
-            "Regular path should have bounds"
-        );
-        assert_eq!(
-            frame.paths[1].bounds.x, bounds.x,
-            "Debug path should have bounds"
-        );
+        assert_eq!(frame.paths[0].bounds.x, bounds.x, "Regular path should have bounds");
+        assert_eq!(frame.paths[1].bounds.x, bounds.x, "Debug path should have bounds");
 
         // Debug path should have debug mode set
-        assert!(
-            frame.paths[0].debug.is_none(),
-            "First path should not have debug mode"
-        );
-        assert_eq!(
-            frame.paths[1].debug,
-            Some(PathDebugMode::Triangles),
-            "Second path should have debug mode"
-        );
+        assert!(frame.paths[0].debug.is_none(), "First path should not have debug mode");
+        assert_eq!(frame.paths[1].debug, Some(PathDebugMode::Triangles), "Second path should have debug mode");
 
         // Debug rects (from push_path_debug) are primitive-level overlays,
         // they don't become additional PathDraw entries. Bounds field is purely data storage.
@@ -6327,15 +5672,7 @@ mod tests {
         let scroll_y: f32 = 75.0;
         let original_y: f32 = 200.0;
         batcher.push_scroll((0.0, scroll_y));
-        batcher.add_rounded_rect(
-            RectF::new(10.0, original_y, 80.0, 30.0),
-            Color::WHITE,
-            4.0,
-            0,
-            &mut MeshCache::new(),
-            1.0,
-            0,
-        );
+        batcher.add_rounded_rect(RectF::new(10.0, original_y, 80.0, 30.0), Color::WHITE, 4.0, 0, &mut MeshCache::new(), 1.0, 0);
 
         let (quad_rect, rect_center, rect_half_size, radius) = first_sdf_rect_metrics(&batcher);
         let expected_scrolled_y = original_y - scroll_y;
@@ -6424,15 +5761,7 @@ mod tests {
         // Flat rect via rect pipeline
         batcher.add_rect(RectF::new(10.0, original_y, 80.0, 30.0), Color::WHITE, 0);
         // Rounded rect via SDF pipeline
-        batcher.add_rounded_rect(
-            RectF::new(10.0, original_y, 80.0, 30.0),
-            Color::WHITE,
-            4.0,
-            0,
-            &mut MeshCache::new(),
-            1.0,
-            0,
-        );
+        batcher.add_rounded_rect(RectF::new(10.0, original_y, 80.0, 30.0), Color::WHITE, 4.0, 0, &mut MeshCache::new(), 1.0, 0);
 
         // Extract flat rect Y from primitives
         let flat_rect_y = match &batcher.primitives()[0].data {
@@ -6444,11 +5773,6 @@ mod tests {
         let sdf_rect_y = rect_center.1 - rect_half_size.1;
 
         // Pipeline parity: both pipelines must produce the same scrolled Y
-        assert!(
-            (flat_rect_y - sdf_rect_y).abs() < 0.5,
-            "PM-004 parity: flat rect Y ({:.1}) must equal SDF rect Y ({:.1})",
-            flat_rect_y,
-            sdf_rect_y
-        );
+        assert!((flat_rect_y - sdf_rect_y).abs() < 0.5, "PM-004 parity: flat rect Y ({:.1}) must equal SDF rect Y ({:.1})", flat_rect_y, sdf_rect_y);
     }
 }

@@ -12,17 +12,21 @@
 //! cargo run --release --example compositor_surface_order
 //! ```
 
-use halcyon::compositor::{Compositor, SceneKey};
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, PaintSink};
-use halcyon::core::scene_identity::SceneNodeKey;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::Label;
-use halcyon::utils::id::WidgetInternalId;
+use halcyon::{
+    compositor::{Compositor, SceneKey},
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, PaintSink},
+        scene_identity::SceneNodeKey,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::Label,
+    utils::id::WidgetInternalId,
+};
 
 fn main() {
     println!("=== Same-surface Scene Z order (HAL-359) ===");
@@ -43,9 +47,7 @@ struct SurfaceOrderDemoScreen {
 
 impl SurfaceOrderDemoScreen {
     fn new() -> Self {
-        Self {
-            placeholder: Label::new(""),
-        }
+        Self { placeholder: Label::new("") }
     }
 }
 
@@ -82,42 +84,18 @@ impl SurfaceOrderDemoWidget {
         let snapshot = compositor.snapshot();
         println!("  Surface descriptors (lowest Z first per INV-COMP-P01)");
         for (i, surface) in snapshot.iter().enumerate() {
-            println!(
-                "  [{}] id={}, z={}, scene_key={}, visible={}",
-                i,
-                surface.id.raw(),
-                surface.z_index,
-                surface.scene_key,
-                surface.is_visible()
-            );
+            println!("  [{}] id={}, z={}, scene_key={}, visible={}", i, surface.id.raw(), surface.z_index, surface.scene_key, surface.is_visible());
         }
         println!();
 
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
 fn push_demo_rectangles(scene: &mut dyn PaintSink, scene_key: Option<SceneNodeKey>) {
-    scene.push_rect(
-        RectF::new(50.0, 100.0, 250.0, 250.0),
-        Color::from_srgb(0.9, 0.2, 0.2, 1.0),
-        0,
-        scene_key,
-    );
-    scene.push_rect(
-        RectF::new(150.0, 150.0, 250.0, 250.0),
-        Color::from_srgb(0.2, 0.8, 0.2, 1.0),
-        5,
-        scene_key,
-    );
-    scene.push_rect(
-        RectF::new(250.0, 200.0, 250.0, 250.0),
-        Color::from_srgb(0.2, 0.4, 0.9, 1.0),
-        10,
-        scene_key,
-    );
+    scene.push_rect(RectF::new(50.0, 100.0, 250.0, 250.0), Color::from_srgb(0.9, 0.2, 0.2, 1.0), 0, scene_key);
+    scene.push_rect(RectF::new(150.0, 150.0, 250.0, 250.0), Color::from_srgb(0.2, 0.8, 0.2, 1.0), 5, scene_key);
+    scene.push_rect(RectF::new(250.0, 200.0, 250.0, 250.0), Color::from_srgb(0.2, 0.4, 0.9, 1.0), 10, scene_key);
 }
 
 impl WidgetDowncast for SurfaceOrderDemoWidget {
@@ -130,12 +108,7 @@ impl WidgetDowncast for SurfaceOrderDemoWidget {
 }
 
 impl Widget for SurfaceOrderDemoWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(700.0, 500.0))
     }
 
@@ -148,57 +121,21 @@ impl Widget for SurfaceOrderDemoWidget {
         push_demo_rectangles(cx.scene, cx.scene_key);
 
         // Info text
-        cx.scene.push_text_probe(
-            (20.0, 30.0),
-            "Same-surface Scene Z order (HAL-359)",
-            16.0,
-            Color::WHITE,
-            100,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_text_probe((20.0, 30.0), "Same-surface Scene Z order (HAL-359)", 16.0, Color::WHITE, 100, cx.scene_key);
 
-        cx.scene.push_text_probe(
-            (20.0, 55.0),
-            "Three rectangles on the App's base surface",
-            12.0,
-            Color::from_srgb(0.7, 0.7, 0.7, 1.0),
-            100,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_text_probe((20.0, 55.0), "Three rectangles on the App's base surface", 12.0, Color::from_srgb(0.7, 0.7, 0.7, 1.0), 100, cx.scene_key);
 
         // GroupBox
-        cx.scene.push_text_probe(
-            (550.0, 100.0),
-            "Primitive ZIndex",
-            14.0,
-            Color::WHITE,
-            100,
-            cx.scene_key,
-        );
-        cx.scene.push_text_probe(
-            (550.0, 125.0),
-            "Red = z:0",
-            12.0,
-            Color::from_srgb(0.9, 0.2, 0.2, 1.0),
-            100,
-            cx.scene_key,
-        );
-        cx.scene.push_text_probe(
-            (550.0, 145.0),
-            "Green = z:5",
-            12.0,
-            Color::from_srgb(0.2, 0.8, 0.2, 1.0),
-            100,
-            cx.scene_key,
-        );
-        cx.scene.push_text_probe(
-            (550.0, 165.0),
-            "Blue = z:10",
-            12.0,
-            Color::from_srgb(0.2, 0.4, 0.9, 1.0),
-            100,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_text_probe((550.0, 100.0), "Primitive ZIndex", 14.0, Color::WHITE, 100, cx.scene_key);
+        cx.scene
+            .push_text_probe((550.0, 125.0), "Red = z:0", 12.0, Color::from_srgb(0.9, 0.2, 0.2, 1.0), 100, cx.scene_key);
+        cx.scene
+            .push_text_probe((550.0, 145.0), "Green = z:5", 12.0, Color::from_srgb(0.2, 0.8, 0.2, 1.0), 100, cx.scene_key);
+        cx.scene
+            .push_text_probe((550.0, 165.0), "Blue = z:10", 12.0, Color::from_srgb(0.2, 0.4, 0.9, 1.0), 100, cx.scene_key);
 
         // Explanation
         cx.scene.push_text_probe(
@@ -211,12 +148,7 @@ impl Widget for SurfaceOrderDemoWidget {
         );
     }
 
-    fn handle_event(
-        &mut self,
-        _cx: &mut EventContext,
-        _event: &halcyon::core::event::Event,
-        _phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &halcyon::core::event::Event, _phase: halcyon::core::event::EventPhase) -> bool {
         false
     }
 
@@ -237,28 +169,14 @@ mod tests {
         let scene_key = None;
         push_demo_rectangles(&mut builder, scene_key);
         let scene = builder.build();
-        let [SceneNode::Rect(red), SceneNode::Rect(green), SceneNode::Rect(blue)] =
-            scene.root.as_slice()
-        else {
+        let [SceneNode::Rect(red), SceneNode::Rect(green), SceneNode::Rect(blue)] = scene.root.as_slice() else {
             panic!("Expected exactly three rectangles in one scene");
         };
 
         let expected = [
-            (
-                RectF::new(50.0, 100.0, 250.0, 250.0),
-                Color::from_srgb(0.9, 0.2, 0.2, 1.0),
-                0,
-            ),
-            (
-                RectF::new(150.0, 150.0, 250.0, 250.0),
-                Color::from_srgb(0.2, 0.8, 0.2, 1.0),
-                5,
-            ),
-            (
-                RectF::new(250.0, 200.0, 250.0, 250.0),
-                Color::from_srgb(0.2, 0.4, 0.9, 1.0),
-                10,
-            ),
+            (RectF::new(50.0, 100.0, 250.0, 250.0), Color::from_srgb(0.9, 0.2, 0.2, 1.0), 0),
+            (RectF::new(150.0, 150.0, 250.0, 250.0), Color::from_srgb(0.2, 0.8, 0.2, 1.0), 5),
+            (RectF::new(250.0, 200.0, 250.0, 250.0), Color::from_srgb(0.2, 0.4, 0.9, 1.0), 10),
         ];
         for (node, (rect, color, z)) in [red, green, blue].into_iter().zip(expected) {
             assert_eq!(node.rect, rect);
@@ -269,18 +187,8 @@ mod tests {
     }
 
     fn push_single_surface_rectangles(scene: &mut dyn PaintSink, scene_key: Option<SceneNodeKey>) {
-        scene.push_rect(
-            RectF::new(50.0, 50.0, 200.0, 200.0),
-            Color::from_srgb(0.2, 0.4, 0.8, 1.0),
-            1,
-            scene_key,
-        );
-        scene.push_rect(
-            RectF::new(150.0, 150.0, 200.0, 200.0),
-            Color::from_srgb(0.8, 0.2, 0.2, 1.0),
-            2,
-            scene_key,
-        );
+        scene.push_rect(RectF::new(50.0, 50.0, 200.0, 200.0), Color::from_srgb(0.2, 0.4, 0.8, 1.0), 1, scene_key);
+        scene.push_rect(RectF::new(150.0, 150.0, 200.0, 200.0), Color::from_srgb(0.8, 0.2, 0.2, 1.0), 2, scene_key);
     }
 
     #[test]

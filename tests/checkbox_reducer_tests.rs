@@ -5,10 +5,10 @@ use halcyon::widgets::checkbox::{CheckboxEvent, CheckboxState, reduce_checkbox};
 
 fn default_state() -> CheckboxState {
     CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: false,
-        active: false,
+        focused:  false,
+        active:   false,
     }
 }
 
@@ -30,10 +30,10 @@ fn activate_toggles_checked_false_to_true() {
 #[test]
 fn activate_toggles_checked_true_to_false() {
     let mut state = CheckboxState {
-        checked: true,
+        checked:  true,
         disabled: false,
-        focused: false,
-        active: false,
+        focused:  false,
+        active:   false,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::Activate);
@@ -54,11 +54,7 @@ fn activate_emits_exactly_once() {
     assert_eq!(result, Some(true), "First Activate should emit");
 
     let result2 = reduce_checkbox(&mut state, CheckboxEvent::Activate);
-    assert_eq!(
-        result2,
-        Some(false),
-        "Second Activate should emit (toggled back)"
-    );
+    assert_eq!(result2, Some(false), "Second Activate should emit (toggled back)");
 }
 
 // ============================================================================
@@ -68,10 +64,10 @@ fn activate_emits_exactly_once() {
 #[test]
 fn cancel_never_toggles_when_unchecked() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: false,
-        active: true,
+        focused:  false,
+        active:   true,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::Cancel);
@@ -83,10 +79,10 @@ fn cancel_never_toggles_when_unchecked() {
 #[test]
 fn cancel_never_toggles_when_checked() {
     let mut state = CheckboxState {
-        checked: true,
+        checked:  true,
         disabled: false,
-        focused: false,
-        active: true,
+        focused:  false,
+        active:   true,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::Cancel);
@@ -102,10 +98,10 @@ fn cancel_never_toggles_when_checked() {
 #[test]
 fn focus_loss_clears_active() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: true,
-        active: true,
+        focused:  true,
+        active:   true,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::FocusLoss);
@@ -122,10 +118,10 @@ fn focus_loss_clears_active() {
 #[test]
 fn disabled_ignores_activate() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: true,
-        focused: false,
-        active: false,
+        focused:  false,
+        active:   false,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::Activate);
@@ -137,29 +133,26 @@ fn disabled_ignores_activate() {
 #[test]
 fn disabled_ignores_cancel() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: true,
-        focused: false,
-        active: true,
+        focused:  false,
+        active:   true,
     };
     let active_before = state.active;
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::Cancel);
 
-    assert_eq!(
-        state.active, active_before,
-        "Disabled: Cancel should be no-op"
-    );
+    assert_eq!(state.active, active_before, "Disabled: Cancel should be no-op");
     assert_eq!(result, None, "Disabled: Cancel should not emit");
 }
 
 #[test]
 fn disabled_ignores_focus_gain() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: true,
-        focused: false,
-        active: false,
+        focused:  false,
+        active:   false,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::FocusGain);
@@ -171,24 +164,18 @@ fn disabled_ignores_focus_gain() {
 #[test]
 fn disabled_ignores_focus_loss() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: true,
-        focused: true,
-        active: true,
+        focused:  true,
+        active:   true,
     };
     let focused_before = state.focused;
     let active_before = state.active;
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::FocusLoss);
 
-    assert_eq!(
-        state.focused, focused_before,
-        "Disabled: FocusLoss should be no-op"
-    );
-    assert_eq!(
-        state.active, active_before,
-        "Disabled: FocusLoss should be no-op"
-    );
+    assert_eq!(state.focused, focused_before, "Disabled: FocusLoss should be no-op");
+    assert_eq!(state.active, active_before, "Disabled: FocusLoss should be no-op");
     assert_eq!(result, None, "Disabled: FocusLoss should not emit");
 }
 
@@ -199,10 +186,10 @@ fn disabled_ignores_focus_loss() {
 #[test]
 fn focus_gain_never_toggles() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: false,
-        active: false,
+        focused:  false,
+        active:   false,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::FocusGain);
@@ -215,10 +202,10 @@ fn focus_gain_never_toggles() {
 #[test]
 fn focus_loss_never_toggles() {
     let mut state = CheckboxState {
-        checked: true,
+        checked:  true,
         disabled: false,
-        focused: true,
-        active: false,
+        focused:  true,
+        active:   false,
     };
 
     let result = reduce_checkbox(&mut state, CheckboxEvent::FocusLoss);
@@ -235,10 +222,10 @@ fn focus_loss_never_toggles() {
 #[test]
 fn active_cleared_by_cancel() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: true,
-        active: true,
+        focused:  true,
+        active:   true,
     };
 
     reduce_checkbox(&mut state, CheckboxEvent::Cancel);
@@ -249,10 +236,10 @@ fn active_cleared_by_cancel() {
 #[test]
 fn active_cleared_by_focus_loss() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: true,
-        active: true,
+        focused:  true,
+        active:   true,
     };
 
     reduce_checkbox(&mut state, CheckboxEvent::FocusLoss);
@@ -267,10 +254,10 @@ fn active_cleared_by_focus_loss() {
 #[test]
 fn activate_clears_active() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: true,
-        active: true,
+        focused:  true,
+        active:   true,
     };
 
     reduce_checkbox(&mut state, CheckboxEvent::Activate);
@@ -285,10 +272,10 @@ fn activate_clears_active() {
 #[test]
 fn activate_does_not_affect_focused_when_true() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: true,
-        active: false,
+        focused:  true,
+        active:   false,
     };
 
     reduce_checkbox(&mut state, CheckboxEvent::Activate);
@@ -299,10 +286,10 @@ fn activate_does_not_affect_focused_when_true() {
 #[test]
 fn activate_does_not_affect_focused_when_false() {
     let mut state = CheckboxState {
-        checked: false,
+        checked:  false,
         disabled: false,
-        focused: false,
-        active: false,
+        focused:  false,
+        active:   false,
     };
 
     reduce_checkbox(&mut state, CheckboxEvent::Activate);

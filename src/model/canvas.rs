@@ -1,6 +1,4 @@
-use crate::core::paint::Color;
-use crate::model::node_graph::PortDirection;
-use crate::renderer::path::Path;
+use crate::{core::paint::Color, model::node_graph::PortDirection, renderer::path::Path};
 
 pub const DEFAULT_MIN_ZOOM: f64 = 0.1;
 pub const DEFAULT_MAX_ZOOM: f64 = 10.0;
@@ -14,9 +12,9 @@ pub struct WorldPoint {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldRect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
+    pub x:      f64,
+    pub y:      f64,
+    pub width:  f64,
     pub height: f64,
 }
 
@@ -24,7 +22,7 @@ pub struct WorldRect {
 pub struct CanvasTransform {
     pub offset_x: f64,
     pub offset_y: f64,
-    pub zoom: f64,
+    pub zoom:     f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,12 +32,12 @@ pub struct CanvasViewportState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasGrid {
-    pub enabled: bool,
+    pub enabled:      bool,
     pub base_spacing: f64,
     pub subdivisions: u32,
     pub snap_enabled: bool,
-    pub color_major: Color,
-    pub color_minor: Color,
+    pub color_major:  Color,
+    pub color_minor:  Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,22 +50,18 @@ pub enum CanvasBackground {
 
 #[derive(Debug, Clone)]
 pub struct InfiniteCanvas {
-    min_zoom: f64,
-    max_zoom: f64,
-    grid: CanvasGrid,
-    background: CanvasBackground,
+    min_zoom:      f64,
+    max_zoom:      f64,
+    grid:          CanvasGrid,
+    background:    CanvasBackground,
     viewport_size: (f64, f64),
-    intents: Vec<CanvasIntent>,
+    intents:       Vec<CanvasIntent>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CanvasEntityId {
     Node(u64),
-    Port {
-        node_id: u64,
-        port_id: u32,
-        direction: PortDirection,
-    },
+    Port { node_id: u64, port_id: u32, direction: PortDirection },
     Wire(u64),
     Frame(u64),
     Annotation(u64),
@@ -76,8 +70,8 @@ pub enum CanvasEntityId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CanvasEntityIdentityParts {
-    pub(crate) kind: u8,
-    pub(crate) words: [u64; 3],
+    pub(crate) kind:       u8,
+    pub(crate) words:      [u64; 3],
     pub(crate) word_count: usize,
 }
 
@@ -85,17 +79,13 @@ impl CanvasEntityId {
     pub(crate) fn stable_identity_parts(self) -> CanvasEntityIdentityParts {
         match self {
             CanvasEntityId::Node(id) => CanvasEntityIdentityParts {
-                kind: 1,
-                words: [id, 0, 0],
+                kind:       1,
+                words:      [id, 0, 0],
                 word_count: 1,
             },
-            CanvasEntityId::Port {
-                node_id,
-                port_id,
-                direction,
-            } => CanvasEntityIdentityParts {
-                kind: 2,
-                words: [
+            CanvasEntityId::Port { node_id, port_id, direction } => CanvasEntityIdentityParts {
+                kind:       2,
+                words:      [
                     node_id,
                     port_id as u64,
                     match direction {
@@ -106,23 +96,23 @@ impl CanvasEntityId {
                 word_count: 3,
             },
             CanvasEntityId::Wire(id) => CanvasEntityIdentityParts {
-                kind: 3,
-                words: [id, 0, 0],
+                kind:       3,
+                words:      [id, 0, 0],
                 word_count: 1,
             },
             CanvasEntityId::Frame(id) => CanvasEntityIdentityParts {
-                kind: 4,
-                words: [id, 0, 0],
+                kind:       4,
+                words:      [id, 0, 0],
                 word_count: 1,
             },
             CanvasEntityId::Annotation(id) => CanvasEntityIdentityParts {
-                kind: 5,
-                words: [id, 0, 0],
+                kind:       5,
+                words:      [id, 0, 0],
                 word_count: 1,
             },
             CanvasEntityId::Custom(id) => CanvasEntityIdentityParts {
-                kind: 6,
-                words: [id, 0, 0],
+                kind:       6,
+                words:      [id, 0, 0],
                 word_count: 1,
             },
         }
@@ -131,31 +121,31 @@ impl CanvasEntityId {
 
 #[derive(Debug, Clone)]
 pub struct ProjectedCanvasItem {
-    pub id: CanvasEntityId,
-    pub bounds: WorldRect,
-    pub z_order: i32,
+    pub id:          CanvasEntityId,
+    pub bounds:      WorldRect,
+    pub z_order:     i32,
     pub hit_regions: Vec<CanvasHitRegion>,
-    pub paint: CanvasPaintDescriptor,
+    pub paint:       CanvasPaintDescriptor,
 }
 
 #[derive(Debug, Clone)]
 pub enum CanvasHitRegion {
     Rect {
-        id: CanvasEntityId,
-        rect: WorldRect,
+        id:       CanvasEntityId,
+        rect:     WorldRect,
         priority: HitPriority,
     },
     Circle {
-        id: CanvasEntityId,
-        center: WorldPoint,
-        radius: f64,
+        id:       CanvasEntityId,
+        center:   WorldPoint,
+        radius:   f64,
         priority: HitPriority,
     },
     Path {
-        id: CanvasEntityId,
-        path: Path,
+        id:        CanvasEntityId,
+        path:      Path,
         tolerance: f64,
-        priority: HitPriority,
+        priority:  HitPriority,
     },
 }
 
@@ -185,14 +175,14 @@ pub struct ProjectionRevision(pub u64);
 #[derive(Debug, Clone)]
 pub struct CanvasProjection {
     revision: ProjectionRevision,
-    items: Vec<ProjectedCanvasItem>,
+    items:    Vec<ProjectedCanvasItem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanvasHit {
-    pub id: CanvasEntityId,
+    pub id:       CanvasEntityId,
     pub priority: HitPriority,
-    pub z_order: i32,
+    pub z_order:  i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,12 +203,7 @@ impl WorldPoint {
 
 impl WorldRect {
     pub const fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     pub fn contains(&self, p: WorldPoint) -> bool {
@@ -226,10 +211,7 @@ impl WorldRect {
     }
 
     pub fn intersects(&self, other: &WorldRect) -> bool {
-        self.x < other.x + other.width
-            && self.x + self.width > other.x
-            && self.y < other.y + other.height
-            && self.y + self.height > other.y
+        self.x < other.x + other.width && self.x + self.width > other.x && self.y < other.y + other.height && self.y + self.height > other.y
     }
 
     pub fn union(&self, other: &WorldRect) -> WorldRect {
@@ -250,22 +232,16 @@ impl CanvasTransform {
         Self {
             offset_x: 0.0,
             offset_y: 0.0,
-            zoom: 1.0,
+            zoom:     1.0,
         }
     }
 
     pub fn world_to_screen(&self, point: WorldPoint) -> (f32, f32) {
-        (
-            ((point.x - self.offset_x) * self.zoom) as f32,
-            ((point.y - self.offset_y) * self.zoom) as f32,
-        )
+        (((point.x - self.offset_x) * self.zoom) as f32, ((point.y - self.offset_y) * self.zoom) as f32)
     }
 
     pub fn screen_to_world(&self, screen_x: f32, screen_y: f32) -> WorldPoint {
-        WorldPoint::new(
-            screen_x as f64 / self.zoom + self.offset_x,
-            screen_y as f64 / self.zoom + self.offset_y,
-        )
+        WorldPoint::new(screen_x as f64 / self.zoom + self.offset_x, screen_y as f64 / self.zoom + self.offset_y)
     }
 }
 
@@ -286,12 +262,12 @@ impl Default for CanvasViewportState {
 impl Default for CanvasGrid {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled:      true,
             base_spacing: 20.0,
             subdivisions: 5,
             snap_enabled: false,
-            color_major: Color::from_linear(1.0, 1.0, 1.0, 0.16),
-            color_minor: Color::from_linear(1.0, 1.0, 1.0, 0.06),
+            color_major:  Color::from_linear(1.0, 1.0, 1.0, 0.16),
+            color_minor:  Color::from_linear(1.0, 1.0, 1.0, 0.06),
         }
     }
 }
@@ -299,12 +275,12 @@ impl Default for CanvasGrid {
 impl InfiniteCanvas {
     pub fn new() -> Self {
         Self {
-            min_zoom: DEFAULT_MIN_ZOOM,
-            max_zoom: DEFAULT_MAX_ZOOM,
-            grid: CanvasGrid::default(),
-            background: CanvasBackground::Dots,
+            min_zoom:      DEFAULT_MIN_ZOOM,
+            max_zoom:      DEFAULT_MAX_ZOOM,
+            grid:          CanvasGrid::default(),
+            background:    CanvasBackground::Dots,
             viewport_size: (1.0, 1.0),
-            intents: Vec::new(),
+            intents:       Vec::new(),
         }
     }
 
@@ -345,12 +321,7 @@ impl InfiniteCanvas {
         self.emit_viewport_changed(viewport.transform);
     }
 
-    pub fn pan_by_screen_delta(
-        &mut self,
-        viewport: &mut CanvasViewportState,
-        delta_x: f32,
-        delta_y: f32,
-    ) {
+    pub fn pan_by_screen_delta(&mut self, viewport: &mut CanvasViewportState, delta_x: f32, delta_y: f32) {
         let zoom = viewport.transform.zoom.max(f64::EPSILON);
         viewport.transform.offset_x -= delta_x as f64 / zoom;
         viewport.transform.offset_y -= delta_y as f64 / zoom;
@@ -362,13 +333,7 @@ impl InfiniteCanvas {
         self.emit_viewport_changed(viewport.transform);
     }
 
-    pub fn zoom_around_screen_point(
-        &mut self,
-        viewport: &mut CanvasViewportState,
-        zoom: f64,
-        screen_x: f32,
-        screen_y: f32,
-    ) {
+    pub fn zoom_around_screen_point(&mut self, viewport: &mut CanvasViewportState, zoom: f64, screen_x: f32, screen_y: f32) {
         let fixed_world = viewport.transform.screen_to_world(screen_x, screen_y);
         let zoom = self.clamp_zoom(zoom);
         viewport.transform.zoom = zoom;
@@ -377,26 +342,14 @@ impl InfiniteCanvas {
         self.emit_viewport_changed(viewport.transform);
     }
 
-    pub fn zoom_to_fit(
-        &mut self,
-        viewport: &mut CanvasViewportState,
-        projection: &CanvasProjection,
-    ) -> bool {
+    pub fn zoom_to_fit(&mut self, viewport: &mut CanvasViewportState, projection: &CanvasProjection) -> bool {
         let Some(bounds) = projection.world_bounds() else {
             return false;
         };
         let available_width = (self.viewport_size.0 - DEFAULT_ZOOM_TO_FIT_PADDING * 2.0).max(1.0);
         let available_height = (self.viewport_size.1 - DEFAULT_ZOOM_TO_FIT_PADDING * 2.0).max(1.0);
-        let fit_width = if bounds.width > 0.0 {
-            available_width / bounds.width
-        } else {
-            self.max_zoom
-        };
-        let fit_height = if bounds.height > 0.0 {
-            available_height / bounds.height
-        } else {
-            self.max_zoom
-        };
+        let fit_width = if bounds.width > 0.0 { available_width / bounds.width } else { self.max_zoom };
+        let fit_height = if bounds.height > 0.0 { available_height / bounds.height } else { self.max_zoom };
         let zoom = self.clamp_zoom(fit_width.min(fit_height));
         let center = bounds.center();
 
@@ -416,28 +369,17 @@ impl InfiniteCanvas {
         viewport.transform.world_to_screen(point)
     }
 
-    pub fn screen_to_world(
-        &self,
-        viewport: &CanvasViewportState,
-        screen_x: f32,
-        screen_y: f32,
-    ) -> WorldPoint {
+    pub fn screen_to_world(&self, viewport: &CanvasViewportState, screen_x: f32, screen_y: f32) -> WorldPoint {
         viewport.transform.screen_to_world(screen_x, screen_y)
     }
 
     pub fn viewport_center(&self, viewport: &CanvasViewportState) -> WorldPoint {
-        viewport.transform.screen_to_world(
-            (self.viewport_size.0 * 0.5) as f32,
-            (self.viewport_size.1 * 0.5) as f32,
-        )
+        viewport
+            .transform
+            .screen_to_world((self.viewport_size.0 * 0.5) as f32, (self.viewport_size.1 * 0.5) as f32)
     }
 
-    pub fn hit_test(
-        &self,
-        _viewport: &CanvasViewportState,
-        projection: &CanvasProjection,
-        world_point: WorldPoint,
-    ) -> Option<CanvasHit> {
+    pub fn hit_test(&self, _viewport: &CanvasViewportState, projection: &CanvasProjection, world_point: WorldPoint) -> Option<CanvasHit> {
         projection.hit_test(world_point)
     }
 
@@ -503,17 +445,13 @@ impl CanvasProjection {
     }
 
     pub fn in_draw_order(&self) -> Vec<&ProjectedCanvasItem> {
-        let mut indexed: Vec<(usize, &ProjectedCanvasItem)> =
-            self.items.iter().enumerate().collect();
+        let mut indexed: Vec<(usize, &ProjectedCanvasItem)> = self.items.iter().enumerate().collect();
         indexed.sort_by_key(|(index, item)| (item.z_order, *index));
         indexed.into_iter().map(|(_, item)| item).collect()
     }
 
     pub fn in_region(&self, region: &WorldRect) -> Vec<&ProjectedCanvasItem> {
-        self.items
-            .iter()
-            .filter(|item| item.bounds.intersects(region))
-            .collect()
+        self.items.iter().filter(|item| item.bounds.intersects(region)).collect()
     }
 
     pub fn hit_test(&self, point: WorldPoint) -> Option<CanvasHit> {
@@ -524,63 +462,36 @@ impl CanvasProjection {
                     continue;
                 };
                 let candidate = (priority, item.z_order, index, id);
-                if best
-                    .as_ref()
-                    .is_none_or(|current| hit_candidate_beats(candidate, *current))
-                {
+                if best.as_ref().is_none_or(|current| hit_candidate_beats(candidate, *current)) {
                     best = Some(candidate);
                 }
             }
         }
 
-        best.map(|(priority, z_order, _, id)| CanvasHit {
-            id,
-            priority,
-            z_order,
-        })
+        best.map(|(priority, z_order, _, id)| CanvasHit { id, priority, z_order })
     }
 
     pub fn world_bounds(&self) -> Option<WorldRect> {
-        self.items
-            .iter()
-            .map(|item| item.bounds)
-            .reduce(|bounds, next| bounds.union(&next))
+        self.items.iter().map(|item| item.bounds).reduce(|bounds, next| bounds.union(&next))
     }
 }
 
 impl CanvasHitRegion {
     fn hit(&self, point: WorldPoint) -> Option<(CanvasEntityId, HitPriority)> {
         match self {
-            CanvasHitRegion::Rect { id, rect, priority } => {
-                rect.contains(point).then_some((*id, *priority))
-            }
-            CanvasHitRegion::Circle {
-                id,
-                center,
-                radius,
-                priority,
-            } => {
+            CanvasHitRegion::Rect { id, rect, priority } => rect.contains(point).then_some((*id, *priority)),
+            CanvasHitRegion::Circle { id, center, radius, priority } => {
                 let dx = point.x - center.x;
                 let dy = point.y - center.y;
                 (dx * dx + dy * dy <= radius * radius).then_some((*id, *priority))
             }
-            CanvasHitRegion::Path {
-                id,
-                path,
-                tolerance,
-                priority,
-            } => path_hit_test(path, point, *tolerance).then_some((*id, *priority)),
+            CanvasHitRegion::Path { id, path, tolerance, priority } => path_hit_test(path, point, *tolerance).then_some((*id, *priority)),
         }
     }
 }
 
-fn hit_candidate_beats(
-    candidate: (HitPriority, i32, usize, CanvasEntityId),
-    current: (HitPriority, i32, usize, CanvasEntityId),
-) -> bool {
-    candidate.0 > current.0
-        || (candidate.0 == current.0
-            && (candidate.1 > current.1 || (candidate.1 == current.1 && candidate.2 > current.2)))
+fn hit_candidate_beats(candidate: (HitPriority, i32, usize, CanvasEntityId), current: (HitPriority, i32, usize, CanvasEntityId)) -> bool {
+    candidate.0 > current.0 || (candidate.0 == current.0 && (candidate.1 > current.1 || (candidate.1 == current.1 && candidate.2 > current.2)))
 }
 
 fn path_hit_test(path: &Path, point: WorldPoint, tolerance: f64) -> bool {

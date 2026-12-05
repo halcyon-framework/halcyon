@@ -1,5 +1,7 @@
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const FORBIDDEN_PLACEHOLDER_MACRO: &str = concat!("todo", "!(");
 const FORBIDDEN_UNIMPLEMENTED_MACRO: &str = concat!("unimplemented", "!(");
@@ -7,8 +9,8 @@ const FORBIDDEN_PLACEHOLDER_PANIC: &str = concat!("panic!(\"", "todo");
 
 #[derive(Debug)]
 struct StubViolation {
-    path: PathBuf,
-    line: usize,
+    path:   PathBuf,
+    line:   usize,
     reason: &'static str,
 }
 
@@ -28,8 +30,7 @@ fn scan_test_tree(root: &Path) -> Vec<StubViolation> {
     let mut violations = Vec::new();
 
     for path in files {
-        let source = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let source = fs::read_to_string(&path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
         violations.extend(scan_source(&path, &source));
     }
 
@@ -37,13 +38,10 @@ fn scan_test_tree(root: &Path) -> Vec<StubViolation> {
 }
 
 fn collect_rust_files(root: &Path, files: &mut Vec<PathBuf>) {
-    let entries = fs::read_dir(root)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", root.display()));
+    let entries = fs::read_dir(root).unwrap_or_else(|error| panic!("failed to read {}: {error}", root.display()));
 
     for entry in entries {
-        let path = entry
-            .unwrap_or_else(|error| panic!("failed to read directory entry: {error}"))
-            .path();
+        let path = entry.unwrap_or_else(|error| panic!("failed to read directory entry: {error}")).path();
 
         if path.is_dir() {
             collect_rust_files(&path, files);
@@ -84,8 +82,8 @@ fn scan_source(path: &Path, source: &str) -> Vec<StubViolation> {
             if brace_depth == 0 {
                 if !body_has_statement {
                     violations.push(StubViolation {
-                        path: path.to_path_buf(),
-                        line: body_start_line,
+                        path:   path.to_path_buf(),
+                        line:   body_start_line,
                         reason: "test body has no executable statement",
                     });
                 }
@@ -112,10 +110,7 @@ fn scan_source(path: &Path, source: &str) -> Vec<StubViolation> {
             continue;
         }
 
-        if trimmed.starts_with("fn ")
-            || trimmed.starts_with("async fn ")
-            || trimmed.contains(" fn ")
-        {
+        if trimmed.starts_with("fn ") || trimmed.starts_with("async fn ") || trimmed.contains(" fn ") {
             test_function_pending = true;
         }
 
@@ -136,8 +131,8 @@ fn scan_source(path: &Path, source: &str) -> Vec<StubViolation> {
             if brace_depth == 0 {
                 if !body_has_statement {
                     violations.push(StubViolation {
-                        path: path.to_path_buf(),
-                        line: body_start_line,
+                        path:   path.to_path_buf(),
+                        line:   body_start_line,
                         reason: "test body has no executable statement",
                     });
                 }
@@ -186,13 +181,11 @@ fn body_line_has_statement(line: &str) -> bool {
 }
 
 fn brace_delta(line: &str) -> isize {
-    code_without_literals_and_comments(line)
-        .chars()
-        .fold(0, |delta, ch| match ch {
-            '{' => delta + 1,
-            '}' => delta - 1,
-            _ => delta,
-        })
+    code_without_literals_and_comments(line).chars().fold(0, |delta, ch| match ch {
+        '{' => delta + 1,
+        '}' => delta - 1,
+        _ => delta,
+    })
 }
 
 fn first_code_open_brace(line: &str) -> Option<usize> {
@@ -200,9 +193,7 @@ fn first_code_open_brace(line: &str) -> Option<usize> {
 }
 
 fn after_first_open_brace(line: &str) -> &str {
-    line.split_once('{')
-        .map(|(_, after_open)| after_open)
-        .unwrap_or("")
+    line.split_once('{').map(|(_, after_open)| after_open).unwrap_or("")
 }
 
 fn code_without_literals_and_comments(line: &str) -> String {
@@ -287,12 +278,7 @@ fn format_violations(violations: &[StubViolation]) -> String {
     let mut output = String::from("integration test stub violations:\n");
 
     for violation in violations {
-        output.push_str(&format!(
-            "{}:{}: {}\n",
-            violation.path.display(),
-            violation.line,
-            violation.reason
-        ));
+        output.push_str(&format!("{}:{}: {}\n", violation.path.display(), violation.line, violation.reason));
     }
 
     output

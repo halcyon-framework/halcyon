@@ -38,36 +38,33 @@
 
 use std::rc::Rc;
 
-use crate::core::paint::Color;
-use crate::core::widget::Widget;
-use crate::model::default_selection_resolver::DefaultSelectionResolver;
-use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
-use crate::model::tabular::column::ColumnId;
-use crate::runtime::actions::Shortcut;
-use crate::widgets::checkbox::Checkbox;
-use crate::widgets::color_picker_field::ColorPickerField;
-use crate::widgets::combo_box::ComboBox;
-use crate::widgets::keybind_editor::KeybindEditor;
-use crate::widgets::text_field::TextField;
-
-use crate::engines::cell_source::{
-    CellEditorFactory, ComboBoxCellEditorSpec, DateTimeCellEditorSpec, EditExitReason, PropertyValue,
+use crate::{
+    core::{paint::Color, widget::Widget},
+    model::{
+        default_selection_resolver::DefaultSelectionResolver,
+        selection_resolver::{CommittedValue, OptionId, ResolverHandle},
+        tabular::column::ColumnId,
+    },
+    runtime::actions::Shortcut,
+    widgets::{checkbox::Checkbox, color_picker_field::ColorPickerField, combo_box::ComboBox, keybind_editor::KeybindEditor, text_field::TextField},
 };
+
+use crate::engines::cell_source::{CellEditorFactory, ComboBoxCellEditorSpec, DateTimeCellEditorSpec, EditExitReason, PropertyValue};
 
 /// The standard `CellEditorFactory`: maps each editable `PropertyValue`
 /// variant to its editor widget. Stateless unit struct.
 pub(crate) struct DefaultCellEditorFactory;
 
 pub(crate) fn set_listview_bool_surface(widget: &mut dyn Widget, full_cell: bool) -> bool {
-    widget.as_any_mut().downcast_mut::<Checkbox>()
+    widget
+        .as_any_mut()
+        .downcast_mut::<Checkbox>()
         .is_some_and(|checkbox| checkbox.set_listview_full_cell_surface(full_cell))
 }
 
 /// HAL391's closed family adapter. Public factory signatures and custom
 /// factories remain unchanged; an unknown Widget does not acquire a surface.
-pub(crate) fn cell_editor_visual_facts(
-    widget: &dyn Widget,
-) -> Option<crate::core::appearance::CellEditorVisualFacts> {
+pub(crate) fn cell_editor_visual_facts(widget: &dyn Widget) -> Option<crate::core::appearance::CellEditorVisualFacts> {
     let widget = widget.as_any();
     if let Some(field) = widget.downcast_ref::<TextField>() {
         Some(field.cell_editor_visual_facts())
@@ -98,7 +95,8 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         on_commit: Box<dyn Fn(crate::model::date_time::DateTimeSelection)>,
     ) -> Option<Box<dyn Widget>> {
         let mut picker = crate::widgets::date_time_picker::DateTimePicker::new(spec.current_value)
-            .ok()?.on_commit(on_commit);
+            .ok()?
+            .on_commit(on_commit);
         picker.set_cell_presentation(spec.presentation.clone());
         Some(Box::new(picker))
     }
@@ -108,8 +106,7 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         widget: &mut dyn Widget,
         spec: &DateTimeCellEditorSpec,
     ) -> Option<Result<bool, crate::model::date_time::DateTimeSelectionError>> {
-        let picker = widget.as_any_mut()
-            .downcast_mut::<crate::widgets::date_time_picker::DateTimePicker>()?;
+        let picker = widget.as_any_mut().downcast_mut::<crate::widgets::date_time_picker::DateTimePicker>()?;
         Some((|| {
             spec.current_value.validate()?;
             let changed = picker.value() != spec.current_value;
@@ -121,13 +118,7 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         })())
     }
 
-    fn create_bool_editor(
-        &self,
-        checked: bool,
-        disabled: bool,
-        _cell_key: (u64, ColumnId),
-        on_toggle: Box<dyn Fn(bool)>,
-    ) -> Box<dyn Widget> {
+    fn create_bool_editor(&self, checked: bool, disabled: bool, _cell_key: (u64, ColumnId), on_toggle: Box<dyn Fn(bool)>) -> Box<dyn Widget> {
         let mut cb = Checkbox::checked(checked).on_toggle_changed(move |new_val| {
             on_toggle(new_val);
         });
@@ -146,12 +137,7 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         }
     }
 
-    fn create_combo_box_editor(
-        &self,
-        spec: &ComboBoxCellEditorSpec,
-        _cell_key: (u64, ColumnId),
-        on_commit: Box<dyn Fn(String)>,
-    ) -> Box<dyn Widget> {
+    fn create_combo_box_editor(&self, spec: &ComboBoxCellEditorSpec, _cell_key: (u64, ColumnId), on_commit: Box<dyn Fn(String)>) -> Box<dyn Widget> {
         let mut cb = ComboBox::simple_with_values(spec.options.clone());
         cb.set_text_input_enabled(false);
         cb.set_input_text(spec.current_value.clone())
@@ -175,12 +161,7 @@ impl CellEditorFactory for DefaultCellEditorFactory {
     /// editor-mounted: `Bool` is always-mounted (§6.2); `ReadOnly` and `Badge`
     /// are non-editable. The consumer's edit-cycle gate rejects non-editable
     /// cells before calling here.
-    fn create_editor(
-        &self,
-        value: &PropertyValue,
-        cell_key: (u64, ColumnId),
-        on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-    ) -> Box<dyn Widget> {
+    fn create_editor(&self, value: &PropertyValue, cell_key: (u64, ColumnId), on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> Box<dyn Widget> {
         // Convert the Box<dyn Fn> into an Rc so individual make_* constructors
         // can clone the handle for each callback closure they wire.
         let on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)> = Rc::from(on_exit);
@@ -188,12 +169,7 @@ impl CellEditorFactory for DefaultCellEditorFactory {
             PropertyValue::String(s) => Box::new(make_text_field(s, cell_key, on_exit)),
             PropertyValue::Integer(n) => Box::new(make_integer_field(*n, cell_key, on_exit)),
             PropertyValue::Float(f) => Box::new(make_float_field(*f, cell_key, on_exit)),
-            PropertyValue::Choice { selected, options } => Box::new(make_combo_box(
-                *selected,
-                options.clone(),
-                cell_key,
-                on_exit,
-            )),
+            PropertyValue::Choice { selected, options } => Box::new(make_combo_box(*selected, options.clone(), cell_key, on_exit)),
             PropertyValue::Color(c) => Box::new(make_color_picker_field(*c, cell_key, on_exit)),
             // KeyBinding carries Option<Shortcut> — None = unbound. The editor
             // mounts with that value and the user can either capture a new
@@ -216,19 +192,12 @@ impl CellEditorFactory for DefaultCellEditorFactory {
 /// Body parent level (Body intercepts Tab before forwarding to the editor
 /// child). `select_all_on_capture` is enabled for spreadsheet-style cell
 /// editing — entering capture selects all so typing replaces.
-fn make_text_field(
-    initial: &str,
-    _cell_key: (u64, ColumnId),
-    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> TextField {
+fn make_text_field(initial: &str, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> TextField {
     let mut tf = TextField::new().with_text(initial);
     tf.set_select_all_on_capture(true);
     let on_exit_submit = on_exit.clone();
     tf.set_on_submit(move |text: &str| {
-        on_exit_submit(
-            EditExitReason::Commit,
-            Some(PropertyValue::String(text.to_string())),
-        );
+        on_exit_submit(EditExitReason::Commit, Some(PropertyValue::String(text.to_string())));
     });
     let on_exit_cancel = on_exit;
     tf.set_on_cancel(move || {
@@ -241,11 +210,7 @@ fn make_text_field(
 /// integer input filter per SPEC-HAL-260A §6.3. Wires Enter → Commit
 /// (parsing the typed text as `i64`); on parse failure of typed Enter,
 /// routes Cancel. Escape → Cancel.
-fn make_integer_field(
-    initial: i64,
-    _cell_key: (u64, ColumnId),
-    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> TextField {
+fn make_integer_field(initial: i64, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> TextField {
     let mut tf = TextField::new().with_text(format!("{}", initial));
     tf.set_select_all_on_capture(true);
     tf.set_input_filter(|c: char| c.is_ascii_digit() || c == '-' || c == '+');
@@ -265,19 +230,13 @@ fn make_integer_field(
 /// numeric input filter per SPEC-HAL-260A §6.3. Wires Enter → Commit
 /// (parsing the typed text as `f64`); on parse failure of typed Enter,
 /// routes Cancel. Escape → Cancel.
-fn make_float_field(
-    initial: f64,
-    _cell_key: (u64, ColumnId),
-    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> TextField {
+fn make_float_field(initial: f64, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> TextField {
     // Seed from the same authority the cell display uses (PropertyValue::
     // display_text), so the editor text matches the painted value instead of
     // re-deriving its own float format (SPEC-PM-009).
     let mut tf = TextField::new().with_text(PropertyValue::Float(initial).display_text());
     tf.set_select_all_on_capture(true);
-    tf.set_input_filter(|c: char| {
-        c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'
-    });
+    tf.set_input_filter(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E');
     let on_exit_submit = on_exit.clone();
     tf.set_on_submit(move |text: &str| match text.trim().parse::<f64>() {
         Ok(v) => on_exit_submit(EditExitReason::Commit, Some(PropertyValue::Float(v))),
@@ -304,19 +263,10 @@ fn make_float_field(
 /// from the moment the editor mounts. The user pays one click for
 /// double-click edit intent; they should not pay another click to
 /// open the dropdown.
-fn make_combo_box(
-    selected: usize,
-    options: Vec<String>,
-    _cell_key: (u64, ColumnId),
-    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> ComboBox {
+fn make_combo_box(selected: usize, options: Vec<String>, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> ComboBox {
     let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
     let mut cb = ComboBox::new(resolver);
-    let opts: Vec<(OptionId, &str)> = options
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
-        .collect();
+    let opts: Vec<(OptionId, &str)> = options.iter().enumerate().map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str())).collect();
     cb.set_options(&opts);
     if selected < options.len() {
         cb.set_input_text(options[selected].clone())
@@ -329,7 +279,7 @@ fn make_combo_box(
             let new_selected = opt_id.raw() as usize;
             let new_value = PropertyValue::Choice {
                 selected: new_selected,
-                options: options_for_commit.clone(),
+                options:  options_for_commit.clone(),
             };
             on_exit_commit(EditExitReason::Commit, Some(new_value));
         }
@@ -357,11 +307,7 @@ fn make_combo_box(
 /// ColorPickerField for `PropertyValue::Color`. Wires the ColorPickerField
 /// callbacks: `on_committed` (OK button) → Commit; `on_cancelled` (Cancel
 /// button / outside-click / Escape) → Cancel.
-fn make_color_picker_field(
-    initial: Color,
-    _cell_key: (u64, ColumnId),
-    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> ColorPickerField {
+fn make_color_picker_field(initial: Color, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> ColorPickerField {
     let mut field = ColorPickerField::new().with_color(initial);
     let on_exit_commit = on_exit.clone();
     field.set_on_committed(move |c: Color| {
@@ -380,11 +326,7 @@ fn make_color_picker_field(
 /// `on_capture_leave` per SPEC-HAL-329 §5.3 / INV-KBE-NO-OVERRIDE-ESCAPE);
 /// PE Body detects capture-leave on this widget and emits Cancel
 /// externally (Phase B concern).
-fn make_keybind_editor(
-    initial: Option<Shortcut>,
-    _cell_key: (u64, ColumnId),
-    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> KeybindEditor {
+fn make_keybind_editor(initial: Option<Shortcut>, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> KeybindEditor {
     // JC directive 2026-05-21 (steal-binding): both Some and None branches
     // route to Commit. Some = new shortcut captured; None = Backspace
     // cleared the binding (INV-KBE-BACKSPACE-CLEARS). The cell's value
@@ -401,10 +343,7 @@ fn make_keybind_editor(
     KeybindEditor::new()
         .with_value(initial)
         .on_change(move |new_value: Option<Shortcut>| {
-            on_exit_commit(
-                EditExitReason::Commit,
-                Some(PropertyValue::KeyBinding(new_value)),
-            );
+            on_exit_commit(EditExitReason::Commit, Some(PropertyValue::KeyBinding(new_value)));
         })
         .on_cancel(move || {
             on_exit_cancel(EditExitReason::Cancel, None);
@@ -414,22 +353,25 @@ fn make_keybind_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
-    use std::time::Instant;
-
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::event::{
-        FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PhysicalKeyCode, WindowId,
+    use std::{
+        cell::{Cell, RefCell},
+        time::Instant,
     };
-    use crate::core::event_router::EventRouter;
-    use crate::core::icon::IconRegistry;
-    use crate::core::layout::Constraints;
-    use crate::core::math::Size;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::runtime::actions::ActionId;
-    use crate::runtime::binding_registry::BindingRegistry;
+
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            event::{FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PhysicalKeyCode, WindowId},
+            event_router::EventRouter,
+            icon::IconRegistry,
+            layout::Constraints,
+            math::Size,
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::{actions::ActionId, binding_registry::BindingRegistry},
+    };
 
     #[test]
     fn composite_editor_factory_commit_uses_current_mapping_and_one_callback_slot() {
@@ -439,7 +381,7 @@ mod tests {
         let widget = factory.create_combo_box_editor(
             &ComboBoxCellEditorSpec {
                 current_value: "Same".into(),
-                options: vec![("Same".into(), "old".into())],
+                options:       vec![("Same".into(), "old".into())],
             },
             (1, ColumnId::new()),
             Box::new(move |value| observed.borrow_mut().push(value)),
@@ -457,14 +399,7 @@ mod tests {
 
         let mut engine = FontManagerTextEngine::new();
         let mut scene = RetainedSceneTestHarness::new();
-        scene.frame(
-            &mut tree,
-            root,
-            Constraints::tight(Size::new(240.0, 40.0)),
-            &Theme::dark(),
-            &mut engine,
-            &IconRegistry::new(&[]),
-        );
+        scene.frame(&mut tree, root, Constraints::tight(Size::new(240.0, 40.0)), &Theme::dark(), &mut engine, &IconRegistry::new(&[]));
         let mut router = EventRouter::new();
         let mut domain = InteractionDomainState::new();
         let mut bindings = BindingRegistry::new();
@@ -472,24 +407,17 @@ mod tests {
 
         // Removing the highlighted option must preserve the resolver's refusal:
         // no stale initial mapping, child reset, callback, or Capture release.
-        assert!(router.handle_engine_action(
-            &mut tree,
-            ActionId::ENTER_WIDGET,
-            Some(root),
-            &mut domain,
-            &mut engine,
-            None,
-        ));
+        assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root), &mut domain, &mut engine, None,));
         router.route_input_event(
             &mut tree,
             FusedInputEvent::KeyDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                key_code: KeyCode::Down,
+                window_id:    WindowId::PRIMARY,
+                time:         Instant::now(),
+                key_code:     KeyCode::Down,
                 physical_key: PhysicalKeyCode::ArrowDown,
-                reservation: None,
-                modifiers: Modifiers::default(),
-                repeat: false,
+                reservation:  None,
+                modifiers:    Modifiers::default(),
+                repeat:       false,
             },
             Some(root),
             &mut engine,
@@ -509,13 +437,13 @@ mod tests {
         router.route_input_event(
             &mut tree,
             FusedInputEvent::KeyDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                key_code: KeyCode::Enter,
+                window_id:    WindowId::PRIMARY,
+                time:         Instant::now(),
+                key_code:     KeyCode::Enter,
                 physical_key: PhysicalKeyCode::Enter,
-                reservation: None,
-                modifiers: Modifiers::default(),
-                repeat: false,
+                reservation:  None,
+                modifiers:    Modifiers::default(),
+                repeat:       false,
             },
             Some(root),
             &mut engine,
@@ -523,23 +451,11 @@ mod tests {
             &mut domain,
             &mut bindings,
         );
-        assert_eq!(
-            tree.composite_editor_snapshot(&editor).unwrap(),
-            before_rejection
-        );
+        assert_eq!(tree.composite_editor_snapshot(&editor).unwrap(), before_rejection);
         assert!(values.borrow().is_empty());
-        assert_eq!(
-            domain.keyboard_mode,
-            crate::core::event::KeyboardAuthorityMode::Capture
-        );
+        assert_eq!(domain.keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
         assert_eq!(domain.focus_manager.focused(), Some(owner));
-        let combo = tree
-            .node_mut(root)
-            .unwrap()
-            .widget_mut()
-            .as_any_mut()
-            .downcast_mut::<ComboBox>()
-            .unwrap();
+        let combo = tree.node_mut(root).unwrap().widget_mut().as_any_mut().downcast_mut::<ComboBox>().unwrap();
         assert!(combo.take_committed().is_none());
         combo.set_options_with_values(&[(OptionId::from_raw(0), "Same", "new")]);
 
@@ -556,19 +472,9 @@ mod tests {
                     .set_on_committed(move |_| calls.set(calls.get() + 1));
             }
             if domain.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
-                assert!(router.handle_engine_action(
-                    &mut tree,
-                    ActionId::ENTER_WIDGET,
-                    Some(root),
-                    &mut domain,
-                    &mut engine,
-                    None,
-                ));
+                assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root), &mut domain, &mut engine, None,));
             }
-            for (key_code, physical_key) in [
-                (KeyCode::Down, PhysicalKeyCode::ArrowDown),
-                (KeyCode::Enter, PhysicalKeyCode::Enter),
-            ] {
+            for (key_code, physical_key) in [(KeyCode::Down, PhysicalKeyCode::ArrowDown), (KeyCode::Enter, PhysicalKeyCode::Enter)] {
                 router.route_input_event(
                     &mut tree,
                     FusedInputEvent::KeyDown {

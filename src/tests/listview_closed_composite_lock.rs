@@ -12,23 +12,13 @@
 //! This is test-time enforcement. Compile-fail tests (trybuild) provide
 //! additional enforcement for impl attempts.
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
 /// Forbidden API patterns per SPEC-HAL-192.
 const FORBIDDEN_PATTERNS: &[(&str, &str)] = &[
-    (
-        "cx.authority<",
-        "ListView must not use cx.authority<T>() — owns substrate directly",
-    ),
-    (
-        "cx.emit_intent",
-        "ListView must not use cx.emit_intent() — calls substrate.handle_intent()",
-    ),
-    (
-        "impl AuthorityOwner for ListView",
-        "ListView must not implement AuthorityOwner — closed composite",
-    ),
+    ("cx.authority<", "ListView must not use cx.authority<T>() — owns substrate directly"),
+    ("cx.emit_intent", "ListView must not use cx.emit_intent() — calls substrate.handle_intent()"),
+    ("impl AuthorityOwner for ListView", "ListView must not implement AuthorityOwner — closed composite"),
 ];
 
 /// Additional token to detect (must not appear outside comments).
@@ -40,17 +30,10 @@ const LISTVIEW_SOURCE_FILE: &str = "src/widgets/list_view/list_view.rs";
 #[test]
 fn listview_has_no_forbidden_SPEC_hal_190_apis() {
     let path = Path::new(LISTVIEW_SOURCE_FILE);
-    assert!(
-        path.exists(),
-        "SPEC-HAL-192: ListView source file not found: {}",
-        LISTVIEW_SOURCE_FILE
-    );
+    assert!(path.exists(), "SPEC-HAL-192: ListView source file not found: {}", LISTVIEW_SOURCE_FILE);
 
     let content = fs::read_to_string(path).unwrap_or_else(|e| {
-        panic!(
-            "SPEC-HAL-192: Failed to read {}: {}",
-            LISTVIEW_SOURCE_FILE, e
-        );
+        panic!("SPEC-HAL-192: Failed to read {}: {}", LISTVIEW_SOURCE_FILE, e);
     });
 
     let mut violations = Vec::new();
@@ -66,13 +49,7 @@ fn listview_has_no_forbidden_SPEC_hal_190_apis() {
         // Check forbidden patterns
         for (pattern, reason) in FORBIDDEN_PATTERNS {
             if line.contains(pattern) {
-                violations.push(format!(
-                    "{}:{}: Found '{}'\n  Reason: {}",
-                    LISTVIEW_SOURCE_FILE,
-                    line_num + 1,
-                    pattern,
-                    reason
-                ));
+                violations.push(format!("{}:{}: Found '{}'\n  Reason: {}", LISTVIEW_SOURCE_FILE, line_num + 1, pattern, reason));
             }
         }
 

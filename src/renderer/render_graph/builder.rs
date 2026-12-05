@@ -3,11 +3,11 @@
 //! Build phase entry point. Constructs graph topology from passes and resources.
 //! Derives dependencies from resource reads/writes. Detects cycles.
 
-use super::pass::{RenderPassNode, RenderPassNodeId};
-use super::resources::{
-    AttachmentDesc, AttachmentHandle, BufferDesc, BufferHandle, ResourceDescriptor, ResourceRef,
+use super::{
+    pass::{RenderPassNode, RenderPassNodeId},
+    resources::{AttachmentDesc, AttachmentHandle, BufferDesc, BufferHandle, ResourceDescriptor, ResourceRef},
+    topology::RenderGraphTopology,
 };
-use super::topology::RenderGraphTopology;
 use std::collections::{HashMap, HashSet};
 
 /// Errors that can occur during graph construction.
@@ -16,15 +16,9 @@ pub enum GraphError {
     /// Dependency cycle detected.
     CycleDetected { path: Vec<&'static str> },
     /// Referenced resource does not exist.
-    MissingResource {
-        pass: &'static str,
-        resource: ResourceRef,
-    },
+    MissingResource { pass: &'static str, resource: ResourceRef },
     /// Referenced pass dependency does not exist.
-    MissingDependency {
-        pass: &'static str,
-        dep: RenderPassNodeId,
-    },
+    MissingDependency { pass: &'static str, dep: RenderPassNodeId },
     /// Duplicate pass name.
     DuplicatePassName { name: &'static str },
 }
@@ -36,11 +30,7 @@ impl std::fmt::Display for GraphError {
                 write!(f, "Dependency cycle detected: {}", path.join(" -> "))
             }
             GraphError::MissingResource { pass, resource } => {
-                write!(
-                    f,
-                    "Pass '{}' references missing resource {:?}",
-                    pass, resource
-                )
+                write!(f, "Pass '{}' references missing resource {:?}", pass, resource)
             }
             GraphError::MissingDependency { pass, dep } => {
                 write!(f, "Pass '{}' depends on non-existent pass {:?}", pass, dep)
@@ -70,24 +60,24 @@ impl std::error::Error for GraphError {}
 /// let topology = builder.build(&draw_plan)?;
 /// ```
 pub struct RenderGraphBuilder {
-    passes: Vec<RenderPassNode>,
-    resources: Vec<ResourceDescriptor>,
-    pass_names: HashSet<&'static str>,
-    next_pass_id: u32,
+    passes:             Vec<RenderPassNode>,
+    resources:          Vec<ResourceDescriptor>,
+    pass_names:         HashSet<&'static str>,
+    next_pass_id:       u32,
     next_attachment_id: u32,
-    next_buffer_id: u32,
+    next_buffer_id:     u32,
 }
 
 impl RenderGraphBuilder {
     /// Create a new empty builder.
     pub fn new() -> Self {
         Self {
-            passes: Vec::new(),
-            resources: Vec::new(),
-            pass_names: HashSet::new(),
-            next_pass_id: 0,
+            passes:             Vec::new(),
+            resources:          Vec::new(),
+            pass_names:         HashSet::new(),
+            next_pass_id:       0,
             next_attachment_id: 0,
-            next_buffer_id: 0,
+            next_buffer_id:     0,
         }
     }
 
@@ -132,10 +122,7 @@ impl RenderGraphBuilder {
     /// - Missing resource reference
     /// - Missing pass dependency
     /// - Duplicate pass name
-    pub fn build<P: crate::compositor::Contract>(
-        self,
-        _draw_plan: &super::super::draw_plan::DrawPlan<P>,
-    ) -> Result<RenderGraphTopology, GraphError> {
+    pub fn build<P: crate::compositor::Contract>(self, _draw_plan: &super::super::draw_plan::DrawPlan<P>) -> Result<RenderGraphTopology, GraphError> {
         // Validate pass names are unique
         // (Already enforced by HashSet, but check for duplicates in passes vec)
         let mut seen_names = HashSet::new();
@@ -153,13 +140,13 @@ impl RenderGraphBuilder {
                 match res {
                     ResourceRef::Attachment(h) if h.0 >= attachment_count => {
                         return Err(GraphError::MissingResource {
-                            pass: pass.name,
+                            pass:     pass.name,
                             resource: res.clone(),
                         });
                     }
                     ResourceRef::Buffer(h) if h.0 >= buffer_count => {
                         return Err(GraphError::MissingResource {
-                            pass: pass.name,
+                            pass:     pass.name,
                             resource: res.clone(),
                         });
                     }
@@ -173,10 +160,7 @@ impl RenderGraphBuilder {
         for pass in &self.passes {
             for dep in &pass.explicit_deps {
                 if dep.0 >= pass_count {
-                    return Err(GraphError::MissingDependency {
-                        pass: pass.name,
-                        dep: *dep,
-                    });
+                    return Err(GraphError::MissingDependency { pass: pass.name, dep: *dep });
                 }
             }
         }
@@ -234,11 +218,7 @@ impl RenderGraphBuilder {
         }
 
         // Kahn's algorithm for topological sort
-        let mut queue: Vec<u32> = in_degree
-            .iter()
-            .filter(|(_, deg)| **deg == 0)
-            .map(|(id, _)| *id)
-            .collect();
+        let mut queue: Vec<u32> = in_degree.iter().filter(|(_, deg)| **deg == 0).map(|(id, _)| *id).collect();
         // Sort for determinism
         queue.sort();
 

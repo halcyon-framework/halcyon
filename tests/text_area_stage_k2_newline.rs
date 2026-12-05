@@ -11,9 +11,7 @@
 //!
 //! Run with: cargo test --features test-harness --test text_area_stage_k2_newline
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, move_left_collapse, move_right_collapse,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, move_left_collapse, move_right_collapse};
 
 // ============================================================================
 // Test Helpers
@@ -83,16 +81,10 @@ fn k2_1_newline_has_boundary() {
 
     // Find the newline boundary
     let newline_boundary = boundaries.iter().find(|b| b.byte_start == 3);
-    assert!(
-        newline_boundary.is_some(),
-        "K2.INV1: Newline at byte 3 must have a boundary"
-    );
+    assert!(newline_boundary.is_some(), "K2.INV1: Newline at byte 3 must have a boundary");
 
     let nb = newline_boundary.unwrap();
-    assert_eq!(
-        nb.byte_end, 4,
-        "K2.INV1: Newline byte_end must be byte_start + 1"
-    );
+    assert_eq!(nb.byte_end, 4, "K2.INV1: Newline byte_end must be byte_start + 1");
     assert_eq!(nb.line_index, 0, "Newline terminates line 0");
 }
 
@@ -103,11 +95,7 @@ fn k2_1_consecutive_newlines_have_boundaries() {
     let boundaries = make_boundaries_with_newlines(text, 10.0);
 
     // Should have boundaries at 0, 1, 2 (newlines) + 3 (sentinel)
-    assert_eq!(
-        boundaries.len(),
-        4,
-        "Should have 4 boundaries for 3 newlines + sentinel"
-    );
+    assert_eq!(boundaries.len(), 4, "Should have 4 boundaries for 3 newlines + sentinel");
 
     // Each newline boundary
     for i in 0..3 {
@@ -137,10 +125,7 @@ fn k2_3_right_at_eol_moves_to_next_line() {
 
     // Move right again - should cross to next line (byte 4 = 'd')
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 4,
-        "K2.INV3: Right at EOL should move to next line start (byte 4)"
-    );
+    assert_eq!(cursor.pos, 4, "K2.INV3: Right at EOL should move to next line start (byte 4)");
 }
 
 #[test]
@@ -154,10 +139,7 @@ fn k2_3_left_at_bol_moves_to_prev_line_newline() {
 
     // Move left - should go to newline (byte 3)
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 3,
-        "K2.INV3: Left at BOL should move to previous line's newline (byte 3)"
-    );
+    assert_eq!(cursor.pos, 3, "K2.INV3: Left at BOL should move to previous line's newline (byte 3)");
 }
 
 // ============================================================================
@@ -185,18 +167,8 @@ fn k2_4_enter_at_bol_repeatedly() {
         selection.head = cursor.pos;
 
         // K2.INV4: doc_len increases by 1, cursor advances by 1
-        assert_eq!(
-            text.len(),
-            pre_len + 1,
-            "K2.INV4: ENTER #{} - doc_len should increase by 1",
-            i + 1
-        );
-        assert_eq!(
-            cursor.pos,
-            pre_pos + 1,
-            "K2.INV4: ENTER #{} - cursor should advance by 1",
-            i + 1
-        );
+        assert_eq!(text.len(), pre_len + 1, "K2.INV4: ENTER #{} - doc_len should increase by 1", i + 1);
+        assert_eq!(cursor.pos, pre_pos + 1, "K2.INV4: ENTER #{} - cursor should advance by 1", i + 1);
     }
 
     // After 3 ENTERs at BOL: "\n\n\nabc"
@@ -350,13 +322,7 @@ fn k2_no_teleport_repeated_enter() {
 
         // Cursor should be at expected position, not teleported
         let expected = 1 + i + 1; // starts at 1, advances by 1 each ENTER
-        assert_eq!(
-            cursor.pos,
-            expected,
-            "After ENTER #{}, cursor at {}, not teleported",
-            i + 1,
-            expected
-        );
+        assert_eq!(cursor.pos, expected, "After ENTER #{}, cursor at {}, not teleported", i + 1, expected);
     }
 
     // Final text: "a\n\n\n\n\nb"

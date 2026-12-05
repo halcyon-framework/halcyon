@@ -3,9 +3,7 @@
 // Calculates "nice" tick positions for axes and builds overlay
 // vertices for grid lines. Drawn behind data series.
 
-use crate::plot::AxisKind;
-use crate::plot::series::candle::Vertex;
-use crate::plot::transform::Transform;
+use crate::plot::{AxisKind, series::candle::Vertex, transform::Transform};
 
 /// Calculate nice tick positions for a range.
 ///
@@ -62,11 +60,7 @@ pub fn calculate_log_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> 
     let start_exp = min.log10().floor() as i32;
     let end_exp = max.log10().ceil() as i32;
     let decade_count = (end_exp - start_exp + 1).max(1) as usize;
-    let mantissas: &[f64] = if decade_count <= target_count.saturating_div(2).max(1) {
-        &[1.0, 2.0, 5.0]
-    } else {
-        &[1.0]
-    };
+    let mantissas: &[f64] = if decade_count <= target_count.saturating_div(2).max(1) { &[1.0, 2.0, 5.0] } else { &[1.0] };
 
     let mut ticks = Vec::new();
     for exp in start_exp..=end_exp {
@@ -104,12 +98,7 @@ pub fn build_grid_vertices(
     let mut verts = Vec::new();
 
     // Horizontal grid lines (at Y tick positions)
-    let y_ticks = calculate_axis_ticks(
-        transform.y_kind,
-        transform.y_min,
-        transform.y_max,
-        y_target_ticks,
-    );
+    let y_ticks = calculate_axis_ticks(transform.y_kind, transform.y_min, transform.y_max, y_target_ticks);
     for &tick_y in &y_ticks {
         let Some(py) = transform.y_to_px_checked(tick_y).map(f32::round) else {
             continue;
@@ -143,12 +132,7 @@ pub fn build_grid_vertices(
     }
 
     // Vertical grid lines (at X tick positions)
-    let x_ticks = calculate_axis_ticks(
-        transform.x_kind,
-        transform.x_min,
-        transform.x_max,
-        x_target_ticks,
-    );
+    let x_ticks = calculate_axis_ticks(transform.x_kind, transform.x_min, transform.x_max, x_target_ticks);
     for &tick_x in &x_ticks {
         let Some(px) = transform.x_to_px_checked(tick_x).map(f32::round) else {
             continue;
@@ -209,18 +193,9 @@ pub fn format_value_for_interval(value: f64, tick_interval: f64) -> String {
     if !value.is_finite() || !tick_interval.is_finite() || tick_interval <= 0.0 {
         return format_value(value);
     }
-    let decimals = if tick_interval >= 1.0 {
-        0
-    } else {
-        (-tick_interval.log10()).ceil().max(0.0) as usize
-    }
-    .min(12);
+    let decimals = if tick_interval >= 1.0 { 0 } else { (-tick_interval.log10()).ceil().max(0.0) as usize }.min(12);
     let zero_threshold = tick_interval * 1e-9;
-    let value = if value.abs() < zero_threshold {
-        0.0
-    } else {
-        value
-    };
+    let value = if value.abs() < zero_threshold { 0.0 } else { value };
     format!("{value:.decimals$}")
 }
 

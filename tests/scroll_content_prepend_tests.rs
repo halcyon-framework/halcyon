@@ -12,8 +12,10 @@
 // - INV-SCROLL-PREPEND-4: Immediate geometry update
 // - INV-SCROLL-PREPEND-5: Jump safety
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState};
+use halcyon::core::{
+    math::{Point, Size},
+    scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState},
+};
 
 // =============================================================================
 // Test 1: Offset Compensation Correctness
@@ -33,11 +35,7 @@ fn prepend_offset_compensation_basic() {
     state.prepend_content_height(500.0);
 
     // INV-SCROLL-PREPEND-2: Offset MUST increase by delta
-    assert_eq!(
-        state.logical_offset.y,
-        offset_before + 500.0,
-        "Offset must increase by delta to maintain visual stability"
-    );
+    assert_eq!(state.logical_offset.y, offset_before + 500.0, "Offset must increase by delta to maintain visual stability");
 
     // Content extent updated
     assert_eq!(state.content_extent.height, 1500.0);
@@ -61,10 +59,7 @@ fn prepend_while_at_top_increases_offset_from_zero() {
     // INV-SCROLL-PREPEND-2: Even at top, offset must increase
     // User was viewing items 0..N, now items 0..N are at offset 300+
     // To keep viewing same items, offset must be 300
-    assert_eq!(
-        state.logical_offset.y, 300.0,
-        "At-top prepend must increase offset to maintain visual position"
-    );
+    assert_eq!(state.logical_offset.y, 300.0, "At-top prepend must increase offset to maintain visual position");
 }
 
 #[test]
@@ -116,11 +111,7 @@ fn prepend_visible_range_unchanged() {
     //         = offset_before/item_height + prepend/item_height
     //         = first_visible_before + (prepend/item_height)
 
-    assert_eq!(
-        first_visible_after,
-        first_visible_before + 20,
-        "Visible index shifts by prepended item count"
-    );
+    assert_eq!(first_visible_after, first_visible_before + 20, "Visible index shifts by prepended item count");
 
     // But visually we see the same content (just with different indices)
     // The items at visible indices now are the same items as before
@@ -161,10 +152,7 @@ fn prepend_no_visual_jump_content_position() {
     let new_item_content_y = item_content_y + prepend_height;
     let visual_position_after = new_item_content_y - state.logical_offset.y;
 
-    assert_eq!(
-        visual_position_before, visual_position_after,
-        "Visual position of content must be unchanged after prepend"
-    );
+    assert_eq!(visual_position_before, visual_position_after, "Visual position of content must be unchanged after prepend");
 }
 
 // =============================================================================
@@ -178,10 +166,7 @@ struct TestAnchorResolver {
 
 impl AnchorResolver for TestAnchorResolver {
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
-        self.positions
-            .iter()
-            .find(|(id, _)| *id == anchor.target_id)
-            .map(|(_, pos)| *pos)
+        self.positions.iter().find(|(id, _)| *id == anchor.target_id).map(|(_, pos)| *pos)
     }
 
     fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
@@ -196,11 +181,7 @@ fn prepend_preserves_anchor_identity() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Set anchor
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
     state.set_anchor(anchor);
 
     // Prepend content
@@ -208,11 +189,7 @@ fn prepend_preserves_anchor_identity() {
 
     // INV-SCROLL-PREPEND-3: Anchor must be preserved
     assert!(state.anchor.is_some(), "Prepend must not clear anchor");
-    assert_eq!(
-        state.anchor.unwrap().target_id,
-        AnchorId::new(42),
-        "Anchor identity must be preserved"
-    );
+    assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42), "Anchor identity must be preserved");
 }
 
 #[test]
@@ -222,11 +199,7 @@ fn prepend_does_not_trigger_anchor_resolution() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Set anchor (but don't resolve it yet)
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(99),
-        Point::new(0.0, 10.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(99), Point::new(0.0, 10.0), Point::new(0.0, 100.0));
     state.set_anchor(anchor);
 
     let anchor_before = state.anchor.unwrap();
@@ -267,12 +240,7 @@ fn prepend_scrollbar_fraction_correct() {
 
     let (_, frac_after) = state.scroll_fraction();
     let expected_frac = 1400.0 / 1800.0;
-    assert!(
-        (frac_after - expected_frac).abs() < 0.01,
-        "Scroll fraction should be {}, got {}",
-        expected_frac,
-        frac_after
-    );
+    assert!((frac_after - expected_frac).abs() < 0.01, "Scroll fraction should be {}, got {}", expected_frac, frac_after);
 }
 
 #[test]
@@ -289,10 +257,7 @@ fn prepend_thumb_fraction_correct() {
 
     // New thumb = 200/2000 = 0.1
     let (_, thumb_after) = state.thumb_fraction();
-    assert!(
-        (thumb_after - 0.1).abs() < 0.01,
-        "Thumb should shrink to 10%"
-    );
+    assert!((thumb_after - 0.1).abs() < 0.01, "Thumb should shrink to 10%");
 }
 
 // =============================================================================
@@ -387,18 +352,11 @@ fn prepend_jump_no_intermediate_states() {
 
     // Prepend (should increase offset)
     state.prepend_content_height(1000.0);
-    assert_eq!(
-        state.logical_offset.y,
-        offset_before_prepend + 1000.0,
-        "Prepend must increase offset"
-    );
+    assert_eq!(state.logical_offset.y, offset_before_prepend + 1000.0, "Prepend must increase offset");
 
     // Jump to specific target (single mutation)
     state.set_offset_y(100.0);
-    assert_eq!(
-        state.logical_offset.y, 100.0,
-        "Jump must reach target directly"
-    );
+    assert_eq!(state.logical_offset.y, 100.0, "Jump must reach target directly");
 }
 
 // =============================================================================
@@ -429,9 +387,10 @@ fn prepend_from_empty_content() {
 
 #[test]
 fn scroll_area_forwards_prepend() {
-    use halcyon::core::math::Size;
-    use halcyon::core::widget_tree::NodeId;
-    use halcyon::widgets::scroll_area::ScrollArea;
+    use halcyon::{
+        core::{math::Size, widget_tree::NodeId},
+        widgets::scroll_area::ScrollArea,
+    };
 
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);

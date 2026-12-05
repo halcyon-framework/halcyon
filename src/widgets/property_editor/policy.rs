@@ -15,33 +15,33 @@
 #[derive(Clone, Debug)]
 pub struct PropertyEditorPolicy {
     /// Wrap behavior on row-axis navigation past first/last row.
-    pub wrap_row_axis: WrapBehavior,
+    pub wrap_row_axis:               WrapBehavior,
     /// Wrap behavior on column-axis navigation past first/last column.
-    pub wrap_column_axis: WrapBehavior,
+    pub wrap_column_axis:            WrapBehavior,
     /// Tab behavior when the cursor is in the last cell of a row.
-    pub tab_at_row_end: TabRowEnd,
+    pub tab_at_row_end:              TabRowEnd,
     /// Tab behavior when the cursor is in PE's last cell overall.
-    pub tab_at_last_cell: TabBoundary,
+    pub tab_at_last_cell:            TabBoundary,
     /// What input triggers an edit-begin on an editable cell.
-    pub edit_trigger: EditTrigger,
+    pub edit_trigger:                EditTrigger,
     /// Pointer Down on a cell: move cursor only, or move + begin edit.
-    pub pointer_down_on_cell: PointerDownAction,
+    pub pointer_down_on_cell:        PointerDownAction,
     /// Hover visual: none, or row highlight.
-    pub hover: HoverAction,
+    pub hover:                       HoverAction,
     /// Disposition of an active edit when PE itself loses focus (engine-state
     /// blur). OS-deactivation blur is NOT a trigger — see §11.3 and
     /// INV-PE-SOVEREIGNTY.
-    pub blur_disposition: EditDisposition,
+    pub blur_disposition:            EditDisposition,
     /// Disposition of an active edit when the user clicks elsewhere within PE
     /// (different cell / row).
     pub click_elsewhere_disposition: EditDisposition,
     /// Which column the cursor occupies on a Section row.
-    pub section_row_cursor_column: SectionCursorColumn,
+    pub section_row_cursor_column:   SectionCursorColumn,
     /// Header click action. `Sort` emits a DataLayerIntent (§12); no
     /// in-PE sorting (§11.2).
-    pub header_click: HeaderClickAction,
+    pub header_click:                HeaderClickAction,
     /// Click in the empty area below the last row.
-    pub empty_area_click: EmptyAreaClickAction,
+    pub empty_area_click:            EmptyAreaClickAction,
 }
 
 // ----------------------------------------------------------------------------
@@ -117,18 +117,18 @@ pub enum EmptyAreaClickAction {
 impl Default for PropertyEditorPolicy {
     fn default() -> Self {
         Self {
-            wrap_row_axis: WrapBehavior::NoWrap,
-            wrap_column_axis: WrapBehavior::NoWrap,
-            tab_at_row_end: TabRowEnd::WrapToNextRow,
-            tab_at_last_cell: TabBoundary::NoOp,
-            edit_trigger: EditTrigger::DoubleClick,
-            pointer_down_on_cell: PointerDownAction::MoveCursor,
-            hover: HoverAction::Highlight,
-            blur_disposition: EditDisposition::Commit,
+            wrap_row_axis:               WrapBehavior::NoWrap,
+            wrap_column_axis:            WrapBehavior::NoWrap,
+            tab_at_row_end:              TabRowEnd::WrapToNextRow,
+            tab_at_last_cell:            TabBoundary::NoOp,
+            edit_trigger:                EditTrigger::DoubleClick,
+            pointer_down_on_cell:        PointerDownAction::MoveCursor,
+            hover:                       HoverAction::Highlight,
+            blur_disposition:            EditDisposition::Commit,
             click_elsewhere_disposition: EditDisposition::Commit,
-            section_row_cursor_column: SectionCursorColumn::FirstNonData,
-            header_click: HeaderClickAction::None,
-            empty_area_click: EmptyAreaClickAction::FocusEditor,
+            section_row_cursor_column:   SectionCursorColumn::FirstNonData,
+            header_click:                HeaderClickAction::None,
+            empty_area_click:            EmptyAreaClickAction::FocusEditor,
         }
     }
 }

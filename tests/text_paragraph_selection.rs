@@ -1,9 +1,6 @@
 // SPEC-HAL-052 Stage 6: Paragraph Selection Tests
 
-use halcyon::core::editing::{
-    ClusterBoundary, ParagraphBoundary, find_paragraph_boundary, paragraph_drag_update,
-    quadruple_click_selection,
-};
+use halcyon::core::editing::{ClusterBoundary, ParagraphBoundary, find_paragraph_boundary, paragraph_drag_update, quadruple_click_selection};
 
 // ============================================================================
 // Test Helpers
@@ -24,9 +21,9 @@ fn make_paragraph_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
             for (i, _) in line_text.char_indices() {
                 boundaries.push(ClusterBoundary {
                     byte_start: byte_offset + i,
-                    byte_end: byte_offset + i + 1,
+                    byte_end:   byte_offset + i + 1,
                     line_index: line_idx,
-                    x_logical: i as f32 * 10.0,
+                    x_logical:  i as f32 * 10.0,
                 });
             }
             byte_offset += line_text.len();
@@ -37,9 +34,9 @@ fn make_paragraph_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
     let last_line_idx = if lines.is_empty() { 0 } else { lines.len() - 1 };
     boundaries.push(ClusterBoundary {
         byte_start: byte_offset,
-        byte_end: byte_offset,
+        byte_end:   byte_offset,
         line_index: last_line_idx,
-        x_logical: 0.0,
+        x_logical:  0.0,
     });
 
     boundaries
@@ -57,16 +54,12 @@ fn make_utf8_paragraph_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
         } else {
             let chars: Vec<(usize, char)> = line_text.char_indices().collect();
             for (i, (char_byte_start, _)) in chars.iter().enumerate() {
-                let char_byte_end = if i + 1 < chars.len() {
-                    chars[i + 1].0
-                } else {
-                    line_text.len()
-                };
+                let char_byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { line_text.len() };
                 boundaries.push(ClusterBoundary {
                     byte_start: byte_offset + *char_byte_start,
-                    byte_end: byte_offset + char_byte_end,
+                    byte_end:   byte_offset + char_byte_end,
                     line_index: line_idx,
-                    x_logical: i as f32 * 10.0,
+                    x_logical:  i as f32 * 10.0,
                 });
             }
             byte_offset += line_text.len();
@@ -77,9 +70,9 @@ fn make_utf8_paragraph_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
     let last_line_idx = if lines.is_empty() { 0 } else { lines.len() - 1 };
     boundaries.push(ClusterBoundary {
         byte_start: byte_offset,
-        byte_end: byte_offset,
+        byte_end:   byte_offset,
         line_index: last_line_idx,
-        x_logical: 0.0,
+        x_logical:  0.0,
     });
 
     boundaries
@@ -394,9 +387,9 @@ fn test_single_empty_paragraph() {
     // Just an empty line (which is also the sentinel)
     let boundaries = vec![ClusterBoundary {
         byte_start: 0,
-        byte_end: 0,
+        byte_end:   0,
         line_index: 0,
-        x_logical: 0.0,
+        x_logical:  0.0,
     }];
 
     let pb = find_paragraph_boundary(&boundaries, 0);

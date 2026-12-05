@@ -1,20 +1,19 @@
-use std::cell::Cell;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{cell::Cell, collections::HashMap, sync::Arc};
 
-use crate::core::icon::IconId;
-use crate::core::icons::builtin_registry;
-use crate::core::math::RectF;
-use crate::core::paint::{
-    Color, LuminousContourAppearance, LuminousContourError, LuminousContourFronts, PaintSink,
-    RoundedCorners, TextBackgroundSpan, ZIndex,
+use crate::{
+    core::{
+        icon::IconId,
+        icons::builtin_registry,
+        math::RectF,
+        paint::{Color, LuminousContourAppearance, LuminousContourError, LuminousContourFronts, PaintSink, RoundedCorners, TextBackgroundSpan, ZIndex},
+        scene_identity::SceneNodeKey,
+        text_engine::{GlyphRun, TextEngine, TextMetrics},
+        theme::Theme,
+        widget::PaintContext,
+        widget_tree::WidgetTree,
+    },
+    widgets::disclosure_indicator::paint_disclosure_indicator,
 };
-use crate::core::scene_identity::SceneNodeKey;
-use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
-use crate::core::theme::Theme;
-use crate::core::widget::PaintContext;
-use crate::core::widget_tree::WidgetTree;
-use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
 
 struct NullTextEngine;
 
@@ -25,37 +24,28 @@ impl TextEngine for NullTextEngine {
 
     fn metrics(&mut self, _text: &str, _font_size: f32) -> TextMetrics {
         TextMetrics {
-            ascent: 0.0,
-            descent: 0.0,
-            line_gap: 0.0,
+            ascent:      0.0,
+            descent:     0.0,
+            line_gap:    0.0,
             line_height: 0.0,
         }
     }
 
     fn shape(&mut self, _text: &str, _font_size: f32) -> GlyphRun {
         GlyphRun {
-            binding: None,
-            clusters: Vec::new(),
-            glyphs: Vec::new(),
-            width: 0.0,
-            height: 0.0,
-            text: String::new(),
+            binding:   None,
+            clusters:  Vec::new(),
+            glyphs:    Vec::new(),
+            width:     0.0,
+            height:    0.0,
+            text:      String::new(),
             font_size: 0.0,
-            ascent: 0.0,
-            descent: 0.0,
+            ascent:    0.0,
+            descent:   0.0,
         }
     }
 
-    fn draw(
-        &mut self,
-        _run: &GlyphRun,
-        _x: f32,
-        _y: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _sink: &mut dyn PaintSink,
-    ) {
-    }
+    fn draw(&mut self, _run: &GlyphRun, _x: f32, _y: f32, _color: Color, _z_index: ZIndex, _sink: &mut dyn PaintSink) {}
 
     fn draw_with_backgrounds(
         &mut self,
@@ -71,9 +61,9 @@ impl TextEngine for NullTextEngine {
 
     fn font_metrics(&mut self, _font_size: f32) -> TextMetrics {
         TextMetrics {
-            ascent: 0.0,
-            descent: 0.0,
-            line_gap: 0.0,
+            ascent:      0.0,
+            descent:     0.0,
+            line_gap:    0.0,
             line_height: 0.0,
         }
     }
@@ -81,16 +71,16 @@ impl TextEngine for NullTextEngine {
 
 /// Paint sink that tracks push_icon calls.
 struct IconTrackingSink {
-    icon_calls: Cell<Vec<u32>>,
-    line_calls: Cell<usize>,
+    icon_calls:    Cell<Vec<u32>>,
+    line_calls:    Cell<usize>,
     rounded_rects: Cell<Vec<RectF>>,
 }
 
 impl IconTrackingSink {
     fn new() -> Self {
         Self {
-            icon_calls: Cell::new(Vec::new()),
-            line_calls: Cell::new(0),
+            icon_calls:    Cell::new(Vec::new()),
+            line_calls:    Cell::new(0),
             rounded_rects: Cell::new(Vec::new()),
         }
     }
@@ -118,33 +108,11 @@ impl PaintSink for IconTrackingSink {
     fn begin_scroll(&mut self, _offset: (f32, f32)) {}
     fn end_scroll(&mut self) {}
 
-    fn push_rect(
-        &mut self,
-        _rect: RectF,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_rect(&mut self, _rect: RectF, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_border_rect(
-        &mut self,
-        _rect: RectF,
-        _color: Color,
-        _border_width: f32,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_border_rect(&mut self, _rect: RectF, _color: Color, _border_width: f32, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_rounded_rect(
-        &mut self,
-        rect: RectF,
-        _color: Color,
-        _corners: RoundedCorners,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
+    fn push_rounded_rect(&mut self, rect: RectF, _color: Color, _corners: RoundedCorners, _z_index: ZIndex, _key: Option<SceneNodeKey>) {
         let mut rects = self.rounded_rects.take();
         rects.push(rect);
         self.rounded_rects.set(rects);
@@ -175,25 +143,9 @@ impl PaintSink for IconTrackingSink {
     ) {
     }
 
-    fn push_gradient_rect(
-        &mut self,
-        _rect: RectF,
-        _radius: f32,
-        _gradient: &crate::core::paint::GradientDef,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_gradient_rect(&mut self, _rect: RectF, _radius: f32, _gradient: &crate::core::paint::GradientDef, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_color_picker_sv(
-        &mut self,
-        _rect: RectF,
-        _hue: f32,
-        _radius: f32,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_color_picker_sv(&mut self, _rect: RectF, _hue: f32, _radius: f32, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_radial_gauge(
         &mut self,
@@ -220,15 +172,7 @@ impl PaintSink for IconTrackingSink {
     ) {
     }
 
-    fn push_circle(
-        &mut self,
-        _center: crate::core::math::Point,
-        _radius: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_circle(&mut self, _center: crate::core::math::Point, _radius: f32, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_ellipse(
         &mut self,
@@ -252,39 +196,15 @@ impl PaintSink for IconTrackingSink {
     ) {
     }
 
-    fn push_path(
-        &mut self,
-        _path: crate::renderer::path::Path,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_path(&mut self, _path: crate::renderer::path::Path, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_icon(
-        &mut self,
-        definition: &crate::core::icon::IconDefinition,
-        _x: f32,
-        _y: f32,
-        _size: f32,
-        _color: Color,
-        _z_index: ZIndex,
-    ) {
+    fn push_icon(&mut self, definition: &crate::core::icon::IconDefinition, _x: f32, _y: f32, _size: f32, _color: Color, _z_index: ZIndex) {
         let mut ids = self.icon_calls.take();
         ids.push(definition.id.0);
         self.icon_calls.set(ids);
     }
 
-    fn push_image(
-        &mut self,
-        _rect: RectF,
-        _texture_id: u64,
-        _uv_rect: RectF,
-        _tint: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_image(&mut self, _rect: RectF, _texture_id: u64, _uv_rect: RectF, _tint: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_line(
         &mut self,
@@ -298,15 +218,7 @@ impl PaintSink for IconTrackingSink {
         self.line_calls.set(self.line_calls.get() + 1);
     }
 
-    fn push_polyline(
-        &mut self,
-        _points: Vec<crate::core::math::Point>,
-        _width: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_polyline(&mut self, _points: Vec<crate::core::math::Point>, _width: f32, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_luminous_contour(
         &mut self,
@@ -325,16 +237,7 @@ impl PaintSink for IconTrackingSink {
     fn clear_current_painting_widget(&mut self) {}
 
     #[cfg(debug_assertions)]
-    fn push_text_probe(
-        &mut self,
-        _position: (f32, f32),
-        _text: &str,
-        _font_size: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_text_probe(&mut self, _position: (f32, f32), _text: &str, _font_size: f32, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 }
 
 #[test]
@@ -342,12 +245,7 @@ fn local_ambient_glow_unsupported_sink_refuses_without_emission() {
     use crate::core::paint::{LocalAmbientGlowAppearance, LocalAmbientGlowError};
     let mut sink = IconTrackingSink::new();
     assert_eq!(
-        sink.push_local_ambient_glow(
-            RectF::new(0.0, 0.0, 10.0, 10.0),
-            LocalAmbientGlowAppearance::try_new(&[]).unwrap(),
-            0,
-            None,
-        ),
+        sink.push_local_ambient_glow(RectF::new(0.0, 0.0, 10.0, 10.0), LocalAmbientGlowAppearance::try_new(&[]).unwrap(), 0, None,),
         Err(LocalAmbientGlowError::UnsupportedPaintSink)
     );
     assert_eq!(sink.take_line_count(), 0);
@@ -360,14 +258,7 @@ fn legacy_paint_sink_target_bound_default_is_fail_closed() {
     let mut sink = IconTrackingSink::new();
     let presentation_id = crate::renderer::CustomRenderAdmission::for_test().presentation_id();
 
-    sink.push_target_bound_image(
-        RectF::new(0.0, 0.0, 10.0, 10.0),
-        presentation_id,
-        RectF::new(0.0, 0.0, 1.0, 1.0),
-        Color::WHITE,
-        0,
-        None,
-    );
+    sink.push_target_bound_image(RectF::new(0.0, 0.0, 10.0, 10.0), presentation_id, RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 0, None);
 }
 
 #[test]
@@ -398,10 +289,7 @@ fn test_paint_context_has_icon_registry() {
         crate::core::event::KeyboardAuthorityMode::Navigation,
     );
 
-    assert!(
-        cx.icon_registry.get(IconId::FOLDER).is_some(),
-        "FOLDER must be accessible via PaintContext"
-    );
+    assert!(cx.icon_registry.get(IconId::FOLDER).is_some(), "FOLDER must be accessible via PaintContext");
 }
 
 #[test]
@@ -435,8 +323,7 @@ fn test_push_icon_through_paint_context() {
     // Push folder icon through the PaintContext scene sink
     let folder_def = cx.icon_registry.get(IconId::FOLDER).unwrap();
     assert_eq!(folder_def.layers.len(), 3, "folder should have 3 layers");
-    cx.scene
-        .push_icon(folder_def, 10.0, 20.0, 14.0, Color::WHITE, 0);
+    cx.scene.push_icon(folder_def, 10.0, 20.0, 14.0, Color::WHITE, 0);
 
     // Verify the sink received the call
     let ids = sink.take_icon_ids();
@@ -542,10 +429,6 @@ fn test_all_builtins_accessible() {
     ];
 
     for id in &all_ids {
-        assert!(
-            cx.icon_registry.get(*id).is_some(),
-            "builtin {:?} must be accessible via PaintContext",
-            id
-        );
+        assert!(cx.icon_registry.get(*id).is_some(), "builtin {:?} must be accessible via PaintContext", id);
     }
 }

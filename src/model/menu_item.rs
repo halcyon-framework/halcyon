@@ -17,16 +17,16 @@ pub type MenuItemId = u32;
 #[derive(Clone)]
 pub enum MenuItem {
     ActionRow {
-        id: MenuItemId,
-        label: String,
+        id:       MenuItemId,
+        label:    String,
         /// Leading icon. None = no icon.
-        icon: Option<IconId>,
+        icon:     Option<IconId>,
         /// Trailing keyboard shortcut hint (e.g., "⌘D"). None = no hint.
         shortcut: Option<String>,
         /// Greyed out, not clickable.
         disabled: bool,
         /// Nested submenu items. None = no submenu.
-        submenu: Option<Vec<MenuItem>>,
+        submenu:  Option<Vec<MenuItem>>,
     },
     Separator,
 }

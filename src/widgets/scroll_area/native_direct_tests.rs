@@ -1,16 +1,15 @@
 use super::*;
-use crate::core::{
-    app::RetainedSceneTestHarness,
-    event::{
-        FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice,
-        PointerId, ScrollSource, WindowId,
+use crate::{
+    core::{
+        app::RetainedSceneTestHarness,
+        event::{FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice, PointerId, ScrollSource, WindowId},
+        event_router::EventRouter,
+        theme::Theme,
+        widget_tree::WidgetTree,
     },
-    event_router::EventRouter,
-    theme::Theme,
-    widget_tree::WidgetTree,
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::binding_registry::BindingRegistry,
 };
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::binding_registry::BindingRegistry;
 
 struct Content {
     id: WidgetInternalId,
@@ -28,21 +27,11 @@ impl Widget for Content {
         self.id
     }
     fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::new(
-            Size::new(
-                900.0_f32.max(c.min_width).min(c.max_width),
-                1200.0_f32.max(c.min_height).min(c.max_height),
-            ),
-            Size::new(900.0, 1200.0),
-        )
+        LayoutResult::new(Size::new(900.0_f32.max(c.min_width).min(c.max_width), 1200.0_f32.max(c.min_height).min(c.max_height)), Size::new(900.0, 1200.0))
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        cx.scene.push_rect(
-            RectF::new(rect.x, rect.y + 150.0, 900.0, 10.0),
-            Color::from_hex(0x226699),
-            1,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(rect.x, rect.y + 150.0, 900.0, 10.0), Color::from_hex(0x226699), 1, None);
     }
     fn handle_event(&mut self, _: &mut EventContext, _: &Event, _: EventPhase) -> bool {
         false
@@ -50,27 +39,20 @@ impl Widget for Content {
 }
 
 struct Mounted {
-    tree: WidgetTree,
-    root: NodeId,
+    tree:   WidgetTree,
+    root:   NodeId,
     router: EventRouter,
-    state: InteractionDomainState,
-    text: FontManagerTextEngine,
+    state:  InteractionDomainState,
+    text:   FontManagerTextEngine,
     frames: RetainedSceneTestHarness,
-    link: HorizontalScrollLink,
+    link:   HorizontalScrollLink,
     freeze: Rc<Cell<bool>>,
 }
 impl Mounted {
     fn new() -> Self {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(crate::widgets::label::Label::new("")), None, 0);
-        let content = tree.add_child(
-            root,
-            Box::new(Content {
-                id: WidgetInternalId::new(),
-            }),
-            None,
-            0,
-        );
+        let content = tree.add_child(root, Box::new(Content { id: WidgetInternalId::new() }), None, 0);
         let link = HorizontalScrollLink::new();
         let freeze = Rc::new(Cell::new(false));
         tree.replace_widget_only(
@@ -83,13 +65,7 @@ impl Mounted {
                     .with_horizontal_freeze(freeze.clone()),
             ),
         );
-        tree.node_mut(root)
-            .unwrap()
-            .widget
-            .as_any_mut()
-            .downcast_mut::<ScrollArea>()
-            .unwrap()
-            .seal();
+        tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().seal();
         let mut result = Self {
             tree,
             root,
@@ -114,33 +90,17 @@ impl Mounted {
         );
     }
     fn area(&self) -> &ScrollArea {
-        self.tree
-            .node(self.root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref()
-            .unwrap()
+        self.tree.node(self.root).unwrap().widget.as_any().downcast_ref().unwrap()
     }
     fn route(&mut self, event: FusedInputEvent) {
-        self.router.route_input_event(
-            &mut self.tree,
-            event,
-            Some(self.root),
-            &mut self.text,
-            None,
-            &mut self.state,
-            &mut BindingRegistry::new(),
-        );
+        self.router
+            .route_input_event(&mut self.tree, event, Some(self.root), &mut self.text, None, &mut self.state, &mut BindingRegistry::new());
     }
     fn wheel(&mut self, source: ScrollSource, delta: (f32, f32)) {
         // The same existing capture requirement is retained by the owner.
         self.state
             .pointer_capture_manager
-            .request_capture(
-                PointerId::MOUSE,
-                self.tree.widget_id_for_node(self.root).unwrap(),
-            )
+            .request_capture(PointerId::MOUSE, self.tree.widget_id_for_node(self.root).unwrap())
             .unwrap();
         self.route(FusedInputEvent::Scroll {
             window_id: WindowId::PRIMARY,
@@ -200,20 +160,13 @@ fn native_scrollarea_direct_wheel_reversal_clamp_links_and_no_tail() {
         let before = f.area().state.logical_offset;
         f.wheel(source, delta);
         f.assert_settled();
-        assert_eq!(
-            f.area().state.logical_offset,
-            Point::new(before.x - delta.0, before.y - delta.1)
-        );
+        assert_eq!(f.area().state.logical_offset, Point::new(before.x - delta.0, before.y - delta.1));
         let accepted = f.area().smooth.visual_offset();
         f.frame();
         assert_eq!(f.link.get(), accepted.0);
         for _ in 0..3 {
             f.frame();
-            assert_eq!(
-                f.area().smooth.visual_offset(),
-                accepted,
-                "no continuation after last native user sample"
-            );
+            assert_eq!(f.area().smooth.visual_offset(), accepted, "no continuation after last native user sample");
         }
     }
     f.freeze.set(true);
@@ -224,10 +177,7 @@ fn native_scrollarea_direct_wheel_reversal_clamp_links_and_no_tail() {
     f.freeze.set(false);
     f.wheel(ScrollSource::Wheel, (-10000.0, -10000.0));
     f.assert_settled();
-    assert_eq!(
-        f.area().smooth.visual_offset(),
-        f.area().smooth.max_scroll()
-    );
+    assert_eq!(f.area().smooth.visual_offset(), f.area().smooth.max_scroll());
     f.wheel(ScrollSource::Wheel, (10000.0, 10000.0));
     f.assert_settled();
     assert_eq!(f.area().smooth.visual_offset(), (0.0, 0.0));
@@ -239,10 +189,7 @@ fn native_scrollarea_direct_thumb_and_track_release_has_no_pending_tail() {
     let (v, h) = f.area().scrollbar_layouts(f.area().container_size);
     let v = v.unwrap();
     let h = h.unwrap();
-    let thumb = Point::new(
-        v.thumb.x + v.thumb.width * 0.5,
-        v.thumb.y + v.thumb.height * 0.5,
-    );
+    let thumb = Point::new(v.thumb.x + v.thumb.width * 0.5, v.thumb.y + v.thumb.height * 0.5);
     f.point(PointerEventKind::Down, thumb);
     assert!(f.area().scrollbar_v.dragging);
     let moved = Point::new(thumb.x, thumb.y + 35.0);
@@ -257,10 +204,7 @@ fn native_scrollarea_direct_thumb_and_track_release_has_no_pending_tail() {
         f.frame();
         assert_eq!(f.area().smooth.visual_offset(), accepted);
     }
-    let track = Point::new(
-        h.track.x + h.track.width * 0.8,
-        h.thumb.y + h.thumb.height * 0.5,
-    );
+    let track = Point::new(h.track.x + h.track.width * 0.8, h.thumb.y + h.thumb.height * 0.5);
     f.point(PointerEventKind::Down, track);
     f.assert_settled();
     assert!(f.area().scrollbar_h.dragging);

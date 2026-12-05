@@ -24,21 +24,20 @@
 // The engine never reads the system clock: `now` is application-fed.
 // =============================================================================
 
-use crate::model::date_value::DateValue;
-use crate::model::time::{
-    MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_MINUTE, MICROS_PER_SECOND, TimeFrame, TimeRange,
-    Timestamp, day_of_week, epoch_days, from_civil, to_civil,
+use crate::model::{
+    date_value::DateValue,
+    time::{
+        MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_MINUTE, MICROS_PER_SECOND, TimeFrame, TimeRange, Timestamp, day_of_week, epoch_days, from_civil, to_civil,
+    },
+    time_value::TimeValue,
 };
-use crate::model::time_value::TimeValue;
 
 const DEFAULT_MIN_PX_PER_UNIT: f32 = 16.0;
 const DEFAULT_MAX_PX_PER_UNIT: f32 = 512.0;
 const MAX_TIER_CELLS: usize = 1024;
 const MAX_NON_WORKING_DAYS: usize = 4096;
 
-const MONTH_ABBR: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const MONTH_ABBR: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn midnight() -> TimeValue {
     TimeValue::new(0, 0, None)
@@ -82,18 +81,18 @@ impl TimeScale {
 pub struct WorkingCalendar {
     /// Index = day of week, 0 = Monday … 6 = Sunday.
     pub working_days: [bool; 7],
-    pub day_start: TimeValue,
-    pub day_end: TimeValue,
-    pub holidays: Vec<DateValue>,
+    pub day_start:    TimeValue,
+    pub day_end:      TimeValue,
+    pub holidays:     Vec<DateValue>,
 }
 
 impl Default for WorkingCalendar {
     fn default() -> Self {
         Self {
             working_days: [true, true, true, true, true, false, false],
-            day_start: TimeValue::new(9, 0, None),
-            day_end: TimeValue::new(17, 0, None),
-            holidays: Vec::new(),
+            day_start:    TimeValue::new(9, 0, None),
+            day_end:      TimeValue::new(17, 0, None),
+            holidays:     Vec::new(),
         }
     }
 }
@@ -111,16 +110,8 @@ impl WorkingCalendar {
 /// ISO-8601 weeks in the given year: 53 iff Jan 1 or Dec 31 is a Thursday.
 pub fn iso_weeks_in_year(year: i32) -> u32 {
     let thu = |d: DateValue| day_of_week(d) == 3;
-    let jan1 = DateValue {
-        year,
-        month: 1,
-        day: 1,
-    };
-    let dec31 = DateValue {
-        year,
-        month: 12,
-        day: 31,
-    };
+    let jan1 = DateValue { year, month: 1, day: 1 };
+    let dec31 = DateValue { year, month: 12, day: 31 };
     if thu(jan1) || thu(dec31) { 53 } else { 52 }
 }
 
@@ -128,9 +119,9 @@ pub fn iso_weeks_in_year(year: i32) -> u32 {
 pub fn iso_week(date: DateValue) -> u32 {
     let wd = day_of_week(date) as i64 + 1; // 1 = Monday … 7 = Sunday
     let jan1 = DateValue {
-        year: date.year,
+        year:  date.year,
         month: 1,
-        day: 1,
+        day:   1,
     };
     let ordinal = epoch_days(date) - epoch_days(jan1) + 1;
     let week = (ordinal - wd + 10) / 7;
@@ -151,7 +142,7 @@ pub fn iso_week(date: DateValue) -> u32 {
 /// extend beyond the viewport; the painter clips.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderCell {
-    pub x: f32,
+    pub x:     f32,
     pub width: f32,
     pub label: String,
 }
@@ -167,14 +158,14 @@ pub struct HeaderTier {
 pub struct TimeGeometryResolution {
     pub visible_range: TimeRange,
     /// tiers[0] = coarse (top), tiers[1] = fine (bottom). INV-335-G6.
-    pub tiers: Vec<HeaderTier>,
+    pub tiers:         Vec<HeaderTier>,
     /// x of fine-unit boundaries within [0, viewport_width].
-    pub gridlines: Vec<f32>,
+    pub gridlines:     Vec<f32>,
     /// x-spans (start, end) where the default calendar is non-working,
     /// merged where contiguous and clamped to the viewport.
-    pub non_working: Vec<(f32, f32)>,
+    pub non_working:   Vec<(f32, f32)>,
     /// x of the application-fed `now`, if inside the viewport.
-    pub now_x: Option<f32>,
+    pub now_x:         Option<f32>,
 }
 
 // =============================================================================
@@ -211,13 +202,13 @@ fn tier_units(scale: TimeScale) -> (TierUnit, TierUnit) {
 #[derive(Debug, Clone)]
 pub struct TimeGeometryEngine {
     /// Instant at viewport x = 0. The only horizontal position state.
-    anchor: Timestamp,
-    px_per_unit: f32,
-    scale: TimeScale,
-    viewport_width: f32,
-    frame: TimeFrame,
-    calendar: WorkingCalendar,
-    now: Option<Timestamp>,
+    anchor:          Timestamp,
+    px_per_unit:     f32,
+    scale:           TimeScale,
+    viewport_width:  f32,
+    frame:           TimeFrame,
+    calendar:        WorkingCalendar,
+    now:             Option<Timestamp>,
     min_px_per_unit: f32,
     max_px_per_unit: f32,
 }
@@ -323,8 +314,7 @@ impl TimeGeometryEngine {
     pub fn zoom_at(&mut self, x: f32, factor: f32) {
         debug_assert!(factor > 0.0, "zoom factor must be positive");
         let pinned = self.instant_at(x);
-        self.px_per_unit =
-            (self.px_per_unit * factor).clamp(self.min_px_per_unit, self.max_px_per_unit);
+        self.px_per_unit = (self.px_per_unit * factor).clamp(self.min_px_per_unit, self.max_px_per_unit);
         self.anchor = Timestamp(pinned.0 - (x as f64 / self.px_per_us()).round() as i64);
     }
 
@@ -334,8 +324,7 @@ impl TimeGeometryEngine {
     pub fn set_scale(&mut self, scale: TimeScale) {
         let ppus = self.px_per_us();
         self.scale = scale;
-        self.px_per_unit = ((ppus * scale.unit_us() as f64) as f32)
-            .clamp(self.min_px_per_unit, self.max_px_per_unit);
+        self.px_per_unit = ((ppus * scale.unit_us() as f64) as f32).clamp(self.min_px_per_unit, self.max_px_per_unit);
     }
 
     /// Fit the viewport to `range` (SPEC-HAL-341 INV-341-V1): anchor at its
@@ -391,18 +380,18 @@ impl TimeGeometryEngine {
             TierUnit::Month => {
                 let (date, _) = to_civil(ts, self.frame);
                 let first = DateValue {
-                    year: date.year,
+                    year:  date.year,
                     month: date.month,
-                    day: 1,
+                    day:   1,
                 };
                 from_civil(first, midnight(), self.frame)
             }
             TierUnit::Year => {
                 let (date, _) = to_civil(ts, self.frame);
                 let first = DateValue {
-                    year: date.year,
+                    year:  date.year,
                     month: 1,
-                    day: 1,
+                    day:   1,
                 };
                 from_civil(first, midnight(), self.frame)
             }
@@ -418,28 +407,16 @@ impl TimeGeometryEngine {
             TierUnit::Week => Timestamp(at.0 + 7 * MICROS_PER_DAY),
             TierUnit::Month => {
                 let (date, _) = to_civil(at, self.frame);
-                let (y, m) = if date.month == 12 {
-                    (date.year + 1, 1)
-                } else {
-                    (date.year, date.month + 1)
-                };
-                from_civil(
-                    DateValue {
-                        year: y,
-                        month: m,
-                        day: 1,
-                    },
-                    midnight(),
-                    self.frame,
-                )
+                let (y, m) = if date.month == 12 { (date.year + 1, 1) } else { (date.year, date.month + 1) };
+                from_civil(DateValue { year: y, month: m, day: 1 }, midnight(), self.frame)
             }
             TierUnit::Year => {
                 let (date, _) = to_civil(at, self.frame);
                 from_civil(
                     DateValue {
-                        year: date.year + 1,
+                        year:  date.year + 1,
                         month: 1,
-                        day: 1,
+                        day:   1,
                     },
                     midnight(),
                     self.frame,
@@ -454,11 +431,7 @@ impl TimeGeometryEngine {
             TierUnit::Year => format!("{}", date.year),
             TierUnit::Month => {
                 let m = MONTH_ABBR[(date.month - 1) as usize];
-                if top {
-                    format!("{} {}", m, date.year)
-                } else {
-                    m.to_string()
-                }
+                if top { format!("{} {}", m, date.year) } else { m.to_string() }
             }
             TierUnit::Week => format!("W{}", iso_week(date)),
             TierUnit::Day => {
@@ -595,19 +568,12 @@ impl TimeGeometryEngine {
     pub fn resolve(&self) -> TimeGeometryResolution {
         let range = self.visible_range();
         let (top, bottom) = tier_units(self.scale);
-        let tiers = vec![
-            self.build_tier(top, true, range),
-            self.build_tier(bottom, false, range),
-        ];
+        let tiers = vec![self.build_tier(top, true, range), self.build_tier(bottom, false, range)];
         let gridlines = self.build_gridlines(bottom, range);
         let non_working = self.build_non_working(range);
         let now_x = self.now.and_then(|n| {
             let x = self.x_of(n);
-            if x >= 0.0 && x <= self.viewport_width {
-                Some(x)
-            } else {
-                None
-            }
+            if x >= 0.0 && x <= self.viewport_width { Some(x) } else { None }
         });
         TimeGeometryResolution {
             visible_range: range,

@@ -1,9 +1,13 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use crate::compositor::SurfaceId;
-use crate::core::event::{FocusManager, InteractionDomainId};
-use crate::utils::id::TreeWidgetId;
+use crate::{
+    compositor::SurfaceId,
+    core::event::{FocusManager, InteractionDomainId},
+    utils::id::TreeWidgetId,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FocusDomainId(pub u64);
@@ -11,7 +15,7 @@ pub struct FocusDomainId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusDomainAddition {
     pub domain_id: FocusDomainId,
-    pub parent: Option<FocusDomainId>,
+    pub parent:    Option<FocusDomainId>,
 }
 
 impl FocusDomainAddition {
@@ -23,18 +27,13 @@ impl FocusDomainAddition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusTargetRegistration {
     pub domain_id: FocusDomainId,
-    pub target: TreeWidgetId,
-    pub surface: Option<SurfaceId>,
-    pub eligible: bool,
+    pub target:    TreeWidgetId,
+    pub surface:   Option<SurfaceId>,
+    pub eligible:  bool,
 }
 
 impl FocusTargetRegistration {
-    pub const fn new(
-        domain_id: FocusDomainId,
-        target: TreeWidgetId,
-        surface: Option<SurfaceId>,
-        eligible: bool,
-    ) -> Self {
+    pub const fn new(domain_id: FocusDomainId, target: TreeWidgetId, surface: Option<SurfaceId>, eligible: bool) -> Self {
         Self {
             domain_id,
             target,
@@ -65,7 +64,7 @@ pub enum FocusAuthorityError {
     RestorationTokenMismatch,
     RestorationFrameBlocked,
     PeerRestorationDependency {
-        activated_domain: FocusDomainId,
+        activated_domain:  FocusDomainId,
         superseded_domain: FocusDomainId,
     },
     InvalidOverlayDomainOrder(FocusDomainId),
@@ -76,20 +75,20 @@ pub enum FocusAuthorityError {
 #[derive(Debug, Clone)]
 pub(crate) struct FocusTargetRecord {
     pub(crate) surface_id: Option<SurfaceId>,
-    pub(crate) eligible: bool,
+    pub(crate) eligible:   bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct FocusDomainRecord {
     pub(crate) interaction_domain_id: InteractionDomainId,
-    pub(crate) parent: Option<FocusDomainId>,
-    pub(crate) targets: HashMap<TreeWidgetId, FocusTargetRecord>,
+    pub(crate) parent:                Option<FocusDomainId>,
+    pub(crate) targets:               HashMap<TreeWidgetId, FocusTargetRecord>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct FocusRestorationFrame {
-    generation: u64,
-    activated_domain: FocusDomainId,
+    generation:        u64,
+    activated_domain:  FocusDomainId,
     superseded_domain: Option<FocusDomainId>,
     superseded_target: Option<TreeWidgetId>,
 }
@@ -97,16 +96,16 @@ pub(crate) struct FocusRestorationFrame {
 #[derive(Debug, PartialEq, Eq)]
 pub struct FocusRestorationToken {
     interaction_domain_id: InteractionDomainId,
-    generation: u64,
-    activated_domain: FocusDomainId,
-    superseded_domain: Option<FocusDomainId>,
+    generation:            u64,
+    activated_domain:      FocusDomainId,
+    superseded_domain:     Option<FocusDomainId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct InteractionDomainTransitionBinding {
     interaction_domain_id: InteractionDomainId,
-    guard_generation: u64,
-    capability_identity: u64,
+    guard_generation:      u64,
+    capability_identity:   u64,
 }
 
 /// Non-cloneable call-scoped proof issued by the interaction-domain coordinator.
@@ -118,14 +117,9 @@ pub struct InteractionDomainTransitionCapability {
 static NEXT_INTERACTION_DOMAIN_CAPABILITY_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 impl InteractionDomainTransitionCapability {
-    pub(crate) fn issue(
-        interaction_domain_id: InteractionDomainId,
-        guard_generation: u64,
-    ) -> Result<Self, FocusAuthorityError> {
+    pub(crate) fn issue(interaction_domain_id: InteractionDomainId, guard_generation: u64) -> Result<Self, FocusAuthorityError> {
         let capability_identity = NEXT_INTERACTION_DOMAIN_CAPABILITY_IDENTITY
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| FocusAuthorityError::Exhausted)?;
         Ok(Self {
             binding: InteractionDomainTransitionBinding {
@@ -147,24 +141,20 @@ impl InteractionDomainTransitionCapability {
 
 #[derive(Debug)]
 struct PreparedFocusState<'a> {
-    manager: &'a mut FocusManager,
-    capability_binding: InteractionDomainTransitionBinding,
-    focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
-    active_focus_domain: Option<FocusDomainId>,
-    focused: Option<TreeWidgetId>,
-    restoration_stack: Vec<FocusRestorationFrame>,
+    manager:                     &'a mut FocusManager,
+    capability_binding:          InteractionDomainTransitionBinding,
+    focus_domains:               HashMap<FocusDomainId, FocusDomainRecord>,
+    active_focus_domain:         Option<FocusDomainId>,
+    focused:                     Option<TreeWidgetId>,
+    restoration_stack:           Vec<FocusRestorationFrame>,
     next_restoration_generation: u64,
 }
 
 impl PreparedFocusState<'_> {
     fn commit(self, capability: &InteractionDomainTransitionCapability) {
-        assert_eq!(
-            self.capability_binding, capability.binding,
-            "focus commit capability changed after preparation"
-        );
+        assert_eq!(self.capability_binding, capability.binding, "focus commit capability changed after preparation");
         self.manager.focus_domains = self.focus_domains;
-        self.manager
-            .commit_focus_domain(self.active_focus_domain, self.focused);
+        self.manager.commit_focus_domain(self.active_focus_domain, self.focused);
         self.manager.restoration_stack = self.restoration_stack;
         self.manager.next_restoration_generation = self.next_restoration_generation;
     }
@@ -177,7 +167,7 @@ pub struct PreparedFocusDomainActivation<'a> {
 
 #[derive(Debug)]
 pub struct PreparedOverlayFocusActivation<'a> {
-    state: PreparedFocusState<'a>,
+    state:  PreparedFocusState<'a>,
     tokens: Vec<FocusRestorationToken>,
 }
 
@@ -203,27 +193,27 @@ pub struct PreparedFocusTargetSelection<'a> {
 
 #[derive(Debug)]
 pub struct PreparedFocusDomainGraphMutation<'a> {
-    preparation_identity: u64,
-    state: PreparedFocusState<'a>,
-    before_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
-    after_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
-    additions: Vec<FocusDomainId>,
-    removals: Vec<FocusDomainId>,
+    preparation_identity:       u64,
+    state:                      PreparedFocusState<'a>,
+    before_parents:             HashMap<FocusDomainId, Option<FocusDomainId>>,
+    after_parents:              HashMap<FocusDomainId, Option<FocusDomainId>>,
+    additions:                  Vec<FocusDomainId>,
+    removals:                   Vec<FocusDomainId>,
     before_active_focus_domain: Option<FocusDomainId>,
-    after_active_focus_domain: Option<FocusDomainId>,
+    after_active_focus_domain:  Option<FocusDomainId>,
 }
 
 impl PreparedFocusDomainGraphMutation<'_> {
     pub fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
         FocusDomainGraphMutationTestimony {
-            preparation_identity: self.preparation_identity,
-            capability_binding: self.state.capability_binding,
-            before_parents: &self.before_parents,
-            after_parents: &self.after_parents,
-            additions: &self.additions,
-            removals: &self.removals,
+            preparation_identity:       self.preparation_identity,
+            capability_binding:         self.state.capability_binding,
+            before_parents:             &self.before_parents,
+            after_parents:              &self.after_parents,
+            additions:                  &self.additions,
+            removals:                   &self.removals,
             before_active_focus_domain: self.before_active_focus_domain,
-            after_active_focus_domain: self.after_active_focus_domain,
+            after_active_focus_domain:  self.after_active_focus_domain,
         }
     }
 }
@@ -235,33 +225,28 @@ pub struct PreparedFocusDomainRetirement<'a> {
 
 #[derive(Debug)]
 pub(crate) struct PreparedCompleteFocusDomainRetirement {
-    preparation_identity: u64,
-    capability_binding: InteractionDomainTransitionBinding,
-    before_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
-    after_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
-    removals: Vec<FocusDomainId>,
-    before_active_focus_domain: Option<FocusDomainId>,
-    before_focused: Option<TreeWidgetId>,
-    before_restoration_frames: Vec<(
-        u64,
-        FocusDomainId,
-        Option<FocusDomainId>,
-        Option<TreeWidgetId>,
-    )>,
+    preparation_identity:        u64,
+    capability_binding:          InteractionDomainTransitionBinding,
+    before_parents:              HashMap<FocusDomainId, Option<FocusDomainId>>,
+    after_parents:               HashMap<FocusDomainId, Option<FocusDomainId>>,
+    removals:                    Vec<FocusDomainId>,
+    before_active_focus_domain:  Option<FocusDomainId>,
+    before_focused:              Option<TreeWidgetId>,
+    before_restoration_frames:   Vec<(u64, FocusDomainId, Option<FocusDomainId>, Option<TreeWidgetId>)>,
     next_restoration_generation: u64,
 }
 
 impl PreparedCompleteFocusDomainRetirement {
     pub(crate) fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
         FocusDomainGraphMutationTestimony {
-            preparation_identity: self.preparation_identity,
-            capability_binding: self.capability_binding,
-            before_parents: &self.before_parents,
-            after_parents: &self.after_parents,
-            additions: &[],
-            removals: &self.removals,
+            preparation_identity:       self.preparation_identity,
+            capability_binding:         self.capability_binding,
+            before_parents:             &self.before_parents,
+            after_parents:              &self.after_parents,
+            additions:                  &[],
+            removals:                   &self.removals,
             before_active_focus_domain: self.before_active_focus_domain,
-            after_active_focus_domain: None,
+            after_active_focus_domain:  None,
         }
     }
 }
@@ -281,14 +266,14 @@ impl PreparedFocusDomainRetirement<'_> {
 /// Borrowed ancestry/membership testimony sealed to one prepared graph mutation.
 #[derive(Debug)]
 pub struct FocusDomainGraphMutationTestimony<'a> {
-    preparation_identity: u64,
-    capability_binding: InteractionDomainTransitionBinding,
-    before_parents: &'a HashMap<FocusDomainId, Option<FocusDomainId>>,
-    after_parents: &'a HashMap<FocusDomainId, Option<FocusDomainId>>,
-    additions: &'a [FocusDomainId],
-    removals: &'a [FocusDomainId],
+    preparation_identity:       u64,
+    capability_binding:         InteractionDomainTransitionBinding,
+    before_parents:             &'a HashMap<FocusDomainId, Option<FocusDomainId>>,
+    after_parents:              &'a HashMap<FocusDomainId, Option<FocusDomainId>>,
+    additions:                  &'a [FocusDomainId],
+    removals:                   &'a [FocusDomainId],
     before_active_focus_domain: Option<FocusDomainId>,
-    after_active_focus_domain: Option<FocusDomainId>,
+    after_active_focus_domain:  Option<FocusDomainId>,
 }
 
 impl FocusDomainGraphMutationTestimony<'_> {
@@ -347,18 +332,14 @@ impl FocusResolver {
         if interaction_domain_id != manager.interaction_domain_id {
             return Err(FocusAuthorityError::CapabilityMismatch);
         }
-        let focused_surface =
+        let focused_surface = manager.active_focus_domain.zip(manager.focused).and_then(|(domain_id, target)| {
             manager
-                .active_focus_domain
-                .zip(manager.focused)
-                .and_then(|(domain_id, target)| {
-                    manager
-                        .focus_domains
-                        .get(&domain_id)
-                        .and_then(|domain| domain.targets.get(&target))
-                        .filter(|record| record.eligible)
-                        .and_then(|record| record.surface_id)
-                });
+                .focus_domains
+                .get(&domain_id)
+                .and_then(|domain| domain.targets.get(&target))
+                .filter(|record| record.eligible)
+                .and_then(|record| record.surface_id)
+        });
         Ok(FocusProjection { focused_surface })
     }
 
@@ -372,28 +353,14 @@ impl FocusResolver {
         if !manager.focus_domains.contains_key(&focus_domain_id) {
             return Err(FocusAuthorityError::UnknownFocusDomain(focus_domain_id));
         }
-        let preferred = (manager.active_focus_domain == Some(focus_domain_id))
-            .then_some(manager.focused)
-            .flatten();
+        let preferred = (manager.active_focus_domain == Some(focus_domain_id)).then_some(manager.focused).flatten();
         let focused = Self::resolve_target(&manager.focus_domains, focus_domain_id, preferred)?;
         Ok(PreparedFocusDomainActivation {
-            state: Self::prepared_state(
-                manager,
-                binding,
-                None,
-                Some(focus_domain_id),
-                focused,
-                None,
-                None,
-            ),
+            state: Self::prepared_state(manager, binding, None, Some(focus_domain_id), focused, None, None),
         })
     }
 
-    pub fn commit_focus_domain_activation(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedFocusDomainActivation<'_>,
-    ) {
+    pub fn commit_focus_domain_activation(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusDomainActivation<'_>) {
         prepared.state.commit(capability);
     }
 
@@ -405,8 +372,7 @@ impl FocusResolver {
     ) -> Result<PreparedOverlayFocusActivation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
         Self::validate_overlay_activation_order(manager, focus_domains_bottom_first)?;
-        let frame_count = u64::try_from(focus_domains_bottom_first.len())
-            .map_err(|_| FocusAuthorityError::Exhausted)?;
+        let frame_count = u64::try_from(focus_domains_bottom_first.len()).map_err(|_| FocusAuthorityError::Exhausted)?;
         let next_generation = manager
             .next_restoration_generation
             .checked_add(frame_count)
@@ -417,8 +383,7 @@ impl FocusResolver {
         let mut focused = manager.focused;
         let mut tokens = Vec::with_capacity(focus_domains_bottom_first.len());
         for (offset, activated_domain) in focus_domains_bottom_first.iter().copied().enumerate() {
-            let generation = manager.next_restoration_generation
-                + u64::try_from(offset).map_err(|_| FocusAuthorityError::Exhausted)?;
+            let generation = manager.next_restoration_generation + u64::try_from(offset).map_err(|_| FocusAuthorityError::Exhausted)?;
             let frame = FocusRestorationFrame {
                 generation,
                 activated_domain,
@@ -437,15 +402,7 @@ impl FocusResolver {
         }
 
         Ok(PreparedOverlayFocusActivation {
-            state: Self::prepared_state(
-                manager,
-                binding,
-                None,
-                active_domain,
-                focused,
-                Some(restoration_stack),
-                Some(next_generation),
-            ),
+            state: Self::prepared_state(manager, binding, None, active_domain, focused, Some(restoration_stack), Some(next_generation)),
             tokens,
         })
     }
@@ -467,12 +424,7 @@ impl FocusResolver {
         top_first_restoration_tokens: Vec<FocusRestorationToken>,
         next_focus_domain: FocusDomainId,
     ) -> Result<PreparedOverlayFocusExit<'a>, FocusAuthorityError> {
-        self.prepare_overlay_focus_exit_to_domain_refs(
-            capability,
-            manager,
-            &top_first_restoration_tokens,
-            next_focus_domain,
-        )
+        self.prepare_overlay_focus_exit_to_domain_refs(capability, manager, &top_first_restoration_tokens, next_focus_domain)
     }
 
     pub(crate) fn prepare_overlay_focus_exit_to_domain_refs<'a>(
@@ -488,39 +440,19 @@ impl FocusResolver {
         }
         let matched = Self::validate_top_tokens(manager, top_first_restoration_tokens)?;
         for frame in &matched.frames_top_first {
-            if next_focus_domain == frame.activated_domain
-                || Self::is_descendant(
-                    &manager.focus_domains,
-                    next_focus_domain,
-                    frame.activated_domain,
-                )
-            {
-                return Err(FocusAuthorityError::InvalidOverlayDomainOrder(
-                    next_focus_domain,
-                ));
+            if next_focus_domain == frame.activated_domain || Self::is_descendant(&manager.focus_domains, next_focus_domain, frame.activated_domain) {
+                return Err(FocusAuthorityError::InvalidOverlayDomainOrder(next_focus_domain));
             }
         }
         let mut restoration_stack = manager.restoration_stack.clone();
         restoration_stack.truncate(matched.remaining_len);
         let focused = Self::resolve_target(&manager.focus_domains, next_focus_domain, None)?;
         Ok(PreparedOverlayFocusExit {
-            state: Self::prepared_state(
-                manager,
-                binding,
-                None,
-                Some(next_focus_domain),
-                focused,
-                Some(restoration_stack),
-                None,
-            ),
+            state: Self::prepared_state(manager, binding, None, Some(next_focus_domain), focused, Some(restoration_stack), None),
         })
     }
 
-    pub fn commit_overlay_focus_exit_to_domain(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedOverlayFocusExit<'_>,
-    ) {
+    pub fn commit_overlay_focus_exit_to_domain(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedOverlayFocusExit<'_>) {
         prepared.state.commit(capability);
     }
 
@@ -549,11 +481,7 @@ impl FocusResolver {
                     if !manager.focus_domains.contains_key(&domain_id) {
                         return Err(FocusAuthorityError::UnknownFocusDomain(domain_id));
                     }
-                    let focused = Self::resolve_target(
-                        &manager.focus_domains,
-                        domain_id,
-                        frame.superseded_target,
-                    )?;
+                    let focused = Self::resolve_target(&manager.focus_domains, domain_id, frame.superseded_target)?;
                     (Some(domain_id), focused)
                 }
                 None => (None, None),
@@ -561,23 +489,11 @@ impl FocusResolver {
             None => (manager.active_focus_domain, manager.focused),
         };
         Ok(PreparedFocusRestoration {
-            state: Self::prepared_state(
-                manager,
-                binding,
-                None,
-                active_domain,
-                focused,
-                Some(restoration_stack),
-                None,
-            ),
+            state: Self::prepared_state(manager, binding, None, active_domain, focused, Some(restoration_stack), None),
         })
     }
 
-    pub fn submit_restoration_tokens_guarded(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedFocusRestoration<'_>,
-    ) {
+    pub fn submit_restoration_tokens_guarded(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusRestoration<'_>) {
         prepared.state.commit(capability);
     }
 
@@ -595,10 +511,7 @@ impl FocusResolver {
             if !removed_targets.insert(target) {
                 return Err(FocusAuthorityError::UnknownFocusTarget(target));
             }
-            let Some((_, domain)) = focus_domains
-                .iter_mut()
-                .find(|(_, domain)| domain.targets.contains_key(&target))
-            else {
+            let Some((_, domain)) = focus_domains.iter_mut().find(|(_, domain)| domain.targets.contains_key(&target)) else {
                 return Err(FocusAuthorityError::UnknownFocusTarget(target));
             };
             domain.targets.remove(&target);
@@ -606,11 +519,7 @@ impl FocusResolver {
 
         let mut added_targets = HashSet::new();
         for addition in additions {
-            if !added_targets.insert(addition.target)
-                || focus_domains
-                    .values()
-                    .any(|domain| domain.targets.contains_key(&addition.target))
-            {
+            if !added_targets.insert(addition.target) || focus_domains.values().any(|domain| domain.targets.contains_key(&addition.target)) {
                 return Err(FocusAuthorityError::DuplicateFocusTarget(addition.target));
             }
             let domain = focus_domains
@@ -620,7 +529,7 @@ impl FocusResolver {
                 addition.target,
                 FocusTargetRecord {
                     surface_id: addition.surface,
-                    eligible: addition.eligible,
+                    eligible:   addition.eligible,
                 },
             );
         }
@@ -631,23 +540,11 @@ impl FocusResolver {
             None => None,
         };
         Ok(PreparedFocusTargetMutation {
-            state: Self::prepared_state(
-                manager,
-                binding,
-                Some(focus_domains),
-                active_focus_domain,
-                focused,
-                None,
-                None,
-            ),
+            state: Self::prepared_state(manager, binding, Some(focus_domains), active_focus_domain, focused, None, None),
         })
     }
 
-    pub fn commit_focus_target_mutation(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedFocusTargetMutation<'_>,
-    ) {
+    pub fn commit_focus_target_mutation(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusTargetMutation<'_>) {
         prepared.state.commit(capability);
     }
 
@@ -658,9 +555,7 @@ impl FocusResolver {
         target: TreeWidgetId,
     ) -> Result<PreparedFocusTargetSelection<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
-        let active_focus_domain = manager
-            .active_focus_domain
-            .ok_or(FocusAuthorityError::FocusTargetOutsideActiveDomain(target))?;
+        let active_focus_domain = manager.active_focus_domain.ok_or(FocusAuthorityError::FocusTargetOutsideActiveDomain(target))?;
         let target_is_eligible = manager
             .focus_domains
             .get(&active_focus_domain)
@@ -670,23 +565,11 @@ impl FocusResolver {
             return Err(FocusAuthorityError::FocusTargetOutsideActiveDomain(target));
         }
         Ok(PreparedFocusTargetSelection {
-            state: Self::prepared_state(
-                manager,
-                binding,
-                None,
-                Some(active_focus_domain),
-                Some(target),
-                None,
-                None,
-            ),
+            state: Self::prepared_state(manager, binding, None, Some(active_focus_domain), Some(target), None, None),
         })
     }
 
-    pub fn commit_focus_target_selection(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedFocusTargetSelection<'_>,
-    ) {
+    pub fn commit_focus_target_selection(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusTargetSelection<'_>) {
         prepared.state.commit(capability);
     }
 
@@ -725,9 +608,7 @@ impl FocusResolver {
             parent_before_child_additions,
             complete_subtree_removals,
             top_first_overlay_restoration_tokens,
-            FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(
-                optional_replacement_active_domain,
-            ),
+            FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(optional_replacement_active_domain),
         )
     }
 
@@ -770,11 +651,7 @@ impl FocusResolver {
         )
     }
 
-    pub fn commit_focus_domain_graph_mutation(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedFocusDomainGraphMutation<'_>,
-    ) {
+    pub fn commit_focus_domain_graph_mutation(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusDomainGraphMutation<'_>) {
         prepared.state.commit(capability);
     }
 
@@ -810,9 +687,7 @@ impl FocusResolver {
             &[],
             retiring_focus_domains,
             top_first_overlay_restoration_tokens,
-            FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(
-                optional_replacement_focus_domain,
-            ),
+            FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(optional_replacement_focus_domain),
         )?;
         Ok(PreparedFocusDomainRetirement { graph })
     }
@@ -854,11 +729,7 @@ impl FocusResolver {
         )
     }
 
-    pub fn commit_focus_domain_retirement(
-        &self,
-        capability: &InteractionDomainTransitionCapability,
-        prepared: PreparedFocusDomainRetirement<'_>,
-    ) {
+    pub fn commit_focus_domain_retirement(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusDomainRetirement<'_>) {
         prepared.graph.state.commit(capability);
     }
 
@@ -871,11 +742,7 @@ impl FocusResolver {
     ) -> Result<PreparedCompleteFocusDomainRetirement, FocusAuthorityError> {
         let capability_binding = Self::validate_capability(capability, manager)?;
         let removal_set = Self::validated_domain_set(retiring_focus_domains)?;
-        let complete_domain_set = manager
-            .focus_domains
-            .keys()
-            .copied()
-            .collect::<HashSet<_>>();
+        let complete_domain_set = manager.focus_domains.keys().copied().collect::<HashSet<_>>();
         if removal_set != complete_domain_set {
             if let Some(missing) = complete_domain_set.difference(&removal_set).next().copied() {
                 return Err(FocusAuthorityError::IncompleteSubtreeRemoval(missing));
@@ -891,16 +758,11 @@ impl FocusResolver {
         if matched.remaining_len != 0 {
             return Err(FocusAuthorityError::RestorationFrameBlocked);
         }
-        if manager
-            .active_focus_domain
-            .is_some_and(|domain_id| !removal_set.contains(&domain_id))
-        {
+        if manager.active_focus_domain.is_some_and(|domain_id| !removal_set.contains(&domain_id)) {
             return Err(FocusAuthorityError::InconsistentFocusState);
         }
         let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| FocusAuthorityError::Exhausted)?;
         Ok(PreparedCompleteFocusDomainRetirement {
             preparation_identity,
@@ -913,14 +775,7 @@ impl FocusResolver {
             before_restoration_frames: manager
                 .restoration_stack
                 .iter()
-                .map(|frame| {
-                    (
-                        frame.generation,
-                        frame.activated_domain,
-                        frame.superseded_domain,
-                        frame.superseded_target,
-                    )
-                })
+                .map(|frame| (frame.generation, frame.activated_domain, frame.superseded_domain, frame.superseded_target))
                 .collect(),
             next_restoration_generation: manager.next_restoration_generation,
         })
@@ -932,35 +787,15 @@ impl FocusResolver {
         manager: &mut FocusManager,
         prepared: PreparedCompleteFocusDomainRetirement,
     ) {
-        assert_eq!(
-            prepared.capability_binding, capability.binding,
-            "complete focus-domain retirement capability changed after preparation"
-        );
-        assert_eq!(
-            Self::parent_map(&manager.focus_domains),
-            prepared.before_parents,
-            "focus-domain graph changed after complete retirement preparation"
-        );
-        assert_eq!(
-            manager.active_focus_domain, prepared.before_active_focus_domain,
-            "active focus domain changed after complete retirement preparation"
-        );
-        assert_eq!(
-            manager.focused, prepared.before_focused,
-            "focused target changed after complete retirement preparation"
-        );
+        assert_eq!(prepared.capability_binding, capability.binding, "complete focus-domain retirement capability changed after preparation");
+        assert_eq!(Self::parent_map(&manager.focus_domains), prepared.before_parents, "focus-domain graph changed after complete retirement preparation");
+        assert_eq!(manager.active_focus_domain, prepared.before_active_focus_domain, "active focus domain changed after complete retirement preparation");
+        assert_eq!(manager.focused, prepared.before_focused, "focused target changed after complete retirement preparation");
         assert_eq!(
             manager
                 .restoration_stack
                 .iter()
-                .map(|frame| {
-                    (
-                        frame.generation,
-                        frame.activated_domain,
-                        frame.superseded_domain,
-                        frame.superseded_target,
-                    )
-                })
+                .map(|frame| { (frame.generation, frame.activated_domain, frame.superseded_domain, frame.superseded_target,) })
                 .collect::<Vec<_>>(),
             prepared.before_restoration_frames,
             "focus restoration stack changed after complete retirement preparation"
@@ -992,16 +827,10 @@ impl FocusResolver {
         let mut addition_ids = HashSet::new();
         for addition in additions {
             if removal_set.contains(&addition.domain_id) {
-                return Err(FocusAuthorityError::DuplicateFocusDomain(
-                    addition.domain_id,
-                ));
+                return Err(FocusAuthorityError::DuplicateFocusDomain(addition.domain_id));
             }
-            if !addition_ids.insert(addition.domain_id)
-                || focus_domains.contains_key(&addition.domain_id)
-            {
-                return Err(FocusAuthorityError::DuplicateFocusDomain(
-                    addition.domain_id,
-                ));
+            if !addition_ids.insert(addition.domain_id) || focus_domains.contains_key(&addition.domain_id) {
+                return Err(FocusAuthorityError::DuplicateFocusDomain(addition.domain_id));
             }
             if let Some(parent) = addition.parent {
                 if removal_set.contains(&parent) {
@@ -1015,16 +844,14 @@ impl FocusResolver {
                 addition.domain_id,
                 FocusDomainRecord {
                     interaction_domain_id: manager.interaction_domain_id,
-                    parent: addition.parent,
-                    targets: HashMap::new(),
+                    parent:                addition.parent,
+                    targets:               HashMap::new(),
                 },
             );
         }
 
         for domain_id in focus_domains.keys().copied().collect::<Vec<_>>() {
-            if !removal_set.contains(&domain_id)
-                && Self::has_ancestor_in_set(&focus_domains, domain_id, &removal_set)
-            {
+            if !removal_set.contains(&domain_id) && Self::has_ancestor_in_set(&focus_domains, domain_id, &removal_set) {
                 return Err(FocusAuthorityError::IncompleteSubtreeRemoval(domain_id));
             }
         }
@@ -1032,11 +859,7 @@ impl FocusResolver {
         let mut restoration_stack = manager.restoration_stack.clone();
         match active_transition {
             FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(_) => {
-                let affected_frame_start = Self::validate_graph_restoration_disposition(
-                    manager,
-                    &removal_set,
-                    restoration_tokens,
-                )?;
+                let affected_frame_start = Self::validate_graph_restoration_disposition(manager, &removal_set, restoration_tokens)?;
                 restoration_stack.truncate(affected_frame_start);
             }
             FocusGraphActiveTransition::Exact(_) => {
@@ -1052,16 +875,12 @@ impl FocusResolver {
 
         let (active_focus_domain, focused) = match active_transition {
             FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(replacement) => {
-                let active_is_removed = manager
-                    .active_focus_domain
-                    .is_some_and(|domain_id| removal_set.contains(&domain_id));
+                let active_is_removed = manager.active_focus_domain.is_some_and(|domain_id| removal_set.contains(&domain_id));
                 if active_is_removed || manager.active_focus_domain.is_none() {
                     match replacement {
                         Some(domain_id) => {
                             if removal_set.contains(&domain_id) {
-                                return Err(FocusAuthorityError::ReplacementInsideRemovedSubtree(
-                                    domain_id,
-                                ));
+                                return Err(FocusAuthorityError::ReplacementInsideRemovedSubtree(domain_id));
                             }
                             if !focus_domains.contains_key(&domain_id) {
                                 return Err(FocusAuthorityError::UnknownFocusDomain(domain_id));
@@ -1078,8 +897,7 @@ impl FocusResolver {
                     let active = manager.active_focus_domain;
                     let focused = match active {
                         Some(domain_id) => {
-                            let resolved =
-                                Self::resolve_target(&focus_domains, domain_id, manager.focused)?;
+                            let resolved = Self::resolve_target(&focus_domains, domain_id, manager.focused)?;
                             if resolved != manager.focused {
                                 return Err(FocusAuthorityError::InconsistentFocusState);
                             }
@@ -1099,16 +917,12 @@ impl FocusResolver {
                 match final_active_domain {
                     Some(domain_id) => {
                         if removal_set.contains(&domain_id) {
-                            return Err(FocusAuthorityError::ReplacementInsideRemovedSubtree(
-                                domain_id,
-                            ));
+                            return Err(FocusAuthorityError::ReplacementInsideRemovedSubtree(domain_id));
                         }
                         if !focus_domains.contains_key(&domain_id) {
                             return Err(FocusAuthorityError::UnknownFocusDomain(domain_id));
                         }
-                        let preferred = (manager.active_focus_domain == Some(domain_id))
-                            .then_some(manager.focused)
-                            .flatten();
+                        let preferred = (manager.active_focus_domain == Some(domain_id)).then_some(manager.focused).flatten();
                         let focused = Self::resolve_target(&focus_domains, domain_id, preferred)?;
                         (Some(domain_id), focused)
                     }
@@ -1119,27 +933,14 @@ impl FocusResolver {
 
         let after_parents = Self::parent_map(&focus_domains);
         let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| FocusAuthorityError::Exhausted)?;
         Ok(PreparedFocusDomainGraphMutation {
             preparation_identity,
-            state: Self::prepared_state(
-                manager,
-                binding,
-                Some(focus_domains),
-                active_focus_domain,
-                focused,
-                Some(restoration_stack),
-                None,
-            ),
+            state: Self::prepared_state(manager, binding, Some(focus_domains), active_focus_domain, focused, Some(restoration_stack), None),
             before_parents,
             after_parents,
-            additions: additions
-                .iter()
-                .map(|addition| addition.domain_id)
-                .collect(),
+            additions: additions.iter().map(|addition| addition.domain_id).collect(),
             removals: removals.to_vec(),
             before_active_focus_domain,
             after_active_focus_domain: active_focus_domain,
@@ -1155,25 +956,14 @@ impl FocusResolver {
         }
         let mut claimed_targets = HashSet::new();
         for record in manager.focus_domains.values() {
-            if record.interaction_domain_id != manager.interaction_domain_id
-                || record
-                    .targets
-                    .keys()
-                    .any(|target| !claimed_targets.insert(*target))
-            {
+            if record.interaction_domain_id != manager.interaction_domain_id || record.targets.keys().any(|target| !claimed_targets.insert(*target)) {
                 return Err(FocusAuthorityError::InconsistentFocusState);
             }
         }
         match manager.active_focus_domain {
             Some(domain_id) => {
-                let domain = manager
-                    .focus_domains
-                    .get(&domain_id)
-                    .ok_or(FocusAuthorityError::InconsistentFocusState)?;
-                if manager
-                    .focused
-                    .is_some_and(|target| !domain.targets.get(&target).is_some_and(|r| r.eligible))
-                {
+                let domain = manager.focus_domains.get(&domain_id).ok_or(FocusAuthorityError::InconsistentFocusState)?;
+                if manager.focused.is_some_and(|target| !domain.targets.get(&target).is_some_and(|r| r.eligible)) {
                     return Err(FocusAuthorityError::InconsistentFocusState);
                 }
             }
@@ -1204,10 +994,8 @@ impl FocusResolver {
             focus_domains: focus_domains.unwrap_or_else(|| manager.focus_domains.clone()),
             active_focus_domain,
             focused,
-            restoration_stack: restoration_stack
-                .unwrap_or_else(|| manager.restoration_stack.clone()),
-            next_restoration_generation: next_restoration_generation
-                .unwrap_or(manager.next_restoration_generation),
+            restoration_stack: restoration_stack.unwrap_or_else(|| manager.restoration_stack.clone()),
+            next_restoration_generation: next_restoration_generation.unwrap_or(manager.next_restoration_generation),
             manager,
             capability_binding,
         }
@@ -1218,15 +1006,9 @@ impl FocusResolver {
         domain_id: FocusDomainId,
         preferred: Option<TreeWidgetId>,
     ) -> Result<Option<TreeWidgetId>, FocusAuthorityError> {
-        let domain = focus_domains
-            .get(&domain_id)
-            .ok_or(FocusAuthorityError::UnknownFocusDomain(domain_id))?;
+        let domain = focus_domains.get(&domain_id).ok_or(FocusAuthorityError::UnknownFocusDomain(domain_id))?;
         if let Some(target) = preferred {
-            if domain
-                .targets
-                .get(&target)
-                .is_some_and(|record| record.eligible)
-            {
+            if domain.targets.get(&target).is_some_and(|record| record.eligible) {
                 return Ok(Some(target));
             }
         }
@@ -1238,10 +1020,7 @@ impl FocusResolver {
             .min_by_key(TreeWidgetId::raw))
     }
 
-    fn validate_overlay_activation_order(
-        manager: &FocusManager,
-        domains: &[FocusDomainId],
-    ) -> Result<(), FocusAuthorityError> {
+    fn validate_overlay_activation_order(manager: &FocusManager, domains: &[FocusDomainId]) -> Result<(), FocusAuthorityError> {
         for domain_id in domains {
             if !manager.focus_domains.contains_key(domain_id) {
                 return Err(FocusAuthorityError::UnknownFocusDomain(*domain_id));
@@ -1250,9 +1029,7 @@ impl FocusResolver {
         let mut predecessor = None;
         for domain_id in domains.iter().copied() {
             if let Some(parent) = predecessor {
-                if domain_id == parent
-                    || !Self::is_descendant(&manager.focus_domains, domain_id, parent)
-                {
+                if domain_id == parent || !Self::is_descendant(&manager.focus_domains, domain_id, parent) {
                     return Err(FocusAuthorityError::InvalidOverlayDomainOrder(domain_id));
                 }
             }
@@ -1261,11 +1038,7 @@ impl FocusResolver {
         Ok(())
     }
 
-    fn is_descendant(
-        domains: &HashMap<FocusDomainId, FocusDomainRecord>,
-        candidate: FocusDomainId,
-        ancestor: FocusDomainId,
-    ) -> bool {
+    fn is_descendant(domains: &HashMap<FocusDomainId, FocusDomainRecord>, candidate: FocusDomainId, ancestor: FocusDomainId) -> bool {
         let mut cursor = domains.get(&candidate).and_then(|record| record.parent);
         let mut visited = HashSet::new();
         while let Some(domain_id) = cursor {
@@ -1280,9 +1053,7 @@ impl FocusResolver {
         false
     }
 
-    fn validated_domain_set(
-        domains: &[FocusDomainId],
-    ) -> Result<HashSet<FocusDomainId>, FocusAuthorityError> {
+    fn validated_domain_set(domains: &[FocusDomainId]) -> Result<HashSet<FocusDomainId>, FocusAuthorityError> {
         let mut result = HashSet::with_capacity(domains.len());
         for domain_id in domains.iter().copied() {
             if !result.insert(domain_id) {
@@ -1292,11 +1063,7 @@ impl FocusResolver {
         Ok(result)
     }
 
-    fn has_ancestor_in_set(
-        domains: &HashMap<FocusDomainId, FocusDomainRecord>,
-        domain_id: FocusDomainId,
-        candidates: &HashSet<FocusDomainId>,
-    ) -> bool {
+    fn has_ancestor_in_set(domains: &HashMap<FocusDomainId, FocusDomainRecord>, domain_id: FocusDomainId, candidates: &HashSet<FocusDomainId>) -> bool {
         let mut cursor = domains.get(&domain_id).and_then(|record| record.parent);
         let mut visited = HashSet::new();
         while let Some(parent) = cursor {
@@ -1311,13 +1078,8 @@ impl FocusResolver {
         false
     }
 
-    fn parent_map(
-        domains: &HashMap<FocusDomainId, FocusDomainRecord>,
-    ) -> HashMap<FocusDomainId, Option<FocusDomainId>> {
-        domains
-            .iter()
-            .map(|(domain_id, record)| (*domain_id, record.parent))
-            .collect()
+    fn parent_map(domains: &HashMap<FocusDomainId, FocusDomainRecord>) -> HashMap<FocusDomainId, Option<FocusDomainId>> {
+        domains.iter().map(|(domain_id, record)| (*domain_id, record.parent)).collect()
     }
 
     fn validate_graph_restoration_disposition(
@@ -1339,18 +1101,12 @@ impl FocusResolver {
         }
 
         let affected = |frame: &FocusRestorationFrame| {
-            removal_set.contains(&frame.activated_domain)
-                || frame
-                    .superseded_domain
-                    .is_some_and(|domain_id| removal_set.contains(&domain_id))
+            removal_set.contains(&frame.activated_domain) || frame.superseded_domain.is_some_and(|domain_id| removal_set.contains(&domain_id))
         };
         let first_affected = manager.restoration_stack.iter().position(affected);
         let affected_count = match first_affected {
             Some(start) => {
-                if manager.restoration_stack[start..]
-                    .iter()
-                    .any(|frame| !affected(frame))
-                {
+                if manager.restoration_stack[start..].iter().any(|frame| !affected(frame)) {
                     return Err(FocusAuthorityError::RestorationFrameBlocked);
                 }
                 manager.restoration_stack.len() - start
@@ -1360,10 +1116,7 @@ impl FocusResolver {
         if affected_count != tokens.len() {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
-        for (token, frame) in tokens
-            .iter()
-            .zip(manager.restoration_stack.iter().rev().take(affected_count))
-        {
+        for (token, frame) in tokens.iter().zip(manager.restoration_stack.iter().rev().take(affected_count)) {
             Self::validate_token(manager.interaction_domain_id, token, frame)?;
         }
         Ok(first_affected.unwrap_or(manager.restoration_stack.len()))
@@ -1389,10 +1142,7 @@ impl FocusResolver {
         Ok(())
     }
 
-    fn validate_top_tokens<'a>(
-        manager: &'a FocusManager,
-        tokens: &[FocusRestorationToken],
-    ) -> Result<MatchedRestorationFrames<'a>, FocusAuthorityError> {
+    fn validate_top_tokens<'a>(manager: &'a FocusManager, tokens: &[FocusRestorationToken]) -> Result<MatchedRestorationFrames<'a>, FocusAuthorityError> {
         if tokens.len() > manager.restoration_stack.len() {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
@@ -1403,12 +1153,7 @@ impl FocusResolver {
         } else if !tokens.is_empty() {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
-        let frames_top_first = manager
-            .restoration_stack
-            .iter()
-            .rev()
-            .take(tokens.len())
-            .collect::<Vec<_>>();
+        let frames_top_first = manager.restoration_stack.iter().rev().take(tokens.len()).collect::<Vec<_>>();
         for (token, frame) in tokens.iter().zip(&frames_top_first) {
             Self::validate_token(manager.interaction_domain_id, token, frame)?;
         }
@@ -1437,7 +1182,7 @@ impl FocusResolver {
 static NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 struct MatchedRestorationFrames<'a> {
-    remaining_len: usize,
+    remaining_len:    usize,
     frames_top_first: Vec<&'a FocusRestorationFrame>,
 }
 
@@ -1450,13 +1195,8 @@ impl FocusManager {
         self.active_focus_domain
     }
 
-    pub fn focus_domain_parent(
-        &self,
-        focus_domain_id: FocusDomainId,
-    ) -> Option<Option<FocusDomainId>> {
-        self.focus_domains
-            .get(&focus_domain_id)
-            .map(|record| record.parent)
+    pub fn focus_domain_parent(&self, focus_domain_id: FocusDomainId) -> Option<Option<FocusDomainId>> {
+        self.focus_domains.get(&focus_domain_id).map(|record| record.parent)
     }
 
     pub fn focus_domain_count(&self) -> usize {

@@ -3,13 +3,17 @@
 // FlowGrid provides a simple API for creating responsive grids where items
 // automatically wrap to new rows as the container width changes.
 
-use crate::core::layout::{Alignment, FlexParams, LayoutResult};
-use crate::core::math::RectF;
-use crate::core::paint::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::flex::Flex;
+use crate::{
+    core::{
+        layout::{Alignment, FlexParams, LayoutResult},
+        math::RectF,
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::flex::Flex,
+};
 
 /// A responsive grid that wraps items into rows
 ///
@@ -17,10 +21,10 @@ use crate::widgets::flex::Flex;
 /// flow/grid behavior. Items automatically wrap to new rows and grow to
 /// fill available space while respecting a minimum item width.
 pub struct FlowGrid {
-    id: WidgetInternalId,
-    flex: Flex,
+    id:             WidgetInternalId,
+    flex:           Flex,
     min_item_width: f32,
-    spacing: f32,
+    spacing:        f32,
 }
 
 impl FlowGrid {
@@ -42,10 +46,7 @@ impl FlowGrid {
     /// Set spacing between items (both horizontal and vertical)
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         self.spacing = spacing;
-        self.flex = Flex::row()
-            .with_wrap()
-            .with_align_items(Alignment::Stretch)
-            .with_spacing(spacing);
+        self.flex = Flex::row().with_wrap().with_align_items(Alignment::Stretch).with_spacing(spacing);
         self
     }
 
@@ -64,9 +65,9 @@ impl FlowGrid {
     /// Call this when adding children to configure them for flow behavior
     pub fn item_flex_params(&self) -> FlexParams {
         FlexParams {
-            grow: 1.0,
+            grow:   1.0,
             shrink: 1.0,
-            basis: self.min_item_width,
+            basis:  self.min_item_width,
         }
     }
 }
@@ -81,26 +82,13 @@ impl WidgetDowncast for FlowGrid {
 }
 
 impl Widget for FlowGrid {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: crate::core::layout::Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: crate::core::layout::Constraints, children: &[NodeId]) -> LayoutResult {
         // Invariant: FlowGrid requires positive min_item_width for proper tile sizing
-        debug_assert!(
-            self.min_item_width > 0.0,
-            "FlowGrid: min_item_width must be > 0 for proper wrap behavior, got {}",
-            self.min_item_width
-        );
+        debug_assert!(self.min_item_width > 0.0, "FlowGrid: min_item_width must be > 0 for proper wrap behavior, got {}", self.min_item_width);
 
         // Configure each child with flow grid flex params
         let params = self.item_flex_params();
-        debug_assert!(
-            params.basis > 0.0,
-            "FlowGrid: basis must be > 0, got {}",
-            params.basis
-        );
+        debug_assert!(params.basis > 0.0, "FlowGrid: basis must be > 0, got {}", params.basis);
 
         for &child_id in children {
             cx.tree.set_flex(child_id, params);
@@ -126,10 +114,7 @@ impl Widget for FlowGrid {
         if std::env::var_os("HAL_DEBUG_FLOWGRID").is_some() {
             eprintln!(
                 "[HAL_DEBUG_FLOWGRID] FlowGrid layout: flex_size_h={:.1} flex_content_h={:.1} computed_content_h={:.1} max_h={:.1}",
-                result.size.height,
-                result.content_size.height,
-                max_child_bottom,
-                constraints.max_height,
+                result.size.height, result.content_size.height, max_child_bottom, constraints.max_height,
             );
         }
 

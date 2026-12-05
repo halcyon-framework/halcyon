@@ -27,14 +27,15 @@
 //! - INV-COMP-P04: Surface stack is authoritative for draw order
 //! - Surface stack is MANDATORY (not optional)
 
-use crate::compositor::{
-    BaseContract, Contract, Contracted, MultiSurfaceContract, SurfaceId, SurfaceStackSnapshot,
+use crate::{
+    compositor::{BaseContract, Contract, Contracted, MultiSurfaceContract, SurfaceId, SurfaceStackSnapshot},
+    core::{paint::EffectivePaintOrder, scene::TextQuad},
+    renderer::{
+        batcher::FrameBatches,
+        render_graph::{AttachmentHandle, RenderGraphTopology},
+        render_target::TargetDescriptor,
+    },
 };
-use crate::core::paint::EffectivePaintOrder;
-use crate::core::scene::TextQuad;
-use crate::renderer::batcher::FrameBatches;
-use crate::renderer::render_graph::{AttachmentHandle, RenderGraphTopology};
-use crate::renderer::render_target::TargetDescriptor;
 use std::collections::HashMap;
 
 /// SPEC-HAL-359: One immutable per-surface execution command.
@@ -44,23 +45,23 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfaceDrawCommand {
     FrostedGlass {
-        order: EffectivePaintOrder,
-        z_index:u32,
-        ordinal:u64,
+        order:   EffectivePaintOrder,
+        z_index: u32,
+        ordinal: u64,
     },
     Batch {
-        order: EffectivePaintOrder,
-        z_index: u32,
+        order:       EffectivePaintOrder,
+        z_index:     u32,
         batch_index: usize,
     },
     Path {
-        order: EffectivePaintOrder,
-        z_index: u32,
+        order:      EffectivePaintOrder,
+        z_index:    u32,
         path_index: usize,
     },
     Text {
-        order: EffectivePaintOrder,
-        z_index: u32,
+        order:      EffectivePaintOrder,
+        z_index:    u32,
         quad_start: u32,
         quad_count: u32,
     },
@@ -72,17 +73,14 @@ impl SurfaceDrawCommand {
     }
     pub(crate) const fn z_index(&self) -> u32 {
         match self {
-            Self::Batch { z_index, .. }
-            | Self::FrostedGlass {z_index,..}
-            | Self::Path { z_index, .. }
-            | Self::Text { z_index, .. } => *z_index,
+            Self::Batch { z_index, .. } | Self::FrostedGlass { z_index, .. } | Self::Path { z_index, .. } | Self::Text { z_index, .. } => *z_index,
         }
     }
 
     pub(crate) const fn tie_rank(&self) -> u8 {
         match self {
             Self::Batch { .. } => 0,
-            Self::FrostedGlass {..} => 0,
+            Self::FrostedGlass { .. } => 0,
             Self::Path { .. } => 1,
             Self::Text { .. } => 2,
         }
@@ -90,10 +88,7 @@ impl SurfaceDrawCommand {
 
     pub(crate) fn order(&self) -> &EffectivePaintOrder {
         match self {
-            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. }
-            | Self::FrostedGlass {order,..} => {
-                order
-            }
+            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. } | Self::FrostedGlass { order, .. } => order,
         }
     }
 }
@@ -101,7 +96,7 @@ impl SurfaceDrawCommand {
 /// Compile-owned closed ranges of the one per-surface command schedule.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SurfaceDrawRanges {
-    pub main: std::ops::Range<usize>,
+    pub main:         std::ops::Range<usize>,
     pub continuation: Vec<std::ops::Range<usize>>,
 }
 
@@ -117,19 +112,24 @@ impl SurfaceDrawRanges {
             let mut end = start + 1;
             while end < commands.len() {
                 let c = &commands[end];
-                if (c.order().modal_band(), c.z_index() >= crate::core::paint::LAYER_OVERLAY) != class { break; }
+                if (c.order().modal_band(), c.z_index() >= crate::core::paint::LAYER_OVERLAY) != class {
+                    break;
+                }
                 end += 1;
             }
             continuation.push(start..end);
             start = end;
         }
-        Self { main: 0..main_end, continuation }
+        Self {
+            main: 0..main_end,
+            continuation,
+        }
     }
 
-    pub(crate) fn for_scope(&self, scope: crate::renderer::render_graph::executor::PassDrawScope)
-        -> impl Iterator<Item = &std::ops::Range<usize>> {
+    pub(crate) fn for_scope(&self, scope: crate::renderer::render_graph::executor::PassDrawScope) -> impl Iterator<Item = &std::ops::Range<usize>> {
         use crate::renderer::render_graph::executor::PassDrawScope;
-        std::iter::once(&self.main).filter(move |_| scope == PassDrawScope::MainUnderlay)
+        std::iter::once(&self.main)
+            .filter(move |_| scope == PassDrawScope::MainUnderlay)
             .chain(self.continuation.iter().filter(move |_| scope == PassDrawScope::Overlay))
     }
 }
@@ -228,10 +228,7 @@ impl<P: Contract> CompiledDrawPlan<P> {
     /// Check if there are any rect batches to render.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;
-        self.frame_batches
-            .batches
-            .iter()
-            .any(|b| b.key.pipeline == PipelineId::Rect)
+        self.frame_batches.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect)
     }
 
     /// Check if there are any text quads to render.
@@ -260,31 +257,31 @@ impl<P: Contract> CompiledDrawPlan<P> {
 /// (no cross-surface dependency).
 #[derive(Debug, Clone)]
 pub struct SurfaceCompiledData {
-    pub(crate) text_realization: crate::renderer::text_realization::SurfaceTextRealization,
+    pub(crate) text_realization:                crate::renderer::text_realization::SurfaceTextRealization,
     /// Frame batches for this surface only.
-    pub(crate) frame_batches: FrameBatches,
+    pub(crate) frame_batches:                   FrameBatches,
     /// Text quads for this surface only.
-    pub(crate) text_quads: Vec<TextQuad>,
+    pub(crate) text_quads:                      Vec<TextQuad>,
     /// Offset, in text quads, into the frame-global text GPU buffers.
-    pub(crate) text_quad_offset: u32,
+    pub(crate) text_quad_offset:                u32,
     /// Offset, in path draws, into the frame-global path renderer batch.
-    pub(crate) path_draw_offset: usize,
+    pub(crate) path_draw_offset:                usize,
     /// SPEC-HAL-359: Immutable cross-pipeline execution order for this surface.
-    pub(crate) draw_commands: Vec<SurfaceDrawCommand>,
-    pub(crate) draw_ranges: SurfaceDrawRanges,
+    pub(crate) draw_commands:                   Vec<SurfaceDrawCommand>,
+    pub(crate) draw_ranges:                     SurfaceDrawRanges,
     /// Clear color for this surface.
-    pub(crate) clear_color: wgpu::Color,
+    pub(crate) clear_color:                     wgpu::Color,
     /// Rounded clip offsets for this surface.
-    pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
+    pub(crate) rounded_clip_offsets:            HashMap<u64, u32>,
     /// SPEC-R-013-v2: Shadow params dynamic uniform offsets, keyed by ShadowParamsData batch_hash
-    pub(crate) shadow_params_offsets: HashMap<u64, u32>,
+    pub(crate) shadow_params_offsets:           HashMap<u64, u32>,
     /// SPEC-R-012-v2: Gradient params dynamic uniform offsets
-    pub(crate) gradient_params_offsets: HashMap<u64, u32>,
+    pub(crate) gradient_params_offsets:         HashMap<u64, u32>,
     pub(crate) analytic_surface_params_offsets: HashMap<u64, u32>,
     /// SPEC-HAL-272: ColorPicker SV params dynamic uniform offsets
-    pub(crate) color_picker_sv_params_offsets: HashMap<u64, u32>,
+    pub(crate) color_picker_sv_params_offsets:  HashMap<u64, u32>,
     /// SPEC-HAL-278: RadialGauge params dynamic uniform offsets
-    pub(crate) radial_gauge_params_offsets: HashMap<u64, u32>,
+    pub(crate) radial_gauge_params_offsets:     HashMap<u64, u32>,
 }
 
 impl SurfaceCompiledData {
@@ -332,10 +329,10 @@ impl SurfaceCompiledData {
 /// }
 /// ```
 pub struct MultiTargetDrawPlan {
-    pub(crate) frosted_surfaces:HashMap<SurfaceId,crate::renderer::frosted_glass::FrostedSurfacePlan>,
-    pub(crate) presence: HashMap<SurfaceId, Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>>,
-    pub(crate) preparation: std::sync::Arc<()>,
-    pub(crate) preparation_epoch: crate::renderer::FrameEpoch,
+    pub(crate) frosted_surfaces:   HashMap<SurfaceId, crate::renderer::frosted_glass::FrostedSurfacePlan>,
+    pub(crate) presence:           HashMap<SurfaceId, Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>>,
+    pub(crate) preparation:        std::sync::Arc<()>,
+    pub(crate) preparation_epoch:  crate::renderer::FrameEpoch,
     // ========================================================================
     // Target Descriptors (one per base surface)
     // ========================================================================
@@ -360,7 +357,7 @@ pub struct MultiTargetDrawPlan {
     /// RenderGraph topology built from the DrawPlan during compile.
     pub(crate) render_graph_topology: RenderGraphTopology,
     /// Output attachment handle used by the RenderGraph passes.
-    pub(crate) render_graph_output: AttachmentHandle,
+    pub(crate) render_graph_output:   AttachmentHandle,
 
     /// Phase marker.
     pub(crate) _phase: Contracted<MultiSurfaceContract>,
@@ -369,13 +366,8 @@ pub struct MultiTargetDrawPlan {
 impl MultiTargetDrawPlan {
     /// Complete-required text preparation for a surface in this plan. Its
     /// resource validity ends on the renderer's next Compile or frame advance.
-    pub fn text_realization(
-        &self,
-        id: SurfaceId,
-    ) -> Option<&crate::renderer::text_realization::SurfaceTextRealization> {
-        self.surface_data
-            .get(&id)
-            .map(SurfaceCompiledData::text_realization)
+    pub fn text_realization(&self, id: SurfaceId) -> Option<&crate::renderer::text_realization::SurfaceTextRealization> {
+        self.surface_data.get(&id).map(SurfaceCompiledData::text_realization)
     }
 
     /// Get the number of render targets.
@@ -406,26 +398,19 @@ impl MultiTargetDrawPlan {
     /// Check if any surface has rect batches.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;
-        self.surface_data.values().any(|data| {
-            data.frame_batches
-                .batches
-                .iter()
-                .any(|b| b.key.pipeline == PipelineId::Rect)
-        })
+        self.surface_data
+            .values()
+            .any(|data| data.frame_batches.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect))
     }
 
     /// Check if any surface has text quads.
     pub fn has_text(&self) -> bool {
-        self.surface_data
-            .values()
-            .any(|data| !data.text_quads.is_empty())
+        self.surface_data.values().any(|data| !data.text_quads.is_empty())
     }
 
     /// Check if any surface has path draws.
     pub fn has_paths(&self) -> bool {
-        self.surface_data
-            .values()
-            .any(|data| !data.frame_batches.paths.is_empty())
+        self.surface_data.values().any(|data| !data.frame_batches.paths.is_empty())
     }
 }
 
@@ -457,23 +442,34 @@ impl MultiTargetDrawPlan {
 /// let _: fn(MultiTargetRenderOutput) = MultiTargetRenderOutput::cancel_unsubmitted;
 /// ```
 pub struct MultiTargetRenderOutput {
-    commands: crate::renderer::frosted_glass::EncodedTargetCommands,
+    commands:           crate::renderer::frosted_glass::EncodedTargetCommands,
     /// The SurfaceId this output is for.
-    pub surface_id: SurfaceId,
+    pub surface_id:     SurfaceId,
     /// The surface texture to present.
     pub surface_output: wgpu::SurfaceTexture,
 }
 impl MultiTargetRenderOutput {
     /// Ordinary output without transient frosting custody (HAL385 §8.8).
-    pub fn new(surface_id:SurfaceId, command_buffer:wgpu::CommandBuffer,
-        surface_output:wgpu::SurfaceTexture)->Self {
-        Self{surface_id,commands:crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(command_buffer),surface_output}
+    pub fn new(surface_id: SurfaceId, command_buffer: wgpu::CommandBuffer, surface_output: wgpu::SurfaceTexture) -> Self {
+        Self {
+            surface_id,
+            commands: crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(command_buffer),
+            surface_output,
+        }
     }
-    pub(crate) fn from_encoded(surface_id:SurfaceId,commands:crate::renderer::frosted_glass::EncodedTargetCommands,surface_output:wgpu::SurfaceTexture)->Self {
-        Self {surface_id,commands,surface_output}
+    pub(crate) fn from_encoded(
+        surface_id: SurfaceId,
+        commands: crate::renderer::frosted_glass::EncodedTargetCommands,
+        surface_output: wgpu::SurfaceTexture,
+    ) -> Self {
+        Self {
+            surface_id,
+            commands,
+            surface_output,
+        }
     }
-    pub(crate) fn into_submission_parts(self)->(crate::renderer::frosted_glass::EncodedTargetCommands,wgpu::SurfaceTexture) {
-        (self.commands,self.surface_output)
+    pub(crate) fn into_submission_parts(self) -> (crate::renderer::frosted_glass::EncodedTargetCommands, wgpu::SurfaceTexture) {
+        (self.commands, self.surface_output)
     }
     /// Explicitly dispose of a still-owned unsubmitted command before releasing
     /// its frost backing. Consuming raw export relinquishes that authority.
@@ -483,7 +479,7 @@ impl MultiTargetRenderOutput {
     }
     /// Consuming raw export preserves custom submission capability but cannot
     /// certify completion or reattach the original frost use to a replacement.
-    pub fn into_raw_parts(self)->(SurfaceId,wgpu::CommandBuffer,wgpu::SurfaceTexture) {
-        (self.surface_id,self.commands.into_raw(),self.surface_output)
+    pub fn into_raw_parts(self) -> (SurfaceId, wgpu::CommandBuffer, wgpu::SurfaceTexture) {
+        (self.surface_id, self.commands.into_raw(), self.surface_output)
     }
 }

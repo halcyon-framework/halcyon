@@ -26,32 +26,34 @@
 //
 // =============================================================================
 
-use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::PathBuf;
-use std::rc::Rc;
-
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::list_view::ListView;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::ColumnId;
-use halcyon::widgets::tabular_view::data_adapter::{
-    AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, DataInvalidationEvent,
-    DataSource, Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest,
-    SortCapability, SortExactness, SortKey, SortKeyId, SortOperation, SortRequest,
-    SortRequestOutcome, SortSpec, SortTerm, UniverseMode, ValueState,
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+    rc::Rc,
 };
-use halcyon::widgets::tabular_view::row::RowId;
-use halcyon::widgets::tabular_view::{
-    Column, ColumnScrollDomain, SortDirection, ViewConfigKey, ViewConfigStore,
-    sort_preference_from_raw_json,
+
+use halcyon::{
+    core::{event::FusedInputEvent, layout::FlexParams, scroll_container::HorizontalScrollLink, widget::Widget},
+    prelude::*,
+    widgets::{
+        flex::Flex,
+        label::Label,
+        list_view::ListView,
+        scroll_area::ScrollArea,
+        tabular_view::{
+            Column, ColumnScrollDomain, SortDirection, ViewConfigKey, ViewConfigStore,
+            column::ColumnId,
+            data_adapter::{
+                AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, OrderAccess, OrderRevision,
+                OrderWindow, OrderWindowRequest, SortCapability, SortExactness, SortKey, SortKeyId, SortOperation, SortRequest, SortRequestOutcome, SortSpec,
+                SortTerm, UniverseMode, ValueState,
+            },
+            row::RowId,
+            sort_preference_from_raw_json,
+        },
+    },
 };
 
 // =============================================================================
@@ -91,11 +93,11 @@ const COL_CATEGORY_WIDTH: f32 = 200.0;
 /// These are set after ListView configures its columns.
 #[derive(Default)]
 struct DemoColumns {
-    index: Option<ColumnId>,
-    name: Option<ColumnId>,
+    index:       Option<ColumnId>,
+    name:        Option<ColumnId>,
     description: Option<ColumnId>,
-    status: Option<ColumnId>,
-    category: Option<ColumnId>,
+    status:      Option<ColumnId>,
+    category:    Option<ColumnId>,
 }
 
 const BASELINE_ID: &str = "demo.creation-sequence";
@@ -120,37 +122,30 @@ enum DemoSortKind {
 /// SortSpec. This makes the presentation-boundary scale claim observable:
 /// one million rows never become one million identities in ListView memory.
 pub struct DemoDataSource {
-    columns: DemoColumns,
-    applied: AppliedSortSnapshot,
+    columns:        DemoColumns,
+    applied:        AppliedSortSnapshot,
     pending_events: Vec<DataInvalidationEvent>,
-    last_window: Cell<Option<(OrderRevision, usize, usize)>>,
+    last_window:    Cell<Option<(OrderRevision, usize, usize)>>,
     max_window_len: Cell<usize>,
 }
 
 impl DemoDataSource {
     pub fn new() -> Self {
         Self {
-            columns: DemoColumns::default(),
-            applied: AppliedSortSnapshot {
-                spec: SortSpec::baseline(BaselineOrderId::new(BASELINE_ID)),
-                exactness: SortExactness::Exact,
+            columns:        DemoColumns::default(),
+            applied:        AppliedSortSnapshot {
+                spec:           SortSpec::baseline(BaselineOrderId::new(BASELINE_ID)),
+                exactness:      SortExactness::Exact,
                 order_revision: OrderRevision(1),
             },
             pending_events: Vec::new(),
-            last_window: Cell::new(None),
+            last_window:    Cell::new(None),
             max_window_len: Cell::new(0),
         }
     }
 
     /// Set column IDs (called after ListView.add_column()).
-    pub fn set_columns(
-        &mut self,
-        index: ColumnId,
-        name: ColumnId,
-        description: ColumnId,
-        status: ColumnId,
-        category: ColumnId,
-    ) {
+    pub fn set_columns(&mut self, index: ColumnId, name: ColumnId, description: ColumnId, status: ColumnId, category: ColumnId) {
         self.columns.index = Some(index);
         self.columns.name = Some(name);
         self.columns.description = Some(description);
@@ -170,14 +165,8 @@ impl DemoDataSource {
     fn sort_kind(&self, key: &SortKey) -> Option<DemoSortKind> {
         match key {
             SortKey::Custom(id) if id.as_str() == STATUS_SORT_KEY => Some(DemoSortKind::Status),
-            SortKey::Column(id)
-                if Some(*id) == self.columns.index || Some(*id) == self.columns.name =>
-            {
-                Some(DemoSortKind::Numeric)
-            }
-            SortKey::Column(id) if Some(*id) == self.columns.category => {
-                Some(DemoSortKind::Category)
-            }
+            SortKey::Column(id) if Some(*id) == self.columns.index || Some(*id) == self.columns.name => Some(DemoSortKind::Numeric),
+            SortKey::Column(id) if Some(*id) == self.columns.category => Some(DemoSortKind::Category),
             _ => None,
         }
     }
@@ -210,17 +199,10 @@ impl DemoDataSource {
 
     fn ordered_groups(&self) -> (Vec<Vec<usize>>, Option<SortDirection>) {
         let terms = &self.applied.spec.terms;
-        let numeric = terms
-            .iter()
-            .position(|term| self.sort_kind(&term.key) == Some(DemoSortKind::Numeric));
+        let numeric = terms.iter().position(|term| self.sort_kind(&term.key) == Some(DemoSortKind::Numeric));
         let categorical_terms = &terms[..numeric.unwrap_or(terms.len())];
         let mut keyed: Vec<(Vec<u8>, usize)> = (0..12)
-            .map(|residue| {
-                (
-                    self.categorical_signature(residue, categorical_terms),
-                    residue,
-                )
-            })
+            .map(|residue| (self.categorical_signature(residue, categorical_terms), residue))
             .collect();
         keyed.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
 
@@ -241,13 +223,7 @@ impl DemoDataSource {
     fn count_in_residues_through(index: usize, residues: &[usize]) -> usize {
         residues
             .iter()
-            .map(|residue| {
-                if index < *residue {
-                    0
-                } else {
-                    (index - residue) / 12 + 1
-                }
-            })
+            .map(|residue| if index < *residue { 0 } else { (index - residue) / 12 + 1 })
             .sum()
     }
 
@@ -279,11 +255,7 @@ impl DemoDataSource {
         for residues in groups {
             let count = Self::count_in_residues(&residues);
             if ordinal < count {
-                return Some(Self::select_in_residues(
-                    &residues,
-                    ordinal,
-                    numeric_direction.unwrap_or(SortDirection::Ascending),
-                ));
+                return Some(Self::select_in_residues(&residues, ordinal, numeric_direction.unwrap_or(SortDirection::Ascending)));
             }
             ordinal -= count;
         }
@@ -348,15 +320,10 @@ impl DemoDataSource {
                         spec.terms.remove(position);
                     }
                 } else {
-                    spec.terms
-                        .push(SortTerm::new(key, SortDirection::Ascending));
+                    spec.terms.push(SortTerm::new(key, SortDirection::Ascending));
                 }
             }
-            SortOperation::SetDirection {
-                key,
-                direction,
-                additive,
-            } => {
+            SortOperation::SetDirection { key, direction, additive } => {
                 if !additive {
                     spec.terms.clear();
                 }
@@ -401,8 +368,7 @@ impl DataSource for DemoDataSource {
         let row_ids = (request.start..end)
             .filter_map(|ordinal| self.index_at_ordinal(ordinal).map(Self::row_id))
             .collect::<Vec<_>>();
-        self.max_window_len
-            .set(self.max_window_len.get().max(row_ids.len()));
+        self.max_window_len.set(self.max_window_len.get().max(row_ids.len()));
         let window_key = (request.revision, request.start, row_ids.len());
         if self.last_window.get() != Some(window_key) {
             println!(
@@ -427,10 +393,7 @@ impl DataSource for DemoDataSource {
                 error: Some("stale demo order revision".to_string()),
             };
         }
-        ValueState::Ready(
-            self.row_index(row_id)
-                .and_then(|index| self.ordinal_of_index(index)),
-        )
+        ValueState::Ready(self.row_index(row_id).and_then(|index| self.ordinal_of_index(index)))
     }
 
     fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
@@ -438,10 +401,7 @@ impl DataSource for DemoDataSource {
             Some(SortKey::Custom(SortKeyId::new(STATUS_SORT_KEY)))
         } else if Some(column) == self.columns.description {
             None
-        } else if Some(column) == self.columns.index
-            || Some(column) == self.columns.name
-            || Some(column) == self.columns.category
-        {
+        } else if Some(column) == self.columns.index || Some(column) == self.columns.name || Some(column) == self.columns.category {
             Some(SortKey::Column(column))
         } else {
             None
@@ -449,11 +409,7 @@ impl DataSource for DemoDataSource {
     }
 
     fn sort_capability(&self, key: &SortKey) -> SortCapability {
-        if self.sort_kind(key).is_some() {
-            SortCapability::exact()
-        } else {
-            SortCapability::Unsupported
-        }
+        if self.sort_kind(key).is_some() { SortCapability::exact() } else { SortCapability::Unsupported }
     }
 
     fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
@@ -477,16 +433,12 @@ impl DataSource for DemoDataSource {
                 exactness: SortExactness::Exact,
                 order_revision: OrderRevision(self.applied.order_revision.0 + 1),
             };
-            self.pending_events
-                .push(DataInvalidationEvent::BaseOrderReplaced);
+            self.pending_events.push(DataInvalidationEvent::BaseOrderReplaced);
         }
-        println!(
-            "[sort proof] applied revision={} terms={:?}",
-            self.applied.order_revision.0, self.applied.spec.terms
-        );
+        println!("[sort proof] applied revision={} terms={:?}", self.applied.order_revision.0, self.applied.spec.terms);
         SortRequestOutcome::Applied {
             request_id: request.request_id,
-            snapshot: self.applied.clone(),
+            snapshot:   self.applied.clone(),
         }
     }
 
@@ -509,10 +461,7 @@ impl DataSource for DemoDataSource {
         } else if Some(column) == self.columns.name {
             ValueState::Ready(CellValue::String(format!("Item {}", idx)))
         } else if Some(column) == self.columns.description {
-            ValueState::Ready(CellValue::String(format!(
-                "Description for row {} - demo data with some extra text",
-                idx
-            )))
+            ValueState::Ready(CellValue::String(format!("Description for row {} - demo data with some extra text", idx)))
         } else if Some(column) == self.columns.status {
             let status = match idx % 3 {
                 0 => "Active",
@@ -602,35 +551,16 @@ fn demo_state_path() -> PathBuf {
 
 fn configured_list_view(state_path: PathBuf) -> ListView<DemoDataSource> {
     let mut list_view = ListView::new(DemoDataSource::new());
-    let col_index = list_view.add_column_raw(
-        "Index",
-        Column::with_id(ColumnId::from_raw(COL_INDEX_ID), COL_INDEX_WIDTH)
-            .with_scroll_domain(ColumnScrollDomain::PinnedLeft),
-    );
-    let col_name = list_view.add_column_raw(
-        "Name",
-        Column::with_id(ColumnId::from_raw(COL_NAME_ID), COL_NAME_WIDTH),
-    );
-    let col_desc = list_view.add_column_raw(
-        "Description",
-        Column::with_id(ColumnId::from_raw(COL_DESCRIPTION_ID), COL_DESC_WIDTH)
-            .with_sortable(false),
-    );
-    let col_status = list_view.add_column_raw(
-        "Status",
-        Column::with_id(ColumnId::from_raw(COL_STATUS_ID), COL_STATUS_WIDTH),
-    );
-    let col_category = list_view.add_column_raw(
-        "Category",
-        Column::with_id(ColumnId::from_raw(COL_CATEGORY_ID), COL_CATEGORY_WIDTH),
-    );
-    list_view.adapter_mut().source_mut().set_columns(
-        col_index,
-        col_name,
-        col_desc,
-        col_status,
-        col_category,
-    );
+    let col_index = list_view
+        .add_column_raw("Index", Column::with_id(ColumnId::from_raw(COL_INDEX_ID), COL_INDEX_WIDTH).with_scroll_domain(ColumnScrollDomain::PinnedLeft));
+    let col_name = list_view.add_column_raw("Name", Column::with_id(ColumnId::from_raw(COL_NAME_ID), COL_NAME_WIDTH));
+    let col_desc = list_view.add_column_raw("Description", Column::with_id(ColumnId::from_raw(COL_DESCRIPTION_ID), COL_DESC_WIDTH).with_sortable(false));
+    let col_status = list_view.add_column_raw("Status", Column::with_id(ColumnId::from_raw(COL_STATUS_ID), COL_STATUS_WIDTH));
+    let col_category = list_view.add_column_raw("Category", Column::with_id(ColumnId::from_raw(COL_CATEGORY_ID), COL_CATEGORY_WIDTH));
+    list_view
+        .adapter_mut()
+        .source_mut()
+        .set_columns(col_index, col_name, col_desc, col_status, col_category);
     list_view = list_view
         .with_app_namespace("halcyon.examples")
         .with_view_id("provider-authoritative-sorting")
@@ -655,65 +585,30 @@ fn run_headless_proof() {
     let category = SortKey::Column(ColumnId::from_raw(COL_CATEGORY_ID));
     list.request_sort(SortOperation::CycleReplace(status.clone()));
     let status_rows = list.adapter_mut().fetch_order_window(0, 4).unwrap();
-    assert_eq!(
-        status_rows.row_ids,
-        vec![
-            RowId::from_raw(1),
-            RowId::from_raw(4),
-            RowId::from_raw(7),
-            RowId::from_raw(10),
-        ]
-    );
+    assert_eq!(status_rows.row_ids, vec![RowId::from_raw(1), RowId::from_raw(4), RowId::from_raw(7), RowId::from_raw(10),]);
 
     list.request_sort(SortOperation::CycleAdditive(category));
     let multi_rows = list.adapter_mut().fetch_order_window(0, 4).unwrap();
-    assert_eq!(
-        multi_rows.row_ids,
-        vec![
-            RowId::from_raw(1),
-            RowId::from_raw(13),
-            RowId::from_raw(25),
-            RowId::from_raw(37),
-        ]
-    );
+    assert_eq!(multi_rows.row_ids, vec![RowId::from_raw(1), RowId::from_raw(13), RowId::from_raw(25), RowId::from_raw(37),]);
     let persisted_spec = list.applied_sort().expect("applied sort").spec;
     assert_eq!(persisted_spec.terms.len(), 2);
     drop(list);
 
     let mut restored = configured_list_view(proof_path.clone());
-    assert_eq!(
-        restored.applied_sort().expect("restored sort").spec,
-        persisted_spec
-    );
+    assert_eq!(restored.applied_sort().expect("restored sort").spec, persisted_spec);
     restored.clear_sort().expect("baseline request");
-    assert!(
-        restored
-            .applied_sort()
-            .expect("baseline applied")
-            .spec
-            .terms
-            .is_empty()
-    );
+    assert!(restored.applied_sort().expect("baseline applied").spec.terms.is_empty());
     drop(restored);
 
     let mut baseline = configured_list_view(proof_path.clone());
-    assert!(
-        baseline
-            .applied_sort()
-            .expect("persisted baseline")
-            .spec
-            .terms
-            .is_empty()
-    );
+    assert!(baseline.applied_sort().expect("persisted baseline").spec.terms.is_empty());
     assert!(baseline.adapter_mut().cached_row_ids().is_empty());
     baseline.request_sort(SortOperation::CycleReplace(status));
-    baseline
-        .reset_sort_preference()
-        .expect("reset preference baseline request");
+    baseline.reset_sort_preference().expect("reset preference baseline request");
     let proof_key = ViewConfigKey {
         app_namespace: "halcyon.examples".to_string(),
-        widget_type: "list_view".to_string(),
-        view_id: "provider-authoritative-sorting".to_string(),
+        widget_type:   "list_view".to_string(),
+        view_id:       "provider-authoritative-sorting".to_string(),
     };
     let saved = JsonFileViewConfigStore::new(proof_path.clone())
         .load(&proof_key)
@@ -722,18 +617,9 @@ fn run_headless_proof() {
     drop(baseline);
 
     let reset = configured_list_view(proof_path.clone());
-    assert!(
-        reset
-            .applied_sort()
-            .expect("reset starts at provider baseline")
-            .spec
-            .terms
-            .is_empty()
-    );
+    assert!(reset.applied_sort().expect("reset starts at provider baseline").spec.terms.is_empty());
     let _ = fs::remove_file(proof_path);
-    println!(
-        "[proof PASS] bounded windows, multi-sort, clear/reset, and restart restoration verified"
-    );
+    println!("[proof PASS] bounded windows, multi-sort, clear/reset, and restart restoration verified");
 }
 
 // =============================================================================
@@ -745,14 +631,14 @@ struct ListViewDemoScreen {
     /// Placeholder widget for returning from build().
     placeholder: Label,
     /// Whether we've built the tree.
-    built: bool,
+    built:       bool,
 }
 
 impl ListViewDemoScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -785,9 +671,7 @@ impl Screen for ListViewDemoScreen {
         //        │    └─ ListViewBody (row content)
         //        └─ ListViewFooter [children[1]]
         let tree_root = cx.tree.root().expect("Tree must have root");
-        let root = cx
-            .tree
-            .add_child(tree_root, Box::new(Flex::column()), None, 0);
+        let root = cx.tree.add_child(tree_root, Box::new(Flex::column()), None, 0);
 
         // Add ListView as child of Flex.
         let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 0);
@@ -800,29 +684,21 @@ impl Screen for ListViewDemoScreen {
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
             .with_horizontal_freeze(hscroll_freeze);
-        let scroll_area_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx.tree.add_child(list_view_id, Box::new(scroll_area), None, 0);
 
         // Add body widget as child of ScrollArea.
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         // Wire ScrollArea to its content.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area_widget) =
-                node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>()
-            {
+            if let Some(scroll_area_widget) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area_widget.wire_content(body_id);
             }
         }
 
         // Add footer widget as child of ListView (children[1]).
         // Footer is positioned below body, fixed at bottom.
-        let _footer_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(footer_widget), None, 0);
+        let _footer_id = cx.tree.add_child(list_view_id, Box::new(footer_widget), None, 0);
 
         &mut self.placeholder
     }
@@ -837,10 +713,7 @@ impl Screen for ListViewDemoScreen {
         println!("=== ListView Provider-Authoritative Sorting Proof (SPEC-HAL-353) ===");
         println!();
         println!("Configuration:");
-        println!(
-            "  - {} rows; provider stores no RowId/sorted-index vector",
-            ROW_COUNT
-        );
+        println!("  - {} rows; provider stores no RowId/sorted-index vector", ROW_COUNT);
         println!("  - ListView requests one bounded revision-scoped viewport window");
         println!(
             "  - 5 columns: Index ({}px), Name ({}px), Description ({}px), Status ({}px), Category ({}px)",
@@ -848,11 +721,7 @@ impl Screen for ListViewDemoScreen {
         );
         println!(
             "  - Total column width: {}px > {}px window → horizontal scroll",
-            COL_INDEX_WIDTH
-                + COL_NAME_WIDTH
-                + COL_DESC_WIDTH
-                + COL_STATUS_WIDTH
-                + COL_CATEGORY_WIDTH,
+            COL_INDEX_WIDTH + COL_NAME_WIDTH + COL_DESC_WIDTH + COL_STATUS_WIDTH + COL_CATEGORY_WIDTH,
             WINDOW_WIDTH
         );
         println!("  - Row height: {}px", ROW_HEIGHT);
@@ -861,10 +730,7 @@ impl Screen for ListViewDemoScreen {
         println!("Structural model (INV-LV-DOMAIN-1):");
         println!("  - Header: FIXED at top, scrolls horizontally with body");
         println!("  - Body: Scrollable region (vertical + horizontal)");
-        println!(
-            "  - Footer: mounted structural no-op, hidden by default ({}px)",
-            FOOTER_HEIGHT
-        );
+        println!("  - Footer: mounted structural no-op, hidden by default ({}px)", FOOTER_HEIGHT);
         println!();
         println!("Controls:");
         println!("  - Mouse wheel: scroll body vertically and horizontally");
@@ -875,17 +741,11 @@ impl Screen for ListViewDemoScreen {
         println!("  - Header cells animate hover and button-like press/release feedback");
         println!("  - Active arrows and numbers are provider-confirmed direction/priority");
         println!("  - Description is intentionally non-sortable (view + provider policy)");
-        println!(
-            "  - Status uses custom provider strategy '{}'",
-            STATUS_SORT_KEY
-        );
+        println!("  - Status uses custom provider strategy '{}'", STATUS_SORT_KEY);
         println!("  - Drag separator: resize column");
         println!("  - Double-click separator: auto-size column");
         println!("  - Drag header: reorder column (click-vs-drag arbitration remains active)");
-        println!(
-            "  - Sort preference survives restart at {}",
-            demo_state_path().display()
-        );
+        println!("  - Sort preference survives restart at {}", demo_state_path().display());
         println!();
         println!("Verification checklist:");
         println!("  [ ] 5 columns visible (total > window width)");
@@ -924,12 +784,8 @@ fn main() {
         run_headless_proof();
         return;
     }
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
-    let app = App::new(
-        AppConfig::new("ListView Multi-Column Demo").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+    let app = App::new(AppConfig::new("ListView Multi-Column Demo").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(ListViewDemoScreen::new());
 }

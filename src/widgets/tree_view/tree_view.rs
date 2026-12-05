@@ -13,40 +13,45 @@
 // INV-TV-2: Widget does not store expansion state.
 // =============================================================================
 
-use std::any::Any;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
-use crate::core::event::{
-    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind,
+use crate::{
+    core::{
+        event::{CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection},
+        paint::LAYER_CONTENT,
+        paragraph::TextStyle,
+        scroll_container::HorizontalScrollLink,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget},
+    },
+    engines::{
+        cell_mechanics::CellMechanicsSubstrate,
+        cell_source::CellSource,
+        hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, NodeMeta, SharedHts, VisibleRow},
+    },
+    model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy},
+    utils::id::WidgetInternalId,
+    widgets::{
+        cell_editor_factory::DefaultCellEditorFactory,
+        tabular_view::{
+            column::{ColumnId, ColumnModel, ColumnScrollDomain},
+            header::shape_stock_data_caption,
+            row::RowId,
+        },
+    },
 };
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::{
-    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
-    reduce_ordered_selection,
-};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::paragraph::TextStyle;
-use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
-use crate::engines::cell_mechanics::CellMechanicsSubstrate;
-use crate::engines::cell_source::CellSource;
-use crate::engines::hierarchical::{
-    HierarchicalTabularSubstrate, HtsOwnership, NodeMeta, SharedHts, VisibleRow,
-};
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
-use crate::widgets::tabular_view::header::shape_stock_data_caption;
-use crate::widgets::tabular_view::row::RowId;
 
-use super::body::{
-    TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore, emit_activation, tree_label_inset,
+use super::{
+    body::{TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore, emit_activation, tree_label_inset},
+    footer::TreeViewFooter,
 };
-use super::footer::TreeViewFooter;
 
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
@@ -102,24 +107,14 @@ pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[Visi
             Some(p) => p,
             None => break,
         };
-        let parent_phys = match core
-            .cms
-            .hts()
-            .topology()
-            .node_meta(phys)
-            .and_then(|m| m.parent_index)
-        {
+        let parent_phys = match core.cms.hts().topology().node_meta(phys).and_then(|m| m.parent_index) {
             Some(p) => p,
             None => break,
         };
         let parent_id = core.cms.hts().topology().node_id(parent_phys);
         if visible_rows.iter().any(|vr| vr.node_id == parent_id) {
             let core_ref = &mut *core;
-            reduce_ordered_selection(
-                &mut core_ref.selection,
-                OrderedSelectionAction::FocusTo { key: parent_id },
-                &*core_ref.cms.hts(),
-            );
+            reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::FocusTo { key: parent_id }, &*core_ref.cms.hts());
             return;
         }
         current_id = parent_id;
@@ -129,11 +124,7 @@ pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[Visi
     if let Some(first) = visible_rows.first() {
         let first_id = first.node_id;
         let core_ref = &mut *core;
-        reduce_ordered_selection(
-            &mut core_ref.selection,
-            OrderedSelectionAction::FocusTo { key: first_id },
-            &*core_ref.cms.hts(),
-        );
+        reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::FocusTo { key: first_id }, &*core_ref.cms.hts());
     }
 }
 
@@ -152,13 +143,13 @@ struct ResizeSeparatorHit {
 enum ResizeState {
     Idle,
     Armed {
-        column_id: ColumnId,
-        start_x: f32,
+        column_id:     ColumnId,
+        start_x:       f32,
         initial_width: f32,
     },
     Dragging {
-        column_id: ColumnId,
-        start_x: f32,
+        column_id:     ColumnId,
+        start_x:       f32,
         initial_width: f32,
     },
 }
@@ -172,38 +163,38 @@ impl Default for ResizeState {
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewColumnProbeEntry {
-    pub column_id: ColumnId,
-    pub display_index: usize,
-    pub visible: bool,
-    pub resizable: bool,
-    pub reorderable: bool,
-    pub scroll_domain: ColumnScrollDomain,
-    pub preferred_width: f32,
-    pub resolved_x_offset: Option<f32>,
-    pub resolved_width: Option<f32>,
-    pub min_width: f32,
-    pub max_width: Option<f32>,
-    pub separator_x_content: Option<f32>,
+    pub column_id:            ColumnId,
+    pub display_index:        usize,
+    pub visible:              bool,
+    pub resizable:            bool,
+    pub reorderable:          bool,
+    pub scroll_domain:        ColumnScrollDomain,
+    pub preferred_width:      f32,
+    pub resolved_x_offset:    Option<f32>,
+    pub resolved_width:       Option<f32>,
+    pub min_width:            f32,
+    pub max_width:            Option<f32>,
+    pub separator_x_content:  Option<f32>,
     pub separator_x_viewport: Option<f32>,
 }
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewStructuralProbeEntry {
-    pub widget_id: u64,
-    pub root_rect: RectF,
-    pub header_rect: RectF,
-    pub body_rect: RectF,
-    pub footer_rect: RectF,
-    pub horizontal_scroll_offset: f32,
-    pub vertical_scroll_offset: f32,
-    pub resize_state: &'static str,
-    pub active_resize_separator: Option<ColumnId>,
-    pub hovered_separator: Option<ColumnId>,
+    pub widget_id:                   u64,
+    pub root_rect:                   RectF,
+    pub header_rect:                 RectF,
+    pub body_rect:                   RectF,
+    pub footer_rect:                 RectF,
+    pub horizontal_scroll_offset:    f32,
+    pub vertical_scroll_offset:      f32,
+    pub resize_state:                &'static str,
+    pub active_resize_separator:     Option<ColumnId>,
+    pub hovered_separator:           Option<ColumnId>,
     pub pointer_in_expansion_region: bool,
-    pub selected_node_ids: Vec<u64>,
-    pub focused_node: Option<u64>,
-    pub expanded_node_ids: Vec<u64>,
+    pub selected_node_ids:           Vec<u64>,
+    pub focused_node:                Option<u64>,
+    pub expanded_node_ids:           Vec<u64>,
 }
 
 /// TreeView — composite hierarchical widget driven by SPEC-HAL-259 engines.
@@ -215,28 +206,28 @@ pub(crate) struct TreeViewStructuralProbeEntry {
 /// INV-TV-1: HTS is sole topology authority.
 /// INV-TV-2: Widget does not store expansion state.
 pub struct TreeView {
-    id: WidgetInternalId,
-    core: Rc<RefCell<TreeViewCore>>,
+    id:                 WidgetInternalId,
+    core:               Rc<RefCell<TreeViewCore>>,
     /// Clone of the topology handle inside `core.cms` (INV-337-O1: same
     /// instance). Lets `hts()`/`hts_mut()` return guards tied to &self.
-    hts: SharedHts,
+    hts:                SharedHts,
     /// SPEC-HAL-337 §2: who constructed the topology this widget projects.
-    ownership: HtsOwnership,
-    header_height: f32,
-    footer_height: f32,
-    footer_taken: bool,
-    resize_state: ResizeState,
+    ownership:          HtsOwnership,
+    header_height:      f32,
+    footer_height:      f32,
+    footer_taken:       bool,
+    resize_state:       ResizeState,
     /// Cached font_size from theme (for auto-size text measurement).
-    font_size: f32,
+    font_size:          f32,
     /// Header shaping style published by the same layout pass as its metrics.
     header_title_style: Option<TextStyle>,
     /// Leading insets resolved from the theme for title paint and auto-size.
     tree_title_padding: f32,
     data_title_padding: f32,
     /// Cached body height from last layout (for page size calculation).
-    body_height: f32,
+    body_height:        f32,
     /// Cached body width from last layout (for probe geometry).
-    body_width: f32,
+    body_width:         f32,
 }
 
 impl TreeView {
@@ -345,11 +336,7 @@ impl TreeView {
     where
         F: FnMut(u64) + 'static,
     {
-        let previous = self
-            .core
-            .borrow_mut()
-            .activation_callback
-            .replace(Box::new(callback));
+        let previous = self.core.borrow_mut().activation_callback.replace(Box::new(callback));
         drop(previous);
     }
 
@@ -361,10 +348,7 @@ impl TreeView {
     ///
     /// Panics if called more than once.
     pub fn create_footer_widget(&mut self) -> TreeViewFooter {
-        assert!(
-            !self.footer_taken,
-            "create_footer_widget() called more than once"
-        );
+        assert!(!self.footer_taken, "create_footer_widget() called more than once");
         self.footer_taken = true;
         TreeViewFooter::new(self.core.clone())
     }
@@ -374,11 +358,7 @@ impl TreeView {
     /// Caller should pass `link.clone()` to `ScrollArea::with_horizontal_scroll_link()`.
     /// ScrollArea writes scroll_x; TreeView header reads it.
     pub fn horizontal_scroll_link(&self) -> HorizontalScrollLink {
-        self.core
-            .borrow()
-            .horizontal_scroll_link
-            .clone()
-            .unwrap_or_default()
+        self.core.borrow().horizontal_scroll_link.clone().unwrap_or_default()
     }
 
     /// Get the horizontal scroll freeze flag for wiring to ScrollArea.
@@ -386,11 +366,7 @@ impl TreeView {
     /// Caller should pass `flag.clone()` to `ScrollArea::with_horizontal_freeze()`.
     /// TreeView sets the flag while a column resize is active.
     pub fn horizontal_scroll_freeze(&self) -> Rc<Cell<bool>> {
-        self.core
-            .borrow()
-            .horizontal_scroll_freeze
-            .clone()
-            .unwrap_or_else(|| Rc::new(Cell::new(false)))
+        self.core.borrow().horizontal_scroll_freeze.clone().unwrap_or_else(|| Rc::new(Cell::new(false)))
     }
 
     /// Set tree data (nodes with parent/child relationships).
@@ -469,30 +445,19 @@ impl TreeView {
     /// per-frame hook (`Widget::update`) before the next layout. The funnel
     /// entry for event handlers and tests. Programmatic consumer mutation
     /// outside event routing may keep using the direct substrate API.
-    #[allow(
-        dead_code,
-        reason = "Retained typed entry to the existing deferred topology queue"
-    )]
+    #[allow(dead_code, reason = "Retained typed entry to the existing deferred topology queue")]
     pub(crate) fn enqueue_topology_intent(&self, intent: TreeTopologyIntent) {
         self.core.borrow_mut().topology_intents.push(intent);
     }
 
     /// SPEC-HAL-313 §3.5: Set expansion policy.
     pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
-        self.core
-            .borrow_mut()
-            .cms
-            .hts_mut()
-            .set_expansion_policy(policy);
+        self.core.borrow_mut().cms.hts_mut().set_expansion_policy(policy);
     }
 
     /// SPEC-HAL-313 §3.5: Set expanded height policy.
     pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
-        self.core
-            .borrow_mut()
-            .cms
-            .hts_mut()
-            .set_expanded_height_policy(policy);
+        self.core.borrow_mut().cms.hts_mut().set_expanded_height_policy(policy);
     }
 
     /// SPEC-HAL-313 §3.5: Set the widget factory for expanded rows.
@@ -538,33 +503,20 @@ impl TreeView {
     #[cfg(test)]
     pub(crate) fn test_column_probe_entries(&self) -> Vec<TreeViewColumnProbeEntry> {
         let core = self.core.borrow();
-        let columns: Vec<_> = core
-            .cms
-            .hts()
-            .column_model()
-            .columns()
-            .iter()
-            .cloned()
-            .collect();
+        let columns: Vec<_> = core.cms.hts().column_model().columns().iter().cloned().collect();
         let slots: Vec<_> = core
             .cms
             .hts()
             .try_column_layout()
             .map(|layout| layout.body_slots().collect())
             .unwrap_or_default();
-        let horizontal_scroll = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |link| link.get());
+        let horizontal_scroll = core.horizontal_scroll_link.as_ref().map_or(0.0, |link| link.get());
 
         columns
             .into_iter()
             .enumerate()
             .map(|(display_index, column)| {
-                let slot = slots
-                    .iter()
-                    .find(|slot| slot.column_id == column.id)
-                    .copied();
+                let slot = slots.iter().find(|slot| slot.column_id == column.id).copied();
                 let separator_x_content = slot.map(|slot| slot.x + slot.width - 1.0);
                 let separator_x_viewport = slot.map(|slot| {
                     if slot.scroll_domain == ColumnScrollDomain::Scrollable {
@@ -596,27 +548,13 @@ impl TreeView {
     #[cfg(test)]
     pub(crate) fn test_structural_probe_entry(&self) -> TreeViewStructuralProbeEntry {
         let core = self.core.borrow();
-        let horizontal_scroll_offset = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |link| link.get());
+        let horizontal_scroll_offset = core.horizontal_scroll_link.as_ref().map_or(0.0, |link| link.get());
         let vertical_scroll_offset = core.cms.hts().scroll_offset() as f32;
-        let root_rect = RectF::new(
-            0.0,
-            0.0,
-            self.body_width,
-            self.header_height + self.body_height + self.footer_height,
-        );
+        let root_rect = RectF::new(0.0, 0.0, self.body_width, self.header_height + self.body_height + self.footer_height);
         let header_rect = RectF::new(0.0, 0.0, self.body_width, self.header_height);
         let body_rect = RectF::new(0.0, self.header_height, self.body_width, self.body_height);
-        let footer_rect = RectF::new(
-            0.0,
-            self.header_height + self.body_height,
-            self.body_width,
-            self.footer_height,
-        );
-        let mut selected_node_ids: Vec<u64> =
-            core.selection.selected_keys.iter().copied().collect();
+        let footer_rect = RectF::new(0.0, self.header_height + self.body_height, self.body_width, self.footer_height);
+        let mut selected_node_ids: Vec<u64> = core.selection.selected_keys.iter().copied().collect();
         selected_node_ids.sort_unstable();
 
         let mut expanded_node_ids = Vec::new();
@@ -663,10 +601,7 @@ impl TreeView {
     /// Skips last column (no separator after rightmost column).
     fn hit_test_separator(&self, local_x: f32) -> Option<ResizeSeparatorHit> {
         let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         let slots: Vec<_> = core.cms.hts().try_column_layout()?.header_slots().collect();
         drop(core);
 
@@ -677,15 +612,9 @@ impl TreeView {
         for pair in slots.windows(2) {
             let left = pair[0];
             let sep_x = left.x + left.width - 1.0;
-            let test_x = if left.scroll_domain == ColumnScrollDomain::Scrollable {
-                local_x + scroll_x
-            } else {
-                local_x
-            };
+            let test_x = if left.scroll_domain == ColumnScrollDomain::Scrollable { local_x + scroll_x } else { local_x };
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
-                return Some(ResizeSeparatorHit {
-                    column_id: left.column_id,
-                });
+                return Some(ResizeSeparatorHit { column_id: left.column_id });
             }
         }
         None
@@ -701,11 +630,7 @@ impl TreeView {
     /// Get resolved width for a column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.cms
-            .hts()
-            .try_column_layout()?
-            .get(column_id)
-            .map(|s| s.width)
+        core.cms.hts().try_column_layout()?.get(column_id).map(|s| s.width)
     }
 
     /// Apply a user-initiated column resize via HTS.
@@ -715,11 +640,7 @@ impl TreeView {
     /// applies SPEC-HAL-165 / SPEC-HAL-169 INVARIANT-5 (clamp, INV-RESIZE-
     /// CLEARS-ELASTIC, set preferred_width); TreeView proposes the width only.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
-        self.core
-            .borrow_mut()
-            .cms
-            .hts_mut()
-            .commit_user_resize(column_id, width);
+        self.core.borrow_mut().cms.hts_mut().commit_user_resize(column_id, width);
     }
 
     /// Finalize resize: clear all resize state (commit path — width stays).
@@ -739,12 +660,7 @@ impl TreeView {
     /// INV-RESIZE-CLEAN-EXIT: On cancel, state is fully reset.
     /// INV-RESIZE-DETERMINISTIC: Rollback restores initial width exactly.
     fn cancel_resize(&mut self) {
-        if let ResizeState::Dragging {
-            column_id,
-            initial_width,
-            ..
-        } = self.resize_state
-        {
+        if let ResizeState::Dragging { column_id, initial_width, .. } = self.resize_state {
             self.apply_column_width(column_id, initial_width);
         }
         self.finalize_resize();
@@ -758,12 +674,7 @@ impl TreeView {
     ///
     /// For the tree column: measures indentation + icon + label text.
     /// For non-tree columns: header text only (no cell data in current model).
-    fn compute_auto_size_width(
-        &self,
-        column_id: ColumnId,
-        visible_rows: &[VisibleRow],
-        text_engine: &mut dyn crate::core::text_engine::TextEngine,
-    ) -> f32 {
+    fn compute_auto_size_width(&self, column_id: ColumnId, visible_rows: &[VisibleRow], text_engine: &mut dyn crate::core::text_engine::TextEngine) -> f32 {
         let core = self.core.borrow();
 
         let is_tree_col = core.tree_column_id == Some(column_id);
@@ -771,8 +682,8 @@ impl TreeView {
         // Header and body values already include their own leading lane.
         let mut max_width: f32 = 0.0;
         if let Some(title) = core.column_titles.get(&column_id) {
-            let run = shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref())
-                .unwrap_or_else(|| text_engine.shape(title, self.font_size));
+            let run =
+                shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref()).unwrap_or_else(|| text_engine.shape(title, self.font_size));
             max_width = padding + run.width;
         }
 
@@ -813,22 +724,14 @@ impl TreeView {
     pub fn clear_selection(&self) {
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
-        reduce_ordered_selection(
-            &mut core_ref.selection,
-            OrderedSelectionAction::ClearSelection,
-            &*core_ref.cms.hts(),
-        );
+        reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::ClearSelection, &*core_ref.cms.hts());
     }
 
     /// Select all visible rows.
     pub fn select_all(&self) {
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
-        reduce_ordered_selection(
-            &mut core_ref.selection,
-            OrderedSelectionAction::SelectAll,
-            &*core_ref.cms.hts(),
-        );
+        reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::SelectAll, &*core_ref.cms.hts());
     }
 
     // =========================================================================
@@ -871,11 +774,7 @@ impl TreeView {
             }
             let mut core = self.core.borrow_mut();
             let core_ref = &mut *core;
-            reduce_ordered_selection(
-                &mut core_ref.selection,
-                OrderedSelectionAction::ClearSelection,
-                &*core_ref.cms.hts(),
-            );
+            reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::ClearSelection, &*core_ref.cms.hts());
             drop(core);
             cx.invalidate_layout();
             return true;
@@ -884,13 +783,10 @@ impl TreeView {
         // Cmd/Ctrl + Right: recursively expand subtree (deferred, INV-337-M1).
         // Consumes whenever a focused row exists; the substrate decides
         // whether anything changes (documented delta, this task).
-        if (event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l'))
-            && (event.modifiers.ctrl || event.modifiers.meta)
-        {
+        if (event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l')) && (event.modifiers.ctrl || event.modifiers.meta) {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
-                core.topology_intents
-                    .push(TreeTopologyIntent::ExpandSubtree { node_id: focus_id });
+                core.topology_intents.push(TreeTopologyIntent::ExpandSubtree { node_id: focus_id });
                 let body_id = core.body_widget_id;
                 drop(core);
                 cx.invalidate_layout();
@@ -907,16 +803,13 @@ impl TreeView {
         if event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l') {
             let mut core = self.core.borrow_mut();
             let visible = core.cms.hts_mut().visible_rows();
-            let vi = visible
-                .iter()
-                .position(|vr| Some(vr.node_id) == core.selection.focus_key);
+            let vi = visible.iter().position(|vr| Some(vr.node_id) == core.selection.focus_key);
             if let Some(vi) = vi {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
                 if vr.has_children && !vr.expanded {
                     // Expand collapsed parent (deferred, INV-337-M1).
-                    core.topology_intents
-                        .push(TreeTopologyIntent::Expand { node_id });
+                    core.topology_intents.push(TreeTopologyIntent::Expand { node_id });
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -947,13 +840,10 @@ impl TreeView {
         // Cmd/Ctrl + Left: recursively collapse subtree (deferred, INV-337-M1).
         // Consumes whenever a focused row exists; the substrate decides
         // whether anything changes (documented delta, this task).
-        if (event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h'))
-            && (event.modifiers.ctrl || event.modifiers.meta)
-        {
+        if (event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h')) && (event.modifiers.ctrl || event.modifiers.meta) {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
-                core.topology_intents
-                    .push(TreeTopologyIntent::CollapseSubtree { node_id: focus_id });
+                core.topology_intents.push(TreeTopologyIntent::CollapseSubtree { node_id: focus_id });
                 let body_id = core.body_widget_id;
                 drop(core);
                 cx.invalidate_layout();
@@ -970,16 +860,13 @@ impl TreeView {
         if event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h') {
             let mut core = self.core.borrow_mut();
             let visible = core.cms.hts_mut().visible_rows();
-            let vi = visible
-                .iter()
-                .position(|vr| Some(vr.node_id) == core.selection.focus_key);
+            let vi = visible.iter().position(|vr| Some(vr.node_id) == core.selection.focus_key);
             if let Some(vi) = vi {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
                 if vr.expanded {
                     // Collapse expanded node (deferred, INV-337-M1).
-                    core.topology_intents
-                        .push(TreeTopologyIntent::Collapse { node_id });
+                    core.topology_intents.push(TreeTopologyIntent::Collapse { node_id });
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -990,9 +877,7 @@ impl TreeView {
                 } else if vr.depth > 0 {
                     // Ascend to parent: scan backward for nearest row with depth == depth - 1.
                     let target_depth = vr.depth - 1;
-                    if let Some(parent_vi) =
-                        (0..vi).rev().find(|&j| visible[j].depth == target_depth)
-                    {
+                    if let Some(parent_vi) = (0..vi).rev().find(|&j| visible[j].depth == target_depth) {
                         let parent_id = visible[parent_vi].node_id;
                         let action = if event.modifiers.shift {
                             OrderedSelectionAction::ExtendTo { key: parent_id }
@@ -1000,11 +885,7 @@ impl TreeView {
                             OrderedSelectionAction::FocusTo { key: parent_id }
                         };
                         let core_ref = &mut *core;
-                        reduce_ordered_selection(
-                            &mut core_ref.selection,
-                            action,
-                            &*core_ref.cms.hts(),
-                        );
+                        reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
                         request_scroll_to_focus(core_ref);
                         drop(core);
                         cx.invalidate_layout();
@@ -1029,59 +910,39 @@ impl TreeView {
 
         let action = match event.key_code {
             KeyCode::Up if event.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
-            KeyCode::Up if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusPrevious
-            }
+            KeyCode::Up if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::MoveFocusPrevious,
             KeyCode::Up => OrderedSelectionAction::FocusPrevious,
 
             KeyCode::Down if event.modifiers.shift => OrderedSelectionAction::ExtendNext,
-            KeyCode::Down if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusNext
-            }
+            KeyCode::Down if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::MoveFocusNext,
             KeyCode::Down => OrderedSelectionAction::FocusNext,
 
             KeyCode::Home if event.modifiers.shift => OrderedSelectionAction::ExtendFirst,
-            KeyCode::Home if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusFirst
-            }
+            KeyCode::Home if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::MoveFocusFirst,
             KeyCode::Home => OrderedSelectionAction::FocusFirst,
 
             KeyCode::End if event.modifiers.shift => OrderedSelectionAction::ExtendLast,
-            KeyCode::End if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusLast
-            }
+            KeyCode::End if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::MoveFocusLast,
             KeyCode::End => OrderedSelectionAction::FocusLast,
 
-            KeyCode::PageUp if event.modifiers.shift => {
-                OrderedSelectionAction::ExtendPage { delta: -page_size }
-            }
+            KeyCode::PageUp if event.modifiers.shift => OrderedSelectionAction::ExtendPage { delta: -page_size },
             KeyCode::PageUp => OrderedSelectionAction::FocusPage { delta: -page_size },
 
-            KeyCode::PageDown if event.modifiers.shift => {
-                OrderedSelectionAction::ExtendPage { delta: page_size }
-            }
+            KeyCode::PageDown if event.modifiers.shift => OrderedSelectionAction::ExtendPage { delta: page_size },
             KeyCode::PageDown => OrderedSelectionAction::FocusPage { delta: page_size },
 
             KeyCode::Space => OrderedSelectionAction::ToggleFocused,
 
             // SPEC-HAL-176: j/k mirror Down/Up for vim navigation.
             KeyCode::Character('j') if event.modifiers.shift => OrderedSelectionAction::ExtendNext,
-            KeyCode::Character('j') if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusNext
-            }
+            KeyCode::Character('j') if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::MoveFocusNext,
             KeyCode::Character('j') => OrderedSelectionAction::FocusNext,
 
-            KeyCode::Character('k') if event.modifiers.shift => {
-                OrderedSelectionAction::ExtendPrevious
-            }
-            KeyCode::Character('k') if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::MoveFocusPrevious
-            }
+            KeyCode::Character('k') if event.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
+            KeyCode::Character('k') if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::MoveFocusPrevious,
             KeyCode::Character('k') => OrderedSelectionAction::FocusPrevious,
 
-            KeyCode::Character('a') if event.modifiers.ctrl || event.modifiers.meta => {
-                OrderedSelectionAction::SelectAll
-            }
+            KeyCode::Character('a') if event.modifiers.ctrl || event.modifiers.meta => OrderedSelectionAction::SelectAll,
 
             _ => return false,
         };
@@ -1102,14 +963,14 @@ mod tests {
 
     #[test]
     fn tabular_caption_alignment_tree_title_uses_root_lane_after_scroll_and_resize() {
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::icons::builtin_registry;
-        use crate::core::scene::SceneNode;
-        use crate::core::theme::Theme;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-        use crate::widgets::scroll_area::ScrollArea;
-        use crate::widgets::tabular_view::column::{Column, ColumnModel};
+        use crate::{
+            core::{app::RetainedSceneTestHarness, icons::builtin_registry, scene::SceneNode, theme::Theme, widget_tree::WidgetTree},
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::{
+                scroll_area::ScrollArea,
+                tabular_view::column::{Column, ColumnModel},
+            },
+        };
         fn captions(nodes: &[SceneNode], out: &mut Vec<(String, f32)>) {
             for node in nodes {
                 match node {
@@ -1126,40 +987,72 @@ mod tests {
             for row_height in [20.0, 30.0] {
                 let mut view = TreeView::new();
                 view.set_row_height(row_height);
-                let nodes = (0..12).map(|id| NodeMeta {
-                    node_id: id, parent_index: (id > 0).then_some(0), depth: if id == 0 { 0 } else { 1 },
-                    has_children: id == 0, label: if id == 0 { "Root".into() } else { format!("Child{id}") },
-                }).collect();
-                view.set_tree_data(nodes); view.expand(0);
+                let nodes = (0..12)
+                    .map(|id| NodeMeta {
+                        node_id:      id,
+                        parent_index: (id > 0).then_some(0),
+                        depth:        if id == 0 { 0 } else { 1 },
+                        has_children: id == 0,
+                        label:        if id == 0 { "Root".into() } else { format!("Child{id}") },
+                    })
+                    .collect();
+                view.set_tree_data(nodes);
+                view.expand(0);
                 let mut columns = ColumnModel::new();
-                let tree_column = Column::new(170.0); let tree_id = tree_column.id;
-                let data_column = Column::new(140.0); let data_id = data_column.id;
-                columns.push(tree_column); columns.push(data_column);
-                view.set_columns(columns); view.set_tree_column(tree_id);
-                view.set_column_title(tree_id, "Tree"); view.set_column_title(data_id, "Value");
+                let tree_column = Column::new(170.0);
+                let tree_id = tree_column.id;
+                let data_column = Column::new(140.0);
+                let data_id = data_column.id;
+                columns.push(tree_column);
+                columns.push(data_column);
+                view.set_columns(columns);
+                view.set_tree_column(tree_id);
+                view.set_column_title(tree_id, "Tree");
+                view.set_column_title(data_id, "Value");
                 let link = view.horizontal_scroll_link();
                 let body = view.create_body_widget();
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(view), None, 0);
                 let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_horizontal_scroll_link(link)), None, 0);
                 let body = tree.add_child(scroll, Box::new(body), None, 0);
-                tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+                tree.node_mut(scroll)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .wire_content(body);
                 let mut frames = RetainedSceneTestHarness::new();
                 let mut text = FontManagerTextEngine::new();
                 for (width, offset) in [(320.0, 0.0), (250.0, row_height * 2.0), (320.0, 0.0)] {
-                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().scroll_to(0.0, offset);
+                    tree.node_mut(scroll)
+                        .unwrap()
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<ScrollArea>()
+                        .unwrap()
+                        .scroll_to(0.0, offset);
                     tree.mark_layout_dirty(root);
-                    let frame = frames.frame(&mut tree, root, Constraints::tight(Size::new(width, 120.0)),
-                        &theme, &mut text, &builtin_registry());
-                    let mut ink = Vec::new(); captions(&frame.scene_root, &mut ink);
-                    let title = ink.iter().find(|(s,_)| s == "Tree").unwrap().1;
+                    let frame = frames.frame(&mut tree, root, Constraints::tight(Size::new(width, 120.0)), &theme, &mut text, &builtin_registry());
+                    let mut ink = Vec::new();
+                    captions(&frame.scene_root, &mut ink);
+                    let title = ink.iter().find(|(s, _)| s == "Tree").unwrap().1;
                     assert_eq!(title, tree_label_inset(row_height));
-                    assert_eq!(ink.iter().find(|(s,_)| s == "Value").unwrap().1, 170.0 + theme.geometry.text_field.padding_x);
+                    assert_eq!(ink.iter().find(|(s, _)| s == "Value").unwrap().1, 170.0 + theme.geometry.text_field.padding_x);
                     if offset == 0.0 {
-                        assert_eq!(ink.iter().find(|(s,_)| s == "Root").unwrap().1, title);
-                        assert_eq!(ink.iter().find(|(s,_)| s == "Child1").unwrap().1, title + TREE_INDENT_STEP);
+                        assert_eq!(ink.iter().find(|(s, _)| s == "Root").unwrap().1, title);
+                        assert_eq!(ink.iter().find(|(s, _)| s == "Child1").unwrap().1, title + TREE_INDENT_STEP);
                     } else {
-                        assert!(tree.node(scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap().target_scroll_y() >= row_height);
+                        assert!(
+                            tree.node(scroll)
+                                .unwrap()
+                                .widget
+                                .as_any()
+                                .downcast_ref::<ScrollArea>()
+                                .unwrap()
+                                .target_scroll_y()
+                                >= row_height
+                        );
                     }
                     let view = tree.node(root).unwrap().widget.as_any().downcast_ref::<TreeView>().unwrap();
                     let rows = view.core.borrow().cms.hts_mut().visible_rows();
@@ -1269,12 +1162,7 @@ impl Widget for TreeView {
         }
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[crate::core::widget_tree::NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
@@ -1305,22 +1193,14 @@ impl Widget for TreeView {
         if children.len() > 1 {
             let fc = Constraints::new(w, w, self.footer_height, self.footer_height);
             cx.layout_child(children[1], fc);
-            cx.set_child_rect(
-                children[1],
-                RectF::new(0.0, header_h + body_h, w, self.footer_height),
-            );
+            cx.set_child_rect(children[1], RectF::new(0.0, header_h + body_h, w, self.footer_height));
         }
 
         let size = Size::new(w, h);
         LayoutResult::new(size, size)
     }
 
-    fn paint(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {
         let theme = cx.theme;
         let header_h = self.header_height;
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
@@ -1336,33 +1216,18 @@ impl Widget for TreeView {
             cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, LAYER_CONTENT, None);
             let px = cx.one_px();
             if header_h > px {
-                cx.scene.push_rect(
-                    RectF::new(rect.x, rect.y, rect.width, px),
-                    recipe.header_highlight,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(rect.x, rect.y, rect.width, px), recipe.header_highlight, LAYER_CONTENT + 1, None);
             }
         } else {
-            cx.scene.push_rect(
-                header_rect,
-                theme.colors.list.header_background,
-                LAYER_CONTENT,
-                None,
-            );
+            cx.scene.push_rect(header_rect, theme.colors.list.header_background, LAYER_CONTENT, None);
         }
 
         // Collect column slots, titles, scroll_x, and separator state in a single borrow.
         let core = self.core.borrow();
         let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
-        let titles: Vec<_> = slots
-            .iter()
-            .map(|s| core.column_titles.get(&s.column_id).cloned())
-            .collect();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let titles: Vec<_> = slots.iter().map(|s| core.column_titles.get(&s.column_id).cloned()).collect();
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
         let tree_col_id = core.tree_column_id;
@@ -1401,8 +1266,7 @@ impl Widget for TreeView {
             // Per-slot clip: constrain title text to column boundary.
             // Clip right edge = separator X, ensuring consistent rounding.
             let cell_clip_w = (sep_x - visual_x).max(0.0);
-            cx.scene
-                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
+            cx.scene.begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             // Column title text.
             if let Some(title) = title {
@@ -1414,20 +1278,9 @@ impl Widget for TreeView {
                 } else {
                     run
                 };
-                let padding = if tree_col_id == Some(slot.column_id) {
-                    self.tree_title_padding
-                } else {
-                    self.data_title_padding
-                };
+                let padding = if tree_col_id == Some(slot.column_id) { self.tree_title_padding } else { self.data_title_padding };
                 let text_x = visual_x + padding;
-                cx.text_engine.draw(
-                    &run,
-                    text_x,
-                    text_y,
-                    header_text_color,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, text_x, text_y, header_text_color, LAYER_CONTENT + 2, cx.scene);
             }
 
             cx.scene.end_clip();
@@ -1443,12 +1296,8 @@ impl Widget for TreeView {
                 } else {
                     (1.0, separator_color)
                 };
-                cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y, sep_width, header_h),
-                    sep_color,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(sep_x, rect.y, sep_width, header_h), sep_color, LAYER_CONTENT + 1, None);
             }
         }
 
@@ -1457,12 +1306,8 @@ impl Widget for TreeView {
         // Header bottom border (outside clip, full width — matches ListView).
         let sf = cx.scene.scale_factor();
         let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
-        cx.scene.push_rect(
-            RectF::new(rect.x, border_y, rect.width, 1.0),
-            separator_color,
-            LAYER_CONTENT + 1,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(rect.x, border_y, rect.width, 1.0), separator_color, LAYER_CONTENT + 1, None);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -1685,8 +1530,7 @@ impl Widget for TreeView {
                     };
 
                     // Compute auto-size width from visible content.
-                    let auto_width =
-                        self.compute_auto_size_width(column_id, &visible_rows, cx.text_engine());
+                    let auto_width = self.compute_auto_size_width(column_id, &visible_rows, cx.text_engine());
 
                     // Apply via same path as drag resize.
                     self.apply_column_width(column_id, auto_width);

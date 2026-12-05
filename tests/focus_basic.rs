@@ -1,21 +1,20 @@
 // SPEC-HAL-038 Stage 1: Basic Focus System Tests
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
-    WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice, WindowId},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Focusable Test Widget
@@ -23,11 +22,11 @@ use std::time::Instant;
 
 /// A test widget that tracks focus lifecycle events
 struct FocusableWidget {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     /// Shared storage for recording events across all widgets
     events: Rc<RefCell<Vec<FocusTestEvent>>>,
     /// Label to identify this widget in event log
-    label: &'static str,
+    label:  &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,12 +56,7 @@ impl WidgetDowncast for FocusableWidget {
 }
 
 impl Widget for FocusableWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -79,33 +73,22 @@ impl Widget for FocusableWidget {
 
     /// SPEC-HAL-038: Called when widget gains focus
     fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(FocusTestEvent::OnFocus(self.label));
+        self.events.borrow_mut().push(FocusTestEvent::OnFocus(self.label));
     }
 
     /// SPEC-HAL-038: Called when widget loses focus
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(FocusTestEvent::OnBlur(self.label));
+        self.events.borrow_mut().push(FocusTestEvent::OnBlur(self.label));
     }
 
-    fn handle_event(
-        &mut self,
-        _cx: &mut EventContext,
-        event: &halcyon::core::event::Event,
-        phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &halcyon::core::event::Event, phase: halcyon::core::event::EventPhase) -> bool {
         use halcyon::core::event::{Event, EventPhase};
 
         // Only record key events at target phase
         if phase == EventPhase::Target {
             if let Event::Key(key_event) = event {
                 if key_event.is_down {
-                    self.events
-                        .borrow_mut()
-                        .push(FocusTestEvent::KeyReceived(self.label, key_event.key_code));
+                    self.events.borrow_mut().push(FocusTestEvent::KeyReceived(self.label, key_event.key_code));
                     return true;
                 }
             }
@@ -119,9 +102,9 @@ impl Widget for FocusableWidget {
 // ============================================================================
 
 struct NonFocusableWidget {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     events: Rc<RefCell<Vec<FocusTestEvent>>>,
-    label: &'static str,
+    label:  &'static str,
 }
 
 impl NonFocusableWidget {
@@ -144,12 +127,7 @@ impl WidgetDowncast for NonFocusableWidget {
 }
 
 impl Widget for NonFocusableWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -164,20 +142,13 @@ impl Widget for NonFocusableWidget {
         false
     }
 
-    fn handle_event(
-        &mut self,
-        _cx: &mut EventContext,
-        event: &halcyon::core::event::Event,
-        phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &halcyon::core::event::Event, phase: halcyon::core::event::EventPhase) -> bool {
         use halcyon::core::event::{Event, EventPhase};
 
         if phase == EventPhase::Target {
             if let Event::Key(key_event) = event {
                 if key_event.is_down {
-                    self.events
-                        .borrow_mut()
-                        .push(FocusTestEvent::KeyReceived(self.label, key_event.key_code));
+                    self.events.borrow_mut().push(FocusTestEvent::KeyReceived(self.label, key_event.key_code));
                     return true;
                 }
             }
@@ -190,36 +161,20 @@ impl Widget for NonFocusableWidget {
 // Helper: Setup tree with two focusable widgets side by side
 // ============================================================================
 
-fn setup_two_focusable_widgets(
-    events: Rc<RefCell<Vec<FocusTestEvent>>>,
-) -> (WidgetTree, NodeId, TreeWidgetId, TreeWidgetId) {
+fn setup_two_focusable_widgets(events: Rc<RefCell<Vec<FocusTestEvent>>>) -> (WidgetTree, NodeId, TreeWidgetId, TreeWidgetId) {
     let mut tree = WidgetTree::new();
 
     // Root container
-    let root = tree.create_root(
-        Box::new(NonFocusableWidget::new("root", events.clone())),
-        None,
-        0,
-    );
+    let root = tree.create_root(Box::new(NonFocusableWidget::new("root", events.clone())), None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 300.0, 100.0));
 
     // Widget A at (0, 0, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(FocusableWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Widget B at (150, 0, 100, 50)
-    let widget_b = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("B", events.clone())),
-        None,
-        0,
-    );
+    let widget_b = tree.add_child(root, Box::new(FocusableWidget::new("B", events.clone())), None, 0);
     tree.set_rect(widget_b, RectF::new(150.0, 0.0, 100.0, 50.0));
     let id_b = tree.node(widget_b).unwrap().id();
 
@@ -249,11 +204,11 @@ fn test_click_focus_switch() {
 
     // Click on widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0), // Center of A
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0), // Center of A
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -274,11 +229,7 @@ fn test_click_focus_switch() {
     // Check that on_focus was called for A
     {
         let evts = events.borrow();
-        assert!(
-            evts.contains(&FocusTestEvent::OnFocus("A")),
-            "Expected on_focus for A, got: {:?}",
-            *evts
-        );
+        assert!(evts.contains(&FocusTestEvent::OnFocus("A")), "Expected on_focus for A, got: {:?}", *evts);
     }
 
     // Clear events for next test
@@ -286,11 +237,11 @@ fn test_click_focus_switch() {
 
     // Click on widget B
     let click_b = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(200.0, 25.0), // Center of B
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(200.0, 25.0), // Center of B
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -311,16 +262,8 @@ fn test_click_focus_switch() {
     // Check that on_blur was called for A and on_focus for B
     {
         let evts = events.borrow();
-        assert!(
-            evts.contains(&FocusTestEvent::OnBlur("A")),
-            "Expected on_blur for A, got: {:?}",
-            *evts
-        );
-        assert!(
-            evts.contains(&FocusTestEvent::OnFocus("B")),
-            "Expected on_focus for B, got: {:?}",
-            *evts
-        );
+        assert!(evts.contains(&FocusTestEvent::OnBlur("A")), "Expected on_blur for A, got: {:?}", *evts);
+        assert!(evts.contains(&FocusTestEvent::OnFocus("B")), "Expected on_focus for B, got: {:?}", *evts);
     }
 }
 
@@ -339,11 +282,11 @@ fn test_keyboard_routing_to_focused() {
 
     // Focus widget A via click
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -362,13 +305,13 @@ fn test_keyboard_routing_to_focused() {
 
     // Send key event
     let key_event = FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Character('X'),
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Character('X'),
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+        repeat:       false,
     };
     router.route_input_event(
         &mut tree,
@@ -383,16 +326,9 @@ fn test_keyboard_routing_to_focused() {
     // Only widget A should receive the key event
     {
         let evts = events.borrow();
-        assert!(
-            evts.contains(&FocusTestEvent::KeyReceived("A", KeyCode::Character('X'))),
-            "Expected A to receive key X, got: {:?}",
-            *evts
-        );
+        assert!(evts.contains(&FocusTestEvent::KeyReceived("A", KeyCode::Character('X'))), "Expected A to receive key X, got: {:?}", *evts);
         // B should NOT have received the key
-        assert!(
-            !evts.contains(&FocusTestEvent::KeyReceived("B", KeyCode::Character('X'))),
-            "B should not receive key events when A is focused"
-        );
+        assert!(!evts.contains(&FocusTestEvent::KeyReceived("B", KeyCode::Character('X'))), "B should not receive key events when A is focused");
     }
 }
 
@@ -410,13 +346,13 @@ fn test_keyboard_not_routed_without_focus() {
 
     // Send key event
     let key_event = FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Character('Y'),
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Character('Y'),
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+        repeat:       false,
     };
     router.route_input_event(
         &mut tree,
@@ -431,11 +367,7 @@ fn test_keyboard_not_routed_without_focus() {
     // Neither widget should receive the key event
     {
         let evts = events.borrow();
-        assert!(
-            evts.is_empty(),
-            "No widget should receive key events when nothing is focused, got: {:?}",
-            *evts
-        );
+        assert!(evts.is_empty(), "No widget should receive key events when nothing is focused, got: {:?}", *evts);
     }
 }
 
@@ -454,11 +386,11 @@ fn test_focus_clear() {
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -484,11 +416,7 @@ fn test_focus_clear() {
     // on_blur should have been called for A
     {
         let evts = events.borrow();
-        assert!(
-            evts.contains(&FocusTestEvent::OnBlur("A")),
-            "Expected on_blur for A after clear_focus, got: {:?}",
-            *evts
-        );
+        assert!(evts.contains(&FocusTestEvent::OnBlur("A")), "Expected on_blur for A after clear_focus, got: {:?}", *evts);
     }
 }
 
@@ -503,30 +431,16 @@ fn test_click_nonfocusable_keeps_focus() {
     let mut tree = WidgetTree::new();
 
     // Root container (non-focusable)
-    let root = tree.create_root(
-        Box::new(NonFocusableWidget::new("root", events.clone())),
-        None,
-        0,
-    );
+    let root = tree.create_root(Box::new(NonFocusableWidget::new("root", events.clone())), None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 300.0, 100.0));
 
     // Widget A (focusable) at (0, 0)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(FocusableWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Widget C (non-focusable) at (150, 0)
-    let widget_c = tree.add_child(
-        root,
-        Box::new(NonFocusableWidget::new("C", events.clone())),
-        None,
-        0,
-    );
+    let widget_c = tree.add_child(root, Box::new(NonFocusableWidget::new("C", events.clone())), None, 0);
     tree.set_rect(widget_c, RectF::new(150.0, 0.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -539,11 +453,11 @@ fn test_click_nonfocusable_keeps_focus() {
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -563,11 +477,11 @@ fn test_click_nonfocusable_keeps_focus() {
     // Per SPEC-HAL-038 Stage 1: "Do NOT clear focus when clicking empty space yet."
     // Clicking a non-focusable widget should NOT change focus.
     let click_c = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(200.0, 25.0), // Center of C
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(200.0, 25.0), // Center of C
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -586,10 +500,7 @@ fn test_click_nonfocusable_keeps_focus() {
     // No blur event should have been triggered
     {
         let evts = events.borrow();
-        assert!(
-            !evts.contains(&FocusTestEvent::OnBlur("A")),
-            "A should not lose focus when clicking non-focusable widget"
-        );
+        assert!(!evts.contains(&FocusTestEvent::OnBlur("A")), "A should not lose focus when clicking non-focusable widget");
     }
 }
 
@@ -608,11 +519,11 @@ fn test_click_already_focused_no_retrigger() {
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -646,13 +557,7 @@ fn test_click_already_focused_no_retrigger() {
     // No focus events should have been triggered (already focused)
     {
         let evts = events.borrow();
-        assert!(
-            !evts.contains(&FocusTestEvent::OnFocus("A")),
-            "on_focus should not be called again when already focused"
-        );
-        assert!(
-            !evts.contains(&FocusTestEvent::OnBlur("A")),
-            "on_blur should not be called when clicking same widget"
-        );
+        assert!(!evts.contains(&FocusTestEvent::OnFocus("A")), "on_focus should not be called again when already focused");
+        assert!(!evts.contains(&FocusTestEvent::OnBlur("A")), "on_blur should not be called when clicking same widget");
     }
 }

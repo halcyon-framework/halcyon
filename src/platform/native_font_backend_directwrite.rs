@@ -5,21 +5,22 @@
 //!
 //! Uses dwrote crate for safe DirectWrite bindings.
 
-use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
-use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
+use crate::{
+    core::text_engine::TextMetrics,
+    platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend},
+    renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
+};
 
 use dwrote::{
-    DWRITE_MEASURING_MODE_NATURAL, Font, FontCollection, FontFace, FontMetrics, FontStretch,
-    FontStyle, FontWeight, GdiInterop, GlyphOffset, RenderingParams,
+    DWRITE_MEASURING_MODE_NATURAL, Font, FontCollection, FontFace, FontMetrics, FontStretch, FontStyle, FontWeight, GdiInterop, GlyphOffset, RenderingParams,
 };
 
 /// Windows DirectWrite implementation of `NativeFontBackend`.
 pub struct DirectWriteBackend {
-    font_face: Option<FontFace>,
-    gdi_interop: GdiInterop,
+    font_face:        Option<FontFace>,
+    gdi_interop:      GdiInterop,
     rendering_params: RenderingParams,
-    font_id: u64,
+    font_id:          u64,
 }
 
 impl std::fmt::Debug for DirectWriteBackend {
@@ -92,9 +93,7 @@ impl DirectWriteBackend {
         let rendering_params = RenderingParams::create_for_primary_monitor();
 
         let font_file = FontFile::new_from_buffer(font_data)?;
-        let font_face = font_file
-            .create_face(0, dwrote::DWRITE_FONT_SIMULATIONS_NONE)
-            .ok()?;
+        let font_face = font_file.create_face(0, dwrote::DWRITE_FONT_SIMULATIONS_NONE).ok()?;
 
         Some(Self {
             font_face: Some(font_face),
@@ -106,15 +105,15 @@ impl DirectWriteBackend {
 
     fn load_font(collection: &FontCollection, name: &str) -> Option<(Option<Font>, u64)> {
         let family = collection.font_family_by_name(name).ok()??;
-        let font = family
-            .first_matching_font(FontWeight::Regular, FontStretch::Normal, FontStyle::Normal)
-            .ok()?;
+        let font = family.first_matching_font(FontWeight::Regular, FontStretch::Normal, FontStyle::Normal).ok()?;
         Some((Some(font), Self::hash_font_name(name)))
     }
 
     fn hash_font_name(name: &str) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
+        use std::{
+            collections::hash_map::DefaultHasher,
+            hash::{Hash, Hasher},
+        };
         let mut h = DefaultHasher::new();
         name.hash(&mut h);
         h.finish()
@@ -135,9 +134,9 @@ impl NativeFontBackend for DirectWriteBackend {
     fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         let Some(face) = self.font_face.as_ref() else {
             return TextMetrics {
-                ascent: 0.0,
-                descent: 0.0,
-                line_gap: 0.0,
+                ascent:      0.0,
+                descent:     0.0,
+                line_gap:    0.0,
                 line_height: 0.0,
             };
         };
@@ -183,16 +182,15 @@ impl NativeFontBackend for DirectWriteBackend {
         // Black-box size calculation:
         // - Width: advanceWidth - leftSideBearing - rightSideBearing
         // - Height: use font ascent + descent (glyph vertical metrics are unreliable)
-        let bb_width =
-            (gm.advanceWidth as i32 - gm.leftSideBearing - gm.rightSideBearing) as f32 * unit_scale;
+        let bb_width = (gm.advanceWidth as i32 - gm.leftSideBearing - gm.rightSideBearing) as f32 * unit_scale;
         let bb_height = (get_ascent(&fm) + get_descent(&fm)) as f32 * unit_scale;
 
         // Empty glyph (space, etc.)
         if bb_width <= 0.0 || bb_height <= 0.0 {
             let advance = gm.advanceWidth as f32 * unit_scale;
             return Some(GlyphBitmap {
-                key: *key,
-                pixels: Vec::new(),
+                key:     *key,
+                pixels:  Vec::new(),
                 metrics: GlyphMetrics {
                     advance,
                     bearing_x: 0.0,
@@ -201,12 +199,9 @@ impl NativeFontBackend for DirectWriteBackend {
                     height: 0,
                     ascender: get_ascent(&fm) as f32 * unit_scale,
                     descender: get_descent(&fm) as f32 * unit_scale,
-                    line_height: (get_ascent(&fm) as f32
-                        + get_descent(&fm) as f32
-                        + get_line_gap(&fm) as f32)
-                        * unit_scale,
+                    line_height: (get_ascent(&fm) as f32 + get_descent(&fm) as f32 + get_line_gap(&fm) as f32) * unit_scale,
                 },
-                format: GlyphFormat::Grayscale,
+                format:  GlyphFormat::Grayscale,
             });
         }
 
@@ -230,7 +225,7 @@ impl NativeFontBackend for DirectWriteBackend {
 
         let advances = [gm.advanceWidth as f32 * unit_scale];
         let offsets = [GlyphOffset {
-            advanceOffset: 0.0,
+            advanceOffset:  0.0,
             ascenderOffset: 0.0,
         }];
 
@@ -253,10 +248,7 @@ impl NativeFontBackend for DirectWriteBackend {
         let rgba = rt.get_opaque_values_as_mask();
 
         // Extract alpha channel (byte 3) which contains coverage
-        let pixels: Vec<u8> = rgba
-            .chunks(4)
-            .map(|c| c.get(3).copied().unwrap_or(0))
-            .collect();
+        let pixels: Vec<u8> = rgba.chunks(4).map(|c| c.get(3).copied().unwrap_or(0)).collect();
 
         let metrics = GlyphMetrics {
             advance: gm.advanceWidth as f32 * unit_scale,
@@ -266,10 +258,7 @@ impl NativeFontBackend for DirectWriteBackend {
             height,
             ascender: ascent_phys,
             descender: get_descent(&fm) as f32 * unit_scale,
-            line_height: (get_ascent(&fm) as f32
-                + get_descent(&fm) as f32
-                + get_line_gap(&fm) as f32)
-                * unit_scale,
+            line_height: (get_ascent(&fm) as f32 + get_descent(&fm) as f32 + get_line_gap(&fm) as f32) * unit_scale,
         };
 
         Some(GlyphBitmap {

@@ -1,8 +1,6 @@
 // SPEC-HAL-052 Stage 11: Caret Hit-Testing & Visual Mapping Tests
 
-use halcyon::core::editing::{
-    ClusterBoundary, hit_test_line, hit_test_x_y, visual_cluster_for_pos,
-};
+use halcyon::core::editing::{ClusterBoundary, hit_test_line, hit_test_x_y, visual_cluster_for_pos};
 
 // ============================================================================
 // Test Helpers
@@ -15,17 +13,17 @@ fn make_single_line_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -41,9 +39,9 @@ fn make_multi_line_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
         for (i, _) in line_text.char_indices() {
             boundaries.push(ClusterBoundary {
                 byte_start: byte_offset + i,
-                byte_end: byte_offset + i + 1,
+                byte_end:   byte_offset + i + 1,
                 line_index: line_idx,
-                x_logical: i as f32 * 10.0,
+                x_logical:  i as f32 * 10.0,
             });
         }
         byte_offset += line_text.len();
@@ -54,29 +52,25 @@ fn make_multi_line_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
     let last_line_len = lines.last().map(|s| s.len()).unwrap_or(0);
     boundaries.push(ClusterBoundary {
         byte_start: byte_offset,
-        byte_end: byte_offset,
+        byte_end:   byte_offset,
         line_index: last_line_idx,
-        x_logical: last_line_len as f32 * 10.0,
+        x_logical:  last_line_len as f32 * 10.0,
     });
 
     boundaries
 }
 
 /// Create UTF-8 boundaries with variable cluster widths.
-fn make_utf8_variable_width_boundaries(
-    clusters: &[(usize, usize, usize, f32)],
-) -> Vec<ClusterBoundary> {
+fn make_utf8_variable_width_boundaries(clusters: &[(usize, usize, usize, f32)]) -> Vec<ClusterBoundary> {
     // Each tuple: (byte_start, byte_end, line_index, x_logical)
     clusters
         .iter()
-        .map(
-            |&(byte_start, byte_end, line_index, x_logical)| ClusterBoundary {
-                byte_start,
-                byte_end,
-                line_index,
-                x_logical,
-            },
-        )
+        .map(|&(byte_start, byte_end, line_index, x_logical)| ClusterBoundary {
+            byte_start,
+            byte_end,
+            line_index,
+            x_logical,
+        })
         .collect()
 }
 
@@ -321,13 +315,7 @@ fn test_monotonic_hit_test() {
     let mut prev_pos = 0;
     for x in 0..60 {
         let pos = hit_test_x_y(&boundaries, x as f32, 0.0);
-        assert!(
-            pos >= prev_pos,
-            "Hit test not monotonic: x={}, prev_pos={}, pos={}",
-            x,
-            prev_pos,
-            pos
-        );
+        assert!(pos >= prev_pos, "Hit test not monotonic: x={}, prev_pos={}, pos={}", x, prev_pos, pos);
         prev_pos = pos;
     }
 }
@@ -393,9 +381,9 @@ fn test_empty_boundaries() {
 fn test_single_sentinel_only() {
     let boundaries = vec![ClusterBoundary {
         byte_start: 0,
-        byte_end: 0,
+        byte_end:   0,
         line_index: 0,
-        x_logical: 0.0,
+        x_logical:  0.0,
     }];
 
     // Any click returns sentinel

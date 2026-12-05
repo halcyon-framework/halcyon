@@ -3,11 +3,9 @@
 #![allow(unused_variables)]
 
 use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, move_down, move_end, move_end_select, move_home,
-    move_home_select, move_left_collapse, move_left_select, move_right_collapse, move_right_select,
-    move_to_paragraph_end, move_to_paragraph_end_select, move_to_paragraph_start,
-    move_to_paragraph_start_select, move_up, move_word_left, move_word_left_select,
-    move_word_right, move_word_right_select,
+    ClusterBoundary, Selection, TextCursor, move_down, move_end, move_end_select, move_home, move_home_select, move_left_collapse, move_left_select,
+    move_right_collapse, move_right_select, move_to_paragraph_end, move_to_paragraph_end_select, move_to_paragraph_start, move_to_paragraph_start_select,
+    move_up, move_word_left, move_word_left_select, move_word_right, move_word_right_select,
 };
 
 // ============================================================================
@@ -20,17 +18,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -44,9 +42,9 @@ fn make_multiline_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
         for (i, _) in line_text.char_indices() {
             boundaries.push(ClusterBoundary {
                 byte_start: byte_offset + i,
-                byte_end: byte_offset + i + 1,
+                byte_end:   byte_offset + i + 1,
                 line_index: line_idx,
-                x_logical: i as f32 * 10.0,
+                x_logical:  i as f32 * 10.0,
             });
         }
         byte_offset += line_text.len();
@@ -57,9 +55,9 @@ fn make_multiline_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
     let last_line_len = lines.last().map(|s| s.len()).unwrap_or(0);
     boundaries.push(ClusterBoundary {
         byte_start: byte_offset,
-        byte_end: byte_offset,
+        byte_end:   byte_offset,
         line_index: last_line_idx,
-        x_logical: last_line_len as f32 * 10.0,
+        x_logical:  last_line_len as f32 * 10.0,
     });
 
     boundaries
@@ -401,10 +399,7 @@ fn test_up_multiline_clears_selection() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Moves up to line 0 and clears selection
-    let cluster = boundaries
-        .iter()
-        .find(|b| b.byte_start == cursor.pos)
-        .unwrap();
+    let cluster = boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap();
     assert_eq!(cluster.line_index, 0);
     assert!(selection.is_empty());
 }

@@ -12,7 +12,7 @@ pub enum TimeDisplayMode {
 /// Time of day value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeValue {
-    pub hour: u8,           // 0..24
+    pub hour:   u8,         // 0..24
     pub minute: u8,         // 0..60
     pub second: Option<u8>, // 0..60, if present
 }
@@ -25,7 +25,7 @@ impl TimeValue {
             debug_assert!(s < 60, "second must be < 60, got {}", s);
         }
         Self {
-            hour: hour.min(23),
+            hour:   hour.min(23),
             minute: minute.min(59),
             second: second.map(|s| s.min(59)),
         }

@@ -1,7 +1,5 @@
 use crate::core::{paint::Color, scene::linear_to_srgb, theme::Theme};
-use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSColor, NSRectFill, NSTextField, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSString};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -50,23 +48,16 @@ impl NativeStartupPresentation {
         let client: &NSView = unsafe { handle.ns_view.cast().as_ref() };
         let bounds = client.bounds();
         let background = native_color(theme.colors.surfaces.base0);
-        let view: Retained<StartupView> =
-            unsafe { msg_send_id![super(mtm.alloc().set_ivars(background)), initWithFrame: bounds] };
+        let view: Retained<StartupView> = unsafe { msg_send_id![super(mtm.alloc().set_ivars(background)), initWithFrame: bounds] };
         let label = unsafe { NSTextField::labelWithString(&NSString::from_str("Loading…"), mtm) };
         let foreground = native_color(theme.colors.typography.primary);
         // The overlay and label belong to the live main-thread client view.
         unsafe {
-            view.setAutoresizingMask(
-                NSAutoresizingMaskOptions::NSViewWidthSizable
-                    | NSAutoresizingMaskOptions::NSViewHeightSizable,
-            );
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::NSViewWidthSizable | NSAutoresizingMaskOptions::NSViewHeightSizable);
             label.setTextColor(Some(&foreground));
             label.sizeToFit();
             let size = label.frame().size;
-            label.setFrameOrigin(NSPoint::new(
-                (bounds.size.width - size.width) / 2.0,
-                (bounds.size.height - size.height) / 2.0,
-            ));
+            label.setFrameOrigin(NSPoint::new((bounds.size.width - size.width) / 2.0, (bounds.size.height - size.height) / 2.0));
             label.setAutoresizingMask(
                 NSAutoresizingMaskOptions::NSViewMinXMargin
                     | NSAutoresizingMaskOptions::NSViewMaxXMargin

@@ -33,11 +33,11 @@ pub struct SchedulerSignals {
     /// Number of steps dropped due to overload (accumulator exceeded max_catchup_steps)
     pub dropped_steps: u64,
     /// Total steps executed since scheduler creation
-    pub total_steps: u64,
+    pub total_steps:   u64,
     /// Configured scheduler frequency in Hz
-    pub sched_hz: f32,
+    pub sched_hz:      f32,
     /// Fixed time step in seconds
-    pub fixed_dt: f32,
+    pub fixed_dt:      f32,
 }
 
 /// Minimal event bus for scheduler events.
@@ -80,28 +80,28 @@ pub enum SchedulerEvent {
 /// Context passed to high-frequency jobs each fixed step.
 pub struct HFContext<'a> {
     /// Fixed time step in seconds (always the same value)
-    pub dt: f32,
+    pub dt:            f32,
     /// Current virtual time in seconds
-    pub virtual_time: f64,
+    pub virtual_time:  f64,
     /// Event bus for emitting events
-    pub events: &'a mut EventBus,
+    pub events:        &'a mut EventBus,
     /// Scheduler signals (counters, config)
-    pub signals: &'a SchedulerSignals,
+    pub signals:       &'a SchedulerSignals,
     /// Actual frame dt from ticker (informational only)
     pub frame_tick_dt: f32,
     /// Why this frame was triggered
-    pub frame_reason: FrameReason,
+    pub frame_reason:  FrameReason,
     /// UI frame counter
-    pub frame_index: u64,
+    pub frame_index:   u64,
     /// ID of the job being run
-    pub job_id: SchedulerJobId,
+    pub job_id:        SchedulerJobId,
 }
 
 /// Configuration for the high-frequency scheduler.
 #[derive(Debug, Clone, Copy)]
 pub struct HighFreqSchedulerConfig {
     /// Target frequency in Hz (default 120.0)
-    pub sched_hz: f32,
+    pub sched_hz:          f32,
     /// Maximum steps to run per frame before dropping (default 4)
     pub max_catchup_steps: u32,
 }
@@ -110,7 +110,7 @@ impl HighFreqSchedulerConfig {
     /// Default configuration: 120Hz with max 4 catchup steps.
     pub fn default_120hz() -> Self {
         Self {
-            sched_hz: 120.0,
+            sched_hz:          120.0,
             max_catchup_steps: 4,
         }
     }
@@ -128,8 +128,8 @@ impl Default for HighFreqSchedulerConfig {
 
 /// Internal representation of a high-frequency job.
 struct HighFreqJob {
-    id: SchedulerJobId,
-    active: bool,
+    id:       SchedulerJobId,
+    active:   bool,
     callback: Box<dyn FnMut(&mut HFContext<'_>)>,
 }
 
@@ -142,15 +142,15 @@ struct HighFreqJob {
 /// Fixed-step accumulator scheduler running at a configurable frequency.
 /// Jobs receive a context with fixed dt and virtual time.
 pub struct HighFreqScheduler {
-    config: HighFreqSchedulerConfig,
-    fixed_dt: f32,
+    config:       HighFreqSchedulerConfig,
+    fixed_dt:     f32,
     virtual_time: VirtualTime,
-    last_tick: Option<Instant>,
-    accumulator: f32,
-    next_job_id: SchedulerJobId,
-    jobs: Vec<HighFreqJob>,
-    signals: SchedulerSignals,
-    event_bus: EventBus,
+    last_tick:    Option<Instant>,
+    accumulator:  f32,
+    next_job_id:  SchedulerJobId,
+    jobs:         Vec<HighFreqJob>,
+    signals:      SchedulerSignals,
+    event_bus:    EventBus,
 }
 
 impl HighFreqScheduler {
@@ -253,10 +253,7 @@ impl HighFreqScheduler {
         };
 
         // Compute real frame dt
-        let frame_dt_sec = frame_time
-            .now
-            .saturating_duration_since(last_tick)
-            .as_secs_f32();
+        let frame_dt_sec = frame_time.now.saturating_duration_since(last_tick).as_secs_f32();
 
         // Clamp to avoid insane accumulators after long stalls (e.g., debugger pause)
         let frame_dt_clamped = frame_dt_sec.min(0.25);
@@ -289,14 +286,14 @@ impl HighFreqScheduler {
             for job in &mut self.jobs {
                 if job.active {
                     let mut cx = HFContext {
-                        dt: self.fixed_dt,
-                        virtual_time: self.virtual_time.0,
-                        events: &mut self.event_bus,
-                        signals: &self.signals,
+                        dt:            self.fixed_dt,
+                        virtual_time:  self.virtual_time.0,
+                        events:        &mut self.event_bus,
+                        signals:       &self.signals,
                         frame_tick_dt: frame_time.dt.as_secs_f32(),
-                        frame_reason: frame_time.reason,
-                        frame_index: frame_time.frame_index,
-                        job_id: job.id,
+                        frame_reason:  frame_time.reason,
+                        frame_index:   frame_time.frame_index,
+                        job_id:        job.id,
                     };
                     (job.callback)(&mut cx);
                 }
@@ -312,8 +309,7 @@ impl HighFreqScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::{cell::RefCell, rc::Rc};
     use web_time::Duration;
 
     /// Create a synthetic FrameTime for testing.
@@ -379,7 +375,7 @@ mod tests {
     #[test]
     fn test_scheduler_catchup_cap() {
         let config = HighFreqSchedulerConfig {
-            sched_hz: 120.0,
+            sched_hz:          120.0,
             max_catchup_steps: 4,
         };
         let mut scheduler = HighFreqScheduler::new(config);

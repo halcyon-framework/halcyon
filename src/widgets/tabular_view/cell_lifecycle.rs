@@ -10,16 +10,18 @@
 
 use std::collections::HashMap;
 
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::dirty::{DirtyFlags, DirtyOutcome, UpdatePhase};
-use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::tabular_view::{
+    column::ColumnId,
+    dirty::{DirtyFlags, DirtyOutcome, UpdatePhase},
+    row::RowId,
+};
 
 /// Cell widget identity key.
 ///
 /// SPEC-HAL-189 INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellKey {
-    pub row_id: RowId,
+    pub row_id:    RowId,
     pub column_id: ColumnId,
 }
 
@@ -38,11 +40,11 @@ impl CellKey {
 #[derive(Debug)]
 pub struct CellWidgetState {
     /// The cell identity key.
-    key: CellKey,
+    key:     CellKey,
     /// Version counter for rebind tracking.
     version: u64,
     /// Dirty flags per SPEC-HAL-189.
-    dirty: DirtyFlags,
+    dirty:   DirtyFlags,
 }
 
 impl CellWidgetState {
@@ -266,9 +268,7 @@ pub struct CellHost {
 impl CellHost {
     /// Create a new CellHost.
     pub fn new() -> Self {
-        Self {
-            widgets: HashMap::new(),
-        }
+        Self { widgets: HashMap::new() }
     }
 
     /// Get or create a widget for the given cell identity.
@@ -279,9 +279,7 @@ impl CellHost {
     /// SPEC-HAL-189 INV-189-CELL-REUSE: Existing widgets are reused.
     pub fn get_or_create(&mut self, row_id: RowId, column_id: ColumnId) -> &mut CellWidgetState {
         let key = CellKey::new(row_id, column_id);
-        self.widgets
-            .entry(key)
-            .or_insert_with(|| CellWidgetState::new(key))
+        self.widgets.entry(key).or_insert_with(|| CellWidgetState::new(key))
     }
 
     /// Get a widget by cell identity (if it exists).
@@ -415,8 +413,7 @@ impl CellHost {
     /// The caller supplies the qualified set of retained RowIds.
     pub fn retain_rows(&mut self, valid_row_ids: &[RowId]) {
         let valid_set: std::collections::HashSet<RowId> = valid_row_ids.iter().copied().collect();
-        self.widgets
-            .retain(|key, _| valid_set.contains(&key.row_id));
+        self.widgets.retain(|key, _| valid_set.contains(&key.row_id));
     }
 
     // =========================================================================
@@ -436,16 +433,12 @@ impl CellHost {
 
     /// Get all cells for a given row.
     pub fn cells_for_row(&self, row_id: RowId) -> impl Iterator<Item = &CellWidgetState> {
-        self.widgets
-            .values()
-            .filter(move |w| w.key.row_id == row_id)
+        self.widgets.values().filter(move |w| w.key.row_id == row_id)
     }
 
     /// Get all cells for a given column.
     pub fn cells_for_column(&self, column_id: ColumnId) -> impl Iterator<Item = &CellWidgetState> {
-        self.widgets
-            .values()
-            .filter(move |w| w.key.column_id == column_id)
+        self.widgets.values().filter(move |w| w.key.column_id == column_id)
     }
 
     /// Iterate all widgets.
@@ -507,10 +500,7 @@ mod tests {
         assert!(widget.dirty().contains(DirtyFlags::BINDING));
 
         // Clear binding via consume_dirty.
-        let outcome = host
-            .get_mut(row_id, col_id)
-            .unwrap()
-            .consume_dirty(UpdatePhase::Bind);
+        let outcome = host.get_mut(row_id, col_id).unwrap().consume_dirty(UpdatePhase::Bind);
         assert!(outcome.was_consumed());
         assert!(host.get(row_id, col_id).unwrap().is_clean());
     }
@@ -600,18 +590,8 @@ mod tests {
         // Mark all cells in row dirty.
         host.mark_row_binding_dirty(row_id);
 
-        assert!(
-            host.get(row_id, col_id1)
-                .unwrap()
-                .dirty()
-                .contains(DirtyFlags::BINDING)
-        );
-        assert!(
-            host.get(row_id, col_id2)
-                .unwrap()
-                .dirty()
-                .contains(DirtyFlags::BINDING)
-        );
+        assert!(host.get(row_id, col_id1).unwrap().dirty().contains(DirtyFlags::BINDING));
+        assert!(host.get(row_id, col_id2).unwrap().dirty().contains(DirtyFlags::BINDING));
     }
 
     /// INV-189-CELL-IDENTITY: Verify identity is by (RowId, ColumnId), not index.
@@ -640,8 +620,7 @@ mod tests {
 
         // Mark dirty and consume to bump version.
         host.get_or_create(row_id, col_id).mark_binding_dirty();
-        host.get_or_create(row_id, col_id)
-            .consume_dirty(UpdatePhase::Bind);
+        host.get_or_create(row_id, col_id).consume_dirty(UpdatePhase::Bind);
 
         // Second call reuses (version should be bumped).
         let v2 = host.get_or_create(row_id, col_id).version();

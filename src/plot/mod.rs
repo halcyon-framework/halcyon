@@ -25,71 +25,62 @@ pub mod transform;
 pub mod view_state;
 
 use renderer::{PlotRenderer, RenderParams};
-use series::candle::Vertex as OverlayVertex;
-use series::circle::CircleVertex;
+use series::{candle::Vertex as OverlayVertex, circle::CircleVertex};
 
 pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use color_scheme::PlotColorScheme;
 pub use market_detail::{
-    LiquiditySummary, MarketDetailConfig, MarketDetailGrouping, MarketDetailLink,
-    MarketDetailPriceStep, MarketDetailProjection, MarketDetailProjector, ProjectedBookLevel,
-    ProjectedPriceRange, VisibleDepthScale,
+    LiquiditySummary, MarketDetailConfig, MarketDetailGrouping, MarketDetailLink, MarketDetailPriceStep, MarketDetailProjection, MarketDetailProjector,
+    ProjectedBookLevel, ProjectedPriceRange, VisibleDepthScale,
 };
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
 pub use router::PlotRouter;
-pub use series::BookUpdateKind;
-pub use series::Series;
-pub use series::SeriesData;
-pub use series::SeriesInteraction;
-pub use series::area::{AreaPoint, AreaSeries, AreaStyle};
-pub use series::bar::{BarPoint, BarSeries, BarStyle};
-pub use series::candle::{CandleSeries, RenderCandle};
-pub use series::circle::{Circle, CircleSeries, CircleStyle};
-pub use series::depth::{
-    BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries,
-    DepthBarStyle, LevelClassification,
+pub use series::{
+    BookUpdateKind, Series, SeriesData, SeriesInteraction,
+    area::{AreaPoint, AreaSeries, AreaStyle},
+    bar::{BarPoint, BarSeries, BarStyle},
+    candle::{CandleSeries, RenderCandle},
+    circle::{Circle, CircleSeries, CircleStyle},
+    depth::{BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries, DepthBarStyle, LevelClassification},
+    histogram::{HistogramPoint, HistogramSeries, HistogramStyle},
+    line::{LinePoint, LineSeries, LineStyle},
 };
-pub use series::histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
-pub use series::line::{LinePoint, LineSeries, LineStyle};
-pub use spatial::{
-    PlotProjectionContext, PlotProjectionIntent, PlotProjectionKey, PlotProjectionSession,
-    PlotSpatialAdapter, PlotSpatialSnapshot,
-};
+pub use spatial::{PlotProjectionContext, PlotProjectionIntent, PlotProjectionKey, PlotProjectionSession, PlotSpatialAdapter, PlotSpatialSnapshot};
 pub use transform::{PriceTransform, Transform};
 pub use view_state::ViewState;
 
 pub use price_level::{
-    PlotBezier, PlotBezierEvent, PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent,
-    PlotLineStyle, PlotPath, PlotPathEvent, PlotRegion, PlotStyledPath, PlotStyledPathEvent,
-    PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, StyledSegment, TagAnchor, TagLine,
-    TagSide,
+    PlotBezier, PlotBezierEvent, PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent, PlotLineStyle, PlotPath, PlotPathEvent, PlotRegion, PlotStyledPath,
+    PlotStyledPathEvent, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, StyledSegment, TagAnchor, TagLine, TagSide,
 };
 pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        frame_realization::AppFrameAttemptId,
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetMountToken},
+    },
+    model::spatial::{SpatialOverlayAnchor, SpatialOverlayPlan, resolve_spatial_overlay_rect},
+    renderer::{
+        CustomRenderActivity, CustomRenderAdmission, CustomRenderParticipant, CustomRenderPreparationOutcome, CustomRenderTargetMetrics, PhysicalExtent,
+        PhysicalRect,
+        image_binding::{ImageBinding, ImageBindingIdentity, ImageBindingRequest},
+        wgpu_renderer::GpuResources,
+    },
+    utils::id::WidgetInternalId,
 };
-use crate::core::widget_tree::{NodeId, WidgetMountToken};
-use crate::core::frame_realization::AppFrameAttemptId;
-use crate::renderer::image_binding::{ImageBinding, ImageBindingIdentity, ImageBindingRequest};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
-use crate::model::spatial::{
-    SpatialOverlayAnchor, SpatialOverlayPlan, resolve_spatial_overlay_rect,
-};
-use crate::renderer::wgpu_renderer::GpuResources;
-use crate::renderer::{
-    CustomRenderActivity, CustomRenderAdmission, CustomRenderParticipant,
-    CustomRenderPreparationOutcome, CustomRenderTargetMetrics, PhysicalExtent, PhysicalRect,
-};
-use crate::utils::id::WidgetInternalId;
 use market_detail::MarketDetailReferenceLine;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc,
+};
 
 /// Plot action IDs (reserved range 2000–2099).
 /// Plot action IDs — re-exports from ActionId for convenience.
@@ -124,57 +115,59 @@ enum PlotColorSource {
 /// are for capture mode (user clicked into chart). Spotlight (300)
 /// is navigation-mode only.
 pub fn register_plot_actions(registry: &mut crate::runtime::actions::ActionRegistry) {
-    use crate::core::event::KeyCode;
-    use crate::runtime::actions::{Action, ActionId, ActionScope, Shortcut};
+    use crate::{
+        core::event::KeyCode,
+        runtime::actions::{Action, ActionId, ActionScope, Shortcut},
+    };
 
     registry.add(Action {
-        id: ActionId::PLOT_CLEAR,
-        name: "Clear Selection",
+        id:          ActionId::PLOT_CLEAR,
+        name:        "Clear Selection",
         description: "Clear selection or deactivate active tool",
-        category: "Chart Tools",
-        shortcut: Some(Shortcut::key_only(KeyCode::Escape)),
-        scope: ActionScope::Widget,
-        handler: |_cx| {},
+        category:    "Chart Tools",
+        shortcut:    Some(Shortcut::key_only(KeyCode::Escape)),
+        scope:       ActionScope::Widget,
+        handler:     |_cx| {},
     });
 
     registry.add(Action {
-        id: ActionId::PLOT_RESET_VIEW,
-        name: "Reset View",
+        id:          ActionId::PLOT_RESET_VIEW,
+        name:        "Reset View",
         description: "Reset chart to default view and re-enable auto-follow",
-        category: "Chart Tools",
-        shortcut: Some(Shortcut::key_only(KeyCode::Home)),
-        scope: ActionScope::Widget,
-        handler: |_cx| {},
+        category:    "Chart Tools",
+        shortcut:    Some(Shortcut::key_only(KeyCode::Home)),
+        scope:       ActionScope::Widget,
+        handler:     |_cx| {},
     });
 
     registry.add(Action {
-        id: ActionId::PLOT_ZOOM_IN,
-        name: "Zoom In",
+        id:          ActionId::PLOT_ZOOM_IN,
+        name:        "Zoom In",
         description: "Zoom chart in at viewport center",
-        category: "Chart Tools",
-        shortcut: Some(Shortcut::key_only(KeyCode::Character('='))),
-        scope: ActionScope::Widget,
-        handler: |_cx| {},
+        category:    "Chart Tools",
+        shortcut:    Some(Shortcut::key_only(KeyCode::Character('='))),
+        scope:       ActionScope::Widget,
+        handler:     |_cx| {},
     });
 
     registry.add(Action {
-        id: ActionId::PLOT_ZOOM_OUT,
-        name: "Zoom Out",
+        id:          ActionId::PLOT_ZOOM_OUT,
+        name:        "Zoom Out",
         description: "Zoom chart out from viewport center",
-        category: "Chart Tools",
-        shortcut: Some(Shortcut::key_only(KeyCode::Character('-'))),
-        scope: ActionScope::Widget,
-        handler: |_cx| {},
+        category:    "Chart Tools",
+        shortcut:    Some(Shortcut::key_only(KeyCode::Character('-'))),
+        scope:       ActionScope::Widget,
+        handler:     |_cx| {},
     });
 
     registry.add(Action {
-        id: ActionId::PLOT_TOGGLE_TOOLBAR,
-        name: "Toggle Toolbar",
+        id:          ActionId::PLOT_TOGGLE_TOOLBAR,
+        name:        "Toggle Toolbar",
         description: "Show or hide chart tool toolbar",
-        category: "Chart Tools",
-        shortcut: Some(Shortcut::key_only(KeyCode::Character('/'))),
-        scope: ActionScope::Widget,
-        handler: |_cx| {},
+        category:    "Chart Tools",
+        shortcut:    Some(Shortcut::key_only(KeyCode::Character('/'))),
+        scope:       ActionScope::Widget,
+        handler:     |_cx| {},
     });
 }
 
@@ -211,33 +204,31 @@ pub struct DataBounds {
 #[derive(Clone)]
 pub struct LabelConfig {
     /// Font size for labels (logical pixels). Default 11.0.
-    pub font_size: f32,
+    pub font_size:    f32,
     /// Target tick count for Y axis. Default 4.
     pub y_tick_count: usize,
     /// Target tick count for X axis. Default 6.
     pub x_tick_count: usize,
     /// Custom formatter for Y axis values. None = default format_value.
-    pub y_formatter:
-        Option<Arc<dyn Fn(crate::plot::axis::AxisFormatContext) -> String + Send + Sync>>,
+    pub y_formatter:  Option<Arc<dyn Fn(crate::plot::axis::AxisFormatContext) -> String + Send + Sync>>,
     /// Custom formatter for X axis values. None = default format_value.
-    pub x_formatter:
-        Option<Arc<dyn Fn(crate::plot::axis::AxisFormatContext) -> String + Send + Sync>>,
+    pub x_formatter:  Option<Arc<dyn Fn(crate::plot::axis::AxisFormatContext) -> String + Send + Sync>>,
     /// Label text color.
-    pub color: crate::core::paint::Color,
+    pub color:        crate::core::paint::Color,
     /// Label background color.
-    pub bg_color: crate::core::paint::Color,
+    pub bg_color:     crate::core::paint::Color,
 }
 
 impl Default for LabelConfig {
     fn default() -> Self {
         Self {
-            font_size: 11.0,
+            font_size:    11.0,
             y_tick_count: 4,
             x_tick_count: 6,
-            y_formatter: None,
-            x_formatter: None,
-            color: crate::core::paint::Color::from_srgb(0.8, 0.8, 0.8, 0.9),
-            bg_color: crate::core::paint::Color::from_srgb(0.1, 0.1, 0.1, 0.7),
+            y_formatter:  None,
+            x_formatter:  None,
+            color:        crate::core::paint::Color::from_srgb(0.8, 0.8, 0.8, 0.9),
+            bg_color:     crate::core::paint::Color::from_srgb(0.1, 0.1, 0.1, 0.7),
         }
     }
 }
@@ -256,10 +247,10 @@ pub struct ObjectHit {
     /// Index of the series in the Plot's series list.
     pub series_index: usize,
     /// Series-specific hit data (candle index, point index, etc.).
-    pub hit: Box<dyn std::any::Any>,
+    pub hit:          Box<dyn std::any::Any>,
     /// World coordinates of the hit point.
-    pub world_x: f64,
-    pub world_y: f64,
+    pub world_x:      f64,
+    pub world_y:      f64,
 }
 
 /// SPEC-HAL-296 §7.3: Selection/interaction event emitted by Plot.
@@ -273,16 +264,16 @@ pub enum PlotSelectionEvent {
     /// Series point drag in progress. Emitted on each Move during drag.
     SeriesDrag {
         series_index: usize,
-        point_data: Box<dyn std::any::Any>,
-        world_x: f64,
-        world_y: f64,
+        point_data:   Box<dyn std::any::Any>,
+        world_x:      f64,
+        world_y:      f64,
     },
     /// Series point drag completed. Emitted on Up.
     SeriesDragEnd {
         series_index: usize,
-        point_data: Box<dyn std::any::Any>,
-        world_x: f64,
-        world_y: f64,
+        point_data:   Box<dyn std::any::Any>,
+        world_x:      f64,
+        world_y:      f64,
     },
 }
 
@@ -290,55 +281,25 @@ pub enum PlotSelectionEvent {
 /// to update series data without rebuilding the widget.
 pub enum DataUpdate {
     /// Replace the last candle (working candle price tick).
-    UpdateLastCandle {
-        series_index: usize,
-        candle: RenderCandle,
-    },
+    UpdateLastCandle { series_index: usize, candle: RenderCandle },
     /// Append a new candle (period closed).
-    AppendCandle {
-        series_index: usize,
-        candle: RenderCandle,
-    },
+    AppendCandle { series_index: usize, candle: RenderCandle },
     /// Replace all candles (full reset).
-    ReplaceCandles {
-        series_index: usize,
-        candles: Vec<RenderCandle>,
-    },
+    ReplaceCandles { series_index: usize, candles: Vec<RenderCandle> },
     /// Replace the last line point.
-    UpdateLastLinePoint {
-        series_index: usize,
-        point: LinePoint,
-    },
+    UpdateLastLinePoint { series_index: usize, point: LinePoint },
     /// Append a line point.
-    AppendLinePoint {
-        series_index: usize,
-        point: LinePoint,
-    },
+    AppendLinePoint { series_index: usize, point: LinePoint },
     /// Replace all line points (e.g. EMA recompute).
-    ReplaceLinePoints {
-        series_index: usize,
-        points: Vec<LinePoint>,
-    },
+    ReplaceLinePoints { series_index: usize, points: Vec<LinePoint> },
     /// Replace the last bar point.
-    UpdateLastBarPoint {
-        series_index: usize,
-        point: BarPoint,
-    },
+    UpdateLastBarPoint { series_index: usize, point: BarPoint },
     /// Append a bar point.
-    AppendBarPoint {
-        series_index: usize,
-        point: BarPoint,
-    },
+    AppendBarPoint { series_index: usize, point: BarPoint },
     /// Replace all bar points.
-    ReplaceBarPoints {
-        series_index: usize,
-        points: Vec<BarPoint>,
-    },
+    ReplaceBarPoints { series_index: usize, points: Vec<BarPoint> },
     /// Replace all circles.
-    ReplaceCircles {
-        series_index: usize,
-        circles: Vec<Circle>,
-    },
+    ReplaceCircles { series_index: usize, circles: Vec<Circle> },
     /// Append a circle.
     AppendCircle { series_index: usize, circle: Circle },
     /// Replace the last circle.
@@ -384,59 +345,59 @@ pub enum DataUpdate {
     /// Replace both sides atomically.
     BookSnapshot {
         series_index: usize,
-        bids: BookSide,
-        asks: BookSide,
+        bids:         BookSide,
+        asks:         BookSide,
     },
 }
 
 /// Active drag state for a price level.
 struct LevelDragState {
     /// ID of the level being dragged.
-    level_id: u64,
+    level_id:   u64,
     /// Original Y before drag started.
     original_y: f64,
     /// Current proposed Y (follows cursor, snapped if snap_fn set).
-    current_y: f64,
+    current_y:  f64,
 }
 
 /// Active series drag tracking.
 struct SeriesDragState {
-    series_index: usize,
+    series_index:   usize,
     _initial_hit_x: f32,
     _initial_hit_y: f32,
 }
 
 #[derive(Clone, PartialEq)]
 struct RenderSubmissionKey {
-    state_generation: u64,
+    state_generation:       u64,
     series_data_generation: u64,
-    market_reference: Option<MarketDetailReferenceLine>,
-    view_state: ViewState,
-    x_axis_kind: AxisKind,
-    y_axis_kind: AxisKind,
-    texture_width: u32,
-    texture_height: u32,
-    scale_factor: f32,
-    crosshair_pos: Option<(f32, f32)>,
-    box_selection: Option<(f32, f32, f32, f32)>,
-    probe_generation: u64,
-    selection_signature: u64,
+    market_reference:       Option<MarketDetailReferenceLine>,
+    view_state:             ViewState,
+    x_axis_kind:            AxisKind,
+    y_axis_kind:            AxisKind,
+    texture_width:          u32,
+    texture_height:         u32,
+    scale_factor:           f32,
+    crosshair_pos:          Option<(f32, f32)>,
+    box_selection:          Option<(f32, f32, f32, f32)>,
+    probe_generation:       u64,
+    selection_signature:    u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PlotTargetResourceKey {
-    surface_id: crate::compositor::SurfaceId,
-    scale_factor_bits: u32,
+    surface_id:             crate::compositor::SurfaceId,
+    scale_factor_bits:      u32,
     target_physical_extent: PhysicalExtent,
     physical_render_extent: PhysicalExtent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PlotTargetState {
-    resource_key: PlotTargetResourceKey,
+    resource_key:                  PlotTargetResourceKey,
     physical_composition_coverage: PhysicalRect,
-    texture_id: u64,
-    active: bool,
+    texture_id:                    u64,
+    active:                        bool,
 }
 
 /// A receipt candidate for the actual Plot image in one compiled target.
@@ -445,9 +406,9 @@ pub(crate) struct PlotFrontWitness(Arc<PlotFrontWitnessState>);
 
 struct PlotFrontWitnessState {
     texture_id: u64,
-    current: Arc<AtomicBool>,
-    required: Option<ImageBinding>,
-    submitted: AtomicU64,
+    current:    Arc<AtomicBool>,
+    required:   Option<ImageBinding>,
+    submitted:  AtomicU64,
 }
 
 impl PartialEq for PlotFrontWitness {
@@ -472,16 +433,12 @@ impl PlotFrontWitness {
     }
 
     pub(crate) fn required_binding(&self) -> Option<&ImageBinding> {
-        (self.0.submitted.load(Ordering::Acquire) == 0)
-            .then_some(self.0.required.as_ref())
-            .flatten()
+        (self.0.submitted.load(Ordering::Acquire) == 0).then_some(self.0.required.as_ref()).flatten()
     }
 
     pub(crate) fn record_submitted(&self, identity: ImageBindingIdentity) {
         if self.0.current.load(Ordering::Acquire) && identity.texture_id() == self.0.texture_id {
-            self.0
-                .submitted
-                .store(identity.generation().get(), Ordering::Release);
+            self.0.submitted.store(identity.generation().get(), Ordering::Release);
         }
     }
 
@@ -492,13 +449,13 @@ impl PlotFrontWitness {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PlotPreparationEvidence {
-    mount: WidgetMountToken,
-    attempt: AppFrameAttemptId,
-    admission: crate::renderer::custom_render_pass::CustomRenderPresentationId,
-    target: Option<PlotTargetState>,
-    pending_generation: Option<u64>,
-    pub(crate) front: Option<PlotFrontWitness>,
-    pub(crate) local_paint_changed: bool,
+    mount:                                WidgetMountToken,
+    attempt:                              AppFrameAttemptId,
+    admission:                            crate::renderer::custom_render_pass::CustomRenderPresentationId,
+    target:                               Option<PlotTargetState>,
+    pending_generation:                   Option<u64>,
+    pub(crate) front:                     Option<PlotFrontWitness>,
+    pub(crate) local_paint_changed:       bool,
     pub(crate) market_projection_changed: bool,
 }
 
@@ -509,11 +466,7 @@ impl PlotPreparationEvidence {
         admission: crate::renderer::custom_render_pass::CustomRenderPresentationId,
         metrics: &CustomRenderTargetMetrics,
     ) -> bool {
-        if &self.mount != mount
-            || !mount.is_live()
-            || self.admission != admission
-            || Some(self.attempt) != metrics.app_frame_attempt
-        {
+        if &self.mount != mount || !mount.is_live() || self.admission != admission || Some(self.attempt) != metrics.app_frame_attempt {
             return false;
         }
         let Some(target) = self.target else {
@@ -537,10 +490,10 @@ impl PlotPreparationEvidence {
 }
 
 struct PlotCanonicalFront {
-    witness: PlotFrontWitness,
+    witness:           PlotFrontWitness,
     render_generation: u64,
-    admission: Option<ImageBindingRequest>,
-    binding: Option<ImageBinding>,
+    admission:         Option<ImageBindingRequest>,
+    binding:           Option<ImageBinding>,
 }
 
 impl PlotCanonicalFront {
@@ -548,20 +501,19 @@ impl PlotCanonicalFront {
         self.binding.as_ref().is_some_and(|binding| {
             self.witness.0.current.load(Ordering::Acquire)
                 && binding.availability().is_ok()
-                && self.witness.0.submitted.load(Ordering::Acquire)
-                    == binding.identity().generation().get()
+                && self.witness.0.submitted.load(Ordering::Acquire) == binding.identity().generation().get()
         })
     }
 }
 
 struct PlotResizePending {
-    target: PlotTargetState,
-    current: Arc<AtomicBool>,
-    completed: Option<mpsc::Receiver<Result<render_pool::CompletedRenderPublication, render_pool::ResizeRenderFailure>>>,
+    target:          PlotTargetState,
+    current:         Arc<AtomicBool>,
+    completed:       Option<mpsc::Receiver<Result<render_pool::CompletedRenderPublication, render_pool::ResizeRenderFailure>>>,
     completed_ready: Arc<AtomicBool>,
-    publication: Option<render_pool::CompletedRenderPublication>,
-    admission: Option<ImageBindingRequest>,
-    failure: Option<render_pool::ResizeRenderFailure>,
+    publication:     Option<render_pool::CompletedRenderPublication>,
+    admission:       Option<ImageBindingRequest>,
+    failure:         Option<render_pool::ResizeRenderFailure>,
 }
 
 /// SPEC-HAL-296: Coordinate-authority rendering surface.
@@ -573,23 +525,23 @@ struct PlotResizePending {
 /// A shared Probe enables cross-widget coordinate feedback (hover chart →
 /// order book highlights level).
 pub struct Plot {
-    id: WidgetInternalId,
+    id:              WidgetInternalId,
     action_revision: u64,
 
     // Coordinate system
-    x_axis: Axis,
-    y_axis: Axis,
+    x_axis:     Axis,
+    y_axis:     Axis,
     view_state: ViewState,
 
     // Shared axis authorities (either, both, or neither)
-    shared_x: Option<Arc<Mutex<AxisAuthority>>>,
-    shared_y: Option<Arc<Mutex<AxisAuthority>>>,
+    shared_x:            Option<Arc<Mutex<AxisAuthority>>>,
+    shared_y:            Option<Arc<Mutex<AxisAuthority>>>,
     cached_x_generation: u64,
     cached_y_generation: u64,
 
     // Cross-widget coordinate probe
-    probe: Option<Arc<Mutex<Probe>>>,
-    market_detail_link: Option<MarketDetailLink>,
+    probe:                         Option<Arc<Mutex<Probe>>>,
+    market_detail_link:            Option<MarketDetailLink>,
     market_detail_reference_level: Option<u64>,
 
     // Pan/zoom constraints
@@ -599,25 +551,25 @@ pub struct Plot {
     pending_series: Vec<Box<dyn Series>>,
 
     // Widget state
-    focused: bool,
+    focused:    bool,
     in_capture: bool,
 
     // Interaction state
-    is_dragging: bool,
+    is_dragging:   bool,
     drag_prev_pos: Option<(f32, f32)>,
-    layout_rect: RectF,
+    layout_rect:   RectF,
 
     // Box zoom (right-click drag)
     box_zoom_active: bool,
-    box_zoom_start: Option<(f32, f32)>,
+    box_zoom_start:  Option<(f32, f32)>,
 
     /// True while Space key is held. Used for Space+scroll horizontal pan.
-    space_held: bool,
+    space_held:       bool,
     /// True when user has manually positioned Y via Space+drag.
     /// Suppresses auto_scale_y until reset (Home / double-click).
-    manual_y: bool,
+    manual_y:         bool,
     /// Y auto-scale padding fraction. Default 0.15 (15% each side).
-    y_padding: f64,
+    y_padding:        f64,
     /// Last Space press time for double-Space → reset view detection.
     last_space_press: Option<web_time::Instant>,
 
@@ -628,131 +580,131 @@ pub struct Plot {
     initial_x_span: f64,
 
     // Selection
-    pending_events: Vec<PlotSelectionEvent>,
-    object_selection: Vec<ObjectHit>,
+    pending_events:          Vec<PlotSelectionEvent>,
+    object_selection:        Vec<ObjectHit>,
     /// Anchor position for click-vs-drag disambiguation.
-    primary_down_pos: Option<(f32, f32)>,
+    primary_down_pos:        Option<(f32, f32)>,
     /// Whether Shift was held on Primary Down.
-    primary_down_shift: bool,
+    primary_down_shift:      bool,
     /// True once pointer has moved > 5px from primary_down_pos.
     drag_threshold_exceeded: bool,
     /// Active series drag state.
-    series_drag: Option<SeriesDragState>,
+    series_drag:             Option<SeriesDragState>,
 
     // GPU resources (set via with_gpu_resources)
-    gpu: Option<GpuResources>,
+    gpu:                     Option<GpuResources>,
     /// Explicit SPEC-HAL-295A admission required for WidgetTree registration.
     custom_render_admission: Option<CustomRenderAdmission>,
 
     /// Shared render pool.
-    render_pool: Option<Arc<PlotRenderPool>>,
+    render_pool:            Option<Arc<PlotRenderPool>>,
     /// Renderer wrapped in Arc<Mutex> for pool access.
-    renderer: Option<Arc<Mutex<PlotRenderer>>>,
+    renderer:               Option<Arc<Mutex<PlotRenderer>>>,
     /// Target-dependent resource identity supplied by SPEC-HAL-266A preparation.
-    target_state: Option<PlotTargetState>,
+    target_state:           Option<PlotTargetState>,
     /// Texture identity currently safe for Image emission.
-    presented_texture_id: Option<u64>,
-    mounted_plot: Option<WidgetMountToken>,
-    canonical_front: Option<PlotCanonicalFront>,
-    resize_slot: Option<Arc<render_pool::ResizeRenderSlot>>,
-    resize_pending: Option<PlotResizePending>,
+    presented_texture_id:   Option<u64>,
+    mounted_plot:           Option<WidgetMountToken>,
+    canonical_front:        Option<PlotCanonicalFront>,
+    resize_slot:            Option<Arc<render_pool::ResizeRenderSlot>>,
+    resize_pending:         Option<PlotResizePending>,
     series_data_generation: u64,
-    deferred_series_data: std::collections::BTreeMap<usize, SeriesData>,
-    retire_when_available: bool,
+    deferred_series_data:   std::collections::BTreeMap<usize, SeriesData>,
+    retire_when_available:  bool,
     /// Worker publication consumed by Update and awaiting the target cutoff.
-    completed_publication: Option<render_pool::CompletedRenderPublication>,
+    completed_publication:  Option<render_pool::CompletedRenderPublication>,
     /// Generation counter — bumped on any state change.
-    render_generation: u64,
+    render_generation:      u64,
     /// Monotonic worker-job generation, advanced only for distinct submissions.
-    submission_generation: u64,
+    submission_generation:  u64,
     /// Last state submitted to the render pool.
-    last_submission: Option<RenderSubmissionKey>,
+    last_submission:        Option<RenderSubmissionKey>,
     /// Hit-test proxies — main-thread data for interaction.
-    hit_entries: Vec<hit_proxy::HitTestEntry>,
+    hit_entries:            Vec<hit_proxy::HitTestEntry>,
     /// Texture dimensions (needed on main thread for transforms).
-    texture_width: u32,
-    texture_height: u32,
+    texture_width:          u32,
+    texture_height:         u32,
     /// Immutable labels committed with the last published front.
-    presented_labels: Option<Arc<render_pool::PresentedPlotLabels>>,
+    presented_labels:       Option<Arc<render_pool::PresentedPlotLabels>>,
     /// Completed worker frame waiting for UI-thread texture/link presentation.
-    completed_render: Arc<Mutex<Option<render_pool::CompletedRenderPublication>>>,
+    completed_render:       Arc<Mutex<Option<render_pool::CompletedRenderPublication>>>,
 
     // Crosshair + box selection (input state — stays on Plot)
     crosshair_pos: Option<(f32, f32)>,
     box_selection: Option<(f32, f32, f32, f32)>,
 
     // Offscreen texture identity
-    texture_id: u64,
+    texture_id:      u64,
     gpu_initialized: bool,
 
     /// Axis label configuration. None = labels disabled.
     label_config: Option<LabelConfig>,
 
     /// Data update channel. Consumer sends DataUpdate messages.
-    data_rx: Option<crossbeam_channel::Receiver<DataUpdate>>,
+    data_rx:               Option<crossbeam_channel::Receiver<DataUpdate>>,
     /// Explicit construction-time override for the live-channel follow default.
     initial_follow_latest: Option<bool>,
 
     /// SPEC-HAL-299: Persistent price level markers.
-    price_levels: Vec<PriceLevel>,
+    price_levels:               Vec<PriceLevel>,
     /// Pending price level events.
-    pending_level_events: Vec<PriceLevelEvent>,
+    pending_level_events:       Vec<PriceLevelEvent>,
     /// Currently hovered price level ID (for hover enter/leave).
-    hovered_level: Option<u64>,
+    hovered_level:              Option<u64>,
     /// Active price level drag state.
-    level_drag: Option<LevelDragState>,
+    level_drag:                 Option<LevelDragState>,
     /// Snap function for price level drag (quantize to tick size).
-    level_snap_fn: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
+    level_snap_fn:              Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
     /// SPEC-HAL-299 §9: Freestanding tags at world coordinates.
-    tags: Vec<PlotTag>,
+    tags:                       Vec<PlotTag>,
     /// SPEC-HAL-299 §17: Highlighted zones at world coordinates.
-    regions: Vec<PlotRegion>,
+    regions:                    Vec<PlotRegion>,
     /// Circle markers at world coordinates.
-    circles: Vec<PlotCircle>,
+    circles:                    Vec<PlotCircle>,
     /// Pending circle events.
-    pending_circle_events: Vec<PlotCircleEvent>,
+    pending_circle_events:      Vec<PlotCircleEvent>,
     /// Currently hovered circle ID.
-    hovered_circle: Option<u64>,
+    hovered_circle:             Option<u64>,
     /// Line markers between world-coordinate points.
-    lines: Vec<PlotLine>,
+    lines:                      Vec<PlotLine>,
     /// Pending line events.
-    pending_line_events: Vec<PlotLineEvent>,
+    pending_line_events:        Vec<PlotLineEvent>,
     /// Currently hovered line ID.
-    hovered_line: Option<u64>,
+    hovered_line:               Option<u64>,
     /// Bezier curve markers.
-    beziers: Vec<PlotBezier>,
+    beziers:                    Vec<PlotBezier>,
     /// Pending Bezier events.
-    pending_bezier_events: Vec<PlotBezierEvent>,
+    pending_bezier_events:      Vec<PlotBezierEvent>,
     /// Currently hovered Bezier ID.
-    hovered_bezier: Option<u64>,
+    hovered_bezier:             Option<u64>,
     /// Styled path markers (temporal links).
-    styled_paths: Vec<PlotStyledPath>,
+    styled_paths:               Vec<PlotStyledPath>,
     /// Pending styled path events.
     pending_styled_path_events: Vec<PlotStyledPathEvent>,
     /// Currently hovered styled path ID.
-    hovered_styled_path: Option<u64>,
+    hovered_styled_path:        Option<u64>,
     /// Path markers (uniform-style polylines).
-    paths: Vec<PlotPath>,
+    paths:                      Vec<PlotPath>,
     /// Pending path events.
-    pending_path_events: Vec<PlotPathEvent>,
+    pending_path_events:        Vec<PlotPathEvent>,
     /// Currently hovered path ID.
-    hovered_path: Option<u64>,
+    hovered_path:               Option<u64>,
     /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
-    tools: Vec<Box<dyn PlotTool>>,
+    tools:                      Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
-    active_tool_index: usize,
+    active_tool_index:          usize,
     /// Whether a tool gesture is in progress (tool claimed Down).
-    tool_gesture_active: bool,
+    tool_gesture_active:        bool,
     /// Pending tool outputs for consumer polling.
-    pending_tool_outputs: Vec<ToolOutput>,
+    pending_tool_outputs:       Vec<ToolOutput>,
     /// Chart title/info lines displayed top-left. Always visible.
-    chart_info: Vec<String>,
+    chart_info:                 Vec<String>,
     /// Pending order book events for consumer polling.
-    pending_book_events: Vec<series::depth::BookEvent>,
+    pending_book_events:        Vec<series::depth::BookEvent>,
     /// Plot color scheme (background, grid, crosshair, etc.).
-    pub color_scheme: PlotColorScheme,
-    color_source: PlotColorSource,
-    last_theme_scheme: PlotColorScheme,
+    pub color_scheme:           PlotColorScheme,
+    color_source:               PlotColorSource,
+    last_theme_scheme:          PlotColorScheme,
     label_colors_follow_scheme: bool,
 }
 
@@ -764,11 +716,7 @@ const LIVE_FOLLOW_REARM_TOLERANCE_FRACTION: f64 = 0.05;
 pub(crate) fn chart_info_overlay_rect(viewport_rect: RectF) -> RectF {
     resolve_spatial_overlay_rect(
         viewport_rect,
-        SpatialOverlayPlan::anchored(
-            SpatialOverlayAnchor::TopLeft,
-            RectF::new(0.0, 0.0, 0.0, 0.0),
-            CHART_INFO_EDGE_PADDING,
-        ),
+        SpatialOverlayPlan::anchored(SpatialOverlayAnchor::TopLeft, RectF::new(0.0, 0.0, 0.0, 0.0), CHART_INFO_EDGE_PADDING),
     )
 }
 
@@ -971,11 +919,7 @@ impl Plot {
         let Some(level_id) = self.market_detail_reference_level else {
             return false;
         };
-        let Some(level) = self
-            .price_levels
-            .iter_mut()
-            .find(|level| level.id == level_id)
-        else {
+        let Some(level) = self.price_levels.iter_mut().find(|level| level.id == level_id) else {
             return false;
         };
         if level.display_y == level.y {
@@ -991,16 +935,11 @@ impl Plot {
     }
 
     fn market_detail_reference_line(&self) -> Option<MarketDetailReferenceLine> {
-        self.market_detail_price_level()
-            .map(|level| MarketDetailReferenceLine {
-                price: level.display_y,
-                color: self.resolve_default_color(
-                    level.color,
-                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
-                    self.color_scheme.annotation_neutral,
-                ),
-                line_style: level.line_style,
-            })
+        self.market_detail_price_level().map(|level| MarketDetailReferenceLine {
+            price:      level.display_y,
+            color:      self.resolve_default_color(level.color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8), self.color_scheme.annotation_neutral),
+            line_style: level.line_style,
+        })
     }
 
     fn sync_market_detail_reference_line(&self) {
@@ -1026,9 +965,7 @@ impl Plot {
     /// Get the texture ID for this Plot. The consumer must register
     /// the offscreen texture with WgpuRenderer using this ID.
     pub fn texture_id(&self) -> u64 {
-        self.target_state
-            .map(|target| target.texture_id)
-            .unwrap_or(self.texture_id)
+        self.target_state.map(|target| target.texture_id).unwrap_or(self.texture_id)
     }
 
     /// Get a reference to the offscreen texture for registration.
@@ -1084,9 +1021,9 @@ impl Plot {
     /// Set axis label configuration. None disables labels entirely.
     pub fn with_label_config(mut self, config: Option<LabelConfig>) -> Self {
         let defaults = LabelConfig::default();
-        self.label_colors_follow_scheme = config.as_ref().is_some_and(|config| {
-            config.color == defaults.color && config.bg_color == defaults.bg_color
-        });
+        self.label_colors_follow_scheme = config
+            .as_ref()
+            .is_some_and(|config| config.color == defaults.color && config.bg_color == defaults.bg_color);
         self.label_config = config;
         if self.label_colors_follow_scheme {
             if let Some(config) = &mut self.label_config {
@@ -1144,9 +1081,7 @@ impl Plot {
     }
 
     fn sync_color_scheme(&mut self, theme: &crate::core::theme::Theme) -> bool {
-        if self.color_source == PlotColorSource::Theme
-            && self.color_scheme != self.last_theme_scheme
-        {
+        if self.color_source == PlotColorSource::Theme && self.color_scheme != self.last_theme_scheme {
             self.color_source = PlotColorSource::Explicit;
             self.apply_color_scheme_dependents();
             self.render_generation += 1;
@@ -1175,11 +1110,7 @@ impl Plot {
         legacy_default: crate::core::paint::Color,
         themed_default: crate::core::paint::Color,
     ) -> crate::core::paint::Color {
-        if color == legacy_default {
-            themed_default
-        } else {
-            color
-        }
+        if color == legacy_default { themed_default } else { color }
     }
 
     #[cfg(test)]
@@ -1195,17 +1126,9 @@ impl Plot {
     }
 
     #[cfg(test)]
-    pub(crate) fn target_resource_for_test(
-        &self,
-    ) -> Option<(crate::compositor::SurfaceId, PhysicalExtent, u32, bool)> {
-        self.target_state.map(|target| {
-            (
-                target.resource_key.surface_id,
-                target.resource_key.physical_render_extent,
-                target.resource_key.scale_factor_bits,
-                target.active,
-            )
-        })
+    pub(crate) fn target_resource_for_test(&self) -> Option<(crate::compositor::SurfaceId, PhysicalExtent, u32, bool)> {
+        self.target_state
+            .map(|target| (target.resource_key.surface_id, target.resource_key.physical_render_extent, target.resource_key.scale_factor_bits, target.active))
     }
 
     #[cfg(test)]
@@ -1215,10 +1138,9 @@ impl Plot {
 
     #[cfg(test)]
     pub(crate) fn plot_worker_ready_for_test(&self) -> bool {
-        self.resize_pending.as_ref().map_or_else(
-            || self.completed_render.try_lock().is_ok_and(|ready| ready.is_some()),
-            |pending| pending.completed_ready.load(Ordering::Acquire),
-        )
+        self.resize_pending
+            .as_ref()
+            .map_or_else(|| self.completed_render.try_lock().is_ok_and(|ready| ready.is_some()), |pending| pending.completed_ready.load(Ordering::Acquire))
     }
 
     #[cfg(test)]
@@ -1239,19 +1161,12 @@ impl Plot {
 
     #[cfg(test)]
     pub(crate) fn price_level_display_y_for_test(&self, id: u64) -> Option<f64> {
-        self.price_levels
-            .iter()
-            .find(|level| level.id == id)
-            .map(|level| level.display_y)
+        self.price_levels.iter().find(|level| level.id == id).map(|level| level.display_y)
     }
 
     #[cfg(test)]
-    pub(crate) fn label_colors_for_test(
-        &self,
-    ) -> Option<(crate::core::paint::Color, crate::core::paint::Color)> {
-        self.label_config
-            .as_ref()
-            .map(|config| (config.color, config.bg_color))
+    pub(crate) fn label_colors_for_test(&self) -> Option<(crate::core::paint::Color, crate::core::paint::Color)> {
+        self.label_config.as_ref().map(|config| (config.color, config.bg_color))
     }
 
     /// Auto-scale Y axis to fit visible data across all series.
@@ -1270,9 +1185,7 @@ impl Plot {
             if !entry.meta.contributes_to_y_autoscale {
                 continue;
             }
-            if let Some((s_lo, s_hi)) =
-                entry.data_y_range(self.view_state.x_min, self.view_state.x_max)
-            {
+            if let Some((s_lo, s_hi)) = entry.data_y_range(self.view_state.x_min, self.view_state.x_max) {
                 if self.y_axis.kind == AxisKind::Log {
                     if s_hi <= 0.0 {
                         continue;
@@ -1308,8 +1221,7 @@ impl Plot {
     pub fn clear_selection(&mut self) {
         if !self.object_selection.is_empty() {
             self.object_selection.clear();
-            self.pending_events
-                .push(PlotSelectionEvent::SelectionCleared);
+            self.pending_events.push(PlotSelectionEvent::SelectionCleared);
         }
     }
 
@@ -1327,9 +1239,9 @@ impl Plot {
         // GPU preparation, which may be delayed or remain inactive.
         self.hit_entries.push(hit_proxy::HitTestEntry {
             proxy: series.hit_proxy(),
-            meta: hit_proxy::SeriesMeta {
-                interaction: series.interaction(),
-                z_order: series.z_order(),
+            meta:  hit_proxy::SeriesMeta {
+                interaction:                series.interaction(),
+                z_order:                    series.z_order(),
                 contributes_to_y_autoscale: series.contributes_to_y_autoscale(),
             },
         });
@@ -1366,16 +1278,12 @@ impl Plot {
             .map(|(i, c)| {
                 let idx = i as u64;
 
-                let mut z1 = idx
-                    .wrapping_mul(0x9E3779B97F4A7C15)
-                    .wrapping_add(0x6A09E667F3BCC908);
+                let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
                 z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z1 = z1 ^ (z1 >> 31);
 
-                let mut z2 = idx
-                    .wrapping_mul(0x517CC1B727220A95)
-                    .wrapping_add(0x9E3779B97F4A7C15);
+                let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
                 z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z2 = z2 ^ (z2 >> 31);
@@ -1384,17 +1292,13 @@ impl Plot {
                 let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
 
                 let vol = 0.1 + rand_vol * 0.9;
-                let buy_ratio = if c.is_up {
-                    0.4 + rand_ratio * 0.5
-                } else {
-                    0.1 + rand_ratio * 0.5
-                };
+                let buy_ratio = if c.is_up { 0.4 + rand_ratio * 0.5 } else { 0.1 + rand_ratio * 0.5 };
 
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 (
                     BarPoint {
-                        x: mid_x,
-                        y: vol,
+                        x:     mid_x,
+                        y:     vol,
                         color: None,
                     },
                     buy_ratio as f32,
@@ -1464,8 +1368,7 @@ impl Plot {
 
     /// Remove all price levels in a group.
     pub fn remove_price_level_group(&mut self, group: &str) {
-        self.price_levels
-            .retain(|l| l.group.as_deref() != Some(group));
+        self.price_levels.retain(|l| l.group.as_deref() != Some(group));
         self.sync_market_detail_reference_line();
         self.render_generation += 1;
     }
@@ -1690,8 +1593,7 @@ impl Plot {
     }
 
     pub fn remove_styled_path_group(&mut self, group: &str) {
-        self.styled_paths
-            .retain(|p| p.group.as_deref() != Some(group));
+        self.styled_paths.retain(|p| p.group.as_deref() != Some(group));
         self.render_generation += 1;
     }
 
@@ -1768,11 +1670,7 @@ impl Plot {
             let y_px = transform.y_to_px(level.display_y);
             if !level.tag.is_empty() && y_px >= 0.0 && y_px <= h {
                 let t_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
-                let tx = if matches!(level.tag_side, TagSide::Right) {
-                    w - tag_w
-                } else {
-                    0.0
-                };
+                let tx = if matches!(level.tag_side, TagSide::Right) { w - tag_w } else { 0.0 };
                 rects.push(RectF::new(tx, y_px - t_h / 2.0, tag_w, t_h));
             }
         }
@@ -1835,9 +1733,7 @@ impl Plot {
         let mut renderer = match renderer.as_ref().map(|renderer| renderer.try_lock()) {
             Some(Ok(renderer)) => Some(renderer),
             Some(Err(std::sync::TryLockError::WouldBlock)) => {
-                if series_index < self.hit_entries.len()
-                    && !matches!(data, SeriesData::BookUpdate(_))
-                {
+                if series_index < self.hit_entries.len() && !matches!(data, SeriesData::BookUpdate(_)) {
                     self.deferred_series_data.insert(series_index, data);
                 }
                 return;
@@ -1851,21 +1747,14 @@ impl Plot {
         }
     }
 
-    fn apply_series_data(
-        &mut self,
-        series_index: usize,
-        data: SeriesData,
-        renderer: Option<&mut PlotRenderer>,
-    ) {
+    fn apply_series_data(&mut self, series_index: usize, data: SeriesData, renderer: Option<&mut PlotRenderer>) {
         let series = if let Some(entry) = self.hit_entries.get_mut(series_index) {
             entry.proxy = match &data {
-                series::SeriesData::Candles(c) => {
-                    hit_proxy::HitProxy::Candle { candles: c.clone() }
-                }
+                series::SeriesData::Candles(c) => hit_proxy::HitProxy::Candle { candles: c.clone() },
                 series::SeriesData::Lines(p) => hit_proxy::HitProxy::Line { points: p.clone() },
                 series::SeriesData::Bars(p) => hit_proxy::HitProxy::Bar { points: p.clone() },
                 series::SeriesData::Circles(p) => hit_proxy::HitProxy::Circles {
-                    circles: p.clone(),
+                    circles:        p.clone(),
                     default_radius: 4.0,
                 },
                 series::SeriesData::BookUpdate(_) => return,
@@ -1885,11 +1774,7 @@ impl Plot {
         self.render_generation += 1;
     }
 
-    fn series_for_channel_update<'a>(
-        &'a mut self,
-        renderer: Option<&'a mut PlotRenderer>,
-        series_index: usize,
-    ) -> Option<&'a mut Box<dyn Series>> {
+    fn series_for_channel_update<'a>(&'a mut self, renderer: Option<&'a mut PlotRenderer>, series_index: usize) -> Option<&'a mut Box<dyn Series>> {
         // The queued update belongs to the series even before its first GPU target.
         let series = match renderer {
             Some(renderer) => renderer.series_mut(),
@@ -1901,10 +1786,7 @@ impl Plot {
     /// Apply a single DataUpdate from the data channel.
     fn apply_data_update(&mut self, update: DataUpdate, mut renderer: Option<&mut PlotRenderer>) {
         match update {
-            DataUpdate::UpdateLastCandle {
-                series_index,
-                candle,
-            } => {
+            DataUpdate::UpdateLastCandle { series_index, candle } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Candle { ref mut candles } = entry.proxy {
                         if let Some(last) = candles.last_mut() {
@@ -1912,46 +1794,29 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.update_last(Box::new(candle));
                 }
             }
-            DataUpdate::AppendCandle {
-                series_index,
-                candle,
-            } => {
+            DataUpdate::AppendCandle { series_index, candle } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Candle { ref mut candles } = entry.proxy {
                         candles.push(candle.clone());
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.append_data(Box::new(candle));
                 }
             }
-            DataUpdate::ReplaceCandles {
-                series_index,
-                candles,
-            } => {
+            DataUpdate::ReplaceCandles { series_index, candles } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    entry.proxy = hit_proxy::HitProxy::Candle {
-                        candles: candles.clone(),
-                    };
+                    entry.proxy = hit_proxy::HitProxy::Candle { candles: candles.clone() };
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.apply_data(&series::SeriesData::Candles(candles));
                 }
             }
-            DataUpdate::UpdateLastLinePoint {
-                series_index,
-                point,
-            } => {
+            DataUpdate::UpdateLastLinePoint { series_index, point } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Line { ref mut points } = entry.proxy {
                         if let Some(last) = points.last_mut() {
@@ -1959,46 +1824,29 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.update_last(Box::new(point));
                 }
             }
-            DataUpdate::AppendLinePoint {
-                series_index,
-                point,
-            } => {
+            DataUpdate::AppendLinePoint { series_index, point } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Line { ref mut points } = entry.proxy {
                         points.push(point);
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.append_data(Box::new(point));
                 }
             }
-            DataUpdate::ReplaceLinePoints {
-                series_index,
-                points,
-            } => {
+            DataUpdate::ReplaceLinePoints { series_index, points } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    entry.proxy = hit_proxy::HitProxy::Line {
-                        points: points.clone(),
-                    };
+                    entry.proxy = hit_proxy::HitProxy::Line { points: points.clone() };
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.apply_data(&series::SeriesData::Lines(points));
                 }
             }
-            DataUpdate::UpdateLastBarPoint {
-                series_index,
-                point,
-            } => {
+            DataUpdate::UpdateLastBarPoint { series_index, point } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Bar { ref mut points } = entry.proxy {
                         if let Some(last) = points.last_mut() {
@@ -2006,99 +1854,63 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.update_last(Box::new(point));
                 }
             }
-            DataUpdate::AppendBarPoint {
-                series_index,
-                point,
-            } => {
+            DataUpdate::AppendBarPoint { series_index, point } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Bar { ref mut points } = entry.proxy {
                         points.push(point);
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.append_data(Box::new(point));
                 }
             }
-            DataUpdate::ReplaceBarPoints {
-                series_index,
-                points,
-            } => {
+            DataUpdate::ReplaceBarPoints { series_index, points } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    entry.proxy = hit_proxy::HitProxy::Bar {
-                        points: points.clone(),
-                    };
+                    entry.proxy = hit_proxy::HitProxy::Bar { points: points.clone() };
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.apply_data(&series::SeriesData::Bars(points));
                 }
             }
-            DataUpdate::UpdateLastCircle {
-                series_index,
-                circle,
-            } => {
+            DataUpdate::UpdateLastCircle { series_index, circle } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Circles {
-                        ref mut circles, ..
-                    } = entry.proxy
-                    {
+                    if let hit_proxy::HitProxy::Circles { ref mut circles, .. } = entry.proxy {
                         if let Some(last) = circles.last_mut() {
                             *last = circle;
                         }
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.update_last(Box::new(circle));
                 }
             }
-            DataUpdate::AppendCircle {
-                series_index,
-                circle,
-            } => {
+            DataUpdate::AppendCircle { series_index, circle } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Circles {
-                        ref mut circles, ..
-                    } = entry.proxy
-                    {
+                    if let hit_proxy::HitProxy::Circles { ref mut circles, .. } = entry.proxy {
                         circles.push(circle);
                     }
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.append_data(Box::new(circle));
                 }
             }
-            DataUpdate::ReplaceCircles {
-                series_index,
-                circles,
-            } => {
+            DataUpdate::ReplaceCircles { series_index, circles } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    let default_radius =
-                        if let hit_proxy::HitProxy::Circles { default_radius, .. } = &entry.proxy {
-                            *default_radius
-                        } else {
-                            4.0
-                        };
+                    let default_radius = if let hit_proxy::HitProxy::Circles { default_radius, .. } = &entry.proxy {
+                        *default_radius
+                    } else {
+                        4.0
+                    };
                     entry.proxy = hit_proxy::HitProxy::Circles {
                         circles: circles.clone(),
                         default_radius,
                     };
                 }
-                if let Some(series) =
-                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
-                {
+                if let Some(series) = self.series_for_channel_update(renderer.as_deref_mut(), series_index) {
                     series.apply_data(&series::SeriesData::Circles(circles));
                 }
             }
@@ -2185,45 +1997,29 @@ impl Plot {
             }
             DataUpdate::BookBids { series_index, bids } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Depth {
-                        bids: ref mut proxy_bids,
-                        ..
-                    } = entry.proxy
-                    {
+                    if let hit_proxy::HitProxy::Depth { bids: ref mut proxy_bids, .. } = entry.proxy {
                         *proxy_bids = bids.levels.clone();
                     }
                 }
                 if let Some(renderer) = renderer.as_deref_mut() {
                     if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                        s.apply_data(&series::SeriesData::BookUpdate(
-                            series::BookUpdateKind::Bids(bids),
-                        ));
+                        s.apply_data(&series::SeriesData::BookUpdate(series::BookUpdateKind::Bids(bids)));
                     }
                 }
             }
             DataUpdate::BookAsks { series_index, asks } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Depth {
-                        asks: ref mut proxy_asks,
-                        ..
-                    } = entry.proxy
-                    {
+                    if let hit_proxy::HitProxy::Depth { asks: ref mut proxy_asks, .. } = entry.proxy {
                         *proxy_asks = asks.levels.clone();
                     }
                 }
                 if let Some(renderer) = renderer.as_deref_mut() {
                     if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                        s.apply_data(&series::SeriesData::BookUpdate(
-                            series::BookUpdateKind::Asks(asks),
-                        ));
+                        s.apply_data(&series::SeriesData::BookUpdate(series::BookUpdateKind::Asks(asks)));
                     }
                 }
             }
-            DataUpdate::BookSnapshot {
-                series_index,
-                bids,
-                asks,
-            } => {
+            DataUpdate::BookSnapshot { series_index, bids, asks } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Depth {
                         bids: ref mut proxy_bids,
@@ -2237,9 +2033,7 @@ impl Plot {
                 }
                 if let Some(renderer) = renderer.as_deref_mut() {
                     if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                        s.apply_data(&series::SeriesData::BookUpdate(
-                            series::BookUpdateKind::Snapshot { bids, asks },
-                        ));
+                        s.apply_data(&series::SeriesData::BookUpdate(series::BookUpdateKind::Snapshot { bids, asks }));
                     }
                 }
             }
@@ -2261,32 +2055,13 @@ impl Plot {
         self.transform_from_view_state(&self.view_state, width_px, height_px)
     }
 
-    fn transform_from_view_state(
-        &self,
-        view_state: &ViewState,
-        width_px: f32,
-        height_px: f32,
-    ) -> Transform {
-        Transform::from_view_state_with_axes(
-            view_state,
-            width_px,
-            height_px,
-            self.x_axis.kind,
-            self.y_axis.kind,
-        )
+    fn transform_from_view_state(&self, view_state: &ViewState, width_px: f32, height_px: f32) -> Transform {
+        Transform::from_view_state_with_axes(view_state, width_px, height_px, self.x_axis.kind, self.y_axis.kind)
     }
 
     fn ensure_log_axis_domains(&mut self) {
-        Self::ensure_positive_domain(
-            self.x_axis.kind,
-            &mut self.view_state.x_min,
-            &mut self.view_state.x_max,
-        );
-        Self::ensure_positive_domain(
-            self.y_axis.kind,
-            &mut self.view_state.y_min,
-            &mut self.view_state.y_max,
-        );
+        Self::ensure_positive_domain(self.x_axis.kind, &mut self.view_state.x_min, &mut self.view_state.x_max);
+        Self::ensure_positive_domain(self.y_axis.kind, &mut self.view_state.y_min, &mut self.view_state.y_max);
     }
 
     fn ensure_positive_domain(kind: AxisKind, min: &mut f64, max: &mut f64) {
@@ -2328,8 +2103,7 @@ impl Plot {
             self.texture_height = height;
         } else {
             let series = std::mem::take(&mut self.pending_series);
-            let Ok(plot_renderer) = PlotRenderer::new(gpu, width, height, series, self.texture_id)
-            else {
+            let Ok(plot_renderer) = PlotRenderer::new(gpu, width, height, series, self.texture_id) else {
                 return;
             };
 
@@ -2359,11 +2133,7 @@ impl Plot {
         if self.resize_pending.is_some() {
             return false;
         }
-        let completed = self
-            .completed_render
-            .try_lock()
-            .ok()
-            .and_then(|mut completed| completed.take());
+        let completed = self.completed_render.try_lock().ok().and_then(|mut completed| completed.take());
         let Some(completed) = completed else {
             return false;
         };
@@ -2376,11 +2146,7 @@ impl Plot {
     }
 
     fn publish_completed_front(&mut self) -> bool {
-        let Some(generation) = self
-            .completed_publication
-            .as_ref()
-            .map(|frame| frame.generation)
-        else {
+        let Some(generation) = self.completed_publication.as_ref().map(|frame| frame.generation) else {
             return false;
         };
         let texture_id = match self.target_state {
@@ -2399,10 +2165,7 @@ impl Plot {
         }
         match renderer.present_pending_frame() {
             Ok(true) => {
-                self.completed_publication
-                    .take()
-                    .unwrap()
-                    .publish(&mut self.presented_labels);
+                self.completed_publication.take().unwrap().publish(&mut self.presented_labels);
                 self.presented_texture_id = Some(texture_id);
                 true
             }
@@ -2437,19 +2200,9 @@ impl Plot {
             return false;
         }
         self.last_submission = Some(submission);
-        self.submission_generation = self
-            .submission_generation
-            .checked_add(1)
-            .expect("Plot render generation exhausted");
+        self.submission_generation = self.submission_generation.checked_add(1).expect("Plot render generation exhausted");
         let (params, market_detail_publication) = self.render_request(scale_factor);
-        pool.submit(
-            renderer,
-            params,
-            self.submission_generation,
-            series_generation,
-            self.completed_render.clone(),
-            market_detail_publication,
-        );
+        pool.submit(renderer, params, self.submission_generation, series_generation, self.completed_render.clone(), market_detail_publication);
         true
     }
 
@@ -2460,10 +2213,7 @@ impl Plot {
             .and_then(|probe| probe.lock().ok().map(|probe| probe.generation()))
             .unwrap_or(0);
         let selection_signature = self.object_selection.iter().fold(0_u64, |hash, selection| {
-            hash.rotate_left(9)
-                ^ selection.series_index as u64
-                ^ selection.world_x.to_bits().rotate_left(21)
-                ^ selection.world_y.to_bits().rotate_left(43)
+            hash.rotate_left(9) ^ selection.series_index as u64 ^ selection.world_x.to_bits().rotate_left(21) ^ selection.world_y.to_bits().rotate_left(43)
         });
         RenderSubmissionKey {
             state_generation: self.render_generation,
@@ -2482,16 +2232,7 @@ impl Plot {
         }
     }
 
-    fn render_request(
-        &self,
-        sf: f32,
-    ) -> (
-        RenderParams,
-        Option<(
-            MarketDetailLink,
-            Option<market_detail::MarketDetailReferenceLine>,
-        )>,
-    ) {
+    fn render_request(&self, sf: f32) -> (RenderParams, Option<(MarketDetailLink, Option<market_detail::MarketDetailReferenceLine>)>) {
         let w = self.texture_width as f32;
         let h = self.texture_height as f32;
         let crosshair_suppressed = self.is_crosshair_suppressed();
@@ -2526,17 +2267,11 @@ impl Plot {
         let params = RenderParams {
             view_state: self.view_state.clone(),
             reference_tag: self.market_detail_price_level().cloned().map(|mut level| {
-                let dimmed_color = self.resolve_default_color(
-                    level.color,
-                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
-                    self.color_scheme.annotation_neutral,
-                );
+                let dimmed_color =
+                    self.resolve_default_color(level.color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8), self.color_scheme.annotation_neutral);
                 for line in &mut level.tag {
-                    line.color.get_or_insert(if line.dimmed {
-                        dimmed_color
-                    } else {
-                        self.color_scheme.annotation_text
-                    });
+                    line.color
+                        .get_or_insert(if line.dimmed { dimmed_color } else { self.color_scheme.annotation_text });
                 }
                 level
             }),
@@ -2558,10 +2293,7 @@ impl Plot {
             path_vertices,
             color_scheme: self.color_scheme.clone(),
         };
-        let market_detail_publication = self
-            .market_detail_link
-            .clone()
-            .map(|link| (link, self.market_detail_reference_line()));
+        let market_detail_publication = self.market_detail_link.clone().map(|link| (link, self.market_detail_reference_line()));
 
         (params, market_detail_publication)
     }
@@ -2602,11 +2334,7 @@ impl Plot {
     }
 
     fn publish_canonical_front(&mut self, target: PlotTargetState) -> bool {
-        let Some(generation) = self
-            .completed_publication
-            .as_ref()
-            .map(|frame| frame.generation)
-        else {
+        let Some(generation) = self.completed_publication.as_ref().map(|frame| frame.generation) else {
             return false;
         };
         let Some(renderer) = self.renderer.as_ref() else { return false };
@@ -2624,15 +2352,12 @@ impl Plot {
                 }
                 self.withdraw_canonical_front();
                 self.canonical_front = Some(PlotCanonicalFront {
-                    witness: PlotFrontWitness::new(target.texture_id, current, None),
+                    witness:           PlotFrontWitness::new(target.texture_id, current, None),
                     render_generation: generation,
-                    admission: Some(admission),
-                    binding: None,
+                    admission:         Some(admission),
+                    binding:           None,
                 });
-                self.completed_publication
-                    .take()
-                    .unwrap()
-                    .publish(&mut self.presented_labels);
+                self.completed_publication.take().unwrap().publish(&mut self.presented_labels);
                 self.presented_texture_id = Some(target.texture_id);
                 true
             }
@@ -2655,11 +2380,7 @@ impl Plot {
                 Err(error) => return self.refuse_resize_front(error),
             }
         }
-        if let Some(error) = front
-            .binding
-            .as_ref()
-            .and_then(|binding| binding.availability().err())
-        {
+        if let Some(error) = front.binding.as_ref().and_then(|binding| binding.availability().err()) {
             return self.refuse_resize_front(error);
         }
         if let Some(renderer) = &self.renderer
@@ -2685,11 +2406,7 @@ impl Plot {
 
     fn prepare_resize_front(&mut self, target: PlotTargetState, resource_changed: bool) -> bool {
         use render_pool::{ResizeRenderFailure, ResizeRenderJob, ResizeRenderSlot};
-        if let Some(failure) = self
-            .gpu
-            .as_ref()
-            .and_then(|gpu| gpu.observe_device_lifetime().failure())
-        {
+        if let Some(failure) = self.gpu.as_ref().and_then(|gpu| gpu.observe_device_lifetime().failure()) {
             return self.refuse_resize_front(ResizeRenderFailure::Device(failure));
         }
         let extent = target.resource_key.physical_render_extent;
@@ -2697,10 +2414,7 @@ impl Plot {
         self.texture_height = extent.height;
         let scale = f32::from_bits(target.resource_key.scale_factor_bits);
         let submission = self.render_submission_key(scale);
-        let needs_job = self
-            .resize_pending
-            .as_ref()
-            .is_none_or(|pending| pending.target != target)
+        let needs_job = self.resize_pending.as_ref().is_none_or(|pending| pending.target != target)
             || resource_changed
             || self.last_submission.as_ref() != Some(&submission);
         self.target_state = Some(target);
@@ -2709,26 +2423,15 @@ impl Plot {
             self.withdraw_canonical_front();
             self.clear_completed_render();
             self.presented_texture_id = None;
-            let (Some(pool), Some(renderer), Some(gpu)) =
-                (&self.render_pool, &self.renderer, &self.gpu)
-            else {
+            let (Some(pool), Some(renderer), Some(gpu)) = (&self.render_pool, &self.renderer, &self.gpu) else {
                 return self.refuse_resize_front(ResizeRenderFailure::PoolClosed);
             };
-            if self
-                .resize_slot
-                .as_ref()
-                .is_some_and(|slot| slot.abandoned())
-            {
+            if self.resize_slot.as_ref().is_some_and(|slot| slot.abandoned()) {
                 self.resize_slot = None;
             }
             let slot = self
                 .resize_slot
-                .get_or_insert_with(|| {
-                    Arc::new(ResizeRenderSlot::new(
-                        renderer.clone(),
-                        gpu.image_admission.clone(),
-                    ))
-                })
+                .get_or_insert_with(|| Arc::new(ResizeRenderSlot::new(renderer.clone(), gpu.image_admission.clone())))
                 .clone();
             let (params, market_detail_publication) = self.render_request(scale);
             let (sender, receiver) = mpsc::channel();
@@ -2767,10 +2470,7 @@ impl Plot {
             return true;
         }
 
-        let pending = self
-            .resize_pending
-            .as_mut()
-            .expect("current Plot replacement");
+        let pending = self.resize_pending.as_mut().expect("current Plot replacement");
         if let Some(error) = pending.failure.take() {
             return self.refuse_resize_front(error);
         }
@@ -2780,10 +2480,11 @@ impl Plot {
                 return self.refuse_resize_front(ResizeRenderFailure::RendererPoisoned);
             };
             let request = match renderer.try_lock() {
-                Ok(renderer) if renderer.last_rendered_generation() == publication.generation
-                    && renderer.series_data_generation() == self.series_data_generation =>
-                    renderer.request_pending_plot_front(pending.current.clone())
-                        .map_err(ResizeRenderFailure::Pass),
+                Ok(renderer)
+                    if renderer.last_rendered_generation() == publication.generation && renderer.series_data_generation() == self.series_data_generation =>
+                {
+                    renderer.request_pending_plot_front(pending.current.clone()).map_err(ResizeRenderFailure::Pass)
+                }
                 Ok(_) => Err(ResizeRenderFailure::SourceChanged),
                 Err(std::sync::TryLockError::WouldBlock) => return false,
                 Err(std::sync::TryLockError::Poisoned(_)) => Err(ResizeRenderFailure::RendererPoisoned),
@@ -2807,9 +2508,7 @@ impl Plot {
         if let Err(error) = binding.availability() {
             return self.refuse_resize_front(error);
         }
-        if binding.identity().texture_id() != target.texture_id
-            || publication.generation != self.submission_generation
-        {
+        if binding.identity().texture_id() != target.texture_id || publication.generation != self.submission_generation {
             return self.refuse_resize_front(ResizeRenderFailure::SourceChanged);
         }
         let mut pending = self.resize_pending.take().unwrap();
@@ -2818,14 +2517,10 @@ impl Plot {
         publication.publish(&mut self.presented_labels);
         self.presented_texture_id = Some(target.texture_id);
         self.canonical_front = Some(PlotCanonicalFront {
-            witness: PlotFrontWitness::new(
-                target.texture_id,
-                pending.current,
-                Some(binding.clone()),
-            ),
+            witness:           PlotFrontWitness::new(target.texture_id, pending.current, Some(binding.clone())),
             render_generation: self.submission_generation,
-            admission: None,
-            binding: Some(binding),
+            admission:         None,
+            binding:           Some(binding),
         });
         self.retire_when_available = false;
         self.observe_canonical_front();
@@ -2844,15 +2539,11 @@ impl Plot {
             let Ok(mut renderer) = renderer.try_lock() else {
                 return false;
             };
-            let same_surface = self
-                .target_state
-                .is_some_and(|state| state.resource_key.surface_id == key.surface_id);
+            let same_surface = self.target_state.is_some_and(|state| state.resource_key.surface_id == key.surface_id);
             if same_surface {
                 renderer.resize_unpublished(width, height).is_ok()
             } else {
-                renderer
-                    .retarget_unpublished(texture_id, width, height)
-                    .is_ok()
+                renderer.retarget_unpublished(texture_id, width, height).is_ok()
             }
         } else {
             let series = std::mem::take(&mut self.pending_series);
@@ -2893,20 +2584,13 @@ impl Plot {
             target_physical_extent: metrics.target_physical_extent,
             physical_render_extent,
         };
-        let canonical = metrics.app_frame_attempt.is_some()
-            && self
-                .mounted_plot
-                .as_ref()
-                .is_some_and(WidgetMountToken::is_live);
+        let canonical = metrics.app_frame_attempt.is_some() && self.mounted_plot.as_ref().is_some_and(WidgetMountToken::is_live);
         if canonical && self.observe_canonical_front() {
             return CustomRenderPreparationOutcome::front_publication_changed();
         }
         let mut front_publication_changed = false;
         let previous = self.target_state;
-        let resource_changed = previous
-            .filter(|state| state.active)
-            .map(|state| state.resource_key)
-            != Some(key);
+        let resource_changed = previous.filter(|state| state.active).map(|state| state.resource_key) != Some(key);
         let texture_id = match previous {
             Some(state) if state.resource_key.surface_id == key.surface_id => state.texture_id,
             Some(_) => WidgetInternalId::new().raw(),
@@ -2925,10 +2609,7 @@ impl Plot {
                     && prior.resource_key.surface_id == key.surface_id
                     && (self.resize_pending.is_some()
                         || prior.resource_key.physical_render_extent != key.physical_render_extent
-                            && self
-                                .canonical_front
-                                .as_ref()
-                                .is_some_and(PlotCanonicalFront::has_submitted_binding))
+                            && self.canonical_front.as_ref().is_some_and(PlotCanonicalFront::has_submitted_binding))
             })
         {
             front_publication_changed |= self.prepare_resize_front(target, resource_changed);
@@ -2947,11 +2628,7 @@ impl Plot {
         }
 
         self.target_state = Some(target);
-        front_publication_changed |= if canonical {
-            self.publish_canonical_front(target)
-        } else {
-            self.publish_completed_front()
-        };
+        front_publication_changed |= if canonical { self.publish_canonical_front(target) } else { self.publish_completed_front() };
         self.submit_render(metrics.scale_factor);
         CustomRenderPreparationOutcome::new(front_publication_changed)
     }
@@ -2959,9 +2636,7 @@ impl Plot {
     fn prepare_inactive_target(&mut self) -> CustomRenderPreparationOutcome {
         self.cancel_resize();
         self.withdraw_canonical_front();
-        let was_active = self.target_state.is_some_and(|state| state.active)
-            || self.presented_texture_id.is_some()
-            || self.retire_when_available;
+        let was_active = self.target_state.is_some_and(|state| state.active) || self.presented_texture_id.is_some() || self.retire_when_available;
         if !was_active {
             return CustomRenderPreparationOutcome::default();
         }
@@ -2992,31 +2667,20 @@ impl Plot {
         }
     }
 
-    pub(crate) fn withdraw_inactive_surface(
-        &mut self,
-        surface: crate::compositor::SurfaceId,
-    ) -> bool {
-        self.target_state
-            .is_some_and(|target| target.resource_key.surface_id == surface)
-            && self.prepare_inactive_target().front_publication_changed
+    pub(crate) fn withdraw_inactive_surface(&mut self, surface: crate::compositor::SurfaceId) -> bool {
+        self.target_state.is_some_and(|target| target.resource_key.surface_id == surface) && self.prepare_inactive_target().front_publication_changed
     }
 
     pub(crate) fn market_detail_link(&self) -> Option<&MarketDetailLink> {
         self.market_detail_link.as_ref()
     }
 
-    pub(crate) fn prepare_mounted_plot(
-        &mut self,
-        metrics: &CustomRenderTargetMetrics,
-        mount: WidgetMountToken,
-    ) -> CustomRenderPreparationOutcome {
+    pub(crate) fn prepare_mounted_plot(&mut self, metrics: &CustomRenderTargetMetrics, mount: WidgetMountToken) -> CustomRenderPreparationOutcome {
         let before_image = self.presented_texture_id;
         let was_pending = self.resize_pending.is_some();
         let can_publish = was_pending || self.completed_publication.is_some();
         let before_labels = can_publish.then(|| self.presented_labels.clone()).flatten();
-        let before_projection = can_publish
-            .then(|| self.market_projection_generations())
-            .flatten();
+        let before_projection = can_publish.then(|| self.market_projection_generations()).flatten();
         if self.mounted_plot.as_ref() != Some(&mount) {
             self.cancel_resize();
             self.withdraw_canonical_front();
@@ -3027,28 +2691,16 @@ impl Plot {
         let Some(admission) = &self.custom_render_admission else { return outcome };
         let target = self.target_state.filter(|target| target.active);
         let completed_resize = was_pending && self.resize_pending.is_none();
-        let labels_changed = can_publish
-            && before_labels.as_ref().map(Arc::as_ptr)
-                != self.presented_labels.as_ref().map(Arc::as_ptr);
+        let labels_changed = can_publish && before_labels.as_ref().map(Arc::as_ptr) != self.presented_labels.as_ref().map(Arc::as_ptr);
         outcome.plot_evidence.push(PlotPreparationEvidence {
             mount,
             attempt,
             admission: admission.presentation_id(),
             target,
-            pending_generation: self
-                .resize_pending
-                .as_ref()
-                .map(|_| self.submission_generation),
-            front: self
-                .canonical_front
-                .as_ref()
-                .map(|front| front.witness.clone()),
-            local_paint_changed: before_image != self.presented_texture_id
-                || completed_resize
-                || labels_changed && self.presented_texture_id.is_some(),
-            market_projection_changed: can_publish
-                && self.presented_texture_id.is_some()
-                && before_projection != self.market_projection_generations(),
+            pending_generation: self.resize_pending.as_ref().map(|_| self.submission_generation),
+            front: self.canonical_front.as_ref().map(|front| front.witness.clone()),
+            local_paint_changed: before_image != self.presented_texture_id || completed_resize || labels_changed && self.presented_texture_id.is_some(),
+            market_projection_changed: can_publish && self.presented_texture_id.is_some() && before_projection != self.market_projection_generations(),
         });
         outcome
     }
@@ -3067,16 +2719,11 @@ impl Plot {
         if self.target_state.is_some_and(|state| !state.active) {
             return false;
         }
-        self.renderer
-            .as_ref()
-            .is_some_and(|renderer| match renderer.try_lock() {
-                Ok(renderer) => {
-                    renderer.presentation_pending()
-                        || renderer.last_rendered_generation() < self.submission_generation
-                }
-                Err(std::sync::TryLockError::WouldBlock) => true,
-                Err(std::sync::TryLockError::Poisoned(_)) => false,
-            })
+        self.renderer.as_ref().is_some_and(|renderer| match renderer.try_lock() {
+            Ok(renderer) => renderer.presentation_pending() || renderer.last_rendered_generation() < self.submission_generation,
+            Err(std::sync::TryLockError::WouldBlock) => true,
+            Err(std::sync::TryLockError::Poisoned(_)) => false,
+        })
     }
 
     fn price_level_animation_active(&self) -> bool {
@@ -3094,11 +2741,7 @@ impl Plot {
     /// True if local crosshair should be suppressed (another Plot owns probe).
     fn is_crosshair_suppressed(&self) -> bool {
         if let Some(ref probe_arc) = self.probe {
-            if let Ok(probe) = probe_arc.lock() {
-                probe.is_active() && !probe.is_from(self.id)
-            } else {
-                false
-            }
+            if let Ok(probe) = probe_arc.lock() { probe.is_active() && !probe.is_from(self.id) } else { false }
         } else {
             false
         }
@@ -3119,39 +2762,16 @@ impl Plot {
     }
 
     /// SPEC-HAL-299: Build overlay vertices for price level lines and tag backgrounds.
-    fn build_level_vertices(
-        &self,
-        viewport_w: f32,
-        viewport_h: f32,
-        scale_factor: f32,
-    ) -> Vec<crate::plot::series::candle::Vertex> {
+    fn build_level_vertices(&self, viewport_w: f32, viewport_h: f32, scale_factor: f32) -> Vec<crate::plot::series::candle::Vertex> {
         use crate::plot::series::candle::Vertex;
 
         fn push_rect(verts: &mut Vec<Vertex>, x1: f32, y1: f32, x2: f32, y2: f32, color: [f32; 4]) {
-            verts.push(Vertex {
-                position: [x1, y1],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x2, y1],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x1, y2],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x1, y2],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x2, y1],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x2, y2],
-                color,
-            });
+            verts.push(Vertex { position: [x1, y1], color });
+            verts.push(Vertex { position: [x2, y1], color });
+            verts.push(Vertex { position: [x1, y2], color });
+            verts.push(Vertex { position: [x1, y2], color });
+            verts.push(Vertex { position: [x2, y1], color });
+            verts.push(Vertex { position: [x2, y2], color });
         }
 
         if self.price_levels.is_empty() && self.tags.is_empty() && self.regions.is_empty() {
@@ -3165,27 +2785,13 @@ impl Plot {
         // PlotRegion backgrounds (behind all other overlay content)
         for region in &self.regions {
             let rx_min = region.x_min.map(|x| transform.x_to_px(x)).unwrap_or(0.0);
-            let rx_max = region
-                .x_max
-                .map(|x| transform.x_to_px(x))
-                .unwrap_or(viewport_w);
+            let rx_max = region.x_max.map(|x| transform.x_to_px(x)).unwrap_or(viewport_w);
             let ry_min = region.y_min.map(|y| transform.y_to_px(y)).unwrap_or(0.0);
-            let ry_max = region
-                .y_max
-                .map(|y| transform.y_to_px(y))
-                .unwrap_or(viewport_h);
+            let ry_max = region.y_max.map(|y| transform.y_to_px(y)).unwrap_or(viewport_h);
 
             // Skip only if entirely off-screen (GPU clips partial overlap)
-            let (left, right) = if rx_min < rx_max {
-                (rx_min, rx_max)
-            } else {
-                (rx_max, rx_min)
-            };
-            let (top, bottom) = if ry_min < ry_max {
-                (ry_min, ry_max)
-            } else {
-                (ry_max, ry_min)
-            };
+            let (left, right) = if rx_min < rx_max { (rx_min, rx_max) } else { (rx_max, rx_min) };
+            let (top, bottom) = if ry_min < ry_max { (ry_min, ry_max) } else { (ry_max, ry_min) };
             if right <= 0.0 || left >= viewport_w || bottom <= 0.0 || top >= viewport_h {
                 continue;
             }
@@ -3196,12 +2802,8 @@ impl Plot {
                 top,
                 right,
                 bottom,
-                self.resolve_default_color(
-                    region.fill_color,
-                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1),
-                    self.color_scheme.annotation_fill,
-                )
-                .to_array(),
+                self.resolve_default_color(region.fill_color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1), self.color_scheme.annotation_fill)
+                    .to_array(),
             );
 
             if let Some(bc) = region.border_color {
@@ -3222,40 +2824,18 @@ impl Plot {
             let y_px = transform.y_to_px(level.display_y);
 
             let is_hovered = self.hovered_level == Some(level.id) && level.draggable;
-            let is_dragging = self
-                .level_drag
-                .as_ref()
-                .map(|d| d.level_id == level.id)
-                .unwrap_or(false);
+            let is_dragging = self.level_drag.as_ref().map(|d| d.level_id == level.id).unwrap_or(false);
             let emphasized = is_hovered || is_dragging;
 
             // Thicker + brighter on hover/drag
-            let line_thick = if emphasized {
-                thickness + 2.0
-            } else {
-                thickness
-            };
-            let level_color = self.resolve_default_color(
-                level.color,
-                crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
-                self.color_scheme.annotation_neutral,
-            );
-            let color = if emphasized {
-                level_color.with_alpha(1.0).to_array()
-            } else {
-                level_color.to_array()
-            };
+            let line_thick = if emphasized { thickness + 2.0 } else { thickness };
+            let level_color =
+                self.resolve_default_color(level.color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8), self.color_scheme.annotation_neutral);
+            let color = if emphasized { level_color.with_alpha(1.0).to_array() } else { level_color.to_array() };
 
             match level.line_style {
                 PriceLevelLine::Solid => {
-                    push_rect(
-                        &mut vertices,
-                        0.0,
-                        y_px - line_thick / 2.0,
-                        viewport_w,
-                        y_px + line_thick / 2.0,
-                        color,
-                    );
+                    push_rect(&mut vertices, 0.0, y_px - line_thick / 2.0, viewport_w, y_px + line_thick / 2.0, color);
                 }
                 PriceLevelLine::Dashed => {
                     let dash = 8.0;
@@ -3263,14 +2843,7 @@ impl Plot {
                     let mut x = 0.0;
                     while x < viewport_w {
                         let end = (x + dash).min(viewport_w);
-                        push_rect(
-                            &mut vertices,
-                            x,
-                            y_px - line_thick / 2.0,
-                            end,
-                            y_px + line_thick / 2.0,
-                            color,
-                        );
+                        push_rect(&mut vertices, x, y_px - line_thick / 2.0, end, y_px + line_thick / 2.0, color);
                         x += dash + gap;
                     }
                 }
@@ -3280,14 +2853,7 @@ impl Plot {
                     let mut x = 0.0;
                     while x < viewport_w {
                         let end = (x + dot).min(viewport_w);
-                        push_rect(
-                            &mut vertices,
-                            x,
-                            y_px - line_thick / 2.0,
-                            end,
-                            y_px + line_thick / 2.0,
-                            color,
-                        );
+                        push_rect(&mut vertices, x, y_px - line_thick / 2.0, end, y_px + line_thick / 2.0, color);
                         x += dot + gap;
                     }
                 }
@@ -3304,14 +2870,7 @@ impl Plot {
             let mut x = 0.0;
             while x < viewport_w {
                 let end = (x + dash).min(viewport_w);
-                push_rect(
-                    &mut vertices,
-                    x,
-                    ghost_y_px - thickness / 2.0,
-                    end,
-                    ghost_y_px + thickness / 2.0,
-                    ghost_color,
-                );
+                push_rect(&mut vertices, x, ghost_y_px - thickness / 2.0, end, ghost_y_px + thickness / 2.0, ghost_color);
                 x += dash + gap;
             }
         }
@@ -3344,11 +2903,8 @@ impl Plot {
                 TagAnchor::Left => (anchor_x - t_w - 4.0, anchor_y - t_h / 2.0),
             };
 
-            let tag_color = self.resolve_default_color(
-                tag_item.color,
-                crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
-                self.color_scheme.annotation_neutral,
-            );
+            let tag_color =
+                self.resolve_default_color(tag_item.color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8), self.color_scheme.annotation_neutral);
             let bg_color = tag_color.with_alpha(tag_color.a * 0.8).to_array();
             push_rect(&mut vertices, tx, ty, tx + t_w, ty + t_h, bg_color);
         }
@@ -3368,11 +2924,7 @@ impl Plot {
             // Viewport culling
             let px = transform.x_to_px(c.x);
             let py = transform.y_to_px(c.y);
-            if px < -(c.radius + 1.0)
-                || px > w + c.radius + 1.0
-                || py < -(c.radius + 1.0)
-                || py > h + c.radius + 1.0
-            {
+            if px < -(c.radius + 1.0) || px > w + c.radius + 1.0 || py < -(c.radius + 1.0) || py > h + c.radius + 1.0 {
                 continue;
             }
 
@@ -3380,21 +2932,10 @@ impl Plot {
 
             // Hover emphasis: brighter border
             let is_hovered = self.hovered_circle == Some(c.id);
-            let border_color = self.resolve_default_color(
-                c.border_color,
-                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-                self.color_scheme.annotation_line,
-            );
-            let border = if is_hovered {
-                border_color.with_alpha(1.0).to_array()
-            } else {
-                border_color.to_array()
-            };
-            let bw = if is_hovered {
-                c.border_width + 0.5
-            } else {
-                c.border_width
-            };
+            let border_color =
+                self.resolve_default_color(c.border_color, crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8), self.color_scheme.annotation_line);
+            let border = if is_hovered { border_color.with_alpha(1.0).to_array() } else { border_color.to_array() };
+            let bw = if is_hovered { c.border_width + 0.5 } else { c.border_width };
             let fill = c.fill_color.to_array();
 
             let margin = r + 1.0;
@@ -3404,10 +2945,10 @@ impl Plot {
             let y1 = py + margin;
 
             let base = |pos: [f32; 2]| CircleVertex {
-                position: pos,
-                center: [px, py],
-                radius: r,
-                fill_color: fill,
+                position:     pos,
+                center:       [px, py],
+                radius:       r,
+                fill_color:   fill,
                 border_color: border,
                 border_width: bw,
             };
@@ -3443,30 +2984,15 @@ impl Plot {
 
             // Skip if entirely off-screen (generous margin)
             let margin = line.arrow_size + line.width;
-            if px1.max(px2) < -margin
-                || px1.min(px2) > w + margin
-                || py1.max(py2) < -margin
-                || py1.min(py2) > h + margin
-            {
+            if px1.max(px2) < -margin || px1.min(px2) > w + margin || py1.max(py2) < -margin || py1.min(py2) > h + margin {
                 continue;
             }
 
             let is_hovered = self.hovered_line == Some(line.id);
-            let line_color = self.resolve_default_color(
-                line.color,
-                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-                self.color_scheme.annotation_line,
-            );
-            let color = if is_hovered {
-                line_color.with_alpha(1.0).to_array()
-            } else {
-                line_color.to_array()
-            };
-            let half_w = if is_hovered {
-                (line.width + 1.0) / 2.0
-            } else {
-                line.width / 2.0
-            };
+            let line_color =
+                self.resolve_default_color(line.color, crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8), self.color_scheme.annotation_line);
+            let color = if is_hovered { line_color.with_alpha(1.0).to_array() } else { line_color.to_array() };
+            let half_w = if is_hovered { (line.width + 1.0) / 2.0 } else { line.width / 2.0 };
 
             let dx = px2 - px1;
             let dy = py2 - py1;
@@ -3481,27 +3007,19 @@ impl Plot {
 
             // Shorten endpoints for arrowheads
             let (s1x, s1y) = if line.arrow_start {
-                (
-                    px1 + dir_x * line.arrow_size * 0.7,
-                    py1 + dir_y * line.arrow_size * 0.7,
-                )
+                (px1 + dir_x * line.arrow_size * 0.7, py1 + dir_y * line.arrow_size * 0.7)
             } else {
                 (px1, py1)
             };
             let (s2x, s2y) = if line.arrow_end {
-                (
-                    px2 - dir_x * line.arrow_size * 0.7,
-                    py2 - dir_y * line.arrow_size * 0.7,
-                )
+                (px2 - dir_x * line.arrow_size * 0.7, py2 - dir_y * line.arrow_size * 0.7)
             } else {
                 (px2, py2)
             };
 
             match line.line_style {
                 PlotLineStyle::Solid => {
-                    Self::push_segment(
-                        &mut verts, s1x, s1y, s2x, s2y, perp_x, perp_y, half_w, color,
-                    );
+                    Self::push_segment(&mut verts, s1x, s1y, s2x, s2y, perp_x, perp_y, half_w, color);
                 }
                 PlotLineStyle::Dashed { dash, gap } | PlotLineStyle::Dotted { dot: dash, gap } => {
                     let seg_len = ((s2x - s1x).powi(2) + (s2y - s1y).powi(2)).sqrt();
@@ -3512,9 +3030,7 @@ impl Plot {
                         let ay = s1y + dir_y * t;
                         let bx = s1x + dir_x * t_end;
                         let by = s1y + dir_y * t_end;
-                        Self::push_segment(
-                            &mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color,
-                        );
+                        Self::push_segment(&mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color);
                         t += dash + gap;
                     }
                 }
@@ -3567,46 +3083,18 @@ impl Plot {
     }
 
     /// Push a single line segment as a rotated quad (6 overlay vertices).
-    fn push_segment(
-        verts: &mut Vec<OverlayVertex>,
-        ax: f32,
-        ay: f32,
-        bx: f32,
-        by: f32,
-        perp_x: f32,
-        perp_y: f32,
-        half_w: f32,
-        color: [f32; 4],
-    ) {
+    fn push_segment(verts: &mut Vec<OverlayVertex>, ax: f32, ay: f32, bx: f32, by: f32, perp_x: f32, perp_y: f32, half_w: f32, color: [f32; 4]) {
         use crate::plot::series::candle::Vertex as OV;
         let p0 = [ax + perp_x * half_w, ay + perp_y * half_w];
         let p1 = [ax - perp_x * half_w, ay - perp_y * half_w];
         let p2 = [bx + perp_x * half_w, by + perp_y * half_w];
         let p3 = [bx - perp_x * half_w, by - perp_y * half_w];
-        verts.push(OV {
-            position: p0,
-            color,
-        });
-        verts.push(OV {
-            position: p2,
-            color,
-        });
-        verts.push(OV {
-            position: p1,
-            color,
-        });
-        verts.push(OV {
-            position: p1,
-            color,
-        });
-        verts.push(OV {
-            position: p2,
-            color,
-        });
-        verts.push(OV {
-            position: p3,
-            color,
-        });
+        verts.push(OV { position: p0, color });
+        verts.push(OV { position: p2, color });
+        verts.push(OV { position: p1, color });
+        verts.push(OV { position: p1, color });
+        verts.push(OV { position: p2, color });
+        verts.push(OV { position: p3, color });
     }
 
     /// Build overlay vertices for PlotBezier markers.
@@ -3655,21 +3143,10 @@ impl Plot {
             }
 
             let is_hovered = self.hovered_bezier == Some(bez.id);
-            let bezier_color = self.resolve_default_color(
-                bez.color,
-                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-                self.color_scheme.annotation_line,
-            );
-            let color = if is_hovered {
-                bezier_color.with_alpha(1.0).to_array()
-            } else {
-                bezier_color.to_array()
-            };
-            let half_w = if is_hovered {
-                (bez.width + 1.0) / 2.0
-            } else {
-                bez.width / 2.0
-            };
+            let bezier_color =
+                self.resolve_default_color(bez.color, crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8), self.color_scheme.annotation_line);
+            let color = if is_hovered { bezier_color.with_alpha(1.0).to_array() } else { bezier_color.to_array() };
+            let half_w = if is_hovered { (bez.width + 1.0) / 2.0 } else { bez.width / 2.0 };
 
             // Emit segments
             for i in 0..n {
@@ -3790,25 +3267,14 @@ impl Plot {
                 let perp_x = -dir_y;
                 let perp_y = dir_x;
 
-                let color = if is_hovered {
-                    seg.color.with_alpha(1.0).to_array()
-                } else {
-                    seg.color.to_array()
-                };
-                let half_w = if is_hovered {
-                    (seg.width + 1.0) / 2.0
-                } else {
-                    seg.width / 2.0
-                };
+                let color = if is_hovered { seg.color.with_alpha(1.0).to_array() } else { seg.color.to_array() };
+                let half_w = if is_hovered { (seg.width + 1.0) / 2.0 } else { seg.width / 2.0 };
 
                 match seg.line_style {
                     PlotLineStyle::Solid => {
-                        Self::push_segment(
-                            &mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color,
-                        );
+                        Self::push_segment(&mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color);
                     }
-                    PlotLineStyle::Dashed { dash, gap }
-                    | PlotLineStyle::Dotted { dot: dash, gap } => {
+                    PlotLineStyle::Dashed { dash, gap } | PlotLineStyle::Dotted { dot: dash, gap } => {
                         let mut t = 0.0;
                         while t < seg_len {
                             let t_end = (t + dash).min(seg_len);
@@ -3816,9 +3282,7 @@ impl Plot {
                             let sy = ay + dir_y * t;
                             let ex = ax + dir_x * t_end;
                             let ey = ay + dir_y * t_end;
-                            Self::push_segment(
-                                &mut verts, sx, sy, ex, ey, perp_x, perp_y, half_w, color,
-                            );
+                            Self::push_segment(&mut verts, sx, sy, ex, ey, perp_x, perp_y, half_w, color);
                             t += dash + gap;
                         }
                     }
@@ -3843,27 +3307,12 @@ impl Plot {
             }
 
             let is_hovered = self.hovered_path == Some(path.id);
-            let path_color = self.resolve_default_color(
-                path.color,
-                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-                self.color_scheme.annotation_line,
-            );
-            let color = if is_hovered {
-                path_color.with_alpha(1.0).to_array()
-            } else {
-                path_color.to_array()
-            };
-            let half_w = if is_hovered {
-                (path.width + 1.0) / 2.0
-            } else {
-                path.width / 2.0
-            };
+            let path_color =
+                self.resolve_default_color(path.color, crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8), self.color_scheme.annotation_line);
+            let color = if is_hovered { path_color.with_alpha(1.0).to_array() } else { path_color.to_array() };
+            let half_w = if is_hovered { (path.width + 1.0) / 2.0 } else { path.width / 2.0 };
 
-            let screen: Vec<(f32, f32)> = path
-                .points
-                .iter()
-                .map(|(x, y)| (transform.x_to_px(*x), transform.y_to_px(*y)))
-                .collect();
+            let screen: Vec<(f32, f32)> = path.points.iter().map(|(x, y)| (transform.x_to_px(*x), transform.y_to_px(*y))).collect();
 
             let n = screen.len();
             let last = if path.closed { n } else { n - 1 };
@@ -3884,12 +3333,9 @@ impl Plot {
 
                 match path.line_style {
                     PlotLineStyle::Solid => {
-                        Self::push_segment(
-                            &mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color,
-                        );
+                        Self::push_segment(&mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color);
                     }
-                    PlotLineStyle::Dashed { dash, gap }
-                    | PlotLineStyle::Dotted { dot: dash, gap } => {
+                    PlotLineStyle::Dashed { dash, gap } | PlotLineStyle::Dotted { dot: dash, gap } => {
                         let mut t = 0.0;
                         while t < seg_len {
                             let t_end = (t + dash).min(seg_len);
@@ -3897,9 +3343,7 @@ impl Plot {
                             let sy = ay + dir_y * t;
                             let ex = ax + dir_x * t_end;
                             let ey = ay + dir_y * t_end;
-                            Self::push_segment(
-                                &mut verts, sx, sy, ex, ey, perp_x, perp_y, half_w, color,
-                            );
+                            Self::push_segment(&mut verts, sx, sy, ex, ey, perp_x, perp_y, half_w, color);
                             t += dash + gap;
                         }
                     }
@@ -4008,11 +3452,7 @@ impl Plot {
     }
 
     fn apply_market_detail_navigation(&mut self) -> bool {
-        let fraction = self
-            .market_detail_link
-            .as_ref()
-            .map(MarketDetailLink::take_price_pan)
-            .unwrap_or(0.0);
+        let fraction = self.market_detail_link.as_ref().map(MarketDetailLink::take_price_pan).unwrap_or(0.0);
         if !fraction.is_finite() || fraction == 0.0 {
             return false;
         }
@@ -4041,14 +3481,7 @@ impl Plot {
     }
 
     #[cfg(test)]
-    pub(crate) fn pan_drag_for_test(
-        &mut self,
-        dx: f32,
-        dy: f32,
-        width: f32,
-        height: f32,
-        free_pan: bool,
-    ) {
+    pub(crate) fn pan_drag_for_test(&mut self, dx: f32, dy: f32, width: f32, height: f32, free_pan: bool) {
         self.pan_drag_delta(dx, dy, width, height, free_pan);
     }
 
@@ -4238,8 +3671,10 @@ impl Plot {
         }
     }
     fn paint_axis_labels(&self, cx: &mut PaintContext, rect: RectF) {
-        use crate::core::paint::LAYER_CONTENT;
-        use crate::plot::grid::{calculate_axis_ticks, format_value_for_interval};
+        use crate::{
+            core::paint::LAYER_CONTENT,
+            plot::grid::{calculate_axis_ticks, format_value_for_interval},
+        };
 
         let config = match &self.label_config {
             Some(c) => c,
@@ -4259,21 +3694,16 @@ impl Plot {
         let transform = self.transform_from_view_state(vs, rect.width, rect.height);
 
         // Y-axis labels (right edge)
-        let y_ticks =
-            calculate_axis_ticks(self.y_axis.kind, vs.y_min, vs.y_max, config.y_tick_count);
-        let y_tick_interval = if y_ticks.len() >= 2 {
-            (y_ticks[1] - y_ticks[0]).abs()
-        } else {
-            vs.y_max - vs.y_min
-        };
+        let y_ticks = calculate_axis_ticks(self.y_axis.kind, vs.y_min, vs.y_max, config.y_tick_count);
+        let y_tick_interval = if y_ticks.len() >= 2 { (y_ticks[1] - y_ticks[0]).abs() } else { vs.y_max - vs.y_min };
         for &tick in &y_ticks {
             let py = transform.y_to_px(tick);
 
             let text = match &config.y_formatter {
                 Some(f) => f(crate::plot::axis::AxisFormatContext {
-                    value: tick,
-                    range_min: vs.y_min,
-                    range_max: vs.y_max,
+                    value:         tick,
+                    range_min:     vs.y_min,
+                    range_max:     vs.y_max,
                     tick_interval: y_tick_interval,
                 }),
                 None => format_value_for_interval(tick, y_tick_interval),
@@ -4283,9 +3713,7 @@ impl Plot {
             let text_h = metrics.line_height;
 
             // Vertically centered on tick, clamped to rect bounds
-            let label_y = (rect.y + py - text_h * 0.5)
-                .max(rect.y)
-                .min(rect.y + rect.height - text_h);
+            let label_y = (rect.y + py - text_h * 0.5).max(rect.y).min(rect.y + rect.height - text_h);
 
             if label_y < rect.y || label_y + text_h > rect.y + rect.height {
                 continue;
@@ -4293,40 +3721,25 @@ impl Plot {
 
             let label_x = rect.x + rect.width - text_w - padding;
 
-            cx.scene.push_rect(
-                RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h),
-                bg_color,
-                bg_layer,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h), bg_color, bg_layer, None);
 
             let run = cx.text_engine.shape(&text, font_size);
-            cx.text_engine.draw(
-                &run,
-                label_x,
-                label_y,
-                label_color,
-                crate::core::paint::LAYER_CONTENT + 1,
-                cx.scene,
-            );
+            cx.text_engine
+                .draw(&run, label_x, label_y, label_color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
         }
 
         // X-axis labels (bottom edge)
-        let x_ticks =
-            calculate_axis_ticks(self.x_axis.kind, vs.x_min, vs.x_max, config.x_tick_count);
-        let x_tick_interval = if x_ticks.len() >= 2 {
-            (x_ticks[1] - x_ticks[0]).abs()
-        } else {
-            vs.x_max - vs.x_min
-        };
+        let x_ticks = calculate_axis_ticks(self.x_axis.kind, vs.x_min, vs.x_max, config.x_tick_count);
+        let x_tick_interval = if x_ticks.len() >= 2 { (x_ticks[1] - x_ticks[0]).abs() } else { vs.x_max - vs.x_min };
         for &tick in &x_ticks {
             let px = transform.x_to_px(tick);
 
             let text = match &config.x_formatter {
                 Some(f) => f(crate::plot::axis::AxisFormatContext {
-                    value: tick,
-                    range_min: vs.x_min,
-                    range_max: vs.x_max,
+                    value:         tick,
+                    range_min:     vs.x_min,
+                    range_max:     vs.x_max,
                     tick_interval: x_tick_interval,
                 }),
                 None => format_value_for_interval(tick, x_tick_interval),
@@ -4336,9 +3749,7 @@ impl Plot {
             let text_h = metrics.line_height;
 
             // Centered on tick, clamped to rect bounds
-            let label_x = (rect.x + px - text_w * 0.5)
-                .max(rect.x)
-                .min(rect.x + rect.width - text_w);
+            let label_x = (rect.x + px - text_w * 0.5).max(rect.x).min(rect.x + rect.width - text_w);
 
             if label_x < rect.x || label_x + text_w > rect.x + rect.width {
                 continue;
@@ -4346,22 +3757,12 @@ impl Plot {
 
             let label_y = rect.y + rect.height - text_h - padding;
 
-            cx.scene.push_rect(
-                RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h),
-                bg_color,
-                bg_layer,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h), bg_color, bg_layer, None);
 
             let run = cx.text_engine.shape(&text, font_size);
-            cx.text_engine.draw(
-                &run,
-                label_x,
-                label_y,
-                label_color,
-                crate::core::paint::LAYER_CONTENT + 1,
-                cx.scene,
-            );
+            cx.text_engine
+                .draw(&run, label_x, label_y, label_color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
         }
     }
 
@@ -4490,14 +3891,8 @@ impl Plot {
             for i in 0..=samples {
                 let t = i as f32 / samples as f32;
                 let mt = 1.0 - t;
-                let x = mt * mt * mt * p0x
-                    + 3.0 * mt * mt * t * c1x
-                    + 3.0 * mt * t * t * c2x
-                    + t * t * t * p1x;
-                let y = mt * mt * mt * p0y
-                    + 3.0 * mt * mt * t * c1y
-                    + 3.0 * mt * t * t * c2y
-                    + t * t * t * p1y;
+                let x = mt * mt * mt * p0x + 3.0 * mt * mt * t * c1x + 3.0 * mt * t * t * c2x + t * t * t * p1x;
+                let y = mt * mt * mt * p0y + 3.0 * mt * mt * t * c1y + 3.0 * mt * t * t * c2y + t * t * t * p1y;
 
                 let dist = ((lx - x).powi(2) + (ly - y).powi(2)).sqrt();
                 let effective = dist - bez.width / 2.0;
@@ -4508,11 +3903,7 @@ impl Plot {
             }
         }
 
-        if best_dist <= threshold {
-            best_id
-        } else {
-            None
-        }
+        if best_dist <= threshold { best_id } else { None }
     }
 
     fn hit_test_styled_paths(&self, lx: f32, ly: f32) -> Option<u64> {
@@ -4562,11 +3953,7 @@ impl Plot {
             }
         }
 
-        if best_dist <= threshold {
-            best_id
-        } else {
-            None
-        }
+        if best_dist <= threshold { best_id } else { None }
     }
 
     fn hit_test_paths(&self, lx: f32, ly: f32) -> Option<u64> {
@@ -4618,28 +4005,19 @@ impl Plot {
             }
         }
 
-        if best_dist <= threshold {
-            best_id
-        } else {
-            None
-        }
+        if best_dist <= threshold { best_id } else { None }
     }
 
     fn rendered_view_state(&self) -> &ViewState {
-        self.presented_labels
-            .as_ref()
-            .map_or(&self.view_state, |labels| &labels.view_state)
+        self.presented_labels.as_ref().map_or(&self.view_state, |labels| &labels.view_state)
     }
 
     fn paint_level_tags(&self, cx: &mut PaintContext, rect: RectF, has_image: bool) {
         let vs = self.rendered_view_state();
         let transform = self.transform_from_view_state(vs, rect.width, rect.height);
         let published = self.presented_labels.as_ref();
-        let reference = published
-            .filter(|_| has_image)
-            .and_then(|labels| labels.reference_tag.as_ref());
-        let retained_reference =
-            reference.filter(|tag| !self.price_levels.iter().any(|level| level.id == tag.id));
+        let reference = published.filter(|_| has_image).and_then(|labels| labels.reference_tag.as_ref());
+        let retained_reference = reference.filter(|tag| !self.price_levels.iter().any(|level| level.id == tag.id));
         let levels = self.price_levels.iter().filter_map(|level| {
             if let Some(tag) = reference.filter(|tag| tag.id == level.id) {
                 return Some(tag);
@@ -4693,11 +4071,7 @@ impl Plot {
                 let text_y = tag_y + i as f32 * line_height;
                 let color = if line.dimmed {
                     let c = line.color.unwrap_or_else(|| {
-                        self.resolve_default_color(
-                            level.color,
-                            crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
-                            self.color_scheme.annotation_neutral,
-                        )
+                        self.resolve_default_color(level.color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8), self.color_scheme.annotation_neutral)
                     });
                     c.with_alpha(c.a * 0.6)
                 } else {
@@ -4705,14 +4079,7 @@ impl Plot {
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    tag_x,
-                    text_y,
-                    color,
-                    crate::core::paint::LAYER_CONTENT + 1,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, tag_x, text_y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
         }
 
@@ -4721,11 +4088,7 @@ impl Plot {
             if tag_item.tag.is_empty() {
                 continue;
             }
-            if tag_item.x < vs.x_min
-                || tag_item.x > vs.x_max
-                || tag_item.y < vs.y_min
-                || tag_item.y > vs.y_max
-            {
+            if tag_item.x < vs.x_min || tag_item.x > vs.x_max || tag_item.y < vs.y_min || tag_item.y > vs.y_max {
                 continue;
             }
 
@@ -4770,71 +4133,37 @@ impl Plot {
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    text_x,
-                    text_y,
-                    color,
-                    crate::core::paint::LAYER_CONTENT + 1,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw(&run, text_x, text_y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
         }
 
         // PlotRegion labels (centered in region)
         for region in &self.regions {
             if let Some(ref label) = region.label {
-                let rx_min = region
-                    .x_min
-                    .map(|x| transform.x_to_px(x))
-                    .unwrap_or(0.0)
-                    .max(0.0);
-                let rx_max = region
-                    .x_max
-                    .map(|x| transform.x_to_px(x))
-                    .unwrap_or(rect.width)
-                    .min(rect.width);
+                let rx_min = region.x_min.map(|x| transform.x_to_px(x)).unwrap_or(0.0).max(0.0);
+                let rx_max = region.x_max.map(|x| transform.x_to_px(x)).unwrap_or(rect.width).min(rect.width);
                 let ry_min = region.y_min.map(|y| transform.y_to_px(y)).unwrap_or(0.0);
-                let ry_max = region
-                    .y_max
-                    .map(|y| transform.y_to_px(y))
-                    .unwrap_or(rect.height);
+                let ry_max = region.y_max.map(|y| transform.y_to_px(y)).unwrap_or(rect.height);
 
-                let (top, bottom) = if ry_min < ry_max {
-                    (ry_min, ry_max)
-                } else {
-                    (ry_max, ry_min)
-                };
+                let (top, bottom) = if ry_min < ry_max { (ry_min, ry_max) } else { (ry_max, ry_min) };
 
                 let center_x = rect.x + (rx_min + rx_max) / 2.0;
                 let center_y = rect.y + (top + bottom) / 2.0;
 
-                if center_x < rect.x
-                    || center_x > rect.x + rect.width
-                    || center_y < rect.y
-                    || center_y > rect.y + rect.height
-                {
+                if center_x < rect.x || center_x > rect.x + rect.width || center_y < rect.y || center_y > rect.y + rect.height {
                     continue;
                 }
 
-                let fill_color = self.resolve_default_color(
-                    region.fill_color,
-                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1),
-                    self.color_scheme.annotation_fill,
-                );
+                let fill_color =
+                    self.resolve_default_color(region.fill_color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1), self.color_scheme.annotation_fill);
                 let color = fill_color.with_alpha((fill_color.a * 3.0).min(1.0));
 
                 let (text_w, _) = cx.text_engine.measure(label, font_size);
                 let text_x = center_x - text_w / 2.0;
                 let run = cx.text_engine.shape(label, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    text_x,
-                    center_y,
-                    color,
-                    crate::core::paint::LAYER_CONTENT + 1,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw(&run, text_x, center_y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
         }
     }
@@ -4852,25 +4181,15 @@ impl Plot {
         // Static info lines (always visible)
         for line in &self.chart_info {
             let run = cx.text_engine.shape(line, font_size);
-            cx.text_engine.draw(
-                &run,
-                text_x,
-                text_y,
-                title_color,
-                crate::core::paint::LAYER_CONTENT + 1,
-                cx.scene,
-            );
+            cx.text_engine
+                .draw(&run, text_x, text_y, title_color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             text_y += line_h;
         }
 
         // OHLCV for nearest candle (only when crosshair active)
         if let Some((cx_local, _)) = self.crosshair_pos {
             if !self.is_crosshair_suppressed() {
-                let transform = self.transform_from_view_state(
-                    self.rendered_view_state(),
-                    rect.width,
-                    rect.height,
-                );
+                let transform = self.transform_from_view_state(self.rendered_view_state(), rect.width, rect.height);
                 let world_x = transform.px_to_x(cx_local);
 
                 for entry in &self.hit_entries {
@@ -4879,8 +4198,7 @@ impl Plot {
                             continue;
                         }
 
-                        let idx =
-                            candles.partition_point(|c| (c.x_open + c.x_close) / 2.0 < world_x);
+                        let idx = candles.partition_point(|c| (c.x_open + c.x_close) / 2.0 < world_x);
 
                         let mut best: Option<&RenderCandle> = None;
                         let mut best_dist = f64::INFINITY;
@@ -4897,19 +4215,11 @@ impl Plot {
                         if let Some(c) = best {
                             let candle_w = (c.x_close - c.x_open).abs();
                             if best_dist <= candle_w * 2.0 {
-                                let (o, cl) = if c.is_up {
-                                    (c.body_bottom, c.body_top)
-                                } else {
-                                    (c.body_top, c.body_bottom)
-                                };
+                                let (o, cl) = if c.is_up { (c.body_bottom, c.body_top) } else { (c.body_top, c.body_bottom) };
 
                                 let label_color = self.color_scheme.info_label;
                                 let value_color = self.color_scheme.info_data;
-                                let close_color = if c.is_up {
-                                    self.color_scheme.info_up
-                                } else {
-                                    self.color_scheme.info_down
-                                };
+                                let close_color = if c.is_up { self.color_scheme.info_up } else { self.color_scheme.info_down };
 
                                 let gap = 6.0_f32;
                                 let mut x = text_x;
@@ -4920,24 +4230,12 @@ impl Plot {
                                         let val = $value;
                                         let lbl_run = cx.text_engine.shape(lbl, font_size);
                                         let (lw, _) = cx.text_engine.measure(lbl, font_size);
-                                        cx.text_engine.draw(
-                                            &lbl_run,
-                                            x,
-                                            text_y,
-                                            $lc,
-                                            crate::core::paint::LAYER_CONTENT + 1,
-                                            cx.scene,
-                                        );
+                                        cx.text_engine
+                                            .draw(&lbl_run, x, text_y, $lc, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
                                         let val_run = cx.text_engine.shape(val, font_size);
                                         let (vw, _) = cx.text_engine.measure(val, font_size);
-                                        cx.text_engine.draw(
-                                            &val_run,
-                                            x + lw,
-                                            text_y,
-                                            $vc,
-                                            crate::core::paint::LAYER_CONTENT + 1,
-                                            cx.scene,
-                                        );
+                                        cx.text_engine
+                                            .draw(&val_run, x + lw, text_y, $vc, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
                                         x += lw + vw + gap;
                                     }};
                                 }
@@ -5001,9 +4299,9 @@ impl Plot {
         let world_y = transform.px_to_y(cy_local);
         let y_text = if let Some(ref fmt) = config.y_formatter {
             fmt(crate::plot::axis::AxisFormatContext {
-                value: world_y,
-                range_min: vs.y_min,
-                range_max: vs.y_max,
+                value:         world_y,
+                range_min:     vs.y_min,
+                range_max:     vs.y_max,
                 tick_interval: vs.y_max - vs.y_min,
             })
         } else {
@@ -5015,33 +4313,20 @@ impl Plot {
         let label_w = text_w + padding_x * 2.0;
         let label_h = text_h + padding_y * 2.0;
         let label_x = rect.x + rect.width - label_w;
-        let label_y = (rect.y + cy_local - label_h / 2.0)
-            .max(rect.y)
-            .min(rect.y + rect.height - label_h);
+        let label_y = (rect.y + cy_local - label_h / 2.0).max(rect.y).min(rect.y + rect.height - label_h);
 
-        cx.scene.push_rect(
-            RectF::new(label_x, label_y, label_w, label_h),
-            bg_color,
-            label_layer,
-            None,
-        );
+        cx.scene.push_rect(RectF::new(label_x, label_y, label_w, label_h), bg_color, label_layer, None);
         let run = cx.text_engine.shape(&y_text, font_size);
-        cx.text_engine.draw(
-            &run,
-            label_x + padding_x,
-            label_y + padding_y,
-            text_color,
-            label_layer + 1,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, label_x + padding_x, label_y + padding_y, text_color, label_layer + 1, cx.scene);
 
         // X-axis label (bottom edge)
         let world_x = transform.px_to_x(cx_local);
         let x_text = if let Some(ref fmt) = config.x_formatter {
             fmt(crate::plot::axis::AxisFormatContext {
-                value: world_x,
-                range_min: vs.x_min,
-                range_max: vs.x_max,
+                value:         world_x,
+                range_min:     vs.x_min,
+                range_max:     vs.x_max,
                 tick_interval: vs.x_max - vs.x_min,
             })
         } else {
@@ -5052,43 +4337,23 @@ impl Plot {
         let text_h = metrics.line_height;
         let label_w = text_w + padding_x * 2.0;
         let label_h = text_h + padding_y * 2.0;
-        let label_x = (rect.x + cx_local - label_w / 2.0)
-            .max(rect.x)
-            .min(rect.x + rect.width - label_w);
+        let label_x = (rect.x + cx_local - label_w / 2.0).max(rect.x).min(rect.x + rect.width - label_w);
         let label_y = rect.y + rect.height - label_h;
 
-        cx.scene.push_rect(
-            RectF::new(label_x, label_y, label_w, label_h),
-            bg_color,
-            label_layer,
-            None,
-        );
+        cx.scene.push_rect(RectF::new(label_x, label_y, label_w, label_h), bg_color, label_layer, None);
         let run = cx.text_engine.shape(&x_text, font_size);
-        cx.text_engine.draw(
-            &run,
-            label_x + padding_x,
-            label_y + padding_y,
-            text_color,
-            label_layer + 1,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, label_x + padding_x, label_y + padding_y, text_color, label_layer + 1, cx.scene);
     }
 }
 
 impl CustomRenderParticipant for Plot {
-    fn prepare_custom_render(
-        &mut self,
-        metrics: &CustomRenderTargetMetrics,
-    ) -> CustomRenderPreparationOutcome {
+    fn prepare_custom_render(&mut self, metrics: &CustomRenderTargetMetrics) -> CustomRenderPreparationOutcome {
         match metrics.activity {
             CustomRenderActivity::Active {
                 physical_render_extent,
                 physical_composition_coverage,
-            } => self.prepare_active_target(
-                metrics,
-                physical_render_extent,
-                physical_composition_coverage,
-            ),
+            } => self.prepare_active_target(metrics, physical_render_extent, physical_composition_coverage),
             CustomRenderActivity::Inactive => self.prepare_inactive_target(),
         }
     }
@@ -5104,36 +4369,61 @@ impl WidgetDowncast for Plot {
 }
 
 impl Widget for Plot {
-    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &TOOL_DEFINITIONS }
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
+        &TOOL_DEFINITIONS
+    }
 
-    fn action_revision(&self) -> u64 { self.action_revision }
+    fn action_revision(&self) -> u64 {
+        self.action_revision
+    }
 
     fn action_binding(&self, id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::Shortcut> {
-        TOOL_ACTIONS.iter().find(|(action, _, _)| *action == id)
+        TOOL_ACTIONS
+            .iter()
+            .find(|(action, _, _)| *action == id)
             .map(|(_, _, key)| crate::runtime::actions::Shortcut::key_only(crate::core::event::KeyCode::Character(*key)))
     }
 
-    fn evaluate_action(&self, request: &crate::runtime::actions::ActionRequest, subject: Option<&crate::runtime::actions::ActionSubject>) -> crate::runtime::actions::ActionClaim {
+    fn evaluate_action(
+        &self,
+        request: &crate::runtime::actions::ActionRequest,
+        subject: Option<&crate::runtime::actions::ActionSubject>,
+    ) -> crate::runtime::actions::ActionClaim {
         use crate::runtime::actions::*;
-        let Some((id, tool, _)) = TOOL_ACTIONS.iter().find(|(id, _, _)| *id == request.id()) else { return ActionClaim::Absent; };
-        if ActionKey::unit(*id).arguments(request).is_none() { return ActionClaim::Rejected(ActionRefusal::InvalidRequest); }
-        if !self.tools.iter().any(|entry| entry.id() == *tool) { return ActionClaim::Absent; }
-        if subject.is_some_and(|subject| subject != &ActionSubject::unit()) { return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime); }
+        let Some((id, tool, _)) = TOOL_ACTIONS.iter().find(|(id, _, _)| *id == request.id()) else {
+            return ActionClaim::Absent;
+        };
+        if ActionKey::unit(*id).arguments(request).is_none() {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        }
+        if !self.tools.iter().any(|entry| entry.id() == *tool) {
+            return ActionClaim::Absent;
+        }
+        if subject.is_some_and(|subject| subject != &ActionSubject::unit()) {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
         let mark = if self.active_tool_id() == *tool { ActionMark::On } else { ActionMark::Off };
         ActionClaim::present(ActionSubject::unit(), ActionFacts::enabled().with_mark(mark))
     }
 
-    fn execute_action(&mut self, cx: &mut EventContext, request: &crate::runtime::actions::ActionRequest, subject: &crate::runtime::actions::ActionSubject) -> crate::runtime::actions::ActionOutcome {
+    fn execute_action(
+        &mut self,
+        cx: &mut EventContext,
+        request: &crate::runtime::actions::ActionRequest,
+        subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionOutcome {
         use crate::runtime::actions::*;
         match self.evaluate_action(request, Some(subject)) {
-            ActionClaim::Present { .. } => {},
+            ActionClaim::Present { .. } => {}
             ActionClaim::Rejected(reason) => return ActionOutcome::Rejected(reason),
             ActionClaim::Absent => return ActionOutcome::Rejected(ActionRefusal::Absent),
         }
         let (_, tool, _) = TOOL_ACTIONS.iter().find(|(id, _, _)| *id == request.id()).unwrap();
         let cancel_gesture = self.tool_gesture_active && self.active_tool_id() != *tool;
         self.activate_tool(tool);
-        if cancel_gesture { cx.release_pointer(); }
+        if cancel_gesture {
+            cx.release_pointer();
+        }
         cx.invalidate_actions();
         cx.invalidate_paint();
         ActionOutcome::Handled
@@ -5154,25 +4444,15 @@ impl Widget for Plot {
         // mirrors. In particular, a worker in Series::prepare cannot stall UI.
         let renderer = self.renderer.clone();
         let mut renderer_guard = renderer.as_ref().map(|renderer| renderer.try_lock());
-        let can_update_series = !matches!(
-            renderer_guard,
-            Some(Err(std::sync::TryLockError::WouldBlock))
-        );
+        let can_update_series = !matches!(renderer_guard, Some(Err(std::sync::TryLockError::WouldBlock)));
         let mut series_changed = false;
         if can_update_series {
-            let mut renderer = renderer_guard
-                .as_mut()
-                .and_then(|r| r.as_mut().ok())
-                .map(|r| &mut **r);
+            let mut renderer = renderer_guard.as_mut().and_then(|r| r.as_mut().ok()).map(|r| &mut **r);
             for (index, data) in std::mem::take(&mut self.deferred_series_data) {
                 self.apply_series_data(index, data, renderer.as_deref_mut());
                 series_changed = true;
             }
-            let updates: Vec<DataUpdate> = self
-                .data_rx
-                .as_ref()
-                .map(|rx| rx.try_iter().collect())
-                .unwrap_or_default();
+            let updates: Vec<DataUpdate> = self.data_rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
             series_changed |= !updates.is_empty();
             for update in updates {
                 self.apply_data_update(update, renderer.as_deref_mut());
@@ -5228,20 +4508,12 @@ impl Widget for Plot {
 
         self.consume_resize_completion();
         let completed_render = self.gpu_initialized && self.consume_completed_render();
-        if completed_render
-            || self.render_generation != previous_render_generation
-            || self.view_state != previous_view_state
-        {
+        if completed_render || self.render_generation != previous_render_generation || self.view_state != previous_view_state {
             cx.invalidate_paint();
         }
     }
 
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.sync_from_authorities();
 
         let size = Size::new(constraints.max_width, constraints.max_height);
@@ -5253,8 +4525,7 @@ impl Widget for Plot {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let image_texture_id = match self.target_state {
             Some(target) if target.active && !target.physical_composition_coverage.is_empty() => {
-                self.presented_texture_id
-                    .filter(|texture_id| *texture_id == target.texture_id)
+                self.presented_texture_id.filter(|texture_id| *texture_id == target.texture_id)
             }
             Some(_) => None,
             None => self.presented_texture_id,
@@ -5274,32 +4545,16 @@ impl Widget for Plot {
                 None,
             );
         } else if let Some(texture_id) = image_texture_id {
-            cx.scene.push_image(
-                rect,
-                texture_id,
-                RectF::new(0.0, 0.0, 1.0, 1.0),
-                crate::core::paint::Color::WHITE,
-                crate::core::paint::LAYER_CONTENT,
-                None,
-            );
+            cx.scene
+                .push_image(rect, texture_id, RectF::new(0.0, 0.0, 1.0, 1.0), crate::core::paint::Color::WHITE, crate::core::paint::LAYER_CONTENT, None);
         }
 
         if self.label_config.is_some() && rect.width > 0.0 && rect.height > 0.0 {
             self.paint_axis_labels(cx, rect);
         }
 
-        let has_presented_tag = image_texture_id.is_some()
-            && self
-                .presented_labels
-                .as_ref()
-                .is_some_and(|labels| labels.reference_tag.is_some());
-        if (has_presented_tag
-            || !self.price_levels.is_empty()
-            || !self.tags.is_empty()
-            || !self.regions.is_empty())
-            && rect.width > 0.0
-            && rect.height > 0.0
-        {
+        let has_presented_tag = image_texture_id.is_some() && self.presented_labels.as_ref().is_some_and(|labels| labels.reference_tag.is_some());
+        if (has_presented_tag || !self.price_levels.is_empty() || !self.tags.is_empty() || !self.regions.is_empty()) && rect.width > 0.0 && rect.height > 0.0 {
             self.paint_level_tags(cx, rect, image_texture_id.is_some());
         }
 
@@ -5319,14 +4574,8 @@ impl Widget for Plot {
                 let color = self.color_scheme.tool_color;
                 let font_size = 11.0;
                 let run = cx.text_engine.shape(&label, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    rect.x + lx,
-                    rect.y + ly,
-                    color,
-                    crate::core::paint::LAYER_CONTENT + 1,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw(&run, rect.x + lx, rect.y + ly, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
         }
     }
@@ -5340,10 +4589,7 @@ impl Widget for Plot {
         match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
-                let inside = lx >= 0.0
-                    && lx <= self.layout_rect.width
-                    && ly >= 0.0
-                    && ly <= self.layout_rect.height;
+                let inside = lx >= 0.0 && lx <= self.layout_rect.width && ly >= 0.0 && ly <= self.layout_rect.height;
 
                 match pe.kind {
                     PointerEventKind::Down => {
@@ -5355,20 +4601,10 @@ impl Widget for Plot {
                             Some(PointerButton::Primary) => {
                                 // SPEC-HAL-299: Check if clicking a draggable price level
                                 if let Some(level_id) = self.hit_test_price_levels(ly) {
-                                    let is_draggable = self
-                                        .price_levels
-                                        .iter()
-                                        .find(|l| l.id == level_id)
-                                        .map(|l| l.draggable)
-                                        .unwrap_or(false);
+                                    let is_draggable = self.price_levels.iter().find(|l| l.id == level_id).map(|l| l.draggable).unwrap_or(false);
 
                                     if is_draggable {
-                                        let original_y = self
-                                            .price_levels
-                                            .iter()
-                                            .find(|l| l.id == level_id)
-                                            .map(|l| l.y)
-                                            .unwrap();
+                                        let original_y = self.price_levels.iter().find(|l| l.id == level_id).map(|l| l.y).unwrap();
 
                                         self.level_drag = Some(LevelDragState {
                                             level_id,
@@ -5389,14 +4625,8 @@ impl Widget for Plot {
                                     let h = self.layout_rect.height;
                                     if w > 0.0 && h > 0.0 {
                                         let transform = self.transform(w, h);
-                                        let result = self.tools[self.active_tool_index]
-                                            .handle_gesture(
-                                                tool::GesturePhase::Down,
-                                                lx,
-                                                ly,
-                                                &transform,
-                                                pe.modifiers,
-                                            );
+                                        let result =
+                                            self.tools[self.active_tool_index].handle_gesture(tool::GesturePhase::Down, lx, ly, &transform, pe.modifiers);
                                         match result {
                                             tool::GestureResult::Handled => {
                                                 self.tool_gesture_active = true;
@@ -5443,10 +4673,7 @@ impl Widget for Plot {
                         // Update crosshair
                         if inside {
                             self.crosshair_pos = Some((lx, ly));
-                        } else if !self.is_dragging
-                            && !self.box_zoom_active
-                            && self.level_drag.is_none()
-                        {
+                        } else if !self.is_dragging && !self.box_zoom_active && self.level_drag.is_none() {
                             self.crosshair_pos = None;
                         }
 
@@ -5455,20 +4682,8 @@ impl Widget for Plot {
                             let w = self.layout_rect.width;
                             let h = self.layout_rect.height;
                             if w > 0.0 && h > 0.0 {
-                                let transform = Transform::from_view_state_with_axes(
-                                    &self.view_state,
-                                    w,
-                                    h,
-                                    self.x_axis.kind,
-                                    self.y_axis.kind,
-                                );
-                                let result = self.tools[self.active_tool_index].handle_gesture(
-                                    tool::GesturePhase::Move,
-                                    lx,
-                                    ly,
-                                    &transform,
-                                    pe.modifiers,
-                                );
+                                let transform = Transform::from_view_state_with_axes(&self.view_state, w, h, self.x_axis.kind, self.y_axis.kind);
+                                let result = self.tools[self.active_tool_index].handle_gesture(tool::GesturePhase::Move, lx, ly, &transform, pe.modifiers);
                                 if let tool::GestureResult::Output(output) = result {
                                     self.pending_tool_outputs.push(output);
                                 }
@@ -5482,13 +4697,7 @@ impl Widget for Plot {
                             let w = self.layout_rect.width;
                             let h = self.layout_rect.height;
                             if w > 0.0 && h > 0.0 {
-                                let transform = Transform::from_view_state_with_axes(
-                                    &self.view_state,
-                                    w,
-                                    h,
-                                    self.x_axis.kind,
-                                    self.y_axis.kind,
-                                );
+                                let transform = Transform::from_view_state_with_axes(&self.view_state, w, h, self.x_axis.kind, self.y_axis.kind);
                                 let mut proposed_y = transform.px_to_y(ly);
 
                                 if let Some(ref snap) = self.level_snap_fn {
@@ -5497,9 +4706,7 @@ impl Widget for Plot {
 
                                 drag.current_y = proposed_y;
 
-                                if let Some(level) =
-                                    self.price_levels.iter_mut().find(|l| l.id == drag.level_id)
-                                {
+                                if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == drag.level_id) {
                                     level.y = proposed_y;
                                 }
 
@@ -5534,15 +4741,11 @@ impl Widget for Plot {
                                                 let sel = &self.object_selection[0];
                                                 let idx = sel.series_index;
                                                 if idx < self.hit_entries.len()
-                                                    && self.hit_entries[idx].meta.interaction
-                                                        == series::SeriesInteraction::Draggable
+                                                    && self.hit_entries[idx].meta.interaction == series::SeriesInteraction::Draggable
                                                 {
-                                                    if self.hit_entries[idx]
-                                                        .hit_test(ax, ay, &transform)
-                                                        .is_some()
-                                                    {
+                                                    if self.hit_entries[idx].hit_test(ax, ay, &transform).is_some() {
                                                         self.series_drag = Some(SeriesDragState {
-                                                            series_index: idx,
+                                                            series_index:   idx,
                                                             _initial_hit_x: ax,
                                                             _initial_hit_y: ay,
                                                         });
@@ -5572,19 +4775,13 @@ impl Widget for Plot {
                                         let world_x = transform.px_to_x(lx);
                                         let world_y = transform.px_to_y(ly);
                                         let idx = drag.series_index;
-                                        if let Some(point_data) = self.hit_entries[idx].hit_test(
-                                            drag._initial_hit_x,
-                                            drag._initial_hit_y,
-                                            &transform,
-                                        ) {
-                                            self.pending_events.push(
-                                                PlotSelectionEvent::SeriesDrag {
-                                                    series_index: idx,
-                                                    point_data,
-                                                    world_x,
-                                                    world_y,
-                                                },
-                                            );
+                                        if let Some(point_data) = self.hit_entries[idx].hit_test(drag._initial_hit_x, drag._initial_hit_y, &transform) {
+                                            self.pending_events.push(PlotSelectionEvent::SeriesDrag {
+                                                series_index: idx,
+                                                point_data,
+                                                world_x,
+                                                world_y,
+                                            });
                                         }
                                     }
                                 } else if self.is_dragging {
@@ -5612,12 +4809,10 @@ impl Widget for Plot {
                             let hovered = self.hit_test_price_levels(ly);
                             if hovered != self.hovered_level {
                                 if let Some(old) = self.hovered_level {
-                                    self.pending_level_events
-                                        .push(PriceLevelEvent::HoverLeave { id: old });
+                                    self.pending_level_events.push(PriceLevelEvent::HoverLeave { id: old });
                                 }
                                 if let Some(new) = hovered {
-                                    self.pending_level_events
-                                        .push(PriceLevelEvent::HoverEnter { id: new });
+                                    self.pending_level_events.push(PriceLevelEvent::HoverEnter { id: new });
                                 }
                                 self.hovered_level = hovered;
                             }
@@ -5626,12 +4821,10 @@ impl Widget for Plot {
                             let hovered_c = self.hit_test_circles(lx, ly);
                             if hovered_c != self.hovered_circle {
                                 if let Some(old) = self.hovered_circle {
-                                    self.pending_circle_events
-                                        .push(PlotCircleEvent::HoverLeave { id: old });
+                                    self.pending_circle_events.push(PlotCircleEvent::HoverLeave { id: old });
                                 }
                                 if let Some(new) = hovered_c {
-                                    self.pending_circle_events
-                                        .push(PlotCircleEvent::HoverEnter { id: new });
+                                    self.pending_circle_events.push(PlotCircleEvent::HoverEnter { id: new });
                                 }
                                 self.hovered_circle = hovered_c;
                                 self.render_generation += 1;
@@ -5641,12 +4834,10 @@ impl Widget for Plot {
                             let hovered_l = self.hit_test_lines(lx, ly);
                             if hovered_l != self.hovered_line {
                                 if let Some(old) = self.hovered_line {
-                                    self.pending_line_events
-                                        .push(PlotLineEvent::HoverLeave { id: old });
+                                    self.pending_line_events.push(PlotLineEvent::HoverLeave { id: old });
                                 }
                                 if let Some(new) = hovered_l {
-                                    self.pending_line_events
-                                        .push(PlotLineEvent::HoverEnter { id: new });
+                                    self.pending_line_events.push(PlotLineEvent::HoverEnter { id: new });
                                 }
                                 self.hovered_line = hovered_l;
                                 self.render_generation += 1;
@@ -5656,12 +4847,10 @@ impl Widget for Plot {
                             let hovered_b = self.hit_test_beziers(lx, ly);
                             if hovered_b != self.hovered_bezier {
                                 if let Some(old) = self.hovered_bezier {
-                                    self.pending_bezier_events
-                                        .push(PlotBezierEvent::HoverLeave { id: old });
+                                    self.pending_bezier_events.push(PlotBezierEvent::HoverLeave { id: old });
                                 }
                                 if let Some(new) = hovered_b {
-                                    self.pending_bezier_events
-                                        .push(PlotBezierEvent::HoverEnter { id: new });
+                                    self.pending_bezier_events.push(PlotBezierEvent::HoverEnter { id: new });
                                 }
                                 self.hovered_bezier = hovered_b;
                                 self.render_generation += 1;
@@ -5671,12 +4860,10 @@ impl Widget for Plot {
                             let hovered_sp = self.hit_test_styled_paths(lx, ly);
                             if hovered_sp != self.hovered_styled_path {
                                 if let Some(old) = self.hovered_styled_path {
-                                    self.pending_styled_path_events
-                                        .push(PlotStyledPathEvent::HoverLeave { id: old });
+                                    self.pending_styled_path_events.push(PlotStyledPathEvent::HoverLeave { id: old });
                                 }
                                 if let Some(new) = hovered_sp {
-                                    self.pending_styled_path_events
-                                        .push(PlotStyledPathEvent::HoverEnter { id: new });
+                                    self.pending_styled_path_events.push(PlotStyledPathEvent::HoverEnter { id: new });
                                 }
                                 self.hovered_styled_path = hovered_sp;
                                 self.render_generation += 1;
@@ -5686,12 +4873,10 @@ impl Widget for Plot {
                             let hovered_p = self.hit_test_paths(lx, ly);
                             if hovered_p != self.hovered_path {
                                 if let Some(old) = self.hovered_path {
-                                    self.pending_path_events
-                                        .push(PlotPathEvent::HoverLeave { id: old });
+                                    self.pending_path_events.push(PlotPathEvent::HoverLeave { id: old });
                                 }
                                 if let Some(new) = hovered_p {
-                                    self.pending_path_events
-                                        .push(PlotPathEvent::HoverEnter { id: new });
+                                    self.pending_path_events.push(PlotPathEvent::HoverEnter { id: new });
                                 }
                                 self.hovered_path = hovered_p;
                                 self.render_generation += 1;
@@ -5711,13 +4896,7 @@ impl Widget for Plot {
                                 let h = self.layout_rect.height;
                                 if w > 0.0 && h > 0.0 {
                                     let transform = self.transform(w, h);
-                                    let result = self.tools[self.active_tool_index].handle_gesture(
-                                        tool::GesturePhase::Up,
-                                        lx,
-                                        ly,
-                                        &transform,
-                                        pe.modifiers,
-                                    );
+                                    let result = self.tools[self.active_tool_index].handle_gesture(tool::GesturePhase::Up, lx, ly, &transform, pe.modifiers);
                                     if let tool::GestureResult::Output(output) = result {
                                         self.pending_tool_outputs.push(output);
                                     }
@@ -5739,11 +4918,8 @@ impl Widget for Plot {
                                         new_y,
                                     });
                                 } else {
-                                    self.pending_level_events
-                                        .push(PriceLevelEvent::Clicked { id: drag.level_id });
-                                    if let Some(level) =
-                                        self.price_levels.iter_mut().find(|l| l.id == drag.level_id)
-                                    {
+                                    self.pending_level_events.push(PriceLevelEvent::Clicked { id: drag.level_id });
+                                    if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == drag.level_id) {
                                         level.y = drag.original_y;
                                     }
                                 }
@@ -5774,15 +4950,10 @@ impl Widget for Plot {
 
                                                 // Collect all objects in range from selectable series
                                                 for idx in 0..self.hit_entries.len() {
-                                                    if self.hit_entries[idx].meta.interaction
-                                                        == series::SeriesInteraction::None
-                                                    {
+                                                    if self.hit_entries[idx].meta.interaction == series::SeriesInteraction::None {
                                                         continue;
                                                     }
-                                                    let hits = self.hit_entries[idx]
-                                                        .objects_in_range(
-                                                            world_x1, world_x2, y_min, y_max,
-                                                        );
+                                                    let hits = self.hit_entries[idx].objects_in_range(world_x1, world_x2, y_min, y_max);
                                                     for hit in hits {
                                                         self.object_selection.push(ObjectHit {
                                                             series_index: idx,
@@ -5797,16 +4968,12 @@ impl Widget for Plot {
                                                 let bw = (bx2 - bx1).abs();
                                                 let bh = (by2 - by1).abs();
                                                 if bw >= 10.0 && bh >= 10.0 {
-                                                    self.pending_events.push(
-                                                        PlotSelectionEvent::RangeSelected(
-                                                            RangeSelection {
-                                                                x_min: world_x1,
-                                                                x_max: world_x2,
-                                                                y_min,
-                                                                y_max,
-                                                            },
-                                                        ),
-                                                    );
+                                                    self.pending_events.push(PlotSelectionEvent::RangeSelected(RangeSelection {
+                                                        x_min: world_x1,
+                                                        x_max: world_x2,
+                                                        y_min,
+                                                        y_max,
+                                                    }));
                                                 }
                                             }
                                         }
@@ -5822,20 +4989,14 @@ impl Widget for Plot {
                                             let world_x = transform.px_to_x(lx);
                                             let world_y = transform.px_to_y(ly);
                                             if let Some(point_data) =
-                                                self.hit_entries[drag.series_index].hit_test(
-                                                    drag._initial_hit_x,
-                                                    drag._initial_hit_y,
-                                                    &transform,
-                                                )
+                                                self.hit_entries[drag.series_index].hit_test(drag._initial_hit_x, drag._initial_hit_y, &transform)
                                             {
-                                                self.pending_events.push(
-                                                    PlotSelectionEvent::SeriesDragEnd {
-                                                        series_index: drag.series_index,
-                                                        point_data,
-                                                        world_x,
-                                                        world_y,
-                                                    },
-                                                );
+                                                self.pending_events.push(PlotSelectionEvent::SeriesDragEnd {
+                                                    series_index: drag.series_index,
+                                                    point_data,
+                                                    world_x,
+                                                    world_y,
+                                                });
                                             }
                                         }
                                         handled_as_drag = true;
@@ -5857,32 +5018,21 @@ impl Widget for Plot {
 
                                     // Price level click (priority over series)
                                     if let Some(level_id) = self.hit_test_price_levels(cy_pos) {
-                                        self.pending_level_events
-                                            .push(PriceLevelEvent::Clicked { id: level_id });
+                                        self.pending_level_events.push(PriceLevelEvent::Clicked { id: level_id });
                                         clicked = true;
                                     }
 
                                     if !clicked && w > 0.0 && h > 0.0 {
                                         let transform = self.transform(w, h);
 
-                                        let mut indices: Vec<usize> =
-                                            (0..self.hit_entries.len()).collect();
-                                        indices.sort_by(|&a, &b| {
-                                            self.hit_entries[b]
-                                                .meta
-                                                .z_order
-                                                .cmp(&self.hit_entries[a].meta.z_order)
-                                        });
+                                        let mut indices: Vec<usize> = (0..self.hit_entries.len()).collect();
+                                        indices.sort_by(|&a, &b| self.hit_entries[b].meta.z_order.cmp(&self.hit_entries[a].meta.z_order));
 
                                         for &idx in &indices {
-                                            if self.hit_entries[idx].meta.interaction
-                                                == series::SeriesInteraction::None
-                                            {
+                                            if self.hit_entries[idx].meta.interaction == series::SeriesInteraction::None {
                                                 continue;
                                             }
-                                            if let Some(hit) = self.hit_entries[idx]
-                                                .hit_test(cx_pos, cy_pos, &transform)
-                                            {
+                                            if let Some(hit) = self.hit_entries[idx].hit_test(cx_pos, cy_pos, &transform) {
                                                 let world_x = transform.px_to_x(cx_pos);
                                                 let world_y = transform.px_to_y(cy_pos);
 
@@ -5890,9 +5040,7 @@ impl Widget for Plot {
                                                     self.object_selection.clear();
                                                 }
 
-                                                if let Some(hit2) = self.hit_entries[idx]
-                                                    .hit_test(cx_pos, cy_pos, &transform)
-                                                {
+                                                if let Some(hit2) = self.hit_entries[idx].hit_test(cx_pos, cy_pos, &transform) {
                                                     self.object_selection.push(ObjectHit {
                                                         series_index: idx,
                                                         hit: hit2,
@@ -5901,14 +5049,12 @@ impl Widget for Plot {
                                                     });
                                                 }
 
-                                                self.pending_events.push(
-                                                    PlotSelectionEvent::ObjectSelected(ObjectHit {
-                                                        series_index: idx,
-                                                        hit,
-                                                        world_x,
-                                                        world_y,
-                                                    }),
-                                                );
+                                                self.pending_events.push(PlotSelectionEvent::ObjectSelected(ObjectHit {
+                                                    series_index: idx,
+                                                    hit,
+                                                    world_x,
+                                                    world_y,
+                                                }));
 
                                                 clicked = true;
                                                 break;
@@ -5919,50 +5065,41 @@ impl Widget for Plot {
                                     // Circle marker click
                                     if self.object_selection.is_empty() {
                                         if let Some(cid) = self.hit_test_circles(lx, ly) {
-                                            self.pending_circle_events
-                                                .push(PlotCircleEvent::Clicked { id: cid });
+                                            self.pending_circle_events.push(PlotCircleEvent::Clicked { id: cid });
                                         }
                                     }
 
                                     // Line marker click
                                     if self.object_selection.is_empty() {
                                         if let Some(lid) = self.hit_test_lines(lx, ly) {
-                                            self.pending_line_events
-                                                .push(PlotLineEvent::Clicked { id: lid });
+                                            self.pending_line_events.push(PlotLineEvent::Clicked { id: lid });
                                         }
                                     }
 
                                     // Bezier marker click
                                     if self.object_selection.is_empty() {
                                         if let Some(bid) = self.hit_test_beziers(lx, ly) {
-                                            self.pending_bezier_events
-                                                .push(PlotBezierEvent::Clicked { id: bid });
+                                            self.pending_bezier_events.push(PlotBezierEvent::Clicked { id: bid });
                                         }
                                     }
 
                                     // Styled path marker click
                                     if self.object_selection.is_empty() {
                                         if let Some(spid) = self.hit_test_styled_paths(lx, ly) {
-                                            self.pending_styled_path_events
-                                                .push(PlotStyledPathEvent::Clicked { id: spid });
+                                            self.pending_styled_path_events.push(PlotStyledPathEvent::Clicked { id: spid });
                                         }
                                     }
 
                                     // Path marker click
                                     if self.object_selection.is_empty() {
                                         if let Some(pid) = self.hit_test_paths(lx, ly) {
-                                            self.pending_path_events
-                                                .push(PlotPathEvent::Clicked { id: pid });
+                                            self.pending_path_events.push(PlotPathEvent::Clicked { id: pid });
                                         }
                                     }
 
-                                    if !clicked
-                                        && !self.primary_down_shift
-                                        && !self.object_selection.is_empty()
-                                    {
+                                    if !clicked && !self.primary_down_shift && !self.object_selection.is_empty() {
                                         self.object_selection.clear();
-                                        self.pending_events
-                                            .push(PlotSelectionEvent::SelectionCleared);
+                                        self.pending_events.push(PlotSelectionEvent::SelectionCleared);
                                     }
                                 }
 
@@ -6013,10 +5150,7 @@ impl Widget for Plot {
                         _ => false,
                     },
 
-                    PointerEventKind::Scroll {
-                        delta_x: _,
-                        delta_y,
-                    } => {
+                    PointerEventKind::Scroll { delta_x: _, delta_y } => {
                         if !inside {
                             return false;
                         }
@@ -6036,9 +5170,7 @@ impl Widget for Plot {
                             self.constrain_to_bounds();
                             self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
-                        } else if (cfg!(target_os = "macos") && pe.modifiers.meta)
-                            || (cfg!(not(target_os = "macos")) && pe.modifiers.alt)
-                        {
+                        } else if (cfg!(target_os = "macos") && pe.modifiers.meta) || (cfg!(not(target_os = "macos")) && pe.modifiers.alt) {
                             // Cmd+scroll (macOS) / Alt+scroll (Linux/Windows): Y-only zoom
                             let transform = self.transform(w, h);
                             let center_y = transform.px_to_y(ly);
@@ -6292,9 +5424,7 @@ impl Widget for Plot {
     }
 
     fn needs_update(&self) -> bool {
-        self.data_rx.is_some()
-            || self.render_work_outstanding()
-            || self.price_level_animation_active()
+        self.data_rx.is_some() || self.render_work_outstanding() || self.price_level_animation_active()
     }
 
     fn needs_animation(&self) -> bool {

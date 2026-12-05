@@ -25,8 +25,10 @@
 #[cfg(test)]
 mod tests {
     // Module-relative imports - no visibility widening required
-    use super::super::surface::{SurfaceDescriptor, SurfaceState, SurfaceVisibility};
-    use super::super::{Compositor, SceneKey};
+    use super::super::{
+        Compositor, SceneKey,
+        surface::{SurfaceDescriptor, SurfaceState, SurfaceVisibility},
+    };
     use crate::core::math::RectF;
 
     /// ABI GUARD: SurfaceDescriptor field set.
@@ -45,8 +47,7 @@ mod tests {
     fn surface_descriptor_abi_guard() {
         // Obtain SurfaceId through Compositor (no visibility widening)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let descriptor = compositor.get_surface(surface_id).unwrap();
 
         // Exhaustive destructuring - compile fails if fields added/removed
@@ -63,11 +64,7 @@ mod tests {
 
         // Size assertion as secondary guard
         let size = std::mem::size_of::<SurfaceDescriptor>();
-        assert!(
-            size <= 128,
-            "SurfaceDescriptor size changed unexpectedly: {} bytes. ABI violation?",
-            size
-        );
+        assert!(size <= 128, "SurfaceDescriptor size changed unexpectedly: {} bytes. ABI violation?", size);
     }
 
     /// ABI GUARD: SurfaceState field set.
@@ -85,16 +82,10 @@ mod tests {
     fn surface_state_abi_guard() {
         // Obtain SurfaceId through Compositor
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // Create SurfaceState via module-relative access (pub(super) is accessible)
-        let state = SurfaceState::new(
-            surface_id,
-            0,
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            SceneKey::BASE.get(),
-        );
+        let state = SurfaceState::new(surface_id, 0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE.get());
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let SurfaceState {
@@ -110,11 +101,7 @@ mod tests {
 
         // Size assertion as secondary guard (increased for parent_surface)
         let size = std::mem::size_of::<SurfaceState>();
-        assert!(
-            size <= 128,
-            "SurfaceState size changed unexpectedly: {} bytes. ABI violation?",
-            size
-        );
+        assert!(size <= 128, "SurfaceState size changed unexpectedly: {} bytes. ABI violation?", size);
     }
 
     /// Verify SurfaceDescriptor and SurfaceState have consistent field mapping.
@@ -127,15 +114,9 @@ mod tests {
     #[test]
     fn descriptor_state_field_parity() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(10, RectF::new(1.0, 2.0, 3.0, 4.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(10, RectF::new(1.0, 2.0, 3.0, 4.0), SceneKey::BASE);
 
-        let state = SurfaceState::new(
-            surface_id,
-            10,
-            RectF::new(1.0, 2.0, 3.0, 4.0),
-            SceneKey::BASE.get(),
-        );
+        let state = SurfaceState::new(surface_id, 10, RectF::new(1.0, 2.0, 3.0, 4.0), SceneKey::BASE.get());
         let descriptor = state.to_descriptor();
 
         // If fields diverge, this comparison will fail or not compile

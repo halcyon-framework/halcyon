@@ -323,10 +323,11 @@ impl TodoScreen {
             MenuCommand::Tasks(command, targets) => {
                 self.settle_task_command(cx, command, targets);
             }
-            MenuCommand::Sort(field, direction) =>
+            MenuCommand::Sort(field, direction) => {
                 if let (Some(mount), Some(tree)) = (&self.mounted, cx.tree.as_deref_mut()) {
                     mount.request_sort(tree, field, direction);
-                },
+                }
+            }
             MenuCommand::Theme(choice) => self.settle(cx, Intent::Theme(choice)),
         }
     }
@@ -369,8 +370,11 @@ impl TodoScreen {
                     return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
                 }
 
-                let label =
-                    if let [id] = ids { format!("“{}”", model.task(*id).expect("admitted menu target").title) } else { format!("{count} selected tasks") };
+                let label = if let [id] = ids {
+                    format!("“{}”", model.task(*id).expect("admitted menu target").title)
+                } else {
+                    format!("{count} selected tasks")
+                };
                 drop(model);
 
                 let dialog = confirm_delete(cx, label, count > 1);
@@ -509,10 +513,11 @@ impl TodoScreen {
                     self.status.clear();
                 }
             }
-            Intent::Inspect(id) =>
+            Intent::Inspect(id) => {
                 if self.model.borrow().contains_visible(id) {
                     self.inspected = Some(id);
-                },
+                }
+            }
             Intent::Theme(choice) => match choice {
                 ThemeChoice::Light => cx.app.set_theme(todo_theme(false)),
                 ThemeChoice::Dark => cx.app.set_theme(todo_theme(true)),
@@ -546,10 +551,11 @@ impl TodoScreen {
                     Err(error) => self.notify(cx, error),
                 }
             }
-            Intent::Cancel(id) =>
+            Intent::Cancel(id) => {
                 if self.model.borrow_mut().cancel(id) {
                     self.status = "Unapplied edits discarded.".into();
-                },
+                }
+            }
             Intent::RowContext(id, point, targets) => self.open_task_context(cx, id, point, targets),
         }
     }
@@ -666,7 +672,11 @@ impl Screen for TodoScreen {
             }
             subject.clone()
         } else {
-            let selected = if inspector { self.inspected.map(TaskActionSubject::Inspected) } else { planner.current().map(TaskActionSubject::Focused) };
+            let selected = if inspector {
+                self.inspected.map(TaskActionSubject::Inspected)
+            } else {
+                planner.current().map(TaskActionSubject::Focused)
+            };
             let Some(target) = selected else {
                 return ActionClaim::present(ActionSubject::unit(), ActionFacts::disabled(None));
             };
@@ -700,7 +710,7 @@ impl Screen for TodoScreen {
             ActionOutcome::Handled
         } else if let Some(target) = subject.value::<TaskActionSubject>() {
             match target {
-                TaskActionSubject::Inspected(id) =>
+                TaskActionSubject::Inspected(id) => {
                     if APPLY.arguments(request).is_some() {
                         self.settle(cx, Intent::Apply(*id));
                         if self.model.borrow().has_draft(*id) {
@@ -715,7 +725,8 @@ impl Screen for TodoScreen {
                         ActionOutcome::Handled
                     } else {
                         ActionOutcome::Rejected(ActionRefusal::InvalidRequest)
-                    },
+                    }
+                }
                 _ => match (TaskCommand::from_request(request), target.targets()) {
                     (Some(command), Some(targets)) => self.settle_task_command(cx, command, targets),
                     _ => ActionOutcome::Rejected(ActionRefusal::InvalidRequest),

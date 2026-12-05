@@ -9,19 +9,20 @@
 // INV-296-SC3: World coordinates are f64 until after Transform.
 
 use super::{PhysicalRect, Series};
-use crate::core::paint::Color;
-use crate::plot::series::candle::Uniforms;
-use crate::plot::transform::Transform;
+use crate::{
+    core::paint::Color,
+    plot::{series::candle::Uniforms, transform::Transform},
+};
 
 /// A single data point for CircleSeries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Circle {
     /// World X coordinate.
-    pub x: f64,
+    pub x:          f64,
     /// World Y coordinate.
-    pub y: f64,
+    pub y:          f64,
     /// Per-point radius override in pixels. None → use CircleStyle.radius.
-    pub radius: Option<f32>,
+    pub radius:     Option<f32>,
     /// Per-point fill color override. None → use CircleStyle.fill_color.
     pub fill_color: Option<Color>,
 }
@@ -30,9 +31,9 @@ pub struct Circle {
 #[derive(Debug, Clone)]
 pub struct CircleStyle {
     /// Default fill color for all points.
-    pub fill_color: Color,
+    pub fill_color:   Color,
     /// Default radius in pixels.
-    pub radius: f32,
+    pub radius:       f32,
     /// Border color. Alpha 0 = no border.
     pub border_color: Color,
     /// Border width in pixels. 0 = no border.
@@ -42,8 +43,8 @@ pub struct CircleStyle {
 impl Default for CircleStyle {
     fn default() -> Self {
         Self {
-            fill_color: Color::WHITE,
-            radius: 4.0,
+            fill_color:   Color::WHITE,
+            radius:       4.0,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
         }
@@ -58,13 +59,13 @@ impl Default for CircleStyle {
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CircleVertex {
     /// Quad corner position in screen pixels.
-    pub position: [f32; 2],
+    pub position:     [f32; 2],
     /// Circle center in screen pixels.
-    pub center: [f32; 2],
+    pub center:       [f32; 2],
     /// Circle radius in pixels (outer edge of fill).
-    pub radius: f32,
+    pub radius:       f32,
     /// Fill color RGBA.
-    pub fill_color: [f32; 4],
+    pub fill_color:   [f32; 4],
     /// Border color RGBA (alpha 0 = no border).
     pub border_color: [f32; 4],
     /// Border width in pixels (0 = no border).
@@ -76,46 +77,46 @@ impl CircleVertex {
         static ATTRS: &[wgpu::VertexAttribute] = &[
             // location 0: position (vec2<f32>)
             wgpu::VertexAttribute {
-                offset: 0,
+                offset:          0,
                 shader_location: 0,
-                format: wgpu::VertexFormat::Float32x2,
+                format:          wgpu::VertexFormat::Float32x2,
             },
             // location 1: center (vec2<f32>)
             wgpu::VertexAttribute {
-                offset: 8,
+                offset:          8,
                 shader_location: 1,
-                format: wgpu::VertexFormat::Float32x2,
+                format:          wgpu::VertexFormat::Float32x2,
             },
             // location 2: radius (f32)
             wgpu::VertexAttribute {
-                offset: 16,
+                offset:          16,
                 shader_location: 2,
-                format: wgpu::VertexFormat::Float32,
+                format:          wgpu::VertexFormat::Float32,
             },
             // location 3: fill_color (vec4<f32>)
             wgpu::VertexAttribute {
-                offset: 20,
+                offset:          20,
                 shader_location: 3,
-                format: wgpu::VertexFormat::Float32x4,
+                format:          wgpu::VertexFormat::Float32x4,
             },
             // location 4: border_color (vec4<f32>)
             wgpu::VertexAttribute {
-                offset: 36,
+                offset:          36,
                 shader_location: 4,
-                format: wgpu::VertexFormat::Float32x4,
+                format:          wgpu::VertexFormat::Float32x4,
             },
             // location 5: border_width (f32)
             wgpu::VertexAttribute {
-                offset: 52,
+                offset:          52,
                 shader_location: 5,
-                format: wgpu::VertexFormat::Float32,
+                format:          wgpu::VertexFormat::Float32,
             },
         ];
 
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<CircleVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: ATTRS,
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   ATTRS,
         }
     }
 }
@@ -199,37 +200,37 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
 pub struct CircleSeries {
     // Data
-    points: Vec<Circle>,
-    style: CircleStyle,
-    z: u32,
-    auto_scale: bool,
+    points:      Vec<Circle>,
+    style:       CircleStyle,
+    z:           u32,
+    auto_scale:  bool,
     interaction: super::SeriesInteraction,
     theme_style: bool,
 
     // GPU resources (created in init)
-    pipeline: Option<wgpu::RenderPipeline>,
-    uniform_buffer: Option<wgpu::Buffer>,
+    pipeline:           Option<wgpu::RenderPipeline>,
+    uniform_buffer:     Option<wgpu::Buffer>,
     uniform_bind_group: Option<wgpu::BindGroup>,
 
     // Per-frame buffers
     vertex_buffer: Option<wgpu::Buffer>,
-    vertex_count: u32,
+    vertex_count:  u32,
 }
 
 impl CircleSeries {
     pub fn new() -> Self {
         Self {
-            points: Vec::new(),
-            style: CircleStyle::default(),
-            z: 15,
-            auto_scale: true,
-            interaction: super::SeriesInteraction::None,
-            theme_style: true,
-            pipeline: None,
-            uniform_buffer: None,
+            points:             Vec::new(),
+            style:              CircleStyle::default(),
+            z:                  15,
+            auto_scale:         true,
+            interaction:        super::SeriesInteraction::None,
+            theme_style:        true,
+            pipeline:           None,
+            uniform_buffer:     None,
             uniform_bind_group: None,
-            vertex_buffer: None,
-            vertex_count: 0,
+            vertex_buffer:      None,
+            vertex_count:       0,
         }
     }
 
@@ -270,11 +271,7 @@ impl CircleSeries {
         let default_r = self.style.radius;
 
         // INV-296-SC4: viewport culling with radius margin
-        let max_r = self
-            .points
-            .iter()
-            .filter_map(|p| p.radius)
-            .fold(default_r, f32::max);
+        let max_r = self.points.iter().filter_map(|p| p.radius).fold(default_r, f32::max);
         // Convert pixel margin to world-space for culling
         let world_margin_x = (max_r + 1.0) / ((transform.x_max - transform.x_min) as f32).max(1.0);
         let world_margin_y = (max_r + 1.0) / ((transform.y_max - transform.y_min) as f32).max(1.0);
@@ -305,10 +302,10 @@ impl CircleSeries {
             let y1 = py + margin;
 
             let base = |pos: [f32; 2]| CircleVertex {
-                position: pos,
-                center: [px, py],
-                radius: r,
-                fill_color: fill,
+                position:     pos,
+                center:       [px, py],
+                radius:       r,
+                fill_color:   fill,
                 border_color: border,
                 border_width: bw,
             };
@@ -329,78 +326,78 @@ impl CircleSeries {
 impl Series for CircleSeries {
     fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("CircleSeries Uniform Buffer"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            label:              Some("CircleSeries Uniform Buffer"),
+            size:               std::mem::size_of::<Uniforms>() as u64,
+            usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("CircleSeries Bind Group Layout"),
+            label:   Some("CircleSeries Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+                binding:    0,
                 visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                ty:         wgpu::BindingType::Buffer {
+                    ty:                 wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: None,
+                    min_binding_size:   None,
                 },
-                count: None,
+                count:      None,
             }],
         });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("CircleSeries Bind Group"),
-            layout: &bind_group_layout,
+            label:   Some("CircleSeries Bind Group"),
+            layout:  &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("CircleSeries Pipeline Layout"),
+            label:              Some("CircleSeries Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
+            immediate_size:     0,
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("CircleSeries Circle Shader"),
+            label:  Some("CircleSeries Circle Shader"),
             source: wgpu::ShaderSource::Wgsl(CIRCLE_SHADER.into()),
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("CircleSeries Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(CircleVertex::desc())],
+            label:          Some("CircleSeries Pipeline"),
+            layout:         Some(&pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(CircleVertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
+            fragment:       Some(wgpu::FragmentState {
+                module:              &shader,
+                entry_point:         Some("fs_main"),
+                targets:             &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
+            primitive:      wgpu::PrimitiveState {
+                topology:           wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
+                front_face:         wgpu::FrontFace::Ccw,
+                cull_mode:          None,
+                unclipped_depth:    false,
+                polygon_mode:       wgpu::PolygonMode::Fill,
+                conservative:       false,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache:          None,
         });
 
         self.pipeline = Some(pipeline);
@@ -408,13 +405,7 @@ impl Series for CircleSeries {
         self.uniform_bind_group = Some(uniform_bind_group);
     }
 
-    fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        transform: &Transform,
-        viewport: PhysicalRect,
-    ) {
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, transform: &Transform, viewport: PhysicalRect) {
         if let Some(ref buf) = self.uniform_buffer {
             let uniforms = Uniforms {
                 viewport_size: [viewport.width as f32, viewport.height as f32],
@@ -438,13 +429,11 @@ impl Series for CircleSeries {
             }
             _ => {
                 use wgpu::util::DeviceExt;
-                self.vertex_buffer = Some(device.create_buffer_init(
-                    &wgpu::util::BufferInitDescriptor {
-                        label: Some("CircleSeries Vertex Buffer"),
-                        contents: data,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    },
-                ));
+                self.vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("CircleSeries Vertex Buffer"),
+                    contents: data,
+                    usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                }));
             }
         }
     }
@@ -454,11 +443,7 @@ impl Series for CircleSeries {
             return;
         }
 
-        if let (Some(pipeline), Some(bind_group), Some(buf)) = (
-            &self.pipeline,
-            &self.uniform_bind_group,
-            &self.vertex_buffer,
-        ) {
+        if let (Some(pipeline), Some(bind_group), Some(buf)) = (&self.pipeline, &self.uniform_bind_group, &self.vertex_buffer) {
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(0, bind_group, &[]);
             render_pass.set_vertex_buffer(0, buf.slice(..));
@@ -496,11 +481,7 @@ impl Series for CircleSeries {
             }
         }
 
-        if best_effective <= threshold {
-            Some(Box::new(best_idx))
-        } else {
-            None
-        }
+        if best_effective <= threshold { Some(Box::new(best_idx)) } else { None }
     }
 
     fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
@@ -537,7 +518,7 @@ impl Series for CircleSeries {
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
         crate::plot::hit_proxy::HitProxy::Circles {
-            circles: self.points.clone(),
+            circles:        self.points.clone(),
             default_radius: self.style.radius,
         }
     }

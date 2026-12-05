@@ -1,6 +1,4 @@
-use halcyon::semantics::hierarchy::{
-    DeletionStrategy, HierarchyAuthority, HierarchyError, HierarchyNodeId,
-};
+use halcyon::semantics::hierarchy::{DeletionStrategy, HierarchyAuthority, HierarchyError, HierarchyNodeId};
 use std::collections::HashSet;
 
 fn n(id: u64) -> HierarchyNodeId {
@@ -23,13 +21,7 @@ fn add_edge_rejects_cycle() {
 
     // C → A would create cycle
     let err = h.add_edge(n(3), n(1)).unwrap_err();
-    assert_eq!(
-        err,
-        HierarchyError::CycleDetected {
-            parent: n(3),
-            child: n(1)
-        }
-    );
+    assert_eq!(err, HierarchyError::CycleDetected { parent: n(3), child: n(1) });
 
     // Hierarchy unchanged
     let snap = h.snapshot();
@@ -45,13 +37,7 @@ fn add_edge_rejects_cycle() {
 
     // Self-edge rejected as cycle
     let err = h.add_edge(n(1), n(1)).unwrap_err();
-    assert_eq!(
-        err,
-        HierarchyError::CycleDetected {
-            parent: n(1),
-            child: n(1)
-        }
-    );
+    assert_eq!(err, HierarchyError::CycleDetected { parent: n(1), child: n(1) });
 }
 
 // 2. DeleteLeaf Enforcement
@@ -62,9 +48,7 @@ fn delete_leaf_fails_if_children_exist() {
     h.add_node(n(2)).unwrap();
     h.add_edge(n(1), n(2)).unwrap();
 
-    let err = h
-        .remove_node(n(1), DeletionStrategy::DeleteLeaf)
-        .unwrap_err();
+    let err = h.remove_node(n(1), DeletionStrategy::DeleteLeaf).unwrap_err();
     assert_eq!(err, HierarchyError::NodeHasChildren(n(1)));
 
     let snap = h.snapshot();
@@ -87,8 +71,7 @@ fn delete_cascade_removes_entire_subtree() {
     h.add_edge(n(2), n(3)).unwrap();
     h.add_edge(n(1), n(4)).unwrap();
 
-    h.remove_node(n(1), DeletionStrategy::DeleteCascade)
-        .unwrap();
+    h.remove_node(n(1), DeletionStrategy::DeleteCascade).unwrap();
 
     let snap = h.snapshot();
     assert_eq!(snap.node_count(), 0);
@@ -109,8 +92,7 @@ fn delete_reparent_moves_children() {
     h.add_edge(n(1), n(2)).unwrap();
     h.add_edge(n(2), n(3)).unwrap();
 
-    h.remove_node(n(2), DeletionStrategy::DeleteReparent { new_parent: n(1) })
-        .unwrap();
+    h.remove_node(n(2), DeletionStrategy::DeleteReparent { new_parent: n(1) }).unwrap();
 
     let snap = h.snapshot();
     assert!(!snap.contains(n(2)));
@@ -121,10 +103,7 @@ fn delete_reparent_moves_children() {
     let children_of_a: HashSet<_> = snap.children(n(1)).iter().copied().collect();
     assert!(children_of_a.contains(&n(3)));
     // C appears exactly once
-    assert_eq!(
-        snap.children(n(1)).iter().filter(|&&c| c == n(3)).count(),
-        1
-    );
+    assert_eq!(snap.children(n(1)).iter().filter(|&&c| c == n(3)).count(), 1);
 
     // No cycles: A's descendants should include C only
     let desc: HashSet<_> = snap.descendants(n(1)).into_iter().collect();
@@ -141,14 +120,12 @@ fn delete_reparent_rejects_descendant_parent() {
     h.add_edge(n(1), n(2)).unwrap();
     h.add_edge(n(2), n(3)).unwrap();
 
-    let err = h
-        .remove_node(n(1), DeletionStrategy::DeleteReparent { new_parent: n(3) })
-        .unwrap_err();
+    let err = h.remove_node(n(1), DeletionStrategy::DeleteReparent { new_parent: n(3) }).unwrap_err();
     assert_eq!(
         err,
         HierarchyError::ReparentCycleDetected {
-            node: n(1),
-            new_parent: n(3)
+            node:       n(1),
+            new_parent: n(3),
         }
     );
 
@@ -304,8 +281,7 @@ fn deep_chain_does_not_overflow() {
     assert_eq!(desc.len(), (count - 1) as usize);
     drop(snap);
 
-    h.remove_node(n(0), DeletionStrategy::DeleteCascade)
-        .unwrap();
+    h.remove_node(n(0), DeletionStrategy::DeleteCascade).unwrap();
 
     let snap = h.snapshot();
     assert_eq!(snap.node_count(), 0);

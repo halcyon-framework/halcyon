@@ -6,10 +6,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use crate::widgets::tabular_view::{
-    Column, ColumnGeometryTable, ColumnModel, GeometryView, HeaderDomain, HeaderHitResult,
-    ResizeIntent, TabularIntent,
-};
+use crate::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel, GeometryView, HeaderDomain, HeaderHitResult, ResizeIntent, TabularIntent};
 
 fn setup_geometry() -> ColumnGeometryTable {
     let mut model = ColumnModel::new();
@@ -56,23 +53,11 @@ fn test_header_hit_test_cell() {
 
     // Hit first cell
     let result = header.hit_test(50.0, 15.0);
-    assert!(matches!(
-        result,
-        Some(HeaderHitResult::Cell {
-            column_index: 0,
-            ..
-        })
-    ));
+    assert!(matches!(result, Some(HeaderHitResult::Cell { column_index: 0, .. })));
 
     // Hit second cell
     let result = header.hit_test(150.0, 15.0);
-    assert!(matches!(
-        result,
-        Some(HeaderHitResult::Cell {
-            column_index: 1,
-            ..
-        })
-    ));
+    assert!(matches!(result, Some(HeaderHitResult::Cell { column_index: 1, .. })));
 }
 
 #[test]
@@ -84,13 +69,7 @@ fn test_header_hit_test_resize_zone() {
 
     // Hit resize zone at edge of first column (x=100)
     let result = header.hit_test(99.0, 15.0);
-    assert!(matches!(
-        result,
-        Some(HeaderHitResult::ResizeZone {
-            column_index: 0,
-            ..
-        })
-    ));
+    assert!(matches!(result, Some(HeaderHitResult::ResizeZone { column_index: 0, .. })));
 }
 
 #[test]
@@ -120,10 +99,7 @@ fn test_resize_lifecycle() {
 
     // Begin resize
     let intent = header.begin_resize(col_id, 100.0);
-    assert!(matches!(
-        intent,
-        TabularIntent::Resize(ResizeIntent::Begin { .. })
-    ));
+    assert!(matches!(intent, TabularIntent::Resize(ResizeIntent::Begin { .. })));
     assert!(header.is_resizing());
     assert_eq!(header.resizing_column(), Some(col_id));
 
@@ -136,10 +112,7 @@ fn test_resize_lifecycle() {
 
     // Commit resize
     let intent = header.commit_resize(120.0).unwrap();
-    assert!(matches!(
-        intent,
-        TabularIntent::Resize(ResizeIntent::Commit { .. })
-    ));
+    assert!(matches!(intent, TabularIntent::Resize(ResizeIntent::Commit { .. })));
     assert!(!header.is_resizing());
 }
 
@@ -158,10 +131,7 @@ fn test_resize_cancel() {
 
     // Cancel resize
     let intent = header.cancel_resize().unwrap();
-    assert!(matches!(
-        intent,
-        TabularIntent::Resize(ResizeIntent::Cancel { .. })
-    ));
+    assert!(matches!(intent, TabularIntent::Resize(ResizeIntent::Cancel { .. })));
     assert!(!header.is_resizing());
 }
 

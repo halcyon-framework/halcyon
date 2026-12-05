@@ -8,10 +8,7 @@
 
 #![allow(non_snake_case, unused_variables)]
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,
-    move_left_collapse, move_right_collapse,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op, move_left_collapse, move_right_collapse};
 
 // ============================================================================
 // Helper: Create minimal boundaries for ASCII text (one boundary per byte)
@@ -22,17 +19,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -43,17 +40,17 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (byte_idx, ch) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: byte_idx,
-            byte_end: byte_idx + ch.len_utf8(),
+            byte_end:   byte_idx + ch.len_utf8(),
             line_index: 0,
-            x_logical: boundaries.len() as f32 * 10.0,
+            x_logical:  boundaries.len() as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -72,11 +69,7 @@ fn every_cursor_position_maps_to_boundary_SPEC_107_2_1() {
     // Valid cursor positions for "Hello" are 0, 1, 2, 3, 4, 5
     for pos in 0..=text.len() {
         let has_boundary = boundaries.iter().any(|b| b.byte_start == pos);
-        assert!(
-            has_boundary,
-            "Cursor position {} must have a corresponding boundary",
-            pos
-        );
+        assert!(has_boundary, "Cursor position {} must have a corresponding boundary", pos);
     }
 }
 
@@ -89,11 +82,7 @@ fn cursor_position_maps_to_exactly_one_boundary_SPEC_107_2_1() {
 
     for pos in 0..=text.len() {
         let count = boundaries.iter().filter(|b| b.byte_start == pos).count();
-        assert_eq!(
-            count, 1,
-            "Cursor position {} must map to exactly 1 boundary, found {}",
-            pos, count
-        );
+        assert_eq!(count, 1, "Cursor position {} must map to exactly 1 boundary, found {}", pos, count);
     }
 }
 
@@ -109,18 +98,10 @@ fn boundaries_cover_entire_document_SPEC_107_2_2() {
     let boundaries = make_ascii_boundaries(text);
 
     // First boundary must start at 0
-    assert_eq!(
-        boundaries.first().map(|b| b.byte_start),
-        Some(0),
-        "First boundary must start at 0"
-    );
+    assert_eq!(boundaries.first().map(|b| b.byte_start), Some(0), "First boundary must start at 0");
 
     // Last boundary (sentinel) must be at text.len()
-    assert_eq!(
-        boundaries.last().map(|b| b.byte_start),
-        Some(text.len()),
-        "Last boundary (sentinel) must be at text.len()"
-    );
+    assert_eq!(boundaries.last().map(|b| b.byte_start), Some(text.len()), "Last boundary (sentinel) must be at text.len()");
 }
 
 #[test]
@@ -131,11 +112,7 @@ fn boundaries_include_sentinel_at_end_SPEC_107_2_2() {
     let boundaries = make_ascii_boundaries(text);
 
     let sentinel = boundaries.iter().find(|b| b.byte_start == text.len());
-    assert!(
-        sentinel.is_some(),
-        "Sentinel boundary at text.len() ({}) must exist",
-        text.len()
-    );
+    assert!(sentinel.is_some(), "Sentinel boundary at text.len() ({}) must exist", text.len());
 }
 
 #[test]
@@ -145,15 +122,8 @@ fn empty_text_has_sentinel_boundary_SPEC_107_2_2() {
     let text = "";
     let boundaries = make_ascii_boundaries(text);
 
-    assert_eq!(
-        boundaries.len(),
-        1,
-        "Empty text must have exactly 1 boundary (sentinel)"
-    );
-    assert_eq!(
-        boundaries[0].byte_start, 0,
-        "Empty text sentinel must be at position 0"
-    );
+    assert_eq!(boundaries.len(), 1, "Empty text must have exactly 1 boundary (sentinel)");
+    assert_eq!(boundaries[0].byte_start, 0, "Empty text sentinel must be at position 0");
 }
 
 // ============================================================================
@@ -211,11 +181,7 @@ fn no_duplicate_boundary_byte_starts_SPEC_107_2_4() {
 
     let mut seen = std::collections::HashSet::new();
     for boundary in &boundaries {
-        assert!(
-            seen.insert(boundary.byte_start),
-            "Duplicate boundary at byte_start={}",
-            boundary.byte_start
-        );
+        assert!(seen.insert(boundary.byte_start), "Duplicate boundary at byte_start={}", boundary.byte_start);
     }
 }
 
@@ -233,24 +199,14 @@ fn boundaries_reflect_new_text_after_insert_SPEC_107_2_5() {
     let mut cursor = TextCursor::at(1);
     let mut selection = Selection::at(1);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &old_boundaries,
-        "XY",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &old_boundaries, "XY");
 
     // Rebuild boundaries for new text
     let new_boundaries = make_ascii_boundaries(&text);
 
     // New text is "AXYB" - 4 chars + sentinel = 5 boundaries
     assert_eq!(text, "AXYB");
-    assert_eq!(
-        new_boundaries.len(),
-        5,
-        "New boundaries must reflect new text length"
-    );
+    assert_eq!(new_boundaries.len(), 5, "New boundaries must reflect new text length");
 
     // Verify coverage of new text
     assert_eq!(new_boundaries.first().unwrap().byte_start, 0);
@@ -267,24 +223,14 @@ fn boundaries_reflect_new_text_after_delete_SPEC_107_2_5() {
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &old_boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &old_boundaries, TextEditOp::Backspace);
 
     // Rebuild boundaries for new text
     let new_boundaries = make_ascii_boundaries(&text);
 
     // New text is "ABDE" - 4 chars + sentinel = 5 boundaries
     assert_eq!(text, "ABDE");
-    assert_eq!(
-        new_boundaries.len(),
-        5,
-        "New boundaries must reflect new text length after delete"
-    );
+    assert_eq!(new_boundaries.len(), 5, "New boundaries must reflect new text length after delete");
 }
 
 #[test]
@@ -298,29 +244,15 @@ fn old_boundaries_not_reused_after_edit_SPEC_107_2_5() {
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &old_boundaries,
-        "DEF",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &old_boundaries, "DEF");
 
     // Old boundaries still have old length (stale)
     assert_eq!(old_len, 4, "Old boundaries had 4 entries");
 
     // New boundaries must be regenerated
     let new_boundaries = make_ascii_boundaries(&text);
-    assert_eq!(
-        new_boundaries.len(),
-        7,
-        "New boundaries must be regenerated with correct count"
-    );
-    assert_ne!(
-        old_len,
-        new_boundaries.len(),
-        "Old and new boundary counts must differ after insert"
-    );
+    assert_eq!(new_boundaries.len(), 7, "New boundaries must be regenerated with correct count");
+    assert_ne!(old_len, new_boundaries.len(), "Old and new boundary counts must differ after insert");
 }
 
 // ============================================================================
@@ -337,12 +269,7 @@ fn anchor_within_document_bounds_SPEC_107_2_6() {
     // Test various anchor positions
     for pos in 0..=text.len() {
         let selection = Selection::at(pos);
-        assert!(
-            selection.anchor <= text.len(),
-            "anchor {} must be <= text.len() {}",
-            selection.anchor,
-            text.len()
-        );
+        assert!(selection.anchor <= text.len(), "anchor {} must be <= text.len() {}", selection.anchor, text.len());
     }
 }
 
@@ -356,11 +283,7 @@ fn anchor_at_valid_boundary_SPEC_107_2_6() {
     for pos in 0..=text.len() {
         let selection = Selection::at(pos);
         let anchor_is_boundary = boundaries.iter().any(|b| b.byte_start == selection.anchor);
-        assert!(
-            anchor_is_boundary,
-            "anchor {} must be a valid boundary",
-            selection.anchor
-        );
+        assert!(anchor_is_boundary, "anchor {} must be a valid boundary", selection.anchor);
     }
 }
 
@@ -377,23 +300,12 @@ fn anchor_valid_after_insert_SPEC_107_2_6() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X");
 
     // Anchor should be valid in new text
-    assert!(
-        selection.anchor <= text.len(),
-        "anchor {} must be <= text.len() {} after insert",
-        selection.anchor,
-        text.len()
-    );
+    assert!(selection.anchor <= text.len(), "anchor {} must be <= text.len() {} after insert", selection.anchor, text.len());
 
     // Rebuild and verify anchor is at valid boundary
     let new_boundaries = make_ascii_boundaries(&text);
-    let anchor_is_boundary = new_boundaries
-        .iter()
-        .any(|b| b.byte_start == selection.anchor);
-    assert!(
-        anchor_is_boundary,
-        "anchor {} must be valid boundary after insert",
-        selection.anchor
-    );
+    let anchor_is_boundary = new_boundaries.iter().any(|b| b.byte_start == selection.anchor);
+    assert!(anchor_is_boundary, "anchor {} must be valid boundary after insert", selection.anchor);
 }
 
 // ============================================================================
@@ -416,10 +328,7 @@ fn anchor_unchanged_on_cursor_move_left_SPEC_107_2_7() {
 
     // In collapse mode, anchor DOES change (collapses to cursor)
     // This is expected behavior for non-extending movement
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "In collapse mode, anchor equals cursor"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "In collapse mode, anchor equals cursor");
 }
 
 #[test]
@@ -436,10 +345,7 @@ fn anchor_unchanged_on_cursor_move_right_SPEC_107_2_7() {
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
     // In collapse mode, selection collapses to cursor
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "In collapse mode, anchor equals cursor after move"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "In collapse mode, anchor equals cursor after move");
 }
 
 #[test]
@@ -452,26 +358,14 @@ fn anchor_stable_when_no_selection_replaced_on_insert_SPEC_107_2_7() {
     let mut cursor = TextCursor::at(2);
     let mut selection = Selection::at(2); // Collapsed selection
 
-    assert_eq!(
-        selection.anchor, selection.head,
-        "Selection must be collapsed"
-    );
+    assert_eq!(selection.anchor, selection.head, "Selection must be collapsed");
 
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X");
 
     // After insert with collapsed selection, both anchor and head move to cursor
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "Anchor moves to cursor after insert"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Head moves to cursor after insert"
-    );
-    assert_eq!(
-        selection.anchor, selection.head,
-        "Selection remains collapsed"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "Anchor moves to cursor after insert");
+    assert_eq!(selection.head, cursor.pos, "Head moves to cursor after insert");
+    assert_eq!(selection.anchor, selection.head, "Selection remains collapsed");
 }
 
 #[test]
@@ -490,14 +384,8 @@ fn anchor_changes_when_selection_replaced_on_insert_SPEC_107_2_7() {
 
     // Selection is replaced; both anchor and head collapse to cursor
     assert_eq!(text, "HXo", "Selected text replaced with X");
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "Anchor collapses to cursor after replace"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Head collapses to cursor after replace"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "Anchor collapses to cursor after replace");
+    assert_eq!(selection.head, cursor.pos, "Head collapses to cursor after replace");
 }
 
 #[test]
@@ -512,18 +400,9 @@ fn anchor_changes_when_selection_deleted_SPEC_107_2_7() {
     selection.anchor = 1;
     selection.head = 4; // Selecting "ell"
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     // Selection deleted; anchor collapses to deletion point
     assert_eq!(text, "Ho", "Selected text deleted");
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "Anchor collapses to cursor after delete"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "Anchor collapses to cursor after delete");
 }

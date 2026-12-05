@@ -10,19 +10,19 @@
 //
 // =============================================================================
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
-use halcyon::model::tabular::row_expansion::ExpansionPolicy;
-use halcyon::prelude::*;
-use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel};
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{event::FusedInputEvent, layout::FlexParams, scroll_container::HorizontalScrollLink, widget::Widget},
+    model::tabular::row_expansion::ExpansionPolicy,
+    prelude::*,
+    widgets::{
+        event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel},
+        flex::Flex,
+        label::Label,
+        scroll_area::ScrollArea,
+    },
+};
 
 // =============================================================================
 // Configuration
@@ -109,8 +109,7 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
              0.42.0 protocol=grpc content_length=4096 \
              compression=zstd"
         );
-        let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string())
-            .with_detail(detail);
+        let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string()).with_detail(detail);
         entries.push(entry);
     }
     entries
@@ -122,14 +121,14 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
 
 struct EventLogDemoScreen {
     placeholder: Label,
-    built: bool,
+    built:       bool,
 }
 
 impl EventLogDemoScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -172,9 +171,7 @@ impl Screen for EventLogDemoScreen {
         //        │    └─ ListViewBody
         //        └─ ListViewFooter
         let tree_root = cx.tree.root().expect("Tree must have root");
-        let root = cx
-            .tree
-            .add_child(tree_root, Box::new(Flex::column()), None, 0);
+        let root = cx.tree.add_child(tree_root, Box::new(Flex::column()), None, 0);
 
         // Take the ListView out of EventLog for tree insertion.
         let list_view = event_log.take_list_view();
@@ -186,14 +183,10 @@ impl Screen for EventLogDemoScreen {
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
             .with_horizontal_freeze(hscroll_freeze);
-        let scroll_area_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx.tree.add_child(list_view_id, Box::new(scroll_area), None, 0);
 
         // Body.
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         // Wire ScrollArea to body.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
@@ -203,9 +196,7 @@ impl Screen for EventLogDemoScreen {
         }
 
         // Footer.
-        let _footer_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(footer_widget), None, 0);
+        let _footer_id = cx.tree.add_child(list_view_id, Box::new(footer_widget), None, 0);
 
         &mut self.placeholder
     }
@@ -256,12 +247,8 @@ impl Screen for EventLogDemoScreen {
 // =============================================================================
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
-    let app = App::new(
-        AppConfig::new("EventLog Demo (SPEC-HAL-312)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+    let app = App::new(AppConfig::new("EventLog Demo (SPEC-HAL-312)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(EventLogDemoScreen::new());
 }

@@ -1,10 +1,11 @@
-use crate::renderer::wgpu_renderer::{
-    GpuResources, HdrFinalCustody, PendingImageRegistration, PendingImageUnregistration,
-    WgpuRenderer,
+use crate::renderer::wgpu_renderer::{GpuResources, HdrFinalCustody, PendingImageRegistration, PendingImageUnregistration, WgpuRenderer};
+use std::{
+    num::NonZeroU64,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
-use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 pub use crate::renderer::pixel_coverage::PhysicalRect;
 
@@ -21,32 +22,32 @@ pub(crate) mod audit {
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub(crate) struct CustomRenderAuditSnapshot {
-        pub custom_render_passes: u64,
-        pub custom_textures: u64,
-        pub custom_command_encoders: u64,
-        pub custom_submissions: u64,
-        pub custom_registrations: u64,
-        pub custom_unregistrations: u64,
+        pub custom_render_passes:         u64,
+        pub custom_textures:              u64,
+        pub custom_command_encoders:      u64,
+        pub custom_submissions:           u64,
+        pub custom_registrations:         u64,
+        pub custom_unregistrations:       u64,
         pub device_lifetime_observations: u64,
-        pub device_lost_callbacks: u64,
-        pub plot_renderers: u64,
-        pub worker_pools: u64,
-        pub workers: u64,
+        pub device_lost_callbacks:        u64,
+        pub plot_renderers:               u64,
+        pub worker_pools:                 u64,
+        pub workers:                      u64,
     }
 
     impl CustomRenderAuditSnapshot {
         const ZERO: Self = Self {
-            custom_render_passes: 0,
-            custom_textures: 0,
-            custom_command_encoders: 0,
-            custom_submissions: 0,
-            custom_registrations: 0,
-            custom_unregistrations: 0,
+            custom_render_passes:         0,
+            custom_textures:              0,
+            custom_command_encoders:      0,
+            custom_submissions:           0,
+            custom_registrations:         0,
+            custom_unregistrations:       0,
             device_lifetime_observations: 0,
-            device_lost_callbacks: 0,
-            plot_renderers: 0,
-            worker_pools: 0,
-            workers: 0,
+            device_lost_callbacks:        0,
+            plot_renderers:               0,
+            worker_pools:                 0,
+            workers:                      0,
         };
     }
 
@@ -92,20 +93,12 @@ pub(crate) mod audit {
 
     pub(crate) fn record_registration() {
         update(|snapshot| snapshot.custom_registrations += 1);
-        EVENTS.with(|events| {
-            events
-                .borrow_mut()
-                .push(CustomRenderAuditEvent::Registration)
-        });
+        EVENTS.with(|events| events.borrow_mut().push(CustomRenderAuditEvent::Registration));
     }
 
     pub(crate) fn record_unregistration() {
         update(|snapshot| snapshot.custom_unregistrations += 1);
-        EVENTS.with(|events| {
-            events
-                .borrow_mut()
-                .push(CustomRenderAuditEvent::Unregistration)
-        });
+        EVENTS.with(|events| events.borrow_mut().push(CustomRenderAuditEvent::Unregistration));
     }
 
     pub(crate) fn record_device_lifetime_observation() {
@@ -138,11 +131,7 @@ pub enum CustomRenderPassError {
 impl std::fmt::Display for CustomRenderPassError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ZeroSizedTexture { width, height } => write!(
-                f,
-                "custom render pass texture size must be non-zero, got {}x{}",
-                width, height
-            ),
+            Self::ZeroSizedTexture { width, height } => write!(f, "custom render pass texture size must be non-zero, got {}x{}", width, height),
             Self::Destroyed => write!(f, "custom render pass has been destroyed"),
             Self::ContentPinned => write!(f, "custom render back texture has a live content lease"),
         }
@@ -164,8 +153,8 @@ pub struct CustomRenderPresentationId(NonZeroU64);
 /// callback. The engine supplies the target identity separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CustomRenderPresentationBinding {
-    presentation_id: CustomRenderPresentationId,
-    texture_id: u64,
+    presentation_id:        CustomRenderPresentationId,
+    texture_id:             u64,
     canonical_over_neutral: bool,
 }
 
@@ -218,11 +207,7 @@ impl CustomRenderAdmission {
         }
     }
 
-    pub(crate) fn loading_presence_binding(
-        &self,
-        texture_id: u64,
-        terminal: bool,
-    ) -> CustomRenderPresentationBinding {
+    pub(crate) fn loading_presence_binding(&self, texture_id: u64, terminal: bool) -> CustomRenderPresentationBinding {
         CustomRenderPresentationBinding {
             presentation_id: self.presentation_id,
             texture_id,
@@ -236,11 +221,7 @@ impl CustomRenderAdmission {
     }
 
     fn new() -> Self {
-        let value = match NEXT_CUSTOM_RENDER_PRESENTATION_ID.try_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |current| current.checked_add(1),
-        ) {
+        let value = match NEXT_CUSTOM_RENDER_PRESENTATION_ID.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1)) {
             Ok(value) => value,
             Err(_) => panic!("custom-render presentation identity space exhausted"),
         };
@@ -264,11 +245,7 @@ pub trait CustomRenderLifecycle {
     fn begin_frame(&self, label: Option<&str>) -> CustomRenderPassResult<CustomRenderFrame>;
     fn submit_and_swap(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()>;
     fn resize(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()>;
-    fn resize_registered(
-        &mut self,
-        renderer: &mut WgpuRenderer,
-        rect: PhysicalRect,
-    ) -> CustomRenderPassResult<()>;
+    fn resize_registered(&mut self, renderer: &mut WgpuRenderer, rect: PhysicalRect) -> CustomRenderPassResult<()>;
     fn destroy(self, renderer: &mut WgpuRenderer)
     where
         Self: Sized;
@@ -279,19 +256,19 @@ pub trait CustomRenderLifecycle {
 
 #[must_use = "call destroy(renderer) before dropping a CustomRenderPass"]
 pub struct CustomRenderPass {
-    texture_id: u64,
-    gpu: GpuResources,
-    rect: PhysicalRect,
-    nearest: bool,
-    final_format: wgpu::TextureFormat,
-    hdr_custody: Option<Arc<HdrFinalCustody>>,
-    front_texture: Option<wgpu::Texture>,
-    back_texture: Option<wgpu::Texture>,
+    texture_id:             u64,
+    gpu:                    GpuResources,
+    rect:                   PhysicalRect,
+    nearest:                bool,
+    final_format:           wgpu::TextureFormat,
+    hdr_custody:            Option<Arc<HdrFinalCustody>>,
+    front_texture:          Option<wgpu::Texture>,
+    back_texture:           Option<wgpu::Texture>,
     // Lazy HAL381 content guards. Ordinary custom/3D callers allocate none.
-    front_content: Option<Arc<HdrContentView>>,
-    back_content: Option<Arc<HdrContentView>>,
-    swap_count: u64,
-    destroyed: bool,
+    front_content:          Option<Arc<HdrContentView>>,
+    back_content:           Option<Arc<HdrContentView>>,
+    swap_count:             u64,
+    destroyed:              bool,
     unadmitted_preparation: Option<Arc<UnadmittedPreparation>>,
 }
 
@@ -305,17 +282,13 @@ pub(crate) struct HdrFrontReadLease {
     content: Arc<HdrContentView>,
     texture: wgpu::Texture,
     custody: Arc<HdrFinalCustody>,
-    queue: std::sync::Weak<wgpu::Queue>,
-    wake: crate::renderer::image_binding::ImageAdmissionMailbox,
+    queue:   std::sync::Weak<wgpu::Queue>,
+    wake:    crate::renderer::image_binding::ImageAdmissionMailbox,
 }
 
 impl Drop for HdrFrontReadLease {
     fn drop(&mut self) {
-        let retained = (
-            self.content.clone(),
-            self.texture.clone(),
-            self.custody.clone(),
-        );
+        let retained = (self.content.clone(), self.texture.clone(), self.custody.clone());
         let wake = self.wake.clone();
         // The last CPU reader ends only after its submitted reads are ordered.
         // Retain the write exclusion through actual same-Queue completion.
@@ -334,19 +307,14 @@ impl Drop for HdrFrontReadLease {
 }
 
 pub(crate) struct HdrFrontPin {
-    lease: Arc<HdrFrontReadLease>,
+    lease:        Arc<HdrFrontReadLease>,
     registration: crate::renderer::image_binding::ImageBindingRequest,
-    swap_count: u64,
-    _ui_owner: std::marker::PhantomData<std::rc::Rc<()>>,
+    swap_count:   u64,
+    _ui_owner:    std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 impl HdrFrontPin {
-    pub(crate) fn registered(
-        &self,
-    ) -> Result<
-        Option<crate::renderer::image_binding::ImageBinding>,
-        crate::renderer::image_binding::ImageAdmissionError,
-    > {
+    pub(crate) fn registered(&self) -> Result<Option<crate::renderer::image_binding::ImageBinding>, crate::renderer::image_binding::ImageAdmissionError> {
         let binding = self.registration.try_resolve()?;
         if let Some(binding) = &binding {
             binding
@@ -366,9 +334,9 @@ impl HdrFrontPin {
 }
 
 struct UnadmittedPreparation {
-    queue: Arc<wgpu::Queue>,
-    last_submission: Mutex<Option<Arc<AtomicBool>>>,
-    uncertified: AtomicBool,
+    queue:            Arc<wgpu::Queue>,
+    last_submission:  Mutex<Option<Arc<AtomicBool>>>,
+    uncertified:      AtomicBool,
     #[cfg(test)]
     observation_held: Arc<AtomicBool>,
 }
@@ -381,7 +349,7 @@ pub(super) enum UnadmittedPreparationError {
 }
 
 struct UnadmittedSubmission {
-    work: [Option<Arc<UnadmittedPreparation>>; 2],
+    work:       [Option<Arc<UnadmittedPreparation>>; 2],
     registered: bool,
 }
 
@@ -389,11 +357,7 @@ impl UnadmittedSubmission {
     fn register(&mut self, queue: &Arc<wgpu::Queue>) {
         for (index, work) in self.work.iter().enumerate() {
             let Some(work) = work else { continue };
-            if index == 1
-                && self.work[0]
-                    .as_ref()
-                    .is_some_and(|first| Arc::ptr_eq(first, work))
-            {
+            if index == 1 && self.work[0].as_ref().is_some_and(|first| Arc::ptr_eq(first, work)) {
                 continue;
             }
             if !Arc::ptr_eq(&work.queue, queue) {
@@ -428,39 +392,21 @@ impl Drop for UnadmittedSubmission {
 impl CustomRenderPass {
     /// Creates a nearest-filtered low-level Image producer. Every rendered front
     /// must yield premultiplied-linear RGBA when sampled.
-    pub fn new(
-        texture_id: u64,
-        gpu: GpuResources,
-        rect: PhysicalRect,
-    ) -> CustomRenderPassResult<Self> {
+    pub fn new(texture_id: u64, gpu: GpuResources, rect: PhysicalRect) -> CustomRenderPassResult<Self> {
         Self::new_with_filter(texture_id, gpu, rect, true)
     }
 
-    pub(crate) fn new_unpublished(
-        texture_id: u64,
-        gpu: GpuResources,
-        rect: PhysicalRect,
-    ) -> CustomRenderPassResult<Self> {
+    pub(crate) fn new_unpublished(texture_id: u64, gpu: GpuResources, rect: PhysicalRect) -> CustomRenderPassResult<Self> {
         Self::new_with_filter_and_publication(texture_id, gpu, rect, true, false)
     }
 
-    pub(crate) fn new_unpublished_with_filter(
-        texture_id: u64,
-        gpu: GpuResources,
-        rect: PhysicalRect,
-        nearest: bool,
-    ) -> CustomRenderPassResult<Self> {
+    pub(crate) fn new_unpublished_with_filter(texture_id: u64, gpu: GpuResources, rect: PhysicalRect, nearest: bool) -> CustomRenderPassResult<Self> {
         Self::new_with_filter_and_publication(texture_id, gpu, rect, nearest, false)
     }
 
     /// Creates a low-level Image producer. `nearest` changes filtering only;
     /// every rendered front must yield premultiplied-linear RGBA when sampled.
-    pub fn new_with_filter(
-        texture_id: u64,
-        gpu: GpuResources,
-        rect: PhysicalRect,
-        nearest: bool,
-    ) -> CustomRenderPassResult<Self> {
+    pub fn new_with_filter(texture_id: u64, gpu: GpuResources, rect: PhysicalRect, nearest: bool) -> CustomRenderPassResult<Self> {
         Self::new_with_filter_and_publication(texture_id, gpu, rect, nearest, true)
     }
 
@@ -472,14 +418,7 @@ impl CustomRenderPass {
         publish_initial_front: bool,
     ) -> CustomRenderPassResult<Self> {
         let format = gpu.format;
-        Self::new_with_format(
-            texture_id,
-            gpu,
-            rect,
-            nearest,
-            publish_initial_front,
-            format,
-        )
+        Self::new_with_format(texture_id, gpu, rect, nearest, publish_initial_front, format)
     }
 
     pub(crate) fn new_private_hdr_final(
@@ -491,23 +430,10 @@ impl CustomRenderPass {
         if !gpu.private_hdr_owner_live() {
             return Err("renderer retired");
         }
-        let mut pass = Self::new_with_format(
-            texture_id,
-            gpu,
-            rect,
-            false,
-            false,
-            wgpu::TextureFormat::Rgba16Float,
-        )
-        .map_err(|_| "invalid private HDR final extent")?;
-        let textures = [
-            pass.front_texture.as_ref().unwrap().clone(),
-            pass.back_texture.as_ref().unwrap().clone(),
-        ];
-        match pass
-            .gpu
-            .reserve_hdr_final_custody(texture_id, charge, textures)
-        {
+        let mut pass =
+            Self::new_with_format(texture_id, gpu, rect, false, false, wgpu::TextureFormat::Rgba16Float).map_err(|_| "invalid private HDR final extent")?;
+        let textures = [pass.front_texture.as_ref().unwrap().clone(), pass.back_texture.as_ref().unwrap().clone()];
+        match pass.gpu.reserve_hdr_final_custody(texture_id, charge, textures) {
             Ok(custody) => {
                 pass.hdr_custody = Some(custody);
                 Ok(pass)
@@ -532,26 +458,16 @@ impl CustomRenderPass {
             return Err(CustomRenderPassError::Destroyed);
         }
 
-        let front_texture = Some(Self::create_offscreen_texture(
-            &gpu,
-            rect,
-            format,
-            "CustomRenderPass Front Texture",
-        ));
-        let back_texture = Some(Self::create_offscreen_texture(
-            &gpu,
-            rect,
-            format,
-            "CustomRenderPass Back Texture",
-        ));
+        let front_texture = Some(Self::create_offscreen_texture(&gpu, rect, format, "CustomRenderPass Front Texture"));
+        let back_texture = Some(Self::create_offscreen_texture(&gpu, rect, format, "CustomRenderPass Back Texture"));
 
         let unadmitted_preparation = (!publish_initial_front).then(|| {
             Arc::new(UnadmittedPreparation {
-                queue: gpu.queue.clone(),
-                last_submission: Mutex::new(None),
-                uncertified: AtomicBool::new(false),
+                queue:                         gpu.queue.clone(),
+                last_submission:               Mutex::new(None),
+                uncertified:                   AtomicBool::new(false),
                 #[cfg(test)]
-                observation_held: Arc::new(AtomicBool::new(false)),
+                observation_held:              Arc::new(AtomicBool::new(false)),
             })
         });
         let pass = Self {
@@ -595,9 +511,7 @@ impl CustomRenderPass {
 
     #[cfg(any(test, feature = "test-harness"))]
     pub(crate) fn front_texture_for_test(&self) -> CustomRenderPassResult<&wgpu::Texture> {
-        self.front_texture
-            .as_ref()
-            .ok_or(CustomRenderPassError::Destroyed)
+        self.front_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)
     }
 
     pub fn swap_count(&self) -> u64 {
@@ -607,11 +521,7 @@ impl CustomRenderPass {
     /// Queues the current premultiplied-linear front without converting content.
     pub fn queue_front_registration(&self) -> CustomRenderPassResult<()> {
         let registration = self.front_registration()?;
-        let mut pending = self
-            .gpu
-            .pending_registrations
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.gpu.pending_registrations.lock().unwrap_or_else(|e| e.into_inner());
         pending.push(registration);
         #[cfg(test)]
         audit::record_registration();
@@ -622,35 +532,21 @@ impl CustomRenderPass {
         self.queue_unregistration(Vec::new())
     }
 
-    pub(crate) fn request_plot_front_admission(
-        &self,
-        current: Arc<AtomicBool>,
-    ) -> CustomRenderPassResult<super::image_binding::ImageBindingRequest> {
+    pub(crate) fn request_plot_front_admission(&self, current: Arc<AtomicBool>) -> CustomRenderPassResult<super::image_binding::ImageBindingRequest> {
         let registration = self.front_registration()?;
         #[cfg(test)]
         audit::record_registration();
-        Ok(self
-            .gpu
-            .image_admission
-            .request_plot_front(registration, current))
+        Ok(self.gpu.image_admission.request_plot_front(registration, current))
     }
 
-    fn queue_unregistration(
-        &self,
-        retained_textures: Vec<wgpu::Texture>,
-    ) -> CustomRenderPassResult<()> {
+    fn queue_unregistration(&self, retained_textures: Vec<wgpu::Texture>) -> CustomRenderPassResult<()> {
         if self.destroyed {
             return Err(CustomRenderPassError::Destroyed);
         }
         self.discard_pending_registrations();
-        let mut pending = self
-            .gpu
-            .pending_unregistrations
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.gpu.pending_unregistrations.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(custody) = &self.hdr_custody {
-            self.gpu
-                .queue_hdr_final_removal(&mut pending, custody, retained_textures);
+            self.gpu.queue_hdr_final_removal(&mut pending, custody, retained_textures);
         } else {
             pending.push(PendingImageUnregistration {
                 texture_id: self.texture_id,
@@ -678,22 +574,12 @@ impl CustomRenderPass {
 
     pub fn begin_frame(&self, label: Option<&str>) -> CustomRenderPassResult<CustomRenderFrame> {
         self.ensure_live()?;
-        if self
-            .back_content
-            .as_ref()
-            .is_some_and(|content| Arc::strong_count(content) != 1)
-        {
+        if self.back_content.as_ref().is_some_and(|content| Arc::strong_count(content) != 1) {
             return Err(CustomRenderPassError::ContentPinned);
         }
-        let back_texture = self
-            .back_texture
-            .as_ref()
-            .ok_or(CustomRenderPassError::Destroyed)?;
+        let back_texture = self.back_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)?;
         let back_view = back_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let encoder = self
-            .gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
+        let encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
         #[cfg(test)]
         audit::record_command_encoder();
 
@@ -710,16 +596,10 @@ impl CustomRenderPass {
         self.queue_front_registration()
     }
 
-    pub(crate) fn submit_and_swap_deferred_registration(
-        &mut self,
-        frame: CustomRenderFrame,
-    ) -> CustomRenderPassResult<()> {
+    pub(crate) fn submit_and_swap_deferred_registration(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         let mut preparation = UnadmittedSubmission {
-            work: [
-                self.unadmitted_preparation.clone(),
-                frame.unadmitted_preparation.clone(),
-            ],
+            work:       [self.unadmitted_preparation.clone(), frame.unadmitted_preparation.clone()],
             registered: false,
         };
         self.gpu.queue.submit(std::iter::once(frame.finish()));
@@ -750,11 +630,7 @@ impl CustomRenderPass {
         Ok(())
     }
 
-    pub fn resize_registered(
-        &mut self,
-        renderer: &mut WgpuRenderer,
-        rect: PhysicalRect,
-    ) -> CustomRenderPassResult<()> {
+    pub fn resize_registered(&mut self, renderer: &mut WgpuRenderer, rect: PhysicalRect) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         Self::validate_rect(rect)?;
         self.discard_pending_registrations();
@@ -782,12 +658,7 @@ impl CustomRenderPass {
     }
 
     fn ensure_live(&self) -> CustomRenderPassResult<()> {
-        if self.destroyed
-            || self
-                .hdr_custody
-                .as_ref()
-                .is_some_and(|custody| !self.gpu.hdr_final_is_live(custody))
-        {
+        if self.destroyed || self.hdr_custody.as_ref().is_some_and(|custody| !self.gpu.hdr_final_is_live(custody)) {
             Err(CustomRenderPassError::Destroyed)
         } else {
             Ok(())
@@ -797,7 +668,7 @@ impl CustomRenderPass {
     fn validate_rect(rect: PhysicalRect) -> CustomRenderPassResult<()> {
         if rect.is_empty() {
             Err(CustomRenderPassError::ZeroSizedTexture {
-                width: rect.width,
+                width:  rect.width,
                 height: rect.height,
             })
         } else {
@@ -805,28 +676,21 @@ impl CustomRenderPass {
         }
     }
 
-    fn create_offscreen_texture(
-        gpu: &GpuResources,
-        rect: PhysicalRect,
-        format: wgpu::TextureFormat,
-        label: &'static str,
-    ) -> wgpu::Texture {
+    fn create_offscreen_texture(gpu: &GpuResources, rect: PhysicalRect, format: wgpu::TextureFormat, label: &'static str) -> wgpu::Texture {
         #[cfg(test)]
         audit::record_custom_texture();
         gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: rect.width,
-                height: rect.height,
+                width:                 rect.width,
+                height:                rect.height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
     }
@@ -834,18 +698,8 @@ impl CustomRenderPass {
     fn recreate_textures(&mut self, rect: PhysicalRect) {
         self.front_content = None;
         self.back_content = None;
-        self.front_texture = Some(Self::create_offscreen_texture(
-            &self.gpu,
-            rect,
-            self.final_format,
-            "CustomRenderPass Front Texture",
-        ));
-        self.back_texture = Some(Self::create_offscreen_texture(
-            &self.gpu,
-            rect,
-            self.final_format,
-            "CustomRenderPass Back Texture",
-        ));
+        self.front_texture = Some(Self::create_offscreen_texture(&self.gpu, rect, self.final_format, "CustomRenderPass Front Texture"));
+        self.back_texture = Some(Self::create_offscreen_texture(&self.gpu, rect, self.final_format, "CustomRenderPass Back Texture"));
         self.rect = rect;
         self.swap_count = 0;
     }
@@ -869,30 +723,19 @@ impl CustomRenderPass {
     }
 
     fn discard_pending_registrations(&self) {
-        let mut pending = self
-            .gpu
-            .pending_registrations
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.gpu.pending_registrations.lock().unwrap_or_else(|e| e.into_inner());
         pending.retain(|entry| entry.texture_id != self.texture_id);
     }
 
     pub(super) fn uses_baseline_resources(&self, gpu: &GpuResources) -> bool {
-        std::sync::Arc::ptr_eq(&self.gpu.device, &gpu.device)
-            && std::sync::Arc::ptr_eq(&self.gpu.queue, &gpu.queue)
+        std::sync::Arc::ptr_eq(&self.gpu.device, &gpu.device) && std::sync::Arc::ptr_eq(&self.gpu.queue, &gpu.queue)
     }
 
     /// Frozen submitted work may publish before completion, never before every
     /// outstanding producer frame is terminal. This performs no device poll.
     pub(super) fn submitted_preparation_ready(&self) -> Result<bool, UnadmittedPreparationError> {
-        let work = self
-            .unadmitted_preparation
-            .as_ref()
-            .ok_or(UnadmittedPreparationError::NotTracked)?;
-        if work.uncertified.load(Ordering::Acquire)
-            || self.destroyed
-            || !Arc::ptr_eq(&work.queue, &self.gpu.queue)
-        {
+        let work = self.unadmitted_preparation.as_ref().ok_or(UnadmittedPreparationError::NotTracked)?;
+        if work.uncertified.load(Ordering::Acquire) || self.destroyed || !Arc::ptr_eq(&work.queue, &self.gpu.queue) {
             return Err(UnadmittedPreparationError::Uncertified);
         }
         if Arc::strong_count(work) != 1 {
@@ -913,13 +756,8 @@ impl CustomRenderPass {
     }
 
     /// The same tracked writer completion survives admission; sampling custody is independent.
-    pub(super) fn unadmitted_preparation_complete(
-        &self,
-    ) -> Result<bool, UnadmittedPreparationError> {
-        let work = self
-            .unadmitted_preparation
-            .as_ref()
-            .ok_or(UnadmittedPreparationError::NotTracked)?;
+    pub(super) fn unadmitted_preparation_complete(&self) -> Result<bool, UnadmittedPreparationError> {
+        let work = self.unadmitted_preparation.as_ref().ok_or(UnadmittedPreparationError::NotTracked)?;
         if work.uncertified.load(Ordering::Acquire) || self.destroyed {
             return Err(UnadmittedPreparationError::Uncertified);
         }
@@ -939,27 +777,17 @@ impl CustomRenderPass {
             work.uncertified.store(true, Ordering::Release);
             UnadmittedPreparationError::Uncertified
         })?;
-        Ok(last
-            .as_ref()
-            .is_none_or(|completion| completion.load(Ordering::Acquire)))
+        Ok(last.as_ref().is_none_or(|completion| completion.load(Ordering::Acquire)))
     }
 
     #[cfg(test)]
     pub(super) fn unadmitted_completion_for_test(&self) -> Option<Arc<AtomicBool>> {
-        self.unadmitted_preparation
-            .as_ref()?
-            .last_submission
-            .lock()
-            .ok()?
-            .clone()
+        self.unadmitted_preparation.as_ref()?.last_submission.lock().ok()?.clone()
     }
 
     pub(super) fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
         self.ensure_live()?;
-        let front_texture = self
-            .front_texture
-            .as_ref()
-            .ok_or(CustomRenderPassError::Destroyed)?;
+        let front_texture = self.front_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)?;
         let view = self
             .front_content
             .as_ref()
@@ -974,11 +802,7 @@ impl CustomRenderPass {
 
     pub(crate) fn pin_hdr_front(&mut self) -> CustomRenderPassResult<HdrFrontPin> {
         self.ensure_live()?;
-        if self
-            .unadmitted_preparation
-            .as_ref()
-            .is_some_and(|work| Arc::strong_count(work) != 1)
-        {
+        if self.unadmitted_preparation.as_ref().is_some_and(|work| Arc::strong_count(work) != 1) {
             // An encoder already handed to a producer may still submit later.
             // Registration metadata cannot revoke that writer capability.
             return Err(CustomRenderPassError::ContentPinned);
@@ -989,11 +813,7 @@ impl CustomRenderPass {
             .filter(|c| self.gpu.hdr_final_is_live(c))
             .ok_or(CustomRenderPassError::Destroyed)?
             .clone();
-        let texture = self
-            .front_texture
-            .as_ref()
-            .ok_or(CustomRenderPassError::Destroyed)?
-            .clone();
+        let texture = self.front_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)?.clone();
         if self.front_content.is_none() {
             self.front_content = Some(Arc::new(HdrContentView {
                 view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -1019,11 +839,10 @@ impl CustomRenderPass {
         // This exact cached view must actually survive renderer registration;
         // merely finding an entry with the same texture_id is not sufficient.
         self.queue_front_registration()?;
-        let registration = self.gpu.image_admission.request_exact_view(
-            self.texture_id,
-            Some(lease.content.view.clone()),
-            Some(lease.clone()),
-        );
+        let registration = self
+            .gpu
+            .image_admission
+            .request_exact_view(self.texture_id, Some(lease.content.view.clone()), Some(lease.clone()));
         Ok(HdrFrontPin {
             lease,
             registration,
@@ -1033,24 +852,14 @@ impl CustomRenderPass {
     }
 
     pub(crate) fn hdr_back_writable(&self) -> bool {
-        !self.destroyed
-            && self
-                .back_content
-                .as_ref()
-                .is_none_or(|c| Arc::strong_count(c) == 1)
+        !self.destroyed && self.back_content.as_ref().is_none_or(|c| Arc::strong_count(c) == 1)
     }
 
     pub(crate) fn matches_hdr_pin(&self, pin: &HdrFrontPin) -> bool {
         !self.destroyed
             && self.swap_count == pin.swap_count
-            && self
-                .front_content
-                .as_ref()
-                .is_some_and(|c| Arc::ptr_eq(c, &pin.lease.content))
-            && self
-                .hdr_custody
-                .as_ref()
-                .is_some_and(|c| Arc::ptr_eq(c, &pin.lease.custody))
+            && self.front_content.as_ref().is_some_and(|c| Arc::ptr_eq(c, &pin.lease.content))
+            && self.hdr_custody.as_ref().is_some_and(|c| Arc::ptr_eq(c, &pin.lease.custody))
             && self.gpu.hdr_final_is_live(&pin.lease.custody)
     }
 }
@@ -1084,11 +893,7 @@ impl CustomRenderLifecycle for CustomRenderPass {
         self.resize(rect)
     }
 
-    fn resize_registered(
-        &mut self,
-        renderer: &mut WgpuRenderer,
-        rect: PhysicalRect,
-    ) -> CustomRenderPassResult<()> {
+    fn resize_registered(&mut self, renderer: &mut WgpuRenderer, rect: PhysicalRect) -> CustomRenderPassResult<()> {
         self.resize_registered(renderer, rect)
     }
 
@@ -1103,33 +908,24 @@ impl CustomRenderLifecycle for CustomRenderPass {
 
 impl Drop for CustomRenderPass {
     fn drop(&mut self) {
-        debug_assert!(
-            self.destroyed,
-            "INV-295-6: CustomRenderPass must be destroyed before widget-owned textures are dropped"
-        );
+        debug_assert!(self.destroyed, "INV-295-6: CustomRenderPass must be destroyed before widget-owned textures are dropped");
     }
 }
 
 pub struct CustomRenderFrame {
-    encoder: Option<wgpu::CommandEncoder>,
-    back_view: wgpu::TextureView,
+    encoder:                Option<wgpu::CommandEncoder>,
+    back_view:              wgpu::TextureView,
     unadmitted_preparation: Option<Arc<UnadmittedPreparation>>,
 }
 
 impl CustomRenderFrame {
     pub fn encoder_and_view(&mut self) -> (&mut wgpu::CommandEncoder, &wgpu::TextureView) {
-        let encoder = self
-            .encoder
-            .as_mut()
-            .expect("CustomRenderFrame encoder already finished");
+        let encoder = self.encoder.as_mut().expect("CustomRenderFrame encoder already finished");
         (encoder, &self.back_view)
     }
 
     fn finish(mut self) -> wgpu::CommandBuffer {
-        self.encoder
-            .take()
-            .expect("CustomRenderFrame encoder already finished")
-            .finish()
+        self.encoder.take().expect("CustomRenderFrame encoder already finished").finish()
     }
 }
 
@@ -1140,34 +936,18 @@ mod replacement_writer_tests {
     #[test]
     fn sdf_replacement_uncertified_writer_cannot_publish_or_complete() {
         let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
-        let producer = CustomRenderPass::new_unpublished(
-            4_202_610_901,
-            renderer.gpu_resources(),
-            PhysicalRect::new(0, 0, 16, 16),
-        )
-        .unwrap();
-        let frame = producer
-            .begin_frame(Some("uncertified writer handoff"))
-            .unwrap();
+        let producer = CustomRenderPass::new_unpublished(4_202_610_901, renderer.gpu_resources(), PhysicalRect::new(0, 0, 16, 16)).unwrap();
+        let frame = producer.begin_frame(Some("uncertified writer handoff")).unwrap();
         // This is the same guard used across Queue::submit and certificate
         // installation. Its nonterminal drop cannot claim no-submit cancellation.
         let handoff = UnadmittedSubmission {
-            work: [
-                producer.unadmitted_preparation.clone(),
-                frame.unadmitted_preparation.clone(),
-            ],
+            work:       [producer.unadmitted_preparation.clone(), frame.unadmitted_preparation.clone()],
             registered: false,
         };
         drop(handoff);
-        assert!(matches!(
-            producer.submitted_preparation_ready(),
-            Err(UnadmittedPreparationError::Uncertified)
-        ));
+        assert!(matches!(producer.submitted_preparation_ready(), Err(UnadmittedPreparationError::Uncertified)));
         drop(frame);
-        assert!(matches!(
-            producer.unadmitted_preparation_complete(),
-            Err(UnadmittedPreparationError::Uncertified)
-        ));
+        assert!(matches!(producer.unadmitted_preparation_complete(), Err(UnadmittedPreparationError::Uncertified)));
         assert!(!producer.destroyed);
         // There is deliberately no completion certificate for uncertain work.
         // Preserve the actual owner/resources rather than invent safe destruction.

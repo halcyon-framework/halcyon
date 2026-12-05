@@ -2,8 +2,10 @@
 //!
 //! Values have no locale, timezone, display step, Widget or rendering ownership.
 
-use crate::model::date_value::{DateValue, days_in_month};
-use crate::model::time_value::TimeValue;
+use crate::model::{
+    date_value::{DateValue, days_in_month},
+    time_value::TimeValue,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateTimeMode {
@@ -43,12 +45,7 @@ impl DateTimeValue {
     }
 
     fn key(self) -> (DateValue, u8, u8, u8) {
-        (
-            self.date,
-            self.time.hour,
-            self.time.minute,
-            self.time.second.unwrap_or(0),
-        )
+        (self.date, self.time.hour, self.time.minute, self.time.second.unwrap_or(0))
     }
 }
 
@@ -60,12 +57,12 @@ pub enum DateTimeSelection {
     /// Both calendar dates are included.
     DateRange {
         start: DateValue,
-        end: DateValue,
+        end:   DateValue,
     },
     /// Civil interval [start, end), with a strictly later end.
     DateTimeRange {
         start: DateTimeValue,
-        end: DateTimeValue,
+        end:   DateTimeValue,
     },
 }
 
@@ -178,20 +175,12 @@ impl DateTimeSelection {
             Self::DateRange { start, end } => {
                 validate_date(start)?;
                 validate_date(end)?;
-                if start <= end {
-                    Ok(())
-                } else {
-                    Err(DateTimeSelectionError::InvalidRange)
-                }
+                if start <= end { Ok(()) } else { Err(DateTimeSelectionError::InvalidRange) }
             }
             Self::DateTimeRange { start, end } => {
                 DateTimeValue::new(start.date, start.time)?;
                 DateTimeValue::new(end.date, end.time)?;
-                if start.key() < end.key() {
-                    Ok(())
-                } else {
-                    Err(DateTimeSelectionError::InvalidRange)
-                }
+                if start.key() < end.key() { Ok(()) } else { Err(DateTimeSelectionError::InvalidRange) }
             }
         }
     }
@@ -218,23 +207,13 @@ impl DateTimeSelection {
         }
     }
 
-    pub(crate) fn with_date(
-        self,
-        endpoint: DateTimeEndpoint,
-        date: DateValue,
-    ) -> Result<Self, DateTimeSelectionError> {
+    pub(crate) fn with_date(self, endpoint: DateTimeEndpoint, date: DateValue) -> Result<Self, DateTimeSelectionError> {
         validate_date(date)?;
         Ok(match (self, endpoint) {
             (Self::Date(_), DateTimeEndpoint::Start) => Self::Date(date),
-            (Self::DateTime(value), DateTimeEndpoint::Start) => {
-                Self::DateTime(DateTimeValue { date, ..value })
-            }
-            (Self::DateRange { end, .. }, DateTimeEndpoint::Start) => {
-                Self::DateRange { start: date, end }
-            }
-            (Self::DateRange { start, .. }, DateTimeEndpoint::End) => {
-                Self::DateRange { start, end: date }
-            }
+            (Self::DateTime(value), DateTimeEndpoint::Start) => Self::DateTime(DateTimeValue { date, ..value }),
+            (Self::DateRange { end, .. }, DateTimeEndpoint::Start) => Self::DateRange { start: date, end },
+            (Self::DateRange { start, .. }, DateTimeEndpoint::End) => Self::DateRange { start, end: date },
             (Self::DateTimeRange { start, end }, DateTimeEndpoint::Start) => Self::DateTimeRange {
                 start: DateTimeValue { date, ..start },
                 end,
@@ -247,17 +226,11 @@ impl DateTimeSelection {
         })
     }
 
-    pub(crate) fn with_time(
-        self,
-        endpoint: DateTimeEndpoint,
-        time: TimeValue,
-    ) -> Result<Self, DateTimeSelectionError> {
+    pub(crate) fn with_time(self, endpoint: DateTimeEndpoint, time: TimeValue) -> Result<Self, DateTimeSelectionError> {
         validate_time(time)?;
         Ok(match (self, endpoint) {
             (Self::Time(_), DateTimeEndpoint::Start) => Self::Time(time),
-            (Self::DateTime(value), DateTimeEndpoint::Start) => {
-                Self::DateTime(DateTimeValue { time, ..value })
-            }
+            (Self::DateTime(value), DateTimeEndpoint::Start) => Self::DateTime(DateTimeValue { time, ..value }),
             (Self::DateTimeRange { start, end }, DateTimeEndpoint::Start) => Self::DateTimeRange {
                 start: DateTimeValue { time, ..start },
                 end,
@@ -274,7 +247,7 @@ impl DateTimeSelection {
 /// One complete working selection; edits never overwrite the committed value.
 pub(crate) struct DateTimeSelectionState {
     committed: DateTimeSelection,
-    working: DateTimeSelection,
+    working:   DateTimeSelection,
 }
 
 impl DateTimeSelectionState {
@@ -282,7 +255,7 @@ impl DateTimeSelectionState {
         value.validate()?;
         Ok(Self {
             committed: value,
-            working: value,
+            working:   value,
         })
     }
 
@@ -293,10 +266,7 @@ impl DateTimeSelectionState {
         self.working
     }
 
-    pub(crate) fn set_working(
-        &mut self,
-        value: DateTimeSelection,
-    ) -> Result<(), DateTimeSelectionError> {
+    pub(crate) fn set_working(&mut self, value: DateTimeSelection) -> Result<(), DateTimeSelectionError> {
         if self.committed.mode() != value.mode() {
             return Err(DateTimeSelectionError::ModeMismatch);
         }
@@ -304,10 +274,7 @@ impl DateTimeSelectionState {
         Ok(())
     }
 
-    pub(crate) fn set_value(
-        &mut self,
-        value: DateTimeSelection,
-    ) -> Result<(), DateTimeSelectionError> {
+    pub(crate) fn set_value(&mut self, value: DateTimeSelection) -> Result<(), DateTimeSelectionError> {
         value.validate()?;
         if self.committed.mode() != value.mode() {
             return Err(DateTimeSelectionError::ModeMismatch);
@@ -317,10 +284,7 @@ impl DateTimeSelectionState {
         Ok(())
     }
 
-    pub(crate) fn commit(
-        &mut self,
-        is_available: impl FnOnce(DateTimeSelection) -> bool,
-    ) -> Result<Option<DateTimeSelection>, DateTimeSelectionError> {
+    pub(crate) fn commit(&mut self, is_available: impl FnOnce(DateTimeSelection) -> bool) -> Result<Option<DateTimeSelection>, DateTimeSelectionError> {
         self.working.validate()?;
         if !is_available(self.working) {
             return Err(DateTimeSelectionError::Unavailable);
@@ -340,16 +304,16 @@ impl DateTimeSelectionState {
 /// Frame-independent calendar navigation; no selection or commit authority.
 #[derive(Clone, Copy)]
 pub(crate) struct CalendarView {
-    pub(crate) year: i32,
-    pub(crate) month: u8,
+    pub(crate) year:      i32,
+    pub(crate) month:     u8,
     pub(crate) first_dow: u8,
 }
 
 impl CalendarView {
     pub(crate) fn new(date: DateValue, first_dow: u8) -> Self {
         Self {
-            year: date.year,
-            month: date.month,
+            year:      date.year,
+            month:     date.month,
             first_dow: first_dow % 7,
         }
     }
@@ -364,11 +328,7 @@ impl CalendarView {
         let count = days_in_month(self.year, self.month);
         std::array::from_fn(|index| {
             let day = index as i32 - offset as i32 + 1;
-            if day > 0 && day <= count as i32 {
-                DateValue::new(self.year, self.month, day as u8)
-            } else {
-                None
-            }
+            if day > 0 && day <= count as i32 { DateValue::new(self.year, self.month, day as u8) } else { None }
         })
     }
 
@@ -401,11 +361,11 @@ mod tests {
             DateTimeSelection::DateTime(value(10, 9, 7)),
             DateTimeSelection::DateRange {
                 start: date(10),
-                end: date(10),
+                end:   date(10),
             },
             DateTimeSelection::DateTimeRange {
                 start: value(10, 9, 7),
-                end: value(11, 10, 13),
+                end:   value(11, 10, 13),
             },
         ];
         for selection in selections {
@@ -420,18 +380,13 @@ mod tests {
     fn date_time_picker_range_never_swaps_or_commits_invalid_working_endpoints() {
         let initial = DateTimeSelection::DateTimeRange {
             start: value(10, 9, 7),
-            end: value(11, 10, 13),
+            end:   value(11, 10, 13),
         };
         let mut state = DateTimeSelectionState::new(initial).unwrap();
-        let reversed = initial
-            .with_date(DateTimeEndpoint::Start, date(12))
-            .unwrap();
+        let reversed = initial.with_date(DateTimeEndpoint::Start, date(12)).unwrap();
         state.set_working(reversed).unwrap();
         assert_eq!(state.working(), reversed);
-        assert_eq!(
-            state.commit(|_| true),
-            Err(DateTimeSelectionError::InvalidRange)
-        );
+        assert_eq!(state.commit(|_| true), Err(DateTimeSelectionError::InvalidRange));
         assert_eq!(state.committed(), initial);
         let repaired = reversed.with_date(DateTimeEndpoint::End, date(13)).unwrap();
         state.set_working(repaired).unwrap();
@@ -450,19 +405,10 @@ mod tests {
     fn date_time_picker_cancel_is_explicit_and_component_edits_preserve_seconds() {
         let initial = DateTimeSelection::DateTime(value(10, 9, 7));
         let mut state = DateTimeSelectionState::new(initial).unwrap();
-        let edited = initial
-            .with_time(DateTimeEndpoint::Start, TimeValue::new(10, 7, Some(17)))
-            .unwrap();
+        let edited = initial.with_time(DateTimeEndpoint::Start, TimeValue::new(10, 7, Some(17))).unwrap();
         state.set_working(edited).unwrap();
         assert_eq!(state.committed(), initial);
-        assert_eq!(
-            state
-                .working()
-                .time(DateTimeEndpoint::Start)
-                .unwrap()
-                .second,
-            Some(17)
-        );
+        assert_eq!(state.working().time(DateTimeEndpoint::Start).unwrap().second, Some(17));
         state.cancel();
         assert_eq!(state.working(), initial);
     }

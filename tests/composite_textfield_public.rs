@@ -5,59 +5,44 @@
 //! owner operations. The test only constructs the Screen. It does not execute
 //! App::run, build, the owner hook, input routing, rendering, or native UI.
 
-use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::composite_text_edit::{
-    CompositeEditOutcome, CompositeEditReply, CompositeEditorId,
+use halcyon::{
+    core::{
+        app::{Screen, ScreenContext, ScreenFrameContext},
+        composite_text_edit::{CompositeEditOutcome, CompositeEditReply, CompositeEditorId},
+        widget::Widget,
+    },
+    engines::cell_source::ComboBoxCellEditorSpec,
+    utils::id::TreeWidgetId,
+    widgets::{
+        combo_box::ComboBox,
+        flex::Flex,
+        slider::Slider,
+        spin_box::SpinBox,
+        tag_input::{TagInput, TagInputPolicy, TagItem},
+    },
 };
-use halcyon::core::widget::Widget;
-use halcyon::engines::cell_source::ComboBoxCellEditorSpec;
-use halcyon::utils::id::TreeWidgetId;
-use halcyon::widgets::combo_box::ComboBox;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::slider::Slider;
-use halcyon::widgets::spin_box::SpinBox;
-use halcyon::widgets::tag_input::{TagInput, TagInputPolicy, TagItem};
 
 #[derive(Default)]
 struct PublicCompositeScreen {
-    hosts: Option<[TreeWidgetId; 4]>,
-    links: Option<[CompositeEditorId; 4]>,
+    hosts:   Option<[TreeWidgetId; 4]>,
+    links:   Option<[CompositeEditorId; 4]>,
     outcome: Option<Result<(), CompositeEditOutcome>>,
 }
 
 fn require_applied(reply: CompositeEditReply) -> Result<(), CompositeEditOutcome> {
-    if reply.applied() {
-        Ok(())
-    } else {
-        Err(reply.outcome)
-    }
+    if reply.applied() { Ok(()) } else { Err(reply.outcome) }
 }
 
 impl Screen for PublicCompositeScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Flex::column()));
-        let combo = cx.tree.add_child(
-            root,
-            Box::new(ComboBox::simple_with_values(vec![(
-                "Alpha".to_owned(),
-                "alpha".to_owned(),
-            )])),
-            None,
-            0,
-        );
+        let combo = cx
+            .tree
+            .add_child(root, Box::new(ComboBox::simple_with_values(vec![("Alpha".to_owned(), "alpha".to_owned())])), None, 0);
         let spin = cx.tree.add_child(root, Box::new(SpinBox::new()), None, 0);
-        let slider = cx.tree.add_child(
-            root,
-            Box::new(Slider::new(0.0, 1.0).with_value_display()),
-            None,
-            0,
-        );
+        let slider = cx.tree.add_child(root, Box::new(Slider::new(0.0, 1.0).with_value_display()), None, 0);
         let tag = cx.tree.add_child(root, Box::new(TagInput::new()), None, 0);
-        self.hosts = Some([combo, spin, slider, tag].map(|node| {
-            cx.tree
-                .widget_id_for_node(node)
-                .expect("mounted public host")
-        }));
+        self.hosts = Some([combo, spin, slider, tag].map(|node| cx.tree.widget_id_for_node(node).expect("mounted public host")));
 
         // The returned Widget remains owned by this same tree.
         cx.tree.node_mut(root).expect("mounted root").widget_mut()
@@ -83,16 +68,16 @@ impl Screen for PublicCompositeScreen {
                 &combo,
                 ComboBoxCellEditorSpec {
                     current_value: "alpha".to_owned(),
-                    options: vec![("Alpha".to_owned(), "alpha".to_owned())],
+                    options:       vec![("Alpha".to_owned(), "alpha".to_owned())],
                 },
             ))?;
             require_applied(owner.replace_text(&slider, "0.5".to_owned()))?;
             require_applied(owner.set_tag_items(
                 &tag,
                 vec![TagItem {
-                    id: 1,
-                    label: "Alpha".to_owned(),
-                    group: None,
+                    id:      1,
+                    label:   "Alpha".to_owned(),
+                    group:   None,
                     enabled: true,
                 }],
             ))?;

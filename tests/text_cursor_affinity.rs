@@ -8,8 +8,7 @@
 // No TextField, no widget state, no layout cache - pure substrate.
 
 use halcyon::core::editing::{
-    ClusterBoundary, CursorAffinity, Selection, TextCursor, move_down, move_left_collapse,
-    move_left_select, move_right_collapse, move_right_select, move_up,
+    ClusterBoundary, CursorAffinity, Selection, TextCursor, move_down, move_left_collapse, move_left_select, move_right_collapse, move_right_select, move_up,
 };
 
 // ============================================================================
@@ -31,18 +30,18 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
 
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
 
     boundaries
@@ -60,9 +59,9 @@ fn make_multiline_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
         for (i, _) in line.char_indices() {
             boundaries.push(ClusterBoundary {
                 byte_start: byte_offset + i,
-                byte_end: byte_offset + i + 1,
+                byte_end:   byte_offset + i + 1,
                 line_index: line_idx,
-                x_logical: i as f32 * 10.0,
+                x_logical:  i as f32 * 10.0,
             });
         }
         byte_offset += line.len();
@@ -72,9 +71,9 @@ fn make_multiline_boundaries(lines: &[&str]) -> Vec<ClusterBoundary> {
     let last_line = if lines.is_empty() { 0 } else { lines.len() - 1 };
     boundaries.push(ClusterBoundary {
         byte_start: byte_offset,
-        byte_end: byte_offset,
+        byte_end:   byte_offset,
         line_index: last_line,
-        x_logical: lines.last().map(|l| l.len() as f32 * 10.0).unwrap_or(0.0),
+        x_logical:  lines.last().map(|l| l.len() as f32 * 10.0).unwrap_or(0.0),
     });
 
     boundaries
@@ -102,39 +101,39 @@ fn make_grapheme_boundaries() -> Vec<ClusterBoundary> {
     vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 0,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 0,
-            x_logical: 50.0,
+            x_logical:  50.0,
         }, // sentinel
     ]
 }
@@ -164,33 +163,33 @@ fn make_emoji_boundaries() -> Vec<ClusterBoundary> {
     vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 👨+ZWJ
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 14,
+            byte_end:   14,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 👩+ZWJ
         ClusterBoundary {
             byte_start: 14,
-            byte_end: 21,
+            byte_end:   21,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // 👧+ZWJ
         ClusterBoundary {
             byte_start: 21,
-            byte_end: 25,
+            byte_end:   25,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // 👦
         ClusterBoundary {
             byte_start: 25,
-            byte_end: 25,
+            byte_end:   25,
             line_index: 0,
-            x_logical: 40.0,
+            x_logical:  40.0,
         }, // sentinel
     ]
 }
@@ -216,39 +215,39 @@ fn make_combining_boundaries() -> Vec<ClusterBoundary> {
     vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 0,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 0,
-            x_logical: 50.0,
+            x_logical:  50.0,
         }, // sentinel
     ]
 }
@@ -263,21 +262,21 @@ fn make_ligature_boundaries() -> Vec<ClusterBoundary> {
     vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
     ]
 }
@@ -301,11 +300,7 @@ fn test_affinity_collapse_left_right() {
     // Collapse left: should go to selection.start() with affinity = Left
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 0, "collapse left should go to selection start");
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Left,
-        "collapse left sets affinity Left"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Left, "collapse left sets affinity Left");
     assert!(selection.is_empty(), "selection should be collapsed");
 
     // Reset: selection from 0 to 3
@@ -317,11 +312,7 @@ fn test_affinity_collapse_left_right() {
     // Collapse right: should go to selection.end() with affinity = Right
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 3, "collapse right should go to selection end");
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "collapse right sets affinity Right"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "collapse right sets affinity Right");
     assert!(selection.is_empty(), "selection should be collapsed");
 }
 
@@ -341,18 +332,12 @@ fn test_affinity_boundary_jump_multi_byte_cluster() {
 
     // Move left: should jump to byte 0 (start of ligature), not byte 1
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 0,
-        "left from after ligature jumps to ligature start"
-    );
+    assert_eq!(cursor.pos, 0, "left from after ligature jumps to ligature start");
     assert_eq!(cursor.affinity, CursorAffinity::Left);
 
     // Move right from byte 0: should jump to byte 2 (end of ligature)
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 2,
-        "right from ligature start jumps to ligature end"
-    );
+    assert_eq!(cursor.pos, 2, "right from ligature start jumps to ligature end");
     assert_eq!(cursor.affinity, CursorAffinity::Right);
 }
 
@@ -383,10 +368,7 @@ fn test_affinity_interior_byte_positions_behavior() {
     }
 
     // Should only land on valid byte_start positions
-    assert_eq!(
-        visited, expected_positions,
-        "cursor only lands on boundary.byte_start values"
-    );
+    assert_eq!(visited, expected_positions, "cursor only lands on boundary.byte_start values");
 
     // Verify we never land on interior bytes (2, 4 are interior)
     for pos in &visited {
@@ -424,14 +406,8 @@ fn test_round_trip_affinity() {
         move_left_collapse(&mut cursor, &mut selection, &boundaries);
     }
 
-    assert_eq!(
-        cursor.pos, original_pos,
-        "round trip returns to original position"
-    );
-    assert_eq!(
-        cursor.affinity, original_affinity,
-        "round trip returns to original affinity"
-    );
+    assert_eq!(cursor.pos, original_pos, "round trip returns to original position");
+    assert_eq!(cursor.affinity, original_affinity, "round trip returns to original affinity");
 }
 
 // ============================================================================
@@ -451,20 +427,14 @@ fn test_boundary_edge_double_role_start_end() {
     let mut selection = Selection::at(2);
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 0,
-        "left from byte 2 goes to previous cluster start"
-    );
+    assert_eq!(cursor.pos, 0, "left from byte 2 goes to previous cluster start");
 
     // At byte 2, moving right goes to cluster 2's start (byte 3)
     cursor = TextCursor::at(2);
     selection = Selection::at(2);
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 3,
-        "right from byte 2 goes to next cluster start"
-    );
+    assert_eq!(cursor.pos, 3, "right from byte 2 goes to next cluster start");
 }
 
 // ============================================================================
@@ -483,11 +453,7 @@ fn test_sentinel_affinity() {
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 5, "right at sentinel is no-op");
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "right sets affinity Right even if no-op"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "right sets affinity Right even if no-op");
 
     // At sentinel, move_left steps into last cluster
     cursor = TextCursor::at(5);
@@ -496,20 +462,12 @@ fn test_sentinel_affinity() {
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 4, "left from sentinel enters last cluster");
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Left,
-        "left sets affinity Left"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Left, "left sets affinity Left");
 
     // Moving back to sentinel
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 5);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "returning to sentinel sets Right"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "returning to sentinel sets Right");
 }
 
 // ============================================================================
@@ -526,10 +484,7 @@ fn test_emoji_cluster_sequence_navigation() {
 
     // Navigate through all emoji clusters
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 7,
-        "first right jumps entire first emoji cluster"
-    );
+    assert_eq!(cursor.pos, 7, "first right jumps entire first emoji cluster");
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 14, "second right jumps second emoji cluster");
@@ -606,10 +561,7 @@ fn test_combining_sequence_cluster_navigation() {
 
     // Next right jumps to combining cluster
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 4,
-        "right from e base goes to combining cluster start"
-    );
+    assert_eq!(cursor.pos, 4, "right from e base goes to combining cluster start");
 
     // Next right jumps entire combining cluster to sentinel
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
@@ -640,11 +592,7 @@ fn test_affinity_after_selection_collapse() {
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 1);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Left,
-        "collapse left sets Left affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Left, "collapse left sets Left affinity");
 
     // Selection [1, 4], collapse right
     cursor = TextCursor::at(1);
@@ -654,11 +602,7 @@ fn test_affinity_after_selection_collapse() {
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 4);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "collapse right sets Right affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "collapse right sets Right affinity");
 
     // Verify selection is cleared
     assert!(selection.is_empty());
@@ -683,11 +627,7 @@ fn test_affinity_does_not_flip_spontaneously() {
 
     // Move right again keeps Right
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "consecutive rights keep Right"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "consecutive rights keep Right");
 
     // Move left sets Left
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
@@ -695,11 +635,7 @@ fn test_affinity_does_not_flip_spontaneously() {
 
     // Move left again keeps Left
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Left,
-        "consecutive lefts keep Left"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Left, "consecutive lefts keep Left");
 
     // At boundary (pos 0), left is no-op but still sets Left
     cursor = TextCursor::at(0);
@@ -708,11 +644,7 @@ fn test_affinity_does_not_flip_spontaneously() {
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
     assert_eq!(cursor.pos, 0, "left at start is no-op");
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Left,
-        "left at boundary still sets Left"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Left, "left at boundary still sets Left");
 }
 
 // ============================================================================
@@ -730,11 +662,7 @@ fn test_affinity_vertical_noop_preserves_affinity() {
     let mut selection = Selection::at(2);
 
     move_up(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "up preserves Right affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "up preserves Right affinity");
 
     // On line 1, move_down is no-op (already on last line)
     cursor = TextCursor::at(7); // 'o' in "world"
@@ -742,11 +670,7 @@ fn test_affinity_vertical_noop_preserves_affinity() {
     selection = Selection::at(7);
 
     move_down(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Left,
-        "down preserves Left affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Left, "down preserves Left affinity");
 
     // Vertical movement between lines also preserves affinity
     cursor = TextCursor::at(2);
@@ -754,18 +678,10 @@ fn test_affinity_vertical_noop_preserves_affinity() {
     selection = Selection::at(2);
 
     move_down(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "down to next line preserves affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "down to next line preserves affinity");
 
     move_up(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "up to previous line preserves affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "up to previous line preserves affinity");
 }
 
 // ============================================================================
@@ -829,11 +745,7 @@ fn test_collapse_to_preserves_affinity() {
     cursor.collapse_to(5);
 
     assert_eq!(cursor.pos, 5);
-    assert_eq!(
-        cursor.affinity,
-        CursorAffinity::Right,
-        "collapse_to preserves current affinity"
-    );
+    assert_eq!(cursor.affinity, CursorAffinity::Right, "collapse_to preserves current affinity");
 }
 
 #[test]

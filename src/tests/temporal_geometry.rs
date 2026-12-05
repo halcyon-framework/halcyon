@@ -1,10 +1,16 @@
 // SPEC-HAL-335 §4 invariant tests: TimeGeometryEngine.
 
-use crate::engines::temporal::time_geometry::{iso_week, iso_weeks_in_year};
-use crate::engines::temporal::{TimeGeometryEngine, TimeScale, WorkingCalendar};
-use crate::model::date_value::DateValue;
-use crate::model::time::{MICROS_PER_DAY, MICROS_PER_HOUR, TimeFrame, Timestamp, from_civil};
-use crate::model::time_value::TimeValue;
+use crate::{
+    engines::temporal::{
+        TimeGeometryEngine, TimeScale, WorkingCalendar,
+        time_geometry::{iso_week, iso_weeks_in_year},
+    },
+    model::{
+        date_value::DateValue,
+        time::{MICROS_PER_DAY, MICROS_PER_HOUR, TimeFrame, Timestamp, from_civil},
+        time_value::TimeValue,
+    },
+};
 
 fn d(y: i32, m: u8, day: u8) -> DateValue {
     DateValue::new(y, m, day).unwrap()
@@ -157,10 +163,7 @@ fn day_scale_emits_no_off_hours() {
     let e = engine_days();
     let r = e.resolve();
     for &(x0, x1) in &r.non_working {
-        assert!(
-            x1 - x0 >= 79.0,
-            "only whole-day spans expected at Days scale"
-        );
+        assert!(x1 - x0 >= 79.0, "only whole-day spans expected at Days scale");
     }
 }
 
@@ -190,11 +193,7 @@ fn working_time_between_spans_weekend() {
     let b = ts(d(2026, 6, 16)); // Tue 00:00 → Fri + Mon working
     assert_eq!(e.working_time_between(a, b), 2 * 8 * MICROS_PER_HOUR);
     // Clipped start: Fri from 12:00 → 5h Fri + 8h Mon.
-    let a2 = from_civil(
-        d(2026, 6, 12),
-        TimeValue::new(12, 0, None),
-        TimeFrame::default(),
-    );
+    let a2 = from_civil(d(2026, 6, 12), TimeValue::new(12, 0, None), TimeFrame::default());
     assert_eq!(e.working_time_between(a2, b), 13 * MICROS_PER_HOUR);
     assert_eq!(e.working_time_between(b, a), 0);
 }
@@ -202,9 +201,7 @@ fn working_time_between_spans_weekend() {
 #[test]
 fn frame_offset_shifts_day_boundaries() {
     let mut e = engine_days();
-    e.set_frame(TimeFrame {
-        utc_offset_minutes: 120,
-    }); // +02:00
+    e.set_frame(TimeFrame { utc_offset_minutes: 120 }); // +02:00
     // Anchor is 2026-06-08 00:00 UTC == 02:00 local; local Jun 8 began 2h earlier.
     let r = e.resolve();
     let first = &r.tiers[1].cells[0];

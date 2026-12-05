@@ -18,12 +18,7 @@ fn build_cumulative_y(heights: &[f32]) -> Vec<f32> {
 }
 
 /// Reimplement the helper here for testing (matches src/widgets/list.rs exactly).
-fn compute_visible_range_from_scroll(
-    scroll_y: f32,
-    viewport_height: f32,
-    cumulative_y: &[f32],
-    item_count: usize,
-) -> (usize, usize) {
+fn compute_visible_range_from_scroll(scroll_y: f32, viewport_height: f32, cumulative_y: &[f32], item_count: usize) -> (usize, usize) {
     if item_count == 0 || viewport_height <= 0.0 || cumulative_y.is_empty() {
         return (0, 0);
     }
@@ -36,25 +31,15 @@ fn compute_visible_range_from_scroll(
         cumulative_y.len(),
         item_count + 1
     );
-    debug_assert!(
-        cumulative_y[0] == 0.0,
-        "INV-VIRT-HGT-7: cumulative_y[0] must be 0.0, got {}",
-        cumulative_y[0]
-    );
-    debug_assert!(
-        cumulative_y.windows(2).all(|w| w[1] >= w[0]),
-        "INV-VIRT-HGT-8: cumulative_y must be monotonically non-decreasing"
-    );
+    debug_assert!(cumulative_y[0] == 0.0, "INV-VIRT-HGT-7: cumulative_y[0] must be 0.0, got {}", cumulative_y[0]);
+    debug_assert!(cumulative_y.windows(2).all(|w| w[1] >= w[0]), "INV-VIRT-HGT-8: cumulative_y must be monotonically non-decreasing");
 
     let first = {
         let mut lo = 0;
         let mut hi = item_count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let item_bottom = cumulative_y
-                .get(mid + 1)
-                .copied()
-                .unwrap_or_else(|| cumulative_y[cumulative_y.len() - 1]);
+            let item_bottom = cumulative_y.get(mid + 1).copied().unwrap_or_else(|| cumulative_y[cumulative_y.len() - 1]);
             if item_bottom <= scroll_y {
                 lo = mid + 1;
             } else {
@@ -99,21 +84,12 @@ fn test_determinism_same_inputs_same_outputs() {
     let scroll_y = 50.0;
 
     // Call multiple times
-    let result1 =
-        compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
-    let result2 =
-        compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
-    let result3 =
-        compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
+    let result1 = compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
+    let result2 = compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
+    let result3 = compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
 
-    assert_eq!(
-        result1, result2,
-        "INV-VIRT-HGT-11: Results must be identical on repeated calls"
-    );
-    assert_eq!(
-        result2, result3,
-        "INV-VIRT-HGT-11: Results must be identical on repeated calls"
-    );
+    assert_eq!(result1, result2, "INV-VIRT-HGT-11: Results must be identical on repeated calls");
+    assert_eq!(result2, result3, "INV-VIRT-HGT-11: Results must be identical on repeated calls");
 }
 
 #[test]
@@ -125,17 +101,12 @@ fn test_determinism_different_call_patterns() {
     let viewport_height = 80.0;
 
     // Call with different scroll values, then re-call original
-    let baseline =
-        compute_visible_range_from_scroll(30.0, viewport_height, &cumulative_y, item_count);
+    let baseline = compute_visible_range_from_scroll(30.0, viewport_height, &cumulative_y, item_count);
     let _ = compute_visible_range_from_scroll(100.0, viewport_height, &cumulative_y, item_count);
     let _ = compute_visible_range_from_scroll(0.0, viewport_height, &cumulative_y, item_count);
-    let recomputed =
-        compute_visible_range_from_scroll(30.0, viewport_height, &cumulative_y, item_count);
+    let recomputed = compute_visible_range_from_scroll(30.0, viewport_height, &cumulative_y, item_count);
 
-    assert_eq!(
-        baseline, recomputed,
-        "INV-VIRT-HGT-11: Result must not depend on prior call history"
-    );
+    assert_eq!(baseline, recomputed, "INV-VIRT-HGT-11: Result must not depend on prior call history");
 }
 
 // =============================================================================
@@ -153,15 +124,8 @@ fn test_monotonicity_scroll_down_start_non_decreasing() {
     let mut prev_start = 0;
     for scroll_y in (0..500).step_by(5) {
         let scroll_y = scroll_y as f32;
-        let (start, _end) =
-            compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
-        assert!(
-            start >= prev_start,
-            "INV-VIRT-HGT-12: start decreased from {} to {} at scroll_y={}",
-            prev_start,
-            start,
-            scroll_y
-        );
+        let (start, _end) = compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
+        assert!(start >= prev_start, "INV-VIRT-HGT-12: start decreased from {} to {} at scroll_y={}", prev_start, start, scroll_y);
         prev_start = start;
     }
 }
@@ -177,15 +141,8 @@ fn test_monotonicity_scroll_up_start_non_increasing() {
     let mut prev_start = item_count; // Start at max
     for scroll_y in (0..500).rev().step_by(5) {
         let scroll_y = scroll_y as f32;
-        let (start, _end) =
-            compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
-        assert!(
-            start <= prev_start,
-            "INV-VIRT-HGT-12: start increased from {} to {} at scroll_y={} (scrolling up)",
-            prev_start,
-            start,
-            scroll_y
-        );
+        let (start, _end) = compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
+        assert!(start <= prev_start, "INV-VIRT-HGT-12: start increased from {} to {} at scroll_y={} (scrolling up)", prev_start, start, scroll_y);
         prev_start = start;
     }
 }
@@ -201,13 +158,8 @@ fn test_monotonicity_variable_heights() {
     let mut prev_start = 0;
     for scroll_y in (0..400).step_by(3) {
         let scroll_y = scroll_y as f32;
-        let (start, _end) =
-            compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
-        assert!(
-            start >= prev_start,
-            "INV-VIRT-HGT-12: start decreased with variable heights at scroll_y={}",
-            scroll_y
-        );
+        let (start, _end) = compute_visible_range_from_scroll(scroll_y, viewport_height, &cumulative_y, item_count);
+        assert!(start >= prev_start, "INV-VIRT-HGT-12: start decreased with variable heights at scroll_y={}", scroll_y);
         prev_start = start;
     }
 }
@@ -256,8 +208,7 @@ fn test_boundary_scroll_at_bottom() {
 
     // Scroll to bottom (viewport starts at total_height - viewport_height)
     let scroll_y = total_height - 100.0; // 200.0
-    let (start, end) =
-        compute_visible_range_from_scroll(scroll_y, 100.0, &cumulative_y, item_count);
+    let (start, end) = compute_visible_range_from_scroll(scroll_y, 100.0, &cumulative_y, item_count);
 
     assert!(end <= item_count, "End must not exceed item_count");
     assert!(start < end, "Must have at least one visible item");
@@ -278,11 +229,7 @@ fn test_boundary_negative_viewport_height() {
     let cumulative_y = build_cumulative_y(&heights);
 
     let (start, end) = compute_visible_range_from_scroll(0.0, -10.0, &cumulative_y, 3);
-    assert_eq!(
-        (start, end),
-        (0, 0),
-        "Negative viewport height returns (0, 0)"
-    );
+    assert_eq!((start, end), (0, 0), "Negative viewport height returns (0, 0)");
 }
 
 // =============================================================================
@@ -343,10 +290,7 @@ fn test_correctness_exact_boundaries() {
     // Item 0 bottom (50) <= scroll_y (50), so item 0 is NOT the first visible.
     // Item 1 bottom (100) > scroll_y (50), so first = 1.
     let (start, _end) = compute_visible_range_from_scroll(50.0, 50.0, &cumulative_y, item_count);
-    assert_eq!(
-        start, 1,
-        "At exact boundary scroll_y=50, first visible is item 1"
-    );
+    assert_eq!(start, 1, "At exact boundary scroll_y=50, first visible is item 1");
 }
 
 // =============================================================================
@@ -368,14 +312,9 @@ mod invariant_violation_tests {
         let cumulative_y = vec![0.0, 30.0, 60.0]; // len=3, but item_count=5
         let item_count = 5;
 
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)));
 
-        assert!(
-            result.is_err(),
-            "INV-VIRT-HGT-7: Length mismatch (too short) must panic in debug mode"
-        );
+        assert!(result.is_err(), "INV-VIRT-HGT-7: Length mismatch (too short) must panic in debug mode");
     }
 
     #[test]
@@ -385,14 +324,9 @@ mod invariant_violation_tests {
         let cumulative_y = vec![0.0, 30.0, 60.0, 90.0, 120.0, 150.0]; // len=6, but item_count=2
         let item_count = 2;
 
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)));
 
-        assert!(
-            result.is_err(),
-            "INV-VIRT-HGT-7: Length mismatch (too long) must panic in debug mode"
-        );
+        assert!(result.is_err(), "INV-VIRT-HGT-7: Length mismatch (too long) must panic in debug mode");
     }
 
     #[test]
@@ -401,14 +335,9 @@ mod invariant_violation_tests {
         let cumulative_y = vec![10.0, 40.0, 70.0, 100.0]; // First element is 10.0, not 0.0
         let item_count = 3;
 
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)));
 
-        assert!(
-            result.is_err(),
-            "INV-VIRT-HGT-7: Non-zero first element must panic in debug mode"
-        );
+        assert!(result.is_err(), "INV-VIRT-HGT-7: Non-zero first element must panic in debug mode");
     }
 
     #[test]
@@ -418,14 +347,9 @@ mod invariant_violation_tests {
         let cumulative_y = vec![0.0, 30.0, 60.0, 50.0, 80.0]; // Decrease at index 3
         let item_count = 4;
 
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)));
 
-        assert!(
-            result.is_err(),
-            "INV-VIRT-HGT-8: Non-monotonic (decreasing) cumulative_y must panic in debug mode"
-        );
+        assert!(result.is_err(), "INV-VIRT-HGT-8: Non-monotonic (decreasing) cumulative_y must panic in debug mode");
     }
 
     #[test]
@@ -435,13 +359,8 @@ mod invariant_violation_tests {
         let item_count = 3;
 
         // This should NOT panic
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)));
 
-        assert!(
-            result.is_ok(),
-            "INV-VIRT-HGT-8: Equal consecutive values (zero-height items) must NOT panic"
-        );
+        assert!(result.is_ok(), "INV-VIRT-HGT-8: Equal consecutive values (zero-height items) must NOT panic");
     }
 }

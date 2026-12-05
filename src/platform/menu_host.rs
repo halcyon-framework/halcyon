@@ -1,7 +1,11 @@
-use crate::core::app::UiWakeHandle;
-use crate::model::menu_item::MenuItemId;
-use crate::model::menu_model::{MenuActivation, MenuModel};
-use crate::runtime::actions::ActionRegistry;
+use crate::{
+    core::app::UiWakeHandle,
+    model::{
+        menu_item::MenuItemId,
+        menu_model::{MenuActivation, MenuModel},
+    },
+    runtime::actions::ActionRegistry,
+};
 
 pub trait MenuHost {
     /// HAL333 §7: initialize native application roles even without a product model.

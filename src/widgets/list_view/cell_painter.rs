@@ -3,12 +3,14 @@
 // Default: text rendering (current behavior).
 // Consumer overrides for specific columns or all columns.
 
-use crate::core::math::RectF;
-use crate::core::text_engine::GlyphRun;
-use crate::core::widget::PaintContext;
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::data_adapter::{CellValue, ValueState};
-use crate::widgets::tabular_view::row::RowId;
+use crate::{
+    core::{math::RectF, text_engine::GlyphRun, widget::PaintContext},
+    widgets::tabular_view::{
+        column::ColumnId,
+        data_adapter::{CellValue, ValueState},
+        row::RowId,
+    },
+};
 
 /// Canonical cell value -> display text mapping. Single source of truth shared
 /// by realization-time shaping (ListViewBody) and the paint-time fallback.
@@ -62,14 +64,7 @@ pub trait CellPainter {
     /// `rect` is the expansion region rect for this column (below the collapsed strip).
     /// Default: no-op. Override for column-specific expansion decorations
     /// (e.g., stretched severity indicators, background bands).
-    fn paint_expansion(
-        &self,
-        _cx: &mut PaintContext,
-        _rect: RectF,
-        _row_id: RowId,
-        _column_id: ColumnId,
-    ) {
-    }
+    fn paint_expansion(&self, _cx: &mut PaintContext, _rect: RectF, _row_id: RowId, _column_id: ColumnId) {}
 }
 
 /// Default cell painter — renders cell values as text.
@@ -101,11 +96,11 @@ pub(crate) fn paint_date_time_presentation(
     };
     let run = cx.text_engine.shape(&presentation.caption, font_size);
     let metrics = cx.text_engine.font_metrics(font_size);
-    let text_y = rect.y + crate::core::text_engine::compute_control_text_baseline_y(
-        rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset,
-    ) - metrics.ascent;
-    cx.scene.push_text_with_backgrounds(&run, rect.x + text_padding,
-        text_y, color, Vec::new(), 3, None);
+    let text_y = rect.y
+        + crate::core::text_engine::compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
+        - metrics.ascent;
+    cx.scene
+        .push_text_with_backgrounds(&run, rect.x + text_padding, text_y, color, Vec::new(), 3, None);
 }
 
 impl CellPainter for DefaultCellPainter {
@@ -122,52 +117,24 @@ impl CellPainter for DefaultCellPainter {
         text_padding: f32,
     ) {
         let list_colors = &cx.theme.colors.list;
-        let text_color = if selected {
-            list_colors.text_selected
-        } else {
-            list_colors.text
-        };
+        let text_color = if selected { list_colors.text_selected } else { list_colors.text };
 
         // SPEC-PM-016 R1/R2: paint the run resolved at realization. Shape only
         // as a fallback, when no realized run was supplied (non-ListView callers).
         if let Some(run) = shaped {
             let text_y = rect.y
-                + crate::core::text_engine::compute_control_text_baseline_y(
-                    rect.height,
-                    run.ascent,
-                    run.descent,
-                    cx.theme.typography.baseline_offset,
-                )
+                + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset)
                 - run.ascent;
-            cx.scene.push_text_with_backgrounds(
-                run,
-                rect.x + text_padding,
-                text_y,
-                text_color,
-                Vec::new(),
-                3,
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(run, rect.x + text_padding, text_y, text_color, Vec::new(), 3, None);
         } else {
             let text = cell_value_text(&value);
             let run = cx.text_engine.shape(&text, font_size);
             let text_y = rect.y
-                + crate::core::text_engine::compute_control_text_baseline_y(
-                    rect.height,
-                    run.ascent,
-                    run.descent,
-                    cx.theme.typography.baseline_offset,
-                )
+                + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset)
                 - run.ascent;
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                rect.x + text_padding,
-                text_y,
-                text_color,
-                Vec::new(),
-                3,
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&run, rect.x + text_padding, text_y, text_color, Vec::new(), 3, None);
         }
     }
 }

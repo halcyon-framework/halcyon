@@ -13,16 +13,18 @@
 // - S4.1.INV4: No Double Dismissal Paths
 // ============================================================================
 
-use halcyon::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{
-    FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice, WindowId,
+use halcyon::{
+    core::{
+        app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice, WindowId},
+        math::{Point, RectF},
+        overlay_root::DismissPolicy,
+        theme::Theme,
+        widget::Widget,
+        widget_tree::WidgetTree,
+    },
+    widgets::screen_host::ScreenHost,
 };
-use halcyon::core::math::{Point, RectF};
-use halcyon::core::overlay_root::DismissPolicy;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::widgets::screen_host::ScreenHost;
 use std::time::Instant;
 
 // ============================================================================
@@ -36,28 +38,28 @@ use std::time::Instant;
 /// - covers_point behavior (returns true only inside modal_rect)
 struct TestModal {
     /// Policy for dismiss behavior
-    policy: DismissPolicy,
+    policy:     DismissPolicy,
     /// Rect that this modal "covers" (for hit-testing)
     modal_rect: RectF,
     /// Track if handle_input was called with ESC (for double-dismiss detection)
-    saw_esc: bool,
+    saw_esc:    bool,
 }
 
 impl TestModal {
     fn new_modal_default() -> Self {
         Self {
-            policy: DismissPolicy::modal_default(),
+            policy:     DismissPolicy::modal_default(),
             // Modal covers center 200x200 area
             modal_rect: RectF::new(300.0, 200.0, 200.0, 200.0),
-            saw_esc: false,
+            saw_esc:    false,
         }
     }
 
     fn new_popup_default() -> Self {
         Self {
-            policy: DismissPolicy::popup_default(),
+            policy:     DismissPolicy::popup_default(),
             modal_rect: RectF::new(300.0, 200.0, 200.0, 200.0),
-            saw_esc: false,
+            saw_esc:    false,
         }
     }
 
@@ -107,13 +109,13 @@ fn create_app_root() -> (AppRoot, WidgetTree) {
 
 fn make_esc_event() -> FusedInputEvent {
     FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Escape,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Escape,
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+        repeat:       false,
     }
 }
 
@@ -147,16 +149,9 @@ fn s41_esc_closes_modal_when_policy_allows() {
     let handled = app_root.handle_fused_input_modal_first(&event, &mut tree);
 
     // S4.1.INV2: ESC closes exactly one modal and is consumed
-    assert!(
-        handled,
-        "ESC should be consumed when policy.on_escape is true"
-    );
+    assert!(handled, "ESC should be consumed when policy.on_escape is true");
     assert_eq!(app_root.modals.len(), 0, "Modal should be closed");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        0,
-        "OverlayRoot should be empty"
-    );
+    assert_eq!(app_root.overlay_root.len(), 0, "OverlayRoot should be empty");
 }
 
 /// S4.1.INV2: Modal with on_escape=false does NOT close on ESC
@@ -166,12 +161,12 @@ fn s41_esc_does_not_close_when_policy_disallows() {
 
     // Create a modal with on_escape disabled
     let modal = TestModal {
-        policy: DismissPolicy {
+        policy:     DismissPolicy {
             on_outside_click: false,
-            on_escape: false,
+            on_escape:        false,
         },
         modal_rect: RectF::new(300.0, 200.0, 200.0, 200.0),
-        saw_esc: false,
+        saw_esc:    false,
     };
     app_root.open_modal(Box::new(modal));
     assert_eq!(app_root.modals.len(), 1);
@@ -182,16 +177,9 @@ fn s41_esc_does_not_close_when_policy_disallows() {
 
     // S4.1.INV2: ESC does NOT close modal when policy forbids
     // Note: ESC is not consumed at app level when policy.on_escape is false
-    assert!(
-        !handled,
-        "ESC should not be consumed when policy.on_escape is false"
-    );
+    assert!(!handled, "ESC should not be consumed when policy.on_escape is false");
     assert_eq!(app_root.modals.len(), 1, "Modal should NOT be closed");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        1,
-        "OverlayRoot should still have entry"
-    );
+    assert_eq!(app_root.overlay_root.len(), 1, "OverlayRoot should still have entry");
 }
 
 /// S4.1.INV2: popup_default also closes on ESC
@@ -231,16 +219,8 @@ fn s41_outside_click_closes_popup() {
 
     // S4.1.INV3: Outside click closes popup and event is consumed (shielding)
     assert!(handled, "Outside click should be consumed (shielding)");
-    assert_eq!(
-        app_root.modals.len(),
-        0,
-        "Popup should be closed on outside click"
-    );
-    assert_eq!(
-        app_root.overlay_root.len(),
-        0,
-        "OverlayRoot should be empty"
-    );
+    assert_eq!(app_root.modals.len(), 0, "Popup should be closed on outside click");
+    assert_eq!(app_root.overlay_root.len(), 0, "OverlayRoot should be empty");
 }
 
 /// S4.1.INV3: modal_default does NOT close on outside click
@@ -259,11 +239,7 @@ fn s41_outside_click_does_not_close_standard_modal() {
     // S4.1.INV3: Event is consumed (shielding) but modal is NOT closed
     assert!(handled, "Outside click should be consumed (shielding)");
     assert_eq!(app_root.modals.len(), 1, "Modal should NOT be closed");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        1,
-        "OverlayRoot should still have entry"
-    );
+    assert_eq!(app_root.overlay_root.len(), 1, "OverlayRoot should still have entry");
 }
 
 /// S4.1.INV3: Click INSIDE modal does not trigger dismissal
@@ -282,11 +258,7 @@ fn s41_inside_click_does_not_dismiss() {
     // Inside click should NOT dismiss (even for popup)
     // Note: handled is false because event is not consumed by shielding when inside
     assert!(!handled, "Inside click should not be consumed by shielding");
-    assert_eq!(
-        app_root.modals.len(),
-        1,
-        "Modal should NOT be closed on inside click"
-    );
+    assert_eq!(app_root.modals.len(), 1, "Modal should NOT be closed on inside click");
 }
 
 // ============================================================================
@@ -310,11 +282,7 @@ fn s41_esc_closes_only_top_modal() {
     // S4.1.INV1: Only one modal closed per event
     assert!(handled);
     assert_eq!(app_root.modals.len(), 1, "Only top modal should be closed");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        1,
-        "OverlayRoot should have one entry"
-    );
+    assert_eq!(app_root.overlay_root.len(), 1, "OverlayRoot should have one entry");
 }
 
 /// S4.1.INV1: Outside click closes only the top modal
@@ -334,11 +302,7 @@ fn s41_outside_click_closes_only_top_modal() {
     // S4.1.INV1: Only one modal closed per event
     assert!(handled);
     assert_eq!(app_root.modals.len(), 1, "Only top modal should be closed");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        1,
-        "OverlayRoot should have one entry"
-    );
+    assert_eq!(app_root.overlay_root.len(), 1, "OverlayRoot should have one entry");
 }
 
 // ============================================================================
@@ -380,27 +344,24 @@ fn s41_outside_click_only_on_pointer_down() {
     // Send PointerMove outside - should NOT dismiss
     let move_event = FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(100.0, 100.0),
-        delta: (0.0, 0.0),
-        device: PointerDevice::Mouse,
-        buttons: halcyon::core::event::PointerButtonsState::default(),
+        time:      Instant::now(),
+        pos:       Point::new(100.0, 100.0),
+        delta:     (0.0, 0.0),
+        device:    PointerDevice::Mouse,
+        buttons:   halcyon::core::event::PointerButtonsState::default(),
     };
     let handled = app_root.handle_fused_input_modal_first(&move_event, &mut tree);
 
-    assert!(
-        handled,
-        "PointerMove outside should be consumed (shielding)"
-    );
+    assert!(handled, "PointerMove outside should be consumed (shielding)");
     assert_eq!(app_root.modals.len(), 1, "PointerMove should NOT dismiss");
 
     // Send PointerUp outside - should NOT dismiss
     let up_event = FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(100.0, 100.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        time:      Instant::now(),
+        pos:       Point::new(100.0, 100.0),
+        device:    PointerDevice::Mouse,
+        button:    PointerButton::Primary,
     };
     let handled = app_root.handle_fused_input_modal_first(&up_event, &mut tree);
 

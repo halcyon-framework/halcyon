@@ -3,9 +3,11 @@
 //! Stage 8: Owns PathPipeline + PathBatchOwned and provides a clean API
 //! for the renderer to accumulate path geometry, upload to GPU, and encode draws.
 
-use crate::renderer::path::PathDraw;
-use crate::renderer::pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathGradientUniform, PathPipeline};
-use crate::renderer::RendererSurfaceError;
+use crate::renderer::{
+    RendererSurfaceError,
+    path::PathDraw,
+    pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathGradientUniform, PathPipeline},
+};
 
 /// Facade for GPU path rendering.
 ///
@@ -14,29 +16,25 @@ use crate::renderer::RendererSurfaceError;
 /// - Uploading to GPU via prepare_frame
 /// - Encoding draws into a render pass
 pub struct PathRenderer {
-    pipeline: PathPipeline,
-    batch: PathBatchOwned,
-    gradient_buffer: Option<wgpu::Buffer>,
+    pipeline:         PathPipeline,
+    batch:            PathBatchOwned,
+    gradient_buffer:  Option<wgpu::Buffer>,
     gradient_offsets: Vec<(usize, u32)>,
 }
 
 pub(crate) struct PathGradientUpload {
-    pub buffer: wgpu::Buffer,
-    pub bytes: Vec<u8>,
+    pub buffer:          wgpu::Buffer,
+    pub bytes:           Vec<u8>,
     pub binding_changed: bool,
 }
 
 impl PathRenderer {
     /// Create a new PathRenderer with a fresh pipeline and empty batch.
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, surface_format: wgpu::TextureFormat) -> Self {
         Self {
-            pipeline: PathPipeline::create_with_format(device, queue, surface_format),
-            batch: PathBatchOwned::default(),
-            gradient_buffer: None,
+            pipeline:         PathPipeline::create_with_format(device, queue, surface_format),
+            batch:            PathBatchOwned::default(),
+            gradient_buffer:  None,
             gradient_offsets: Vec::new(),
         }
     }
@@ -57,29 +55,25 @@ impl PathRenderer {
         self.gradient_offsets.clear();
     }
 
-    pub(crate) fn clips_bind_group(
-        &self,
-        device: &wgpu::Device,
-        clips: &wgpu::Buffer,
-        clip_slot_stride: u64,
-    ) -> wgpu::BindGroup {
+    pub(crate) fn clips_bind_group(&self, device: &wgpu::Device, clips: &wgpu::Buffer, clip_slot_stride: u64) -> wgpu::BindGroup {
         // A dynamic clip offset addresses only the target's slot, not the slab.
         self.pipeline.bind_clips_and_materials(
             device,
-            wgpu::BufferBinding { buffer: clips, offset: 0, size: wgpu::BufferSize::new(clip_slot_stride) },
+            wgpu::BufferBinding {
+                buffer: clips,
+                offset: 0,
+                size:   wgpu::BufferSize::new(clip_slot_stride),
+            },
             self.gradient_buffer.as_ref(),
         )
     }
 
     /// Select material by the same frame-global drawable index as the path batch.
     /// The zero slot is shared by all solid paths.
-    pub(crate) fn prepare_gradients(
-        &mut self,
-        device: &wgpu::Device,
-        paths: &[PathDraw],
-    ) -> Result<Option<PathGradientUpload>, RendererSurfaceError> {
+    pub(crate) fn prepare_gradients(&mut self, device: &wgpu::Device, paths: &[PathDraw]) -> Result<Option<PathGradientUpload>, RendererSurfaceError> {
         self.gradient_offsets.clear();
-        let gradients = paths.iter()
+        let gradients = paths
+            .iter()
             .filter(|path| path.is_drawable())
             .enumerate()
             .filter_map(|(index, path)| Some((index, path, path.gradient.as_ref()?)));
@@ -92,13 +86,17 @@ impl PathRenderer {
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment);
         let stride = PathGradientUniform::SIZE.div_ceil(alignment) * alignment;
         let maximum = limits.max_buffer_size.min(u64::from(u32::MAX));
-        let size = count.checked_add(1).and_then(|records| records.checked_mul(stride))
+        let size = count
+            .checked_add(1)
+            .and_then(|records| records.checked_mul(stride))
             .filter(|&size| size <= maximum)
             .and_then(|size| usize::try_from(size).ok())
             .ok_or(RendererSurfaceError::OutOfMemory)?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(size).map_err(|_| RendererSurfaceError::OutOfMemory)?;
-        self.gradient_offsets.try_reserve_exact(count as usize).map_err(|_| RendererSurfaceError::OutOfMemory)?;
+        self.gradient_offsets
+            .try_reserve_exact(count as usize)
+            .map_err(|_| RendererSurfaceError::OutOfMemory)?;
         bytes.resize(size, 0);
         for (slot, (draw_index, path, gradient)) in gradients.enumerate() {
             if path.stroke_flag != crate::renderer::pipelines::path_pipeline::STROKE_FILL_FLAG_STROKE {
@@ -115,14 +113,18 @@ impl PathRenderer {
         let binding_changed = previous < size as u64;
         if binding_changed {
             self.gradient_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Path Gradient Parameters"),
-                size: (size as u64).max((previous * 2).min(maximum)),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                label:              Some("Path Gradient Parameters"),
+                size:               (size as u64).max((previous * 2).min(maximum)),
+                usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
         }
         let buffer = self.gradient_buffer.as_ref().expect("gradient upload has its sized buffer").clone();
-        Ok(Some(PathGradientUpload { buffer, bytes, binding_changed }))
+        Ok(Some(PathGradientUpload {
+            buffer,
+            bytes,
+            binding_changed,
+        }))
     }
 
     /// Upload batch data to GPU buffers.
@@ -137,8 +139,7 @@ impl PathRenderer {
         F: FnMut(&wgpu::Buffer, &[u8]),
     {
         let batch_view: PathBatch<'_> = self.batch.as_batch();
-        self.pipeline
-            .prepare_frame_with_upload(device, &batch_view, upload);
+        self.pipeline.prepare_frame_with_upload(device, &batch_view, upload);
     }
 
     /// Encode draw commands into a render pass.
@@ -151,12 +152,7 @@ impl PathRenderer {
     /// * `pass` - The render pass to encode into
     /// * `globals_bg` - Bind group for globals (group 0)
     /// * `clips_bg` - Group 1 created by `PathPipeline::create_clips_bind_group`
-    pub fn encode_draws<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        globals_bg: &'a wgpu::BindGroup,
-        clips_bg: &'a wgpu::BindGroup,
-    ) {
+    pub fn encode_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, globals_bg: &'a wgpu::BindGroup, clips_bg: &'a wgpu::BindGroup) {
         self.encode_draws_filtered(pass, globals_bg, clips_bg, 0, 0, |_| true);
     }
 
@@ -205,11 +201,7 @@ impl PathRenderer {
                 continue;
             }
 
-            pass.draw_indexed(
-                cmd.start_index..(cmd.start_index + cmd.index_count),
-                0,
-                cmd.instance_id..(cmd.instance_id + 1),
-            );
+            pass.draw_indexed(cmd.start_index..(cmd.start_index + cmd.index_count), 0, cmd.instance_id..(cmd.instance_id + 1));
         }
     }
 
@@ -232,11 +224,9 @@ impl PathRenderer {
             debug_assert!(false, "SPEC-HAL-359: scheduled path range is out of bounds");
             return;
         };
-        let (Some(vertex_buffer), Some(index_buffer), Some(instance_buffer)) = (
-            self.pipeline.vertex_buffer(),
-            self.pipeline.index_buffer(),
-            self.pipeline.instance_buffer(),
-        ) else {
+        let (Some(vertex_buffer), Some(index_buffer), Some(instance_buffer)) =
+            (self.pipeline.vertex_buffer(), self.pipeline.index_buffer(), self.pipeline.instance_buffer())
+        else {
             return;
         };
 
@@ -259,11 +249,7 @@ impl PathRenderer {
                 pass.set_bind_group(1, clips_bg, &[clips_offset, offset]);
                 bound_offset = Some(offset);
             }
-            pass.draw_indexed(
-                command.start_index..(command.start_index + command.index_count),
-                0,
-                command.instance_id..(command.instance_id + 1),
-            );
+            pass.draw_indexed(command.start_index..(command.start_index + command.index_count), 0, command.instance_id..(command.instance_id + 1));
         }
     }
 
@@ -281,20 +267,20 @@ mod tests {
     fn create_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            apply_limit_buckets: false,
+            power_preference:       wgpu::PowerPreference::LowPower,
+            compatible_surface:     None,
+            apply_limit_buckets:    false,
             force_fallback_adapter: false,
         }))
         .ok()?;
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Test Device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_defaults(),
+            label:                 Some("Test Device"),
+            required_features:     wgpu::Features::empty(),
+            required_limits:       wgpu::Limits::downlevel_defaults(),
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            memory_hints: Default::default(),
-            trace: Default::default(),
+            memory_hints:          Default::default(),
+            trace:                 Default::default(),
         }))
         .ok()?;
 
@@ -303,15 +289,15 @@ mod tests {
 
     fn create_test_config() -> wgpu::SurfaceConfiguration {
         wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: 64,
-            height: 64,
-            present_mode: wgpu::PresentMode::Fifo,
+            usage:                         wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format:                        wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_space:                   wgpu::SurfaceColorSpace::Auto,
+            width:                         64,
+            height:                        64,
+            present_mode:                  wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+            alpha_mode:                    wgpu::CompositeAlphaMode::Auto,
+            view_formats:                  vec![wgpu::TextureFormat::Bgra8UnormSrgb],
         }
     }
 
@@ -327,18 +313,14 @@ mod tests {
         // Fill the batch
         {
             let batch = renderer.batch_mut();
-            batch.vertices.push(PathVertex {
-                position: [0.0, 0.0],
-            });
-            batch.vertices.push(PathVertex {
-                position: [1.0, 0.0],
-            });
+            batch.vertices.push(PathVertex { position: [0.0, 0.0] });
+            batch.vertices.push(PathVertex { position: [1.0, 0.0] });
             batch.indices.push(0);
             batch.indices.push(1);
             batch.instances.push(PathInstance {
-                color: [1.0, 0.0, 0.0, 1.0],
-                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-                clip_id: 0,
+                color:       [1.0, 0.0, 0.0, 1.0],
+                transform:   [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                clip_id:     0,
                 stroke_flag: 0,
             });
         }
@@ -356,34 +338,31 @@ mod tests {
     }
 
     /// Helper to create dummy bind groups for testing.
-    fn create_test_bind_groups(
-        device: &wgpu::Device,
-        renderer: &PathRenderer,
-    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
+    fn create_test_bind_groups(device: &wgpu::Device, renderer: &PathRenderer) -> (wgpu::BindGroup, wgpu::BindGroup) {
         let layouts = renderer.pipeline().bind_group_layouts();
 
         // Globals buffer: 16 bytes (viewport_size: vec2<f32> + scale_factor: f32 + _padding: f32)
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Test Globals Buffer"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            label:              Some("Test Globals Buffer"),
+            size:               16,
+            usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let globals_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Test Globals Bind Group"),
-            layout: &layouts.globals,
+            label:   Some("Test Globals Bind Group"),
+            layout:  &layouts.globals,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: globals_buffer.as_entire_binding(),
             }],
         });
 
         // Clips buffer: minimum 16 bytes for one ClipRect (min: vec2<f32> + max: vec2<f32>)
         let clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Test Clips Buffer"),
-            size: 16,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            label:              Some("Test Clips Buffer"),
+            size:               16,
+            usage:              wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
@@ -404,22 +383,16 @@ mod tests {
         // Fill batch with a triangle for a real draw
         {
             let batch = renderer.batch_mut();
-            batch.vertices.push(PathVertex {
-                position: [0.0, 0.0],
-            });
-            batch.vertices.push(PathVertex {
-                position: [1.0, 0.0],
-            });
-            batch.vertices.push(PathVertex {
-                position: [0.5, 1.0],
-            });
+            batch.vertices.push(PathVertex { position: [0.0, 0.0] });
+            batch.vertices.push(PathVertex { position: [1.0, 0.0] });
+            batch.vertices.push(PathVertex { position: [0.5, 1.0] });
             batch.indices.push(0);
             batch.indices.push(1);
             batch.indices.push(2);
             batch.instances.push(PathInstance {
-                color: [1.0, 0.0, 0.0, 1.0],
-                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-                clip_id: 0,
+                color:       [1.0, 0.0, 0.0, 1.0],
+                transform:   [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                clip_id:     0,
                 stroke_flag: 0,
             });
         }
@@ -430,18 +403,18 @@ mod tests {
 
         // Create render target
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Test Texture"),
-            size: wgpu::Extent3d {
-                width: 64,
-                height: 64,
+            label:           Some("Test Texture"),
+            size:            wgpu::Extent3d {
+                width:                 64,
+                height:                64,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
+            sample_count:    1,
+            dimension:       wgpu::TextureDimension::D2,
+            format:          wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:    &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -449,20 +422,20 @@ mod tests {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Test Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    depth_slice: None,
-                    view: &view,
+                label:                    Some("Test Pass"),
+                color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice:    None,
+                    view:           &view,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    ops:            wgpu::Operations {
+                        load:  wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
-                multiview_mask: None,
-                occlusion_query_set: None,
+                timestamp_writes:         None,
+                multiview_mask:           None,
+                occlusion_query_set:      None,
             });
 
             renderer.encode_draws(&mut pass, &globals_bg, &clips_bg);

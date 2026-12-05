@@ -3,32 +3,34 @@
 // event routing; PropertyEditor::update applies them before layout — never
 // synchronously at dispatch time.
 
-use crate::core::widget::{UpdateContext, Widget};
-use crate::engines::hierarchical::NodeMeta;
-use crate::widgets::property_editor::{PEIntent, PropertyEditor, TreeIntent};
+use crate::{
+    core::widget::{UpdateContext, Widget},
+    engines::hierarchical::NodeMeta,
+    widgets::property_editor::{PEIntent, PropertyEditor, TreeIntent},
+};
 
 fn parent_with_two_children() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: true,
-            label: "Root".to_string(),
+            label:        "Root".to_string(),
         },
         NodeMeta {
-            node_id: 2,
+            node_id:      2,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: false,
-            label: "A".to_string(),
+            label:        "A".to_string(),
         },
         NodeMeta {
-            node_id: 3,
+            node_id:      3,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: false,
-            label: "B".to_string(),
+            label:        "B".to_string(),
         },
     ]
 }

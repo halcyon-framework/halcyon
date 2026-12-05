@@ -1,47 +1,46 @@
 use super::FrostedGlassCompileRefusal as Refusal;
-use crate::core::scene_identity::SceneNodeKey;
-use crate::renderer::{
-    batcher::{FlatPrimitive, PrimitiveData},
-    render_target::TargetDescriptor,
-    wgpu_renderer::RoundedClipUniform,
+use crate::{
+    core::scene_identity::SceneNodeKey,
+    renderer::{
+        batcher::{FlatPrimitive, PrimitiveData},
+        pipelines::analytic_surface::{GlassSurfaceOpticsParams, SurfaceEmissionParams},
+        render_target::TargetDescriptor,
+        wgpu_renderer::RoundedClipUniform,
+    },
 };
 use bytemuck::{Pod, Zeroable};
-use crate::renderer::pipelines::analytic_surface::{GlassSurfaceOpticsParams, SurfaceEmissionParams};
 
 /// HAL085A / HAL385 §8.7. No dynamic offset and no hidden lanes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrostedGlassParams {
-    pub rect: [f32; 4],
-    pub corners: [f32; 4],
-    pub tint: [f32; 4],
-    pub optics: [f32; 4],
-    pub target: [u32; 4],
-    pub visible: [u32; 4],
-    pub snapshot: [u32; 4],
-    pub control: [u32; 4],
-    pub grain: [f32; 4],
-    pub grain_seed: [u32; 4],
-    pub ancestor: RoundedClipUniform,
-    pub reserved: [u32; 4],
-    pub weights: [[f32; 4]; 49],
-    pub filtered_domain: [u32; 4],
+    pub rect:             [f32; 4],
+    pub corners:          [f32; 4],
+    pub tint:             [f32; 4],
+    pub optics:           [f32; 4],
+    pub target:           [u32; 4],
+    pub visible:          [u32; 4],
+    pub snapshot:         [u32; 4],
+    pub control:          [u32; 4],
+    pub grain:            [f32; 4],
+    pub grain_seed:       [u32; 4],
+    pub ancestor:         RoundedClipUniform,
+    pub reserved:         [u32; 4],
+    pub weights:          [[f32; 4]; 49],
+    pub filtered_domain:  [u32; 4],
     /// Opacity, refraction, inward edge feather, reserved (HAL-385 §12).
     pub surface_controls: [f32; 4],
-    pub extensions: [u32; 4],
-    pub glass_optics: GlassSurfaceOpticsParams,
-    pub emission: SurfaceEmissionParams,
-    pub film: [f32; 4],
+    pub extensions:       [u32; 4],
+    pub glass_optics:     GlassSurfaceOpticsParams,
+    pub emission:         SurfaceEmissionParams,
+    pub film:             [f32; 4],
 }
 #[derive(Debug, Clone)]
 pub(crate) struct Occurrence {
-    pub ordinal: u64,
-    #[allow(
-        dead_code,
-        reason = "Retained source occurrence attribution for HAL-385 compile diagnostics"
-    )]
+    pub ordinal:  u64,
+    #[allow(dead_code, reason = "Retained source occurrence attribution for HAL-385 compile diagnostics")]
     pub node_key: Option<SceneNodeKey>,
-    pub params: FrostedGlassParams,
+    pub params:   FrostedGlassParams,
 }
 impl FrostedGlassParams {
     pub fn terminal(size: (u32, u32)) -> Self {
@@ -62,17 +61,10 @@ impl FrostedGlassParams {
 pub(crate) fn supported_format(format: wgpu::TextureFormat) -> bool {
     matches!(
         format,
-        wgpu::TextureFormat::Bgra8Unorm
-            | wgpu::TextureFormat::Bgra8UnormSrgb
-            | wgpu::TextureFormat::Rgba8Unorm
-            | wgpu::TextureFormat::Rgba8UnormSrgb
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
     )
 }
-pub(crate) fn occurrence(
-    p: &FlatPrimitive,
-    target: &TargetDescriptor,
-    aa: f32,
-) -> Result<Option<Occurrence>, Refusal> {
+pub(crate) fn occurrence(p: &FlatPrimitive, target: &TargetDescriptor, aa: f32) -> Result<Option<Occurrence>, Refusal> {
     let PrimitiveData::FrostedGlass {
         rect,
         corners,
@@ -85,34 +77,30 @@ pub(crate) fn occurrence(
         return Ok(None);
     };
     let d = target.scale_factor;
-    if target.physical_size.0 == 0
-        || target.physical_size.1 == 0
-        || !d.is_finite()
-        || !(0.25..=8.0).contains(&d)
-        || !aa.is_finite()
-        || aa < 0.0
-    {
+    if target.physical_size.0 == 0 || target.physical_size.1 == 0 || !d.is_finite() || !(0.25..=8.0).contains(&d) || !aa.is_finite() || aa < 0.0 {
         return Err(Refusal::InvalidTarget);
     }
     if appearance.validate_geometry(*rect, *corners).is_err() {
         return Err(Refusal::InvalidTarget);
     }
     let logical_margin = appearance.halo_extent() + 2.0 / d;
-    if [rect.x - logical_margin, rect.y - logical_margin,
-        rect.x + rect.width + logical_margin, rect.y + rect.height + logical_margin]
-        .into_iter().any(|v| !v.is_finite() || v.abs() > 1_048_576.0) {
+    if [
+        rect.x - logical_margin,
+        rect.y - logical_margin,
+        rect.x + rect.width + logical_margin,
+        rect.y + rect.height + logical_margin,
+    ]
+    .into_iter()
+    .any(|v| !v.is_finite() || v.abs() > 1_048_576.0)
+    {
         return Err(Refusal::InvalidTarget);
     }
     let (w, h) = target.physical_size;
     let margin = 2.0 + f64::from(appearance.halo_extent()) * f64::from(d);
     let mut left = (f64::from(rect.x) * f64::from(d) - margin).floor().max(0.0);
     let mut top = (f64::from(rect.y) * f64::from(d) - margin).floor().max(0.0);
-    let mut right = (f64::from(rect.x + rect.width) * f64::from(d) + margin)
-        .ceil()
-        .min(f64::from(w));
-    let mut bottom = (f64::from(rect.y + rect.height) * f64::from(d) + margin)
-        .ceil()
-        .min(f64::from(h));
+    let mut right = (f64::from(rect.x + rect.width) * f64::from(d) + margin).ceil().min(f64::from(w));
+    let mut bottom = (f64::from(rect.y + rect.height) * f64::from(d) + margin).ceil().min(f64::from(h));
     if !p.clip_state.is_none() {
         // Same outward scissor convention as ordinary pipeline dispatch.
         let c = p.clip_state.rect;
@@ -124,18 +112,13 @@ pub(crate) fn occurrence(
     if right <= left || bottom <= top {
         return Ok(None);
     }
-    let visible = [
-        left as u32,
-        top as u32,
-        (right - left) as u32,
-        (bottom - top) as u32,
-    ];
+    let visible = [left as u32, top as u32, (right - left) as u32, (bottom - top) as u32];
     let sigma = f64::from(appearance.sigma_logical()) * f64::from(d);
     let radius = (3.0 * sigma).ceil() as u32;
     if radius > 192 {
         return Err(Refusal::KernelLimit {
             required: radius,
-            limit: 192,
+            limit:    192,
         });
     }
     // Saturating endpoints express intersection with the actual u32 target,
@@ -147,9 +130,13 @@ pub(crate) fn occurrence(
         let end_y = r[1].saturating_add(r[3]).saturating_add(pad).min(h);
         [x, y, end_x - x, end_y - y]
     };
-    let filtered_domain = if appearance.refraction_logical() == 0.0 { visible } else {
+    let filtered_domain = if appearance.refraction_logical() == 0.0 {
+        visible
+    } else {
         let reach = (f64::from(appearance.refraction_logical()).abs() * f64::from(d)).ceil();
-        if !reach.is_finite() || reach > 256.0 { return Err(Refusal::InvalidTarget); }
+        if !reach.is_finite() || reach > 256.0 {
+            return Err(Refusal::InvalidTarget);
+        }
         let padding = (reach as u32).checked_add(1).ok_or(Refusal::InvalidTarget)?;
         expand(visible, padding)
     };
@@ -181,24 +168,19 @@ pub(crate) fn occurrence(
     value.control[0] = radius;
     value.weights[0][0] = 1.0;
     for k in 1..=radius {
-        value.weights[k as usize / 4][k as usize % 4] =
-            (-0.5 * (f64::from(k) / sigma).powi(2)).exp() as f32;
+        value.weights[k as usize / 4][k as usize % 4] = (-0.5 * (f64::from(k) / sigma).powi(2)).exp() as f32;
     }
     if let Some((rect, radii)) = ancestor {
         value.control[1] = 1;
-        value.ancestor = RoundedClipUniform::new(
-            [rect.x, rect.y, rect.width, rect.height],
-            *radii,
-            aa.max(0.5 / d),
-        );
+        value.ancestor = RoundedClipUniform::new([rect.x, rect.y, rect.width, rect.height], *radii, aa.max(0.5 / d));
     }
     if let Some(grain) = appearance.micrograin() {
         value.grain = [grain.scale_px(), grain.amplitude_srgb(), 0.0, 0.0];
         value.grain_seed = [grain.seed(), 0, 0, 0];
     }
     Ok(Some(Occurrence {
-        ordinal: *ordinal,
+        ordinal:  *ordinal,
         node_key: *node_key,
-        params: value,
+        params:   value,
     }))
 }

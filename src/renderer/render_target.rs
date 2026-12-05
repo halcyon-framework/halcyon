@@ -17,8 +17,7 @@
 //! - INV-RT-010: Registry iteration excludes acquired targets
 
 use crate::compositor::SurfaceId;
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 /// Acquisition and target failures reported by the renderer.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -75,28 +74,16 @@ impl std::fmt::Display for RenderTargetError {
                 write!(f, "SurfaceId {:?} already acquired", surface_id)
             }
             RenderTargetError::UnregisterWhileAcquired { surface_id } => {
-                write!(
-                    f,
-                    "Cannot unregister SurfaceId {:?} while acquired",
-                    surface_id
-                )
+                write!(f, "Cannot unregister SurfaceId {:?} while acquired", surface_id)
             }
             RenderTargetError::ResizeWhileAcquired { surface_id } => {
                 write!(f, "Cannot resize SurfaceId {:?} while acquired", surface_id)
             }
             RenderTargetError::HeadlessCannotAcquire { surface_id } => {
-                write!(
-                    f,
-                    "Cannot acquire headless SurfaceId {:?}: no surface for presentation",
-                    surface_id
-                )
+                write!(f, "Cannot acquire headless SurfaceId {:?}: no surface for presentation", surface_id)
             }
             RenderTargetError::InactiveTarget { surface_id } => {
-                write!(
-                    f,
-                    "SurfaceId {:?} has no active configured extent",
-                    surface_id
-                )
+                write!(f, "SurfaceId {:?} has no active configured extent", surface_id)
             }
         }
     }
@@ -176,8 +163,7 @@ impl SurfaceBundle {
     pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, RendererSurfaceError> {
         use wgpu::CurrentSurfaceTexture;
         match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(texture)
-            | CurrentSurfaceTexture::Suboptimal(texture) => Ok(texture),
+            CurrentSurfaceTexture::Success(texture) | CurrentSurfaceTexture::Suboptimal(texture) => Ok(texture),
             CurrentSurfaceTexture::Timeout => Err(RendererSurfaceError::Timeout),
             CurrentSurfaceTexture::Occluded => Err(RendererSurfaceError::Occluded),
             CurrentSurfaceTexture::Outdated => Err(RendererSurfaceError::Outdated),
@@ -197,41 +183,41 @@ impl SurfaceBundle {
 /// Acquisition state is per-entry, not global.
 pub(crate) struct RenderTargetEntry {
     /// Surface or headless backing.
-    kind: RenderTargetKind,
+    kind:                          RenderTargetKind,
     /// Whether this target is currently acquired.
     /// Uses Cell for interior mutability (guard drops can release).
-    acquired: Cell<bool>,
+    acquired:                      Cell<bool>,
     /// INV-SCISSOR-001: Authoritative configured size in physical pixels.
     /// This is the exact (width, height) last passed to Surface::configure().
     /// Updated ONLY in configure(). Uses Cell for interior mutability.
     pub(crate) configured_size_px: Cell<(u32, u32)>,
     /// Current App-observed extent, including zero-area inactivity. This does not
     /// overwrite the last nonzero GPU configuration or change compositor visibility.
-    observed_size_px: Cell<(u32, u32)>,
+    observed_size_px:              Cell<(u32, u32)>,
     /// INV-SCALE-001: Per-target scale factor (DPI scaling).
     /// Each target can have a different scale factor (multi-DPI monitors).
     /// Uses Cell for interior mutability.
-    scale_factor: Cell<f32>,
+    scale_factor:                  Cell<f32>,
 }
 
 impl RenderTargetEntry {
     fn new(bundle: SurfaceBundle, initial_size: (u32, u32), scale_factor: f32) -> Self {
         Self {
-            kind: RenderTargetKind::Surface(bundle),
-            acquired: Cell::new(false),
+            kind:               RenderTargetKind::Surface(bundle),
+            acquired:           Cell::new(false),
             configured_size_px: Cell::new(initial_size),
-            observed_size_px: Cell::new(initial_size),
-            scale_factor: Cell::new(scale_factor),
+            observed_size_px:   Cell::new(initial_size),
+            scale_factor:       Cell::new(scale_factor),
         }
     }
 
     fn new_headless(initial_size: (u32, u32), scale_factor: f32) -> Self {
         Self {
-            kind: RenderTargetKind::Headless,
-            acquired: Cell::new(false),
+            kind:               RenderTargetKind::Headless,
+            acquired:           Cell::new(false),
             configured_size_px: Cell::new(initial_size),
-            observed_size_px: Cell::new(initial_size),
-            scale_factor: Cell::new(scale_factor),
+            observed_size_px:   Cell::new(initial_size),
+            scale_factor:       Cell::new(scale_factor),
         }
     }
 }
@@ -268,9 +254,7 @@ pub struct RenderTargetRegistry {
 impl RenderTargetRegistry {
     /// Create a new empty registry.
     pub fn new() -> Self {
-        Self {
-            targets: HashMap::new(),
-        }
+        Self { targets: HashMap::new() }
     }
 
     /// INV-RT-002: Register a new render target.
@@ -286,20 +270,11 @@ impl RenderTargetRegistry {
     ///
     /// * `Ok(())` - Target registered successfully
     /// * `Err(DuplicateRegistration)` - SurfaceId already registered
-    pub fn register(
-        &mut self,
-        id: SurfaceId,
-        bundle: SurfaceBundle,
-        configured_size: (u32, u32),
-        scale_factor: f32,
-    ) -> Result<(), RenderTargetError> {
+    pub fn register(&mut self, id: SurfaceId, bundle: SurfaceBundle, configured_size: (u32, u32), scale_factor: f32) -> Result<(), RenderTargetError> {
         if self.targets.contains_key(&id) {
             return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
-        self.targets.insert(
-            id,
-            RenderTargetEntry::new(bundle, configured_size, scale_factor),
-        );
+        self.targets.insert(id, RenderTargetEntry::new(bundle, configured_size, scale_factor));
         Ok(())
     }
 
@@ -308,19 +283,11 @@ impl RenderTargetRegistry {
     /// Provides `configured_size_px` and `scale_factor` for compile-phase queries
     /// without requiring a real window or surface. Used for headless/test scenarios
     /// where compile_multi must run but render_multi is never called.
-    pub fn register_headless(
-        &mut self,
-        id: SurfaceId,
-        configured_size: (u32, u32),
-        scale_factor: f32,
-    ) -> Result<(), RenderTargetError> {
+    pub fn register_headless(&mut self, id: SurfaceId, configured_size: (u32, u32), scale_factor: f32) -> Result<(), RenderTargetError> {
         if self.targets.contains_key(&id) {
             return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
-        self.targets.insert(
-            id,
-            RenderTargetEntry::new_headless(configured_size, scale_factor),
-        );
+        self.targets.insert(id, RenderTargetEntry::new_headless(configured_size, scale_factor));
         Ok(())
     }
 
@@ -332,10 +299,7 @@ impl RenderTargetRegistry {
     /// * `Ok(None)` - Headless target removed (no bundle to return)
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired
-    pub fn unregister(
-        &mut self,
-        id: SurfaceId,
-    ) -> Result<Option<SurfaceBundle>, RenderTargetError> {
+    pub fn unregister(&mut self, id: SurfaceId) -> Result<Option<SurfaceBundle>, RenderTargetError> {
         // Check registration and acquired state in one lookup
         let is_acquired = match self.targets.get(&id) {
             None => return Err(RenderTargetError::NotRegistered { surface_id: id }),
@@ -369,16 +333,8 @@ impl RenderTargetRegistry {
     /// * `Ok(())` - Target configured successfully
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(ResizeWhileAcquired)` - Target is currently acquired
-    pub fn configure(
-        &self,
-        id: SurfaceId,
-        device: &wgpu::Device,
-        config: &wgpu::SurfaceConfiguration,
-    ) -> Result<(), RenderTargetError> {
-        let entry = self
-            .targets
-            .get(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+    pub fn configure(&self, id: SurfaceId, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Result<(), RenderTargetError> {
+        let entry = self.targets.get(&id).ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
 
         // INV-RT-004: Check if acquired
         if entry.acquired.get() {
@@ -396,15 +352,8 @@ impl RenderTargetRegistry {
         Ok(())
     }
 
-    pub(crate) fn observe_size_px(
-        &self,
-        id: SurfaceId,
-        size: (u32, u32),
-    ) -> Result<(), RenderTargetError> {
-        let entry = self
-            .targets
-            .get(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+    pub(crate) fn observe_size_px(&self, id: SurfaceId, size: (u32, u32)) -> Result<(), RenderTargetError> {
+        let entry = self.targets.get(&id).ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
         if entry.acquired.get() {
             return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
         }
@@ -429,10 +378,7 @@ impl RenderTargetRegistry {
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(AlreadyAcquired)` - Target is already acquired (double-acquire)
     pub fn acquire(&self, id: SurfaceId) -> Result<AcquiredTargetGuard<'_>, RenderTargetError> {
-        let entry = self
-            .targets
-            .get(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+        let entry = self.targets.get(&id).ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
 
         // Headless targets have no surface — acquisition is structurally invalid.
         if matches!(entry.kind, RenderTargetKind::Headless) {
@@ -451,17 +397,14 @@ impl RenderTargetRegistry {
         entry.acquired.set(true);
 
         Ok(AcquiredTargetGuard {
-            registry: self,
+            registry:   self,
             surface_id: id,
         })
     }
 
     /// INV-RT-007: Release a target (internal, called by guard Drop).
     fn release(&self, id: SurfaceId) {
-        let entry = self
-            .targets
-            .get(&id)
-            .expect("INV-RT-007: release on missing target");
+        let entry = self.targets.get(&id).expect("INV-RT-007: release on missing target");
         entry.acquired.set(false);
     }
 
@@ -497,10 +440,7 @@ impl RenderTargetRegistry {
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(ResizeWhileAcquired)` - Target is currently acquired (INV-RT-004)
     pub fn set_scale_factor(&self, id: SurfaceId, scale: f32) -> Result<(), RenderTargetError> {
-        let entry = self
-            .targets
-            .get(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+        let entry = self.targets.get(&id).ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
 
         // INV-RT-004: Check if acquired (same guard as resize)
         if entry.acquired.get() {
@@ -518,10 +458,7 @@ impl RenderTargetRegistry {
     /// model enforces correctness via RAII guards.
     #[cfg(debug_assertions)]
     pub fn is_acquired(&self, id: SurfaceId) -> bool {
-        self.targets
-            .get(&id)
-            .map(|e| e.acquired.get())
-            .unwrap_or(false)
+        self.targets.get(&id).map(|e| e.acquired.get()).unwrap_or(false)
     }
 
     /// Get a reference to a target's bundle (debug-only).
@@ -582,13 +519,10 @@ impl RenderTargetRegistry {
     ///
     /// No allocation during iteration.
     pub fn iter(&self) -> impl Iterator<Item = (&SurfaceId, &SurfaceBundle)> {
-        self.targets
-            .iter()
-            .filter(|(_, e)| !e.acquired.get())
-            .filter_map(|(id, e)| match &e.kind {
-                RenderTargetKind::Surface(bundle) => Some((id, bundle)),
-                RenderTargetKind::Headless => None,
-            })
+        self.targets.iter().filter(|(_, e)| !e.acquired.get()).filter_map(|(id, e)| match &e.kind {
+            RenderTargetKind::Surface(bundle) => Some((id, bundle)),
+            RenderTargetKind::Headless => None,
+        })
     }
 
     /// Iterate over ALL registered targets (includes acquired).
@@ -630,7 +564,7 @@ impl RenderTargetRegistry {
 /// - INV-RT-007: Release happens ONLY via Drop (no manual release API)
 /// - The guard holds a reference to the registry, preventing concurrent modification
 pub struct AcquiredTargetGuard<'a> {
-    registry: &'a RenderTargetRegistry,
+    registry:   &'a RenderTargetRegistry,
     surface_id: SurfaceId,
 }
 
@@ -644,11 +578,7 @@ impl<'a> AcquiredTargetGuard<'a> {
     pub fn bundle(&self) -> &SurfaceBundle {
         // SAFETY: We verified the target exists in acquire(), and we hold a reference
         // to the registry preventing removal.
-        let entry = self
-            .registry
-            .targets
-            .get(&self.surface_id)
-            .expect("INV-RT-005: acquired target must exist");
+        let entry = self.registry.targets.get(&self.surface_id).expect("INV-RT-005: acquired target must exist");
         match &entry.kind {
             RenderTargetKind::Surface(bundle) => bundle,
             RenderTargetKind::Headless => unreachable!("headless targets cannot be acquired"),
@@ -686,16 +616,16 @@ impl Default for RenderTargetRegistry {
 #[derive(Debug, Clone)]
 pub struct TargetDescriptor {
     /// The SurfaceId identifying this target.
-    pub surface_id: SurfaceId,
+    pub surface_id:        SurfaceId,
     /// Physical size (width, height) in physical pixels.
-    pub physical_size: (u32, u32),
+    pub physical_size:     (u32, u32),
     /// Logical size (width, height) in logical pixels.
-    pub logical_size: (f32, f32),
+    pub logical_size:      (f32, f32),
     /// Scale factor for this target.
-    pub scale_factor: f32,
+    pub scale_factor:      f32,
     /// Offset into globals buffer for this target (bytes).
     /// Used for dynamic uniform binding during render.
-    pub globals_offset: u32,
+    pub globals_offset:    u32,
     /// Offset into path clips buffer for this target (bytes).
     /// SPEC-HAL-081B: Per-target path clips for multi-surface rendering.
     pub path_clips_offset: u32,
@@ -789,10 +719,7 @@ mod tests {
         let id = SurfaceId::test_id(1);
 
         let result = registry.acquire(id);
-        assert!(matches!(
-            result,
-            Err(RenderTargetError::NotRegistered { .. })
-        ));
+        assert!(matches!(result, Err(RenderTargetError::NotRegistered { .. })));
     }
 
     #[test]
@@ -803,10 +730,7 @@ mod tests {
         let id = SurfaceId::test_id(1);
 
         let result = registry.unregister(id);
-        assert!(matches!(
-            result,
-            Err(RenderTargetError::NotRegistered { .. })
-        ));
+        assert!(matches!(result, Err(RenderTargetError::NotRegistered { .. })));
     }
 
     #[test]
@@ -829,10 +753,7 @@ mod tests {
         registry.register_headless(id, (100, 100), 1.0).unwrap();
 
         let result = registry.acquire(id);
-        assert!(matches!(
-            result,
-            Err(RenderTargetError::HeadlessCannotAcquire { .. })
-        ));
+        assert!(matches!(result, Err(RenderTargetError::HeadlessCannotAcquire { .. })));
     }
 
     #[test]

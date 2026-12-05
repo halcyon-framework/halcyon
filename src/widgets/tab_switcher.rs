@@ -14,17 +14,20 @@
 // `SegmentedControl::add_invalidate_target` and the assembly site in
 // `process_create_tab_layout`.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 pub struct TabSwitcher {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     active: Rc<Cell<usize>>,
 }
 
@@ -47,12 +50,7 @@ impl WidgetDowncast for TabSwitcher {
 }
 
 impl Widget for TabSwitcher {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         if children.is_empty() {
             return LayoutResult::fit(Size::zero());
         }

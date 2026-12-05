@@ -2,15 +2,14 @@
 
 use std::cell::Cell;
 
-use crate::core::event::Modifiers;
-use crate::core::ordered_selection::SelectionMode;
-use crate::core::paint::Color;
-use crate::engines::temporal::{
-    IntervalDescriptor, IntervalId, IntervalLayer, IntervalSource, IntervalStyle, LanePolicy,
-    TemporalDescriptors, TemporalIntent, TemporalInvalidationEvent, TemporalSubstrate,
-    TimeGeometryEngine, TimeScale,
+use crate::{
+    core::{event::Modifiers, ordered_selection::SelectionMode, paint::Color},
+    engines::temporal::{
+        IntervalDescriptor, IntervalId, IntervalLayer, IntervalSource, IntervalStyle, LanePolicy, TemporalDescriptors, TemporalIntent,
+        TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
+    },
+    model::time::{TimeRange, Timestamp},
 };
-use crate::model::time::{TimeRange, Timestamp};
 
 fn c() -> Color {
     Color {
@@ -36,8 +35,8 @@ fn iv(id: u64, row: u64, s: i64, e: i64) -> IntervalDescriptor {
 }
 
 struct CountingSource {
-    data: TemporalDescriptors,
-    events: Vec<TemporalInvalidationEvent>,
+    data:     TemporalDescriptors,
+    events:   Vec<TemporalInvalidationEvent>,
     collects: Cell<usize>,
 }
 
@@ -162,7 +161,7 @@ fn intents_fifo_and_drain() {
     let mut sub = substrate();
     assert!(!sub.has_pending_intents());
     sub.push_intent(TemporalIntent::Select {
-        id: IntervalId(1),
+        id:        IntervalId(1),
         modifiers: Modifiers::default(),
     });
     sub.push_intent(TemporalIntent::Activate { id: IntervalId(1) });
@@ -175,10 +174,7 @@ fn intents_fifo_and_drain() {
     assert_eq!(drained.len(), 4);
     assert!(matches!(drained[0], TemporalIntent::Select { .. }));
     assert!(matches!(drained[1], TemporalIntent::Activate { .. }));
-    assert!(matches!(
-        drained[2],
-        TemporalIntent::VisibleRangeChanged { .. }
-    ));
+    assert!(matches!(drained[2], TemporalIntent::VisibleRangeChanged { .. }));
     assert!(matches!(drained[3], TemporalIntent::DeselectAll));
     assert!(!sub.has_pending_intents());
     assert!(sub.drain_intents().is_empty());

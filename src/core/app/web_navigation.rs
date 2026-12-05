@@ -3,22 +3,25 @@
 //! The existing standalone frame binding participates in every commit.
 
 use super::{AppContext, UiWakeHandle};
-use crate::compositor::Compositor;
-use crate::core::event::InteractionDomainId;
-use crate::core::navigation_application::{
-    NavigationApplicationCoordinator, StandaloneNavigationSnapshot,
-    StandaloneNavigationSnapshotResult,
+use crate::{
+    compositor::Compositor,
+    core::{
+        event::InteractionDomainId,
+        navigation_application::{NavigationApplicationCoordinator, StandaloneNavigationSnapshot, StandaloneNavigationSnapshotResult},
+        navigation_orchestrator::NavigationSurfaceOrchestrator,
+        widget_tree::WidgetMountToken,
+    },
+    model::navigation_host::{
+        NavigationAuthorizationResult, NavigationControlProjection, NavigationEntry, NavigationGuard, NavigationHost, NavigationIntent,
+        NavigationMechanicsSnapshot, NavigationNodeId,
+    },
+    platform::web::{BrowserHistory, BrowserTraversal},
 };
-use crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator;
-use crate::core::widget_tree::WidgetMountToken;
-use crate::model::navigation_host::{
-    NavigationAuthorizationResult, NavigationControlProjection, NavigationEntry, NavigationGuard,
-    NavigationHost, NavigationIntent, NavigationMechanicsSnapshot, NavigationNodeId,
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    rc::{Rc, Weak},
 };
-use crate::platform::web::{BrowserHistory, BrowserTraversal};
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
-use std::rc::{Rc, Weak};
 use winit::platform::web::WindowExtWebSys;
 
 const MAX_ROUTES: usize = 64;
@@ -51,17 +54,14 @@ pub enum WebContextMenuPolicyError {
 /// without query, fragment, or encoded segments. The Screen projects committed
 /// navigation and keeps any private draft in its own application state.
 pub struct WebNavigation {
-    root: NavigationNodeId,
-    routes: BTreeMap<NavigationNodeId, &'static str>,
+    root:                 NavigationNodeId,
+    routes:               BTreeMap<NavigationNodeId, &'static str>,
     context_menu_enabled: BTreeMap<NavigationNodeId, bool>,
-    guard: Option<Box<dyn NavigationGuard>>,
+    guard:                Option<Box<dyn NavigationGuard>>,
 }
 
 impl WebNavigation {
-    pub fn new(
-        root: NavigationNodeId,
-        routes: impl IntoIterator<Item = (NavigationNodeId, &'static str)>,
-    ) -> Result<Self, WebRouteError> {
+    pub fn new(root: NavigationNodeId, routes: impl IntoIterator<Item = (NavigationNodeId, &'static str)>) -> Result<Self, WebRouteError> {
         let mut map = BTreeMap::new();
         for (node, path) in routes {
             if map.len() == MAX_ROUTES {
@@ -97,11 +97,7 @@ impl WebNavigation {
     /// Later selections replace earlier ones for the same route. Unselected routes
     /// use `AppConfig::with_web_context_menu_enabled`'s startup value. Only the
     /// committed navigation projection changes the canvas policy.
-    pub fn with_context_menu_enabled_for(
-        mut self,
-        route: NavigationNodeId,
-        enabled: bool,
-    ) -> Result<Self, WebContextMenuPolicyError> {
+    pub fn with_context_menu_enabled_for(mut self, route: NavigationNodeId, enabled: bool) -> Result<Self, WebContextMenuPolicyError> {
         if !self.routes.contains_key(&route) {
             return Err(WebContextMenuPolicyError::UnmappedRoute);
         }
@@ -122,12 +118,8 @@ fn valid_public_path(path: &str) -> bool {
     path.len() <= MAX_PATH_BYTES
         && (path == "/"
             || path.strip_prefix('/').is_some_and(|rest| {
-                rest.split('/').all(|part| {
-                    !part.is_empty()
-                        && part
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-                })
+                rest.split('/')
+                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
             }))
 }
 
@@ -143,10 +135,10 @@ pub enum WebNavigationRequestError {
 }
 
 struct IntentMailbox {
-    mount: WidgetMountToken,
-    routes: BTreeMap<NavigationNodeId, &'static str>,
-    wake: UiWakeHandle,
-    open: Cell<bool>,
+    mount:   WidgetMountToken,
+    routes:  BTreeMap<NavigationNodeId, &'static str>,
+    wake:    UiWakeHandle,
+    open:    Cell<bool>,
     intents: RefCell<VecDeque<NavigationIntent>>,
 }
 
@@ -162,9 +154,7 @@ impl IntentMailbox {
         match intent {
             NavigationIntent::NavigateTo(entry) => self.public_path(entry).is_some(),
             NavigationIntent::NavigatePath(path) => {
-                !path.is_empty()
-                    && path.len() <= self.routes.len()
-                    && path.iter().all(|entry| self.public_path(entry).is_some())
+                !path.is_empty() && path.len() <= self.routes.len() && path.iter().all(|entry| self.public_path(entry).is_some())
             }
             _ => true,
         }
@@ -204,7 +194,7 @@ impl WebNavigationIntentSink {
 
 pub(super) struct WebNavigationBinding {
     projection: NavigationControlProjection,
-    mailbox: Rc<IntentMailbox>,
+    mailbox:    Rc<IntentMailbox>,
 }
 
 impl AppContext {
@@ -220,28 +210,21 @@ impl AppContext {
 
     /// Capture this in application callbacks instead of mutating a host.
     pub fn web_navigation_intents(&self) -> Option<WebNavigationIntentSink> {
-        Some(WebNavigationIntentSink(Rc::downgrade(
-            &self.web_navigation.as_ref()?.mailbox,
-        )))
+        Some(WebNavigationIntentSink(Rc::downgrade(&self.web_navigation.as_ref()?.mailbox)))
     }
 }
 
 enum PendingTraversal {
-    Application {
-        target: usize,
-        intent: NavigationIntent,
-    },
-    Correction {
-        target: usize,
-    },
+    Application { target: usize, intent: NavigationIntent },
+    Correction { target: usize },
 }
 
 pub(super) struct AppWebNavigation {
-    mailbox: Rc<IntentMailbox>,
-    context_menu_enabled: BTreeMap<NavigationNodeId, bool>,
+    mailbox:                      Rc<IntentMailbox>,
+    context_menu_enabled:         BTreeMap<NavigationNodeId, bool>,
     default_context_menu_enabled: bool,
-    history: Option<BrowserHistory>,
-    pending: Option<PendingTraversal>,
+    history:                      Option<BrowserHistory>,
+    pending:                      Option<PendingTraversal>,
 }
 
 impl AppWebNavigation {
@@ -255,9 +238,7 @@ impl AppWebNavigation {
         orchestrator: &mut NavigationSurfaceOrchestrator,
         compositor: &mut Compositor,
     ) -> Self {
-        let wake = context
-            .ui_waker()
-            .expect("ordinary App has a UI wake handle");
+        let wake = context.ui_waker().expect("ordinary App has a UI wake handle");
         let mailbox = Rc::new(IntentMailbox {
             mount,
             routes: config.routes,
@@ -299,12 +280,7 @@ impl AppWebNavigation {
         let Some(path) = history.path() else {
             return false;
         };
-        let Some(node) = self
-            .mailbox
-            .routes
-            .iter()
-            .find_map(|(node, public)| (*public == path).then_some(*node))
-        else {
+        let Some(node) = self.mailbox.routes.iter().find_map(|(node, public)| (*public == path).then_some(*node)) else {
             return false;
         };
         if !history.can_bind_initial() {
@@ -313,27 +289,12 @@ impl AppWebNavigation {
         let Some(snapshot) = snapshot(coordinator, orchestrator) else {
             return false;
         };
-        let initial = orchestrator
-            .nav_host()
-            .authorize_initial_route(snapshot.host_snapshot(), node.into());
+        let initial = orchestrator.nav_host().authorize_initial_route(snapshot.host_snapshot(), node.into());
         let mut projected = false;
         if let NavigationAuthorizationResult::Authorized(authorized) = initial {
-            if let Some(path) = self
-                .mailbox
-                .public_path(authorized.candidate().to().current())
-                && authorized
-                    .candidate()
-                    .to()
-                    .path()
-                    .iter()
-                    .all(|entry| self.mailbox.public_path(entry).is_some())
-                && let Ok(prepared) = coordinator.prepare_standalone_navigation(
-                    orchestrator,
-                    compositor,
-                    &snapshot,
-                    authorized,
-                    None,
-                )
+            if let Some(path) = self.mailbox.public_path(authorized.candidate().to().current())
+                && authorized.candidate().to().path().iter().all(|entry| self.mailbox.public_path(entry).is_some())
+                && let Ok(prepared) = coordinator.prepare_standalone_navigation(orchestrator, compositor, &snapshot, authorized, None)
             {
                 if !history.initialize(path) {
                     return false;
@@ -345,10 +306,7 @@ impl AppWebNavigation {
         if !projected {
             // A refused deep link starts at the application's existing root
             // within this initial browser slot.
-            let Some(path) = self
-                .mailbox
-                .public_path(&orchestrator.nav_host().current_entry())
-            else {
+            let Some(path) = self.mailbox.public_path(&orchestrator.nav_host().current_entry()) else {
                 return false;
             };
             if !history.initialize(path) {
@@ -373,10 +331,7 @@ impl AppWebNavigation {
         }
         let committed = self.settle(coordinator, orchestrator, compositor);
         if committed {
-            let binding = context
-                .web_navigation
-                .as_mut()
-                .expect("bound Web navigation projection");
+            let binding = context.web_navigation.as_mut().expect("bound Web navigation projection");
             binding.projection = orchestrator.nav_host().control_projection();
             self.apply_context_menu_policy(window, &binding.projection);
         }
@@ -388,11 +343,7 @@ impl AppWebNavigation {
         committed
     }
 
-    fn apply_context_menu_policy(
-        &self,
-        window: &winit::window::Window,
-        projection: &NavigationControlProjection,
-    ) {
+    fn apply_context_menu_policy(&self, window: &winit::window::Window, projection: &NavigationControlProjection) {
         window.set_context_menu_enabled(
             self.context_menu_enabled
                 .get(&projection.current.node_id())
@@ -438,34 +389,16 @@ impl AppWebNavigation {
                     return false;
                 }
                 let authorized = match pending {
-                    Some(PendingTraversal::Application {
-                        target: expected,
-                        intent,
-                    }) if target == expected => coordinator.authorize_standalone_navigation(
-                        orchestrator,
-                        &snapshot,
-                        intent,
-                        None,
-                        None,
-                    ),
-                    _ => orchestrator
-                        .nav_host()
-                        .authorize_history_cursor(host, target),
+                    Some(PendingTraversal::Application { target: expected, intent }) if target == expected => {
+                        coordinator.authorize_standalone_navigation(orchestrator, &snapshot, intent, None, None)
+                    }
+                    _ => orchestrator.nav_host().authorize_history_cursor(host, target),
                 };
                 if let NavigationAuthorizationResult::Authorized(authorized) = authorized
-                    && matches!(
-                        authorized.candidate().evaluated_intent(),
-                        NavigationIntent::HistoryBack | NavigationIntent::HistoryForward
-                    )
+                    && matches!(authorized.candidate().evaluated_intent(), NavigationIntent::HistoryBack | NavigationIntent::HistoryForward)
                     && authorized.candidate().prospective_cursor() == target
                     && host.history_state(target) == Some(authorized.candidate().to())
-                    && let Ok(prepared) = coordinator.prepare_standalone_navigation(
-                        orchestrator,
-                        compositor,
-                        &snapshot,
-                        authorized,
-                        None,
-                    )
+                    && let Ok(prepared) = coordinator.prepare_standalone_navigation(orchestrator, compositor, &snapshot, authorized, None)
                 {
                     prepared.commit();
                     return true;
@@ -481,20 +414,12 @@ impl AppWebNavigation {
                 let Some(intent) = intent else {
                     return false;
                 };
-                if history.current_slot() != Some(current)
-                    || history.path().as_deref() != history_path(&self.mailbox, host, current)
-                {
+                if history.current_slot() != Some(current) || history.path().as_deref() != history_path(&self.mailbox, host, current) {
                     self.retire();
                     return false;
                 }
-                let NavigationAuthorizationResult::Authorized(authorized) = coordinator
-                    .authorize_standalone_navigation(
-                        orchestrator,
-                        &snapshot,
-                        intent.clone(),
-                        None,
-                        None,
-                    )
+                let NavigationAuthorizationResult::Authorized(authorized) =
+                    coordinator.authorize_standalone_navigation(orchestrator, &snapshot, intent.clone(), None, None)
                 else {
                     return false;
                 };
@@ -502,18 +427,10 @@ impl AppWebNavigation {
                 let Some(path) = self.mailbox.public_path(candidate.to().current()) else {
                     return false;
                 };
-                if !candidate
-                    .to()
-                    .path()
-                    .iter()
-                    .all(|entry| self.mailbox.public_path(entry).is_some())
-                {
+                if !candidate.to().path().iter().all(|entry| self.mailbox.public_path(entry).is_some()) {
                     return false;
                 }
-                if matches!(
-                    candidate.evaluated_intent(),
-                    NavigationIntent::HistoryBack | NavigationIntent::HistoryForward
-                ) {
+                if matches!(candidate.evaluated_intent(), NavigationIntent::HistoryBack | NavigationIntent::HistoryForward) {
                     let target = candidate.prospective_cursor();
                     if history.traverse(current, target) {
                         self.pending = Some(PendingTraversal::Application { target, intent });
@@ -522,13 +439,7 @@ impl AppWebNavigation {
                     }
                     return false;
                 }
-                if let Ok(prepared) = coordinator.prepare_standalone_navigation(
-                    orchestrator,
-                    compositor,
-                    &snapshot,
-                    authorized,
-                    None,
-                ) {
+                if let Ok(prepared) = coordinator.prepare_standalone_navigation(orchestrator, compositor, &snapshot, authorized, None) {
                     // Every fallible App participant is already reserved. The
                     // host only publishes after the browser accepts the entry.
                     if history.append(current, path) {
@@ -558,20 +469,13 @@ impl Drop for AppWebNavigation {
     }
 }
 
-fn snapshot(
-    coordinator: &NavigationApplicationCoordinator,
-    orchestrator: &NavigationSurfaceOrchestrator,
-) -> Option<StandaloneNavigationSnapshot> {
+fn snapshot(coordinator: &NavigationApplicationCoordinator, orchestrator: &NavigationSurfaceOrchestrator) -> Option<StandaloneNavigationSnapshot> {
     match coordinator.standalone_snapshot(orchestrator, InteractionDomainId::PRIMARY) {
         StandaloneNavigationSnapshotResult::Snapshot(snapshot) => Some(snapshot),
         StandaloneNavigationSnapshotResult::Retry => None,
     }
 }
 
-fn history_path(
-    mailbox: &IntentMailbox,
-    snapshot: &NavigationMechanicsSnapshot,
-    cursor: usize,
-) -> Option<&'static str> {
+fn history_path(mailbox: &IntentMailbox, snapshot: &NavigationMechanicsSnapshot, cursor: usize) -> Option<&'static str> {
     mailbox.public_path(snapshot.history_state(cursor)?.current())
 }

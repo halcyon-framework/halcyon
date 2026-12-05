@@ -3,8 +3,10 @@
 //! Every GPU pass corresponds to a RenderPassNode in the graph.
 //! Pass executors receive constrained context (no Device/Queue/pools).
 
-use super::executor::PassContext;
-use super::resources::{AttachmentHandle, BufferHandle, ResourceRef};
+use super::{
+    executor::PassContext,
+    resources::{AttachmentHandle, BufferHandle, ResourceRef},
+};
 
 /// Unique identifier for a render pass node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,17 +18,17 @@ pub struct RenderPassNodeId(pub(crate) u32);
 /// `explicit_deps` is for ordering constraints not expressible as resource edges.
 pub struct RenderPassNode {
     /// Unique identifier assigned by the builder.
-    pub id: RenderPassNodeId,
+    pub id:            RenderPassNodeId,
     /// Debug name for the pass.
-    pub name: &'static str,
+    pub name:          &'static str,
     /// Resources this pass reads from.
-    pub reads: Vec<ResourceRef>,
+    pub reads:         Vec<ResourceRef>,
     /// Resources this pass writes to.
-    pub writes: Vec<ResourceRef>,
+    pub writes:        Vec<ResourceRef>,
     /// Explicit dependencies (for non-resource ordering only).
     pub explicit_deps: Vec<RenderPassNodeId>,
     /// The executor that encodes GPU commands for this pass.
-    pub executor: Box<dyn PassExecutor>,
+    pub executor:      Box<dyn PassExecutor>,
 }
 
 impl RenderPassNode {
@@ -65,15 +67,9 @@ impl RenderPassNode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassExecutionError {
     /// A pass referenced an attachment that was not bound during Compile.
-    MissingAttachment {
-        pass: &'static str,
-        attachment: AttachmentHandle,
-    },
+    MissingAttachment { pass: &'static str, attachment: AttachmentHandle },
     /// A pass referenced a buffer that was not bound during Compile.
-    MissingBuffer {
-        pass: &'static str,
-        buffer: BufferHandle,
-    },
+    MissingBuffer { pass: &'static str, buffer: BufferHandle },
 }
 
 impl PassExecutionError {
@@ -90,10 +86,7 @@ impl std::fmt::Display for PassExecutionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PassExecutionError::MissingAttachment { pass, attachment } => {
-                write!(
-                    f,
-                    "Pass '{pass}' references missing attachment {attachment:?}"
-                )
+                write!(f, "Pass '{pass}' references missing attachment {attachment:?}")
             }
             PassExecutionError::MissingBuffer { pass, buffer } => {
                 write!(f, "Pass '{pass}' references missing buffer {buffer:?}")
@@ -133,15 +126,7 @@ pub trait PassExecutor $($bounds)* {
     };
 }
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 declare_pass_executor!();
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 declare_pass_executor!(: Send + Sync);

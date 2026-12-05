@@ -3,19 +3,20 @@
 // optional labels, bounds, FormBinder binding, and disabled state.
 // SPEC-HAL-018: Uses App + Screen pattern
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::model::form_binder::FormBinder;
-use halcyon::prelude::*;
-use halcyon::widgets::spin_box::SpinBox;
-use std::cell::RefCell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    model::form_binder::FormBinder,
+    prelude::*,
+    widgets::spin_box::SpinBox,
+};
+use std::{cell::RefCell, rc::Rc};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== SpinBox Demo ===");
     println!("Features:");
@@ -31,18 +32,18 @@ fn main() {
 
 struct SpinBoxDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
-    change_count: Rc<RefCell<u32>>,
-    binder: FormBinder,
+    placeholder:   Label,
+    change_count:  Rc<RefCell<u32>>,
+    binder:        FormBinder,
 }
 
 impl SpinBoxDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            change_count: Rc::new(RefCell::new(0)),
-            binder: FormBinder::new(),
+            placeholder:   Label::new(""),
+            change_count:  Rc::new(RefCell::new(0)),
+            binder:        FormBinder::new(),
         }
     }
 }
@@ -52,30 +53,23 @@ impl Screen for SpinBoxDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
 
         // Title
-        cx.tree
-            .add_child(root, Box::new(Label::new("SpinBox Demo")), None, 1);
+        cx.tree.add_child(root, Box::new(Label::new("SpinBox Demo")), None, 1);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
 
         // Content column
-        let content_col =
-            cx.tree
-                .add_child(root, Box::new(Flex::column().with_spacing(12.0)), None, 3);
+        let content_col = cx.tree.add_child(root, Box::new(Flex::column().with_spacing(12.0)), None, 3);
 
         // SpinBox 1: basic, unbounded, step=1
         let count1 = self.change_count.clone();
-        let sb1 = SpinBox::new()
-            .with_label("Counter")
-            .on_value_changed(move |v| {
-                let mut c = count1.borrow_mut();
-                *c += 1;
-                println!("[CALLBACK] Counter: {}, changes={}", v, *c);
-            });
+        let sb1 = SpinBox::new().with_label("Counter").on_value_changed(move |v| {
+            let mut c = count1.borrow_mut();
+            *c += 1;
+            println!("[CALLBACK] Counter: {}, changes={}", v, *c);
+        });
         cx.tree.add_child(content_col, Box::new(sb1), None, 0);
 
         // SpinBox 2: bounded 0..100, step=5
@@ -109,28 +103,18 @@ impl Screen for SpinBoxDemoScreen {
         cx.tree.add_child(content_col, Box::new(sb3), None, 2);
 
         // SpinBox 4: disabled
-        let mut sb4 = SpinBox::new()
-            .with_value(30)
-            .with_label("Locked (disabled)");
+        let mut sb4 = SpinBox::new().with_value(30).with_label("Locked (disabled)");
         sb4.set_disabled(true);
         cx.tree.add_child(content_col, Box::new(sb4), None, 3);
 
         // Spacer
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
 
         // Help text
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new(
-                "Click -/+ or focus and use Up/Down keys | Close the window to exit",
-            )),
-            None,
-            5,
-        );
-
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
+            .add_child(root, Box::new(Label::new("Click -/+ or focus and use Up/Down keys | Close the window to exit")), None, 5);
+
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
 
         &mut self.placeholder
     }

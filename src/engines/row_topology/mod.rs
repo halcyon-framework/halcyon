@@ -76,25 +76,13 @@ pub(crate) trait TopologyEngine {
     /// - `sorter`: closure that sorts indices in-place (captures SortState + comparator)
     ///
     /// Returns true if recomputation happened.
-    fn ensure_sorted_order(
-        &mut self,
-        row_count: usize,
-        tree_visible_indices: Option<&[usize]>,
-        sort_dirty: bool,
-        sorter: &dyn Fn(&mut [usize]),
-    ) -> bool;
+    fn ensure_sorted_order(&mut self, row_count: usize, tree_visible_indices: Option<&[usize]>, sort_dirty: bool, sorter: &dyn Fn(&mut [usize])) -> bool;
 
     /// Logical row count (query surface for substrate delegation).
-    #[allow(
-        dead_code,
-        reason = "Retained topology-engine row-count query boundary"
-    )]
+    #[allow(dead_code, reason = "Retained topology-engine row-count query boundary")]
     fn logical_row_count(&self, substrate_count: usize) -> usize;
     /// Compute the effective row count for sorted index generation.
-    #[allow(
-        dead_code,
-        reason = "Retained topology-engine row-count query boundary"
-    )]
+    #[allow(dead_code, reason = "Retained topology-engine row-count query boundary")]
     fn compute_sorted_row_count(&self, base_row_count: usize, tree_active: bool) -> usize;
     /// Whether the viewport should be realized this frame.
     fn should_realize(&self, virtualization_dirty: bool) -> bool;
@@ -114,30 +102,29 @@ pub(crate) trait TopologyEngine {
 #[derive(Debug)]
 pub(crate) struct RowTopologyEngine {
     /// Sorted row indices (realization order).
-    sorted_indices: Vec<usize>,
+    sorted_indices:       Vec<usize>,
     /// Epoch of the current sorted indices (tagged after each sort).
     sorted_indices_epoch: u64,
     /// Base row order epoch (incremented when row model changes).
     base_row_order_epoch: u64,
     /// Topology version (bumped on every recompute or set_sorted_indices).
-    topology_version: u64,
+    topology_version:     u64,
     /// Whether topology needs recompute evaluation.
     /// SPEC-HAL-258: Owned by engine, not EngineInvalidation.
-    topology_dirty: bool,
+    topology_dirty:       bool,
 }
 
 impl RowTopologyEngine {
     /// Create an empty row topology engine.
     pub(crate) fn new() -> Self {
         Self {
-            sorted_indices: Vec::new(),
+            sorted_indices:       Vec::new(),
             sorted_indices_epoch: 0,
             base_row_order_epoch: 1,
-            topology_version: 0,
-            topology_dirty: true, // initial frame must establish topology
+            topology_version:     0,
+            topology_dirty:       true, // initial frame must establish topology
         }
     }
-
 }
 
 impl TopologyEngine for RowTopologyEngine {
@@ -177,28 +164,16 @@ impl TopologyEngine for RowTopologyEngine {
         self.topology_dirty = dirty;
     }
 
-    fn ensure_sorted_order(
-        &mut self,
-        row_count: usize,
-        tree_visible_indices: Option<&[usize]>,
-        sort_dirty: bool,
-        sorter: &dyn Fn(&mut [usize]),
-    ) -> bool {
+    fn ensure_sorted_order(&mut self, row_count: usize, tree_visible_indices: Option<&[usize]>, sort_dirty: bool, sorter: &dyn Fn(&mut [usize])) -> bool {
         // Engine owns ALL gating (SPEC-HAL-258).
         let effective_base_count = tree_visible_indices.map_or(row_count, |vis| vis.len());
 
-        let needs_recompute = self.topology_dirty
-            || sort_dirty
-            || self.sorted_indices_epoch != self.base_row_order_epoch
-            || self.sorted_indices.len() != effective_base_count;
+        let needs_recompute =
+            self.topology_dirty || sort_dirty || self.sorted_indices_epoch != self.base_row_order_epoch || self.sorted_indices.len() != effective_base_count;
 
         if needs_recompute {
             // Build base indices from tree-filtered set or full range.
-            let mut indices: Vec<usize> = if let Some(visible) = tree_visible_indices {
-                visible.to_vec()
-            } else {
-                (0..row_count).collect()
-            };
+            let mut indices: Vec<usize> = if let Some(visible) = tree_visible_indices { visible.to_vec() } else { (0..row_count).collect() };
 
             // Apply sorting via substrate-provided closure.
             sorter(&mut indices);
@@ -258,20 +233,13 @@ impl TopologyEngine for RowTopologyEngine {
     /// INVARIANT-RT-7: Must not read geometry or scroll state.
     /// INVARIANT-RT-8: Validation must be pure (no side effects).
     fn validate_permutation(&self, indices: &[usize], row_count: usize) {
-        debug_assert_eq!(
-            indices.len(),
-            row_count,
-            "INV-TV-ORDERING-PERMUTATION: length mismatch"
-        );
+        debug_assert_eq!(indices.len(), row_count, "INV-TV-ORDERING-PERMUTATION: length mismatch");
 
         #[cfg(debug_assertions)]
         {
             let mut seen = vec![false; row_count];
             for &i in indices {
-                assert!(
-                    i < row_count,
-                    "INV-TV-ORDERING-PERMUTATION: index out of range"
-                );
+                assert!(i < row_count, "INV-TV-ORDERING-PERMUTATION: index out of range");
                 assert!(!seen[i], "INV-TV-ORDERING-PERMUTATION: duplicate index");
                 seen[i] = true;
             }

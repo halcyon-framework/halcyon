@@ -10,8 +10,10 @@
 // - INV-SCROLL-EXTEND-4: Immediate scrollbar update
 // - INV-SCROLL-EXTEND-5: Jump safety
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState};
+use halcyon::core::{
+    math::{Point, Size},
+    scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState},
+};
 
 // =============================================================================
 // Test 1: Extend While Stationary
@@ -32,18 +34,11 @@ fn extend_while_stationary_preserves_viewport() {
     state.extend_content_height(500.0);
 
     // INV-SCROLL-EXTEND-2: Viewport position unchanged
-    assert_eq!(
-        state.logical_offset.y, offset_before,
-        "Viewport offset must not change after extension"
-    );
+    assert_eq!(state.logical_offset.y, offset_before, "Viewport offset must not change after extension");
 
     // INV-SCROLL-EXTEND-4: max_scroll increased
     let max_after = state.max_scroll().y;
-    assert_eq!(
-        max_after,
-        max_before + 500.0,
-        "max_scroll must increase by delta"
-    );
+    assert_eq!(max_after, max_before + 500.0, "max_scroll must increase by delta");
 
     // Content extent updated
     assert_eq!(state.content_extent.height, 1500.0);
@@ -109,10 +104,7 @@ fn extend_at_bottom_increases_max() {
     assert_eq!(state.logical_offset.y, offset_before);
 
     // User is no longer at bottom (new content appeared below)
-    assert!(
-        !state.at_end().1,
-        "Should no longer be at bottom after extension"
-    );
+    assert!(!state.at_end().1, "Should no longer be at bottom after extension");
 }
 
 #[test]
@@ -130,10 +122,7 @@ fn extend_at_bottom_can_scroll_further() {
 
     // Can now scroll further
     state.set_offset_y(state.max_scroll().y);
-    assert!(
-        state.logical_offset.y > offset_at_old_max,
-        "Should be able to scroll into extended area"
-    );
+    assert!(state.logical_offset.y > offset_at_old_max, "Should be able to scroll into extended area");
     assert_eq!(state.logical_offset.y, 1300.0); // 1500 - 200
 }
 
@@ -170,11 +159,7 @@ fn extend_then_jump_uses_final_offset_only() {
 
     // Verify we're in the extended area
     let first_visible = (state.logical_offset.y / item_height).floor() as usize;
-    assert!(
-        first_visible >= 100,
-        "Should be viewing extended content, got item {}",
-        first_visible
-    );
+    assert!(first_visible >= 100, "Should be viewing extended content, got item {}", first_visible);
 }
 
 #[test]
@@ -190,17 +175,11 @@ fn extend_jump_no_intermediate_states() {
 
     // Extend (should not change offset)
     state.extend_content_height(1000.0);
-    assert_eq!(
-        state.logical_offset.y, offset_before_extend,
-        "Extension must not mutate offset"
-    );
+    assert_eq!(state.logical_offset.y, offset_before_extend, "Extension must not mutate offset");
 
     // Jump to new area (single mutation)
     state.set_offset_y(2500.0);
-    assert_eq!(
-        state.logical_offset.y, 2500.0,
-        "Jump must reach target directly"
-    );
+    assert_eq!(state.logical_offset.y, 2500.0, "Jump must reach target directly");
 }
 
 // =============================================================================
@@ -214,10 +193,7 @@ struct TestAnchorResolver {
 
 impl AnchorResolver for TestAnchorResolver {
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
-        self.positions
-            .iter()
-            .find(|(id, _)| *id == anchor.target_id)
-            .map(|(_, pos)| *pos)
+        self.positions.iter().find(|(id, _)| *id == anchor.target_id).map(|(_, pos)| *pos)
     }
 
     fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
@@ -236,11 +212,7 @@ fn extend_with_active_anchor_preserves_resolution() {
     let anchor_y = 1000.0;
     let viewport_offset_y = 50.0; // Item should appear 50px from top
 
-    let anchor = ScrollAnchor::new(
-        anchor_id,
-        Point::new(0.0, 0.0),
-        Point::new(0.0, viewport_offset_y),
-    );
+    let anchor = ScrollAnchor::new(anchor_id, Point::new(0.0, 0.0), Point::new(0.0, viewport_offset_y));
     state.set_anchor(anchor);
 
     // Create resolver
@@ -260,10 +232,7 @@ fn extend_with_active_anchor_preserves_resolution() {
 
     // Anchor is now cleared (was consumed by resolve_anchor)
     // But the key point: offset was not changed by extension
-    assert_eq!(
-        state.logical_offset.y, offset_before,
-        "Extension must not change resolved offset"
-    );
+    assert_eq!(state.logical_offset.y, offset_before, "Extension must not change resolved offset");
 }
 
 #[test]
@@ -273,11 +242,7 @@ fn extend_does_not_trigger_anchor_resolution() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Set anchor (but don't resolve it yet)
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 100.0));
     state.set_anchor(anchor);
 
     // Extension must not touch anchor
@@ -285,11 +250,7 @@ fn extend_does_not_trigger_anchor_resolution() {
 
     // INV-SCROLL-EXTEND-3: Anchor still present, not resolved or cleared
     assert!(state.anchor.is_some(), "Extension must not clear anchor");
-    assert_eq!(
-        state.anchor.unwrap().target_id,
-        AnchorId::new(42),
-        "Anchor identity must be preserved"
-    );
+    assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42), "Anchor identity must be preserved");
 }
 
 // =============================================================================
@@ -308,10 +269,7 @@ fn extend_updates_scrollbar_same_frame() {
     let (_, thumb_before) = state.thumb_fraction();
 
     assert!((frac_before - 0.5).abs() < 0.01, "Should be at 50% scroll");
-    assert!(
-        (thumb_before - 0.2).abs() < 0.01,
-        "Thumb should be 20% (200/1000)"
-    );
+    assert!((thumb_before - 0.2).abs() < 0.01, "Thumb should be 20% (200/1000)");
 
     // Extend content
     state.extend_content_height(1000.0);
@@ -321,20 +279,11 @@ fn extend_updates_scrollbar_same_frame() {
     let (_, thumb_after) = state.thumb_fraction();
 
     // New max = 2000 - 200 = 1800, offset = 400, fraction = 400/1800 ≈ 0.222
-    assert!(
-        frac_after < frac_before,
-        "Scroll fraction should decrease after extension"
-    );
-    assert!(
-        (frac_after - 400.0 / 1800.0).abs() < 0.01,
-        "Scroll fraction should be 400/1800"
-    );
+    assert!(frac_after < frac_before, "Scroll fraction should decrease after extension");
+    assert!((frac_after - 400.0 / 1800.0).abs() < 0.01, "Scroll fraction should be 400/1800");
 
     // New thumb = 200/2000 = 0.1
-    assert!(
-        (thumb_after - 0.1).abs() < 0.01,
-        "Thumb should shrink to 10% (200/2000)"
-    );
+    assert!((thumb_after - 0.1).abs() < 0.01, "Thumb should shrink to 10% (200/2000)");
 }
 
 // =============================================================================
@@ -394,9 +343,10 @@ fn multiple_extensions_accumulate() {
 
 #[test]
 fn scroll_area_forwards_extension() {
-    use halcyon::core::math::Size;
-    use halcyon::core::widget_tree::NodeId;
-    use halcyon::widgets::scroll_area::ScrollArea;
+    use halcyon::{
+        core::{math::Size, widget_tree::NodeId},
+        widgets::scroll_area::ScrollArea,
+    };
 
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);

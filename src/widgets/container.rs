@@ -1,39 +1,40 @@
 // SPEC-HAL-011: Container Widget
 
-use crate::core::layout::{
-    Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
-    shrink_constraints,
+use crate::{
+    core::{
+        layout::{Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
+        math::{RectF, Size},
+        paint::Color,
+        style::{DecorationStack, DecorationState},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
 };
-use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
-use crate::core::style::{DecorationStack, DecorationState};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
 
 /// Generic wrapper for layout grouping & background
 pub struct Container {
-    id: WidgetInternalId,
+    id:               WidgetInternalId,
     /// Wrapped child node. `None` when constructed standalone via
     /// `Container::empty` for SPEC-HAL-319 composition; the agent adds
     /// children later via `WidgetTree::add_child`.
-    pub child: Option<NodeId>,
-    pub padding: Padding,
-    pub background: Option<Color>,
-    pub radius: CornerRadius,
-    pub fixed_width: Option<f32>,
+    pub child:        Option<NodeId>,
+    pub padding:      Padding,
+    pub background:   Option<Color>,
+    pub radius:       CornerRadius,
+    pub fixed_width:  Option<f32>,
     pub fixed_height: Option<f32>,
 }
 
 impl Container {
     pub fn new(child: NodeId, padding: f32) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            child: Some(child),
-            padding: Padding::all(padding),
-            background: None,
-            radius: CornerRadius::zero(),
-            fixed_width: None,
+            id:           WidgetInternalId::new(),
+            child:        Some(child),
+            padding:      Padding::all(padding),
+            background:   None,
+            radius:       CornerRadius::zero(),
+            fixed_width:  None,
             fixed_height: None,
         }
     }
@@ -42,12 +43,12 @@ impl Container {
     /// No child — the agent adds children later via the tree.
     pub fn empty() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            child: None,
-            padding: Padding::zero(),
-            background: None,
-            radius: CornerRadius::zero(),
-            fixed_width: None,
+            id:           WidgetInternalId::new(),
+            child:        None,
+            padding:      Padding::zero(),
+            background:   None,
+            radius:       CornerRadius::zero(),
+            fixed_width:  None,
             fixed_height: None,
         }
     }
@@ -83,12 +84,7 @@ impl WidgetDowncast for Container {
 }
 
 impl Widget for Container {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // Apply fixed width/height if specified
         let mut effective_constraints = constraints;
         if let Some(width) = self.fixed_width {
@@ -101,12 +97,7 @@ impl Widget for Container {
         }
 
         // SPEC-HAL-010: Use canonical box model
-        let mut child_constraints = shrink_constraints(
-            effective_constraints,
-            Margins::zero(),
-            Borders::none(),
-            self.padding,
-        );
+        let mut child_constraints = shrink_constraints(effective_constraints, Margins::zero(), Borders::none(), self.padding);
 
         // CRITICAL: Unless fixed_height is set, give child INFINITY height.
         // Container wraps to content - it should not constrain child height.
@@ -129,12 +120,7 @@ impl Widget for Container {
 
             // SPEC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
-            let new_rect = RectF::new(
-                box_model.content_offset.0,
-                box_model.content_offset.1,
-                size.width,
-                size.height,
-            );
+            let new_rect = RectF::new(box_model.content_offset.0, box_model.content_offset.1, size.width, size.height);
             cx.set_child_rect(child_id, new_rect);
 
             (size, content_size)
@@ -142,23 +128,13 @@ impl Widget for Container {
             // SPEC-HAL-319: Standalone Container composed at runtime — no
             // single wired child. Stack the live tree's children
             // vertically inside the padded box.
-            let box_offset =
-                compute_box_model(Size::zero(), Margins::zero(), Borders::none(), self.padding);
+            let box_offset = compute_box_model(Size::zero(), Margins::zero(), Borders::none(), self.padding);
             let (offset_x, offset_y) = box_offset.content_offset;
-            let inner_max_w =
-                (effective_constraints.max_width - self.padding.left - self.padding.right).max(0.0);
+            let inner_max_w = (effective_constraints.max_width - self.padding.left - self.padding.right).max(0.0);
             let mut total = 0.0_f32;
             for &child_id in children {
                 let child_size = cx.layout_child(child_id, child_constraints);
-                cx.set_child_rect(
-                    child_id,
-                    RectF::new(
-                        offset_x,
-                        offset_y + total,
-                        inner_max_w.max(child_size.width),
-                        child_size.height,
-                    ),
-                );
+                cx.set_child_rect(child_id, RectF::new(offset_x, offset_y + total, inner_max_w.max(child_size.width), child_size.height));
                 total += child_size.height;
             }
             let stacked = Size::new(inner_max_w, total);
@@ -170,24 +146,12 @@ impl Widget for Container {
         };
 
         // SPEC-HAL-010: Final size from box model, or fixed dimensions if specified
-        let box_model =
-            compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
-        let size = Size::new(
-            self.fixed_width.unwrap_or(box_model.size.width),
-            self.fixed_height.unwrap_or(box_model.size.height),
-        );
+        let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
+        let size = Size::new(self.fixed_width.unwrap_or(box_model.size.width), self.fixed_height.unwrap_or(box_model.size.height));
 
         // Propagate child's content_size with padding for scroll extent calculation
-        let content_box_model = compute_box_model(
-            child_content_size,
-            Margins::zero(),
-            Borders::none(),
-            self.padding,
-        );
-        let full_content_size = Size::new(
-            self.fixed_width.unwrap_or(content_box_model.size.width),
-            self.fixed_height.unwrap_or(content_box_model.size.height),
-        );
+        let content_box_model = compute_box_model(child_content_size, Margins::zero(), Borders::none(), self.padding);
+        let full_content_size = Size::new(self.fixed_width.unwrap_or(content_box_model.size.width), self.fixed_height.unwrap_or(content_box_model.size.height));
 
         LayoutResult::new(size, full_content_size)
     }

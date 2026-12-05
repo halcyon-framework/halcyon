@@ -4,13 +4,19 @@
 // Selection emitted to external sink immediately. Zero memory after emission.
 // One invocation, one instance: callers create new handle + sink each time.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use crate::core::math::{Point, RectF};
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_surface::MenuSurface;
-use crate::runtime::actions::{ActionExposure, ActionRefusal};
+use crate::{
+    core::math::{Point, RectF},
+    model::{
+        menu_item::{MenuItem, MenuItemId},
+        menu_surface::MenuSurface,
+    },
+    runtime::actions::{ActionExposure, ActionRefusal},
+};
 
 /// Anchor for context menu positioning.
 pub enum Anchor {
@@ -39,14 +45,14 @@ pub type SelectionSink = Rc<Cell<Option<MenuItemId>>>;
 /// Selection is emitted to an external sink — no internal selection state.
 pub struct ContextMenuController {
     surface: MenuSurface,
-    anchor: Option<Anchor>,
+    anchor:  Option<Anchor>,
 }
 
 impl ContextMenuController {
     fn new(selection_sink: SelectionSink) -> Self {
         Self {
             surface: MenuSurface::new(selection_sink),
-            anchor: None,
+            anchor:  None,
         }
     }
 
@@ -59,12 +65,7 @@ impl ContextMenuController {
 
     /// Begin a context-menu session whose enrolled leaves are semantic
     /// requests. Unenrolled leaves retain the existing selection sink.
-    pub fn show_actions(
-        &mut self,
-        anchor: Anchor,
-        items: Vec<MenuItem>,
-        bindings: Vec<(MenuItemId, ActionExposure)>,
-    ) -> Result<(), ActionRefusal> {
+    pub fn show_actions(&mut self, anchor: Anchor, items: Vec<MenuItem>, bindings: Vec<(MenuItemId, ActionExposure)>) -> Result<(), ActionRefusal> {
         MenuSurface::validate_action_bindings(&items, &bindings)?;
         self.anchor = Some(anchor);
         self.surface.show_actions(items, bindings);

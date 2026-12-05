@@ -1,11 +1,10 @@
 // SPEC-HAL-335 §8 invariant tests: LaneLayoutEngine.
 
-use crate::core::paint::Color;
-use crate::engines::temporal::{
-    IntervalDescriptor, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, LanePolicy,
-    MAX_LANES,
+use crate::{
+    core::paint::Color,
+    engines::temporal::{IntervalDescriptor, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, LanePolicy, MAX_LANES},
+    model::time::{TimeRange, Timestamp},
 };
-use crate::model::time::{TimeRange, Timestamp};
 
 fn c() -> Color {
     Color {
@@ -47,12 +46,7 @@ fn auto_first_fit_and_half_open_sharing() {
 
 #[test]
 fn rows_pack_independently() {
-    let input = vec![
-        iv(1, 1, 0, 10),
-        iv(2, 1, 5, 15),
-        iv(3, 2, 0, 10),
-        iv(4, 2, 20, 30),
-    ];
+    let input = vec![iv(1, 1, 0, 10), iv(2, 1, 5, 15), iv(3, 2, 0, 10), iv(4, 2, 20, 30)];
     let mut e = LaneLayoutEngine::new();
     e.resolve(&input, LanePolicy::Auto);
     assert_eq!(e.lanes(), &[0, 1, 0, 0]);
@@ -105,12 +99,7 @@ fn explicit_policy_honors_pins_and_clamps() {
 
 #[test]
 fn deterministic_across_runs() {
-    let input = vec![
-        iv(1, 1, 0, 100),
-        iv(2, 1, 10, 30),
-        iv(3, 1, 20, 60),
-        iv(4, 1, 30, 40),
-    ];
+    let input = vec![iv(1, 1, 0, 100), iv(2, 1, 10, 30), iv(3, 1, 20, 60), iv(4, 1, 30, 40)];
     let mut e = LaneLayoutEngine::new();
     e.resolve(&input, LanePolicy::Auto);
     let first: Vec<u8> = e.lanes().to_vec();

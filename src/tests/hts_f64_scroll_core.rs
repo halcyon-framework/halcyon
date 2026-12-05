@@ -14,11 +14,11 @@ fn deep_flat_hts(rows: usize) -> HierarchicalTabularSubstrate {
     let mut nodes = Vec::with_capacity(rows);
     for i in 0..rows {
         nodes.push(NodeMeta {
-            node_id: i as u64,
+            node_id:      i as u64,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: String::new(),
+            label:        String::new(),
         });
     }
     let mut hts = HierarchicalTabularSubstrate::new();

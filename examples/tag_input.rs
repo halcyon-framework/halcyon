@@ -1,18 +1,18 @@
 // SPEC-HAL-276: TagInput Demo
 // Demonstrates TagInput with Full, CountBadge, and ToggleOnly modes.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::tag_input::{
-    TagCreationMode, TagDisplayMode, TagInput, TagInputPolicy, TagItem, TagTriggerKeys,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::tag_input::{TagCreationMode, TagDisplayMode, TagInput, TagInputPolicy, TagItem, TagTriggerKeys},
 };
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== TagInput Demo ===");
     println!("Click to open popup. Space toggles. Enter commits.");
@@ -25,75 +25,75 @@ fn main() {
 fn language_items() -> Vec<TagItem> {
     vec![
         TagItem {
-            id: 1,
-            label: "Rust".into(),
-            group: Some("Systems".into()),
+            id:      1,
+            label:   "Rust".into(),
+            group:   Some("Systems".into()),
             enabled: true,
         },
         TagItem {
-            id: 2,
-            label: "C++".into(),
-            group: Some("Systems".into()),
+            id:      2,
+            label:   "C++".into(),
+            group:   Some("Systems".into()),
             enabled: true,
         },
         TagItem {
-            id: 3,
-            label: "Go".into(),
-            group: Some("Systems".into()),
+            id:      3,
+            label:   "Go".into(),
+            group:   Some("Systems".into()),
             enabled: true,
         },
         TagItem {
-            id: 4,
-            label: "Python".into(),
-            group: Some("Scripting".into()),
+            id:      4,
+            label:   "Python".into(),
+            group:   Some("Scripting".into()),
             enabled: true,
         },
         TagItem {
-            id: 5,
-            label: "TypeScript".into(),
-            group: Some("Scripting".into()),
+            id:      5,
+            label:   "TypeScript".into(),
+            group:   Some("Scripting".into()),
             enabled: true,
         },
         TagItem {
-            id: 6,
-            label: "Ruby".into(),
-            group: Some("Scripting".into()),
+            id:      6,
+            label:   "Ruby".into(),
+            group:   Some("Scripting".into()),
             enabled: true,
         },
         TagItem {
-            id: 7,
-            label: "Java".into(),
-            group: Some("JVM".into()),
+            id:      7,
+            label:   "Java".into(),
+            group:   Some("JVM".into()),
             enabled: true,
         },
         TagItem {
-            id: 8,
-            label: "Kotlin".into(),
-            group: Some("JVM".into()),
+            id:      8,
+            label:   "Kotlin".into(),
+            group:   Some("JVM".into()),
             enabled: true,
         },
         TagItem {
-            id: 9,
-            label: "C#".into(),
-            group: Some(".NET".into()),
+            id:      9,
+            label:   "C#".into(),
+            group:   Some(".NET".into()),
             enabled: true,
         },
         TagItem {
-            id: 10,
-            label: "F#".into(),
-            group: Some(".NET".into()),
+            id:      10,
+            label:   "F#".into(),
+            group:   Some(".NET".into()),
             enabled: true,
         },
         TagItem {
-            id: 11,
-            label: "Swift".into(),
-            group: Some("Apple".into()),
+            id:      11,
+            label:   "Swift".into(),
+            group:   Some("Apple".into()),
             enabled: true,
         },
         TagItem {
-            id: 12,
-            label: "COBOL".into(),
-            group: Some("Legacy".into()),
+            id:      12,
+            label:   "COBOL".into(),
+            group:   Some("Legacy".into()),
             enabled: false,
         },
     ]
@@ -105,9 +105,9 @@ fn priority_items() -> Vec<TagItem> {
         .iter()
         .enumerate()
         .map(|(i, name)| TagItem {
-            id: 100 + i as u64,
-            label: name.to_string(),
-            group: None,
+            id:      100 + i as u64,
+            label:   name.to_string(),
+            group:   None,
             enabled: true,
         })
         .collect()
@@ -115,14 +115,14 @@ fn priority_items() -> Vec<TagItem> {
 
 struct TagInputDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl TagInputDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -132,17 +132,12 @@ impl Screen for TagInputDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
 
         // 1. Full policy — Chips mode
-        let row1 = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 1);
-        cx.tree
-            .add_child(row1, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree
-            .add_child(row1, Box::new(Label::new("Languages:")), None, 1);
+        let row1 = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 1);
+        cx.tree.add_child(row1, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(row1, Box::new(Label::new("Languages:")), None, 1);
         cx.tree.add_child(
             row1,
             Box::new(
@@ -159,13 +154,9 @@ impl Screen for TagInputDemoScreen {
         );
 
         // 2. Count badge mode
-        let row2 = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 2);
-        cx.tree
-            .add_child(row2, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree
-            .add_child(row2, Box::new(Label::new("Count badge:")), None, 1);
+        let row2 = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 2);
+        cx.tree.add_child(row2, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(row2, Box::new(Label::new("Count badge:")), None, 1);
         cx.tree.add_child(
             row2,
             Box::new(
@@ -180,13 +171,9 @@ impl Screen for TagInputDemoScreen {
         );
 
         // 3. ToggleOnly policy
-        let row3 = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 3);
-        cx.tree
-            .add_child(row3, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree
-            .add_child(row3, Box::new(Label::new("Priority:")), None, 1);
+        let row3 = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 3);
+        cx.tree.add_child(row3, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(row3, Box::new(Label::new("Priority:")), None, 1);
         cx.tree.add_child(
             row3,
             Box::new(
@@ -200,13 +187,9 @@ impl Screen for TagInputDemoScreen {
         );
 
         // 4. FreeFormOnly — inline text input, no popup
-        let row4 = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 4);
-        cx.tree
-            .add_child(row4, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree
-            .add_child(row4, Box::new(Label::new("Free-form:")), None, 1);
+        let row4 = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 4);
+        cx.tree.add_child(row4, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(row4, Box::new(Label::new("Free-form:")), None, 1);
         cx.tree.add_child(
             row4,
             Box::new(
@@ -219,17 +202,9 @@ impl Screen for TagInputDemoScreen {
         );
 
         // 5. Hybrid — inline text for custom tags + Down opens item popup
-        let row5 = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 5);
-        cx.tree
-            .add_child(row5, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree.add_child(
-            row5,
-            Box::new(Label::new("Hybrid (type + browse):")),
-            None,
-            1,
-        );
+        let row5 = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 5);
+        cx.tree.add_child(row5, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(row5, Box::new(Label::new("Hybrid (type + browse):")), None, 1);
         cx.tree.add_child(
             row5,
             Box::new(
@@ -239,7 +214,7 @@ impl Screen for TagInputDemoScreen {
                     .with_trigger_keys(TagTriggerKeys {
                         enter: true,
                         comma: true,
-                        tab: false,
+                        tab:   false,
                     })
                     .with_placeholder("Type tag or Down for list..."),
             ),
@@ -248,16 +223,11 @@ impl Screen for TagInputDemoScreen {
         );
 
         // Help text
-        let help_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 6);
-        cx.tree
-            .add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        let help_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 6);
+        cx.tree.add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree.add_child(
             help_row,
-            Box::new(Label::new(
-                "Type to filter. Enter toggles/creates. Ctrl/Opt+Backspace word-delete. Paste splits on comma.",
-            )),
+            Box::new(Label::new("Type to filter. Enter toggles/creates. Ctrl/Opt+Backspace word-delete. Paste splits on comma.")),
             None,
             1,
         );

@@ -26,25 +26,28 @@
 // gate provides change notification. The substrate owns no signals.
 // =============================================================================
 
-use crate::core::event::Modifiers;
-use crate::core::ordered_selection::{
-    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, ReduceResult, SelectionMode,
-    reduce_ordered_selection,
+use crate::{
+    core::{
+        event::Modifiers,
+        ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, ReduceResult, SelectionMode, reduce_ordered_selection},
+    },
+    model::time::{TimeRange, Timestamp},
 };
-use crate::model::time::{TimeRange, Timestamp};
 
-use super::containment::ContainmentSource;
-use super::descriptors::{IntervalId, IntervalLayer, IntervalSource, TemporalInvalidationEvent};
-use super::emphasis::{EmphasisRelation, EmphasisState};
-use super::interval_projection::{IntervalProjection, TemporalFrameSnapshot};
-use super::lane_layout::{LaneLayoutEngine, LanePolicy};
-use super::time_geometry::{TimeGeometryEngine, TimeGeometryResolution};
+use super::{
+    containment::ContainmentSource,
+    descriptors::{IntervalId, IntervalLayer, IntervalSource, TemporalInvalidationEvent},
+    emphasis::{EmphasisRelation, EmphasisState},
+    interval_projection::{IntervalProjection, TemporalFrameSnapshot},
+    lane_layout::{LaneLayoutEngine, LanePolicy},
+    time_geometry::{TimeGeometryEngine, TimeGeometryResolution},
+};
 
 /// Deferred interaction products. SPEC-HAL-335 §10.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TemporalIntent {
     Select {
-        id: IntervalId,
+        id:        IntervalId,
         modifiers: Modifiers,
     },
     /// Empty-canvas press cleared the selection — SPEC-HAL-336 §7 /
@@ -54,11 +57,11 @@ pub enum TemporalIntent {
         id: IntervalId,
     },
     DragMove {
-        id: IntervalId,
+        id:        IntervalId,
         new_range: TimeRange,
     },
     DragResize {
-        id: IntervalId,
+        id:      IntervalId,
         new_end: Timestamp,
     },
     ContextMenu {
@@ -81,7 +84,7 @@ pub enum TemporalIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeContext {
     pub visible_range: TimeRange,
-    pub cursor: Option<Timestamp>,
+    pub cursor:        Option<Timestamp>,
 }
 
 /// Shared handle: header, canvas, and the composing screen consume one
@@ -93,8 +96,8 @@ pub type SharedTemporalSubstrate = std::rc::Rc<std::cell::RefCell<TemporalSubstr
 /// snapshot order (layer-major sort guarantees contiguity).
 struct PrimaryOracle<'a> {
     snapshot: &'a TemporalFrameSnapshot,
-    lo: usize,
-    hi: usize,
+    lo:       usize,
+    hi:       usize,
 }
 
 impl OrderedIndex<IntervalId> for PrimaryOracle<'_> {
@@ -107,37 +110,31 @@ impl OrderedIndex<IntervalId> for PrimaryOracle<'_> {
     }
 
     fn index_of(&self, key: IntervalId) -> Option<usize> {
-        self.snapshot
-            .index_of(key)
-            .and_then(|i| (i >= self.lo && i < self.hi).then(|| i - self.lo))
+        self.snapshot.index_of(key).and_then(|i| (i >= self.lo && i < self.hi).then(|| i - self.lo))
     }
 }
 
 pub struct TemporalSubstrate {
-    geometry: TimeGeometryEngine,
-    projection: IntervalProjection,
-    lanes: LaneLayoutEngine,
-    lane_policy: LanePolicy,
-    selection: OrderedSelectionState<IntervalId>,
-    emphasis: EmphasisState,
-    intents: Vec<TemporalIntent>,
-    cursor: Option<Timestamp>,
+    geometry:       TimeGeometryEngine,
+    projection:     IntervalProjection,
+    lanes:          LaneLayoutEngine,
+    lane_policy:    LanePolicy,
+    selection:      OrderedSelectionState<IntervalId>,
+    emphasis:       EmphasisState,
+    intents:        Vec<TemporalIntent>,
+    cursor:         Option<Timestamp>,
     /// Per-frame geometry resolution (INV-335-G5): computed once at the end
     /// of begin_frame; header, canvas, and hit-testing read this cache.
-    resolution: TimeGeometryResolution,
+    resolution:     TimeGeometryResolution,
     // Collect cache keys (SPEC-PM-010: exhaustive triggers).
-    last_visible: Option<TimeRange>,
-    last_rows: Vec<u64>,
+    last_visible:   Option<TimeRange>,
+    last_rows:      Vec<u64>,
     last_rows_some: bool,
     collect_forced: bool,
 }
 
 impl TemporalSubstrate {
-    pub fn new(
-        geometry: TimeGeometryEngine,
-        selection_mode: SelectionMode,
-        lane_policy: LanePolicy,
-    ) -> Self {
+    pub fn new(geometry: TimeGeometryEngine, selection_mode: SelectionMode, lane_policy: LanePolicy) -> Self {
         let resolution = geometry.resolve();
         Self {
             geometry,
@@ -164,21 +161,16 @@ impl TemporalSubstrate {
     pub fn begin_frame(&mut self, source: &mut dyn IntervalSource, rows: Option<&[u64]>) {
         let events = source.drain_invalidation_events();
         let data_dirty = !events.is_empty();
-        let set_replaced = events
-            .iter()
-            .any(|e| matches!(e, TemporalInvalidationEvent::SetReplaced));
+        let set_replaced = events.iter().any(|e| matches!(e, TemporalInvalidationEvent::SetReplaced));
 
         let visible = self.geometry.visible_range();
         let rows_some = rows.is_some();
         let rows_slice: &[u64] = rows.unwrap_or(&[]);
-        let inputs_changed = self.last_visible != Some(visible)
-            || self.last_rows_some != rows_some
-            || self.last_rows.as_slice() != rows_slice;
+        let inputs_changed = self.last_visible != Some(visible) || self.last_rows_some != rows_some || self.last_rows.as_slice() != rows_slice;
 
         if data_dirty || inputs_changed || self.collect_forced {
             self.projection.collect_frame(&*source, rows, visible);
-            self.lanes
-                .resolve(&self.projection.snapshot().intervals, self.lane_policy);
+            self.lanes.resolve(&self.projection.snapshot().intervals, self.lane_policy);
             self.last_visible = Some(visible);
             self.last_rows_some = rows_some;
             self.last_rows.clear();
@@ -198,9 +190,7 @@ impl TemporalSubstrate {
 
     /// INV-335-S2: prune to source-surviving ids only. Never wholesale.
     fn prune_selection(&mut self, source: &dyn IntervalSource) {
-        self.selection
-            .selected_keys
-            .retain(|k| source.interval_exists(*k));
+        self.selection.selected_keys.retain(|k| source.interval_exists(*k));
         if let Some(f) = self.selection.focus_key {
             if !source.interval_exists(f) {
                 self.selection.focus_key = None;
@@ -266,17 +256,10 @@ impl TemporalSubstrate {
     /// INV-335-S1: selection mutations route through the shared reducer
     /// (SPEC-HAL-114/135/136) against a Primary-layer oracle. Range sweeps
     /// never touch Baseline/Preview ids.
-    pub fn reduce_selection(
-        &mut self,
-        action: OrderedSelectionAction<IntervalId>,
-    ) -> ReduceResult<IntervalId> {
+    pub fn reduce_selection(&mut self, action: OrderedSelectionAction<IntervalId>) -> ReduceResult<IntervalId> {
         let snapshot = self.projection.snapshot();
-        let lo = snapshot
-            .intervals
-            .partition_point(|d| d.layer < IntervalLayer::Primary);
-        let hi = snapshot
-            .intervals
-            .partition_point(|d| d.layer <= IntervalLayer::Primary);
+        let lo = snapshot.intervals.partition_point(|d| d.layer < IntervalLayer::Primary);
+        let hi = snapshot.intervals.partition_point(|d| d.layer <= IntervalLayer::Primary);
         let oracle = PrimaryOracle { snapshot, lo, hi };
         reduce_ordered_selection(&mut self.selection, action, &oracle)
     }
@@ -300,11 +283,7 @@ impl TemporalSubstrate {
     /// relation's data; `None` (or a flat source) degrades Containment to
     /// Identity (INV-342-E7). Gated on focus/relation change (INV-342-E4); one
     /// hop only (INV-342-E3).
-    pub fn resolve_emphasis(
-        &mut self,
-        relation: EmphasisRelation,
-        containment: Option<&dyn ContainmentSource>,
-    ) {
+    pub fn resolve_emphasis(&mut self, relation: EmphasisRelation, containment: Option<&dyn ContainmentSource>) {
         let visible = self.geometry.visible_range();
         self.emphasis.resolve(relation, containment, visible);
     }
@@ -335,7 +314,7 @@ impl TemporalSubstrate {
     pub fn time_context(&self) -> TimeContext {
         TimeContext {
             visible_range: self.geometry.visible_range(),
-            cursor: self.cursor,
+            cursor:        self.cursor,
         }
     }
 }

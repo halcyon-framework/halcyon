@@ -17,33 +17,30 @@
 // - Same activation suppression during drag
 // =============================================================================
 
-use std::any::Any;
-use std::collections::HashSet;
-use std::ops::Range;
+use std::{any::Any, collections::HashSet, ops::Range};
 
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind},
+        input_projection::{InputProjectionProvider, LogicalItemId, ProjectedAction},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        ordered_selection::{SelectionInteractionModel, SelectionMode},
+        paint::Color,
+        scroll_state::{AnchorId, AnchorResolver, ScrollAnchor},
+        text_engine::compute_control_text_baseline_y,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::tabular_view::{
+        TabularSubstrate,
+        column::Column,
+        intent_policy::{ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior, TabularIntentPolicy},
+        intents::{ActivationIntent, FocusIntent, SelectionIntent, TabularIntent},
+        row::RowId,
+    },
 };
-use crate::core::input_projection::{InputProjectionProvider, LogicalItemId, ProjectedAction};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::ordered_selection::{SelectionInteractionModel, SelectionMode};
-use crate::core::paint::Color;
-use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::TabularSubstrate;
-use crate::widgets::tabular_view::column::Column;
-use crate::widgets::tabular_view::intent_policy::{
-    ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior,
-    TabularIntentPolicy,
-};
-use crate::widgets::tabular_view::intents::{
-    ActivationIntent, FocusIntent, SelectionIntent, TabularIntent,
-};
-use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
 // List Widget
@@ -254,8 +251,7 @@ impl List {
         }
 
         // INV-LIST2-ROW-ORDERING: Rebuild sorted_indices after row rebuild.
-        self.tabular
-            .set_sorted_indices((0..self.item_count).collect());
+        self.tabular.set_sorted_indices((0..self.item_count).collect());
     }
 
     /// Get item height.
@@ -429,10 +425,7 @@ impl List {
 
     /// Get persistent anchor index.
     pub fn persistent_anchor(&self) -> Option<usize> {
-        self.tabular
-            .ordered_selection()
-            .anchor_key()
-            .and_then(|id| self.row_id_to_index(id))
+        self.tabular.ordered_selection().anchor_key().and_then(|id| self.row_id_to_index(id))
     }
 
     // =========================================================================
@@ -442,22 +435,13 @@ impl List {
     /// Check if an item is focused.
     pub fn is_focused(&self, index: usize) -> bool {
         self.index_to_row_id(index)
-            .map(|id| {
-                self.tabular
-                    .focus_state()
-                    .focused()
-                    .map(|c| c.row_id == id)
-                    .unwrap_or(false)
-            })
+            .map(|id| self.tabular.focus_state().focused().map(|c| c.row_id == id).unwrap_or(false))
             .unwrap_or(false)
     }
 
     /// Get focused index.
     pub fn focused_index(&self) -> Option<usize> {
-        self.tabular
-            .focus_state()
-            .focused()
-            .and_then(|c| self.row_id_to_index(c.row_id))
+        self.tabular.focus_state().focused().and_then(|c| self.row_id_to_index(c.row_id))
     }
 
     /// Check if list has focus.
@@ -481,11 +465,7 @@ impl List {
 
     /// Commit transaction.
     pub fn commit_transaction(&mut self) -> Option<HashSet<usize>> {
-        if self.tabular.commit_transaction() {
-            Some(self.selection())
-        } else {
-            None
-        }
+        if self.tabular.commit_transaction() { Some(self.selection()) } else { None }
     }
 
     /// Cancel transaction.
@@ -514,31 +494,31 @@ impl List {
     fn build_intent_policy(mode: SelectionMode) -> TabularIntentPolicy {
         match mode {
             SelectionMode::None => TabularIntentPolicy {
-                selection_mode: SelectionMode::None,
-                activation_mode: ActivationMode::ExplicitOnly,
-                range_selection: RangePolicy::Disabled,
-                drag_selection: DragPolicy::Disabled,
+                selection_mode:      SelectionMode::None,
+                activation_mode:     ActivationMode::ExplicitOnly,
+                range_selection:     RangePolicy::Disabled,
+                drag_selection:      DragPolicy::Disabled,
                 subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
-                interaction_model: SelectionInteractionModel::Immediate,
-                expansion_enabled: false,
+                interaction_model:   SelectionInteractionModel::Immediate,
+                expansion_enabled:   false,
             },
             SelectionMode::Single => TabularIntentPolicy {
-                selection_mode: SelectionMode::Single,
-                activation_mode: ActivationMode::ExplicitOnly,
-                range_selection: RangePolicy::Disabled,
-                drag_selection: DragPolicy::Disabled,
+                selection_mode:      SelectionMode::Single,
+                activation_mode:     ActivationMode::ExplicitOnly,
+                range_selection:     RangePolicy::Disabled,
+                drag_selection:      DragPolicy::Disabled,
                 subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
-                interaction_model: SelectionInteractionModel::Immediate,
-                expansion_enabled: false,
+                interaction_model:   SelectionInteractionModel::Immediate,
+                expansion_enabled:   false,
             },
             SelectionMode::Multi => TabularIntentPolicy {
-                selection_mode: SelectionMode::Multi,
-                activation_mode: ActivationMode::ExplicitOnly,
-                range_selection: RangePolicy::ShiftRange,
-                drag_selection: DragPolicy::RangeOnDrag,
+                selection_mode:      SelectionMode::Multi,
+                activation_mode:     ActivationMode::ExplicitOnly,
+                range_selection:     RangePolicy::ShiftRange,
+                drag_selection:      DragPolicy::RangeOnDrag,
                 subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
-                interaction_model: SelectionInteractionModel::Immediate,
-                expansion_enabled: false,
+                interaction_model:   SelectionInteractionModel::Immediate,
+                expansion_enabled:   false,
             },
         }
     }
@@ -555,10 +535,7 @@ impl List {
         if let Some(row_id) = self.index_to_row_id(index) {
             let col_id = self.column_id();
             self.tabular
-                .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-                    row_id,
-                    column_id: col_id,
-                }));
+                .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus { row_id, column_id: col_id }));
 
             // Request scroll to reveal the focused row.
             // List uses natural order, so index == visual position.
@@ -639,14 +616,14 @@ impl List {
                 }
                 // Route through policy → ClearSelection.
                 let context = IntentContext {
-                    focused: self.focused,
-                    has_anchor: false,
-                    is_editing: false,
-                    focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                    focused:              self.focused,
+                    has_anchor:           false,
+                    is_editing:           false,
+                    focused_row:          self.tabular.focus_state().focused().map(|c| c.row_id),
                     focused_row_expanded: false,
                 };
                 let input = IntentInput::KeyPress {
-                    key: KeyCode::Escape,
+                    key:       KeyCode::Escape,
                     modifiers: event.modifiers,
                 };
                 let intents = self.intent_policy.interpret(&input, &context);
@@ -657,12 +634,7 @@ impl List {
                 true
             }
 
-            KeyCode::Up
-            | KeyCode::Down
-            | KeyCode::Home
-            | KeyCode::End
-            | KeyCode::PageUp
-            | KeyCode::PageDown => {
+            KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End | KeyCode::PageUp | KeyCode::PageDown => {
                 // Compute navigation target index.
                 let target_index = match event.key_code {
                     KeyCode::Up => self.compute_new_focus(-1),
@@ -671,9 +643,7 @@ impl List {
                     KeyCode::End => self.item_count.saturating_sub(1),
                     KeyCode::PageUp => {
                         let page = self.page_size();
-                        let current = self
-                            .focused_index()
-                            .unwrap_or(self.item_count.saturating_sub(1));
+                        let current = self.focused_index().unwrap_or(self.item_count.saturating_sub(1));
                         current.saturating_sub(page)
                     }
                     KeyCode::PageDown => {
@@ -688,14 +658,14 @@ impl List {
                 // Resolve target RowId and interpret through policy.
                 if let Some(target_row_id) = self.index_to_row_id(target_index) {
                     let context = IntentContext {
-                        focused: self.focused,
-                        has_anchor: false,
-                        is_editing: false,
-                        focused_row: Some(target_row_id),
+                        focused:              self.focused,
+                        has_anchor:           false,
+                        is_editing:           false,
+                        focused_row:          Some(target_row_id),
                         focused_row_expanded: false,
                     };
                     let input = IntentInput::KeyPress {
-                        key: event.key_code,
+                        key:       event.key_code,
                         modifiers: event.modifiers,
                     };
                     let intents = self.intent_policy.interpret(&input, &context);
@@ -704,12 +674,7 @@ impl List {
                     let suppress_select = self.is_transactional();
                     let mut fired = false;
                     for intent in &intents {
-                        if suppress_select
-                            && matches!(
-                                intent,
-                                TabularIntent::Selection(SelectionIntent::SelectRow { .. })
-                            )
-                        {
+                        if suppress_select && matches!(intent, TabularIntent::Selection(SelectionIntent::SelectRow { .. })) {
                             continue;
                         }
                         self.tabular.handle_intent(intent);
@@ -729,14 +694,14 @@ impl List {
                 // Route through policy → ToggleRow (Multi) or SelectRow (Single).
                 if let Some(row_id) = self.tabular.focus_state().focused().map(|c| c.row_id) {
                     let context = IntentContext {
-                        focused: self.focused,
-                        has_anchor: false,
-                        is_editing: false,
-                        focused_row: Some(row_id),
+                        focused:              self.focused,
+                        has_anchor:           false,
+                        is_editing:           false,
+                        focused_row:          Some(row_id),
                         focused_row_expanded: false,
                     };
                     let input = IntentInput::KeyPress {
-                        key: KeyCode::Space,
+                        key:       KeyCode::Space,
                         modifiers: event.modifiers,
                     };
                     let intents = self.intent_policy.interpret(&input, &context);
@@ -754,22 +719,19 @@ impl List {
                 // Route through policy → Activate.
                 if let Some(row_id) = self.tabular.focus_state().focused().map(|c| c.row_id) {
                     let context = IntentContext {
-                        focused: self.focused,
-                        has_anchor: false,
-                        is_editing: false,
-                        focused_row: Some(row_id),
+                        focused:              self.focused,
+                        has_anchor:           false,
+                        is_editing:           false,
+                        focused_row:          Some(row_id),
                         focused_row_expanded: false,
                     };
                     let input = IntentInput::KeyPress {
-                        key: KeyCode::Enter,
+                        key:       KeyCode::Enter,
                         modifiers: event.modifiers,
                     };
                     let intents = self.intent_policy.interpret(&input, &context);
                     for intent in &intents {
-                        if let TabularIntent::Activation(ActivationIntent::Activate {
-                            row_id: act_id,
-                        }) = intent
-                        {
+                        if let TabularIntent::Activation(ActivationIntent::Activate { row_id: act_id }) = intent {
                             if let Some(idx) = self.row_id_to_index(*act_id) {
                                 if let Some(callback) = &mut self.on_activate {
                                     callback(idx);
@@ -835,12 +797,7 @@ impl Widget for List {
         self.requested_scroll_y.is_some()
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // =====================================================================
         // SPEC-HAL-094/096C: Theme-driven row height synchronization.
         // Row height comes from geometry token, not hardcoded constants.
@@ -856,8 +813,7 @@ impl Widget for List {
                 for &id in &self.row_ids {
                     self.tabular.add_row_with_height(id, theme_row_height);
                 }
-                self.tabular
-                    .set_sorted_indices((0..self.item_count).collect());
+                self.tabular.set_sorted_indices((0..self.item_count).collect());
             }
         }
 
@@ -878,8 +834,7 @@ impl Widget for List {
         // INV-REALIZATION-DRIVEN-BY-SCROLLAREA: Set viewport for realization.
         // Realization is driven by scroll sync (update_visible_range_from_scroll).
         // Do NOT use content_height as fallback - that kills virtualization.
-        self.tabular
-            .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
+        self.tabular.set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
 
         // Standalone List uses the token path for realization:
         // sync_scroll stores scroll_y → layout produces token → prepare_evaluation consumes it.
@@ -894,8 +849,7 @@ impl Widget for List {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint background at content rect. ScrollArea clips to viewport.
-        cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+        cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
         // Paint realized rows.
         // INV-SCROLL-SINGLE-SOURCE: Do NOT subtract scroll_y here.
@@ -910,9 +864,7 @@ impl Widget for List {
         // the realized window scrolls off the top. Resolve the hovered row by identity
         // (RowId), mirroring selection (row_id-based), so the highlight tracks the row
         // under the pointer at any scroll offset.
-        let hovered_row_id = self
-            .hovered_index
-            .and_then(|i| self.row_ids.get(i).copied());
+        let hovered_row_id = self.hovered_index.and_then(|i| self.row_ids.get(i).copied());
 
         // Pressed state darken factor (matches List v1 VirtualizedSlot).
         const PRESSED_DARKEN: f32 = 0.70;
@@ -927,10 +879,7 @@ impl Widget for List {
             let is_selected = selection_state.is_selected(row_proj.row_id);
             let is_hovered = Some(row_proj.row_id) == hovered_row_id;
             let is_pressed = Some(row_proj.row_index) == self.pressed_index;
-            let is_focused = focus_state
-                .focused()
-                .map(|c| c.row_id == row_proj.row_id)
-                .unwrap_or(false);
+            let is_focused = focus_state.focused().map(|c| c.row_id == row_proj.row_id).unwrap_or(false);
 
             // ===================================================================
             // Background color priority (matches List v1 VirtualizedSlot):
@@ -942,11 +891,7 @@ impl Widget for List {
             //   6. pressed → darken modifier on top
             // ===================================================================
             let base_color = if is_selected {
-                if self.focused {
-                    list_colors.row_selected
-                } else {
-                    list_colors.row_selected_inactive
-                }
+                if self.focused { list_colors.row_selected } else { list_colors.row_selected_inactive }
             } else if is_hovered {
                 list_colors.row_hover
             } else if self.zebra_enabled && row_proj.row_index % 2 == 1 {
@@ -957,12 +902,7 @@ impl Widget for List {
 
             // Apply pressed modifier (darken, multiplicative).
             let row_bg = if is_pressed {
-                Color::from_linear(
-                    base_color.r * PRESSED_DARKEN,
-                    base_color.g * PRESSED_DARKEN,
-                    base_color.b * PRESSED_DARKEN,
-                    base_color.a,
-                )
+                Color::from_linear(base_color.r * PRESSED_DARKEN, base_color.g * PRESSED_DARKEN, base_color.b * PRESSED_DARKEN, base_color.a)
             } else {
                 base_color
             };
@@ -972,26 +912,19 @@ impl Widget for List {
             // Paint focus outline (always visible if item is focused, regardless of list focus).
             // Matches List v1: "Always show focused item outline, even when List doesn't have keyboard focus."
             if is_focused {
-                cx.scene
-                    .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
+                cx.scene.push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
             }
 
             // Paint selection indicator stripe (left edge, active selection only).
             // Active selection = selected AND list has keyboard focus.
             if is_selected && self.focused {
-                let stripe_rect =
-                    RectF::new(rect.x, row_y, SELECTION_INDICATOR_WIDTH, row_proj.height);
-                cx.scene
-                    .push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
+                let stripe_rect = RectF::new(rect.x, row_y, SELECTION_INDICATOR_WIDTH, row_proj.height);
+                cx.scene.push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
             }
 
             // INV-PAINT-CONTENT-EXISTS: Paint deterministic per-row content.
             // This ensures rows are visually distinguishable and verifies hit-test correctness.
-            let text_color = if is_selected {
-                list_colors.text_selected
-            } else {
-                list_colors.text
-            };
+            let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
             let padding_x = cx.theme.list_geom.padding_x;
             let text_x = rect.x + padding_x;
             let item_text = format!("Item {}", row_proj.row_index);
@@ -1002,16 +935,9 @@ impl Widget for List {
             // extent; centering it while the renderer anchors the baseline at
             // top + ascent drifts the text downward in the row.
             let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = row_y
-                + compute_control_text_baseline_y(
-                    row_proj.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    cx.theme.typography.baseline_offset,
-                );
+            let baseline_y = row_y + compute_control_text_baseline_y(row_proj.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
             let text_y = baseline_y - metrics.ascent;
-            cx.text_engine
-                .draw(&run, text_x, text_y, text_color, 2, cx.scene);
+            cx.text_engine.draw(&run, text_x, text_y, text_color, 2, cx.scene);
         }
     }
 
@@ -1066,25 +992,18 @@ impl Widget for List {
 
                             // Drag selection via policy.
                             if self.drag_active {
-                                if let (Some(_anchor), Some(current)) =
-                                    (self.drag_anchor, hit_index)
-                                {
+                                if let (Some(_anchor), Some(current)) = (self.drag_anchor, hit_index) {
                                     if self.drag_last_index != hit_index {
                                         if let Some(row_id) = self.index_to_row_id(current) {
                                             let context = IntentContext {
-                                                focused: self.focused,
-                                                has_anchor: false,
-                                                is_editing: false,
-                                                focused_row: self
-                                                    .tabular
-                                                    .focus_state()
-                                                    .focused()
-                                                    .map(|c| c.row_id),
+                                                focused:              self.focused,
+                                                has_anchor:           false,
+                                                is_editing:           false,
+                                                focused_row:          self.tabular.focus_state().focused().map(|c| c.row_id),
                                                 focused_row_expanded: false,
                                             };
                                             let input = IntentInput::DragMove { target: row_id };
-                                            let intents =
-                                                self.intent_policy.interpret(&input, &context);
+                                            let intents = self.intent_policy.interpret(&input, &context);
                                             if !intents.is_empty() {
                                                 for intent in &intents {
                                                     self.tabular.handle_intent(intent);
@@ -1122,31 +1041,22 @@ impl Widget for List {
                             if let Some(idx) = hit_index {
                                 if let Some(row_id) = self.index_to_row_id(idx) {
                                     let context = IntentContext {
-                                        focused: self.focused,
-                                        has_anchor: false,
-                                        is_editing: false,
-                                        focused_row: self
-                                            .tabular
-                                            .focus_state()
-                                            .focused()
-                                            .map(|c| c.row_id),
+                                        focused:              self.focused,
+                                        has_anchor:           false,
+                                        is_editing:           false,
+                                        focused_row:          self.tabular.focus_state().focused().map(|c| c.row_id),
                                         focused_row_expanded: false,
                                     };
                                     let input = IntentInput::Click {
-                                        target: row_id,
-                                        modifiers: pe.modifiers,
+                                        target:        row_id,
+                                        modifiers:     pe.modifiers,
                                         is_subcontrol: false,
                                     };
                                     let intents = self.intent_policy.interpret(&input, &context);
 
-                                    let is_range = intents.iter().any(|i| {
-                                        matches!(
-                                            i,
-                                            TabularIntent::Selection(
-                                                SelectionIntent::ExtendToRow { .. }
-                                            )
-                                        )
-                                    });
+                                    let is_range = intents
+                                        .iter()
+                                        .any(|i| matches!(i, TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })));
 
                                     if is_range {
                                         // Commit the range immediately on press,
@@ -1161,14 +1071,7 @@ impl Widget for List {
                                         self.drag_anchor = Some(idx);
                                         self.drag_last_index = Some(idx);
                                     } else {
-                                        let is_toggle = intents.iter().any(|i| {
-                                            matches!(
-                                                i,
-                                                TabularIntent::Selection(
-                                                    SelectionIntent::ToggleRow { .. }
-                                                )
-                                            )
-                                        });
+                                        let is_toggle = intents.iter().any(|i| matches!(i, TabularIntent::Selection(SelectionIntent::ToggleRow { .. })));
 
                                         if self.is_transactional() && !is_toggle {
                                             // Transactional + non-toggle = focus only.
@@ -1216,19 +1119,18 @@ impl Widget for List {
 
                         // Empty space click.
                         if phase == EventPhase::Target {
-                            if viewport_local_y >= self.layout_bounds.height || self.item_count == 0
-                            {
+                            if viewport_local_y >= self.layout_bounds.height || self.item_count == 0 {
                                 if !self.is_transactional() {
                                     // Route through policy for ClearSelection.
                                     let context = IntentContext {
-                                        focused: self.focused,
-                                        has_anchor: false,
-                                        is_editing: false,
-                                        focused_row: None,
+                                        focused:              self.focused,
+                                        has_anchor:           false,
+                                        is_editing:           false,
+                                        focused_row:          None,
                                         focused_row_expanded: false,
                                     };
                                     let input = IntentInput::KeyPress {
-                                        key: KeyCode::Escape,
+                                        key:       KeyCode::Escape,
                                         modifiers: Modifiers::default(),
                                     };
                                     let intents = self.intent_policy.interpret(&input, &context);
@@ -1279,13 +1181,7 @@ impl Widget for List {
         }
     }
 
-    fn handle_projected_action(
-        &mut self,
-        _cx: &mut EventContext,
-        _logical_id: LogicalItemId,
-        logical_index: usize,
-        action: ProjectedAction,
-    ) -> bool {
+    fn handle_projected_action(&mut self, _cx: &mut EventContext, _logical_id: LogicalItemId, logical_index: usize, action: ProjectedAction) -> bool {
         if self.disabled || logical_index >= self.item_count {
             return false;
         }
@@ -1306,10 +1202,10 @@ impl Widget for List {
                         meta: false,
                     };
                     let context = IntentContext {
-                        focused: self.focused,
-                        has_anchor: false,
-                        is_editing: false,
-                        focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                        focused:              self.focused,
+                        has_anchor:           false,
+                        is_editing:           false,
+                        focused_row:          self.tabular.focus_state().focused().map(|c| c.row_id),
                         focused_row_expanded: false,
                     };
                     let input = IntentInput::Click {
@@ -1319,18 +1215,10 @@ impl Widget for List {
                     };
                     let intents = self.intent_policy.interpret(&input, &context);
 
-                    let is_range = intents.iter().any(|i| {
-                        matches!(
-                            i,
-                            TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })
-                        )
-                    });
-                    let is_toggle = intents.iter().any(|i| {
-                        matches!(
-                            i,
-                            TabularIntent::Selection(SelectionIntent::ToggleRow { .. })
-                        )
-                    });
+                    let is_range = intents
+                        .iter()
+                        .any(|i| matches!(i, TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })));
+                    let is_toggle = intents.iter().any(|i| matches!(i, TabularIntent::Selection(SelectionIntent::ToggleRow { .. })));
 
                     if is_range {
                         // Commit the range immediately, then arm the drag so a
@@ -1372,15 +1260,15 @@ impl Widget for List {
             ProjectedAction::Activate => {
                 if let Some(row_id) = self.index_to_row_id(logical_index) {
                     let context = IntentContext {
-                        focused: self.focused,
-                        has_anchor: false,
-                        is_editing: false,
-                        focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                        focused:              self.focused,
+                        has_anchor:           false,
+                        is_editing:           false,
+                        focused_row:          self.tabular.focus_state().focused().map(|c| c.row_id),
                         focused_row_expanded: false,
                     };
                     let input = IntentInput::Click {
-                        target: row_id,
-                        modifiers: Modifiers::default(),
+                        target:        row_id,
+                        modifiers:     Modifiers::default(),
                         is_subcontrol: false,
                     };
                     let intents = self.intent_policy.interpret(&input, &context);
@@ -1402,19 +1290,11 @@ impl Widget for List {
     }
 
     fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
-        if self.item_count > 0 {
-            Some(self)
-        } else {
-            None
-        }
+        if self.item_count > 0 { Some(self) } else { None }
     }
 
     fn as_input_projection_provider(&self) -> Option<&dyn InputProjectionProvider> {
-        if self.item_count > 0 {
-            Some(self)
-        } else {
-            None
-        }
+        if self.item_count > 0 { Some(self) } else { None }
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -1441,11 +1321,7 @@ impl AnchorResolver for List {
         if clamped == index {
             return None;
         }
-        Some(ScrollAnchor::new(
-            AnchorId::new(clamped as u64),
-            anchor.target_offset,
-            anchor.viewport_offset,
-        ))
+        Some(ScrollAnchor::new(AnchorId::new(clamped as u64), anchor.target_offset, anchor.viewport_offset))
     }
 }
 
@@ -1459,20 +1335,11 @@ impl InputProjectionProvider for List {
             return None;
         }
         let y = index as f32 * self.item_height;
-        Some(RectF::new(
-            0.0,
-            y,
-            self.layout_bounds.width,
-            self.item_height,
-        ))
+        Some(RectF::new(0.0, y, self.layout_bounds.width, self.item_height))
     }
 
     fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
-        if index < self.item_count {
-            Some(LogicalItemId::new(index as u64 + 1))
-        } else {
-            None
-        }
+        if index < self.item_count { Some(LogicalItemId::new(index as u64 + 1)) } else { None }
     }
 
     fn realized_widget_for_item(&self, _index: usize) -> Option<crate::utils::id::TreeWidgetId> {

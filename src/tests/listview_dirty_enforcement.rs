@@ -1,39 +1,43 @@
 //! Mounted ListView residency through the current provider, HTS and CMS owners.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use crate::core::app::{RetainedSceneTestFrame, RetainedSceneTestHarness};
-use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorId};
-use crate::core::event::{
-    FusedInputEvent, InteractionDomains, KeyCode, KeyboardAuthorityMode, Modifiers,
-    PhysicalKeyCode, PointerButton, PointerDevice, PointerId, WindowId,
+use crate::{
+    core::{
+        app::{RetainedSceneTestFrame, RetainedSceneTestHarness},
+        composite_text_edit::{CompositeEditOutcome, CompositeEditorId},
+        event::{
+            FusedInputEvent, InteractionDomains, KeyCode, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice, PointerId, WindowId,
+        },
+        event_router::EventRouter,
+        icons::builtin_registry,
+        layout::Constraints,
+        math::{Point, RectF, Size},
+        scene::SceneNode,
+        theme::Theme,
+        widget_tree::{NodeId, WidgetKey, WidgetTree},
+    },
+    engines::cell_mechanics::{CompositeChoiceReadiness, CompositeChoiceRoleKey},
+    model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy},
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::{actions::ActionId, binding_registry::BindingRegistry},
+    utils::id::TreeWidgetId,
+    widgets::{
+        ComboBox, ListView,
+        checkbox::Checkbox,
+        label::Label,
+        scroll_area::ScrollArea,
+        tabular_view::{
+            column::{Column, ColumnId, ColumnScrollDomain},
+            data_adapter::{
+                CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, Extent, ListViewRowPresentation, OrderAccess,
+                OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope, UniverseMode, ValueState,
+            },
+            intents::{ExpansionIntent, TabularIntent},
+            row::RowId,
+        },
+    },
 };
-use crate::core::event_router::EventRouter;
-use crate::core::icons::builtin_registry;
-use crate::core::layout::Constraints;
-use crate::core::math::{Point, RectF, Size};
-use crate::core::scene::SceneNode;
-use crate::core::theme::Theme;
-use crate::core::widget_tree::{NodeId, WidgetKey, WidgetTree};
-use crate::engines::cell_mechanics::{CompositeChoiceReadiness, CompositeChoiceRoleKey};
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::actions::ActionId;
-use crate::runtime::binding_registry::BindingRegistry;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::checkbox::Checkbox;
-use crate::widgets::label::Label;
-use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
-    Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope,
-    UniverseMode, ValueState, ListViewRowPresentation,
-};
-use crate::widgets::tabular_view::intents::{ExpansionIntent, TabularIntent};
-use crate::widgets::tabular_view::row::RowId;
-use crate::widgets::{ComboBox, ListView};
 use web_time::Instant;
 
 mod resident_date_time;
@@ -45,47 +49,45 @@ const VIEW_HEIGHT: f32 = 168.0;
 const PICKED: &str = "Picked";
 
 struct Provider {
-    rows: Vec<RowId>,
-    revision: OrderRevision,
-    extent: Extent,
-    changed_value: Option<RowId>,
-    denied: Option<RowId>,
-    bool_column: Option<ColumnId>,
-    date_column: Option<ColumnId>,
-    date_value: ValueState<CellValue>,
-    date_caption: Option<crate::engines::cell_source::DateTimeCellPresentation>,
+    rows:                    Vec<RowId>,
+    revision:                OrderRevision,
+    extent:                  Extent,
+    changed_value:           Option<RowId>,
+    denied:                  Option<RowId>,
+    bool_column:             Option<ColumnId>,
+    date_column:             Option<ColumnId>,
+    date_value:              ValueState<CellValue>,
+    date_caption:            Option<crate::engines::cell_source::DateTimeCellPresentation>,
     date_presentation_reads: std::cell::Cell<usize>,
-    date_capabilities: Option<CellCapabilities>,
-    row_presentations: HashMap<RowId, ListViewRowPresentation>,
-    row_presentation_reads: std::cell::Cell<usize>,
-    refuse_date: bool,
-    locator_reply: Option<(RowId, ValueState<Option<usize>>)>,
-    writes: Vec<(RowId, ColumnId, CellValue)>,
-    events: Vec<DataInvalidationEvent>,
+    date_capabilities:       Option<CellCapabilities>,
+    row_presentations:       HashMap<RowId, ListViewRowPresentation>,
+    row_presentation_reads:  std::cell::Cell<usize>,
+    refuse_date:             bool,
+    locator_reply:           Option<(RowId, ValueState<Option<usize>>)>,
+    writes:                  Vec<(RowId, ColumnId, CellValue)>,
+    events:                  Vec<DataInvalidationEvent>,
 }
 
 impl Provider {
     fn new() -> Self {
         Self {
-            rows: (0..ROW_COUNT)
-                .map(|i| RowId::from_raw(10_000 + i as u64 * 17))
-                .collect(),
-            revision: OrderRevision(1),
-            extent: Extent::LowerBound(ROW_COUNT - 1),
-            changed_value: None,
-            denied: None,
-            bool_column: None,
-            date_column: None,
-            date_value: ValueState::Missing,
-            date_caption: None,
+            rows:                    (0..ROW_COUNT).map(|i| RowId::from_raw(10_000 + i as u64 * 17)).collect(),
+            revision:                OrderRevision(1),
+            extent:                  Extent::LowerBound(ROW_COUNT - 1),
+            changed_value:           None,
+            denied:                  None,
+            bool_column:             None,
+            date_column:             None,
+            date_value:              ValueState::Missing,
+            date_caption:            None,
             date_presentation_reads: std::cell::Cell::new(0),
-            date_capabilities: None,
-            row_presentations: HashMap::new(),
-            row_presentation_reads: std::cell::Cell::new(0),
-            refuse_date: false,
-            locator_reply: None,
-            writes: Vec::new(),
-            events: Vec::new(),
+            date_capabilities:       None,
+            row_presentations:       HashMap::new(),
+            row_presentation_reads:  std::cell::Cell::new(0),
+            refuse_date:             false,
+            locator_reply:           None,
+            writes:                  Vec::new(),
+            events:                  Vec::new(),
         }
     }
 }
@@ -161,7 +163,9 @@ impl DataSource for Provider {
     }
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
-        if self.date_column == Some(column) && let Some(policy) = self.date_capabilities {
+        if self.date_column == Some(column)
+            && let Some(policy) = self.date_capabilities
+        {
             return policy;
         }
         CellCapabilities {
@@ -172,20 +176,23 @@ impl DataSource for Provider {
     }
 
     fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
-        if self.date_column == Some(column) && self.refuse_date { return false; }
+        if self.date_column == Some(column) && self.refuse_date {
+            return false;
+        }
         // Record and accept even a misrouted attempt. Provider rejection must
         // never be what makes an unready-input assertion pass.
         self.writes.push((row, column, value));
         self.events.push(DataInvalidationEvent::CellsInvalidated {
-            rows: vec![row],
+            rows:    vec![row],
             columns: ColumnInvalidationScope::Specific(vec![column]),
         });
         true
     }
 
-    fn date_time_cell_presentation(&self, _row: RowId, column: ColumnId)
-        -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
-        if self.date_column != Some(column) { return None; }
+    fn date_time_cell_presentation(&self, _row: RowId, column: ColumnId) -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
+        if self.date_column != Some(column) {
+            return None;
+        }
         self.date_presentation_reads.set(self.date_presentation_reads.get() + 1);
         self.date_caption.clone()
     }
@@ -196,20 +203,20 @@ impl DataSource for Provider {
 }
 
 struct MountedList {
-    tree: WidgetTree,
-    root: NodeId,
-    scroll: NodeId,
-    body: NodeId,
-    choice_column: ColumnId,
-    bool_column: Option<ColumnId>,
-    rows: Vec<RowId>,
-    router: EventRouter,
-    domains: InteractionDomains,
-    bindings: BindingRegistry,
-    text: FontManagerTextEngine,
-    frames: RetainedSceneTestHarness,
+    tree:                WidgetTree,
+    root:                NodeId,
+    scroll:              NodeId,
+    body:                NodeId,
+    choice_column:       ColumnId,
+    bool_column:         Option<ColumnId>,
+    rows:                Vec<RowId>,
+    router:              EventRouter,
+    domains:             InteractionDomains,
+    bindings:            BindingRegistry,
+    text:                FontManagerTextEngine,
+    frames:              RetainedSceneTestHarness,
     animation_time_secs: f64,
-    view_width: f32,
+    view_width:          f32,
 }
 
 impl MountedList {
@@ -227,13 +234,11 @@ impl MountedList {
         let provider = Provider::new();
         let rows = provider.rows.clone();
         let mut list = ListView::new(provider);
-        let choice_column =
-            list.add_column_raw("Choice", Column::new(120.0).with_scroll_domain(choice_domain));
+        let choice_column = list.add_column_raw("Choice", Column::new(120.0).with_scroll_domain(choice_domain));
         let bool_column = with_bool.then(|| list.add_column("Flag", 80.0));
         list.adapter_mut().source_mut().bool_column = bool_column;
-        let options = std::iter::once(PICKED.to_string()).chain(rows
-            .iter()
-            .flat_map(|row| [row.raw().to_string(), format!("{} updated", row.raw())]))
+        let options = std::iter::once(PICKED.to_string())
+            .chain(rows.iter().flat_map(|row| [row.raw().to_string(), format!("{} updated", row.raw())]))
             .map(|value| (value.clone(), value))
             .collect();
         list.set_column_combo_options(choice_column, options);
@@ -276,35 +281,21 @@ impl MountedList {
     }
 
     fn list(&self) -> &ListView<Provider> {
-        self.tree
-            .node(self.root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref()
-            .unwrap()
+        self.tree.node(self.root).unwrap().widget.as_any().downcast_ref().unwrap()
     }
 
     fn change_provider(&mut self, change: impl FnOnce(&mut Provider)) {
         {
             let node = self.tree.node_mut(self.root).unwrap();
-            let list = node
-                .widget_mut()
-                .as_any_mut()
-                .downcast_mut::<ListView<Provider>>()
-                .unwrap();
+            let list = node.widget_mut().as_any_mut().downcast_mut::<ListView<Provider>>().unwrap();
             change(list.adapter_mut().source_mut());
         }
         self.tree.mark_layout_dirty(self.body);
     }
 
     fn phase_two(&mut self) {
-        self.tree.process_composite_choice_work(
-            &mut self.router,
-            self.domains.primary_state_mut(),
-            &mut self.text,
-            (self.animation_time_secs * 1000.0) as u64,
-        );
+        self.tree
+            .process_composite_choice_work(&mut self.router, self.domains.primary_state_mut(), &mut self.text, (self.animation_time_secs * 1000.0) as u64);
     }
 
     fn compose(&mut self) -> RetainedSceneTestFrame {
@@ -349,16 +340,11 @@ impl MountedList {
     }
 
     fn focus(&mut self, owner: TreeWidgetId) {
-        self.router.request_focus_for_widget(
-            &mut self.tree,
-            owner,
-            self.domains.primary_state_mut(),
-        );
+        self.router.request_focus_for_widget(&mut self.tree, owner, self.domains.primary_state_mut());
     }
 
     fn clear_focus(&mut self) {
-        self.router
-            .clear_focus(&mut self.tree, self.domains.primary_state_mut());
+        self.router.clear_focus(&mut self.tree, self.domains.primary_state_mut());
     }
 
     fn mouse_capture(&self) -> Option<TreeWidgetId> {
@@ -435,10 +421,7 @@ impl MountedList {
         let frame = self.frame();
         let geometry = self.tree.combo_popup_input_geometry(owner).expect("ready popup");
         let host = self.tree.get_absolute_paint_rect(self.tree.find_by_id(owner).unwrap()).unwrap();
-        let first_row = Point::new(
-            host.x + geometry.rows.x + 5.0 - geometry.scroll_offset.0,
-            host.y + geometry.rows.y + 5.0 - geometry.scroll_offset.1,
-        );
+        let first_row = Point::new(host.x + geometry.rows.x + 5.0 - geometry.scroll_offset.0, host.y + geometry.rows.y + 5.0 - geometry.scroll_offset.1);
         assert!(self.tree.hit_test(first_row.x, first_row.y).is_some_and(|hit| hit.widget_id == owner));
         (first_row, frame)
     }
@@ -450,7 +433,7 @@ impl MountedList {
     fn non_ready(&self, row: RowId) -> Option<CompositeChoiceReadiness> {
         let core = self.list().test_core_weak().upgrade().unwrap();
         core.borrow().cms.test_composite_choice_non_ready(CompositeChoiceRoleKey {
-            row_id: row.raw(),
+            row_id:    row.raw(),
             column_id: self.choice_column,
         })
     }
@@ -461,21 +444,22 @@ impl MountedList {
     }
 
     fn combo(&self, owner: TreeWidgetId) -> &ComboBox {
-        self.tree.node(self.tree.find_by_id(owner).unwrap()).unwrap()
-            .widget.as_any().downcast_ref().unwrap()
+        self.tree
+            .node(self.tree.find_by_id(owner).unwrap())
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
     }
 
     fn cells(&self) -> HashMap<String, TreeWidgetId> {
         // Each provider value is unique in this single Choice column.
-        let choices = self
-            .tree
-            .children(self.body)
-            .into_iter()
-            .filter_map(|node| {
-                let node = self.tree.node(node).unwrap();
-                let widget = node.widget.as_any().downcast_ref::<ComboBox>()?;
-                Some((widget.input_text().to_owned(), node.id))
-            });
+        let choices = self.tree.children(self.body).into_iter().filter_map(|node| {
+            let node = self.tree.node(node).unwrap();
+            let widget = node.widget.as_any().downcast_ref::<ComboBox>()?;
+            Some((widget.input_text().to_owned(), node.id))
+        });
         let mut cells = HashMap::new();
         for (value, owner) in choices {
             assert!(cells.insert(value, owner).is_none(), "duplicate cell mount");
@@ -483,12 +467,7 @@ impl MountedList {
         cells
     }
 
-    fn assert_editor_allocation(
-        &self,
-        row: RowId,
-        column: ColumnId,
-        owner: TreeWidgetId,
-    ) -> Option<Point> {
+    fn assert_editor_allocation(&self, row: RowId, column: ColumnId, owner: TreeWidgetId) -> Option<Point> {
         let body_rect = self.tree.get_absolute_paint_rect(self.body).unwrap();
         let body = self
             .tree
@@ -515,26 +494,16 @@ impl MountedList {
         // has an expanded detail child.
         let cell = RectF::new(slot.x, row_geometry.y_offset, slot.width, ROW_HEIGHT);
         let editor = self.tree.find_by_id(owner).expect("live editor");
-        assert_eq!(
-            self.tree.get_rect(editor),
-            Some(cell),
-            "resident allocation differs from the body cell for {row:?} {column:?}"
-        );
+        assert_eq!(self.tree.get_rect(editor), Some(cell), "resident allocation differs from the body cell for {row:?} {column:?}");
         let geometry = self.tree.own_presentation_geometry(self.body, 1.0).unwrap();
         let (scroll_x, scroll_y) = geometry.cumulative_scroll;
-        let point = Point::new(
-            body_rect.x + cell.x + cell.width * 0.2 - scroll_x,
-            body_rect.y + cell.center().y - scroll_y,
-        );
+        let point = Point::new(body_rect.x + cell.x + cell.width * 0.2 - scroll_x, body_rect.y + cell.center().y - scroll_y);
         if !geometry.clip.contains(point) {
             return None;
         }
         let hit = self.tree.hit_test(point.x, point.y).expect("visible resident editor");
         let hit_node = self.tree.find_by_id(hit.widget_id).unwrap();
-        assert!(
-            self.tree.is_descendant_or_same(hit_node, editor),
-            "{row:?} {column:?} point {point:?}: hit {hit_node:?}, expected {editor:?}"
-        );
+        assert!(self.tree.is_descendant_or_same(hit_node, editor), "{row:?} {column:?} point {point:?}: hit {hit_node:?}, expected {editor:?}");
         Some(point)
     }
 
@@ -590,9 +559,7 @@ fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
     let peer = mounted.rows[1];
     let core = mounted.list().test_core_weak().upgrade().unwrap();
     core.borrow_mut()
-        .dispatch_intent(&TabularIntent::Expansion(ExpansionIntent::Expand {
-            row_id: row,
-        }));
+        .dispatch_intent(&TabularIntent::Expansion(ExpansionIntent::Expand { row_id: row }));
     mounted.tree.mark_layout_dirty(mounted.body);
     mounted.settle();
 
@@ -606,20 +573,15 @@ fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
     mounted.assert_editor_allocation(peer, mounted.choice_column, peer_mount);
     let clean = mounted.frames.local_fragment(row_mount).unwrap();
     mounted.frame();
-    assert!(Arc::ptr_eq(
-        &clean,
-        &mounted.frames.local_fragment(row_mount).unwrap(),
-    ));
+    assert!(Arc::ptr_eq(&clean, &mounted.frames.local_fragment(row_mount).unwrap(),));
 
     let column = mounted.choice_column;
     mounted.change_provider(|provider| {
         provider.changed_value = Some(row);
-        provider
-            .events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows: vec![row],
-                columns: ColumnInvalidationScope::Specific(vec![column]),
-            });
+        provider.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
     });
     mounted.settle();
     let updated_value = format!("{} updated", row.raw());
@@ -632,12 +594,10 @@ fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
     assert_eq!(mounted.list().row_count(), ROW_COUNT - 1);
     mounted.change_provider(|provider| {
         provider.changed_value = None;
-        provider
-            .events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows: vec![row],
-                columns: ColumnInvalidationScope::Specific(vec![column]),
-            });
+        provider.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
         provider.extent = Extent::Exact(ROW_COUNT);
         provider.events.push(DataInvalidationEvent::ExtentChanged);
     });
@@ -651,19 +611,14 @@ fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
     mounted.change_provider(|provider| {
         provider.rows.swap(0, 1);
         provider.revision = OrderRevision(2);
-        provider
-            .events
-            .push(DataInvalidationEvent::BaseOrderReplaced);
+        provider.events.push(DataInvalidationEvent::BaseOrderReplaced);
     });
     mounted.settle();
 
     let new_projection = mounted.list().test_realized_row_projections();
     assert_eq!(new_projection[0].row_id, peer);
     assert_eq!(new_projection[1].row_id, row);
-    assert_eq!(
-        core.borrow().cms.hts().base_row_order_epoch(),
-        old_epoch + 1
-    );
+    assert_eq!(core.borrow().cms.hts().base_row_order_epoch(), old_epoch + 1);
     assert_eq!(mounted.cells()[&row_value], row_mount);
     assert_eq!(mounted.cells()[&peer_value], peer_mount);
     assert_eq!(mounted.row_detail(), detail);
@@ -722,10 +677,7 @@ fn listview_dirty_focused_choice_remains_resident_outside_scroll_window() {
     let owner = mounted.cells()[&row_value];
     let target = mounted.relation(owner);
     mounted.focus(owner);
-    assert_eq!(
-        mounted.domains.primary_state().focus_manager.focused(),
-        Some(owner),
-    );
+    assert_eq!(mounted.domains.primary_state().focus_manager.focused(), Some(owner),);
 
     mounted.request_scroll(ROW_HEIGHT * 30.0);
     mounted.frame();
@@ -737,15 +689,8 @@ fn listview_dirty_focused_choice_remains_resident_outside_scroll_window() {
     assert!(domain.pointer_capture_manager.active_pointers().is_empty());
 
     mounted.phase_two();
-    assert_eq!(
-        mounted.cells().get(&row_value),
-        Some(&owner),
-        "HAL-189 §7 pins the concrete editor while it owns focus",
-    );
-    assert_eq!(
-        mounted.domains.primary_state().focus_manager.focused(),
-        Some(owner),
-    );
+    assert_eq!(mounted.cells().get(&row_value), Some(&owner), "HAL-189 §7 pins the concrete editor while it owns focus",);
+    assert_eq!(mounted.domains.primary_state().focus_manager.focused(), Some(owner),);
     assert_eq!(mounted.relation(owner), target);
     let scene = mounted.compose();
     assert_eq!(mounted.tree.get_rect(mounted.tree.find_by_id(owner).unwrap()), Some(RectF::zero()));
@@ -773,13 +718,17 @@ fn listview_dirty_policy_invalidation_preserves_resident_choice_identity() {
         let choice_column = mounted.choice_column;
         let host_node = mounted.tree.find_by_id(owner).unwrap();
         let host_rect = mounted.tree.get_absolute_paint_rect(host_node).unwrap();
-        let (flag, flag_point) = mounted.tree.children(mounted.body).into_iter().find_map(|node_id| {
-            let node = mounted.tree.node(node_id).unwrap();
-            let rect = mounted.tree.get_absolute_paint_rect(node_id).unwrap();
-            let point = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
-            (node.widget.as_any().is::<Checkbox>() && point.y >= host_rect.y && point.y < host_rect.bottom())
-                .then_some((node.id, point))
-        }).expect("real Bool cell in the same row");
+        let (flag, flag_point) = mounted
+            .tree
+            .children(mounted.body)
+            .into_iter()
+            .find_map(|node_id| {
+                let node = mounted.tree.node(node_id).unwrap();
+                let rect = mounted.tree.get_absolute_paint_rect(node_id).unwrap();
+                let point = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+                (node.widget.as_any().is::<Checkbox>() && point.y >= host_rect.y && point.y < host_rect.bottom()).then_some((node.id, point))
+            })
+            .expect("real Bool cell in the same row");
         let flag_mount = mounted.tree.concrete_mount(flag).unwrap();
 
         let (option, before) = mounted.open_popup(owner);
@@ -787,8 +736,10 @@ fn listview_dirty_policy_invalidation_preserves_resident_choice_identity() {
         assert!(scene_has_text(&before, PICKED), "the already-open popup is in the composed scene");
         let old_local = mounted.frames.local_fragment(owner).unwrap();
         let old_overlay = mounted.frames.overlay_fragment(owner).unwrap();
-        let old_fragment = |node: &SceneNode| matches!(node, SceneNode::RetainedFragment(fragment)
-            if Arc::ptr_eq(&fragment.children, &old_local) || Arc::ptr_eq(&fragment.children, &old_overlay));
+        let old_fragment = |node: &SceneNode| {
+            matches!(node, SceneNode::RetainedFragment(fragment)
+            if Arc::ptr_eq(&fragment.children, &old_local) || Arc::ptr_eq(&fragment.children, &old_overlay))
+        };
         assert!(scene_contains(&before.scene_root, &old_fragment));
         mounted.pointer_down(option);
         assert_eq!(mounted.mouse_capture(), Some(owner));
@@ -807,8 +758,10 @@ fn listview_dirty_policy_invalidation_preserves_resident_choice_identity() {
         assert!(mounted.combo(owner).is_enabled(), "readiness leaves enabled policy alone");
         assert!(mounted.tree.composite_editor_ready(&peer_target));
         assert!(mounted.tree.combo_popup_input_geometry(owner).is_none());
-        assert!(mounted.tree.hit_test(option.x, option.y).is_none_or(|hit| hit.widget_id != owner),
-            "the old popup entry has no input authority even before successor paint");
+        assert!(
+            mounted.tree.hit_test(option.x, option.y).is_none_or(|hit| hit.widget_id != owner),
+            "the old popup entry has no input authority even before successor paint"
+        );
 
         mounted.enter();
         mounted.pointer_up(option);
@@ -833,10 +786,13 @@ fn listview_dirty_policy_invalidation_preserves_resident_choice_identity() {
         let (peer_option, _) = mounted.open_popup(peer_owner);
         mounted.pointer_down(peer_option);
         mounted.pointer_up(peer_option);
-        assert_eq!(mounted.writes(), [
-            (row, flag_column, CellValue::Bool(true)),
-            (peer, choice_column, CellValue::String(PICKED.into())),
-        ]);
+        assert_eq!(
+            mounted.writes(),
+            [
+                (row, flag_column, CellValue::Bool(true)),
+                (peer, choice_column, CellValue::String(PICKED.into())),
+            ]
+        );
         assert_eq!(mounted.relation(peer_owner), peer_target);
         assert_eq!(mounted.tree.concrete_mount(flag).unwrap(), flag_mount);
         assert_eq!(mounted.non_ready(row), Some(CompositeChoiceReadiness::PolicyDenied));

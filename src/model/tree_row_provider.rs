@@ -9,8 +9,10 @@
 // ListView remains the virtualization engine.
 // =============================================================================
 
-use super::tree::Tree;
-use super::tree_types::{TreeAdapter, TreeNodeId};
+use super::{
+    tree::Tree,
+    tree_types::{TreeAdapter, TreeNodeId},
+};
 
 /// Contract between Tree model and ListView/TabularSubstrate.
 ///

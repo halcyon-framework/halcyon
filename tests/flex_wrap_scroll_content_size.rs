@@ -6,14 +6,11 @@
 // INV-EXTENT-1: Layout content_size must reflect true content extent,
 // not viewport-constrained size.
 
-use halcyon::core::app::layout_tree;
-use halcyon::core::layout::Constraints;
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::widgets::fixed_spacer::FixedSpacer;
-use halcyon::widgets::flex::Flex;
+use halcyon::{
+    core::{app::layout_tree, layout::Constraints, rect_authority::LayoutAuthorityGuard, theme::Theme, widget_tree::WidgetTree},
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{fixed_spacer::FixedSpacer, flex::Flex},
+};
 
 /// Test that wrapped Flex positions children correctly beyond viewport bounds.
 ///
@@ -33,11 +30,7 @@ fn test_flex_wrap_reports_full_content_size() {
     let mut text_engine = FontManagerTextEngine::new();
 
     // Create wrapped Flex (FlowGrid pattern)
-    let flex_node = tree.create_root(
-        Box::new(Flex::row().with_wrap().with_spacing(10.0)),
-        None,
-        0,
-    );
+    let flex_node = tree.create_root(Box::new(Flex::row().with_wrap().with_spacing(10.0)), None, 0);
 
     // Add 10 containers: 80x30 each
     // With 200px viewport width and 10px spacing:
@@ -55,14 +48,7 @@ fn test_flex_wrap_reports_full_content_size() {
     let constraints = Constraints::new(0.0, 200.0, 0.0, 100.0);
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(
-            &mut tree,
-            flex_node,
-            constraints,
-            &theme,
-            &mut text_engine,
-            None,
-        );
+        layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine, None);
     }
 
     // Verify: children are positioned correctly
@@ -70,11 +56,7 @@ fn test_flex_wrap_reports_full_content_size() {
     let last_child_rect = tree.get_rect(children[9]).unwrap();
 
     // First child should be at y=0
-    assert!(
-        first_child_rect.y.abs() < 0.1,
-        "First child should start at y=0, got y={}",
-        first_child_rect.y
-    );
+    assert!(first_child_rect.y.abs() < 0.1, "First child should start at y=0, got y={}", first_child_rect.y);
 
     // Last child should be on the last row (row 5, 0-indexed row 4)
     // Row positions: row 0 at y=0, row 1 at y=40, row 2 at y=80, row 3 at y=120, row 4 at y=160
@@ -88,11 +70,7 @@ fn test_flex_wrap_reports_full_content_size() {
 
     // Verify exact position of last child
     // Row 4 starts at y = 4 * (30 + 10) = 160
-    assert!(
-        (last_child_rect.y - 160.0).abs() < 0.1,
-        "Last child should be at y=160 (row 4), got y={}",
-        last_child_rect.y
-    );
+    assert!((last_child_rect.y - 160.0).abs() < 0.1, "Last child should be at y=160 (row 4), got y={}", last_child_rect.y);
 }
 
 /// Test that non-wrapped Flex still works correctly (no behavior change).
@@ -120,35 +98,18 @@ fn test_flex_no_wrap_unchanged() {
     let constraints = Constraints::new(0.0, 500.0, 0.0, 100.0);
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(
-            &mut tree,
-            flex_node,
-            constraints,
-            &theme,
-            &mut text_engine,
-            None,
-        );
+        layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine, None);
     }
 
     // Verify: all children on same row (y=0)
     for (i, &child) in children.iter().enumerate() {
         let rect = tree.get_rect(child).unwrap();
-        assert!(
-            rect.y.abs() < 0.1,
-            "Child {} should be at y=0 (no wrap), got y={}",
-            i,
-            rect.y
-        );
+        assert!(rect.y.abs() < 0.1, "Child {} should be at y=0 (no wrap), got y={}", i, rect.y);
     }
 
     // Verify: children are horizontally positioned with spacing
     let rect0 = tree.get_rect(children[0]).unwrap();
     let rect1 = tree.get_rect(children[1]).unwrap();
     let expected_x1 = rect0.x + rect0.width + 10.0; // 50 + 10 = 60
-    assert!(
-        (rect1.x - expected_x1).abs() < 0.1,
-        "Child 1 should be at x={}, got x={}",
-        expected_x1,
-        rect1.x
-    );
+    assert!((rect1.x - expected_x1).abs() < 0.1, "Child 1 should be at x={}, got x={}", expected_x1, rect1.x);
 }

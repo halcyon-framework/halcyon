@@ -13,20 +13,20 @@
 // INVARIANT-7: Headers may not read body geometry or row state.
 // =============================================================================
 
-use super::column::ColumnId;
-use super::geometry::{ColumnSlot, GeometryView};
-use super::intents::{ResizeIntent, SortIntent, TabularIntent};
-use crate::core::math::RectF;
-use crate::core::paragraph::TextStyle;
-use crate::core::text_engine::{GlyphRun, TextEngine};
+use super::{
+    column::ColumnId,
+    geometry::{ColumnSlot, GeometryView},
+    intents::{ResizeIntent, SortIntent, TabularIntent},
+};
+use crate::core::{
+    math::RectF,
+    paragraph::TextStyle,
+    text_engine::{GlyphRun, TextEngine},
+};
 
 /// Prefer the admitted intermediate face for a stock data caption.
 /// Preserve the existing styled request if that face cannot shape the caption.
-pub(crate) fn shape_stock_data_caption(
-    text_engine: &mut dyn TextEngine,
-    title: &str,
-    stock_style: Option<&TextStyle>,
-) -> Option<GlyphRun> {
+pub(crate) fn shape_stock_data_caption(text_engine: &mut dyn TextEngine, title: &str, stock_style: Option<&TextStyle>) -> Option<GlyphRun> {
     let style = stock_style?;
     let binding = text_engine
         .font_face_catalog()
@@ -47,7 +47,7 @@ pub struct HeaderCell {
     /// Column this header cell represents.
     pub column_id: ColumnId,
     /// Cell rect (derived from column geometry + header height).
-    pub rect: RectF,
+    pub rect:      RectF,
 }
 
 impl HeaderCell {
@@ -57,7 +57,7 @@ impl HeaderCell {
     pub fn from_slot(slot: ColumnSlot, header_height: f32) -> Self {
         Self {
             column_id: slot.column_id,
-            rect: RectF::new(slot.x, 0.0, slot.width, header_height),
+            rect:      RectF::new(slot.x, 0.0, slot.width, header_height),
         }
     }
 }
@@ -69,19 +69,19 @@ impl HeaderCell {
 #[derive(Debug)]
 pub struct HeaderDomain {
     /// Header height.
-    height: f32,
+    height:       f32,
     /// Projected header cells (populated during layout).
-    cells: Vec<HeaderCell>,
+    cells:        Vec<HeaderCell>,
     /// Active resize state (if any).
     resize_state: Option<HeaderResizeState>,
     /// Horizontal scroll offset (for rendering).
-    scroll_x: f32,
+    scroll_x:     f32,
 }
 
 /// Internal resize tracking state.
 #[derive(Debug, Clone)]
 struct HeaderResizeState {
-    column_id: ColumnId,
+    column_id:     ColumnId,
     initial_width: f32,
 }
 
@@ -161,7 +161,7 @@ impl HeaderDomain {
             // Resize hit zone: 4px on either side of the edge
             if (local_x - right_edge).abs() <= 4.0 {
                 return Some(HeaderHitResult::ResizeZone {
-                    column_id: cell.column_id,
+                    column_id:    cell.column_id,
                     column_index: i,
                 });
             }
@@ -171,7 +171,7 @@ impl HeaderDomain {
         for (i, cell) in self.cells.iter().enumerate() {
             if local_x >= cell.rect.left() && local_x < cell.rect.right() {
                 return Some(HeaderHitResult::Cell {
-                    column_id: cell.column_id,
+                    column_id:    cell.column_id,
                     column_index: i,
                 });
             }
@@ -232,12 +232,7 @@ impl HeaderDomain {
     pub fn cancel_resize(&mut self) -> Option<TabularIntent> {
         let state = self.resize_state.take()?;
 
-        Some(
-            ResizeIntent::Cancel {
-                column_id: state.column_id,
-            }
-            .into(),
-        )
+        Some(ResizeIntent::Cancel { column_id: state.column_id }.into())
     }
 
     /// Check if resize is active.
@@ -263,11 +258,7 @@ impl HeaderDomain {
     }
 
     /// Request sort with explicit direction.
-    pub fn request_sort_direction(
-        &self,
-        column_id: ColumnId,
-        direction: super::intents::SortDirection,
-    ) -> TabularIntent {
+    pub fn request_sort_direction(&self, column_id: ColumnId, direction: super::intents::SortDirection) -> TabularIntent {
         SortIntent::RequestSort {
             column_id,
             direction: Some(direction),
@@ -291,39 +282,27 @@ impl Default for HeaderDomain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderHitResult {
     /// Hit a header cell.
-    Cell {
-        column_id: ColumnId,
-        column_index: usize,
-    },
+    Cell { column_id: ColumnId, column_index: usize },
     /// Hit a resize zone between columns.
-    ResizeZone {
-        column_id: ColumnId,
-        column_index: usize,
-    },
+    ResizeZone { column_id: ColumnId, column_index: usize },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::theme::Theme;
-    use crate::platform::font_manager::FontManager;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::platform::system_font_provider::load_embedded_inter_medium;
+    use crate::{
+        core::theme::Theme,
+        platform::{font_manager::FontManager, font_manager_text_engine::FontManagerTextEngine, system_font_provider::load_embedded_inter_medium},
+    };
 
     #[test]
     fn stock_data_caption_preserves_styled_fallback_without_intermediate_face() {
         let mut manager = FontManager::new();
         let regular = manager
-            .load_font_memory(
-                FontManagerTextEngine::legacy_inter_data(),
-                Some("Inter".to_owned()),
-            )
+            .load_font_memory(FontManagerTextEngine::legacy_inter_data(), Some("Inter".to_owned()))
             .unwrap();
-        let medium = manager
-            .register_default_ui_medium(load_embedded_inter_medium())
-            .unwrap();
-        let mut engine =
-            FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
+        let medium = manager.register_default_ui_medium(load_embedded_inter_medium()).unwrap();
+        let mut engine = FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
         assert!(shape_stock_data_caption(&mut engine, "Property", None).is_none());
         for theme in [Theme::light(), Theme::dark()] {
             let style = theme.data_view_title_style().unwrap();

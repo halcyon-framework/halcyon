@@ -1,21 +1,20 @@
 // SPEC-HAL-038 Stage 7: Hover Lifecycle Tests
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice,
-    WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice, WindowId},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::WidgetInternalId;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Hoverable Test Widget
@@ -28,9 +27,9 @@ enum HoverTestEvent {
 }
 
 struct HoverableWidget {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     events: Rc<RefCell<Vec<HoverTestEvent>>>,
-    label: &'static str,
+    label:  &'static str,
 }
 
 impl HoverableWidget {
@@ -53,12 +52,7 @@ impl WidgetDowncast for HoverableWidget {
 }
 
 impl Widget for HoverableWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -69,15 +63,11 @@ impl Widget for HoverableWidget {
     }
 
     fn on_hover_enter(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(HoverTestEvent::HoverEnter(self.label));
+        self.events.borrow_mut().push(HoverTestEvent::HoverEnter(self.label));
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(HoverTestEvent::HoverLeave(self.label));
+        self.events.borrow_mut().push(HoverTestEvent::HoverLeave(self.label));
     }
 }
 
@@ -91,9 +81,7 @@ struct ContainerWidget {
 
 impl ContainerWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -107,12 +95,7 @@ impl WidgetDowncast for ContainerWidget {
 }
 
 impl Widget for ContainerWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(400.0, 300.0))
     }
 
@@ -133,9 +116,7 @@ struct ScopeWidget {
 
 impl ScopeWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -149,12 +130,7 @@ impl WidgetDowncast for ScopeWidget {
 }
 
 impl Widget for ScopeWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(200.0, 100.0))
     }
 
@@ -176,21 +152,21 @@ impl Widget for ScopeWidget {
 fn pointer_move_event(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(x, y),
-        delta: (0.0, 0.0),
-        device: PointerDevice::Mouse,
-        buttons: PointerButtonsState::new(),
+        time:      Instant::now(),
+        pos:       Point::new(x, y),
+        delta:     (0.0, 0.0),
+        device:    PointerDevice::Mouse,
+        buttons:   PointerButtonsState::new(),
     }
 }
 
 fn pointer_down_event(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(x, y),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(x, y),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     }
 }
@@ -198,10 +174,10 @@ fn pointer_down_event(x: f32, y: f32) -> FusedInputEvent {
 fn pointer_up_event(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(x, y),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        time:      Instant::now(),
+        pos:       Point::new(x, y),
+        device:    PointerDevice::Mouse,
+        button:    PointerButton::Primary,
     }
 }
 
@@ -220,12 +196,7 @@ fn test_hover_enter_and_leave_basic() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
 
     // Widget A at (10, 10, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(HoverableWidget::new("widget_a", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(HoverableWidget::new("widget_a", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     // Compute absolute positions and viewports
@@ -291,21 +262,11 @@ fn test_hover_changes_between_siblings() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
 
     // Widget A at (10, 10, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(HoverableWidget::new("widget_a", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(HoverableWidget::new("widget_a", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     // Widget B at (150, 10, 100, 50)
-    let widget_b = tree.add_child(
-        root,
-        Box::new(HoverableWidget::new("widget_b", events.clone())),
-        None,
-        0,
-    );
+    let widget_b = tree.add_child(root, Box::new(HoverableWidget::new("widget_b", events.clone())), None, 0);
     tree.set_rect(widget_b, RectF::new(150.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -360,12 +321,7 @@ fn test_hover_respects_scope_boundaries() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
 
     // Global widget at (10, 10, 100, 50)
-    let global = tree.add_child(
-        root,
-        Box::new(HoverableWidget::new("global", events.clone())),
-        None,
-        0,
-    );
+    let global = tree.add_child(root, Box::new(HoverableWidget::new("global", events.clone())), None, 0);
     tree.set_rect(global, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     // Scope at (10, 100, 200, 100)
@@ -373,12 +329,7 @@ fn test_hover_respects_scope_boundaries() {
     tree.set_rect(scope_node, RectF::new(10.0, 100.0, 200.0, 100.0));
 
     // Scoped widget at (0, 0) relative to scope = (10, 100) absolute
-    let scoped = tree.add_child(
-        scope_node,
-        Box::new(HoverableWidget::new("scoped", events.clone())),
-        None,
-        0,
-    );
+    let scoped = tree.add_child(scope_node, Box::new(HoverableWidget::new("scoped", events.clone())), None, 0);
     tree.set_rect(scoped, RectF::new(0.0, 0.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -442,12 +393,7 @@ fn test_hover_clears_on_scope_pop() {
     tree.set_rect(scope_node, RectF::new(10.0, 100.0, 200.0, 100.0));
 
     // Scoped widget
-    let scoped = tree.add_child(
-        scope_node,
-        Box::new(HoverableWidget::new("scoped", events.clone())),
-        None,
-        0,
-    );
+    let scoped = tree.add_child(scope_node, Box::new(HoverableWidget::new("scoped", events.clone())), None, 0);
     tree.set_rect(scoped, RectF::new(0.0, 0.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -501,12 +447,7 @@ fn test_hover_clears_on_move_outside() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
 
     // Widget at (10, 10, 100, 50)
-    let widget = tree.add_child(
-        root,
-        Box::new(HoverableWidget::new("widget", events.clone())),
-        None,
-        0,
-    );
+    let widget = tree.add_child(root, Box::new(HoverableWidget::new("widget", events.clone())), None, 0);
     tree.set_rect(widget, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -559,8 +500,10 @@ fn test_hover_clears_on_move_outside() {
 #[test]
 fn test_button_visual_hover_correctness() {
     let _guard = LayoutAuthorityGuard::enter();
-    use halcyon::widgets::button::{Button, ButtonState};
-    use halcyon::widgets::label::Label;
+    use halcyon::widgets::{
+        button::{Button, ButtonState},
+        label::Label,
+    };
 
     let mut tree = WidgetTree::new();
 
@@ -658,11 +601,7 @@ fn test_button_visual_hover_correctness() {
     // (the state may be Normal here because we moved outside during capture)
     let state = get_state(&tree);
     // Per button logic: move outside during press shows Normal for visual feedback
-    assert!(
-        state == ButtonState::Normal || state == ButtonState::Pressed,
-        "State should be Normal or Pressed during drag-out, got {:?}",
-        state
-    );
+    assert!(state == ButtonState::Normal || state == ButtonState::Pressed, "State should be Normal or Pressed during drag-out, got {:?}", state);
 
     // Release outside -> Normal
     router.route_input_event(

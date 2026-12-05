@@ -105,10 +105,7 @@
 //! ```
 
 use crate::core::app::ScreenContext;
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::fmt;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, fmt, rc::Rc};
 
 // ============================================================================
 // BindingKey
@@ -147,23 +144,23 @@ struct F32Slot {
 // ============================================================================
 
 struct ChangeStoreInner {
-    bool_slots: HashMap<BindingKey, BoolSlot>,
+    bool_slots:      HashMap<BindingKey, BoolSlot>,
     selection_slots: HashMap<BindingKey, SelectionSlot>,
-    text_slots: HashMap<BindingKey, TextSlot>,
-    f32_slots: HashMap<BindingKey, F32Slot>,
-    intern_map: HashMap<String, BindingKey>,
-    next_id: u32,
+    text_slots:      HashMap<BindingKey, TextSlot>,
+    f32_slots:       HashMap<BindingKey, F32Slot>,
+    intern_map:      HashMap<String, BindingKey>,
+    next_id:         u32,
 }
 
 impl ChangeStoreInner {
     fn new() -> Self {
         Self {
-            bool_slots: HashMap::new(),
+            bool_slots:      HashMap::new(),
             selection_slots: HashMap::new(),
-            text_slots: HashMap::new(),
-            f32_slots: HashMap::new(),
-            intern_map: HashMap::new(),
-            next_id: 0,
+            text_slots:      HashMap::new(),
+            f32_slots:       HashMap::new(),
+            intern_map:      HashMap::new(),
+            next_id:         0,
         }
     }
 
@@ -197,26 +194,32 @@ pub struct ChangeWriter {
 /// it without cloning or comparing it. Dropping all slot/writer capabilities
 /// reclaims it; an old writer never targets a successor form.
 pub struct ValueSlot<T: 'static> {
-    owner: Rc<RefCell<ChangeStoreInner>>,
+    owner:   Rc<RefCell<ChangeStoreInner>>,
     pending: Rc<RefCell<Option<T>>>,
 }
 
 impl<T: 'static> ValueSlot<T> {
     /// Share this slot's limited, single-threaded emission capability.
     pub fn writer(&self) -> ValueWriter<T> {
-        ValueWriter { owner: Rc::clone(&self.owner), pending: Rc::clone(&self.pending) }
+        ValueWriter {
+            owner:   Rc::clone(&self.owner),
+            pending: Rc::clone(&self.pending),
+        }
     }
 }
 
 /// An owned-value emission sink, with no UI/model access or retargeting API.
 pub struct ValueWriter<T: 'static> {
-    owner: Rc<RefCell<ChangeStoreInner>>,
+    owner:   Rc<RefCell<ChangeStoreInner>>,
     pending: Rc<RefCell<Option<T>>>,
 }
 
 impl<T: 'static> Clone for ValueWriter<T> {
     fn clone(&self) -> Self {
-        Self { owner: Rc::clone(&self.owner), pending: Rc::clone(&self.pending) }
+        Self {
+            owner:   Rc::clone(&self.owner),
+            pending: Rc::clone(&self.pending),
+        }
     }
 }
 
@@ -249,8 +252,10 @@ impl std::error::Error for ValueBindingError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
-    use crate::core::theme::Theme;
+    use crate::core::{
+        app::{AppContext, ModalStack, ScreenContext, ScreenStack},
+        theme::Theme,
+    };
     use std::cell::Cell;
 
     fn with_context(test: impl FnOnce(&ScreenContext<'_>)) {
@@ -319,7 +324,11 @@ mod tests {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     form.bind(cx, |values| {
                         assert!(values.take(&first).unwrap().is_none());
-                        if typed { writer.set(9); } else { named.set_bool(key, true); }
+                        if typed {
+                            writer.set(9);
+                        } else {
+                            named.set_bool(key, true);
+                        }
                     });
                 }));
                 assert!(result.is_err());
@@ -334,7 +343,11 @@ mod tests {
     #[test]
     fn typed_payload_storage_is_reclaimed_without_a_form_registry() {
         struct Payload(Rc<Cell<usize>>);
-        impl Drop for Payload { fn drop(&mut self) { self.0.set(self.0.get() + 1); } }
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
         let form = FormBinder::new();
         let drops = Rc::new(Cell::new(0));
         let slot = form.slot();
@@ -360,10 +373,7 @@ impl ChangeWriter {
     /// Write a bool change. Marks slot dirty.
     pub fn set_bool(&self, key: BindingKey, value: bool) {
         let mut store = self.inner.borrow_mut();
-        let slot = store.bool_slots.entry(key).or_insert(BoolSlot {
-            value: false,
-            dirty: false,
-        });
+        let slot = store.bool_slots.entry(key).or_insert(BoolSlot { value: false, dirty: false });
         slot.value = value;
         slot.dirty = true;
     }
@@ -371,10 +381,7 @@ impl ChangeWriter {
     /// Write a selection change. Marks slot dirty.
     pub fn set_selection(&self, key: BindingKey, value: Option<u32>) {
         let mut store = self.inner.borrow_mut();
-        let slot = store.selection_slots.entry(key).or_insert(SelectionSlot {
-            value: None,
-            dirty: false,
-        });
+        let slot = store.selection_slots.entry(key).or_insert(SelectionSlot { value: None, dirty: false });
         slot.value = value;
         slot.dirty = true;
     }
@@ -393,10 +400,7 @@ impl ChangeWriter {
     /// Write an f32 change. Marks slot dirty.
     pub fn set_f32(&self, key: BindingKey, value: f32) {
         let mut store = self.inner.borrow_mut();
-        let slot = store.f32_slots.entry(key).or_insert(F32Slot {
-            value: 0.0,
-            dirty: false,
-        });
+        let slot = store.f32_slots.entry(key).or_insert(F32Slot { value: 0.0, dirty: false });
         slot.value = value;
         slot.dirty = true;
     }
@@ -424,9 +428,7 @@ impl FormBinder {
 
     /// Create a ChangeWriter handle for widget emission.
     pub fn writer(&self) -> ChangeWriter {
-        ChangeWriter {
-            inner: Rc::clone(&self.inner),
-        }
+        ChangeWriter { inner: Rc::clone(&self.inner) }
     }
 
     /// Allocate an empty, independently coalesced owned-value slot (HAL-207).
@@ -435,7 +437,10 @@ impl FormBinder {
     /// receive capability at the composition owner and give only its writer
     /// to the corresponding widget callback.
     pub fn slot<T: 'static>(&self) -> ValueSlot<T> {
-        ValueSlot { owner: Rc::clone(&self.inner), pending: Rc::new(RefCell::new(None)) }
+        ValueSlot {
+            owner:   Rc::clone(&self.inner),
+            pending: Rc::new(RefCell::new(None)),
+        }
     }
 
     /// Execute a binding pass. All sync/take operations occur inside the closure.
@@ -447,7 +452,10 @@ impl FormBinder {
         F: FnOnce(&mut BindingContext<'_>),
     {
         let mut guard = self.inner.borrow_mut();
-        let mut ctx = BindingContext { store: &mut *guard, owner: &self.inner };
+        let mut ctx = BindingContext {
+            store: &mut *guard,
+            owner: &self.inner,
+        };
         f(&mut ctx);
     }
 
@@ -455,10 +463,7 @@ impl FormBinder {
     pub fn set_bool(&mut self, key: &str, value: bool) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
-        let slot = store.bool_slots.entry(binding_key).or_insert(BoolSlot {
-            value: false,
-            dirty: false,
-        });
+        let slot = store.bool_slots.entry(binding_key).or_insert(BoolSlot { value: false, dirty: false });
         slot.value = value;
         slot.dirty = true;
     }
@@ -467,13 +472,7 @@ impl FormBinder {
     pub fn set_selection(&mut self, key: &str, value: Option<u32>) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
-        let slot = store
-            .selection_slots
-            .entry(binding_key)
-            .or_insert(SelectionSlot {
-                value: None,
-                dirty: false,
-            });
+        let slot = store.selection_slots.entry(binding_key).or_insert(SelectionSlot { value: None, dirty: false });
         slot.value = value;
         slot.dirty = true;
     }
@@ -494,10 +493,7 @@ impl FormBinder {
     pub fn set_f32(&mut self, key: &str, value: f32) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
-        let slot = store.f32_slots.entry(binding_key).or_insert(F32Slot {
-            value: 0.0,
-            dirty: false,
-        });
+        let slot = store.f32_slots.entry(binding_key).or_insert(F32Slot { value: 0.0, dirty: false });
         slot.value = value;
         slot.dirty = true;
     }

@@ -8,10 +8,14 @@
 //   - jump_to_anchor_and_clear → anchor cleared
 //   - No boolean flags exposed to UI / widget code paths
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorResolver, ScrollAnchor};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{
+        math::{Point, Size},
+        scroll_state::{AnchorResolver, ScrollAnchor},
+        widget_tree::NodeId,
+    },
+    widgets::scroll_area::ScrollArea,
+};
 use std::cell::Cell;
 
 // =============================================================================
@@ -19,7 +23,7 @@ use std::cell::Cell;
 // =============================================================================
 
 struct TestResolver {
-    position: Point,
+    position:   Point,
     call_count: Cell<usize>,
 }
 
@@ -69,10 +73,7 @@ fn jump_to_anchor_and_keep_preserves_anchor() {
     let jumped = scroll_area.jump_to_anchor_and_keep(&resolver);
 
     assert!(jumped, "Should have jumped");
-    assert!(
-        scroll_area.has_anchor(),
-        "Anchor must be preserved after jump_to_anchor_and_keep"
-    );
+    assert!(scroll_area.has_anchor(), "Anchor must be preserved after jump_to_anchor_and_keep");
 }
 
 // =============================================================================
@@ -97,10 +98,7 @@ fn jump_to_anchor_and_clear_clears_anchor() {
     let jumped = scroll_area.jump_to_anchor_and_clear(&resolver);
 
     assert!(jumped, "Should have jumped");
-    assert!(
-        !scroll_area.has_anchor(),
-        "Anchor must be cleared after jump_to_anchor_and_clear"
-    );
+    assert!(!scroll_area.has_anchor(), "Anchor must be cleared after jump_to_anchor_and_clear");
 }
 
 // =============================================================================
@@ -121,11 +119,7 @@ fn jump_to_anchor_and_keep_resolver_called_once() {
     scroll_area.jump_to_anchor_and_keep(&resolver);
 
     // INV-ANCHOR-COMMIT-4 (inherited): Resolver called exactly once
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "Resolver must be called exactly once"
-    );
+    assert_eq!(resolver.call_count(), 1, "Resolver must be called exactly once");
 }
 
 // =============================================================================
@@ -146,11 +140,7 @@ fn jump_to_anchor_and_clear_resolver_called_once() {
     scroll_area.jump_to_anchor_and_clear(&resolver);
 
     // INV-ANCHOR-COMMIT-4 (inherited): Resolver called exactly once
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "Resolver must be called exactly once"
-    );
+    assert_eq!(resolver.call_count(), 1, "Resolver must be called exactly once");
 }
 
 // =============================================================================
@@ -174,10 +164,7 @@ fn jump_to_anchor_and_keep_offset_correct() {
 
     // Expected: 500 - 50 = 450 (same as Stage 7)
     let offset = scroll_area.logical_offset();
-    assert_eq!(
-        offset.y, 450.0,
-        "Offset must be anchor_y - viewport_offset = 500 - 50 = 450"
-    );
+    assert_eq!(offset.y, 450.0, "Offset must be anchor_y - viewport_offset = 500 - 50 = 450");
 }
 
 // =============================================================================
@@ -201,10 +188,7 @@ fn jump_to_anchor_and_clear_offset_correct() {
 
     // Expected: 500 - 50 = 450 (same as Stage 7)
     let offset = scroll_area.logical_offset();
-    assert_eq!(
-        offset.y, 450.0,
-        "Offset must be anchor_y - viewport_offset = 500 - 50 = 450"
-    );
+    assert_eq!(offset.y, 450.0, "Offset must be anchor_y - viewport_offset = 500 - 50 = 450");
 }
 
 // =============================================================================
@@ -227,11 +211,7 @@ fn jump_to_anchor_and_keep_no_anchor_noop() {
     let jumped = scroll_area.jump_to_anchor_and_keep(&resolver);
 
     assert!(!jumped, "Should not jump without anchor");
-    assert_eq!(
-        scroll_area.logical_offset().y,
-        offset_before,
-        "Offset must not change"
-    );
+    assert_eq!(scroll_area.logical_offset().y, offset_before, "Offset must not change");
     assert_eq!(resolver.call_count(), 0, "Resolver must not be called");
 }
 
@@ -255,10 +235,6 @@ fn jump_to_anchor_and_clear_no_anchor_noop() {
     let jumped = scroll_area.jump_to_anchor_and_clear(&resolver);
 
     assert!(!jumped, "Should not jump without anchor");
-    assert_eq!(
-        scroll_area.logical_offset().y,
-        offset_before,
-        "Offset must not change"
-    );
+    assert_eq!(scroll_area.logical_offset().y, offset_before, "Offset must not change");
     assert_eq!(resolver.call_count(), 0, "Resolver must not be called");
 }

@@ -56,9 +56,9 @@ pub mod label;
 pub mod linear_gauge;
 pub mod list;
 pub mod list_view;
+pub mod markdown;
 pub mod menu_bar;
 pub mod menu_surface;
-pub mod markdown;
 pub mod navigator;
 pub mod node_flow_surface;
 pub mod notification_log;
@@ -108,9 +108,7 @@ pub mod trigger_chrome;
 
 // SPEC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
-pub use aligned_order_book::{
-    AlignedOrderBook, AlignedOrderBookRowLayout, AlignedOrderBookSelection,
-};
+pub use aligned_order_book::{AlignedOrderBook, AlignedOrderBookRowLayout, AlignedOrderBookSelection};
 pub use auxiliary_text::AuxiliaryText;
 
 // Experimental layout exclusion flow container.
@@ -124,14 +122,10 @@ pub use combo_box::{ComboBox, DisplaySelectionError, GroupedProjectionError, Opt
 
 // Compact paint-only data readouts.
 pub use readout::{
-    KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, ReadoutTextOverflow,
-    StatusGrid, StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridTonePresentation,
-    StatusGridWideRow,
+    KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, ReadoutTextOverflow, StatusGrid, StatusGridCell, StatusGridMetric, StatusGridTone,
+    StatusGridTonePresentation, StatusGridWideRow,
 };
-pub use section_surfaces::{
-    DisclosureSectionHeader, SectionBandHeader, SectionBandLevel, SectionBandMarker,
-    SectionMetaHeader,
-};
+pub use section_surfaces::{DisclosureSectionHeader, SectionBandHeader, SectionBandLevel, SectionBandMarker, SectionMetaHeader};
 
 // SPEC-HAL-187/188: ListView (TabularSubstrate consumer)
 pub use list_view::ListView;
@@ -142,9 +136,7 @@ pub use tab_bar::{TabBar, TabId};
 // SPEC-HAL-333 Rev 4: MenuBar (in-window menu bar) + concrete InWindowMenuHost bridge.
 // DismissPolicy stays module-scoped: core/overlay_root.rs owns a different
 // type of the same name (SPEC-HAL-127).
-pub use menu_bar::{
-    BarTitle, InWindowMenuHost, MenuBar, MenuBarMailbox, MenuBarPolicy, OpenTrigger,
-};
+pub use menu_bar::{BarTitle, InWindowMenuHost, MenuBar, MenuBarMailbox, MenuBarPolicy, OpenTrigger};
 
 // SPEC-HAL-294: externally-owned node-flow editor Widget adapter.
 pub use node_flow_surface::{NodeFlowSurface, NodeFlowSurfaceBinding};

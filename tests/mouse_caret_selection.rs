@@ -4,9 +4,7 @@
 
 #![allow(non_snake_case)]
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, hit_test_click, hit_test_x_y,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, hit_test_click, hit_test_x_y};
 
 // ============================================================================
 // Helpers
@@ -45,24 +43,12 @@ fn make_multiline_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 /// Simulate a single click (no modifiers) using hit_test_click.
-fn click_no_modifier(
-    x: f32,
-    y: f32,
-    boundaries: &[ClusterBoundary],
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-) {
+fn click_no_modifier(x: f32, y: f32, boundaries: &[ClusterBoundary], cursor: &mut TextCursor, selection: &mut Selection) {
     hit_test_click(cursor, selection, boundaries, x, y);
 }
 
 /// Simulate a shift+click: anchor stays, head moves to clicked position.
-fn click_shift(
-    x: f32,
-    y: f32,
-    boundaries: &[ClusterBoundary],
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-) {
+fn click_shift(x: f32, y: f32, boundaries: &[ClusterBoundary], cursor: &mut TextCursor, selection: &mut Selection) {
     let hit_pos = hit_test_x_y(boundaries, x, y);
     cursor.pos = hit_pos;
     cursor.preferred_x = None; // Mouse click clears preferred_x
@@ -90,11 +76,7 @@ fn single_click_places_caret_at_resolved_boundary_SPEC_107_7_6() {
 
     // cursor.pos must be a valid boundary byte_start
     let is_valid = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-    assert!(
-        is_valid,
-        "SPEC-HAL-107 §7.6: cursor.pos {} must be a valid boundary byte_start",
-        cursor.pos
-    );
+    assert!(is_valid, "SPEC-HAL-107 §7.6: cursor.pos {} must be a valid boundary byte_start", cursor.pos);
 }
 
 #[test]
@@ -115,12 +97,7 @@ fn single_click_collapses_selection_SPEC_107_7_6() {
     click_no_modifier(15.0, 0.0, &boundaries, &mut cursor, &mut selection);
 
     // Selection must be collapsed
-    assert!(
-        selection.is_empty(),
-        "SPEC-HAL-107 §7.6: Single click must collapse selection. anchor={}, head={}",
-        selection.anchor,
-        selection.head
-    );
+    assert!(selection.is_empty(), "SPEC-HAL-107 §7.6: Single click must collapse selection. anchor={}, head={}", selection.anchor, selection.head);
 }
 
 #[test]
@@ -137,14 +114,8 @@ fn single_click_anchor_equals_head_equals_caret_SPEC_107_7_6() {
     click_no_modifier(35.0, 0.0, &boundaries, &mut cursor, &mut selection);
 
     // All three must be equal
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "SPEC-HAL-107 §7.6: anchor must equal cursor.pos after single click"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "SPEC-HAL-107 §7.6: head must equal cursor.pos after single click"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "SPEC-HAL-107 §7.6: anchor must equal cursor.pos after single click");
+    assert_eq!(selection.head, cursor.pos, "SPEC-HAL-107 §7.6: head must equal cursor.pos after single click");
 }
 
 #[test]
@@ -171,10 +142,7 @@ fn single_click_updates_preferred_x_from_click_SPEC_107_7_6() {
     // Most editors clear preferred_x on mouse click (option c), since horizontal
     // intent only matters for keyboard vertical movement. Let's verify the current
     // behavior is at least consistent (cleared).
-    assert!(
-        cursor.preferred_x.is_none(),
-        "SPEC-HAL-107 §7.6: Mouse click should clear preferred_x (current behavior)"
-    );
+    assert!(cursor.preferred_x.is_none(), "SPEC-HAL-107 §7.6: Mouse click should clear preferred_x (current behavior)");
 }
 
 // ============================================================================
@@ -220,16 +188,10 @@ fn shift_click_extends_selection_to_clicked_position_SPEC_107_7_6() {
     click_shift(35.0, 0.0, &boundaries, &mut cursor, &mut selection);
 
     // Head should have moved to clicked position
-    assert_eq!(
-        selection.head, cursor.pos,
-        "SPEC-HAL-107 §7.6: head must follow cursor to clicked position"
-    );
+    assert_eq!(selection.head, cursor.pos, "SPEC-HAL-107 §7.6: head must follow cursor to clicked position");
 
     // Selection should be non-empty (anchor=1, head=~3)
-    assert!(
-        !selection.is_empty(),
-        "SPEC-HAL-107 §7.6: Selection must be non-empty after Shift+click"
-    );
+    assert!(!selection.is_empty(), "SPEC-HAL-107 §7.6: Selection must be non-empty after Shift+click");
 }
 
 #[test]
@@ -251,19 +213,10 @@ fn shift_click_direction_reversal_preserves_anchor_SPEC_107_7_6() {
     click_shift(15.0, 0.0, &boundaries, &mut cursor, &mut selection);
 
     // Anchor must STILL be at original position (5)
-    assert_eq!(
-        selection.anchor, 5,
-        "SPEC-HAL-107 §7.6: Direction reversal must preserve anchor at 5, got {}",
-        selection.anchor
-    );
+    assert_eq!(selection.anchor, 5, "SPEC-HAL-107 §7.6: Direction reversal must preserve anchor at 5, got {}", selection.anchor);
 
     // Head should now be left of anchor
-    assert!(
-        selection.head < selection.anchor,
-        "SPEC-HAL-107 §7.6: After reversal, head ({}) should be left of anchor ({})",
-        selection.head,
-        selection.anchor
-    );
+    assert!(selection.head < selection.anchor, "SPEC-HAL-107 §7.6: After reversal, head ({}) should be left of anchor ({})", selection.head, selection.anchor);
 }
 
 #[test]
@@ -283,10 +236,7 @@ fn shift_click_updates_preferred_x_from_click_SPEC_107_7_6() {
 
     // Like single click, mouse operations typically clear preferred_x
     // Horizontal intent is keyboard-specific behavior
-    assert!(
-        cursor.preferred_x.is_none(),
-        "SPEC-HAL-107 §7.6: Shift+click should clear preferred_x (current behavior)"
-    );
+    assert!(cursor.preferred_x.is_none(), "SPEC-HAL-107 §7.6: Shift+click should clear preferred_x (current behavior)");
 }
 
 // ============================================================================
@@ -313,11 +263,7 @@ fn click_on_empty_line_lands_at_line_start_SPEC_107_7_6() {
     click_no_modifier(50.0, 30.0, &boundaries, &mut cursor, &mut selection);
 
     // Should land at line 1 start (byte 6 = the newline character on empty line)
-    assert_eq!(
-        cursor.pos, 6,
-        "SPEC-HAL-107 §7.6: Click on empty line must land at line start (byte 6), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 6, "SPEC-HAL-107 §7.6: Click on empty line must land at line start (byte 6), got {}", cursor.pos);
 }
 
 #[test]
@@ -340,11 +286,7 @@ fn shift_click_on_empty_line_includes_empty_line_in_selection_SPEC_107_7_6() {
 
     // Selection should span from anchor (2) to empty line (6)
     assert_eq!(selection.anchor, 2, "Anchor should remain at 2");
-    assert_eq!(
-        selection.head, 6,
-        "SPEC-HAL-107 §7.6: Shift+click on empty line should include it. head={}, expected 6",
-        selection.head
-    );
+    assert_eq!(selection.head, 6, "SPEC-HAL-107 §7.6: Shift+click on empty line should include it. head={}, expected 6", selection.head);
 
     // Selection is non-empty and includes the empty line
     assert!(!selection.is_empty(), "Selection must be non-empty");
@@ -367,17 +309,11 @@ fn click_on_empty_line_no_phantom_horizontal_carryover_SPEC_107_7_6() {
     click_no_modifier(50.0, 30.0, &boundaries, &mut cursor, &mut selection);
 
     // Verify we landed on line 1 (empty line)
-    let boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == cursor.pos)
-        .unwrap();
+    let boundary = boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap();
     assert_eq!(boundary.line_index, 1, "Should land on line 1");
 
     // The x_logical of the landing position should be 0 (line start)
-    assert_eq!(
-        boundary.x_logical, 0.0,
-        "SPEC-HAL-107 §7.6: Empty line click must land at x=0, no phantom horizontal carryover"
-    );
+    assert_eq!(boundary.x_logical, 0.0, "SPEC-HAL-107 §7.6: Empty line click must land at x=0, no phantom horizontal carryover");
 }
 
 // ============================================================================
@@ -398,14 +334,8 @@ fn click_above_first_line_clamps_to_document_start_SPEC_107_7_6() {
     click_no_modifier(25.0, -5.0, &boundaries, &mut cursor, &mut selection);
 
     // Should clamp to line 0
-    let boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == cursor.pos)
-        .unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "SPEC-HAL-107 §7.6: Click above first line must clamp to line 0"
-    );
+    let boundary = boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap();
+    assert_eq!(boundary.line_index, 0, "SPEC-HAL-107 §7.6: Click above first line must clamp to line 0");
 }
 
 #[test]
@@ -423,15 +353,8 @@ fn click_below_last_line_clamps_to_document_end_SPEC_107_7_6() {
     click_no_modifier(25.0, 100.0, &boundaries, &mut cursor, &mut selection);
 
     // Should clamp to last line
-    let boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == cursor.pos)
-        .unwrap();
-    assert_eq!(
-        boundary.line_index, max_line,
-        "SPEC-HAL-107 §7.6: Click below last line must clamp to last line ({}), got {}",
-        max_line, boundary.line_index
-    );
+    let boundary = boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap();
+    assert_eq!(boundary.line_index, max_line, "SPEC-HAL-107 §7.6: Click below last line must clamp to last line ({}), got {}", max_line, boundary.line_index);
 }
 
 #[test]
@@ -452,14 +375,8 @@ fn shift_click_above_first_line_extends_to_document_start_SPEC_107_7_6() {
     assert_eq!(selection.anchor, 8, "Anchor must remain at 8");
 
     // Head should be on line 0 (clamped from above)
-    let boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == selection.head)
-        .unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "SPEC-HAL-107 §7.6: Shift+click above first line must extend to line 0"
-    );
+    let boundary = boundaries.iter().find(|b| b.byte_start == selection.head).unwrap();
+    assert_eq!(boundary.line_index, 0, "SPEC-HAL-107 §7.6: Shift+click above first line must extend to line 0");
 }
 
 #[test]
@@ -481,14 +398,8 @@ fn shift_click_below_last_line_extends_to_document_end_SPEC_107_7_6() {
     assert_eq!(selection.anchor, 2, "Anchor must remain at 2");
 
     // Head should be on last line (clamped from below)
-    let boundary = boundaries
-        .iter()
-        .find(|b| b.byte_start == selection.head)
-        .unwrap();
-    assert_eq!(
-        boundary.line_index, max_line,
-        "SPEC-HAL-107 §7.6: Shift+click below last line must extend to last line"
-    );
+    let boundary = boundaries.iter().find(|b| b.byte_start == selection.head).unwrap();
+    assert_eq!(boundary.line_index, max_line, "SPEC-HAL-107 §7.6: Shift+click below last line must extend to last line");
 }
 
 // ============================================================================
@@ -515,18 +426,9 @@ fn clicking_same_position_twice_is_idempotent_SPEC_107_7_6() {
     click_no_modifier(35.0, 0.0, &boundaries, &mut cursor, &mut selection);
 
     // Result must be identical
-    assert_eq!(
-        cursor.pos, pos_after_first,
-        "SPEC-HAL-107 §7.6: Repeated click must be idempotent (cursor.pos)"
-    );
-    assert_eq!(
-        selection.anchor, anchor_after_first,
-        "SPEC-HAL-107 §7.6: Repeated click must be idempotent (anchor)"
-    );
-    assert_eq!(
-        selection.head, head_after_first,
-        "SPEC-HAL-107 §7.6: Repeated click must be idempotent (head)"
-    );
+    assert_eq!(cursor.pos, pos_after_first, "SPEC-HAL-107 §7.6: Repeated click must be idempotent (cursor.pos)");
+    assert_eq!(selection.anchor, anchor_after_first, "SPEC-HAL-107 §7.6: Repeated click must be idempotent (anchor)");
+    assert_eq!(selection.head, head_after_first, "SPEC-HAL-107 §7.6: Repeated click must be idempotent (head)");
 }
 
 #[test]
@@ -545,14 +447,8 @@ fn repeated_clicks_no_anchor_drift_SPEC_107_7_6() {
     }
 
     // Anchor should equal head and cursor.pos (collapsed selection)
-    assert_eq!(
-        selection.anchor, selection.head,
-        "SPEC-HAL-107 §7.6: No anchor drift after repeated clicks"
-    );
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "SPEC-HAL-107 §7.6: anchor must equal cursor.pos after repeated clicks"
-    );
+    assert_eq!(selection.anchor, selection.head, "SPEC-HAL-107 §7.6: No anchor drift after repeated clicks");
+    assert_eq!(selection.anchor, cursor.pos, "SPEC-HAL-107 §7.6: anchor must equal cursor.pos after repeated clicks");
 }
 
 #[test]
@@ -572,8 +468,5 @@ fn repeated_clicks_no_preferred_x_corruption_SPEC_107_7_6() {
     }
 
     // preferred_x should be consistently None after mouse clicks
-    assert!(
-        cursor.preferred_x.is_none(),
-        "SPEC-HAL-107 §7.6: preferred_x should be None after repeated clicks (no corruption)"
-    );
+    assert!(cursor.preferred_x.is_none(), "SPEC-HAL-107 §7.6: preferred_x should be None after repeated clicks (no corruption)");
 }

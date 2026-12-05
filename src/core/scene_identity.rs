@@ -17,18 +17,18 @@
 /// Uniqueness is enforced per frame in debug builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneNodeKey {
-    leaf: u64,
+    leaf:       u64,
     occurrence: u64,
-    anonymous: bool,
+    anonymous:  bool,
 }
 
 impl SceneNodeKey {
     /// Create a key from a u64 value.
     pub const fn new(value: u64) -> Self {
         Self {
-            leaf: value,
+            leaf:       value,
             occurrence: 0,
-            anonymous: false,
+            anonymous:  false,
         }
     }
 

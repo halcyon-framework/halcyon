@@ -1,40 +1,42 @@
 #![cfg(target_os = "macos")]
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::io::Write;
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io::Write,
+    rc::Rc,
+};
 
-use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained, runtime::AnyObject, sel};
 use objc2_app_kit::{
-    NSAlternateKeyMask, NSApplication, NSBackspaceCharacter, NSCarriageReturnCharacter,
-    NSCommandKeyMask, NSControlKeyMask, NSControlStateValueMixed, NSControlStateValueOff,
-    NSControlStateValueOn,
-    NSDeleteCharacter, NSDownArrowFunctionKey, NSEndFunctionKey, NSEventModifierFlags,
-    NSF1FunctionKey, NSF2FunctionKey, NSF3FunctionKey, NSF4FunctionKey, NSF5FunctionKey,
-    NSF6FunctionKey, NSF7FunctionKey, NSF8FunctionKey, NSF9FunctionKey, NSF10FunctionKey,
-    NSF11FunctionKey, NSF12FunctionKey, NSHomeFunctionKey, NSLeftArrowFunctionKey, NSMenu,
-    NSMenuItem, NSPageDownFunctionKey, NSPageUpFunctionKey, NSRightArrowFunctionKey,
-    NSShiftKeyMask, NSTabCharacter, NSUpArrowFunctionKey,
+    NSAlternateKeyMask, NSApplication, NSBackspaceCharacter, NSCarriageReturnCharacter, NSCommandKeyMask, NSControlKeyMask, NSControlStateValueMixed,
+    NSControlStateValueOff, NSControlStateValueOn, NSDeleteCharacter, NSDownArrowFunctionKey, NSEndFunctionKey, NSEventModifierFlags, NSF1FunctionKey,
+    NSF2FunctionKey, NSF3FunctionKey, NSF4FunctionKey, NSF5FunctionKey, NSF6FunctionKey, NSF7FunctionKey, NSF8FunctionKey, NSF9FunctionKey, NSF10FunctionKey,
+    NSF11FunctionKey, NSF12FunctionKey, NSHomeFunctionKey, NSLeftArrowFunctionKey, NSMenu, NSMenuItem, NSPageDownFunctionKey, NSPageUpFunctionKey,
+    NSRightArrowFunctionKey, NSShiftKeyMask, NSTabCharacter, NSUpArrowFunctionKey,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSProcessInfo, NSString};
 
-use crate::core::app::UiWakeHandle;
-use crate::core::event::{BindingKey, KeyCode, Modifiers};
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_model::{MenuActivation, MenuModel};
-use crate::platform::menu_host::MenuHost;
-use crate::runtime::actions::{ActionMark, ActionRegistry, Shortcut};
+use crate::{
+    core::{
+        app::UiWakeHandle,
+        event::{BindingKey, KeyCode, Modifiers},
+    },
+    model::{
+        menu_item::{MenuItem, MenuItemId},
+        menu_model::{MenuActivation, MenuModel},
+    },
+    platform::menu_host::MenuHost,
+    runtime::actions::{ActionMark, ActionRegistry, Shortcut},
+};
 
 const ESCAPE_KEY_EQUIVALENT: u32 = 0x001b;
 
 #[derive(Clone)]
 struct MenuTargetIvars {
     activations: Rc<RefCell<Vec<MenuActivation>>>,
-    installed: Rc<RefCell<HashMap<isize, MenuActivation>>>,
-    roles: Rc<ApplicationRoles>,
+    installed:   Rc<RefCell<HashMap<isize, MenuActivation>>>,
+    roles:       Rc<ApplicationRoles>,
 }
 
 /// INV-333-QUIT-OWNER/ONCE: this host's bounded main-thread request custody.
@@ -83,10 +85,7 @@ impl ApplicationRoles {
 fn quit_wake_diagnostic(reason: std::fmt::Arguments<'_>) {
     // A broken diagnostic sink cannot unwind across the Objective-C callback
     // or authorize a terminate fallback. The original request remains pending.
-    match writeln!(
-        std::io::stderr().lock(),
-        "INV-333-QUIT-RETURN: native Quit remains pending: {reason}"
-    ) {
+    match writeln!(std::io::stderr().lock(), "INV-333-QUIT-RETURN: native Quit remains pending: {reason}") {
         Ok(()) => {}
         Err(_) => {}
     }
@@ -151,28 +150,25 @@ impl HalcyonMenuTarget {
 }
 
 pub struct MacOsMenuHost {
-    activations: Rc<RefCell<Vec<MenuActivation>>>,
-    installed: Rc<RefCell<HashMap<isize, MenuActivation>>>,
-    next_tag: isize,
+    activations:                Rc<RefCell<Vec<MenuActivation>>>,
+    installed:                  Rc<RefCell<HashMap<isize, MenuActivation>>>,
+    next_tag:                   isize,
     native_equivalents_allowed: bool,
-    roles: Rc<ApplicationRoles>,
-    target: Retained<HalcyonMenuTarget>,
-    items: HashMap<MenuItemId, Retained<NSMenuItem>>,
-    main_menu: Option<Retained<NSMenu>>,
-    application_menu: Option<Retained<NSMenuItem>>,
-    mtm: MainThreadMarker,
+    roles:                      Rc<ApplicationRoles>,
+    target:                     Retained<HalcyonMenuTarget>,
+    items:                      HashMap<MenuItemId, Retained<NSMenuItem>>,
+    main_menu:                  Option<Retained<NSMenu>>,
+    application_menu:           Option<Retained<NSMenuItem>>,
+    mtm:                        MainThreadMarker,
 }
 
 impl MacOsMenuHost {
     pub fn new() -> Self {
-        let mtm =
-            MainThreadMarker::new().expect("MacOsMenuHost must be created on the main thread");
+        let mtm = MainThreadMarker::new().expect("MacOsMenuHost must be created on the main thread");
         let activations = Rc::new(RefCell::new(Vec::new()));
         let installed = Rc::new(RefCell::new(HashMap::new()));
         let roles = Rc::new(ApplicationRoles::new());
-        let target = HalcyonMenuTarget::new(
-            Rc::clone(&activations), Rc::clone(&installed), roles.clone(), mtm,
-        );
+        let target = HalcyonMenuTarget::new(Rc::clone(&activations), Rc::clone(&installed), roles.clone(), mtm);
 
         Self {
             activations,
@@ -188,13 +184,7 @@ impl MacOsMenuHost {
         }
     }
 
-    fn project_title(
-        &mut self,
-        main_menu: &NSMenu,
-        title: &str,
-        items: &[MenuItem],
-        model: &MenuModel,
-    ) {
+    fn project_title(&mut self, main_menu: &NSMenu, title: &str, items: &[MenuItem], model: &MenuModel) {
         let title_item = make_item(title, None, "");
         let submenu = make_menu(title, self.mtm);
         self.project_items(&submenu, items, model);
@@ -202,12 +192,7 @@ impl MacOsMenuHost {
         main_menu.addItem(&title_item);
     }
 
-    fn project_items(
-        &mut self,
-        menu: &NSMenu,
-        items: &[MenuItem],
-        model: &MenuModel,
-    ) {
+    fn project_items(&mut self, menu: &NSMenu, items: &[MenuItem], model: &MenuModel) {
         for item in items {
             match item {
                 MenuItem::Separator => {
@@ -215,11 +200,7 @@ impl MacOsMenuHost {
                     menu.addItem(&separator);
                 }
                 MenuItem::ActionRow {
-                    id,
-                    label,
-                    disabled,
-                    submenu,
-                    ..
+                    id, label, disabled, submenu, ..
                 } => {
                     let menu_item = self.make_product_item(model, *id, label, !*disabled);
 
@@ -236,16 +217,10 @@ impl MacOsMenuHost {
         }
     }
 
-    fn make_product_item(
-        &mut self, model: &MenuModel, id: MenuItemId, label: &str, enabled: bool,
-    ) -> Retained<NSMenuItem> {
+    fn make_product_item(&mut self, model: &MenuModel, id: MenuItemId, label: &str, enabled: bool) -> Retained<NSMenuItem> {
         let bound = model.bound_action(id).is_some();
         let installed = bound.then(|| model.activation_for(id)).flatten();
-        let item = make_item(
-            model.item_label(id).unwrap_or(label),
-            bound.then(|| sel!(halcyonMenuItemActivated:)),
-            "",
-        );
+        let item = make_item(model.item_label(id).unwrap_or(label), bound.then(|| sel!(halcyonMenuItemActivated:)), "");
         unsafe {
             if let Some(activation) = installed {
                 let tag = self.next_tag;
@@ -272,13 +247,7 @@ impl MenuHost for MacOsMenuHost {
         *self.roles.wake.borrow_mut() = wake;
         let main_menu = make_menu("", self.mtm);
         let app = NSApplication::sharedApplication(self.mtm);
-        install_application_menu(
-            &main_menu,
-            &app,
-            &self.target,
-            &mut self.application_menu,
-            self.mtm,
-        );
+        install_application_menu(&main_menu, &app, &self.target, &mut self.application_menu, self.mtm);
         app.setMainMenu(Some(&main_menu));
         self.main_menu = Some(main_menu);
     }
@@ -293,13 +262,7 @@ impl MenuHost for MacOsMenuHost {
 
         let main_menu = make_menu("", self.mtm);
         let app = NSApplication::sharedApplication(self.mtm);
-        install_application_menu(
-            &main_menu,
-            &app,
-            &self.target,
-            &mut self.application_menu,
-            self.mtm,
-        );
+        install_application_menu(&main_menu, &app, &self.target, &mut self.application_menu, self.mtm);
         for title in model.titles() {
             self.project_title(&main_menu, &title.title, &title.items, model);
         }
@@ -338,12 +301,12 @@ impl MenuHost for MacOsMenuHost {
             }
             self.items.insert(id, replacement);
         } else {
-          unsafe {
-            item.setTitle(&NSString::from_str(label));
-            item.setEnabled(state.enabled);
-            item.setHidden(model.item_hidden(id));
-            item.setState(native_mark(model.item_mark(id)));
-          }
+            unsafe {
+                item.setTitle(&NSString::from_str(label));
+                item.setEnabled(state.enabled);
+                item.setHidden(model.item_hidden(id));
+                item.setState(native_mark(model.item_mark(id)));
+            }
         }
     }
 
@@ -360,33 +323,38 @@ impl MenuHost for MacOsMenuHost {
     }
 
     fn sync_bindings(&mut self, model: &MenuModel, registry: &ActionRegistry) {
-        let shortcuts = self.items.keys().filter_map(|&id| {
-            if !self.native_equivalents_allowed || model.activation_for(id).is_none() {
-                return None;
-            }
-            let shortcut = model.item_shortcut(id, registry)?;
-            let modifiers = Modifiers {
-                ctrl: shortcut.ctrl, alt: shortcut.alt, shift: shortcut.shift, meta: shortcut.meta,
-            };
-            // Keep reserved structural/plain input and competing physical
-            // patterns on the ordinary routed path.
-            if !(modifiers.meta || modifiers.ctrl)
-                || !matches!(shortcut.key, BindingKey::Logical(KeyCode::Character(_)))
-                || registry.binding_registry.has_effective_physical_binding(modifiers)
-            {
-                return None;
-            }
-            Some((id, shortcut_projection(shortcut)?))
-        }).collect::<HashMap<_, _>>();
+        let shortcuts = self
+            .items
+            .keys()
+            .filter_map(|&id| {
+                if !self.native_equivalents_allowed || model.activation_for(id).is_none() {
+                    return None;
+                }
+                let shortcut = model.item_shortcut(id, registry)?;
+                let modifiers = Modifiers {
+                    ctrl:  shortcut.ctrl,
+                    alt:   shortcut.alt,
+                    shift: shortcut.shift,
+                    meta:  shortcut.meta,
+                };
+                // Keep reserved structural/plain input and competing physical
+                // patterns on the ordinary routed path.
+                if !(modifiers.meta || modifiers.ctrl)
+                    || !matches!(shortcut.key, BindingKey::Logical(KeyCode::Character(_)))
+                    || registry.binding_registry.has_effective_physical_binding(modifiers)
+                {
+                    return None;
+                }
+                Some((id, shortcut_projection(shortcut)?))
+            })
+            .collect::<HashMap<_, _>>();
         for (&id, item) in &self.items {
             let shortcut = shortcuts.get(&id).filter(|candidate| {
                 // Multiple installed command instances cannot share a
                 // native equivalent and let AppKit pick the semantic target.
                 shortcuts.values().filter(|other| *other == *candidate).count() == 1
             });
-            let (key, modifiers) = shortcut.map_or(("", NSEventModifierFlags::empty()), |(key, mods)| {
-                (key.as_str(), *mods)
-            });
+            let (key, modifiers) = shortcut.map_or(("", NSEventModifierFlags::empty()), |(key, mods)| (key.as_str(), *mods));
             unsafe { item.setKeyEquivalent(&NSString::from_str(key)) };
             item.setKeyEquivalentModifierMask(modifiers);
         }
@@ -432,7 +400,9 @@ fn install_application_menu(
         // Preserve the registered standard-role subtree. AppKit menus/items
         // have one parent: detach our item before moving it to the new root.
         if let Some(previous) = unsafe { item.menu() } {
-            unsafe { previous.removeItem(item); }
+            unsafe {
+                previous.removeItem(item);
+            }
         }
         main_menu.addItem(item);
         return;
@@ -450,12 +420,7 @@ fn install_application_menu(
         }
         item
     };
-    app_menu.addItem(&system_role(
-        &format!("About {name}"),
-        sel!(orderFrontStandardAboutPanel:),
-        "",
-        NSEventModifierFlags::empty(),
-    ));
+    app_menu.addItem(&system_role(&format!("About {name}"), sel!(orderFrontStandardAboutPanel:), "", NSEventModifierFlags::empty()));
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let services_menu = make_menu("Services", mtm);
     let services = make_item("Services", None, "");
@@ -464,30 +429,11 @@ fn install_application_menu(
     unsafe {
         app.setServicesMenu(Some(&services_menu));
     }
-    app_menu.addItem(&system_role(
-        &format!("Hide {name}"),
-        sel!(hide:),
-        "h",
-        NSCommandKeyMask,
-    ));
-    app_menu.addItem(&system_role(
-        "Hide Others",
-        sel!(hideOtherApplications:),
-        "h",
-        NSCommandKeyMask | NSAlternateKeyMask,
-    ));
-    app_menu.addItem(&system_role(
-        "Show All",
-        sel!(unhideAllApplications:),
-        "",
-        NSEventModifierFlags::empty(),
-    ));
+    app_menu.addItem(&system_role(&format!("Hide {name}"), sel!(hide:), "h", NSCommandKeyMask));
+    app_menu.addItem(&system_role("Hide Others", sel!(hideOtherApplications:), "h", NSCommandKeyMask | NSAlternateKeyMask));
+    app_menu.addItem(&system_role("Show All", sel!(unhideAllApplications:), "", NSEventModifierFlags::empty()));
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
-    let quit_item = make_item(
-        &format!("Quit {name}"),
-        Some(sel!(halcyonApplicationQuit:)),
-        "q",
-    );
+    let quit_item = make_item(&format!("Quit {name}"), Some(sel!(halcyonApplicationQuit:)), "q");
     quit_item.setKeyEquivalentModifierMask(NSCommandKeyMask);
     unsafe {
         quit_item.setEnabled(true);
@@ -500,16 +446,10 @@ fn install_application_menu(
     *retained = Some(app_menu_item);
 }
 
-fn make_item(
-    title: &str,
-    selector: Option<objc2::runtime::Sel>,
-    key: &str,
-) -> Retained<NSMenuItem> {
+fn make_item(title: &str, selector: Option<objc2::runtime::Sel>, key: &str) -> Retained<NSMenuItem> {
     unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
-            MainThreadMarker::new()
-                .expect("NSMenuItem projection must be built on the main thread")
-                .alloc(),
+            MainThreadMarker::new().expect("NSMenuItem projection must be built on the main thread").alloc(),
             &NSString::from_str(title),
             selector,
             &NSString::from_str(key),
@@ -551,11 +491,11 @@ fn is_macos_reserved_shortcut(shortcut: Shortcut) -> bool {
     matches!(
         shortcut,
         Shortcut {
-            key: BindingKey::Logical(KeyCode::Character('q' | 'Q')),
-            ctrl: false,
-            alt: false,
+            key:   BindingKey::Logical(KeyCode::Character('q' | 'Q')),
+            ctrl:  false,
+            alt:   false,
             shift: false,
-            meta: true,
+            meta:  true,
         }
     )
 }
@@ -606,26 +546,20 @@ mod tests {
         let roles = Rc::new(ApplicationRoles::new());
         let target = MenuTargetIvars {
             activations: Rc::new(RefCell::new(Vec::new())),
-            installed: Rc::new(RefCell::new(HashMap::new())),
-            roles: roles.clone(),
+            installed:   Rc::new(RefCell::new(HashMap::new())),
+            roles:       roles.clone(),
         };
         target.roles.request_quit();
         for _ in 0..64 {
             target.roles.request_quit();
         }
-        assert!(
-            target.activations.borrow().is_empty(),
-            "Quit is not a sentinel MenuItemId"
-        );
+        assert!(target.activations.borrow().is_empty(), "Quit is not a sentinel MenuItemId");
         assert!(roles.take_quit());
         assert!(!roles.take_quit());
         target.roles.request_quit();
         roles.retire();
         target.roles.request_quit();
-        assert!(
-            !roles.take_quit(),
-            "a separately retained native target has no retired authority"
-        );
+        assert!(!roles.take_quit(), "a separately retained native target has no retired authority");
     }
 
     #[test]
@@ -644,17 +578,8 @@ mod tests {
             .next()
             .unwrap();
         assert!(install.contains("install_application_menu"));
-        assert!(
-            !install.contains("self.roles"),
-            "model install/replacement cannot reset the host's pending role"
-        );
-        let callback = source
-            .split("fn halcyon_application_quit(")
-            .nth(1)
-            .unwrap()
-            .split("    }\n")
-            .next()
-            .unwrap();
+        assert!(!install.contains("self.roles"), "model install/replacement cannot reset the host's pending role");
+        let callback = source.split("fn halcyon_application_quit(").nth(1).unwrap().split("    }\n").next().unwrap();
         assert!(callback.contains("self.ivars().roles.request_quit()"));
         assert!(!callback.contains("request_exit") && !callback.contains("terminate:"));
         assert!(roles.take_quit());

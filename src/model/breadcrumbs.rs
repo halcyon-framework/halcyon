@@ -3,8 +3,7 @@
 // Widget retains zero knowledge of emitted values.
 // No persistence, no history, no binding.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use crate::widgets::breadcrumbs::CrumbId;
 

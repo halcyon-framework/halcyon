@@ -11,9 +11,9 @@
 // INV-173-5: No geometry mutation.
 // =============================================================================
 
-use crate::core::math::RectF;
-use crate::widgets::tabular_view::{
-    BodyDomain, Column, ColumnGeometryTable, ColumnModel, GeometryView, RowId, RowModel,
+use crate::{
+    core::math::RectF,
+    widgets::tabular_view::{BodyDomain, Column, ColumnGeometryTable, ColumnModel, GeometryView, RowId, RowModel},
 };
 
 fn setup_geometry() -> (ColumnModel, ColumnGeometryTable) {
@@ -55,16 +55,8 @@ fn test_content_rect_matches_realized_cells() {
 
     assert!(!cells.is_empty());
     for (i, (cell, proj)) in cells.iter().zip(projections.iter()).enumerate() {
-        assert_eq!(
-            proj.content_rect, cell.rect,
-            "content_rect mismatch at index {}",
-            i
-        );
-        assert_eq!(
-            proj.cell_id, cell.cell_id,
-            "cell_id mismatch at index {}",
-            i
-        );
+        assert_eq!(proj.content_rect, cell.rect, "content_rect mismatch at index {}", i);
+        assert_eq!(proj.cell_id, cell.cell_id, "cell_id mismatch at index {}", i);
     }
 }
 
@@ -81,11 +73,7 @@ fn test_content_projection_count() {
     let indices: Vec<usize> = (0..10).collect();
     super::test_realize_sorted(&mut body, view, &indices);
 
-    assert_eq!(
-        body.content_projections().len(),
-        body.realized_cells().len(),
-        "content_projections count must equal realized_cells count"
-    );
+    assert_eq!(body.content_projections().len(), body.realized_cells().len(), "content_projections count must equal realized_cells count");
 }
 
 // =============================================================================
@@ -155,11 +143,7 @@ fn test_teardown_on_scroll_out() {
     let view2 = GeometryView::new(&table, 1);
     super::test_realize_sorted(&mut body, view2, &indices);
 
-    assert_eq!(
-        body.content_projections().len(),
-        0,
-        "scrolled-out rows must produce no projections"
-    );
+    assert_eq!(body.content_projections().len(), 0, "scrolled-out rows must produce no projections");
 }
 
 // =============================================================================

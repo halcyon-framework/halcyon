@@ -8,15 +8,17 @@
 // No UI. No rendering. No geometry. Only semantic engine.
 // =============================================================================
 
-use super::tree_substrate::TreeSubstrate;
-use super::tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId};
+use super::{
+    tree_substrate::TreeSubstrate,
+    tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId},
+};
 
 /// Tree model: substrate + focus + navigation.
 ///
 /// Single-focus only. No selection model.
 pub struct Tree<A: TreeAdapter> {
     substrate: TreeSubstrate<A>,
-    focused: Option<TreeNodeId>,
+    focused:   Option<TreeNodeId>,
 }
 
 impl<A: TreeAdapter> Tree<A> {
@@ -106,8 +108,7 @@ impl<A: TreeAdapter> Tree<A> {
         if let Some(id) = self.focused {
             if self.substrate.is_expanded(id) {
                 // Expanded → collapse.
-                self.substrate
-                    .apply_expansion(TreeExpansionOp::Collapse(id));
+                self.substrate.apply_expansion(TreeExpansionOp::Collapse(id));
                 self.revalidate_focus();
             } else {
                 // Not expanded → move to parent.
@@ -127,8 +128,7 @@ impl<A: TreeAdapter> Tree<A> {
 
     /// Collapse a specific node.
     pub fn collapse(&mut self, id: TreeNodeId) {
-        self.substrate
-            .apply_expansion(TreeExpansionOp::Collapse(id));
+        self.substrate.apply_expansion(TreeExpansionOp::Collapse(id));
         self.revalidate_focus();
     }
 
@@ -140,15 +140,13 @@ impl<A: TreeAdapter> Tree<A> {
 
     /// Expand node and all descendants.
     pub fn expand_all(&mut self, id: TreeNodeId) {
-        self.substrate
-            .apply_expansion(TreeExpansionOp::ExpandAll(id));
+        self.substrate.apply_expansion(TreeExpansionOp::ExpandAll(id));
         self.revalidate_focus();
     }
 
     /// Collapse node and all descendants.
     pub fn collapse_all(&mut self, id: TreeNodeId) {
-        self.substrate
-            .apply_expansion(TreeExpansionOp::CollapseAll(id));
+        self.substrate.apply_expansion(TreeExpansionOp::CollapseAll(id));
         self.revalidate_focus();
     }
 
@@ -267,9 +265,7 @@ impl<A: TreeAdapter> Tree<A> {
             if self.is_ancestor_of(p.node_id, node) {
                 match best {
                     None => best = Some((p.depth as usize, p.node_id)),
-                    Some((d, _)) if (p.depth as usize) > d => {
-                        best = Some((p.depth as usize, p.node_id))
-                    }
+                    Some((d, _)) if (p.depth as usize) > d => best = Some((p.depth as usize, p.node_id)),
                     _ => {}
                 }
             }

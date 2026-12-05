@@ -1,22 +1,22 @@
 // SPEC-HAL-111 Checkbox Widget Tests
 // Tests for the widget shell + input mapping + action emission.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use halcyon::core::event::{
-    Event, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+use halcyon::{
+    core::{
+        event::{Event, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType},
+        layout::Constraints,
+        math::RectF,
+        rect_authority::PaintAuthorityGuard,
+        scene::SceneBuilder,
+        theme::Theme,
+        widget::{LayoutContext, PaintContext, Widget},
+        widget_tree::WidgetTree,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::checkbox::{Checkbox, CheckboxEvent},
 };
-use halcyon::core::layout::Constraints;
-use halcyon::core::math::RectF;
-use halcyon::core::rect_authority::PaintAuthorityGuard;
-use halcyon::core::scene::SceneBuilder;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::widgets::checkbox::{Checkbox, CheckboxEvent};
 
 // ============================================================================
 // Test 1: Widget construction defaults
@@ -37,16 +37,10 @@ fn widget_construction_defaults() {
 #[test]
 fn widget_construction_checked() {
     let checkbox = Checkbox::checked(true);
-    assert!(
-        checkbox.is_checked(),
-        "Should be checked when constructed with checked(true)"
-    );
+    assert!(checkbox.is_checked(), "Should be checked when constructed with checked(true)");
 
     let checkbox2 = Checkbox::checked(false);
-    assert!(
-        !checkbox2.is_checked(),
-        "Should be unchecked when constructed with checked(false)"
-    );
+    assert!(!checkbox2.is_checked(), "Should be unchecked when constructed with checked(false)");
 }
 
 // ============================================================================
@@ -63,8 +57,8 @@ fn layout_height_equals_theme_checkbox_size() {
     let expected_height = theme.geometry.text_field.height;
 
     let constraints = Constraints {
-        min_width: 0.0,
-        max_width: 200.0,
+        min_width:  0.0,
+        max_width:  200.0,
         min_height: 0.0,
         max_height: 100.0,
     };
@@ -72,15 +66,8 @@ fn layout_height_equals_theme_checkbox_size() {
     let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
     let result = checkbox.layout(&mut cx, constraints, &[]);
 
-    assert_eq!(
-        result.size.height, expected_height,
-        "Layout height should equal theme.geometry.text_field.height ({})",
-        expected_height
-    );
-    assert_eq!(
-        result.size.width, constraints.max_width,
-        "Layout width should equal max_width"
-    );
+    assert_eq!(result.size.height, expected_height, "Layout height should equal theme.geometry.text_field.height ({})", expected_height);
+    assert_eq!(result.size.width, constraints.max_width, "Layout width should equal max_width");
 }
 
 #[test]
@@ -92,8 +79,8 @@ fn layout_height_respects_constraints() {
 
     // Constrain height to less than checkbox size
     let constraints = Constraints {
-        min_width: 0.0,
-        max_width: 200.0,
+        min_width:  0.0,
+        max_width:  200.0,
         min_height: 0.0,
         max_height: 10.0, // Less than theme.geometry.checkbox.size (16.0 for Regular)
     };
@@ -101,10 +88,7 @@ fn layout_height_respects_constraints() {
     let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
     let result = checkbox.layout(&mut cx, constraints, &[]);
 
-    assert_eq!(
-        result.size.height, 10.0,
-        "Layout height should be clamped to max_height"
-    );
+    assert_eq!(result.size.height, 10.0, "Layout height should be clamped to max_height");
 }
 
 // ============================================================================
@@ -139,18 +123,12 @@ fn disabled_widget_ignores_all_events() {
     // Activate should be ignored
     let result = checkbox.on_semantic_event(CheckboxEvent::Activate);
     assert_eq!(result, None, "Disabled: Activate should return None");
-    assert!(
-        !checkbox.is_checked(),
-        "Disabled: checked should not change"
-    );
+    assert!(!checkbox.is_checked(), "Disabled: checked should not change");
 
     // FocusGain should be ignored
     let result = checkbox.on_semantic_event(CheckboxEvent::FocusGain);
     assert_eq!(result, None, "Disabled: FocusGain should return None");
-    assert!(
-        !checkbox.is_focused(),
-        "Disabled: focused should not change"
-    );
+    assert!(!checkbox.is_focused(), "Disabled: focused should not change");
 
     // Cancel should be ignored
     let result = checkbox.on_semantic_event(CheckboxEvent::Cancel);
@@ -201,8 +179,7 @@ fn paint_does_not_mutate_state() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
-        std::collections::HashMap::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> = std::collections::HashMap::new();
     let mut overlay_hit_regions = Vec::new();
     let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
@@ -245,8 +222,7 @@ fn paint_does_not_mutate_state_with_focus() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
-        std::collections::HashMap::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> = std::collections::HashMap::new();
     let mut overlay_hit_regions = Vec::new();
     let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
@@ -273,10 +249,7 @@ fn paint_does_not_mutate_state_with_focus() {
     }
 
     let state_after = checkbox.state();
-    assert_eq!(
-        &state_before, state_after,
-        "Paint should not mutate state (focused)"
-    );
+    assert_eq!(&state_before, state_after, "Paint should not mutate state (focused)");
 }
 
 // ============================================================================
@@ -308,24 +281,24 @@ fn emission_path_only_on_toggle() {
 
 fn make_pointer_down(x: f32, y: f32) -> Event {
     Event::Pointer(PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (x, y),
-        local_pos: (x, y),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
+        id:           PointerId::MOUSE,
+        global_pos:   (x, y),
+        local_pos:    (x, y),
+        kind:         PointerEventKind::Down,
+        button:       Some(PointerButton::Primary),
+        modifiers:    Modifiers::default(),
         pointer_type: PointerType::Mouse,
     })
 }
 
 fn make_pointer_up(x: f32, y: f32) -> Event {
     Event::Pointer(PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (x, y),
-        local_pos: (x, y),
-        kind: PointerEventKind::Up,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
+        id:           PointerId::MOUSE,
+        global_pos:   (x, y),
+        local_pos:    (x, y),
+        kind:         PointerEventKind::Up,
+        button:       Some(PointerButton::Primary),
+        modifiers:    Modifiers::default(),
         pointer_type: PointerType::Mouse,
     })
 }
@@ -432,10 +405,7 @@ fn space_toggles_checked_when_focused() {
     // Press Space
     checkbox.handle_event(&make_key_down(KeyCode::Space), rect);
 
-    assert!(
-        checkbox.is_checked(),
-        "Space should toggle checked when focused"
-    );
+    assert!(checkbox.is_checked(), "Space should toggle checked when focused");
 }
 
 #[test]
@@ -449,10 +419,7 @@ fn enter_toggles_checked_when_focused() {
     // Press Enter
     checkbox.handle_event(&make_key_down(KeyCode::Enter), rect);
 
-    assert!(
-        checkbox.is_checked(),
-        "Enter should toggle checked when focused"
-    );
+    assert!(checkbox.is_checked(), "Enter should toggle checked when focused");
 }
 
 #[test]
@@ -485,10 +452,7 @@ fn escape_clears_active_not_checked() {
 
     // Now press down (sets active)
     checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
-    assert!(
-        checkbox.state().active,
-        "Active should be set on pointer down"
-    );
+    assert!(checkbox.state().active, "Active should be set on pointer down");
 
     // Press Escape
     checkbox.handle_event(&make_key_down(KeyCode::Escape), rect);
@@ -510,14 +474,8 @@ fn disabled_checkbox_ignores_pointer() {
 
     let handled = checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
 
-    assert!(
-        !handled,
-        "Disabled checkbox should not handle pointer events"
-    );
-    assert!(
-        !checkbox.is_checked(),
-        "Checked should not change when disabled"
-    );
+    assert!(!handled, "Disabled checkbox should not handle pointer events");
+    assert!(!checkbox.is_checked(), "Checked should not change when disabled");
 }
 
 #[test]
@@ -529,10 +487,7 @@ fn disabled_checkbox_ignores_keyboard() {
 
     let handled = checkbox.handle_event(&make_key_down(KeyCode::Space), rect);
 
-    assert!(
-        !handled,
-        "Disabled checkbox should not handle keyboard events"
-    );
+    assert!(!handled, "Disabled checkbox should not handle keyboard events");
 }
 
 // ============================================================================
@@ -697,8 +652,7 @@ fn paint_does_not_emit() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
-        std::collections::HashMap::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> = std::collections::HashMap::new();
     let mut overlay_hit_regions = Vec::new();
     let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
@@ -758,10 +712,7 @@ fn regression_space_key_activates_checkbox_via_keycode() {
     let handled = checkbox.handle_event(&space_event, rect);
 
     assert!(handled, "Space key should be handled by focused checkbox");
-    assert!(
-        checkbox.is_checked(),
-        "Space should toggle checkbox to checked"
-    );
+    assert!(checkbox.is_checked(), "Space should toggle checkbox to checked");
     assert_eq!(capture.count(), 1, "Should emit exactly once");
     assert_eq!(capture.last(), Some(true), "Should emit true (checked)");
 }
@@ -783,10 +734,6 @@ fn regression_space_and_enter_behave_identically() {
     checkbox_space.handle_event(&make_key_down(KeyCode::Space), rect);
     checkbox_enter.handle_event(&make_key_down(KeyCode::Enter), rect);
 
-    assert_eq!(
-        checkbox_space.is_checked(),
-        checkbox_enter.is_checked(),
-        "Space and Enter should produce identical activation results"
-    );
+    assert_eq!(checkbox_space.is_checked(), checkbox_enter.is_checked(), "Space and Enter should produce identical activation results");
     assert!(checkbox_space.is_checked(), "Both should be checked");
 }

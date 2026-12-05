@@ -3,13 +3,17 @@
 // Internal test that exercises the REAL `process_linked_scroll_intents()` function.
 // This test MUST live in src/tests/ because process_linked_scroll_intents is private.
 
-use crate::core::app::process_linked_scroll_intents;
-use crate::core::math::Point;
-use crate::core::rect_authority::LayoutAuthorityGuard;
-use crate::core::scroll_link::{ScrollIntent, ScrollLinkCoordinator};
-use crate::core::scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::prelude::ScrollArea;
+use crate::{
+    core::{
+        app::process_linked_scroll_intents,
+        math::Point,
+        rect_authority::LayoutAuthorityGuard,
+        scroll_link::{ScrollIntent, ScrollLinkCoordinator},
+        scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    prelude::ScrollArea,
+};
 
 #[test]
 fn test_process_linked_scroll_intents_no_recursive_emission() {
@@ -28,15 +32,11 @@ fn test_process_linked_scroll_intents_no_recursive_emission() {
     let group = ScrollGroupId::new(42);
 
     // Create root ScrollArea
-    let scroll_area_1 = ScrollArea::new(NodeId(1))
-        .with_scroll_group(group)
-        .enable_vertical_scrollbar(true);
+    let scroll_area_1 = ScrollArea::new(NodeId(1)).with_scroll_group(group).enable_vertical_scrollbar(true);
     let root_id = tree.create_root(Box::new(scroll_area_1), None, 0);
 
     // Add second ScrollArea as child (same group)
-    let scroll_area_2 = ScrollArea::new(NodeId(2))
-        .with_scroll_group(group)
-        .enable_vertical_scrollbar(true);
+    let scroll_area_2 = ScrollArea::new(NodeId(2)).with_scroll_group(group).enable_vertical_scrollbar(true);
     tree.add_child(root_id, Box::new(scroll_area_2), None, 0);
 
     // 3. Record token counter BEFORE emitting intent
@@ -44,22 +44,11 @@ fn test_process_linked_scroll_intents_no_recursive_emission() {
 
     // 4. Emit one valid linked anchor intent
     let token = coord.generate_token();
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(100),
-        Point::new(0.0, 50.0),
-        Point::new(0.0, 100.0),
-    );
-    coord.emit_intent(
-        group,
-        ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(100), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
+    coord.emit_intent(group, ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token));
 
     // Verify intent is pending
-    assert_eq!(
-        coord.pending_count(),
-        1,
-        "One intent should be pending before processing"
-    );
+    assert_eq!(coord.pending_count(), 1, "One intent should be pending before processing");
 
     // Record token counter AFTER emitting (before processing)
     let token_after_emit = coord.current_token();
@@ -89,9 +78,5 @@ fn test_process_linked_scroll_intents_no_recursive_emission() {
     );
 
     // C. Verify exactly one token was consumed (the initial emit)
-    assert_eq!(
-        token_after_process,
-        token_before + 1,
-        "Only one token should have been consumed total"
-    );
+    assert_eq!(token_after_process, token_before + 1, "Only one token should have been consumed total");
 }

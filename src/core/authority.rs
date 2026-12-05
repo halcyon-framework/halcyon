@@ -15,11 +15,12 @@
 // - INV-AUTH-NO-SIBLING-READ: No sibling/cousin authority access
 // ============================================================================
 
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
+};
 
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::TreeWidgetId;
+use crate::{core::widget_tree::NodeId, utils::id::TreeWidgetId};
 
 // ============================================================================
 // Step 1: Authority Marker Trait (SPEC-HAL-190 Section 13.1)
@@ -88,7 +89,7 @@ pub struct SealedMarker(());
 /// }
 /// ```
 pub struct Projection<'phase, A: Authority> {
-    inner: &'phase A,
+    inner:   &'phase A,
     /// Private field with no public constructor.
     /// Prevents external construction of Projection.
     _sealed: SealedMarker,
@@ -236,10 +237,7 @@ impl AuthorityRegistry {
 
     /// Check if a node provides a specific authority type.
     pub fn provides(&self, node_id: NodeId, type_id: TypeId) -> bool {
-        self.providers
-            .get(&node_id)
-            .map(|types| types.contains(&type_id))
-            .unwrap_or(false)
+        self.providers.get(&node_id).map(|types| types.contains(&type_id)).unwrap_or(false)
     }
 
     /// Clear all entries (used during full tree rebuild).

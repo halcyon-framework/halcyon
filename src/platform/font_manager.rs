@@ -8,34 +8,31 @@
 //! - Ensuring byte-for-byte consistent input to rustybuzz (shaping) and backends (rasterization)
 //! - Deterministic font resolution and fallback (049)
 
-use crate::core::text_engine::FontFaceBinding;
-use crate::core::text_shaper::TextShaper;
+use crate::core::{text_engine::FontFaceBinding, text_shaper::TextShaper};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Weak},
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogFace {
-    pub binding: FontFaceBinding,
-    pub shaper: Arc<TextShaper>,
+    pub binding:  FontFaceBinding,
+    pub shaper:   Arc<TextShaper>,
     pub resolved: ResolvedFontFace,
 }
 
 /// Immutable manager-created view. No platform handles or mutable registry cross threads.
 #[derive(Debug, Clone, Default)]
 pub struct FontFaceCatalog {
-    faces: Arc<HashMap<u64, CatalogFace>>,
-    families: Arc<HashMap<String, Vec<u64>>>,
+    faces:             Arc<HashMap<u64, CatalogFace>>,
+    families:          Arc<HashMap<String, Vec<u64>>>,
     default_ui_medium: Option<u64>,
-    ui_caption: Option<u64>,
+    ui_caption:        Option<u64>,
 }
 
 impl FontFaceCatalog {
-    pub(crate) fn single(
-        binding: FontFaceBinding,
-        shaper: Arc<TextShaper>,
-        postscript_name: String,
-    ) -> Self {
+    pub(crate) fn single(binding: FontFaceBinding, shaper: Arc<TextShaper>, postscript_name: String) -> Self {
         let id = binding.font_id();
         let family = binding.family_name().to_string();
         let resolved = ResolvedFontFace {
@@ -47,17 +44,10 @@ impl FontFaceCatalog {
             coverage_map: CoverageMap::from_font_data(binding.data()),
         };
         Self {
-            faces: Arc::new(HashMap::from([(
-                id,
-                CatalogFace {
-                    binding,
-                    shaper,
-                    resolved,
-                },
-            )])),
-            families: Arc::new(HashMap::from([(family, vec![id])])),
+            faces:             Arc::new(HashMap::from([(id, CatalogFace { binding, shaper, resolved })])),
+            families:          Arc::new(HashMap::from([(family, vec![id])])),
             default_ui_medium: None,
-            ui_caption: None,
+            ui_caption:        None,
         }
     }
 
@@ -65,40 +55,28 @@ impl FontFaceCatalog {
         &self,
         default_id: u64,
         style: &crate::core::paragraph::TextStyle,
-    ) -> Result<crate::core::text_engine::ResolvedTextStyle, crate::core::text_engine::TextInputError>
-    {
+    ) -> Result<crate::core::text_engine::ResolvedTextStyle, crate::core::text_engine::TextInputError> {
         use crate::core::text_engine::{ResolvedTextStyle, TextBinding, TextInputError};
         style.validate()?;
         let default_family = style.font_family.name().is_empty();
         let family = if default_family {
-            FontFamily::named(
-                self.get(default_id)
-                    .ok_or(TextInputError::FontUnavailable)?
-                    .binding
-                    .family_name(),
-            )
+            FontFamily::named(self.get(default_id).ok_or(TextInputError::FontUnavailable)?.binding.family_name())
         } else {
             style.font_family.to_fm_family()
         };
         let medium = match &family {
-            FontFamily::Named(primary) if default_family && style.weight == FontWeight::Medium && !style.italic => {
-                self.find(primary, FontWeight::Medium, false)
-                    .filter(|face| face.weight == FontWeight::Medium)
-                    .or_else(|| self.default_ui_medium.and_then(|id| self.get(id))
-                        .map(|face| face.resolved.clone()))
-            }
+            FontFamily::Named(primary) if default_family && style.weight == FontWeight::Medium && !style.italic => self
+                .find(primary, FontWeight::Medium, false)
+                .filter(|face| face.weight == FontWeight::Medium)
+                .or_else(|| self.default_ui_medium.and_then(|id| self.get(id)).map(|face| face.resolved.clone())),
             _ => None,
         };
-        let resolved = medium.or_else(|| {
-            crate::platform::font_resolver::FontResolver::with_catalog(self)
-                .resolve(&FontStack::single(family), style.weight, style.italic)
-        })
+        let resolved = medium
+            .or_else(|| crate::platform::font_resolver::FontResolver::with_catalog(self).resolve(&FontStack::single(family), style.weight, style.italic))
             .ok_or(TextInputError::FontUnavailable)?;
-        let face = self
-            .get(resolved.font_id)
-            .ok_or(TextInputError::FontUnavailable)?;
+        let face = self.get(resolved.font_id).ok_or(TextInputError::FontUnavailable)?;
         Ok(ResolvedTextStyle {
-            binding: TextBinding::new(face.binding.clone(), style.cluster_gap),
+            binding:   TextBinding::new(face.binding.clone(), style.cluster_gap),
             font_size: style.font_size,
         })
     }
@@ -119,10 +97,7 @@ impl FontFaceCatalog {
         self.ui_caption == Some(id)
     }
 
-    pub(crate) fn ui_caption_binding(
-        &self,
-        gap: crate::core::text_shaper::ClusterGap,
-    ) -> Option<crate::core::text_engine::TextBinding> {
+    pub(crate) fn ui_caption_binding(&self, gap: crate::core::text_shaper::ClusterGap) -> Option<crate::core::text_engine::TextBinding> {
         let face = self.get(self.ui_caption?)?;
         Some(crate::core::text_engine::TextBinding::new(face.binding.clone(), gap))
     }
@@ -136,23 +111,13 @@ impl FontFaceCatalog {
         Arc::downgrade(&self.faces)
     }
 
-    pub(crate) fn find(
-        &self,
-        family: &str,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<ResolvedFontFace> {
+    pub(crate) fn find(&self, family: &str, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         let ids = self.families.get(family)?;
         ids.iter()
             .filter(|&&id| !self.is_default_ui_medium(id) && !self.is_ui_caption(id))
             .filter_map(|id| self.faces.get(id))
             .filter(|face| face.resolved.italic == italic)
-            .min_by_key(|face| {
-                (
-                    (face.resolved.weight.to_value() as i32 - weight.to_value() as i32).abs(),
-                    face.resolved.font_id,
-                )
-            })
+            .min_by_key(|face| ((face.resolved.weight.to_value() as i32 - weight.to_value() as i32).abs(), face.resolved.font_id))
             .map(|face| face.resolved.clone())
     }
 }
@@ -285,11 +250,7 @@ pub struct FontDescriptor {
 impl FontDescriptor {
     /// Create a new font descriptor.
     pub fn new(family: FontFamily, weight: FontWeight, italic: bool) -> Self {
-        Self {
-            family,
-            weight,
-            italic,
-        }
+        Self { family, weight, italic }
     }
 }
 
@@ -382,7 +343,7 @@ pub struct FontCollection {
     /// Family name
     pub family: String,
     /// Faces in this collection
-    pub faces: Vec<FontAsset>,
+    pub faces:  Vec<FontAsset>,
 }
 
 impl FontCollection {
@@ -390,7 +351,7 @@ impl FontCollection {
     pub fn new(family: impl Into<String>) -> Self {
         Self {
             family: family.into(),
-            faces: Vec::new(),
+            faces:  Vec::new(),
         }
     }
 
@@ -406,11 +367,11 @@ pub struct FontAsset {
     /// Font family name (e.g., "Inter", "Noto Sans")
     pub family_name: String,
     /// Font weight
-    pub weight: FontWeight,
+    pub weight:      FontWeight,
     /// Whether the font is italic
-    pub italic: bool,
+    pub italic:      bool,
     /// Raw font file data (TTF/OTF)
-    pub data: Arc<Vec<u8>>,
+    pub data:        Arc<Vec<u8>>,
 }
 
 /// Platform-specific font handle for rasterization.
@@ -459,25 +420,25 @@ impl std::fmt::Debug for PlatformFontHandle {
 #[derive(Debug)]
 pub struct LoadedFontFace {
     /// Stable font identifier (hash of family, weight, italic, SHA-256 of data)
-    pub font_id: u64,
+    pub font_id:         u64,
     /// Font family name
-    pub family_name: String,
+    pub family_name:     String,
     /// PostScript name from the font
     pub postscript_name: String,
     /// Font weight
-    pub weight: FontWeight,
+    pub weight:          FontWeight,
     /// Whether the font is italic
-    pub italic: bool,
+    pub italic:          bool,
     /// Raw font data (shared with shaper)
-    pub data: Arc<Vec<u8>>,
+    pub data:            Arc<Vec<u8>>,
     /// Font design units per em
-    pub units_per_em: u16,
+    pub units_per_em:    u16,
     /// Unified text shaper (rustybuzz)
-    pub shaper: Arc<TextShaper>,
+    pub shaper:          Arc<TextShaper>,
     /// Platform-specific handle for rasterization
     pub platform_handle: PlatformFontHandle,
     /// Unicode coverage map for fallback resolution (SPEC-049)
-    pub coverage_map: CoverageMap,
+    pub coverage_map:    CoverageMap,
 }
 
 /// Lightweight resolved font face returned by FontResolver (SPEC-049 §4.4).
@@ -487,29 +448,29 @@ pub struct LoadedFontFace {
 #[derive(Debug, Clone)]
 pub struct ResolvedFontFace {
     /// Stable font identifier
-    pub font_id: u64,
+    pub font_id:         u64,
     /// Font family name
-    pub family_name: String,
+    pub family_name:     String,
     /// PostScript name from the font
     pub postscript_name: String,
     /// Font weight
-    pub weight: FontWeight,
+    pub weight:          FontWeight,
     /// Whether the font is italic
-    pub italic: bool,
+    pub italic:          bool,
     /// Unicode coverage map for fallback decisions
-    pub coverage_map: CoverageMap,
+    pub coverage_map:    CoverageMap,
 }
 
 impl ResolvedFontFace {
     /// Create a ResolvedFontFace from a LoadedFontFace.
     pub fn from_loaded(face: &LoadedFontFace) -> Self {
         Self {
-            font_id: face.font_id,
-            family_name: face.family_name.clone(),
+            font_id:         face.font_id,
+            family_name:     face.family_name.clone(),
             postscript_name: face.postscript_name.clone(),
-            weight: face.weight,
-            italic: face.italic,
-            coverage_map: face.coverage_map.clone(),
+            weight:          face.weight,
+            italic:          face.italic,
+            coverage_map:    face.coverage_map.clone(),
         }
     }
 
@@ -548,23 +509,22 @@ impl LoadedFontFace {
 #[derive(Debug, Default, Clone)]
 pub struct FontManager {
     /// Loaded fonts by font_id
-    loaded: HashMap<u64, Arc<LoadedFontFace>>,
+    loaded:            HashMap<u64, Arc<LoadedFontFace>>,
     /// Family name -> list of font_ids (for weight/style matching)
-    families: HashMap<String, Vec<u64>>,
+    families:          HashMap<String, Vec<u64>>,
     // Admitted for the default-family Medium request, outside generic matching.
     default_ui_medium: Option<u64>,
-    ui_caption: Option<u64>,
+    ui_caption:        Option<u64>,
 }
 
 impl FontManager {
     pub fn face_catalog(&self) -> FontFaceCatalog {
         FontFaceCatalog {
-            faces: Arc::new(
+            faces:             Arc::new(
                 self.loaded
                     .iter()
                     .map(|(&id, face)| {
-                        let parsed = ttf_parser::Face::parse(&face.data, 0)
-                            .expect("admitted face remains immutable");
+                        let parsed = ttf_parser::Face::parse(&face.data, 0).expect("admitted face remains immutable");
                         let weight = FontWeight::from_value(parsed.weight().to_number());
                         let italic = parsed.is_italic();
                         let mut resolved = ResolvedFontFace::from_loaded(face);
@@ -573,13 +533,7 @@ impl FontManager {
                         (
                             id,
                             CatalogFace {
-                                binding: FontFaceBinding::new(
-                                    id,
-                                    face.data.clone(),
-                                    face.family_name.clone(),
-                                    weight,
-                                    italic,
-                                ),
+                                binding: FontFaceBinding::new(id, face.data.clone(), face.family_name.clone(), weight, italic),
                                 shaper: face.shaper.clone(),
                                 resolved,
                             },
@@ -587,9 +541,9 @@ impl FontManager {
                     })
                     .collect(),
             ),
-            families: Arc::new(self.families.clone()),
+            families:          Arc::new(self.families.clone()),
             default_ui_medium: self.default_ui_medium,
-            ui_caption: self.ui_caption,
+            ui_caption:        self.ui_caption,
         }
     }
     /// Create a new empty FontManager.
@@ -630,8 +584,7 @@ impl FontManager {
     /// Creates the TextShaper and platform handle from the same font data.
     pub fn register_font_asset(&mut self, asset: FontAsset) -> Result<u64, FontLoadError> {
         // Parse font metadata using ttf-parser
-        let face =
-            ttf_parser::Face::parse(&asset.data, 0).map_err(|_| FontLoadError::InvalidFont)?;
+        let face = ttf_parser::Face::parse(&asset.data, 0).map_err(|_| FontLoadError::InvalidFont)?;
 
         let postscript_name = face
             .names()
@@ -643,17 +596,10 @@ impl FontManager {
         let units_per_em = face.units_per_em();
 
         // Create TextShaper from the same font data
-        let shaper = TextShaper::new(asset.data.clone(), units_per_em)
-            .ok_or(FontLoadError::ShaperCreationFailed)?;
+        let shaper = TextShaper::new(asset.data.clone(), units_per_em).ok_or(FontLoadError::ShaperCreationFailed)?;
 
         // Generate stable font_id
-        let font_id = Self::compute_font_id(
-            &asset.family_name,
-            &postscript_name,
-            asset.weight,
-            asset.italic,
-            &asset.data,
-        );
+        let font_id = Self::compute_font_id(&asset.family_name, &postscript_name, asset.weight, asset.italic, &asset.data);
 
         // Create platform handle (platform-specific)
         let platform_handle = Self::create_platform_handle(asset.data.clone())?;
@@ -679,10 +625,7 @@ impl FontManager {
         self.loaded.insert(font_id, face_arc);
 
         // Update family index
-        self.families
-            .entry(asset.family_name)
-            .or_default()
-            .push(font_id);
+        self.families.entry(asset.family_name).or_default().push(font_id);
 
         Ok(font_id)
     }
@@ -724,11 +667,7 @@ impl FontManager {
     }
 
     /// Load a font from memory.
-    pub fn load_font_memory(
-        &mut self,
-        data: Arc<Vec<u8>>,
-        family_name: Option<String>,
-    ) -> Result<u64, FontLoadError> {
+    pub fn load_font_memory(&mut self, data: Arc<Vec<u8>>, family_name: Option<String>) -> Result<u64, FontLoadError> {
         let face = ttf_parser::Face::parse(&data, 0).map_err(|_| FontLoadError::InvalidFont)?;
 
         let family_name = family_name.unwrap_or_else(|| {
@@ -766,12 +705,7 @@ impl FontManager {
     /// Find a font face by family name, weight, and italic.
     ///
     /// Returns the best match from registered fonts.
-    pub fn find(
-        &self,
-        family_name: &str,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<Arc<LoadedFontFace>> {
+    pub fn find(&self, family_name: &str, weight: FontWeight, italic: bool) -> Option<Arc<LoadedFontFace>> {
         let font_ids = self.families.get(family_name)?;
 
         font_ids
@@ -779,12 +713,7 @@ impl FontManager {
             .filter(|&&id| !self.is_default_ui_medium(id) && !self.is_ui_caption(id))
             .filter_map(|id| self.loaded.get(id))
             .filter(|face| face.italic == italic)
-            .min_by_key(|face| {
-                (
-                    (face.weight.to_value() as i32 - weight.to_value() as i32).abs(),
-                    face.font_id,
-                )
-            })
+            .min_by_key(|face| ((face.weight.to_value() as i32 - weight.to_value() as i32).abs(), face.font_id))
             .cloned()
     }
 
@@ -810,21 +739,14 @@ impl FontManager {
     /// Register a font from raw bytes (SPEC-049 required API).
     ///
     /// Convenience method that wraps `load_font_memory`.
-    pub fn load_font_bytes(
-        &mut self,
-        data: Arc<Vec<u8>>,
-        family_name: String,
-        weight: FontWeight,
-        italic: bool,
-    ) -> u64 {
+    pub fn load_font_bytes(&mut self, data: Arc<Vec<u8>>, family_name: String, weight: FontWeight, italic: bool) -> u64 {
         let asset = FontAsset {
             family_name,
             weight,
             italic,
             data,
         };
-        self.register_font_asset(asset)
-            .expect("Failed to load font from bytes")
+        self.register_font_asset(asset).expect("Failed to load font from bytes")
     }
 
     /// Get all registered family names.
@@ -835,13 +757,7 @@ impl FontManager {
     /// Compute a stable font_id from font properties (SPEC-049 §10).
     ///
     /// Uses SHA-256 of the full font data for deterministic, cross-platform identity.
-    fn compute_font_id(
-        family_name: &str,
-        postscript_name: &str,
-        weight: FontWeight,
-        italic: bool,
-        data: &[u8],
-    ) -> u64 {
+    fn compute_font_id(family_name: &str, postscript_name: &str, weight: FontWeight, italic: bool, data: &[u8]) -> u64 {
         use std::hash::{Hash, Hasher};
 
         // Compute SHA-256 of full font data
@@ -865,8 +781,7 @@ impl FontManager {
         // Create DirectWrite font face from memory
         use dwrote::FontFile;
 
-        let font_file =
-            FontFile::new_from_buffer(data).ok_or(FontLoadError::PlatformHandleFailed)?;
+        let font_file = FontFile::new_from_buffer(data).ok_or(FontLoadError::PlatformHandleFailed)?;
 
         let font_face = font_file
             .create_face(0, dwrote::DWRITE_FONT_SIMULATIONS_NONE)
@@ -938,48 +853,22 @@ mod tests {
     fn test_font_id_determinism() {
         // Same inputs should always produce same font_id
         let data = b"fake font data for testing";
-        let id1 = FontManager::compute_font_id(
-            "Inter",
-            "Inter-Regular",
-            FontWeight::Regular,
-            false,
-            data,
-        );
-        let id2 = FontManager::compute_font_id(
-            "Inter",
-            "Inter-Regular",
-            FontWeight::Regular,
-            false,
-            data,
-        );
+        let id1 = FontManager::compute_font_id("Inter", "Inter-Regular", FontWeight::Regular, false, data);
+        let id2 = FontManager::compute_font_id("Inter", "Inter-Regular", FontWeight::Regular, false, data);
         assert_eq!(id1, id2, "font_id must be deterministic");
 
         // Different data should produce different font_id
         let data2 = b"different font data";
-        let id3 = FontManager::compute_font_id(
-            "Inter",
-            "Inter-Regular",
-            FontWeight::Regular,
-            false,
-            data2,
-        );
+        let id3 = FontManager::compute_font_id("Inter", "Inter-Regular", FontWeight::Regular, false, data2);
         assert_ne!(id1, id3, "Different data should produce different font_id");
 
         // Different weight should produce different font_id
-        let id4 =
-            FontManager::compute_font_id("Inter", "Inter-Bold", FontWeight::Bold, false, data);
-        assert_ne!(
-            id1, id4,
-            "Different weight should produce different font_id"
-        );
+        let id4 = FontManager::compute_font_id("Inter", "Inter-Bold", FontWeight::Bold, false, data);
+        assert_ne!(id1, id4, "Different weight should produce different font_id");
 
         // Different italic should produce different font_id
-        let id5 =
-            FontManager::compute_font_id("Inter", "Inter-Italic", FontWeight::Regular, true, data);
-        assert_ne!(
-            id1, id5,
-            "Different italic should produce different font_id"
-        );
+        let id5 = FontManager::compute_font_id("Inter", "Inter-Italic", FontWeight::Regular, true, data);
+        assert_ne!(id1, id5, "Different italic should produce different font_id");
     }
 
     #[test]
@@ -1028,11 +917,7 @@ mod tests {
         assert!(!single.is_empty());
         assert_eq!(single.iter().count(), 1);
 
-        let multi = FontStack::from_families(vec![
-            FontFamily::named("Inter"),
-            FontFamily::SansSerif,
-            FontFamily::SystemUI,
-        ]);
+        let multi = FontStack::from_families(vec![FontFamily::named("Inter"), FontFamily::SansSerif, FontFamily::SystemUI]);
         assert_eq!(multi.iter().count(), 3);
 
         let chained = FontStack::single(FontFamily::named("Roboto"))
@@ -1057,9 +942,9 @@ mod tests {
 
         collection.add_face(FontAsset {
             family_name: "Inter".to_string(),
-            weight: FontWeight::Regular,
-            italic: false,
-            data: Arc::new(vec![]),
+            weight:      FontWeight::Regular,
+            italic:      false,
+            data:        Arc::new(vec![]),
         });
 
         assert_eq!(collection.faces.len(), 1);

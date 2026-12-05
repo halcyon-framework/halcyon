@@ -2,8 +2,7 @@
 // One representation of time across the framework: i64 microseconds, UNIX epoch, UTC.
 // Civil projection is fixed-offset only; DST and tzdb are out of scope (INV-334-5).
 
-use crate::model::date_value::DateValue;
-use crate::model::time_value::TimeValue;
+use crate::model::{date_value::DateValue, time_value::TimeValue};
 
 pub const MICROS_PER_SECOND: i64 = 1_000_000;
 pub const MICROS_PER_MINUTE: i64 = 60 * MICROS_PER_SECOND;
@@ -32,7 +31,7 @@ impl Timestamp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TimeRange {
     pub start: Timestamp,
-    pub end: Timestamp,
+    pub end:   Timestamp,
 }
 
 impl TimeRange {
@@ -65,11 +64,7 @@ impl TimeRange {
     pub fn intersect(self, other: TimeRange) -> Option<TimeRange> {
         let s = self.start.max(other.start);
         let e = self.end.min(other.end);
-        if s < e {
-            Some(TimeRange { start: s, end: e })
-        } else {
-            None
-        }
+        if s < e { Some(TimeRange { start: s, end: e }) } else { None }
     }
 }
 
@@ -127,7 +122,7 @@ pub fn to_civil(ts: Timestamp, frame: TimeFrame) -> (DateValue, TimeValue) {
     let date = DateValue { year, month, day };
     let secs = us_of_day / MICROS_PER_SECOND;
     let time = TimeValue {
-        hour: (secs / 3600) as u8,
+        hour:   (secs / 3600) as u8,
         minute: ((secs % 3600) / 60) as u8,
         second: Some((secs % 60) as u8),
     };
@@ -138,8 +133,5 @@ pub fn to_civil(ts: Timestamp, frame: TimeFrame) -> (DateValue, TimeValue) {
 pub fn from_civil(date: DateValue, time: TimeValue, frame: TimeFrame) -> Timestamp {
     let days = days_from_civil(date.year, date.month, date.day);
     let secs = time.hour as i64 * 3600 + time.minute as i64 * 60 + time.second.unwrap_or(0) as i64;
-    Timestamp(
-        days * MICROS_PER_DAY + secs * MICROS_PER_SECOND
-            - frame.utc_offset_minutes as i64 * MICROS_PER_MINUTE,
-    )
+    Timestamp(days * MICROS_PER_DAY + secs * MICROS_PER_SECOND - frame.utc_offset_minutes as i64 * MICROS_PER_MINUTE)
 }

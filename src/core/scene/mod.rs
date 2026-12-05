@@ -1,16 +1,26 @@
 mod forbidden;
 mod guard;
 
-use crate::compositor::{MultiSurfaceContract, SurfaceStackSnapshot};
-use crate::core::math::{Point, RectF};
-use crate::core::paint::{self, PaintSink};
-use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
-use crate::renderer::CustomRenderPresentationId;
-use crate::renderer::path::{FillRule, PathFillError};
-use crate::utils::id::TreeWidgetId;
-use std::cell::UnsafeCell;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::{
+    compositor::{MultiSurfaceContract, SurfaceStackSnapshot},
+    core::{
+        math::{Point, RectF},
+        paint::{self, PaintSink},
+        scene_identity::{SceneNodeKey, SceneNodeKind},
+    },
+    renderer::{
+        CustomRenderPresentationId,
+        path::{FillRule, PathFillError},
+    },
+    utils::id::TreeWidgetId,
+};
+use std::{
+    cell::UnsafeCell,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
 use web_time::Instant;
 
 // ============================================================================
@@ -26,11 +36,11 @@ use web_time::Instant;
 #[derive(Debug)]
 pub struct SceneFrame {
     /// When this frame was built (for latency tracking)
-    pub build_time: Instant,
+    pub build_time:    Instant,
     /// Monotonic frame counter (for ordering and debugging)
-    pub frame_id: u64,
+    pub frame_id:      u64,
     /// The scene graph to render
-    pub scene: SceneGraph,
+    pub scene:         SceneGraph,
     /// SPEC-HAL-081B: Compositor surface stack (MANDATORY, MultiSurfaceContract).
     ///
     /// The renderer uses this for surface-level composition.
@@ -47,12 +57,7 @@ impl SceneFrame {
     /// Create a new scene frame with compositor surface stack.
     ///
     /// SPEC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract).
-    pub fn new(
-        build_time: Instant,
-        frame_id: u64,
-        scene: SceneGraph,
-        surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
-    ) -> Self {
+    pub fn new(build_time: Instant, frame_id: u64, scene: SceneGraph, surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>) -> Self {
         Self {
             build_time,
             frame_id,
@@ -80,9 +85,9 @@ impl SceneFrame {
 /// - Atomic `latest_frame_id` with Release/Acquire ensures visibility
 pub struct SceneSwapchain {
     /// 3 slots for triple-buffer; only UI thread writes, renderer only reads.
-    slots: [UnsafeCell<Option<SceneFrame>>; 3],
+    slots:           [UnsafeCell<Option<SceneFrame>>; 3],
     /// Whether at least one frame has been published.
-    has_frame: AtomicBool,
+    has_frame:       AtomicBool,
     /// Latest published frame_id (monotonic from UI thread).
     latest_frame_id: AtomicU64,
 }
@@ -97,12 +102,8 @@ impl SceneSwapchain {
     /// Create a new triple-buffer swapchain.
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            slots: [
-                UnsafeCell::new(None),
-                UnsafeCell::new(None),
-                UnsafeCell::new(None),
-            ],
-            has_frame: AtomicBool::new(false),
+            slots:           [UnsafeCell::new(None), UnsafeCell::new(None), UnsafeCell::new(None)],
+            has_frame:       AtomicBool::new(false),
             latest_frame_id: AtomicU64::new(0),
         })
     }
@@ -160,11 +161,7 @@ impl SceneSwapchain {
         // (except for id=0 where writer has finished before setting has_frame).
         unsafe {
             let slot = &*self.slots[idx].get();
-            if let Some(frame) = slot {
-                Some(SceneFrameRef { frame })
-            } else {
-                None
-            }
+            if let Some(frame) = slot { Some(SceneFrameRef { frame }) } else { None }
         }
     }
 }
@@ -238,11 +235,7 @@ impl RoundedCorners {
 /// Uses the standard IEC 61966-2-1 transfer function.
 #[inline]
 pub fn srgb_to_linear(s: f32) -> f32 {
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
+    if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
 }
 
 /// Convert a single channel from linear to sRGB space.
@@ -250,11 +243,7 @@ pub fn srgb_to_linear(s: f32) -> f32 {
 /// For debugging/screenshots only. Not used in normal rendering.
 #[inline]
 pub fn linear_to_srgb(l: f32) -> f32 {
-    if l <= 0.0031308 {
-        l * 12.92
-    } else {
-        1.055 * l.powf(1.0 / 2.4) - 0.055
-    }
+    if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
 }
 
 /// Decode hex value to sRGB floats [0-1].
@@ -302,12 +291,7 @@ impl Color {
     #[inline]
     pub fn from_hex(hex: u32) -> Self {
         let [r, g, b] = crate::core::paint::decode_hex_linear(hex);
-        Self {
-            r,
-            g,
-            b,
-            a: 1.0,
-        }
+        Self { r, g, b, a: 1.0 }
     }
 
     /// Create color from sRGB components (converted to linear).
@@ -403,9 +387,9 @@ impl From<paint::TextBackgroundSpan> for TextBackgroundSpan {
         Self {
             x_offset: span.x_offset,
             y_offset: span.y_offset,
-            width: span.width,
-            height: span.height,
-            color: span.color.into(),
+            width:    span.width,
+            height:   span.height,
+            color:    span.color.into(),
         }
     }
 }
@@ -455,9 +439,7 @@ pub use crate::core::paint::ShadowMode;
 pub use crate::core::paint::{ColorStop, GradientDef, GradientKind};
 
 /// SPEC-HAL-358: Re-export the checked luminous-contour paint model.
-pub use crate::core::paint::{
-    LuminousContourAppearance, LuminousContourError, LuminousContourFront, LuminousContourFronts,
-};
+pub use crate::core::paint::{LuminousContourAppearance, LuminousContourError, LuminousContourFront, LuminousContourFronts};
 
 /// Scene graph node types
 #[derive(Debug, Clone)]
@@ -591,8 +573,8 @@ impl SceneNode {
 /// SPEC-HAL-354: Immutable scene nodes retained across presentation frames.
 #[derive(Debug, Clone)]
 pub struct RetainedFragmentNode {
-    pub children: Arc<[SceneNode]>,
-    pub(crate) modal_band: Option<paint::ModalPaintBand>,
+    pub children:               Arc<[SceneNode]>,
+    pub(crate) modal_band:      Option<paint::ModalPaintBand>,
     /// Optional engine composition wrapper; child primitives and keys are unchanged.
     pub control_subtree_member: Option<paint::ControlSubtreeMember>,
 }
@@ -602,10 +584,10 @@ pub struct RetainedFragmentNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct RectNode {
-    pub rect: RectF,
-    pub color: Color,
+    pub rect:    RectF,
+    pub color:   Color,
     pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 /// Rectangle with border stroke and optional rounded corners.
@@ -617,15 +599,15 @@ pub struct RectNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct BorderRectNode {
-    pub rect: RectF,
-    pub fill_color: Color,
+    pub rect:         RectF,
+    pub fill_color:   Color,
     pub border_color: Color,
     pub border_width: f32,
     /// Corner radius for rounded borders. Matches RoundedRectNode semantics.
     /// radius = 0 produces sharp corners (rectangular border).
-    pub radius: f32,
-    pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub radius:       f32,
+    pub z_index:      ZIndex,
+    pub key:          Option<SceneNodeKey>,
 }
 
 /// Rectangle with rounded corners.
@@ -644,12 +626,12 @@ pub struct BorderRectNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct RoundedRectNode {
-    pub rect: RectF,
-    pub color: Color,
+    pub rect:    RectF,
+    pub color:   Color,
     /// Corner radius defining the silhouette. Used by path tessellation.
-    pub radius: f32,
+    pub radius:  f32,
     pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 /// Background span for text-native selection/caret rendering.
@@ -664,11 +646,11 @@ pub struct TextBackgroundSpan {
     /// Y offset from text position (logical pixels)
     pub y_offset: f32,
     /// Width of background span (logical pixels)
-    pub width: f32,
+    pub width:    f32,
     /// Height of background span (logical pixels)
-    pub height: f32,
+    pub height:   f32,
     /// Background color
-    pub color: Color,
+    pub color:    Color,
 }
 
 /// Logical text input. Compile owns the ephemeral shaped glyphs.
@@ -676,16 +658,16 @@ pub struct TextBackgroundSpan {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct TextNode {
-    pub binding: Option<crate::core::text_engine::TextBinding>,
-    pub position: Point,
-    pub text: String,
-    pub font_size: f32,
-    pub color: Color,
-    pub z_index: ZIndex,
+    pub binding:     Option<crate::core::text_engine::TextBinding>,
+    pub position:    Point,
+    pub text:        String,
+    pub font_size:   f32,
+    pub color:       Color,
+    pub z_index:     ZIndex,
     /// SPEC-EXIT-A1: Background spans rendered before glyphs in text pass.
     /// Used for selection highlighting and caret rendering.
     pub backgrounds: Vec<TextBackgroundSpan>,
-    pub key: Option<SceneNodeKey>,
+    pub key:         Option<SceneNodeKey>,
 }
 
 // ============================================================================
@@ -702,16 +684,16 @@ pub struct TextNode {
 #[derive(Debug, Clone, Copy)]
 pub struct TextQuad {
     /// Position rectangle in logical pixels
-    pub pos: RectF,
+    pub pos:          RectF,
     /// UV rectangle in atlas space (0..1)
-    pub uv: RectF,
+    pub uv:           RectF,
     /// Text color
-    pub color: Color,
+    pub color:        Color,
     /// Effective clip rectangle in logical pixels (None = full viewport)
     ///
     /// SPEC-R-020: Text quads now carry their clip rect for consistent
     /// scissor-based clipping with other primitives.
-    pub clip_rect: Option<RectF>,
+    pub clip_rect:    Option<RectF>,
     /// R-010B FIX: Per-glyph downsample offset in UV space
     pub downsample_u: f32,
 }
@@ -722,11 +704,11 @@ pub struct TextQuad {
 #[derive(Debug, Clone)]
 pub struct TextQuadBatch {
     /// Font size (determines which atlas to use)
-    pub font_size: f32,
+    pub font_size:    f32,
     /// Scale factor for physical pixel rendering
     pub scale_factor: f32,
     /// All quads in this batch
-    pub quads: Vec<TextQuad>,
+    pub quads:        Vec<TextQuad>,
 }
 
 /// Textured image quad.
@@ -741,12 +723,12 @@ pub enum ImageTextureSource {
 
 #[derive(Debug, Clone)]
 pub struct ImageNode {
-    pub rect: RectF,
+    pub rect:           RectF,
     pub texture_source: ImageTextureSource,
-    pub uv_rect: RectF,
-    pub tint: Color,
-    pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub uv_rect:        RectF,
+    pub tint:           Color,
+    pub z_index:        ZIndex,
+    pub key:            Option<SceneNodeKey>,
 }
 
 /// Clip region - children are clipped to this rect.
@@ -758,11 +740,11 @@ pub struct ImageNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct ClipNode {
-    pub rect: RectF,
-    pub rounded: Option<RoundedCorners>,
+    pub rect:     RectF,
+    pub rounded:  Option<RoundedCorners>,
     pub children: Vec<SceneNode>,
-    pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub z_index:  ZIndex,
+    pub key:      Option<SceneNodeKey>,
 }
 
 /// Offscreen layer for effects (shadows, blur, etc.).
@@ -770,11 +752,11 @@ pub struct ClipNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct LayerNode {
-    pub rect: RectF,
+    pub rect:     RectF,
     pub children: Vec<SceneNode>,
-    pub opacity: f32,
-    pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub opacity:  f32,
+    pub z_index:  ZIndex,
+    pub key:      Option<SceneNodeKey>,
 }
 
 /// SPEC-HAL-086 Stage 7: Scroll transform node.
@@ -787,10 +769,10 @@ pub struct LayerNode {
 #[derive(Debug, Clone)]
 pub struct ScrollNode {
     /// Scroll offset (content is shifted by -offset)
-    pub offset: (f32, f32),
+    pub offset:   (f32, f32),
     /// Children to be rendered with scroll offset applied
     pub children: Vec<SceneNode>,
-    pub key: Option<SceneNodeKey>,
+    pub key:      Option<SceneNodeKey>,
 }
 
 impl ScrollNode {
@@ -822,8 +804,8 @@ pub struct ScrollbarVNode {
     /// Absolute rect of the owning ScrollArea (for local coords)
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
-    pub widget_id: TreeWidgetId,
-    pub key: Option<SceneNodeKey>,
+    pub widget_id:      TreeWidgetId,
+    pub key:            Option<SceneNodeKey>,
 }
 
 /// Horizontal scrollbar overlay node for hit-testing.
@@ -840,8 +822,8 @@ pub struct ScrollbarHNode {
     /// Absolute rect of the owning ScrollArea (for local coords)
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
-    pub widget_id: TreeWidgetId,
-    pub key: Option<SceneNodeKey>,
+    pub widget_id:      TreeWidgetId,
+    pub key:            Option<SceneNodeKey>,
 }
 
 /// SPEC-R-013-v2: Analytical shadow effect.
@@ -853,23 +835,23 @@ pub struct ScrollbarHNode {
 #[derive(Debug, Clone)]
 pub struct ShadowNode {
     /// Bounding rect of the casting shape (logical coordinates)
-    pub shape_rect: RectF,
+    pub shape_rect:   RectF,
     /// Corner radius of the casting shape (0.0 for sharp corners)
     pub shape_radius: f32,
     /// Shadow mode: drop, inner, or ring
-    pub mode: ShadowMode,
+    pub mode:         ShadowMode,
     /// Horizontal and vertical offset from shape center (logical pixels)
-    pub offset: (f32, f32),
+    pub offset:       (f32, f32),
     /// Spread: positive expands shadow shape, negative contracts (logical pixels)
-    pub spread: f32,
+    pub spread:       f32,
     /// Blur radius: Gaussian sigma controlling softness (logical pixels)
-    pub blur_radius: f32,
+    pub blur_radius:  f32,
     /// Shadow color (typically semi-transparent)
-    pub color: Color,
+    pub color:        Color,
     /// Z-index for draw ordering
-    pub z_index: ZIndex,
+    pub z_index:      ZIndex,
     /// Optional scene node key for diffing
-    pub key: Option<SceneNodeKey>,
+    pub key:          Option<SceneNodeKey>,
 }
 
 /// SPEC-R-012-v2: Gradient-filled rectangle.
@@ -881,15 +863,15 @@ pub struct ShadowNode {
 #[derive(Debug, Clone)]
 pub struct GradientRectNode {
     /// Rectangle bounds (logical coordinates)
-    pub rect: RectF,
+    pub rect:     RectF,
     /// Corner radius (0.0 for sharp corners)
-    pub radius: f32,
+    pub radius:   f32,
     /// Gradient definition
     pub gradient: GradientDef,
     /// Z-index for draw ordering
-    pub z_index: ZIndex,
+    pub z_index:  ZIndex,
     /// Optional scene node key for diffing
-    pub key: Option<SceneNodeKey>,
+    pub key:      Option<SceneNodeKey>,
 }
 
 /// SPEC-HAL-272: Color picker saturation/value area node.
@@ -900,15 +882,15 @@ pub struct GradientRectNode {
 #[derive(Debug, Clone)]
 pub struct ColorPickerSvNode {
     /// Rectangle bounds (logical coordinates)
-    pub rect: RectF,
+    pub rect:    RectF,
     /// Current hue in [0.0, 1.0]
-    pub hue: f32,
+    pub hue:     f32,
     /// Corner radius (0.0 for sharp corners)
-    pub radius: f32,
+    pub radius:  f32,
     /// Z-index for draw ordering
     pub z_index: ZIndex,
     /// Optional scene node key for diffing
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 /// SPEC-HAL-278: Radial gauge node — circular arc/ring display.
@@ -919,48 +901,48 @@ pub struct ColorPickerSvNode {
 #[derive(Debug, Clone)]
 pub struct RadialGaugeNode {
     /// Bounding square (logical coordinates)
-    pub rect: RectF,
+    pub rect:                RectF,
     /// Fill extent [0.0, 1.0] (0 = empty, 1 = full circle)
-    pub fill: f32,
+    pub fill:                f32,
     /// Ring thickness, normalized (e.g. 0.15)
-    pub thickness: f32,
+    pub thickness:           f32,
     /// Track (unfilled) color as [r, g, b, a] in linear space
-    pub track_color: [f32; 4],
+    pub track_color:         [f32; 4],
     /// Fill color as [r, g, b, a] in linear space
-    pub fill_color: [f32; 4],
+    pub fill_color:          [f32; 4],
     /// Fill color for negative direction (value < origin).
     /// Defaults to fill_color when no split is desired.
     pub fill_color_negative: [f32; 4],
     /// Arc start angle in normalized [0, 1] (0 = top, clockwise).
-    pub start_angle: f32,
+    pub start_angle:         f32,
     /// Arc sweep in normalized [0, 1] (1 = full circle).
-    pub sweep_angle: f32,
+    pub sweep_angle:         f32,
     /// Origin fill position in normalized [0, 1] within the arc.
     /// Fill extends FROM origin TOWARD fill value.
-    pub origin_fill: f32,
+    pub origin_fill:         f32,
     /// Rendering mode: 0 = fill arc, 1 = needle wedge.
-    pub mode: u32,
+    pub mode:                u32,
     /// Fill style: 0 = solid, 1 = zone-colored, 2 = value-lerp.
-    pub fill_style: u32,
+    pub fill_style:          u32,
     /// Zone count (0-4).
-    pub zone_count: u32,
+    pub zone_count:          u32,
     /// Zone data: (start_t, end_t, color) per zone.
     /// Positions are normalized [0, 1] within arc sweep.
-    pub zones: [(f32, f32, [f32; 4]); 4],
+    pub zones:               [(f32, f32, [f32; 4]); 4],
     /// Number of major tick intervals (0 = no ticks).
-    pub major_divisions: u32,
+    pub major_divisions:     u32,
     /// Minor ticks between each major.
-    pub minor_per_major: u32,
+    pub minor_per_major:     u32,
     /// Major tick length as fraction of outer radius.
-    pub tick_length_major: f32,
+    pub tick_length_major:   f32,
     /// Minor tick length as fraction of outer radius.
-    pub tick_length_minor: f32,
+    pub tick_length_minor:   f32,
     /// Tick line color [r, g, b, a].
-    pub tick_color: [f32; 4],
+    pub tick_color:          [f32; 4],
     /// Z-index for draw ordering
-    pub z_index: ZIndex,
+    pub z_index:             ZIndex,
     /// Optional scene node key for diffing
-    pub key: Option<SceneNodeKey>,
+    pub key:                 Option<SceneNodeKey>,
 }
 
 // ============================================================================
@@ -972,11 +954,11 @@ pub struct RadialGaugeNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct CircleNode {
-    pub center: Point,
-    pub radius: f32,
-    pub color: Color,
+    pub center:  Point,
+    pub radius:  f32,
+    pub color:   Color,
     pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 impl CircleNode {
@@ -1003,11 +985,11 @@ impl CircleNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct EllipseNode {
-    pub center: Point,
-    pub radii: Point, // x = horizontal radius, y = vertical radius
-    pub color: Color,
+    pub center:  Point,
+    pub radii:   Point, // x = horizontal radius, y = vertical radius
+    pub color:   Color,
     pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 impl EllipseNode {
@@ -1034,12 +1016,12 @@ impl EllipseNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct LineNode {
-    pub a: Point,
-    pub b: Point,
-    pub width: f32,
-    pub color: Color,
+    pub a:       Point,
+    pub b:       Point,
+    pub width:   f32,
+    pub color:   Color,
     pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 impl LineNode {
@@ -1067,11 +1049,11 @@ impl LineNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct PolylineNode {
-    pub points: Vec<Point>,
-    pub width: f32,
-    pub color: Color,
+    pub points:  Vec<Point>,
+    pub width:   f32,
+    pub color:   Color,
     pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub key:     Option<SceneNodeKey>,
 }
 
 impl PolylineNode {
@@ -1096,28 +1078,38 @@ impl PolylineNode {
 /// HAL385: pure current-prefix composition marker, without a captured source.
 #[derive(Debug, Clone)]
 pub struct FrostedGlassNode {
-    rect: RectF,
-    corners: paint::RoundedCorners,
+    rect:       RectF,
+    corners:    paint::RoundedCorners,
     appearance: paint::FrostedGlassAppearance,
-    z_index: ZIndex,
-    key: Option<SceneNodeKey>,
+    z_index:    ZIndex,
+    key:        Option<SceneNodeKey>,
 }
 impl FrostedGlassNode {
-    pub const fn rect(&self)->RectF {self.rect}
-    pub const fn corners(&self)->paint::RoundedCorners {self.corners}
-    pub fn appearance(&self)->&paint::FrostedGlassAppearance {&self.appearance}
-    pub const fn z_index(&self)->ZIndex {self.z_index}
-    pub const fn key(&self)->Option<SceneNodeKey> {self.key}
+    pub const fn rect(&self) -> RectF {
+        self.rect
+    }
+    pub const fn corners(&self) -> paint::RoundedCorners {
+        self.corners
+    }
+    pub fn appearance(&self) -> &paint::FrostedGlassAppearance {
+        &self.appearance
+    }
+    pub const fn z_index(&self) -> ZIndex {
+        self.z_index
+    }
+    pub const fn key(&self) -> Option<SceneNodeKey> {
+        self.key
+    }
 }
 
 /// HAL386/389: checked material and component-owned geometry, without GPU resources.
 #[derive(Debug, Clone)]
 pub struct AnalyticSurfaceNode {
-    rect: RectF,
-    corners: paint::RoundedCorners,
+    rect:     RectF,
+    corners:  paint::RoundedCorners,
     material: paint::SurfaceAnalytic,
-    z_index: ZIndex,
-    key: Option<SceneNodeKey>,
+    z_index:  ZIndex,
+    key:      Option<SceneNodeKey>,
 }
 impl AnalyticSurfaceNode {
     pub const fn rect(&self) -> RectF {
@@ -1140,11 +1132,11 @@ impl AnalyticSurfaceNode {
 /// HAL-388: checked immutable local ambient glow render data.
 #[derive(Debug, Clone)]
 pub struct LocalAmbientGlowNode {
-    rect: RectF,
-    bounds: RectF,
+    rect:       RectF,
+    bounds:     RectF,
     appearance: paint::LocalAmbientGlowAppearance,
-    z_index: ZIndex,
-    key: Option<SceneNodeKey>,
+    z_index:    ZIndex,
+    key:        Option<SceneNodeKey>,
 }
 impl LocalAmbientGlowNode {
     pub const fn rect(&self) -> RectF {
@@ -1167,14 +1159,14 @@ impl LocalAmbientGlowNode {
 /// SPEC-HAL-358: Checked immutable luminous-contour render data.
 #[derive(Debug, Clone)]
 pub struct LuminousContourNode {
-    points: Arc<[Point]>,
-    core_width: f32,
-    color: Color,
-    appearance: LuminousContourAppearance,
-    fronts: LuminousContourFronts,
+    points:       Arc<[Point]>,
+    core_width:   f32,
+    color:        Color,
+    appearance:   LuminousContourAppearance,
+    fronts:       LuminousContourFronts,
     total_length: f32,
-    z_index: ZIndex,
-    key: Option<SceneNodeKey>,
+    z_index:      ZIndex,
+    key:          Option<SceneNodeKey>,
 }
 
 impl LuminousContourNode {
@@ -1227,38 +1219,38 @@ impl LuminousContourNode {
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct PathNode {
-    pub path: crate::renderer::path::Path,
-    pub mesh: Option<crate::renderer::path::PathMesh>,
-    pub color: Color,
+    pub path:      crate::renderer::path::Path,
+    pub mesh:      Option<crate::renderer::path::PathMesh>,
+    pub color:     Color,
     /// When present, the gradient replaces the uniform color.
-    pub gradient: Option<paint::PathGradient>,
+    pub gradient:  Option<paint::PathGradient>,
     /// Fill rule for uncached source geometry (SPEC-R-004 §13).
     pub fill_rule: FillRule,
     /// Stage 16: Stroke intent flag. `false` = fill, `true` = stroke.
     /// This is metadata only; visual behavior is identical until R-006/R-016.
     pub is_stroke: bool,
     /// Stage 17: Debug visualization mode. `None` = no debug overlay.
-    pub debug: Option<crate::renderer::path::PathDebugMode>,
+    pub debug:     Option<crate::renderer::path::PathDebugMode>,
     /// Stage 18: Z-index for deterministic draw ordering.
-    pub z_index: ZIndex,
-    pub key: Option<SceneNodeKey>,
+    pub z_index:   ZIndex,
+    pub key:       Option<SceneNodeKey>,
 }
 
 /// Scene graph - tree of drawable primitives
 #[derive(Debug, Clone)]
 pub struct SceneGraph {
-    pub root: Vec<SceneNode>,
+    pub root:        Vec<SceneNode>,
     /// Background clear color for the frame (set from theme.colors.surfaces.base0)
     pub clear_color: Color,
     /// SPEC-HAL-083 Phase-12: Key-to-widget mapping for stability assertions
     #[cfg(debug_assertions)]
-    key_widget_map: std::collections::HashMap<SceneNodeKey, u64>,
+    key_widget_map:  std::collections::HashMap<SceneNodeKey, u64>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct RecycledSceneStorage {
-    root: Vec<SceneNode>,
-    nested: Vec<Vec<SceneNode>>,
+    root:           Vec<SceneNode>,
+    nested:         Vec<Vec<SceneNode>>,
     #[cfg(debug_assertions)]
     key_widget_map: std::collections::HashMap<SceneNodeKey, u64>,
 }
@@ -1266,10 +1258,10 @@ pub(crate) struct RecycledSceneStorage {
 impl SceneGraph {
     pub fn new() -> Self {
         Self {
-            root: Vec::new(),
-            clear_color: Color::BLACK,
+            root:                                    Vec::new(),
+            clear_color:                             Color::BLACK,
             #[cfg(debug_assertions)]
-            key_widget_map: std::collections::HashMap::new(),
+            key_widget_map:                          std::collections::HashMap::new(),
         }
     }
 
@@ -1369,41 +1361,41 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// - Duplicate keys within a frame panic in debug builds.
 /// - `key == None` means the node is ephemeral (recreated every frame).
 pub struct SceneBuilder {
-    nodes: Vec<SceneNode>,
-    admitted_image_dependencies: Option<Box<Vec<crate::renderer::image_binding::ImageBinding>>>,
-    recycled_node_vectors: Vec<Vec<SceneNode>>,
+    nodes:                            Vec<SceneNode>,
+    admitted_image_dependencies:      Option<Box<Vec<crate::renderer::image_binding::ImageBinding>>>,
+    recycled_node_vectors:            Vec<Vec<SceneNode>>,
     /// SPEC-HAL-266: Device pixel ratio for DPR-aware snapping. Immutable after construction.
-    scale_factor: f32,
+    scale_factor:                     f32,
     /// SPEC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
-    clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
+    clip_stack:                       Vec<(RectF, Option<RoundedCorners>, usize)>,
     /// SPEC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
-    scroll_stack: Vec<((f32, f32), usize)>,
-    control_subtree_stack: Vec<(paint::ControlSubtreeMember, usize)>,
+    scroll_stack:                     Vec<((f32, f32), usize)>,
+    control_subtree_stack:            Vec<(paint::ControlSubtreeMember, usize)>,
     /// Background clear color for the frame
-    clear_color: Color,
+    clear_color:                      Color,
     /// DEBUG: Counter for push_rect calls this frame
     #[cfg(debug_assertions)]
-    pub debug_rect_count: u32,
+    pub debug_rect_count:             u32,
     /// DEBUG: Counter for push_rounded_rect calls this frame
     #[cfg(debug_assertions)]
-    pub debug_rounded_rect_count: u32,
+    pub debug_rounded_rect_count:     u32,
     /// DEBUG: Callsite info for rounded rects (file:line, rect, radius)
     #[cfg(debug_assertions)]
     pub debug_rounded_rect_callsites: Vec<(&'static str, u32, RectF, f32)>,
     /// SPEC-HAL-083: Track emitted keys for uniqueness assertion (debug only)
     #[cfg(debug_assertions)]
-    emitted_keys: std::collections::HashSet<SceneNodeKey>,
+    emitted_keys:                     std::collections::HashSet<SceneNodeKey>,
     /// SPEC-HAL-083 Phase-9: Current widget being painted (for multi-key detection)
     #[cfg(debug_assertions)]
-    current_painting_widget_id: Option<u64>,
+    current_painting_widget_id:       Option<u64>,
     /// SPEC-HAL-083 Phase-9: Count of keyed primitives emitted per widget this frame
     #[cfg(debug_assertions)]
-    widget_keyed_emissions: std::collections::HashMap<u64, usize>,
+    widget_keyed_emissions:           std::collections::HashMap<u64, usize>,
     /// SPEC-HAL-083 Phase-12: Map each emitted key to its emitting widget
     #[cfg(debug_assertions)]
-    key_to_widget: std::collections::HashMap<SceneNodeKey, u64>,
+    key_to_widget:                    std::collections::HashMap<SceneNodeKey, u64>,
     #[cfg(test)]
-    node_vector_growths: usize,
+    node_vector_growths:              usize,
 }
 
 impl SceneBuilder {
@@ -1462,10 +1454,7 @@ impl SceneBuilder {
         builder
     }
 
-    fn collect_nested_node_vectors(
-        nodes: &mut [SceneNode],
-        recycled_node_vectors: &mut Vec<Vec<SceneNode>>,
-    ) {
+    fn collect_nested_node_vectors(nodes: &mut [SceneNode], recycled_node_vectors: &mut Vec<Vec<SceneNode>>) {
         for node in nodes {
             let children = match node {
                 SceneNode::Clip(node) => Some(&mut node.children),
@@ -1500,44 +1489,32 @@ impl SceneBuilder {
         self.push_control_subtree_fragment(children, None);
     }
 
-    pub(crate) fn push_control_subtree_fragment(
-        &mut self,
-        children: Arc<[SceneNode]>,
-        control_subtree_member: Option<paint::ControlSubtreeMember>,
-    ) {
+    pub(crate) fn push_control_subtree_fragment(&mut self, children: Arc<[SceneNode]>, control_subtree_member: Option<paint::ControlSubtreeMember>) {
         if !children.is_empty() {
-            self.nodes
-                .push(SceneNode::RetainedFragment(RetainedFragmentNode {
-                    children,
-                    modal_band: None,
-                    control_subtree_member,
-                }));
+            self.nodes.push(SceneNode::RetainedFragment(RetainedFragmentNode {
+                children,
+                modal_band: None,
+                control_subtree_member,
+            }));
         }
     }
 
-    pub(crate) fn push_modal_fragment(
-        &mut self, children: Arc<[SceneNode]>, band: Option<paint::ModalPaintBand>,
-    ) {
+    pub(crate) fn push_modal_fragment(&mut self, children: Arc<[SceneNode]>, band: Option<paint::ModalPaintBand>) {
         if !children.is_empty() {
             self.nodes.push(SceneNode::RetainedFragment(RetainedFragmentNode {
-                children, modal_band: band, control_subtree_member: None,
+                children,
+                modal_band: band,
+                control_subtree_member: None,
             }));
         }
     }
 
     /// SPEC-HAL-354: Restore debug identity testimony owned by a retained fragment.
     #[cfg(debug_assertions)]
-    pub(crate) fn extend_retained_key_widget_map(
-        &mut self,
-        retained: &std::collections::HashMap<SceneNodeKey, u64>,
-    ) {
+    pub(crate) fn extend_retained_key_widget_map(&mut self, retained: &std::collections::HashMap<SceneNodeKey, u64>) {
         for (key, widget_id) in retained {
             let previous = self.key_to_widget.insert(*key, *widget_id);
-            debug_assert!(
-                previous.is_none(),
-                "SPEC-HAL-083: retained SceneNodeKey {:?} was emitted more than once",
-                key
-            );
+            debug_assert!(previous.is_none(), "SPEC-HAL-083: retained SceneNodeKey {:?} was emitted more than once", key);
         }
     }
 
@@ -1642,10 +1619,7 @@ impl SceneBuilder {
         #[cfg(debug_assertions)]
         {
             debug_assert!(
-                rect.x.is_finite()
-                    && rect.y.is_finite()
-                    && rect.width.is_finite()
-                    && rect.height.is_finite(),
+                rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite(),
                 "SPEC-R-001: Clip rect must be finite, got {:?}",
                 rect
             );
@@ -1671,10 +1645,7 @@ impl SceneBuilder {
     /// - Must have a matching begin_clip() call (stack not empty)
     pub fn end_clip(&mut self) {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !self.clip_stack.is_empty(),
-            "SPEC-R-001: end_clip() called without matching begin_clip()"
-        );
+        debug_assert!(!self.clip_stack.is_empty(), "SPEC-R-001: end_clip() called without matching begin_clip()");
 
         if let Some((clip_rect, rounded, start_index)) = self.clip_stack.pop() {
             let child_count = self.nodes.len() - start_index;
@@ -1722,10 +1693,7 @@ impl SceneBuilder {
         }));
         // INV-CLIP-SAFETY-2: Clip stack must have at least one entry from begin_clip above.
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !self.clip_stack.is_empty(),
-            "with_clip: clip_stack empty before end_clip — begin_clip failed silently?"
-        );
+        debug_assert!(!self.clip_stack.is_empty(), "with_clip: clip_stack empty before end_clip — begin_clip failed silently?");
         self.end_clip();
         match result {
             Ok(r) => r,
@@ -1753,10 +1721,7 @@ impl SceneBuilder {
     /// them in a ScrollNode. The ScrollNode is added to the parent level.
     pub fn end_scroll(&mut self) {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !self.scroll_stack.is_empty(),
-            "SPEC-HAL-086: end_scroll() called without matching begin_scroll()"
-        );
+        debug_assert!(!self.scroll_stack.is_empty(), "SPEC-HAL-086: end_scroll() called without matching begin_scroll()");
 
         if let Some((offset, start_index)) = self.scroll_stack.pop() {
             let child_count = self.nodes.len() - start_index;
@@ -1771,24 +1736,13 @@ impl SceneBuilder {
     }
 
     #[track_caller]
-    pub fn push_rect(
-        &mut self,
-        rect: RectF,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         {
             self.debug_rect_count += 1;
             self.assert_key_unique(key.as_ref());
         }
-        self.nodes.push(SceneNode::Rect(RectNode {
-            rect,
-            color,
-            z_index,
-            key,
-        }));
+        self.nodes.push(SceneNode::Rect(RectNode { rect, color, z_index, key }));
     }
 
     /// Push a border rectangle with optional rounded corners.
@@ -1821,20 +1775,12 @@ impl SceneBuilder {
     }
 
     #[track_caller]
-    pub fn push_rounded_rect(
-        &mut self,
-        rect: RectF,
-        color: Color,
-        radius: f32,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         {
             self.debug_rounded_rect_count += 1;
             let loc = std::panic::Location::caller();
-            self.debug_rounded_rect_callsites
-                .push((loc.file(), loc.line(), rect, radius));
+            self.debug_rounded_rect_callsites.push((loc.file(), loc.line(), rect, radius));
             self.assert_key_unique(key.as_ref());
         }
         self.nodes.push(SceneNode::RoundedRect(RoundedRectNode {
@@ -1873,15 +1819,7 @@ impl SceneBuilder {
     ///
     /// **RELEASE-GRADE ENFORCEMENT**: Unauthorized calls PANIC in ALL builds.
     #[track_caller]
-    pub fn push_text(
-        &mut self,
-        position: Point,
-        text: String,
-        font_size: f32,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_text(&mut self, position: Point, text: String, font_size: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         // SPEC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text");
 
@@ -1981,21 +1919,9 @@ impl SceneBuilder {
     /// Available in debug builds and internal test binaries.
     #[cfg(any(debug_assertions, test))]
     #[track_caller]
-    pub fn push_text_probe(
-        &mut self,
-        position: Point,
-        text: String,
-        font_size: f32,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_text_probe(&mut self, position: Point, text: String, font_size: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         let location = std::panic::Location::caller();
-        tracing::debug!(
-            "[SPEC-HAL-159] Explicit scene text probe at {}:{} — layout bypass acknowledged",
-            location.file(),
-            location.line()
-        );
+        tracing::debug!("[SPEC-HAL-159] Explicit scene text probe at {}:{} — layout bypass acknowledged", location.file(), location.line());
 
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
@@ -2012,15 +1938,7 @@ impl SceneBuilder {
         }));
     }
 
-    pub fn push_image(
-        &mut self,
-        rect: RectF,
-        texture_id: u64,
-        uv_rect: RectF,
-        tint: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2045,9 +1963,7 @@ impl SceneBuilder {
     ) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
-        self.admitted_image_dependencies
-            .get_or_insert_with(Default::default)
-            .push(binding.clone());
+        self.admitted_image_dependencies.get_or_insert_with(Default::default).push(binding.clone());
         self.nodes.push(SceneNode::Image(ImageNode {
             rect,
             texture_source: ImageTextureSource::Admitted(binding.identity()),
@@ -2058,13 +1974,8 @@ impl SceneBuilder {
         }));
     }
 
-    pub(crate) fn take_admitted_image_dependencies(
-        &mut self,
-    ) -> Vec<crate::renderer::image_binding::ImageBinding> {
-        self.admitted_image_dependencies
-            .take()
-            .map(|dependencies| *dependencies)
-            .unwrap_or_default()
+    pub(crate) fn take_admitted_image_dependencies(&mut self) -> Vec<crate::renderer::image_binding::ImageBinding> {
+        self.admitted_image_dependencies.take().map(|dependencies| *dependencies).unwrap_or_default()
     }
 
     pub fn push_target_bound_image(
@@ -2089,13 +2000,7 @@ impl SceneBuilder {
         }));
     }
 
-    pub fn push_clip(
-        &mut self,
-        rect: RectF,
-        children: Vec<SceneNode>,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_clip(&mut self, rect: RectF, children: Vec<SceneNode>, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2108,14 +2013,7 @@ impl SceneBuilder {
         }));
     }
 
-    pub fn push_layer(
-        &mut self,
-        rect: RectF,
-        children: Vec<SceneNode>,
-        opacity: f32,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_layer(&mut self, rect: RectF, children: Vec<SceneNode>, opacity: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2131,14 +2029,7 @@ impl SceneBuilder {
     // SPEC-R-003: Shape primitive push methods.
 
     /// Push a circle shape node
-    pub fn push_circle(
-        &mut self,
-        center: Point,
-        radius: f32,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_circle(&mut self, center: Point, radius: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2152,14 +2043,7 @@ impl SceneBuilder {
     }
 
     /// Push an ellipse shape node
-    pub fn push_ellipse(
-        &mut self,
-        center: Point,
-        radii: Point,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_ellipse(&mut self, center: Point, radii: Point, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2173,15 +2057,7 @@ impl SceneBuilder {
     }
 
     /// Push a line segment node
-    pub fn push_line(
-        &mut self,
-        a: Point,
-        b: Point,
-        width: f32,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_line(&mut self, a: Point, b: Point, width: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2196,14 +2072,7 @@ impl SceneBuilder {
     }
 
     /// Push a polyline node
-    pub fn push_polyline(
-        &mut self,
-        points: Vec<Point>,
-        width: f32,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_polyline(&mut self, points: Vec<Point>, width: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2217,15 +2086,25 @@ impl SceneBuilder {
     }
 
     /// HAL386: final clip and target admission belongs to the composed CPU Build.
-    pub fn push_frosted_glass(&mut self, rect:RectF, corners:paint::RoundedCorners,
-        appearance:&paint::FrostedGlassAppearance, z_index:ZIndex, key:Option<SceneNodeKey>)
-        ->Result<(),paint::FrostedGlassError>
-    {
-        if !appearance.validate_geometry(rect,corners)? {return Ok(());}
+    pub fn push_frosted_glass(
+        &mut self,
+        rect: RectF,
+        corners: paint::RoundedCorners,
+        appearance: &paint::FrostedGlassAppearance,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::FrostedGlassError> {
+        if !appearance.validate_geometry(rect, corners)? {
+            return Ok(());
+        }
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
         self.nodes.push(SceneNode::FrostedGlass(FrostedGlassNode {
-            rect,corners,appearance:appearance.clone(),z_index,key,
+            rect,
+            corners,
+            appearance: appearance.clone(),
+            z_index,
+            key,
         }));
         Ok(())
     }
@@ -2244,14 +2123,13 @@ impl SceneBuilder {
         }
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
-        self.nodes
-            .push(SceneNode::AnalyticSurface(AnalyticSurfaceNode {
-                rect,
-                corners,
-                material: material.clone(),
-                z_index,
-                key,
-            }));
+        self.nodes.push(SceneNode::AnalyticSurface(AnalyticSurfaceNode {
+            rect,
+            corners,
+            material: material.clone(),
+            z_index,
+            key,
+        }));
         Ok(())
     }
 
@@ -2268,14 +2146,13 @@ impl SceneBuilder {
         };
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
-        self.nodes
-            .push(SceneNode::LocalAmbientGlow(LocalAmbientGlowNode {
-                rect,
-                bounds,
-                appearance,
-                z_index,
-                key,
-            }));
+        self.nodes.push(SceneNode::LocalAmbientGlow(LocalAmbientGlowNode {
+            rect,
+            bounds,
+            appearance,
+            z_index,
+            key,
+        }));
         Ok(())
     }
 
@@ -2334,41 +2211,27 @@ impl SceneBuilder {
 
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
-        self.nodes
-            .push(SceneNode::LuminousContour(LuminousContourNode {
-                points,
-                core_width,
-                color,
-                appearance,
-                fronts,
-                total_length,
-                z_index,
-                key,
-            }));
+        self.nodes.push(SceneNode::LuminousContour(LuminousContourNode {
+            points,
+            core_width,
+            color,
+            appearance,
+            fronts,
+            total_length,
+            z_index,
+            key,
+        }));
         Ok(())
     }
 
     /// SPEC-R-004 Stage 15/16/18: Push a path node with fill color and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
-    pub fn push_path(
-        &mut self,
-        path: crate::renderer::path::Path,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         self.push_path_with_fill_rule(path, FillRule::NonZero, color, z_index, key);
     }
 
     /// Emit a path whose contours are filled together under the given rule.
-    pub fn push_path_with_fill_rule(
-        &mut self,
-        path: crate::renderer::path::Path,
-        rule: FillRule,
-        color: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_path_with_fill_rule(&mut self, path: crate::renderer::path::Path, rule: FillRule, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2430,8 +2293,8 @@ impl SceneBuilder {
         }
         let mesh = crate::renderer::path::PathMesh {
             vertices: stroke_mesh.vertices,
-            indices: stroke_mesh.indices,
-            bounds: stroke_mesh.bounds,
+            indices:  stroke_mesh.indices,
+            bounds:   stroke_mesh.bounds,
         };
 
         #[cfg(debug_assertions)]
@@ -2533,15 +2396,7 @@ impl SceneBuilder {
     /// Resolves the icon's path geometry, scales it from viewbox to `size` logical pixels,
     /// translates to `(x, y)`, and emits a `SceneNode::Path`. No pre-computed mesh — the
     /// mesh cache handles tessellation.
-    pub fn push_icon(
-        &mut self,
-        definition: &crate::core::icon::IconDefinition,
-        x: f32,
-        y: f32,
-        size: f32,
-        color: Color,
-        z_index: ZIndex,
-    ) {
+    pub fn push_icon(&mut self, definition: &crate::core::icon::IconDefinition, x: f32, y: f32, size: f32, color: Color, z_index: ZIndex) {
         // SPEC-HAL-266 §3.1: Snap icon position to device pixel grid
         let sf = self.scale_factor;
         let snapped_x = (x * sf).round() / sf;
@@ -2549,12 +2404,7 @@ impl SceneBuilder {
         let scale = size / definition.viewbox_width;
         for layer in &definition.layers {
             let (lr, lg, lb, la) = layer.role.resolve(color.r, color.g, color.b, color.a);
-            let layer_color = Color {
-                r: lr,
-                g: lg,
-                b: lb,
-                a: la,
-            };
+            let layer_color = Color { r: lr, g: lg, b: lb, a: la };
             let scaled_path = layer.path.transformed(scale, snapped_x, snapped_y);
             self.push_path_with_fill_rule(scaled_path, layer.fill_rule, layer_color, z_index, None);
         }
@@ -2564,14 +2414,7 @@ impl SceneBuilder {
     ///
     /// Convenience method that looks up the definition by `spec.id`.
     /// Returns `true` if the icon was found and emitted, `false` if missing (no panic).
-    pub fn push_icon_spec(
-        &mut self,
-        spec: &crate::core::icon::IconSpec,
-        registry: &crate::core::icon::IconRegistry,
-        x: f32,
-        y: f32,
-        z_index: ZIndex,
-    ) -> bool {
+    pub fn push_icon_spec(&mut self, spec: &crate::core::icon::IconSpec, registry: &crate::core::icon::IconRegistry, x: f32, y: f32, z_index: ZIndex) -> bool {
         if let Some(def) = registry.get(spec.id) {
             self.push_icon(def, x, y, spec.size, spec.color, z_index);
             true
@@ -2584,13 +2427,7 @@ impl SceneBuilder {
     ///
     /// This creates a hit-testable region for the scrollbar track.
     /// The node is rendered in viewport space (does not scroll with content).
-    pub fn push_scrollbar_v(
-        &mut self,
-        track_abs: RectF,
-        owner_abs: RectF,
-        widget_id: TreeWidgetId,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_scrollbar_v(&mut self, track_abs: RectF, owner_abs: RectF, widget_id: TreeWidgetId, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2606,13 +2443,7 @@ impl SceneBuilder {
     ///
     /// This creates a hit-testable region for the scrollbar track.
     /// The node is rendered in viewport space (does not scroll with content).
-    pub fn push_scrollbar_h(
-        &mut self,
-        track_abs: RectF,
-        owner_abs: RectF,
-        widget_id: TreeWidgetId,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_scrollbar_h(&mut self, track_abs: RectF, owner_abs: RectF, widget_id: TreeWidgetId, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
 
@@ -2652,18 +2483,8 @@ impl SceneBuilder {
             max_y = max_y.max(r.y + r.height);
         }
         let bounds = RectF::new(min_x, min_y, max_x - min_x, max_y - min_y);
-        let mesh = crate::renderer::path::PathMesh {
-            vertices,
-            indices,
-            bounds,
-        };
-        self.push_path_with_mesh(
-            crate::renderer::path::Path::new(),
-            mesh,
-            color,
-            z_index,
-            None,
-        );
+        let mesh = crate::renderer::path::PathMesh { vertices, indices, bounds };
+        self.push_path_with_mesh(crate::renderer::path::Path::new(), mesh, color, z_index, None);
     }
 
     /// SPEC-R-013-v2: Push a shadow node.
@@ -2697,14 +2518,7 @@ impl SceneBuilder {
 
     /// SPEC-R-012-v2: Push a gradient rect node.
     #[track_caller]
-    pub fn push_gradient_rect(
-        &mut self,
-        rect: RectF,
-        radius: f32,
-        gradient: GradientDef,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: GradientDef, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
         self.nodes.push(SceneNode::GradientRect(GradientRectNode {
@@ -2718,14 +2532,7 @@ impl SceneBuilder {
 
     /// SPEC-HAL-272: Push a color picker SV area node.
     #[track_caller]
-    pub fn push_color_picker_sv(
-        &mut self,
-        rect: RectF,
-        hue: f32,
-        radius: f32,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    pub fn push_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
         #[cfg(debug_assertions)]
         self.assert_key_unique(key.as_ref());
         self.nodes.push(SceneNode::ColorPickerSv(ColorPickerSvNode {
@@ -2770,12 +2577,7 @@ impl SceneBuilder {
             thickness,
             track_color: [track_color.r, track_color.g, track_color.b, track_color.a],
             fill_color: [fill_color.r, fill_color.g, fill_color.b, fill_color.a],
-            fill_color_negative: [
-                fill_color_negative.r,
-                fill_color_negative.g,
-                fill_color_negative.b,
-                fill_color_negative.a,
-            ],
+            fill_color_negative: [fill_color_negative.r, fill_color_negative.g, fill_color_negative.b, fill_color_negative.a],
             start_angle,
             sweep_angle,
             origin_fill,
@@ -2797,23 +2599,9 @@ impl SceneBuilder {
     /// Call this before build() to see what was pushed this frame.
     #[cfg(debug_assertions)]
     pub fn debug_print_stats(&self, label: &str) {
-        tracing::debug!(
-            "[SceneBuilder] {} | rect={} rounded_rect={}",
-            label,
-            self.debug_rect_count,
-            self.debug_rounded_rect_count
-        );
+        tracing::debug!("[SceneBuilder] {} | rect={} rounded_rect={}", label, self.debug_rect_count, self.debug_rounded_rect_count);
         for (file, line, rect, radius) in &self.debug_rounded_rect_callsites {
-            tracing::debug!(
-                "  rounded_rect @ {}:{} | rect=({:.1},{:.1},{:.1},{:.1}) r={:.1}",
-                file,
-                line,
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-                radius
-            );
+            tracing::debug!("  rounded_rect @ {}:{} | rect=({:.1},{:.1},{:.1},{:.1}) r={:.1}", file, line, rect.x, rect.y, rect.width, rect.height, radius);
         }
     }
 
@@ -2867,11 +2655,7 @@ impl SceneBuilder {
     }
 
     fn is_authorized_scene_text_path(file: &str) -> bool {
-        file.contains("text_engine")
-            || file.contains("widgets/")
-            || file.contains("widgets\\")
-            || file.contains("scene/mod")
-            || file.contains("scene\\mod")
+        file.contains("text_engine") || file.contains("widgets/") || file.contains("widgets\\") || file.contains("scene/mod") || file.contains("scene\\mod")
     }
 
     /// SPEC-R-001: Build the scene graph from accumulated nodes.
@@ -2883,27 +2667,16 @@ impl SceneBuilder {
     pub fn build(self) -> SceneGraph {
         #[cfg(debug_assertions)]
         {
-            debug_assert!(
-                self.clip_stack.is_empty(),
-                "SPEC-R-001: SceneBuilder has {} unclosed begin_clip() calls",
-                self.clip_stack.len()
-            );
-            debug_assert!(
-                self.scroll_stack.is_empty(),
-                "SPEC-HAL-086: SceneBuilder has {} unclosed begin_scroll() calls",
-                self.scroll_stack.len()
-            );
-            debug_assert!(
-                self.control_subtree_stack.is_empty(),
-                "SPEC-HAL-359: SceneBuilder has an unclosed control subtree member"
-            );
+            debug_assert!(self.clip_stack.is_empty(), "SPEC-R-001: SceneBuilder has {} unclosed begin_clip() calls", self.clip_stack.len());
+            debug_assert!(self.scroll_stack.is_empty(), "SPEC-HAL-086: SceneBuilder has {} unclosed begin_scroll() calls", self.scroll_stack.len());
+            debug_assert!(self.control_subtree_stack.is_empty(), "SPEC-HAL-359: SceneBuilder has an unclosed control subtree member");
         }
 
         SceneGraph {
-            root: self.nodes,
-            clear_color: self.clear_color,
+            root:                                    self.nodes,
+            clear_color:                             self.clear_color,
             #[cfg(debug_assertions)]
-            key_widget_map: self.key_to_widget,
+            key_widget_map:                          self.key_to_widget,
         }
     }
 }
@@ -2919,10 +2692,16 @@ impl Default for SceneBuilder {
 // ============================================================================
 
 impl PaintSink for SceneBuilder {
-    fn push_frosted_glass(&mut self, rect:RectF, corners:paint::RoundedCorners,
-        appearance:&paint::FrostedGlassAppearance, z_index:ZIndex, key:Option<SceneNodeKey>)
-        ->Result<(),paint::FrostedGlassError>
-    { SceneBuilder::push_frosted_glass(self,rect,corners,appearance,z_index,key) }
+    fn push_frosted_glass(
+        &mut self,
+        rect: RectF,
+        corners: paint::RoundedCorners,
+        appearance: &paint::FrostedGlassAppearance,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::FrostedGlassError> {
+        SceneBuilder::push_frosted_glass(self, rect, corners, appearance, z_index, key)
+    }
     fn push_local_ambient_glow(
         &mut self,
         rect: RectF,
@@ -2948,10 +2727,7 @@ impl PaintSink for SceneBuilder {
     }
 
     fn end_control_subtree_member(&mut self) {
-        let (member, start) = self
-            .control_subtree_stack
-            .pop()
-            .expect("SPEC-HAL-359: unbalanced control subtree wrapper");
+        let (member, start) = self.control_subtree_stack.pop().expect("SPEC-HAL-359: unbalanced control subtree wrapper");
         let children = Arc::from(self.nodes.split_off(start));
         self.push_control_subtree_fragment(children, Some(member));
     }
@@ -2976,47 +2752,19 @@ impl PaintSink for SceneBuilder {
         self.end_scroll();
     }
 
-    fn push_rect(
-        &mut self,
-        rect: RectF,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_rect(&mut self, rect: RectF, color: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_rect(rect, color.into(), z_index, key);
     }
 
-    fn push_border_rect(
-        &mut self,
-        rect: RectF,
-        color: paint::Color,
-        border_width: f32,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_border_rect(&mut self, rect: RectF, color: paint::Color, border_width: f32, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         // Map to SceneBuilder's 7-param push_border_rect with:
         // - transparent fill (border-only)
         // - color as border_color
         // - 0.0 radius (no rounding)
-        self.push_border_rect(
-            rect,
-            Color::TRANSPARENT,
-            color.into(),
-            border_width,
-            0.0,
-            z_index,
-            key,
-        );
+        self.push_border_rect(rect, Color::TRANSPARENT, color.into(), border_width, 0.0, z_index, key);
     }
 
-    fn push_rounded_rect(
-        &mut self,
-        rect: RectF,
-        color: paint::Color,
-        corners: paint::RoundedCorners,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_rounded_rect(&mut self, rect: RectF, color: paint::Color, corners: paint::RoundedCorners, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         // Proper handling of corners:
         // - Uniform corners → pass single radius to SceneBuilder
         // - Non-uniform corners → log warning in debug, use max radius as fallback
@@ -3068,15 +2816,7 @@ impl PaintSink for SceneBuilder {
         // - transparent fill (border-only)
         // - color as border_color
         // - extracted radius
-        self.push_border_rect(
-            rect,
-            Color::TRANSPARENT,
-            color.into(),
-            border_width,
-            radius,
-            z_index,
-            key,
-        );
+        self.push_border_rect(rect, Color::TRANSPARENT, color.into(), border_width, radius, z_index, key);
     }
 
     fn push_shadow(
@@ -3091,38 +2831,14 @@ impl PaintSink for SceneBuilder {
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        self.push_shadow(
-            shape_rect,
-            shape_radius,
-            mode,
-            offset,
-            spread,
-            blur_radius,
-            color.into(),
-            z_index,
-            key,
-        );
+        self.push_shadow(shape_rect, shape_radius, mode, offset, spread, blur_radius, color.into(), z_index, key);
     }
 
-    fn push_gradient_rect(
-        &mut self,
-        rect: RectF,
-        radius: f32,
-        gradient: &paint::GradientDef,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: &paint::GradientDef, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_gradient_rect(rect, radius, gradient.clone(), z_index, key);
     }
 
-    fn push_color_picker_sv(
-        &mut self,
-        rect: RectF,
-        hue: f32,
-        radius: f32,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_color_picker_sv(rect, hue, radius, z_index, key);
     }
 
@@ -3173,35 +2889,15 @@ impl PaintSink for SceneBuilder {
         );
     }
 
-    fn push_circle(
-        &mut self,
-        center: Point,
-        radius: f32,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_circle(&mut self, center: Point, radius: f32, color: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_circle(center, radius, color.into(), z_index, key);
     }
 
-    fn push_ellipse(
-        &mut self,
-        center: Point,
-        radii: Point,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_ellipse(&mut self, center: Point, radii: Point, color: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_ellipse(center, radii, color.into(), z_index, key);
     }
 
-    fn push_path(
-        &mut self,
-        path: crate::renderer::path::Path,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_path(&mut self, path: crate::renderer::path::Path, color: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_path(path, color.into(), z_index, key);
     }
 
@@ -3239,15 +2935,7 @@ impl PaintSink for SceneBuilder {
         SceneBuilder::push_gradient_stroked_path(self, path, stroke, gradient, z_index, key)
     }
 
-    fn push_icon(
-        &mut self,
-        definition: &crate::core::icon::IconDefinition,
-        x: f32,
-        y: f32,
-        size: f32,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-    ) {
+    fn push_icon(&mut self, definition: &crate::core::icon::IconDefinition, x: f32, y: f32, size: f32, color: paint::Color, z_index: paint::ZIndex) {
         self.push_icon(definition, x, y, size, color.into(), z_index);
     }
 
@@ -3265,17 +2953,8 @@ impl PaintSink for SceneBuilder {
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        let scene_backgrounds: Vec<TextBackgroundSpan> =
-            backgrounds.into_iter().map(|b| b.into()).collect();
-        self.push_text_with_backgrounds(
-            Point::new(x, y),
-            run.text.clone(),
-            run.font_size,
-            color.into(),
-            scene_backgrounds,
-            z_index,
-            key,
-        );
+        let scene_backgrounds: Vec<TextBackgroundSpan> = backgrounds.into_iter().map(|b| b.into()).collect();
+        self.push_text_with_backgrounds(Point::new(x, y), run.text.clone(), run.font_size, color.into(), scene_backgrounds, z_index, key);
         if let Some(SceneNode::Text(node)) = self.nodes.last_mut() {
             node.binding = run.binding.clone();
         }
@@ -3293,15 +2972,7 @@ impl PaintSink for SceneBuilder {
         self.clear_current_painting_widget();
     }
 
-    fn push_image(
-        &mut self,
-        rect: RectF,
-        texture_id: u64,
-        uv_rect: RectF,
-        tint: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_image(rect, texture_id, uv_rect, tint.into(), z_index, key);
     }
 
@@ -3341,14 +3012,7 @@ impl PaintSink for SceneBuilder {
         self.push_line(a, b, width, color.into(), z_index, key);
     }
 
-    fn push_polyline(
-        &mut self,
-        points: Vec<crate::core::math::Point>,
-        width: f32,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         self.push_polyline(points, width, color.into(), z_index, key);
     }
 
@@ -3362,36 +3026,13 @@ impl PaintSink for SceneBuilder {
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) -> Result<(), LuminousContourError> {
-        self.push_luminous_contour(
-            points,
-            core_width,
-            color.into(),
-            appearance,
-            fronts,
-            z_index,
-            key,
-        )
+        self.push_luminous_contour(points, core_width, color.into(), appearance, fronts, z_index, key)
     }
 
     #[cfg(debug_assertions)]
-    fn push_text_probe(
-        &mut self,
-        position: (f32, f32),
-        text: &str,
-        font_size: f32,
-        color: paint::Color,
-        z_index: paint::ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
+    fn push_text_probe(&mut self, position: (f32, f32), text: &str, font_size: f32, color: paint::Color, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
         // Forward to SceneBuilder::push_text_probe
-        self.push_text_probe(
-            Point::new(position.0, position.1),
-            text.to_string(),
-            font_size,
-            color.into(),
-            z_index,
-            key,
-        );
+        self.push_text_probe(Point::new(position.0, position.1), text.to_string(), font_size, color.into(), z_index, key);
     }
 }
 
@@ -3403,45 +3044,19 @@ mod luminous_contour_scene_tests {
         LuminousContourAppearance::try_new(5.0, 0.12, 4.0).unwrap()
     }
 
-    fn assert_rejected(
-        points: Arc<[Point]>,
-        core_width: f32,
-        color: Color,
-        fronts: LuminousContourFronts,
-        expected: LuminousContourError,
-    ) {
+    fn assert_rejected(points: Arc<[Point]>, core_width: f32, color: Color, fronts: LuminousContourFronts, expected: LuminousContourError) {
         let mut builder = SceneBuilder::new();
-        assert_eq!(
-            builder
-                .push_luminous_contour(points, core_width, color, appearance(), fronts, 1, None,),
-            Err(expected)
-        );
+        assert_eq!(builder.push_luminous_contour(points, core_width, color, appearance(), fronts, 1, None,), Err(expected));
         assert!(builder.build().root.is_empty());
     }
 
     #[test]
     fn luminous_contour_scene_admission_preserves_shared_geometry() {
-        let points: Arc<[Point]> = Arc::from([
-            Point::new(10.0, 20.0),
-            Point::new(30.0, 20.0),
-            Point::new(30.0, 35.0),
-        ]);
-        let fronts =
-            LuminousContourFronts::try_from_slice(&[
-                LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()
-            ])
-            .unwrap();
+        let points: Arc<[Point]> = Arc::from([Point::new(10.0, 20.0), Point::new(30.0, 20.0), Point::new(30.0, 35.0)]);
+        let fronts = LuminousContourFronts::try_from_slice(&[LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()]).unwrap();
         let mut builder = SceneBuilder::new();
         builder
-            .push_luminous_contour(
-                points.clone(),
-                2.0,
-                Color::from_linear(0.1, 0.4, 0.8, 1.0),
-                appearance(),
-                fronts,
-                3,
-                None,
-            )
+            .push_luminous_contour(points.clone(), 2.0, Color::from_linear(0.1, 0.4, 0.8, 1.0), appearance(), fronts, 3, None)
             .unwrap();
         let scene = builder.build();
 
@@ -3458,15 +3073,7 @@ mod luminous_contour_scene_tests {
         let points: Arc<[Point]> = Arc::from([Point::new(1.0, 1.0), Point::new(1.0, 1.0)]);
         let mut builder = SceneBuilder::new();
         assert_eq!(
-            builder.push_luminous_contour(
-                points,
-                2.0,
-                Color::WHITE,
-                appearance(),
-                LuminousContourFronts::empty(),
-                1,
-                None,
-            ),
+            builder.push_luminous_contour(points, 2.0, Color::WHITE, appearance(), LuminousContourFronts::empty(), 1, None,),
             Err(LuminousContourError::DegenerateSegment)
         );
         assert!(builder.build().root.is_empty());
@@ -3475,24 +3082,9 @@ mod luminous_contour_scene_tests {
     #[test]
     fn luminous_contour_scene_rejects_front_geometry_mismatch() {
         let points: Arc<[Point]> = Arc::from([Point::new(0.0, 0.0), Point::new(10.0, 0.0)]);
-        let too_far =
-            LuminousContourFronts::try_from_slice(&[
-                LuminousContourFront::try_new(10.5, 3.0, 1.0).unwrap()
-            ])
-            .unwrap();
+        let too_far = LuminousContourFronts::try_from_slice(&[LuminousContourFront::try_new(10.5, 3.0, 1.0).unwrap()]).unwrap();
         let mut builder = SceneBuilder::new();
-        assert_eq!(
-            builder.push_luminous_contour(
-                points,
-                2.0,
-                Color::WHITE,
-                appearance(),
-                too_far,
-                1,
-                None,
-            ),
-            Err(LuminousContourError::FrontBeyondContour)
-        );
+        assert_eq!(builder.push_luminous_contour(points, 2.0, Color::WHITE, appearance(), too_far, 1, None,), Err(LuminousContourError::FrontBeyondContour));
     }
 
     #[test]
@@ -3503,15 +3095,7 @@ mod luminous_contour_scene_tests {
             let mut builder = SceneBuilder::new();
             assert!(
                 builder
-                    .push_luminous_contour(
-                        line(),
-                        width,
-                        Color::from_linear(0.0, 1.0, 0.5, 1.0),
-                        appearance(),
-                        LuminousContourFronts::empty(),
-                        1,
-                        None,
-                    )
+                    .push_luminous_contour(line(), width, Color::from_linear(0.0, 1.0, 0.5, 1.0), appearance(), LuminousContourFronts::empty(), 1, None,)
                     .is_ok()
             );
         }
@@ -3526,13 +3110,7 @@ mod luminous_contour_scene_tests {
         let too_many = (0..=paint::MAX_LUMINOUS_CONTOUR_POINTS)
             .map(|index| Point::new(index as f32, 0.0))
             .collect::<Vec<_>>();
-        assert_rejected(
-            Arc::<[Point]>::from(too_many),
-            1.0,
-            Color::WHITE,
-            LuminousContourFronts::empty(),
-            LuminousContourError::InvalidPointCount,
-        );
+        assert_rejected(Arc::<[Point]>::from(too_many), 1.0, Color::WHITE, LuminousContourFronts::empty(), LuminousContourError::InvalidPointCount);
         assert_rejected(
             Arc::<[Point]>::from(vec![Point::new(0.0, 0.0), Point::new(f32::NAN, 1.0)]),
             1.0,
@@ -3541,26 +3119,14 @@ mod luminous_contour_scene_tests {
             LuminousContourError::NonFinitePoint,
         );
         for width in [0.24, 4.01, f32::INFINITY] {
-            assert_rejected(
-                line(),
-                width,
-                Color::WHITE,
-                LuminousContourFronts::empty(),
-                LuminousContourError::InvalidCoreWidth,
-            );
+            assert_rejected(line(), width, Color::WHITE, LuminousContourFronts::empty(), LuminousContourError::InvalidCoreWidth);
         }
         for color in [
             Color::from_linear(-0.01, 0.0, 0.0, 1.0),
             Color::from_linear(0.0, 0.0, 0.0, 1.01),
             Color::from_linear(0.0, f32::NAN, 0.0, 1.0),
         ] {
-            assert_rejected(
-                line(),
-                1.0,
-                color,
-                LuminousContourFronts::empty(),
-                LuminousContourError::InvalidColor,
-            );
+            assert_rejected(line(), 1.0, color, LuminousContourFronts::empty(), LuminousContourError::InvalidColor);
         }
 
         let max_points = (0..paint::MAX_LUMINOUS_CONTOUR_POINTS)
@@ -3569,15 +3135,7 @@ mod luminous_contour_scene_tests {
         let mut builder = SceneBuilder::new();
         assert!(
             builder
-                .push_luminous_contour(
-                    Arc::<[Point]>::from(max_points),
-                    1.0,
-                    Color::WHITE,
-                    appearance(),
-                    LuminousContourFronts::empty(),
-                    1,
-                    None,
-                )
+                .push_luminous_contour(Arc::<[Point]>::from(max_points), 1.0, Color::WHITE, appearance(), LuminousContourFronts::empty(), 1, None,)
                 .is_ok()
         );
     }
@@ -3591,11 +3149,7 @@ mod luminous_contour_scene_tests {
             LuminousContourFronts::empty(),
             LuminousContourError::DegenerateSegment,
         );
-        let narrow =
-            LuminousContourFronts::try_from_slice(&[
-                LuminousContourFront::try_new(5.0, 2.0, 1.0).unwrap()
-            ])
-            .unwrap();
+        let narrow = LuminousContourFronts::try_from_slice(&[LuminousContourFront::try_new(5.0, 2.0, 1.0).unwrap()]).unwrap();
         assert_rejected(
             Arc::<[Point]>::from(vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)]),
             3.0,
@@ -3638,11 +3192,7 @@ mod scene_text_ownership_tests {
         ];
 
         for path in authorized_paths {
-            assert!(
-                SceneBuilder::is_authorized_scene_text_path(path),
-                "Path should be authorized but wasn't: {}",
-                path
-            );
+            assert!(SceneBuilder::is_authorized_scene_text_path(path), "Path should be authorized but wasn't: {}", path);
         }
 
         // Paths that SHOULD NOT be authorized
@@ -3656,11 +3206,7 @@ mod scene_text_ownership_tests {
         ];
 
         for path in unauthorized_paths {
-            assert!(
-                !SceneBuilder::is_authorized_scene_text_path(path),
-                "Path should NOT be authorized but was: {}",
-                path
-            );
+            assert!(!SceneBuilder::is_authorized_scene_text_path(path), "Path should NOT be authorized but was: {}", path);
         }
     }
 
@@ -3686,8 +3232,7 @@ mod scene_text_ownership_tests {
         let first_scene = first_builder.build();
         let root_capacity = first_scene.root.capacity();
 
-        let mut second_builder =
-            SceneBuilder::with_recycled_storage(1.0, first_scene.into_recycled_storage());
+        let mut second_builder = SceneBuilder::with_recycled_storage(1.0, first_scene.into_recycled_storage());
         assert_eq!(second_builder.nodes.capacity(), root_capacity);
         assert_eq!(second_builder.recycled_node_vectors.len(), 2);
         populate(&mut second_builder);
@@ -3729,12 +3274,7 @@ mod scene_identity_tests {
         builder.push_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(key));
 
         // Second node with SAME key - must panic
-        builder.push_rect(
-            RectF::new(20.0, 20.0, 10.0, 10.0),
-            Color::WHITE,
-            0,
-            Some(key),
-        );
+        builder.push_rect(RectF::new(20.0, 20.0, 10.0, 10.0), Color::WHITE, 0, Some(key));
     }
 
     /// SPEC-HAL-083: Ephemeral nodes (key == None) are always allowed.
@@ -3760,24 +3300,9 @@ mod scene_identity_tests {
         let mut builder = SceneBuilder::new();
 
         // Different keys - all OK
-        builder.push_rect(
-            RectF::new(0.0, 0.0, 10.0, 10.0),
-            Color::WHITE,
-            0,
-            Some(SceneNodeKey::new(1)),
-        );
-        builder.push_rect(
-            RectF::new(10.0, 0.0, 10.0, 10.0),
-            Color::WHITE,
-            0,
-            Some(SceneNodeKey::new(2)),
-        );
-        builder.push_rect(
-            RectF::new(20.0, 0.0, 10.0, 10.0),
-            Color::WHITE,
-            0,
-            Some(SceneNodeKey::new(3)),
-        );
+        builder.push_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(SceneNodeKey::new(1)));
+        builder.push_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(SceneNodeKey::new(2)));
+        builder.push_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(SceneNodeKey::new(3)));
 
         // Should complete without panic
     }
@@ -3790,53 +3315,41 @@ mod scene_identity_tests {
         let target_key = SceneNodeKey::new(4);
 
         let target = SceneNode::Rect(RectNode {
-            rect: RectF::new(0.0, 0.0, 10.0, 10.0),
-            color: Color::WHITE,
+            rect:    RectF::new(0.0, 0.0, 10.0, 10.0),
+            color:   Color::WHITE,
             z_index: 0,
-            key: Some(target_key),
+            key:     Some(target_key),
         });
 
         let scroll = SceneNode::Scroll(ScrollNode {
-            offset: (0.0, 0.0),
+            offset:   (0.0, 0.0),
             children: vec![target],
-            key: Some(scroll_key),
+            key:      Some(scroll_key),
         });
 
         let layer = SceneNode::Layer(LayerNode {
-            rect: RectF::new(0.0, 0.0, 10.0, 10.0),
+            rect:     RectF::new(0.0, 0.0, 10.0, 10.0),
             children: vec![scroll],
-            opacity: 1.0,
-            z_index: 0,
-            key: Some(layer_key),
+            opacity:  1.0,
+            z_index:  0,
+            key:      Some(layer_key),
         });
 
         let clip = SceneNode::Clip(ClipNode {
-            rect: RectF::new(0.0, 0.0, 10.0, 10.0),
-            rounded: None,
+            rect:     RectF::new(0.0, 0.0, 10.0, 10.0),
+            rounded:  None,
             children: vec![layer],
-            z_index: 0,
-            key: Some(clip_key),
+            z_index:  0,
+            key:      Some(clip_key),
         });
 
         let mut scene = SceneGraph::new();
         scene.root = vec![clip];
 
-        assert_eq!(
-            scene.find_node_by_key(clip_key).map(SceneNode::kind),
-            Some(SceneNodeKind::Clip)
-        );
-        assert_eq!(
-            scene.find_node_by_key(layer_key).map(SceneNode::kind),
-            Some(SceneNodeKind::Layer)
-        );
-        assert_eq!(
-            scene.find_node_by_key(scroll_key).map(SceneNode::kind),
-            Some(SceneNodeKind::Scroll)
-        );
-        assert_eq!(
-            scene.find_node_by_key(target_key).map(SceneNode::kind),
-            Some(SceneNodeKind::Rect)
-        );
+        assert_eq!(scene.find_node_by_key(clip_key).map(SceneNode::kind), Some(SceneNodeKind::Clip));
+        assert_eq!(scene.find_node_by_key(layer_key).map(SceneNode::kind), Some(SceneNodeKind::Layer));
+        assert_eq!(scene.find_node_by_key(scroll_key).map(SceneNode::kind), Some(SceneNodeKind::Scroll));
+        assert_eq!(scene.find_node_by_key(target_key).map(SceneNode::kind), Some(SceneNodeKind::Rect));
         assert!(scene.find_node_by_key(SceneNodeKey::new(99)).is_none());
     }
 }

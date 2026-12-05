@@ -8,30 +8,29 @@
 // - ESC pops scope when scope is active (preserves focus outside scope)
 // - Capture release does NOT blur
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton,
-    PointerDevice, WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice, WindowId},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::WidgetInternalId;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Focusable Widget that tracks focus/blur events
 // ============================================================================
 
 struct TrackingWidget {
-    id: WidgetInternalId,
-    label: &'static str,
+    id:     WidgetInternalId,
+    label:  &'static str,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -55,12 +54,7 @@ impl WidgetDowncast for TrackingWidget {
 }
 
 impl Widget for TrackingWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -75,15 +69,11 @@ impl Widget for TrackingWidget {
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(format!("{}: focus", self.label));
+        self.events.borrow_mut().push(format!("{}: focus", self.label));
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(format!("{}: blur", self.label));
+        self.events.borrow_mut().push(format!("{}: blur", self.label));
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -96,8 +86,8 @@ impl Widget for TrackingWidget {
 // ============================================================================
 
 struct CapturingWidget {
-    id: WidgetInternalId,
-    label: &'static str,
+    id:     WidgetInternalId,
+    label:  &'static str,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -121,12 +111,7 @@ impl WidgetDowncast for CapturingWidget {
 }
 
 impl Widget for CapturingWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -141,15 +126,11 @@ impl Widget for CapturingWidget {
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(format!("{}: focus", self.label));
+        self.events.borrow_mut().push(format!("{}: focus", self.label));
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(format!("{}: blur", self.label));
+        self.events.borrow_mut().push(format!("{}: blur", self.label));
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -162,9 +143,7 @@ impl Widget for CapturingWidget {
             if matches!(pe.kind, PointerEventKind::Down) {
                 if pe.button == Some(PointerButton::Primary) {
                     cx.capture_pointer(PointerButton::Primary);
-                    self.events
-                        .borrow_mut()
-                        .push(format!("{}: capture", self.label));
+                    self.events.borrow_mut().push(format!("{}: capture", self.label));
                     return true;
                 }
             }
@@ -183,9 +162,7 @@ struct ContainerWidget {
 
 impl ContainerWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -199,12 +176,7 @@ impl WidgetDowncast for ContainerWidget {
 }
 
 impl Widget for ContainerWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(400.0, 200.0))
     }
 
@@ -233,9 +205,7 @@ struct ScopeContainerWidget {
 
 impl ScopeContainerWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -249,12 +219,7 @@ impl WidgetDowncast for ScopeContainerWidget {
 }
 
 impl Widget for ScopeContainerWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(200.0, 100.0))
     }
 
@@ -290,12 +255,7 @@ fn setup_focus_test() -> (WidgetTree, NodeId, NodeId, Rc<RefCell<Vec<String>>>) 
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A at (10, 10, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(TrackingWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(TrackingWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -323,15 +283,7 @@ fn send_click(
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(
-        tree,
-        down,
-        root,
-        text_engine,
-        None,
-        domain_state,
-        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
-    );
+    router.route_input_event(tree, down, root, text_engine, None, domain_state, &mut halcyon::runtime::binding_registry::BindingRegistry::new());
 
     let up = FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,
@@ -340,15 +292,7 @@ fn send_click(
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(
-        tree,
-        up,
-        root,
-        text_engine,
-        None,
-        domain_state,
-        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
-    );
+    router.route_input_event(tree, up, root, text_engine, None, domain_state, &mut halcyon::runtime::binding_registry::BindingRegistry::new());
 }
 
 // ============================================================================
@@ -367,11 +311,11 @@ fn test_focus_blurs_on_window_deactivate() {
 
     // Focus widget A via left-click
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -384,22 +328,15 @@ fn test_focus_blurs_on_window_deactivate() {
         &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "Widget A should have focus"
-    );
-    assert!(
-        events.borrow().contains(&"A: focus".to_string()),
-        "Focus event should have fired"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "Widget A should have focus");
+    assert!(events.borrow().contains(&"A: focus".to_string()), "Focus event should have fired");
     events.borrow_mut().clear();
 
     // Simulate window losing focus
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -412,18 +349,10 @@ fn test_focus_blurs_on_window_deactivate() {
     );
 
     // Widget A should no longer have focus
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "Focus should be cleared after window deactivation"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "Focus should be cleared after window deactivation");
 
     // on_blur should have been called
-    assert!(
-        events.borrow().contains(&"A: blur".to_string()),
-        "on_blur should have been called: {:?}",
-        *events.borrow()
-    );
+    assert!(events.borrow().contains(&"A: blur".to_string()), "on_blur should have been called: {:?}", *events.borrow());
 }
 
 // ============================================================================
@@ -442,11 +371,11 @@ fn test_focus_restored_on_window_activate() {
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -463,8 +392,8 @@ fn test_focus_restored_on_window_activate() {
     // Lose focus (window deactivate)
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -482,8 +411,8 @@ fn test_focus_restored_on_window_activate() {
     // Gain focus (window activate)
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -496,16 +425,8 @@ fn test_focus_restored_on_window_activate() {
     );
 
     // SPEC-HAL-038 Stage 10: Focus should be auto-restored
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "Focus should be auto-restored on window activation"
-    );
-    assert!(
-        events.borrow().contains(&"A: focus".to_string()),
-        "on_focus should be called on restore: {:?}",
-        *events.borrow()
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "Focus should be auto-restored on window activation");
+    assert!(events.borrow().contains(&"A: focus".to_string()), "on_focus should be called on restore: {:?}", *events.borrow());
 }
 
 // ============================================================================
@@ -523,26 +444,19 @@ fn test_esc_preserves_focused_widget() {
     let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A - SPEC-HAL-128: Use complete click (Down+Up) to end gesture session
-    send_click(
-        &mut router,
-        &mut tree,
-        Point::new(50.0, 30.0),
-        Some(root),
-        &mut text_engine,
-        &mut domain_state,
-    );
+    send_click(&mut router, &mut tree, Point::new(50.0, 30.0), Some(root), &mut text_engine, &mut domain_state);
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
 
     // Press ESC
     let esc_down = FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Escape,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Escape,
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+        repeat:       false,
     };
     router.route_input_event(
         &mut tree,
@@ -555,18 +469,10 @@ fn test_esc_preserves_focused_widget() {
     );
 
     // Focus should be preserved at root scope.
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "ESC should preserve focus"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "ESC should preserve focus");
 
     // on_blur should not have been called.
-    assert!(
-        !events.borrow().contains(&"A: blur".to_string()),
-        "on_blur should not be called on root-scope ESC: {:?}",
-        *events.borrow()
-    );
+    assert!(!events.borrow().contains(&"A: blur".to_string()), "on_blur should not be called on root-scope ESC: {:?}", *events.borrow());
 }
 
 // ============================================================================
@@ -587,13 +493,13 @@ fn test_esc_does_not_clear_when_no_focus() {
 
     // Press ESC
     let esc_down = FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Escape,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Escape,
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+        repeat:       false,
     };
     router.route_input_event(
         &mut tree,
@@ -606,18 +512,10 @@ fn test_esc_does_not_clear_when_no_focus() {
     );
 
     // Still no focus (nothing happened)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "ESC should do nothing when no widget is focused"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "ESC should do nothing when no widget is focused");
 
     // No blur events (nothing to blur)
-    assert!(
-        !events.borrow().iter().any(|e| e.contains("blur")),
-        "No blur events expected: {:?}",
-        *events.borrow()
-    );
+    assert!(!events.borrow().iter().any(|e| e.contains("blur")), "No blur events expected: {:?}", *events.borrow());
 }
 
 // ============================================================================
@@ -635,12 +533,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A (outside scope) at (10, 10, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(TrackingWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(TrackingWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     // Scope container at (150, 10, 200, 100)
@@ -648,12 +541,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     tree.set_rect(scope, RectF::new(150.0, 10.0, 200.0, 100.0));
 
     // Widget B (inside scope) at (10, 10, 80, 40) relative to scope
-    let _widget_b = tree.add_child(
-        scope,
-        Box::new(TrackingWidget::new("B", events.clone())),
-        None,
-        0,
-    );
+    let _widget_b = tree.add_child(scope, Box::new(TrackingWidget::new("B", events.clone())), None, 0);
     tree.set_rect(_widget_b, RectF::new(10.0, 10.0, 80.0, 40.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -666,14 +554,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A (outside scope) - SPEC-HAL-128: Use complete click (Down+Up) to end gesture session
-    send_click(
-        &mut router,
-        &mut tree,
-        Point::new(50.0, 30.0),
-        Some(root),
-        &mut text_engine,
-        &mut domain_state,
-    );
+    send_click(&mut router, &mut tree, Point::new(50.0, 30.0), Some(root), &mut text_engine, &mut domain_state);
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Push the scope (simulating modal open)
@@ -684,13 +565,13 @@ fn test_esc_pops_scope_preserves_outside_focus() {
 
     // Press ESC - should pop scope, but preserve focus on A (which is outside scope)
     let esc_down = FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Escape,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Escape,
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+        repeat:       false,
     };
     router.route_input_event(
         &mut tree,
@@ -703,24 +584,13 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     );
 
     // Scope should be popped
-    assert!(
-        domain_state.focus_manager.active_scope().is_none(),
-        "ESC should pop the scope"
-    );
+    assert!(domain_state.focus_manager.active_scope().is_none(), "ESC should pop the scope");
 
     // Focus should STILL be on A (not cleared because A was outside the popped scope)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "Focus on widget outside scope should be preserved after ESC pops scope"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "Focus on widget outside scope should be preserved after ESC pops scope");
 
     // No blur event on A
-    assert!(
-        !events.borrow().contains(&"A: blur".to_string()),
-        "Widget A should not receive blur when scope is popped: {:?}",
-        *events.borrow()
-    );
+    assert!(!events.borrow().contains(&"A: blur".to_string()), "Widget A should not receive blur when scope is popped: {:?}", *events.borrow());
 }
 
 // ============================================================================
@@ -738,12 +608,7 @@ fn test_capture_release_does_not_blur() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Capturing widget at (10, 10, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(CapturingWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(CapturingWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -757,11 +622,11 @@ fn test_capture_release_does_not_blur() {
 
     // Click to focus and capture
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -774,32 +639,19 @@ fn test_capture_release_does_not_blur() {
         &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "Widget A should have focus"
-    );
-    assert!(
-        domain_state.pointer_capture.is_captured(),
-        "Widget A should have capture"
-    );
-    assert!(
-        events.borrow().contains(&"A: focus".to_string()),
-        "Focus event expected"
-    );
-    assert!(
-        events.borrow().contains(&"A: capture".to_string()),
-        "Capture event expected"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "Widget A should have focus");
+    assert!(domain_state.pointer_capture.is_captured(), "Widget A should have capture");
+    assert!(events.borrow().contains(&"A: focus".to_string()), "Focus event expected");
+    assert!(events.borrow().contains(&"A: capture".to_string()), "Capture event expected");
     events.borrow_mut().clear();
 
     // Release capture via pointer up
     let release = FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        time:      Instant::now(),
+        pos:       Point::new(50.0, 30.0),
+        device:    PointerDevice::Mouse,
+        button:    PointerButton::Primary,
     };
     router.route_input_event(
         &mut tree,
@@ -812,22 +664,11 @@ fn test_capture_release_does_not_blur() {
     );
 
     // Capture should be released
-    assert!(
-        !domain_state.pointer_capture.is_captured(),
-        "Capture should be released after pointer up"
-    );
+    assert!(!domain_state.pointer_capture.is_captured(), "Capture should be released after pointer up");
 
     // Focus should STILL be on A
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "Focus should remain after capture release"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "Focus should remain after capture release");
 
     // No blur event
-    assert!(
-        !events.borrow().iter().any(|e| e.contains("blur")),
-        "No blur expected after capture release: {:?}",
-        *events.borrow()
-    );
+    assert!(!events.borrow().iter().any(|e| e.contains("blur")), "No blur expected after capture release: {:?}", *events.borrow());
 }

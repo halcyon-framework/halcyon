@@ -9,11 +9,13 @@
 
 use std::any::Any;
 
-use crate::core::authority::{
-    Authority, AuthorityRegistry, IntentBuffer, IntentBuffers, Projection,
+use crate::{
+    core::{
+        authority::{Authority, AuthorityRegistry, IntentBuffer, IntentBuffers, Projection},
+        widget_tree::NodeId,
+    },
+    utils::id::TreeWidgetId,
 };
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::TreeWidgetId;
 
 // Test authority type for verification
 struct TestAuthority {
@@ -67,12 +69,8 @@ fn test_intent_buffer_push_and_drain() {
     let mut buffer = IntentBuffer::new();
     assert!(buffer.is_empty());
 
-    buffer.push(Box::new(TestIntent {
-        action: "select".to_string(),
-    }));
-    buffer.push(Box::new(TestIntent {
-        action: "resize".to_string(),
-    }));
+    buffer.push(Box::new(TestIntent { action: "select".to_string() }));
+    buffer.push(Box::new(TestIntent { action: "resize".to_string() }));
 
     assert_eq!(buffer.len(), 2);
     assert!(!buffer.is_empty());
@@ -93,15 +91,9 @@ fn test_intent_buffers_drain_all() {
     let owner1 = TreeWidgetId::from_raw(1);
     let owner2 = TreeWidgetId::from_raw(2);
 
-    buffers.buffer_for(owner1).push(Box::new(TestIntent {
-        action: "a".to_string(),
-    }));
-    buffers.buffer_for(owner2).push(Box::new(TestIntent {
-        action: "b".to_string(),
-    }));
-    buffers.buffer_for(owner2).push(Box::new(TestIntent {
-        action: "c".to_string(),
-    }));
+    buffers.buffer_for(owner1).push(Box::new(TestIntent { action: "a".to_string() }));
+    buffers.buffer_for(owner2).push(Box::new(TestIntent { action: "b".to_string() }));
+    buffers.buffer_for(owner2).push(Box::new(TestIntent { action: "c".to_string() }));
 
     let drained = buffers.drain_all();
     assert_eq!(drained.len(), 2);

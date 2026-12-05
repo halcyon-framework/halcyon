@@ -1,14 +1,16 @@
 //! HAL405 ordinary retained toolbar composition. Controls retain their own owners.
 use super::{flex::Flex, scroll_area::ScrollArea};
-use crate::core::deferred_wiring::{Deferred, DeferredWiring};
-use crate::core::layout::{
-    Axis, Borders, Constraints, EdgeInsets, LayoutResult, Margins, shrink_constraints,
+use crate::{
+    core::{
+        deferred_wiring::{Deferred, DeferredWiring},
+        layout::{Axis, Borders, Constraints, EdgeInsets, LayoutResult, Margins, shrink_constraints},
+        math::{RectF, Size, snap_to_physical},
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    utils::id::WidgetInternalId,
 };
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::utils::id::WidgetInternalId;
 
 #[cfg(test)]
 mod tests;
@@ -48,20 +50,20 @@ pub enum ToolbarGroupBoundary {
 #[derive(Clone, Copy, Debug)]
 pub struct MountedToolbar {
     pub toolbar: NodeId,
-    pub scroll: NodeId,
+    pub scroll:  NodeId,
     pub content: NodeId,
 }
 
 pub struct Toolbar {
-    id: WidgetInternalId,
-    scroll: Deferred<NodeId>,
-    sealed: bool,
-    axis: Axis,
-    overflow: ToolbarOverflow,
-    padding: Option<EdgeInsets>,
+    id:            WidgetInternalId,
+    scroll:        Deferred<NodeId>,
+    sealed:        bool,
+    axis:          Axis,
+    overflow:      ToolbarOverflow,
+    padding:       Option<EdgeInsets>,
     group_spacing: Option<f32>,
-    appearance: ToolbarAppearance,
-    edge: Option<Option<ToolbarEdge>>,
+    appearance:    ToolbarAppearance,
+    edge:          Option<Option<ToolbarEdge>>,
 }
 
 impl Default for Toolbar {
@@ -73,15 +75,15 @@ impl Default for Toolbar {
 impl Toolbar {
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            scroll: Deferred::new(),
-            sealed: false,
-            axis: Axis::Horizontal,
-            overflow: ToolbarOverflow::Scroll,
-            padding: None,
+            id:            WidgetInternalId::new(),
+            scroll:        Deferred::new(),
+            sealed:        false,
+            axis:          Axis::Horizontal,
+            overflow:      ToolbarOverflow::Scroll,
+            padding:       None,
             group_spacing: None,
-            appearance: ToolbarAppearance::Default,
-            edge: None,
+            appearance:    ToolbarAppearance::Default,
+            edge:          None,
         }
     }
     pub fn with_axis(mut self, axis: Axis) -> Self {
@@ -116,12 +118,7 @@ impl Toolbar {
         let wrap = self.overflow == ToolbarOverflow::Wrap;
         let spacing = self.group_spacing;
         let toolbar = tree.add_child(parent, Box::new(self), None, 0);
-        let scroll = tree.add_child(
-            toolbar,
-            Box::new(ScrollArea::new_unwired().with_toolbar_sizing(axis)),
-            None,
-            0,
-        );
+        let scroll = tree.add_child(toolbar, Box::new(ScrollArea::new_unwired().with_toolbar_sizing(axis)), None, 0);
         let content = tree.add_child(
             scroll,
             Box::new(ToolbarStrip {
@@ -146,11 +143,7 @@ impl Toolbar {
             .unwrap()
             .scroll
             .set(scroll);
-        MountedToolbar {
-            toolbar,
-            scroll,
-            content,
-        }
+        MountedToolbar { toolbar, scroll, content }
     }
 }
 
@@ -183,64 +176,42 @@ impl Widget for Toolbar {
     fn id(&self) -> WidgetInternalId {
         self.id
     }
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
         let main = cx.theme.padding.m;
         let cross = cx.theme.padding.s;
         let padding = self.padding.unwrap_or_else(|| {
             if self.axis == Axis::Horizontal {
                 EdgeInsets {
-                    left: main,
-                    right: main,
-                    top: cross,
+                    left:   main,
+                    right:  main,
+                    top:    cross,
                     bottom: cross,
                 }
             } else {
                 EdgeInsets {
-                    left: cross,
-                    right: cross,
-                    top: main,
+                    left:   cross,
+                    right:  cross,
+                    top:    main,
                     bottom: main,
                 }
             }
         });
         let offer = shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
         let result = cx.layout_child_full(self.scroll.get(), offer);
-        cx.set_child_rect(
-            self.scroll.get(),
-            RectF::new(
-                padding.left,
-                padding.top,
-                result.size.width,
-                result.size.height,
-            ),
-        );
-        LayoutResult::fit(constraints.constrain(Size::new(
-            result.size.width + padding.left + padding.right,
-            result.size.height + padding.top + padding.bottom,
-        )))
+        cx.set_child_rect(self.scroll.get(), RectF::new(padding.left, padding.top, result.size.width, result.size.height));
+        LayoutResult::fit(constraints.constrain(Size::new(result.size.width + padding.left + padding.right, result.size.height + padding.top + padding.bottom)))
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
         match self.appearance {
-            ToolbarAppearance::Default => cx.scene.push_gradient_rect(
-                rect,
-                0.0,
-                &cx.theme.toolbar_band_gradient(self.axis == Axis::Vertical),
-                0,
-                cx.scene_key,
-            ),
+            ToolbarAppearance::Default => cx
+                .scene
+                .push_gradient_rect(rect, 0.0, &cx.theme.toolbar_band_gradient(self.axis == Axis::Vertical), 0, cx.scene_key),
             ToolbarAppearance::Solid(color) => cx.scene.push_rect(rect, color, 0, cx.scene_key),
             ToolbarAppearance::Transparent => {}
         }
-        let edge = self.edge.unwrap_or(Some(if self.axis == Axis::Horizontal {
-            ToolbarEdge::Bottom
-        } else {
-            ToolbarEdge::Right
-        }));
+        let edge = self
+            .edge
+            .unwrap_or(Some(if self.axis == Axis::Horizontal { ToolbarEdge::Bottom } else { ToolbarEdge::Right }));
         if let Some(edge) = edge {
             let px = cx.one_px();
             let x = snap_to_physical(rect.x, cx.scale_factor);
@@ -249,22 +220,11 @@ impl Widget for Toolbar {
             let b = snap_to_physical(rect.bottom(), cx.scale_factor);
             let band = match edge {
                 ToolbarEdge::Top => RectF::new(x, y, (r - x).max(0.0), px.min((b - y).max(0.0))),
-                ToolbarEdge::Bottom => RectF::new(
-                    x,
-                    (b - px).max(y),
-                    (r - x).max(0.0),
-                    px.min((b - y).max(0.0)),
-                ),
+                ToolbarEdge::Bottom => RectF::new(x, (b - px).max(y), (r - x).max(0.0), px.min((b - y).max(0.0))),
                 ToolbarEdge::Left => RectF::new(x, y, px.min((r - x).max(0.0)), (b - y).max(0.0)),
-                ToolbarEdge::Right => RectF::new(
-                    (r - px).max(x),
-                    y,
-                    px.min((r - x).max(0.0)),
-                    (b - y).max(0.0),
-                ),
+                ToolbarEdge::Right => RectF::new((r - px).max(x), y, px.min((r - x).max(0.0)), (b - y).max(0.0)),
             };
-            cx.scene
-                .push_rect(band, cx.theme.colors.borders.subtle, 1, None);
+            cx.scene.push_rect(band, cx.theme.colors.borders.subtle, 1, None);
         }
     }
     fn deferred_wiring(&self) -> Option<&dyn DeferredWiring> {
@@ -276,7 +236,7 @@ impl Widget for Toolbar {
 }
 
 struct ToolbarStrip {
-    flex: Flex,
+    flex:    Flex,
     spacing: Option<f32>,
 }
 impl WidgetDowncast for ToolbarStrip {
@@ -294,14 +254,8 @@ impl Widget for ToolbarStrip {
     fn id(&self) -> WidgetInternalId {
         self.flex.id()
     }
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
-        self.flex
-            .set_spacing(self.spacing.unwrap_or(cx.theme.spacing.m));
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        self.flex.set_spacing(self.spacing.unwrap_or(cx.theme.spacing.m));
         self.flex.layout(cx, constraints, children)
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
@@ -310,8 +264,8 @@ impl Widget for ToolbarStrip {
 }
 
 pub struct ToolbarGroup {
-    flex: Flex,
-    spacing: Option<f32>,
+    flex:     Flex,
+    spacing:  Option<f32>,
     boundary: ToolbarGroupBoundary,
 }
 impl Default for ToolbarGroup {
@@ -325,8 +279,8 @@ impl ToolbarGroup {
     }
     pub fn with_axis(axis: Axis) -> Self {
         Self {
-            flex: Flex::toolbar(axis, false, 0.0),
-            spacing: None,
+            flex:     Flex::toolbar(axis, false, 0.0),
+            spacing:  None,
             boundary: ToolbarGroupBoundary::None,
         }
     }
@@ -358,14 +312,8 @@ impl Widget for ToolbarGroup {
     fn id(&self) -> WidgetInternalId {
         self.flex.id()
     }
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
-        self.flex
-            .set_spacing(self.spacing.unwrap_or(cx.theme.spacing.s));
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        self.flex.set_spacing(self.spacing.unwrap_or(cx.theme.spacing.s));
         self.flex.layout(cx, constraints, children)
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {

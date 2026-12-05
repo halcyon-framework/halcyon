@@ -1,9 +1,13 @@
-use crate::core::layout::{Constraints, EdgeInsets, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, EdgeInsets, LayoutResult},
+        math::{RectF, Size},
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 const EPSILON: f32 = 0.01;
 const SYNTHETIC_BAND_HEIGHT: f32 = 1_000_000.0;
@@ -17,7 +21,7 @@ pub enum ExclusionFlowDebug {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FreeSegment {
-    pub x: f32,
+    pub x:     f32,
     pub width: f32,
 }
 
@@ -29,8 +33,8 @@ impl FreeSegment {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FreeBand {
-    pub y: f32,
-    pub height: f32,
+    pub y:        f32,
+    pub height:   f32,
     pub segments: Vec<FreeSegment>,
 }
 
@@ -43,8 +47,8 @@ impl FreeBand {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpaceMap {
     content_rect: RectF,
-    exclusions: Vec<RectF>,
-    bands: Vec<FreeBand>,
+    exclusions:   Vec<RectF>,
+    bands:        Vec<FreeBand>,
 }
 
 impl SpaceMap {
@@ -87,7 +91,7 @@ impl SpaceMap {
             }
 
             let mut segments = vec![FreeSegment {
-                x: content_rect.left(),
+                x:     content_rect.left(),
                 width: content_rect.width,
             }];
 
@@ -98,11 +102,7 @@ impl SpaceMap {
                 subtract_rect_from_segments(&mut segments, *rect);
             }
 
-            bands.push(FreeBand {
-                y: top,
-                height,
-                segments,
-            });
+            bands.push(FreeBand { y: top, height, segments });
         }
 
         Self {
@@ -125,29 +125,27 @@ impl SpaceMap {
     }
 
     fn rect_intersects_exclusion(&self, rect: RectF) -> bool {
-        self.exclusions
-            .iter()
-            .any(|exclusion| rect.intersects(exclusion))
+        self.exclusions.iter().any(|exclusion| rect.intersects(exclusion))
     }
 }
 
 pub struct ExclusionFlow {
-    id: WidgetInternalId,
-    padding: EdgeInsets,
-    spacing: f32,
-    exclusions: Vec<RectF>,
-    debug: ExclusionFlowDebug,
+    id:             WidgetInternalId,
+    padding:        EdgeInsets,
+    spacing:        f32,
+    exclusions:     Vec<RectF>,
+    debug:          ExclusionFlowDebug,
     last_space_map: Option<SpaceMap>,
 }
 
 impl ExclusionFlow {
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            padding: EdgeInsets::zero(),
-            spacing: 0.0,
-            exclusions: Vec::new(),
-            debug: ExclusionFlowDebug::Off,
+            id:             WidgetInternalId::new(),
+            padding:        EdgeInsets::zero(),
+            spacing:        0.0,
+            exclusions:     Vec::new(),
+            debug:          ExclusionFlowDebug::Off,
             last_space_map: None,
         }
     }
@@ -195,12 +193,7 @@ impl WidgetDowncast for ExclusionFlow {
 }
 
 impl Widget for ExclusionFlow {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let measured = measure_children(cx, constraints, self.padding, children);
         let content_width = resolve_content_width(constraints, self.padding, &measured);
         if content_width <= EPSILON {
@@ -208,19 +201,8 @@ impl Widget for ExclusionFlow {
             return LayoutResult::zero();
         }
 
-        let provisional_height = resolve_provisional_height(
-            constraints,
-            self.padding,
-            &measured,
-            &self.exclusions,
-            self.spacing,
-        );
-        let content_rect = RectF::new(
-            self.padding.left,
-            self.padding.top,
-            content_width,
-            provisional_height.max(EPSILON),
-        );
+        let provisional_height = resolve_provisional_height(constraints, self.padding, &measured, &self.exclusions, self.spacing);
+        let content_rect = RectF::new(self.padding.left, self.padding.top, content_width, provisional_height.max(EPSILON));
         let space_map = SpaceMap::new(content_rect, &self.exclusions);
 
         let mut max_child_bottom = self.padding.top;
@@ -232,14 +214,11 @@ impl Widget for ExclusionFlow {
             }
 
             let placed = place_child(&space_map, item.preferred_size, self.spacing, cursor)
-                .unwrap_or_else(|| {
-                    place_below_exclusions(&space_map, item.preferred_size, cursor.y)
-                });
+                .unwrap_or_else(|| place_below_exclusions(&space_map, item.preferred_size, cursor.y));
 
             cx.set_child_rect(item.node, placed);
 
-            let relayout_constraints =
-                Constraints::new(placed.width, placed.width, 0.0, f32::INFINITY);
+            let relayout_constraints = Constraints::new(placed.width, placed.width, 0.0, f32::INFINITY);
             cx.relayout_child_with_constraints(item.node, relayout_constraints);
 
             let mut final_rect = cx.tree.get_rect(item.node).unwrap_or(placed);
@@ -248,19 +227,8 @@ impl Widget for ExclusionFlow {
             final_rect.width = placed.width;
 
             if space_map.rect_intersects_exclusion(final_rect) {
-                final_rect = place_child(
-                    &space_map,
-                    Size::new(final_rect.width, final_rect.height),
-                    self.spacing,
-                    cursor,
-                )
-                .unwrap_or_else(|| {
-                    place_below_exclusions(
-                        &space_map,
-                        Size::new(final_rect.width, final_rect.height),
-                        cursor.y,
-                    )
-                });
+                final_rect = place_child(&space_map, Size::new(final_rect.width, final_rect.height), self.spacing, cursor)
+                    .unwrap_or_else(|| place_below_exclusions(&space_map, Size::new(final_rect.width, final_rect.height), cursor.y));
             }
 
             cx.set_child_rect(item.node, final_rect);
@@ -297,12 +265,8 @@ impl Widget for ExclusionFlow {
                 let color = Color::from_linear(0.2, 0.8, 0.4, 0.12);
                 for band in space_map.bands() {
                     for segment in &band.segments {
-                        cx.scene.push_rect(
-                            RectF::new(segment.x, band.y, segment.width, band.height),
-                            color,
-                            0,
-                            cx.scene_key,
-                        );
+                        cx.scene
+                            .push_rect(RectF::new(segment.x, band.y, segment.width, band.height), color, 0, cx.scene_key);
                     }
                 }
             }
@@ -324,16 +288,11 @@ impl Widget for ExclusionFlow {
 
 #[derive(Debug, Clone, Copy)]
 struct MeasuredChild {
-    node: NodeId,
+    node:           NodeId,
     preferred_size: Size,
 }
 
-fn measure_children(
-    cx: &mut LayoutContext,
-    constraints: Constraints,
-    padding: EdgeInsets,
-    children: &[NodeId],
-) -> Vec<MeasuredChild> {
+fn measure_children(cx: &mut LayoutContext, constraints: Constraints, padding: EdgeInsets, children: &[NodeId]) -> Vec<MeasuredChild> {
     let max_width = if constraints.max_width.is_finite() {
         (constraints.max_width - padding.horizontal()).max(0.0)
     } else {
@@ -346,14 +305,10 @@ fn measure_children(
     for &child_id in children {
         let size = cx.layout_child(child_id, measure_constraints);
         let flex = cx.tree.get_flex(child_id);
-        let width = if flex.basis > 0.0 {
-            flex.basis
-        } else {
-            size.width
-        };
+        let width = if flex.basis > 0.0 { flex.basis } else { size.width };
 
         measured.push(MeasuredChild {
-            node: child_id,
+            node:           child_id,
             preferred_size: Size::new(sanitize_dimension(width), sanitize_dimension(size.height)),
         });
     }
@@ -361,28 +316,15 @@ fn measure_children(
     measured
 }
 
-fn resolve_content_width(
-    constraints: Constraints,
-    padding: EdgeInsets,
-    measured: &[MeasuredChild],
-) -> f32 {
+fn resolve_content_width(constraints: Constraints, padding: EdgeInsets, measured: &[MeasuredChild]) -> f32 {
     if constraints.max_width.is_finite() {
         return (constraints.max_width - padding.horizontal()).max(0.0);
     }
 
-    measured
-        .iter()
-        .map(|item| item.preferred_size.width)
-        .fold(0.0, f32::max)
+    measured.iter().map(|item| item.preferred_size.width).fold(0.0, f32::max)
 }
 
-fn resolve_provisional_height(
-    constraints: Constraints,
-    padding: EdgeInsets,
-    measured: &[MeasuredChild],
-    exclusions: &[RectF],
-    spacing: f32,
-) -> f32 {
+fn resolve_provisional_height(constraints: Constraints, padding: EdgeInsets, measured: &[MeasuredChild], exclusions: &[RectF], spacing: f32) -> f32 {
     let measured_height: f32 = measured.iter().map(|item| item.preferred_size.height).sum();
     let total_spacing = measured.len().saturating_sub(1) as f32 * spacing;
     let natural_stack = measured_height + total_spacing;
@@ -394,67 +336,32 @@ fn resolve_provisional_height(
         - padding.top;
 
     if constraints.max_height.is_finite() {
-        return (constraints.max_height - padding.vertical())
-            .max(natural_stack)
-            .max(exclusion_extent)
-            .max(0.0)
-            + SYNTHETIC_BAND_HEIGHT;
+        return (constraints.max_height - padding.vertical()).max(natural_stack).max(exclusion_extent).max(0.0) + SYNTHETIC_BAND_HEIGHT;
     }
 
     natural_stack.max(exclusion_extent) + SYNTHETIC_BAND_HEIGHT
 }
 
-fn place_child(
-    space_map: &SpaceMap,
-    preferred_size: Size,
-    spacing: f32,
-    cursor: FlowCursor,
-) -> Option<RectF> {
+fn place_child(space_map: &SpaceMap, preferred_size: Size, spacing: f32, cursor: FlowCursor) -> Option<RectF> {
     let must_clamp = widest_segment(space_map)
         .map(|segment| segment.width + EPSILON < preferred_size.width)
         .unwrap_or(false);
 
-    if let Some(rect) = find_in_row(
-        space_map,
-        preferred_size,
-        cursor.y,
-        cursor.x,
-        spacing,
-        must_clamp,
-    ) {
+    if let Some(rect) = find_in_row(space_map, preferred_size, cursor.y, cursor.x, spacing, must_clamp) {
         return Some(rect);
     }
 
-    find_from_y(
-        space_map,
-        preferred_size,
-        cursor.row_bottom + spacing,
-        spacing,
-        must_clamp,
-    )
+    find_from_y(space_map, preferred_size, cursor.row_bottom + spacing, spacing, must_clamp)
 }
 
-fn find_from_y(
-    space_map: &SpaceMap,
-    preferred_size: Size,
-    min_y: f32,
-    spacing: f32,
-    must_clamp: bool,
-) -> Option<RectF> {
+fn find_from_y(space_map: &SpaceMap, preferred_size: Size, min_y: f32, spacing: f32, must_clamp: bool) -> Option<RectF> {
     for band in space_map.bands() {
         if band.bottom() <= min_y + EPSILON {
             continue;
         }
 
         let y = band.y.max(min_y);
-        if let Some(rect) = find_in_row(
-            space_map,
-            preferred_size,
-            y,
-            space_map.content_rect().x,
-            spacing,
-            must_clamp,
-        ) {
+        if let Some(rect) = find_in_row(space_map, preferred_size, y, space_map.content_rect().x, spacing, must_clamp) {
             return Some(rect);
         }
     }
@@ -462,18 +369,8 @@ fn find_from_y(
     None
 }
 
-fn find_in_row(
-    space_map: &SpaceMap,
-    preferred_size: Size,
-    y: f32,
-    min_x: f32,
-    spacing: f32,
-    must_clamp: bool,
-) -> Option<RectF> {
-    let band = space_map
-        .bands()
-        .iter()
-        .find(|band| band.y <= y + EPSILON && band.bottom() > y + EPSILON)?;
+fn find_in_row(space_map: &SpaceMap, preferred_size: Size, y: f32, min_x: f32, spacing: f32, must_clamp: bool) -> Option<RectF> {
+    let band = space_map.bands().iter().find(|band| band.y <= y + EPSILON && band.bottom() > y + EPSILON)?;
 
     let preferred_width = preferred_size.width;
     for segment in &band.segments {
@@ -505,13 +402,7 @@ fn find_in_row(
 fn place_below_exclusions(space_map: &SpaceMap, preferred_size: Size, min_y: f32) -> RectF {
     let content = space_map.content_rect();
     let y = min_y
-        .max(
-            space_map
-                .exclusions()
-                .iter()
-                .map(RectF::bottom)
-                .fold(content.y, f32::max),
-        )
+        .max(space_map.exclusions().iter().map(RectF::bottom).fold(content.y, f32::max))
         .max(content.y);
     let width = preferred_size.width.min(content.width).max(0.0);
     RectF::new(content.x, y, width, preferred_size.height)
@@ -527,18 +418,14 @@ fn widest_segment(space_map: &SpaceMap) -> Option<FreeSegment> {
 
 #[derive(Debug, Clone, Copy)]
 struct FlowCursor {
-    x: f32,
-    y: f32,
+    x:          f32,
+    y:          f32,
     row_bottom: f32,
 }
 
 impl FlowCursor {
     fn new(x: f32, y: f32) -> Self {
-        Self {
-            x,
-            y,
-            row_bottom: y,
-        }
+        Self { x, y, row_bottom: y }
     }
 
     fn advance(&mut self, rect: RectF, spacing: f32) {
@@ -567,14 +454,14 @@ fn subtract_rect_from_segments(segments: &mut Vec<FreeSegment>, rect: RectF) {
 
         if cut_left > left + EPSILON {
             out.push(FreeSegment {
-                x: left,
+                x:     left,
                 width: cut_left - left,
             });
         }
 
         if cut_right < right - EPSILON {
             out.push(FreeSegment {
-                x: cut_right,
+                x:     cut_right,
                 width: right - cut_right,
             });
         }
@@ -584,20 +471,11 @@ fn subtract_rect_from_segments(segments: &mut Vec<FreeSegment>, rect: RectF) {
 }
 
 fn valid_positive_rect(rect: RectF) -> bool {
-    rect.x.is_finite()
-        && rect.y.is_finite()
-        && rect.width.is_finite()
-        && rect.height.is_finite()
-        && rect.width > EPSILON
-        && rect.height > EPSILON
+    rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite() && rect.width > EPSILON && rect.height > EPSILON
 }
 
 fn sanitize_dimension(value: f32) -> f32 {
-    if value.is_finite() && value > 0.0 {
-        value
-    } else {
-        0.0
-    }
+    if value.is_finite() && value > 0.0 { value } else { 0.0 }
 }
 
 fn dedupe_f32(values: &mut Vec<f32>) {

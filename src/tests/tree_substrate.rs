@@ -16,25 +16,27 @@
 
 use std::collections::HashMap;
 
-use crate::model::tree_substrate::TreeSubstrate;
-use crate::model::tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId};
+use crate::model::{
+    tree_substrate::TreeSubstrate,
+    tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId},
+};
 
 // =============================================================================
 // Test Adapter
 // =============================================================================
 
 struct TestAdapter {
-    roots: Vec<TreeNodeId>,
+    roots:        Vec<TreeNodeId>,
     children_map: HashMap<TreeNodeId, Vec<TreeNodeId>>,
-    rev: u64,
+    rev:          u64,
 }
 
 impl TestAdapter {
     fn new() -> Self {
         Self {
-            roots: Vec::new(),
+            roots:        Vec::new(),
             children_map: HashMap::new(),
-            rev: 1,
+            rev:          1,
         }
     }
 
@@ -385,10 +387,7 @@ fn collect_reachable<A: TreeAdapter>(adapter: &A) -> std::collections::HashSet<T
     while let Some(node) = stack.pop() {
         if !reachable.insert(node) {
             // Already visited via another path — cycle or multi-parent.
-            panic!(
-                "collect_reachable: node {:?} reached twice (cycle or multi-parent)",
-                node
-            );
+            panic!("collect_reachable: node {:?} reached twice (cycle or multi-parent)", node);
         }
         for &child in adapter.children(node) {
             stack.push(child);
@@ -507,11 +506,7 @@ fn deep_tree_safety() {
 // =============================================================================
 
 /// Check if `node` is a descendant of `potential_ancestor` via adapter topology.
-fn is_descendant_of<A: TreeAdapter>(
-    adapter: &A,
-    node: TreeNodeId,
-    potential_ancestor: TreeNodeId,
-) -> bool {
+fn is_descendant_of<A: TreeAdapter>(adapter: &A, node: TreeNodeId, potential_ancestor: TreeNodeId) -> bool {
     let mut stack = vec![potential_ancestor];
     while let Some(current) = stack.pop() {
         for &child in adapter.children(current) {
@@ -532,17 +527,11 @@ fn build_parent_map<A: TreeAdapter>(adapter: &A) -> HashMap<TreeNodeId, TreeNode
     let mut visited = std::collections::HashSet::new();
     while let Some(node) = stack.pop() {
         if !visited.insert(node) {
-            panic!(
-                "build_parent_map: cycle detected — node {:?} visited twice",
-                node
-            );
+            panic!("build_parent_map: cycle detected — node {:?} visited twice", node);
         }
         for &child in adapter.children(node) {
             if let Some(old_parent) = parent_map.insert(child, node) {
-                panic!(
-                    "build_parent_map: node {:?} has multiple parents: {:?} and {:?}",
-                    child, old_parent, node
-                );
+                panic!("build_parent_map: node {:?} has multiple parents: {:?} and {:?}", child, old_parent, node);
             }
             stack.push(child);
         }
@@ -556,36 +545,20 @@ fn assert_all_invariants(sub: &TreeSubstrate<TestAdapter>, last_revision: u64, s
 
     // A. Projection ⊆ Reachable
     for p in sub.projection() {
-        assert!(
-            reachable.contains(&p.node_id),
-            "step {step}: projected node {:?} not reachable",
-            p.node_id
-        );
+        assert!(reachable.contains(&p.node_id), "step {step}: projected node {:?} not reachable", p.node_id);
     }
 
     // B. Expanded ⊆ Reachable ∩ Expandable (direct check, not via projection)
     let expanded = sub.expanded_clone();
     for id in &expanded {
-        assert!(
-            reachable.contains(id),
-            "step {step}: expanded node {:?} not reachable",
-            id
-        );
-        assert!(
-            sub.adapter().has_children(*id),
-            "step {step}: expanded node {:?} is a leaf (has_children = false)",
-            id
-        );
+        assert!(reachable.contains(id), "step {step}: expanded node {:?} not reachable", id);
+        assert!(sub.adapter().has_children(*id), "step {step}: expanded node {:?} is a leaf (has_children = false)", id);
     }
 
     // C. No duplicate projection entries
     let mut seen = std::collections::HashSet::with_capacity(sub.projection().len());
     for p in sub.projection() {
-        assert!(
-            seen.insert(p.node_id),
-            "step {step}: duplicate projection entry {:?}",
-            p.node_id
-        );
+        assert!(seen.insert(p.node_id), "step {step}: duplicate projection entry {:?}", p.node_id);
     }
 
     // D. row_index correctness
@@ -593,51 +566,24 @@ fn assert_all_invariants(sub: &TreeSubstrate<TestAdapter>, last_revision: u64, s
         let idx = sub
             .row_index(p.node_id)
             .unwrap_or_else(|| panic!("step {step}: row_index missing for {:?}", p.node_id));
-        assert_eq!(
-            sub.projection()[idx].node_id,
-            p.node_id,
-            "step {step}: row_index mismatch for {:?}",
-            p.node_id
-        );
+        assert_eq!(sub.projection()[idx].node_id, p.node_id, "step {step}: row_index mismatch for {:?}", p.node_id);
     }
 
     // E. Depth correctness
     let parent_map = build_parent_map(sub.adapter());
-    let proj_positions: HashMap<TreeNodeId, usize> = sub
-        .projection()
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.node_id, i))
-        .collect();
+    let proj_positions: HashMap<TreeNodeId, usize> = sub.projection().iter().enumerate().map(|(i, p)| (p.node_id, i)).collect();
     for (i, p) in sub.projection().iter().enumerate() {
         if p.depth == 0 {
-            assert!(
-                sub.adapter().roots().contains(&p.node_id),
-                "step {step}: depth-0 node {:?} not in adapter roots",
-                p.node_id
-            );
+            assert!(sub.adapter().roots().contains(&p.node_id), "step {step}: depth-0 node {:?} not in adapter roots", p.node_id);
             continue;
         }
-        let parent_id = parent_map.get(&p.node_id).unwrap_or_else(|| {
-            panic!(
-                "step {step}: non-root node {:?} at depth {} has no parent",
-                p.node_id, p.depth
-            )
-        });
-        let parent_pos = proj_positions.get(parent_id).unwrap_or_else(|| {
-            panic!(
-                "step {step}: parent {:?} of {:?} not in projection",
-                parent_id, p.node_id
-            )
-        });
-        assert!(
-            *parent_pos < i,
-            "step {step}: parent {:?} at idx {} not before child {:?} at idx {}",
-            parent_id,
-            parent_pos,
-            p.node_id,
-            i
-        );
+        let parent_id = parent_map
+            .get(&p.node_id)
+            .unwrap_or_else(|| panic!("step {step}: non-root node {:?} at depth {} has no parent", p.node_id, p.depth));
+        let parent_pos = proj_positions
+            .get(parent_id)
+            .unwrap_or_else(|| panic!("step {step}: parent {:?} of {:?} not in projection", parent_id, p.node_id));
+        assert!(*parent_pos < i, "step {step}: parent {:?} at idx {} not before child {:?} at idx {}", parent_id, parent_pos, p.node_id, i);
         assert_eq!(
             p.depth,
             sub.projection()[*parent_pos].depth + 1,
@@ -650,18 +596,12 @@ fn assert_all_invariants(sub: &TreeSubstrate<TestAdapter>, last_revision: u64, s
     }
 
     // F. Revision monotonicity
-    assert!(
-        sub.revision() >= last_revision,
-        "step {step}: revision went backwards: {} < {}",
-        sub.revision(),
-        last_revision
-    );
+    assert!(sub.revision() >= last_revision, "step {step}: revision went backwards: {} < {}", sub.revision(), last_revision);
 }
 
 #[test]
 fn expanded_subset_of_reachable_randomized() {
-    use rand::rngs::StdRng;
-    use rand::{Rng, SeedableRng};
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     let mut rng = StdRng::seed_from_u64(0xDEADBEEF);
 
@@ -719,9 +659,7 @@ fn expanded_subset_of_reachable_randomized() {
                 // Reattach subtree under random valid parent (cycle-safe)
                 let node_id = rng.gen_range(0..NODE_COUNT);
                 let new_parent_id = rng.gen_range(0..NODE_COUNT);
-                if node_id != new_parent_id
-                    && !is_descendant_of(sub.adapter(), n(new_parent_id), n(node_id))
-                {
+                if node_id != new_parent_id && !is_descendant_of(sub.adapter(), n(new_parent_id), n(node_id)) {
                     sub.adapter_mut().reattach(n(node_id), n(new_parent_id));
                     sub.reconcile_adapter_revision();
                 }

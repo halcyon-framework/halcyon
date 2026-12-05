@@ -16,25 +16,27 @@
 
 use std::collections::HashMap;
 
-use crate::model::tree::Tree;
-use crate::model::tree_types::{TreeAdapter, TreeNodeId};
+use crate::model::{
+    tree::Tree,
+    tree_types::{TreeAdapter, TreeNodeId},
+};
 
 // =============================================================================
 // Test Adapter
 // =============================================================================
 
 struct TestAdapter {
-    roots: Vec<TreeNodeId>,
+    roots:        Vec<TreeNodeId>,
     children_map: HashMap<TreeNodeId, Vec<TreeNodeId>>,
-    rev: u64,
+    rev:          u64,
 }
 
 impl TestAdapter {
     fn new() -> Self {
         Self {
-            roots: Vec::new(),
+            roots:        Vec::new(),
             children_map: HashMap::new(),
-            rev: 1,
+            rev:          1,
         }
     }
 
@@ -530,10 +532,7 @@ fn collapse_all_deep_focus_guarantees_non_none() {
     // CollapseAll from root.
     tree.collapse_all(n(1));
     assert_eq!(tree.projection().len(), 1);
-    assert!(
-        tree.focused().is_some(),
-        "focused must be non-None when projection non-empty"
-    );
+    assert!(tree.focused().is_some(), "focused must be non-None when projection non-empty");
     assert_eq!(tree.focused(), Some(n(1)));
 }
 

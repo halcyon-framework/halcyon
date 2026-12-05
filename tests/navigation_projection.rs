@@ -2,12 +2,14 @@
 // Integration tests proving NavigationProjection is a pure, idempotent,
 // zero-authority snapshot of orchestrator state.
 
-use halcyon::compositor::{Compositor, SceneKey};
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, OverlayKind,
+use halcyon::{
+    compositor::{Compositor, SceneKey},
+    core::{
+        math::RectF,
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, OverlayKind},
+    },
+    model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId},
 };
-use halcyon::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
 
 fn nid(id: u32) -> NavigationNodeId {
     NavigationNodeId(id)
@@ -27,13 +29,7 @@ fn projection_can_adopt_existing_root_surface_without_allocating() {
     let root_surface = compositor.create_surface(0, test_viewport(), SceneKey::BASE);
     let host = NavigationHost::new(nid(1));
 
-    let orch = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
-        host,
-        test_viewport(),
-        root_surface,
-        &mut compositor,
-        default_allocator(),
-    );
+    let orch = NavigationSurfaceOrchestrator::new_with_existing_root_surface(host, test_viewport(), root_surface, &mut compositor, default_allocator());
 
     let proj = orch.project().unwrap();
 
@@ -49,12 +45,7 @@ fn projection_after_initial_construction() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let proj = orch.project().unwrap();
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
@@ -69,12 +60,7 @@ fn projection_after_navigate_forward() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
@@ -92,12 +78,7 @@ fn projection_after_navigate_back() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
@@ -115,12 +96,7 @@ fn projection_with_overlays() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
     let overlay_2 = orch.open_overlay(OverlayKind::Popover, &mut compositor);
@@ -140,12 +116,7 @@ fn projection_after_overlay_close() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let overlay_1 = orch.open_overlay(OverlayKind::Modal, &mut compositor);
     let overlay_2 = orch.open_overlay(OverlayKind::Popover, &mut compositor);
@@ -166,12 +137,7 @@ fn consecutive_calls_without_mutation_are_identical() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Modal, &mut compositor);
@@ -188,12 +154,7 @@ fn project_does_not_mutate_state() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     let overlay = orch.open_overlay(OverlayKind::Modal, &mut compositor);
@@ -224,12 +185,7 @@ fn projection_after_nav_auto_terminates_overlays() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.open_overlay(OverlayKind::Modal, &mut compositor);
     orch.open_overlay(OverlayKind::Popover, &mut compositor);

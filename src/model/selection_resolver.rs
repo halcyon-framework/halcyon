@@ -53,7 +53,7 @@ impl OptionId {
 /// Resolver reads label text; never allocates or copies it.
 #[derive(Debug, Clone, Copy)]
 pub struct OptionEntry<'a> {
-    pub id: OptionId,
+    pub id:    OptionId,
     pub label: &'a str,
 }
 
@@ -67,15 +67,10 @@ pub(crate) struct LegacyPrefixPreview {
 impl LegacyPrefixPreview {
     pub(crate) fn replace_options(&mut self, options: &[(OptionId, String)]) {
         self.lowered_labels.clear();
-        self.lowered_labels
-            .extend(options.iter().map(|(_, label)| label.to_lowercase()));
+        self.lowered_labels.extend(options.iter().map(|(_, label)| label.to_lowercase()));
     }
 
-    pub(crate) fn first_highlight(
-        &self,
-        options: &[(OptionId, String)],
-        query: &str,
-    ) -> Option<OptionId> {
+    pub(crate) fn first_highlight(&self, options: &[(OptionId, String)], query: &str) -> Option<OptionId> {
         if query.is_empty() {
             return None;
         }
@@ -88,21 +83,13 @@ impl LegacyPrefixPreview {
             .map(|((id, _), _)| *id)
     }
 
-    pub(crate) fn ghost_suffix(
-        &self,
-        options: &[(OptionId, String)],
-        query: &str,
-        highlighted: Option<OptionId>,
-    ) -> Option<String> {
+    pub(crate) fn ghost_suffix(&self, options: &[(OptionId, String)], query: &str, highlighted: Option<OptionId>) -> Option<String> {
         let highlighted = highlighted?;
         if query.is_empty() {
             return None;
         }
         debug_assert_eq!(options.len(), self.lowered_labels.len());
-        let ((_, label), lowered) = options
-            .iter()
-            .zip(&self.lowered_labels)
-            .find(|((id, _), _)| *id == highlighted)?;
+        let ((_, label), lowered) = options.iter().zip(&self.lowered_labels).find(|((id, _), _)| *id == highlighted)?;
         if !lowered.starts_with(&query.to_lowercase()) {
             return None;
         }
@@ -140,13 +127,13 @@ pub enum CommitSource {
 #[derive(Debug, Clone, Copy)]
 pub struct ResolverInput<'a> {
     /// Raw text input buffer (None if no text field active).
-    pub input_text: Option<&'a str>,
+    pub input_text:     Option<&'a str>,
     /// ID of the currently highlighted option (None if nothing highlighted).
     pub highlighted_id: Option<OptionId>,
     /// How the commit was triggered.
-    pub commit_source: CommitSource,
+    pub commit_source:  CommitSource,
     /// Full option list (adapter-owned, read-only borrowed view).
-    pub options: &'a [OptionEntry<'a>],
+    pub options:        &'a [OptionEntry<'a>],
 }
 
 // =============================================================================
@@ -230,9 +217,7 @@ impl ResolverHandle {
     ///
     /// Called by application glue, not by widgets.
     pub fn new(resolver: impl SelectionResolver + 'static) -> Self {
-        Self {
-            inner: Box::new(resolver),
-        }
+        Self { inner: Box::new(resolver) }
     }
 
     /// Resolve a commit action. Widgets call this.

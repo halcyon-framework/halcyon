@@ -5,14 +5,9 @@
 // Engines must depend only on model-layer types (crate::model::*).
 // =============================================================================
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
-const FORBIDDEN_PATTERNS: &[&str] = &[
-    "crate::widgets::",
-    "widgets::tabular_view::column",
-    "widgets::tabular_view::row",
-];
+const FORBIDDEN_PATTERNS: &[&str] = &["crate::widgets::", "widgets::tabular_view::column", "widgets::tabular_view::row"];
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
@@ -43,22 +38,11 @@ fn engine_files_must_not_import_from_widgets() {
         for (line_num, line) in content.lines().enumerate() {
             for &pattern in FORBIDDEN_PATTERNS {
                 if line.contains(pattern) {
-                    violations.push(format!(
-                        "{}:{}: {}",
-                        file.strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                            .unwrap_or(file)
-                            .display(),
-                        line_num + 1,
-                        line.trim(),
-                    ));
+                    violations.push(format!("{}:{}: {}", file.strip_prefix(env!("CARGO_MANIFEST_DIR")).unwrap_or(file).display(), line_num + 1, line.trim(),));
                 }
             }
         }
     }
 
-    assert!(
-        violations.is_empty(),
-        "Engine boundary violation: engines must not import from widgets.\n{}",
-        violations.join("\n")
-    );
+    assert!(violations.is_empty(), "Engine boundary violation: engines must not import from widgets.\n{}", violations.join("\n"));
 }

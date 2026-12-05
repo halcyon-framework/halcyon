@@ -20,36 +20,44 @@
 // Mirrors ListViewBody (src/widgets/list_view/body.rs) structurally.
 // =============================================================================
 
-use std::any::Any;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
-use crate::core::event::{
-    Event, EventPhase, PointerButton, PointerEvent, PointerEventKind, PointerId,
+use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEvent, PointerEventKind, PointerId},
+        icon::IconId,
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        ordered_selection::{OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection},
+        paint::LAYER_CONTENT,
+        widget::{EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget},
+        widget_tree::WidgetKey,
+    },
+    engines::{
+        cell_mechanics::CellMechanicsSubstrate,
+        cell_source::{CellSource, EditExitReason},
+        hierarchical::{FixedWindowStamp, VisibleRow},
+        row_topology::TopologyEngine,
+    },
 };
-use crate::core::icon::IconId;
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::{
-    OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
-};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget,
-};
-use crate::core::widget_tree::WidgetKey;
-use crate::engines::cell_mechanics::CellMechanicsSubstrate;
-use crate::engines::cell_source::{CellSource, EditExitReason};
-use crate::engines::hierarchical::{FixedWindowStamp, VisibleRow};
-use crate::engines::row_topology::TopologyEngine;
 
 use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::disclosure_toggle::DisclosureToggle;
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::row::{RowId, RowProjection};
-use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
+use crate::{
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::{
+        disclosure_toggle::DisclosureToggle,
+        tabular_view::{
+            column::ColumnId,
+            row::{RowId, RowProjection},
+            tree_paint::{self, TreeRenderData},
+        },
+    },
+};
 
 /// Tree indentation per depth level (pixels).
 pub(super) const TREE_INDENT_STEP: f32 = 20.0;
@@ -72,50 +80,50 @@ const GUIDE_LINE_WIDTH: f32 = 1.0;
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewRealizedCellProbeEntry {
-    pub row_id: u64,
-    pub column_id: ColumnId,
-    pub rect: RectF,
+    pub row_id:        u64,
+    pub column_id:     ColumnId,
+    pub rect:          RectF,
     pub content_state: Option<String>,
 }
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewRealizedRowProbeEntry {
-    pub row_id: u64,
-    pub data_index: usize,
+    pub row_id:       u64,
+    pub data_index:   usize,
     pub visual_index: usize,
-    pub rect: RectF,
-    pub cells: Vec<TreeViewRealizedCellProbeEntry>,
+    pub rect:         RectF,
+    pub cells:        Vec<TreeViewRealizedCellProbeEntry>,
 }
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewVisibleProjectionProbeEntry {
-    pub node_id: u64,
-    pub data_index: usize,
+    pub node_id:      u64,
+    pub data_index:   usize,
     pub visual_index: usize,
-    pub depth: u32,
-    pub expanded: bool,
+    pub depth:        u32,
+    pub expanded:     bool,
     pub has_children: bool,
-    pub guide_mask: u64,
-    pub stem_down: bool,
-    pub label: String,
+    pub guide_mask:   u64,
+    pub stem_down:    bool,
+    pub label:        String,
 }
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewDisclosureHitZoneProbeEntry {
     pub node_id: u64,
-    pub rect: RectF,
+    pub rect:    RectF,
 }
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TreeViewIndentationGeometryProbeEntry {
-    pub node_id: u64,
-    pub depth: u32,
-    pub indent_x: f32,
-    pub control_rect: Option<RectF>,
+    pub node_id:          u64,
+    pub depth:            u32,
+    pub indent_x:         f32,
+    pub control_rect:     Option<RectF>,
     pub tree_column_clip: Option<RectF>,
 }
 
@@ -139,59 +147,58 @@ pub(crate) enum TreeTopologyIntent {
 /// HAL371: one original native press, never a second selection/focus owner.
 #[derive(Clone, Copy)]
 pub(super) struct ActivationPress {
-    pub(super) pointer: PointerId,
-    pub(super) node_id: u64,
+    pub(super) pointer:           PointerId,
+    pub(super) node_id:           u64,
     pub(super) topology_revision: u64,
-    pub(super) body: TreeWidgetId,
+    pub(super) body:              TreeWidgetId,
 }
 
 pub(crate) struct TreeViewCore {
-    pub(super) activation_callback: Option<Box<dyn FnMut(u64)>>,
-    pub(super) activation_press: Option<ActivationPress>,
-    pub(crate) cms: CellMechanicsSubstrate,
-    pub(crate) tree_column_id: Option<ColumnId>,
-    pub(crate) column_titles: HashMap<ColumnId, String>,
+    pub(super) activation_callback:      Option<Box<dyn FnMut(u64)>>,
+    pub(super) activation_press:         Option<ActivationPress>,
+    pub(crate) cms:                      CellMechanicsSubstrate,
+    pub(crate) tree_column_id:           Option<ColumnId>,
+    pub(crate) column_titles:            HashMap<ColumnId, String>,
     /// Selection state (identity-based, survives virtualization). Routes through reducer.
-    pub(crate) selection: OrderedSelectionState<u64>,
+    pub(crate) selection:                OrderedSelectionState<u64>,
     /// Drag-select anchor node_id (set on shift+pointer-down, cleared on pointer-up).
-    pub(crate) selection_drag_anchor: Option<u64>,
+    pub(crate) selection_drag_anchor:    Option<u64>,
     /// Whether a drag-select gesture is currently active (pointer captured).
-    pub(crate) selection_drag_active: bool,
+    pub(crate) selection_drag_active:    bool,
     /// Last node during drag (for change detection).
-    pub(crate) selection_drag_last: Option<u64>,
+    pub(crate) selection_drag_last:      Option<u64>,
     /// Currently hovered column separator (if any). Set by TreeView, read by body for paint.
-    pub(crate) hovered_separator: Option<ColumnId>,
+    pub(crate) hovered_separator:        Option<ColumnId>,
     /// Currently resizing column separator (if any). Active resize visual has priority over hover.
-    pub(crate) active_resize_separator: Option<ColumnId>,
+    pub(crate) active_resize_separator:  Option<ColumnId>,
     /// Currently hovered data row (node identity). Set by TreeViewBody on pointer
     /// Move, read by paint to draw the row-hover band. Identity-based (survives
     /// virtualization), mirroring `selection`. `None` when the pointer is not over a row.
-    pub(crate) hovered_node: Option<u64>,
+    pub(crate) hovered_node:             Option<u64>,
     /// Horizontal scroll link for header alignment with body scroll.
-    pub(crate) horizontal_scroll_link: Option<crate::core::scroll_container::HorizontalScrollLink>,
+    pub(crate) horizontal_scroll_link:   Option<crate::core::scroll_container::HorizontalScrollLink>,
     /// Horizontal scroll freeze flag for column resize.
     pub(crate) horizontal_scroll_freeze: Option<Rc<Cell<bool>>>,
     /// Whether the parent TreeView currently has keyboard focus.
     /// Set by TreeView::on_focus / on_blur. Paint uses this to choose
     /// row_selected vs row_selected_inactive (mirrors ListView's core.focused).
-    pub(crate) focused: bool,
+    pub(crate) focused:                  bool,
     /// Body widget's TreeWidgetId for layout invalidation.
     ///
     /// Set by TreeViewBody on first event dispatch. Used by TreeView to mark
     /// Body dirty when column widths change (Body must re-resolve geometry).
-    pub(crate) body_widget_id: Option<TreeWidgetId>,
+    pub(crate) body_widget_id:           Option<TreeWidgetId>,
     /// Requested scroll Y for focus reveal after keyboard navigation.
     /// Set by TreeView::handle_keyboard, consumed by TreeViewBody::take_requested_scroll_y.
-    pub(super) requested_scroll_y: Option<f32>,
+    pub(super) requested_scroll_y:       Option<f32>,
     /// Cached scale factor for geometry resolution.
-    pub(crate) scale_factor: f32,
+    pub(crate) scale_factor:             f32,
     /// Owner configuration changes that a scroll-only refresh cannot apply.
-    pub(super) layout_configuration: u64,
+    pub(super) layout_configuration:     u64,
     /// SPEC-HAL-313 §3.5: Pending row widget factory.
     /// Set by TreeView::set_row_widget_factory(). Will be taken by TreeViewBody
     /// when HTS variable-height support enables body integration.
-    pub(crate) row_widget_factory:
-        Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
+    pub(crate) row_widget_factory:       Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
     /// Cell content source for non-tree columns. Read-only at this stage.
     ///
     /// `None` means data columns paint empty (legacy behavior preserved).
@@ -200,10 +207,10 @@ pub(crate) struct TreeViewCore {
     /// SPEC-HAL-188 (CellReader contract). `TreeViewBody` populates a
     /// per-realization `realized_cell_values` cache at end of layout from
     /// this source; paint reads only from the cache (SPEC-PM-016-R1).
-    pub(crate) cell_source: Option<Rc<RefCell<dyn CellSource>>>,
+    pub(crate) cell_source:              Option<Rc<RefCell<dyn CellSource>>>,
     /// SPEC-HAL-337 §4.1 / INV-337-M1: topology intents enqueued during
     /// event routing, drained by `TreeView::update` before layout.
-    pub(crate) topology_intents: Vec<TreeTopologyIntent>,
+    pub(crate) topology_intents:         Vec<TreeTopologyIntent>,
 }
 
 /// All qualification borrows must end before consumer code can read the core.
@@ -213,9 +220,7 @@ pub(super) fn emit_activation(core: &Rc<RefCell<TreeViewCore>>, node_id: u64) ->
         return false;
     };
     callback(node_id);
-    core.borrow_mut()
-        .activation_callback
-        .get_or_insert(callback);
+    core.borrow_mut().activation_callback.get_or_insert(callback);
     true
 }
 
@@ -252,31 +257,31 @@ impl TreeRenderData for Vec<VisibleRow> {
 /// INV-TV-3: Paint path O(n_visible).
 /// INV-TV-6: No physical row_index search in paint or hit-test.
 pub struct TreeViewBody {
-    id: WidgetInternalId,
-    core: Rc<RefCell<TreeViewCore>>,
+    id:                        WidgetInternalId,
+    core:                      Rc<RefCell<TreeViewCore>>,
     /// Cached visible rows from last layout.
-    visible_rows: Vec<VisibleRow>,
-    fixed_window: Option<(u64, FixedWindowStamp)>,
+    visible_rows:              Vec<VisibleRow>,
+    fixed_window:              Option<(u64, FixedWindowStamp)>,
     /// Topology version of the body-owned hit geometry; viewport refresh is not
     /// source replacement (the broader HTS revision also counts every layout).
     visible_topology_revision: u64,
     /// Sorted index of the first visible row, computed during layout.
     /// Paint and hit-test read this — never recompute from scroll offset.
-    first_sorted: usize,
+    first_sorted:              usize,
     /// Viewport height from last layout.
-    viewport_height: f32,
+    viewport_height:           f32,
     /// Cached content height from last layout (total_count * row_height).
     /// Used by paint for background that covers the full content extent.
-    content_height: f32,
+    content_height:            f32,
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
-    disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
+    disclosure_nodes:          HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Cached tree-column clip rect (widget-local) for framework child clipping via clip_bounds().
     /// Covers the tree column and a qualified mounted cell editor, if present.
     /// DisclosureToggle geometry is independently admitted wholly inside its column.
-    tree_col_clip: Option<RectF>,
+    tree_col_clip:             Option<RectF>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
-    paint_query_count: std::cell::Cell<usize>,
+    paint_query_count:         std::cell::Cell<usize>,
 }
 
 impl TreeViewBody {
@@ -321,11 +326,7 @@ impl TreeViewBody {
             return None;
         }
         let vi = sorted_index - self.first_sorted;
-        if vi < self.visible_rows.len() {
-            Some(vi)
-        } else {
-            None
-        }
+        if vi < self.visible_rows.len() { Some(vi) } else { None }
     }
 
     /// Check if viewport-local X is on a column separator.
@@ -334,10 +335,7 @@ impl TreeViewBody {
     /// that should bubble to TreeView for column resize arming.
     fn is_on_separator(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         let hts = core.cms.hts();
         let Some(layout) = hts.try_column_layout() else {
             return false;
@@ -351,18 +349,16 @@ impl TreeViewBody {
         }
 
         let geometry_x = local_x + scroll_x;
-        slots[..slots.len() - 1].iter().any(|slot| {
-            (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
-        })
+        slots[..slots.len() - 1]
+            .iter()
+            .any(|slot| (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH)
     }
 
     fn activation_leaf_at(&self, cx: &EventContext, event: &PointerEvent) -> Option<u64> {
         let rect = cx.widget_global_rect()?;
         let x = event.global_pos.0 - rect.x;
         let y = event.global_pos.1 - rect.y;
-        if !(x >= 0.0 && x < rect.width && y >= 0.0 && y < self.viewport_height)
-            || self.is_on_separator(x)
-        {
+        if !(x >= 0.0 && x < rect.width && y >= 0.0 && y < self.viewport_height) || self.is_on_separator(x) {
             return None;
         }
         let row = &self.visible_rows[self.hit_test_row(y)?];
@@ -383,15 +379,11 @@ impl TreeViewBody {
         let Some(press) = self.core.borrow().activation_press else {
             return false;
         };
-        let plain = !event.modifiers.shift
-            && !event.modifiers.ctrl
-            && !event.modifiers.alt
-            && !event.modifiers.meta;
+        let plain = !event.modifiers.shift && !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.meta;
         let same_row = press.pointer == event.id
             && press.body == cx.widget_id
             && self.activation_leaf_at(cx, event) == Some(press.node_id)
-            && self.core.borrow().cms.hts().topology().topology_version()
-                == press.topology_revision;
+            && self.core.borrow().cms.hts().topology().topology_version() == press.topology_revision;
         let up = event.kind == PointerEventKind::Up;
         let invalid = !cx.has_pointer_capture()
             || !plain
@@ -414,11 +406,7 @@ impl TreeViewBody {
             }
             return matches!(
                 event.kind,
-                PointerEventKind::Up
-                    | PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick
-                    | PointerEventKind::DragStart
+                PointerEventKind::Up | PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick | PointerEventKind::DragStart
             );
         }
         // Multi-click metadata is not another activation; matching release owns it.
@@ -427,12 +415,7 @@ impl TreeViewBody {
     }
 
     fn arm_activation_press(&self, cx: &mut EventContext, event: &PointerEvent) -> bool {
-        if event.button != Some(PointerButton::Primary)
-            || event.modifiers.shift
-            || event.modifiers.ctrl
-            || event.modifiers.alt
-            || event.modifiers.meta
-        {
+        if event.button != Some(PointerButton::Primary) || event.modifiers.shift || event.modifiers.ctrl || event.modifiers.alt || event.modifiers.meta {
             return false;
         }
         let Some(node_id) = self.activation_leaf_at(cx, event) else {
@@ -466,17 +449,14 @@ impl TreeViewBody {
             .iter()
             .enumerate()
             .map(|(visual_index, row)| {
-                let y = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y)
-                    as f32;
+                let y = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y) as f32;
                 let cells = slots
                     .iter()
                     .map(|slot| {
                         let content_state = if tree_col_id == Some(slot.column_id) {
                             Some(row.label.clone())
                         } else {
-                            core.cms
-                                .realized_cell_value(row.node_id, slot.column_id)
-                                .map(|cell| cell.value.display_text())
+                            core.cms.realized_cell_value(row.node_id, slot.column_id).map(|cell| cell.value.display_text())
                         };
                         TreeViewRealizedCellProbeEntry {
                             row_id: row.node_id,
@@ -499,9 +479,7 @@ impl TreeViewBody {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_visible_projection_probe_entries(
-        &self,
-    ) -> Vec<TreeViewVisibleProjectionProbeEntry> {
+    pub(crate) fn test_visible_projection_probe_entries(&self) -> Vec<TreeViewVisibleProjectionProbeEntry> {
         self.visible_rows
             .iter()
             .enumerate()
@@ -520,36 +498,25 @@ impl TreeViewBody {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_disclosure_hit_zone_probe_entries(
-        &self,
-    ) -> Vec<TreeViewDisclosureHitZoneProbeEntry> {
+    pub(crate) fn test_disclosure_hit_zone_probe_entries(&self) -> Vec<TreeViewDisclosureHitZoneProbeEntry> {
         self.test_disclosure_geometry()
             .into_iter()
-            .filter_map(|(row, control_rect)| {
-                control_rect.map(|rect| TreeViewDisclosureHitZoneProbeEntry {
-                    node_id: row.node_id,
-                    rect,
-                })
-            })
+            .filter_map(|(row, control_rect)| control_rect.map(|rect| TreeViewDisclosureHitZoneProbeEntry { node_id: row.node_id, rect }))
             .collect()
     }
 
     #[cfg(test)]
-    pub(crate) fn test_indentation_geometry_probe_entries(
-        &self,
-    ) -> Vec<TreeViewIndentationGeometryProbeEntry> {
+    pub(crate) fn test_indentation_geometry_probe_entries(&self) -> Vec<TreeViewIndentationGeometryProbeEntry> {
         let tree_column_clip = self.tree_col_clip;
         self.test_disclosure_geometry()
             .into_iter()
-            .map(
-                |(row, control_rect)| TreeViewIndentationGeometryProbeEntry {
-                    node_id: row.node_id,
-                    depth: row.depth,
-                    indent_x: row.depth as f32 * TREE_INDENT_STEP,
-                    control_rect,
-                    tree_column_clip,
-                },
-            )
+            .map(|(row, control_rect)| TreeViewIndentationGeometryProbeEntry {
+                node_id: row.node_id,
+                depth: row.depth,
+                indent_x: row.depth as f32 * TREE_INDENT_STEP,
+                control_rect,
+                tree_column_clip,
+            })
             .collect()
     }
 
@@ -567,23 +534,13 @@ impl TreeViewBody {
     fn test_disclosure_geometry(&self) -> Vec<(VisibleRow, Option<RectF>)> {
         let core = self.core.borrow();
         let Some(tree_col_id) = core.tree_column_id else {
-            return self
-                .visible_rows
-                .iter()
-                .cloned()
-                .map(|row| (row, None))
-                .collect();
+            return self.visible_rows.iter().cloned().map(|row| (row, None)).collect();
         };
         let row_height = core.cms.hts().row_height();
         let scroll_y = core.cms.hts().scroll_offset();
         let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
         let Some(tree_slot) = slots.iter().find(|slot| slot.column_id == tree_col_id) else {
-            return self
-                .visible_rows
-                .iter()
-                .cloned()
-                .map(|row| (row, None))
-                .collect();
+            return self.visible_rows.iter().cloned().map(|row| (row, None)).collect();
         };
         let effective_right = tree_slot.x + tree_slot.width - 1.0;
 
@@ -593,10 +550,9 @@ impl TreeViewBody {
             .map(|(visual_index, row)| {
                 let indent = row.depth as f32 * TREE_INDENT_STEP;
                 let bx = tree_slot.x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
-                let by = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y)
-                    as f32;
-                let control_rect = (row.has_children && bx + TREE_CONTROL_WIDTH <= effective_right)
-                    .then_some(RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
+                let by = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y) as f32;
+                let control_rect =
+                    (row.has_children && bx + TREE_CONTROL_WIDTH <= effective_right).then_some(RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
                 (row.clone(), control_rect)
             })
             .collect()
@@ -604,12 +560,7 @@ impl TreeViewBody {
 }
 
 impl Widget for TreeViewBody {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
         self.fixed_window = None;
@@ -647,14 +598,9 @@ impl Widget for TreeViewBody {
         if !outcomes.is_empty() {
             let source = self.core.borrow().cell_source.clone();
             for outcome in outcomes {
-                if matches!(
-                    outcome.reason,
-                    EditExitReason::Commit | EditExitReason::CommitAndAdvance { .. }
-                ) {
+                if matches!(outcome.reason, EditExitReason::Commit | EditExitReason::CommitAndAdvance { .. }) {
                     if let (Some(source), Some(value)) = (source.as_ref(), outcome.value) {
-                        source
-                            .borrow_mut()
-                            .commit_cell(outcome.row, outcome.col, value);
+                        source.borrow_mut().commit_cell(outcome.row, outcome.col, value);
                     }
                 }
             }
@@ -665,26 +611,17 @@ impl Widget for TreeViewBody {
         // window. The CMS-owned realized truth is what the editor mount reads
         // for its initial value; CellSource is queried once per visible
         // non-tree cell here, never at paint or mount. No-op when no source.
-        self.core
-            .borrow_mut()
-            .cms
-            .realize_cell_values(&self.visible_rows);
+        self.core.borrow_mut().cms.realize_cell_values(&self.visible_rows);
 
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
-        let self_node_id = cx
-            .current_node()
-            .expect("TreeViewBody must have current_node during layout");
+        let self_node_id = cx.current_node().expect("TreeViewBody must have current_node during layout");
 
         // Mount / reposition / unmount the active edit-session editor. The
         // editor is built by the CMS-registered factory and reads its initial
         // value from the realized-cell cache populated above; on exit it pushes
         // an EditOutcome onto the substrate queue. No session and no mounted
         // editor -> no-op.
-        self.core.borrow_mut().cms.reconcile_edit_session_owned(
-            cx,
-            self_node_id,
-            &self.visible_rows,
-        );
+        self.core.borrow_mut().cms.reconcile_edit_session_owned(cx, self_node_id, &self.visible_rows);
 
         // --- Disclosure toggle reconciliation ---
         let has_tree_col = self.core.borrow().tree_column_id.is_some();
@@ -698,10 +635,7 @@ impl Widget for TreeViewBody {
                 let hts = core.cms.hts();
                 let layout = hts.column_layout();
                 let slots: Vec<_> = layout.body_slots().collect();
-                let tree_slot = slots
-                    .iter()
-                    .find(|s| s.column_id == tree_col_id)
-                    .expect("tree column must exist in body_slots");
+                let tree_slot = slots.iter().find(|s| s.column_id == tree_col_id).expect("tree column must exist in body_slots");
                 (tree_slot.x, tree_slot.width)
             };
 
@@ -732,20 +666,14 @@ impl Widget for TreeViewBody {
                 .collect();
 
             // Remove stale disclosure nodes (INV-CHILD-BOUNDED).
-            let stale: Vec<u64> = self
-                .disclosure_nodes
-                .keys()
-                .filter(|id| !eligible_ids.contains(id))
-                .copied()
-                .collect();
+            let stale: Vec<u64> = self.disclosure_nodes.keys().filter(|id| !eligible_ids.contains(id)).copied().collect();
             for id in stale {
                 if let Some(child_node) = self.disclosure_nodes.remove(&id) {
                     cx.tree.remove_node(child_node);
                 }
             }
 
-            let disclosure_constraints =
-                Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
+            let disclosure_constraints = Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
 
             for (i, vr) in self.visible_rows.iter().enumerate() {
                 if !eligible_ids.contains(&vr.node_id) {
@@ -769,10 +697,7 @@ impl Widget for TreeViewBody {
                     // layout. HTS stays sole topology authority.
                     let core_rc = self.core.clone();
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
-                        core_rc
-                            .borrow_mut()
-                            .topology_intents
-                            .push(TreeTopologyIntent::Toggle { node_id });
+                        core_rc.borrow_mut().topology_intents.push(TreeTopologyIntent::Toggle { node_id });
                     });
                     // Disclosure tag = bit 0 = 0 (`node_id << 1`). Cell-
                     // editor pools use bit 0 = 1, making the two pools
@@ -792,10 +717,7 @@ impl Widget for TreeViewBody {
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
                 let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
                 let by = ((self.first_sorted + i) as f64 * row_height as f64 - scroll_y) as f32;
-                cx.set_child_rect(
-                    child_node,
-                    RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height),
-                );
+                cx.set_child_rect(child_node, RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
             }
         } else {
             // No tree column — remove all disclosure nodes.
@@ -810,15 +732,19 @@ impl Widget for TreeViewBody {
         // A tree-column-only child clip must not erase a real editor in another
         // column. Extend the existing child boundary from those same allocations;
         // disclosure admission above still requires its entire rect to fit.
-        let session = self.core.borrow().cms.edit_session()
+        let session = self
+            .core
+            .borrow()
+            .cms
+            .edit_session()
             .and_then(|session| session.editor_node_id.map(|node| (node, session.row_id)));
         if let Some((editor, row)) = session {
-            if cx.tree.node(editor).is_some_and(|node| node.cell_editor_presentation
-                == crate::core::appearance::CellEditorPresentation::CellIntegrated) {
-                if let (Some(vi), Some(mut allocation)) = (
-                    self.visible_rows.iter().position(|visible| visible.node_id == row),
-                    cx.tree.get_rect(editor),
-                ) {
+            if cx
+                .tree
+                .node(editor)
+                .is_some_and(|node| node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
+            {
+                if let (Some(vi), Some(mut allocation)) = (self.visible_rows.iter().position(|visible| visible.node_id == row), cx.tree.get_rect(editor)) {
                     allocation.y = ((self.first_sorted + vi) as f64 * row_height as f64 - scroll_y) as f32;
                     cx.set_child_rect(editor, allocation);
                     let left = self.tree_col_clip.map_or(allocation.x, |clip| clip.x.min(allocation.x));
@@ -842,26 +768,14 @@ impl Widget for TreeViewBody {
             && cx.tree.children(self_node_id).is_empty()
         {
             let core = self.core.borrow();
-            if core.cell_source.is_none()
-                && core.cms.edit_session().is_none()
-                && core.layout_configuration != u64::MAX
-            {
-                self.fixed_window = core
-                    .cms
-                    .hts_mut()
-                    .fixed_window_stamp()
-                    .map(|stamp| (core.layout_configuration, stamp));
+            if core.cell_source.is_none() && core.cms.edit_session().is_none() && core.layout_configuration != u64::MAX {
+                self.fixed_window = core.cms.hts_mut().fixed_window_stamp().map(|stamp| (core.layout_configuration, stamp));
             }
         }
         LayoutResult::new(size, content_size)
     }
 
-    fn paint(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {
         let theme = cx.theme;
         let font_size = theme.typography.font_size;
 
@@ -878,12 +792,8 @@ impl Widget for TreeViewBody {
 
         if self.visible_rows.is_empty() {
             // Empty viewport still gets a row-background substrate, viewport-bounded.
-            cx.scene.push_rect(
-                RectF::new(rect.x, rect.y, row_bg_width, rect.height),
-                theme.colors.list.row_background,
-                LAYER_CONTENT - 2,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(rect.x, rect.y, row_bg_width, rect.height), theme.colors.list.row_background, LAYER_CONTENT - 2, None);
             return;
         }
 
@@ -925,16 +835,11 @@ impl Widget for TreeViewBody {
         // co-batched selection fills) is discarded — neither reaches the framebuffer.
         // Same extent the guide clip uses: row_y_abs(0), visible_rows.len() * row_height.
         let bg_height = (self.visible_rows.len() as f32 * row_height).max(rect.height);
-        cx.scene.push_rect(
-            RectF::new(base_x, row_y_abs(0), row_bg_width, bg_height),
-            theme.colors.list.row_background,
-            LAYER_CONTENT - 2,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(base_x, row_y_abs(0), row_bg_width, bg_height), theme.colors.list.row_background, LAYER_CONTENT - 2, None);
 
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
-        let tree_slot =
-            tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
+        let tree_slot = tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
         // --- Row selection backgrounds + focus outlines (LAYER_CONTENT - 2) ---
         // Mirrors ListView Pass 1: selection bg over default bg, focus border on top.
@@ -949,26 +854,14 @@ impl Widget for TreeViewBody {
                 // Row-hover band: weaker than selection, painted only when the row is
                 // not selected (selection has visual priority — mirrors List precedence).
                 if is_hovered && !is_selected {
-                    cx.scene
-                        .push_rect(row_rect, list_colors.row_hover, LAYER_CONTENT - 2, None);
+                    cx.scene.push_rect(row_rect, list_colors.row_hover, LAYER_CONTENT - 2, None);
                 }
                 if is_selected {
-                    let sel_color = if core.focused {
-                        list_colors.row_selected
-                    } else {
-                        list_colors.row_selected_inactive
-                    };
-                    cx.scene
-                        .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+                    let sel_color = if core.focused { list_colors.row_selected } else { list_colors.row_selected_inactive };
+                    cx.scene.push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
                 }
                 if is_focused {
-                    cx.scene.push_border_rect(
-                        row_rect,
-                        theme.colors.borders.focus,
-                        1.0,
-                        LAYER_CONTENT,
-                        None,
-                    );
+                    cx.scene.push_border_rect(row_rect, theme.colors.borders.focus, 1.0, LAYER_CONTENT, None);
                 }
             }
         }
@@ -982,11 +875,11 @@ impl Widget for TreeViewBody {
                 .iter()
                 .enumerate()
                 .map(|(vi, vr)| RowProjection {
-                    row_id: RowId::from_raw(vr.row_index as u64),
+                    row_id:    RowId::from_raw(vr.row_index as u64),
                     row_index: vi,
                     // SPEC-PM-017 R1b: viewport-relative, single f64 subtraction.
-                    y_offset: ((first_sorted + vi) as f64 * row_height as f64 - scroll_y) as f32,
-                    height: row_height,
+                    y_offset:  ((first_sorted + vi) as f64 * row_height as f64 - scroll_y) as f32,
+                    height:    row_height,
                 })
                 .collect();
 
@@ -1009,9 +902,9 @@ impl Widget for TreeViewBody {
                 clip_depth += 1;
             }
 
-            let guide_color = theme.data_view_guide_ink().unwrap_or_else(|| {
-                tree_paint::compute_guide_color(theme.colors.list.row_background, theme.colors.list.text)
-            });
+            let guide_color = theme
+                .data_view_guide_ink()
+                .unwrap_or_else(|| tree_paint::compute_guide_color(theme.colors.list.row_background, theme.colors.list.text));
             let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
                 &row_projections,
                 &self.visible_rows,
@@ -1025,8 +918,7 @@ impl Widget for TreeViewBody {
             );
             // Guide mesh at LAYER_CONTENT - 1: above background, below disclosure
             // toggles and icons (LAYER_CONTENT). Toggles must render above guides.
-            cx.scene
-                .push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT - 1);
+            cx.scene.push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT - 1);
 
             cx.scene.end_clip();
             #[cfg(debug_assertions)]
@@ -1041,11 +933,7 @@ impl Widget for TreeViewBody {
             let row_y = row_y_abs(i);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
             let is_selected = core.selection.is_selected(vr.node_id);
-            let text_color = if is_selected {
-                list_colors.text_selected
-            } else {
-                list_colors.text
-            };
+            let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
 
             #[cfg(debug_assertions)]
             self.paint_query_count.set(self.paint_query_count.get() + 4);
@@ -1057,9 +945,7 @@ impl Widget for TreeViewBody {
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
                 if cx.has_cell_editor_edge(vr.node_id, slot.column_id) {
-                    integrated_edges.push((vr.node_id, slot.column_id,
-                        RectF::new(cell_x, row_y, slot.width, row_height), is_selected,
-                        false));
+                    integrated_edges.push((vr.node_id, slot.column_id, RectF::new(cell_x, row_y, slot.width, row_height), is_selected, false));
                     continue;
                 }
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
@@ -1073,38 +959,16 @@ impl Widget for TreeViewBody {
                     let icon_x = cell_x + indent + TREE_INDENT_STEP;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
-                    let icon_color = if vr.has_children {
-                        cx.theme.colors.icons.folder
-                    } else {
-                        cx.theme.colors.icons.file
-                    };
+                    let icon_color = if vr.has_children { cx.theme.colors.icons.folder } else { cx.theme.colors.icons.file };
 
                     if vr.has_children {
-                        let folder_id = if vr.expanded {
-                            IconId::FOLDER_OPEN
-                        } else {
-                            IconId::FOLDER
-                        };
+                        let folder_id = if vr.expanded { IconId::FOLDER_OPEN } else { IconId::FOLDER };
                         if let Some(def) = cx.icon_registry.get(folder_id) {
-                            cx.scene.push_icon(
-                                def,
-                                icon_x,
-                                icon_y,
-                                icon_size,
-                                icon_color,
-                                LAYER_CONTENT,
-                            );
+                            cx.scene.push_icon(def, icon_x, icon_y, icon_size, icon_color, LAYER_CONTENT);
                         }
                     } else {
                         if let Some(def) = cx.icon_registry.get(IconId::FILE) {
-                            cx.scene.push_icon(
-                                def,
-                                icon_x,
-                                icon_y,
-                                icon_size,
-                                icon_color,
-                                LAYER_CONTENT,
-                            );
+                            cx.scene.push_icon(def, icon_x, icon_y, icon_size, icon_color, LAYER_CONTENT);
                         }
                     }
 
@@ -1113,29 +977,16 @@ impl Widget for TreeViewBody {
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
                         let text_y = row_y
-                            + crate::core::text_engine::compute_control_text_baseline_y(
-                                row_height,
-                                run.ascent,
-                                run.descent,
-                                theme.typography.baseline_offset,
-                            )
+                            + crate::core::text_engine::compute_control_text_baseline_y(row_height, run.ascent, run.descent, theme.typography.baseline_offset)
                             - run.ascent;
-                        cx.text_engine.draw(
-                            &run,
-                            text_x,
-                            text_y,
-                            text_color,
-                            LAYER_CONTENT,
-                            cx.scene,
-                        );
+                        cx.text_engine.draw(&run, text_x, text_y, text_color, LAYER_CONTENT, cx.scene);
                     }
                     cx.scene.end_clip();
                     #[cfg(debug_assertions)]
                     {
                         clip_depth -= 1;
                     }
-                } else if let Some(cell) = core.cms.realized_cell_value(vr.node_id, slot.column_id)
-                {
+                } else if let Some(cell) = core.cms.realized_cell_value(vr.node_id, slot.column_id) {
                     // --- Non-tree column: realized cell value, painted by the
                     // shared substrate cell painter (self-clips to cell_rect). ---
                     core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
@@ -1171,12 +1022,7 @@ impl Widget for TreeViewBody {
                 // SPEC-PM-017 R1b: no scene Y translation — paint directly
                 // at the viewport top; the counter-scroll trick is retired.
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-                cx.paint_cell_grid_separator(
-                    sep_rect,
-                    cx.theme.colors.borders.subtle,
-                    LAYER_CONTENT + 1,
-                    &integrated_edges,
-                );
+                cx.paint_cell_grid_separator(sep_rect, cx.theme.colors.borders.subtle, LAYER_CONTENT + 1, &integrated_edges);
             }
 
             // Hovered/active pass: 2px, borders.focus (active) or borders.default (hovered).
@@ -1201,22 +1047,14 @@ impl Widget for TreeViewBody {
 
         // Clip stack balance assertion.
         #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            clip_depth, 0,
-            "Clip stack imbalance in TreeViewBody::paint()"
-        );
+        debug_assert_eq!(clip_depth, 0, "Clip stack imbalance in TreeViewBody::paint()");
 
         // INV-TV-3: Assert paint metadata queries bounded by O(n_visible).
         #[cfg(debug_assertions)]
         {
             let n = self.visible_rows.len();
             let count = self.paint_query_count.get();
-            debug_assert!(
-                count <= n * 4,
-                "INV-TV-3 violation: paint metadata queries ({}) exceed 4 * visible_rows ({})",
-                count,
-                n * 4
-            );
+            debug_assert!(count <= n * 4, "INV-TV-3 violation: paint metadata queries ({}) exceed 4 * visible_rows ({})", count, n * 4);
         }
     }
 
@@ -1237,9 +1075,7 @@ impl Widget for TreeViewBody {
         let activation_capture_event = activation_active
             && matches!(event, Event::Pointer(pe) if matches!(pe.kind,
                 PointerEventKind::Move | PointerEventKind::DragStart | PointerEventKind::Up));
-        if phase != EventPhase::Target
-            && !((drag_active || activation_capture_event) && phase == EventPhase::Capture)
-        {
+        if phase != EventPhase::Target && !((drag_active || activation_capture_event) && phase == EventPhase::Capture) {
             return false;
         }
 
@@ -1253,10 +1089,7 @@ impl Widget for TreeViewBody {
         // DoubleClick/TripleClick instead of also emitting an ordinary Down.
         // Arm that original cycle once; only its matching Up can activate.
         let multiclick_armed = if let Event::Pointer(pe) = event {
-            matches!(
-                pe.kind,
-                PointerEventKind::DoubleClick | PointerEventKind::TripleClick
-            ) && self.arm_activation_press(cx, pe)
+            matches!(pe.kind, PointerEventKind::DoubleClick | PointerEventKind::TripleClick) && self.arm_activation_press(cx, pe)
         } else {
             false
         };
@@ -1293,11 +1126,7 @@ impl Widget for TreeViewBody {
                             core.selection_drag_active = true;
                             core.selection_drag_last = Some(node_id);
                             let core_ref = &mut *core;
-                            reduce_ordered_selection(
-                                &mut core_ref.selection,
-                                OrderedSelectionAction::ExtendTo { key: node_id },
-                                &*core_ref.cms.hts(),
-                            );
+                            reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::ExtendTo { key: node_id }, &*core_ref.cms.hts());
                             drop(core);
                             cx.capture_pointer(PointerButton::Primary);
                             cx.invalidate_layout();
@@ -1313,11 +1142,7 @@ impl Widget for TreeViewBody {
                             core.selection_drag_active = false;
                             core.selection_drag_last = None;
                             let core_ref = &mut *core;
-                            reduce_ordered_selection(
-                                &mut core_ref.selection,
-                                action,
-                                &*core_ref.cms.hts(),
-                            );
+                            reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
                             drop(core);
                             self.arm_activation_press(cx, pe);
                             cx.invalidate_layout();
@@ -1366,11 +1191,7 @@ impl Widget for TreeViewBody {
                             let mut core = self.core.borrow_mut();
                             core.selection_drag_last = hit_node;
                             let core_ref = &mut *core;
-                            reduce_ordered_selection(
-                                &mut core_ref.selection,
-                                OrderedSelectionAction::ExtendTo { key: current_id },
-                                &*core_ref.cms.hts(),
-                            );
+                            reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::ExtendTo { key: current_id }, &*core_ref.cms.hts());
                             drop(core);
                             cx.invalidate_layout();
                         }
@@ -1418,10 +1239,7 @@ impl Widget for TreeViewBody {
                             // SPEC-HAL-337 INV-337-M1: enqueue; TreeView::update
                             // applies before this frame's layout. Focus
                             // choreography runs in the drain.
-                            self.core
-                                .borrow_mut()
-                                .topology_intents
-                                .push(TreeTopologyIntent::Toggle { node_id });
+                            self.core.borrow_mut().topology_intents.push(TreeTopologyIntent::Toggle { node_id });
                             cx.invalidate_layout();
                             return true;
                         }
@@ -1430,37 +1248,22 @@ impl Widget for TreeViewBody {
                     // Edit trigger: a double-click that did not toggle a parent row
                     // (e.g. a leaf row) enters edit mode on an editable, non-tree cell.
                     // The has_children toggle above is unchanged.
-                    let scroll_x = self
+                    let scroll_x = self.core.borrow().horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
+                    let hit = self
                         .core
                         .borrow()
-                        .horizontal_scroll_link
-                        .as_ref()
-                        .map_or(0.0, |l| l.get());
-                    let hit = self.core.borrow().cms.hit_test_cell(
-                        local_x,
-                        local_y,
-                        self.viewport_height,
-                        self.first_sorted,
-                        &self.visible_rows,
-                        scroll_x,
-                    );
+                        .cms
+                        .hit_test_cell(local_x, local_y, self.viewport_height, self.first_sorted, &self.visible_rows, scroll_x);
                     if let Some((row_id, column_id)) = hit {
                         let core = self.core.borrow();
                         let cell = if core.tree_column_id == Some(column_id) {
                             None
                         } else {
-                            core.cell_source
-                                .as_ref()
-                                .and_then(|src| src.borrow().cell(row_id, column_id))
+                            core.cell_source.as_ref().and_then(|src| src.borrow().cell(row_id, column_id))
                         };
                         drop(core);
                         if let Some(cell) = cell {
-                            let entered = self.core.borrow_mut().cms.try_enter_edit(
-                                row_id,
-                                column_id,
-                                &cell.value,
-                                cell.editable,
-                            );
+                            let entered = self.core.borrow_mut().cms.try_enter_edit(row_id, column_id, &cell.value, cell.editable);
                             if entered {
                                 cx.invalidate_layout();
                                 return true;
@@ -1497,16 +1300,13 @@ impl Widget for TreeViewBody {
             && core.cell_source.is_none()
             && core.cms.edit_session().is_none()
             && core.topology_intents.is_empty()
-            && self
-                .fixed_window
-                .as_mut()
-                .is_some_and(|(configuration, stamp)| {
-                    if *configuration != core.layout_configuration {
-                        return false;
-                    }
-                    let realized = self.first_sorted..self.first_sorted + self.visible_rows.len();
-                    hts.scroll_within_fixed_window(scroll_y as f64, realized, stamp)
-                });
+            && self.fixed_window.as_mut().is_some_and(|(configuration, stamp)| {
+                if *configuration != core.layout_configuration {
+                    return false;
+                }
+                let realized = self.first_sorted..self.first_sorted + self.visible_rows.len();
+                hts.scroll_within_fixed_window(scroll_y as f64, realized, stamp)
+            });
         if !reused {
             self.fixed_window = None;
             hts.scroll_to(scroll_y as f64);
@@ -1536,17 +1336,9 @@ impl Widget for TreeViewBody {
         }
     }
 
-    fn on_pointer_capture_cancel(
-        &mut self,
-        _cx: &mut EventContext,
-        pointer: PointerId,
-        _reason: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, _cx: &mut EventContext, pointer: PointerId, _reason: crate::core::event::CancellationReason) {
         let mut core = self.core.borrow_mut();
-        if core
-            .activation_press
-            .is_some_and(|press| press.pointer == pointer)
-        {
+        if core.activation_press.is_some_and(|press| press.pointer == pointer) {
             core.activation_press = None;
         }
     }
@@ -1566,10 +1358,7 @@ impl Widget for TreeViewBody {
         if slots.len() <= 1 {
             return Some(Vec::new());
         }
-        let bands = slots[..slots.len() - 1]
-            .iter()
-            .map(|slot| slot.x + slot.width - 1.0)
-            .collect();
+        let bands = slots[..slots.len() - 1].iter().map(|slot| slot.x + slot.width - 1.0).collect();
         Some(bands)
     }
 

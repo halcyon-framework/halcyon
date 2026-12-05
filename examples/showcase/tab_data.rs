@@ -1,49 +1,54 @@
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
-use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
-use halcyon::prelude::*;
-use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-use halcyon::widgets::divider::Divider;
-use halcyon::widgets::flow_grid::FlowGrid;
-use halcyon::widgets::gauge::{
-    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        layout::FlexParams,
+        paint::Color,
+        scroll_container::HorizontalScrollLink,
+        widget::Widget,
+        widget_tree::NodeId,
+    },
+    model::{
+        breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
+        tab_bar::{TabBarSink, tab_bar_sink},
+    },
+    prelude::*,
+    widgets::{
+        breadcrumbs::{Breadcrumbs, CrumbId},
+        divider::Divider,
+        flow_grid::FlowGrid,
+        gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone},
+        groupbox::GroupBox,
+        linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge},
+        list_view::{CellPainter, DefaultCellPainter, ListView},
+        panel::Panel,
+        progress_bar::ProgressBar,
+        scroll_area::ScrollArea,
+        sparkline::{Sparkline, SparklineConfig},
+        tab_bar::{TabBar, TabId},
+        tabular_view::{
+            Column,
+            column::ColumnId,
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            row::RowId,
+        },
+    },
 };
-use halcyon::widgets::groupbox::GroupBox;
-use halcyon::widgets::linear_gauge::{
-    LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge,
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
 };
-use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
-use halcyon::widgets::panel::Panel;
-use halcyon::widgets::progress_bar::ProgressBar;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
-use halcyon::widgets::tab_bar::{TabBar, TabId};
-use halcyon::widgets::tabular_view::Column;
-use halcyon::widgets::tabular_view::column::ColumnId;
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
-};
-use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::Cell;
-use std::collections::VecDeque;
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use super::*;
 
 struct ProcessRow {
-    pid: i64,
-    name: String,
+    pid:    i64,
+    name:   String,
     /// CPU usage percentage, 0.0–100.0.
-    cpu: f64,
+    cpu:    f64,
     /// Memory usage in megabytes (1 GB == 1024.0 MB).
     mem_mb: f64,
     status: String,
@@ -52,10 +57,10 @@ struct ProcessRow {
 /// Column-id lookup populated after `ListView::add_column` calls return.
 #[derive(Default)]
 struct ProcessesColumns {
-    pid: Option<ColumnId>,
-    name: Option<ColumnId>,
-    cpu: Option<ColumnId>,
-    mem: Option<ColumnId>,
+    pid:    Option<ColumnId>,
+    name:   Option<ColumnId>,
+    cpu:    Option<ColumnId>,
+    mem:    Option<ColumnId>,
     status: Option<ColumnId>,
 }
 
@@ -65,9 +70,9 @@ struct ProcessesColumns {
 /// freshly generated per construction (each tab switch yields a fresh
 /// substrate epoch, which is acceptable for showcase mock data).
 struct ProcessesDataSource {
-    rows: Vec<RowId>,
-    data: Vec<ProcessRow>,
-    columns: ProcessesColumns,
+    rows:           Vec<RowId>,
+    data:           Vec<ProcessRow>,
+    columns:        ProcessesColumns,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -75,44 +80,44 @@ impl ProcessesDataSource {
     fn new() -> Self {
         let data = vec![
             ProcessRow {
-                pid: 1234,
-                name: "halcyon".into(),
-                cpu: 12.5,
+                pid:    1234,
+                name:   "halcyon".into(),
+                cpu:    12.5,
                 mem_mb: 245.0,
                 status: "Running".into(),
             },
             ProcessRow {
-                pid: 1456,
-                name: "rustc".into(),
-                cpu: 85.2,
+                pid:    1456,
+                name:   "rustc".into(),
+                cpu:    85.2,
                 mem_mb: 1228.8,
                 status: "Running".into(),
             },
             ProcessRow {
-                pid: 892,
-                name: "wgpu-server".into(),
-                cpu: 3.1,
+                pid:    892,
+                name:   "wgpu-server".into(),
+                cpu:    3.1,
                 mem_mb: 180.0,
                 status: "Sleeping".into(),
             },
             ProcessRow {
-                pid: 5678,
-                name: "node".into(),
-                cpu: 45.8,
+                pid:    5678,
+                name:   "node".into(),
+                cpu:    45.8,
                 mem_mb: 512.0,
                 status: "Running".into(),
             },
             ProcessRow {
-                pid: 4321,
-                name: "Code Helper".into(),
-                cpu: 8.3,
+                pid:    4321,
+                name:   "Code Helper".into(),
+                cpu:    8.3,
                 mem_mb: 320.0,
                 status: "Running".into(),
             },
             ProcessRow {
-                pid: 2109,
-                name: "firefox".into(),
-                cpu: 22.1,
+                pid:    2109,
+                name:   "firefox".into(),
+                cpu:    22.1,
                 mem_mb: 1843.2,
                 status: "Running".into(),
             },
@@ -126,19 +131,12 @@ impl ProcessesDataSource {
         }
     }
 
-    fn set_columns(
-        &mut self,
-        pid: ColumnId,
-        name: ColumnId,
-        cpu: ColumnId,
-        mem: ColumnId,
-        status: ColumnId,
-    ) {
+    fn set_columns(&mut self, pid: ColumnId, name: ColumnId, cpu: ColumnId, mem: ColumnId, status: ColumnId) {
         self.columns = ProcessesColumns {
-            pid: Some(pid),
-            name: Some(name),
-            cpu: Some(cpu),
-            mem: Some(mem),
+            pid:    Some(pid),
+            name:   Some(name),
+            cpu:    Some(cpu),
+            mem:    Some(mem),
             status: Some(status),
         };
     }
@@ -206,7 +204,7 @@ struct ProcessesCellPainter {
     mem_column: ColumnId,
     cpu_config: LinearGaugeConfig,
     mem_config: LinearGaugeConfig,
-    default: DefaultCellPainter,
+    default:    DefaultCellPainter,
 }
 
 impl ProcessesCellPainter {
@@ -255,11 +253,7 @@ impl CellPainter for ProcessesCellPainter {
                 ValueState::Ready(CellValue::Float(f)) => f,
                 _ => return,
             };
-            let cfg = if column_id == self.cpu_column {
-                &self.cpu_config
-            } else {
-                &self.mem_config
-            };
+            let cfg = if column_id == self.cpu_column { &self.cpu_config } else { &self.mem_config };
             // Center the bar vertically inside the row cell and inset
             // horizontally so the bar sits comfortably within the column
             // boundaries.
@@ -270,17 +264,8 @@ impl CellPainter for ProcessesCellPainter {
             let bar_rect = halcyon::core::math::RectF::new(rect.x + inset, bar_y, bar_w, bar_h);
             paint_linear_gauge(cx, bar_rect, cfg, v);
         } else {
-            self.default.paint_cell(
-                cx,
-                rect,
-                row_id,
-                column_id,
-                value,
-                shaped,
-                selected,
-                font_size,
-                text_padding,
-            );
+            self.default
+                .paint_cell(cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding);
         }
     }
 }
@@ -301,12 +286,7 @@ impl ShowcaseScreen {
         let col_name = list_view.add_column_raw("Name", Column::new(200.0).with_flex(1.0));
         let col_cpu = list_view.add_column("CPU%", 160.0);
         let col_mem = list_view.add_column("Mem", 160.0);
-        let col_status = list_view.add_column_raw(
-            "Status",
-            Column::new(100.0)
-                .with_resizable(false)
-                .with_reorderable(false),
-        );
+        let col_status = list_view.add_column_raw("Status", Column::new(100.0).with_resizable(false).with_reorderable(false));
 
         list_view
             .adapter_mut()

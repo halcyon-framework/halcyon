@@ -57,9 +57,9 @@ impl Drop for CursorOutputSender {
 /// The native event-loop owner drains this output even when no scene is built.
 /// It supplies the actual relative-lock fact; this output never owns that lease.
 pub struct UiThreadCursorOutput {
-    receiver: Receiver<CursorOutput>,
+    receiver:        Receiver<CursorOutput>,
     restore_pending: bool,
-    disconnected: bool,
+    disconnected:    bool,
 }
 
 pub(super) fn channel() -> (CursorOutputSender, UiThreadCursorOutput) {
@@ -103,11 +103,7 @@ impl UiThreadCursorOutput {
         });
     }
 
-    pub(super) fn drain_with(
-        &mut self,
-        relative_locked: bool,
-        mut apply: impl FnMut(Option<bool>, Option<winit::window::CursorIcon>),
-    ) {
+    pub(super) fn drain_with(&mut self, relative_locked: bool, mut apply: impl FnMut(Option<bool>, Option<winit::window::CursorIcon>)) {
         if !self.disconnected {
             loop {
                 match self.receiver.try_recv() {

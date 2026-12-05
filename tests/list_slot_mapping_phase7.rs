@@ -99,11 +99,7 @@ fn test_contiguous_slot_mapping() {
     // All slots 0..10 should map to contiguous logical indices 5..15
     for slot in 0..realized.len() {
         let logical = logical_index_from_slot(slot, &realized);
-        assert!(
-            logical.is_some(),
-            "Slot {} should map to valid logical index",
-            slot
-        );
+        assert!(logical.is_some(), "Slot {} should map to valid logical index", slot);
         assert_eq!(logical.unwrap(), realized.start + slot);
     }
 }
@@ -114,16 +110,10 @@ fn test_no_gaps_in_mapping() {
     // Verify every logical index in range maps to a valid slot
     for logical in realized.clone() {
         let slot = slot_index_from_logical(logical, &realized);
-        assert!(
-            slot.is_some(),
-            "Logical {} should map to valid slot",
-            logical
-        );
+        assert!(slot.is_some(), "Logical {} should map to valid slot", logical);
     }
     // Verify exactly realized.len() slots are valid
-    let valid_slots: Vec<_> = (0..100)
-        .filter(|&s| logical_index_from_slot(s, &realized).is_some())
-        .collect();
+    let valid_slots: Vec<_> = (0..100).filter(|&s| logical_index_from_slot(s, &realized).is_some()).collect();
     assert_eq!(valid_slots.len(), realized.len());
 }
 
@@ -149,19 +139,12 @@ fn test_mapping_stability_same_range() {
     let realized = 10..20;
 
     // First "frame"
-    let mappings_frame1: Vec<_> = (0..realized.len())
-        .map(|slot| logical_index_from_slot(slot, &realized))
-        .collect();
+    let mappings_frame1: Vec<_> = (0..realized.len()).map(|slot| logical_index_from_slot(slot, &realized)).collect();
 
     // Second "frame" with same realized range
-    let mappings_frame2: Vec<_> = (0..realized.len())
-        .map(|slot| logical_index_from_slot(slot, &realized))
-        .collect();
+    let mappings_frame2: Vec<_> = (0..realized.len()).map(|slot| logical_index_from_slot(slot, &realized)).collect();
 
-    assert_eq!(
-        mappings_frame1, mappings_frame2,
-        "Mapping must be stable across frames"
-    );
+    assert_eq!(mappings_frame1, mappings_frame2, "Mapping must be stable across frames");
 }
 
 #[test]
@@ -169,16 +152,10 @@ fn test_inverse_mapping_stability() {
     let realized = 50..75;
 
     // First pass: logical → slot
-    let slot_mappings1: Vec<_> = realized
-        .clone()
-        .map(|l| slot_index_from_logical(l, &realized))
-        .collect();
+    let slot_mappings1: Vec<_> = realized.clone().map(|l| slot_index_from_logical(l, &realized)).collect();
 
     // Second pass: same inputs
-    let slot_mappings2: Vec<_> = realized
-        .clone()
-        .map(|l| slot_index_from_logical(l, &realized))
-        .collect();
+    let slot_mappings2: Vec<_> = realized.clone().map(|l| slot_index_from_logical(l, &realized)).collect();
 
     assert_eq!(slot_mappings1, slot_mappings2);
 }
@@ -219,11 +196,7 @@ fn test_valid_slot_range() {
     let realized = 5..15; // len = 10
     // All slots 0..10 should be valid
     for slot in 0..10 {
-        assert!(
-            logical_index_from_slot(slot, &realized).is_some(),
-            "Slot {} should be valid",
-            slot
-        );
+        assert!(logical_index_from_slot(slot, &realized).is_some(), "Slot {} should be valid", slot);
     }
     // Slot 10 should be invalid
     assert!(logical_index_from_slot(10, &realized).is_none());
@@ -249,11 +222,7 @@ fn test_round_trip_logical_to_slot_to_logical() {
     for logical in realized.clone() {
         let slot = slot_index_from_logical(logical, &realized).unwrap();
         let round_trip_logical = logical_index_from_slot(slot, &realized).unwrap();
-        assert_eq!(
-            logical, round_trip_logical,
-            "Round-trip failed for logical {}",
-            logical
-        );
+        assert_eq!(logical, round_trip_logical, "Round-trip failed for logical {}", logical);
     }
 }
 
@@ -262,11 +231,7 @@ fn test_round_trip_logical_to_slot_to_logical() {
 // =============================================================================
 
 /// Mirror of compute_realized_range_from_visible from list.rs
-fn compute_realized_range_from_visible(
-    visible_range: &Range<usize>,
-    item_count: usize,
-    prefetch: usize,
-) -> Range<usize> {
+fn compute_realized_range_from_visible(visible_range: &Range<usize>, item_count: usize, prefetch: usize) -> Range<usize> {
     let start = visible_range.start.saturating_sub(prefetch);
     let end = (visible_range.end + prefetch).min(item_count);
     start..end
@@ -384,33 +349,20 @@ fn test_mapping_is_bijective() {
     let realized = 50..100;
 
     // Collect all slot → logical mappings
-    let slot_to_logical: Vec<_> = (0..realized.len())
-        .map(|s| logical_index_from_slot(s, &realized).unwrap())
-        .collect();
+    let slot_to_logical: Vec<_> = (0..realized.len()).map(|s| logical_index_from_slot(s, &realized).unwrap()).collect();
 
     // Collect all logical → slot mappings
-    let logical_to_slot: Vec<_> = realized
-        .clone()
-        .map(|l| slot_index_from_logical(l, &realized).unwrap())
-        .collect();
+    let logical_to_slot: Vec<_> = realized.clone().map(|l| slot_index_from_logical(l, &realized).unwrap()).collect();
 
     // All logical indices should be unique
     let mut sorted_logical = slot_to_logical.clone();
     sorted_logical.sort();
     sorted_logical.dedup();
-    assert_eq!(
-        sorted_logical.len(),
-        realized.len(),
-        "Logical indices must be unique"
-    );
+    assert_eq!(sorted_logical.len(), realized.len(), "Logical indices must be unique");
 
     // All slot indices should be unique
     let mut sorted_slot = logical_to_slot.clone();
     sorted_slot.sort();
     sorted_slot.dedup();
-    assert_eq!(
-        sorted_slot.len(),
-        realized.len(),
-        "Slot indices must be unique"
-    );
+    assert_eq!(sorted_slot.len(), realized.len(), "Slot indices must be unique");
 }

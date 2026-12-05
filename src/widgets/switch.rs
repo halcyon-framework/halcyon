@@ -2,21 +2,23 @@
 // SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Semantic sibling of Checkbox. Binary state, continuous visual affordance (track + thumb).
 
-use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::appearance::SwitchAppearance;
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, RoundedCorners};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::SliderTrackRecipe;
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        animation::{Animation, AnimationSample, Easing, TransitionHandle},
+        appearance::SwitchAppearance,
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        paint::{LAYER_CONTENT, RoundedCorners},
+        text_engine::compute_control_text_baseline_y,
+        theme::SliderTrackRecipe,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::form_binder::{BindingKey, ChangeWriter},
+    utils::id::WidgetInternalId,
+    widgets::slider::paint_track_thumb_with_edge,
 };
-use crate::core::widget_tree::NodeId;
-use crate::model::form_binder::{BindingKey, ChangeWriter};
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::slider::paint_track_thumb_with_edge;
 
 // ============================================================================
 // State & Events (SPEC-HAL-209 INV-A1: Binary State Only)
@@ -25,19 +27,19 @@ use crate::widgets::slider::paint_track_thumb_with_edge;
 /// Switch state vector. Mirrors CheckboxState semantics exactly.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwitchState {
-    pub on: bool,
+    pub on:       bool,
     pub disabled: bool,
-    pub focused: bool,
-    pub active: bool,
+    pub focused:  bool,
+    pub active:   bool,
 }
 
 impl Default for SwitchState {
     fn default() -> Self {
         Self {
-            on: false,
+            on:       false,
             disabled: false,
-            focused: false,
-            active: false,
+            focused:  false,
+            active:   false,
         }
     }
 }
@@ -106,78 +108,75 @@ pub enum LabelSide {
 }
 
 pub struct Switch {
-    id: WidgetInternalId,
-    state: SwitchState,
-    appearance: Option<SwitchAppearance>,
+    id:                   WidgetInternalId,
+    state:                SwitchState,
+    appearance:           Option<SwitchAppearance>,
     /// SPEC-HAL-208 INV-A3: Owned label text. None = track-only.
-    label: Option<String>,
+    label:                Option<String>,
     /// SPEC-HAL-208A INV-H1: which side of the track the label occupies.
-    label_side: LabelSide,
+    label_side:           LabelSide,
     /// Callback invoked when on/off state changes.
-    on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+    on_toggle_changed:    Option<Box<dyn FnMut(bool)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding: Option<(BindingKey, ChangeWriter)>,
+    binding:              Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
-    layout_bounds: Size,
+    layout_bounds:        Size,
     /// Natural indicator, gap and owned-label span, before allocation clipping.
     cached_content_width: f32,
-    hover_t: f32,
-    hover_target: f32,
-    hover_anim: Option<TransitionHandle>,
-    hover_retiring: Option<TransitionHandle>,
-    toggle_t: f32,
-    toggle_target: f32,
-    toggle_anim: Option<TransitionHandle>,
-    toggle_retiring: Option<TransitionHandle>,
+    hover_t:              f32,
+    hover_target:         f32,
+    hover_anim:           Option<TransitionHandle>,
+    hover_retiring:       Option<TransitionHandle>,
+    toggle_t:             f32,
+    toggle_target:        f32,
+    toggle_anim:          Option<TransitionHandle>,
+    toggle_retiring:      Option<TransitionHandle>,
 }
 
 impl Switch {
     /// Create a new switch in the off state.
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            state: SwitchState::default(),
-            appearance: None,
-            label: None,
-            label_side: LabelSide::default(),
-            on_toggle_changed: None,
-            binding: None,
-            layout_bounds: Size::zero(),
+            id:                   WidgetInternalId::new(),
+            state:                SwitchState::default(),
+            appearance:           None,
+            label:                None,
+            label_side:           LabelSide::default(),
+            on_toggle_changed:    None,
+            binding:              None,
+            layout_bounds:        Size::zero(),
             cached_content_width: 0.0,
-            hover_t: 0.0,
-            hover_target: 0.0,
-            hover_anim: None,
-            hover_retiring: None,
-            toggle_t: 0.0,
-            toggle_target: 0.0,
-            toggle_anim: None,
-            toggle_retiring: None,
+            hover_t:              0.0,
+            hover_target:         0.0,
+            hover_anim:           None,
+            hover_retiring:       None,
+            toggle_t:             0.0,
+            toggle_target:        0.0,
+            toggle_anim:          None,
+            toggle_retiring:      None,
         }
     }
 
     /// Create a switch with initial on/off state.
     pub fn on(on: bool) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            state: SwitchState {
-                on,
-                ..Default::default()
-            },
-            appearance: None,
-            label: None,
-            label_side: LabelSide::default(),
-            on_toggle_changed: None,
-            binding: None,
-            layout_bounds: Size::zero(),
+            id:                   WidgetInternalId::new(),
+            state:                SwitchState { on, ..Default::default() },
+            appearance:           None,
+            label:                None,
+            label_side:           LabelSide::default(),
+            on_toggle_changed:    None,
+            binding:              None,
+            layout_bounds:        Size::zero(),
             cached_content_width: 0.0,
-            hover_t: 0.0,
-            hover_target: 0.0,
-            hover_anim: None,
-            hover_retiring: None,
-            toggle_t: if on { 1.0 } else { 0.0 },
-            toggle_target: if on { 1.0 } else { 0.0 },
-            toggle_anim: None,
-            toggle_retiring: None,
+            hover_t:              0.0,
+            hover_target:         0.0,
+            hover_anim:           None,
+            hover_retiring:       None,
+            toggle_t:             if on { 1.0 } else { 0.0 },
+            toggle_target:        if on { 1.0 } else { 0.0 },
+            toggle_anim:          None,
+            toggle_retiring:      None,
         }
     }
 
@@ -278,10 +277,7 @@ impl Switch {
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
         if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
             self.hover_anim = cx.start_animation(Animation {
@@ -304,17 +300,14 @@ impl Switch {
         let target = if on { 1.0 } else { 0.0 };
         self.toggle_target = target;
         if cx.has_animation() {
-            for handle in [self.toggle_retiring.take(), self.toggle_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.toggle_retiring.take(), self.toggle_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
             self.toggle_anim = cx.start_animation(Animation {
-                from: self.toggle_t,
-                to: target,
+                from:     self.toggle_t,
+                to:       target,
                 duration: 0.15,
-                easing: Easing::EaseOut,
+                easing:   Easing::EaseOut,
             });
         } else if let Some(handle) = self.toggle_anim.take() {
             self.toggle_retiring = Some(handle);
@@ -326,12 +319,7 @@ impl Switch {
         cx.invalidate_paint();
     }
 
-    fn paint_rounded_indicator(
-        &self,
-        cx: &mut PaintContext,
-        track: RectF,
-        appearance: SwitchAppearance,
-    ) {
+    fn paint_rounded_indicator(&self, cx: &mut PaintContext, track: RectF, appearance: SwitchAppearance) {
         let extent = track.width.min(track.height);
         if extent <= 0.0
             || ![track.x, track.y, track.width, track.height, track.right(), track.bottom()]
@@ -348,33 +336,19 @@ impl Switch {
         };
         let (track_color, thumb_color) = if self.state.disabled {
             (
-                track_color
-                    .lerp(cx.theme.colors.surfaces.content, 0.5)
-                    .with_alpha(track_color.a),
-                thumb_color
-                    .lerp(cx.theme.colors.typography.muted, 0.5)
-                    .with_alpha(thumb_color.a),
+                track_color.lerp(cx.theme.colors.surfaces.content, 0.5).with_alpha(track_color.a),
+                thumb_color.lerp(cx.theme.colors.typography.muted, 0.5).with_alpha(thumb_color.a),
             )
         } else {
             let lift = 0.08 * self.hover_t.clamp(0.0, 1.0);
             (track_color.lighten(lift), thumb_color.lighten(lift))
         };
-        cx.scene.push_rounded_rect(
-            track,
-            track_color,
-            RoundedCorners::uniform(extent * 0.5),
-            LAYER_CONTENT,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rounded_rect(track, track_color, RoundedCorners::uniform(extent * 0.5), LAYER_CONTENT, cx.scene_key);
 
         if let Some(thumb) = self.rounded_thumb(cx, track) {
-            cx.scene.push_rounded_rect(
-                thumb,
-                thumb_color,
-                RoundedCorners::uniform(thumb.height * 0.5),
-                LAYER_CONTENT + 2,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rounded_rect(thumb, thumb_color, RoundedCorners::uniform(thumb.height * 0.5), LAYER_CONTENT + 2, cx.scene_key);
         }
     }
 
@@ -395,11 +369,9 @@ impl Switch {
 
         let left = track.x + inset;
         let travel = (track.width - 2.0 * inset - diameter).max(0.0);
-        let x = snap_to_physical(left + travel * self.toggle_t.clamp(0.0, 1.0), scale)
-            .clamp(left, left + travel);
-        x.is_finite().then(|| {
-            RectF::new(x, track.y + (track.height - diameter) * 0.5, diameter, diameter)
-        })
+        let x = snap_to_physical(left + travel * self.toggle_t.clamp(0.0, 1.0), scale).clamp(left, left + travel);
+        x.is_finite()
+            .then(|| RectF::new(x, track.y + (track.height - diameter) * 0.5, diameter, diameter))
     }
 
     fn paint_stock_indicator(&self, cx: &mut PaintContext, track: RectF, recipe: SliderTrackRecipe) {
@@ -411,14 +383,15 @@ impl Switch {
         let radius = extent * 0.5;
         let corners = RoundedCorners::uniform(radius);
         let pixel = cx.one_px();
-        let (edge, face) = theme.switch_track_recipe(
-            self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled,
-        );
+        let (edge, face) = theme.switch_track_recipe(self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled);
         cx.scene.push_rounded_rect(track, edge, corners, LAYER_CONTENT, cx.scene_key);
         if extent > 2.0 * pixel {
             cx.scene.push_gradient_rect(
                 RectF::new(track.x + pixel, track.y + pixel, track.width - 2.0 * pixel, track.height - 2.0 * pixel),
-                radius - pixel, &face, LAYER_CONTENT + 1, None,
+                radius - pixel,
+                &face,
+                LAYER_CONTENT + 1,
+                None,
             );
         }
         if let Some(thumb) = self.rounded_thumb(cx, track) {
@@ -429,18 +402,11 @@ impl Switch {
                 recipe.thumb
             };
             cx.scene.begin_clip(track, Some(corners));
-            cx.paint_drop_shadow_spread(
-                thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2,
-            );
-            paint_track_thumb_with_edge(
-                cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled,
-                false, LAYER_CONTENT + 3,
-            );
+            cx.paint_drop_shadow_spread(thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2);
+            paint_track_thumb_with_edge(cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled, false, LAYER_CONTENT + 3);
             cx.scene.end_clip();
         }
-        if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
-            && theme.ordinary_control_focus()
-        {
+        if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture() && theme.ordinary_control_focus() {
             cx.paint_control_focus(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
         }
     }
@@ -462,12 +428,7 @@ impl WidgetDowncast for Switch {
 }
 
 impl Widget for Switch {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.switch;
         let track_width = geom.track_width;
 
@@ -501,10 +462,7 @@ impl Widget for Switch {
         // reported width stays side-symmetric and layout is unchanged. label_x is
         // meaningful only when a label exists.
         let label_font_size = theme.typography.font_size;
-        let label_run = self
-            .label
-            .as_ref()
-            .map(|t| cx.text_engine.shape(t, label_font_size));
+        let label_run = self.label.as_ref().map(|t| cx.text_engine.shape(t, label_font_size));
         let (track_x, label_x) = match (&label_run, self.label_side) {
             (Some(run), LabelSide::Leading) => (rect.x + run.width + geom.label_gap, rect.x),
             (Some(_), LabelSide::Trailing) => (rect.x, rect.x + track_width + geom.label_gap),
@@ -528,52 +486,25 @@ impl Widget for Switch {
         } else if let Some(recipe) = theme.slider_track_recipe().filter(|_| theme.ordinary_switch()) {
             self.paint_stock_indicator(cx, snapped_track, recipe);
         } else {
-            let hover_t = if self.state.disabled {
-                0.0
-            } else {
-                self.hover_t
-            };
+            let hover_t = if self.state.disabled { 0.0 } else { self.hover_t };
 
             // Track colors. Hover lifts the recessed track without changing the
             // binary state signal, which stays on the thumb.
-            let track_bg = theme
-                .colors
-                .surfaces
-                .content
-                .lerp(theme.colors.surfaces.level2, hover_t);
+            let track_bg = theme.colors.surfaces.content.lerp(theme.colors.surfaces.level2, hover_t);
 
             let one_px = cx.one_px();
 
             if bw > 0.0 && bh > 0.0 {
-                cx.scene
-                    .push_rect(snapped_track, track_bg, LAYER_CONTENT, cx.scene_key);
+                cx.scene.push_rect(snapped_track, track_bg, LAYER_CONTENT, cx.scene_key);
 
                 let shadow = theme.colors.borders.shadow;
                 let highlight = theme.colors.borders.highlight;
-                cx.scene.push_rect(
-                    RectF::new(bx, by, bw, one_px),
-                    shadow,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-                cx.scene.push_rect(
-                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-                    shadow,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-                cx.scene.push_rect(
-                    RectF::new(bx, bb - one_px, bw, one_px),
-                    highlight,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-                cx.scene.push_rect(
-                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-                    highlight,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene.push_rect(RectF::new(bx, by, bw, one_px), shadow, LAYER_CONTENT + 1, None);
+                cx.scene
+                    .push_rect(RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px), shadow, LAYER_CONTENT + 1, None);
+                cx.scene.push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, LAYER_CONTENT + 1, None);
+                cx.scene
+                    .push_rect(RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px), highlight, LAYER_CONTENT + 1, None);
             }
 
             // The filled half-track slides without changing owner bounds.
@@ -585,36 +516,20 @@ impl Widget for Switch {
             let thumb_y_logical = track_y;
             let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
             let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-            let thumb_w_snapped =
-                snap_to_physical(thumb_x_logical + thumb_width, scale) - thumb_x_snapped;
-            let thumb_h_snapped =
-                snap_to_physical(thumb_y_logical + thumb_height, scale) - thumb_y_snapped;
-            let thumb_rect = RectF::new(
-                thumb_x_snapped,
-                thumb_y_snapped,
-                thumb_w_snapped,
-                thumb_h_snapped,
-            );
+            let thumb_w_snapped = snap_to_physical(thumb_x_logical + thumb_width, scale) - thumb_x_snapped;
+            let thumb_h_snapped = snap_to_physical(thumb_y_logical + thumb_height, scale) - thumb_y_snapped;
+            let thumb_rect = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_w_snapped, thumb_h_snapped);
 
             let thumb_color = if self.state.disabled {
                 theme.colors.typography.muted
             } else if self.state.on {
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, hover_t)
+                theme.colors.accents.primary.lerp(theme.colors.accents.hover, hover_t)
             } else {
-                theme
-                    .colors
-                    .borders
-                    .strong
-                    .lerp(theme.colors.controls.border_hover, hover_t)
+                theme.colors.borders.strong.lerp(theme.colors.controls.border_hover, hover_t)
             };
 
             if thumb_w_snapped > 0.0 && thumb_h_snapped > 0.0 {
-                cx.scene
-                    .push_rect(thumb_rect, thumb_color, LAYER_CONTENT + 2, cx.scene_key);
+                cx.scene.push_rect(thumb_rect, thumb_color, LAYER_CONTENT + 2, cx.scene_key);
             }
         }
 
@@ -625,28 +540,11 @@ impl Widget for Switch {
 
             // SPEC-HAL-092/208: Baseline-aligned label text
             let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
 
-            let text_color = if self.state.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine.draw(
-                run,
-                label_x,
-                label_y,
-                text_color,
-                LAYER_CONTENT + 3,
-                cx.scene,
-            );
+            let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            cx.text_engine.draw(run, label_x, label_y, text_color, LAYER_CONTENT + 3, cx.scene);
         }
     }
 
@@ -671,19 +569,11 @@ impl Widget for Switch {
             Event::Pointer(pe) => {
                 // SPEC-HAL-209 INV-C3: Full-area hit testing (track + label)
                 let (local_x, local_y) = pe.local_pos;
-                let inside = local_x >= 0.0
-                    && local_x <= self.layout_bounds.width
-                    && local_y >= 0.0
-                    && local_y <= self.layout_bounds.height;
+                let inside = local_x >= 0.0 && local_x <= self.layout_bounds.width && local_y >= 0.0 && local_y <= self.layout_bounds.height;
 
                 match pe.kind {
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick => {
-                        if pe.button != Some(PointerButton::Primary)
-                            || !inside
-                            || cx.has_pointer_capture()
-                        {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
+                        if pe.button != Some(PointerButton::Primary) || !inside || cx.has_pointer_capture() {
                             return false;
                         }
 
@@ -692,9 +582,7 @@ impl Widget for Switch {
                         cx.capture_pointer(PointerButton::Primary);
                         true
                     }
-                    PointerEventKind::Move | PointerEventKind::DragStart
-                        if cx.has_pointer_capture() && self.state.active && !inside =>
-                    {
+                    PointerEventKind::Move | PointerEventKind::DragStart if cx.has_pointer_capture() && self.state.active && !inside => {
                         self.on_semantic_event(SwitchEvent::Cancel);
                         true
                     }
@@ -856,12 +744,7 @@ impl Widget for Switch {
         self.on_semantic_event(SwitchEvent::FocusLoss);
     }
 
-    fn on_pointer_capture_cancel(
-        &mut self,
-        _cx: &mut EventContext,
-        _pointer: crate::core::event::PointerId,
-        _reason: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, _cx: &mut EventContext, _pointer: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
         self.on_semantic_event(SwitchEvent::Cancel);
     }
 
@@ -910,19 +793,15 @@ impl Widget for Switch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::icon::IconRegistry;
-    use crate::core::scene::SceneNode;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use std::cell::Cell;
-    use std::rc::Rc;
+    use crate::{
+        core::{app::RetainedSceneTestHarness, icon::IconRegistry, scene::SceneNode, theme::Theme, widget_tree::WidgetTree},
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
+    use std::{cell::Cell, rc::Rc};
 
     #[test]
     fn switch_appearance_checks_each_linear_rgba_value() {
-        use crate::core::appearance::SwitchAppearanceError;
-        use crate::core::paint::Color;
+        use crate::core::{appearance::SwitchAppearanceError, paint::Color};
 
         let colors = [
             Color::from_hex(0x42484d).with_alpha(0.2),
@@ -932,10 +811,7 @@ mod tests {
         ];
         let [off_track, on_track, off_thumb, on_thumb] = colors;
         let appearance = SwitchAppearance::try_new(off_track, on_track, off_thumb, on_thumb).unwrap();
-        assert_eq!(
-            [appearance.off_track(), appearance.on_track(), appearance.off_thumb(), appearance.on_thumb()],
-            colors,
-        );
+        assert_eq!([appearance.off_track(), appearance.on_track(), appearance.off_thumb(), appearance.on_thumb()], colors,);
         for invalid in [
             Color::from_linear(f32::NAN, 0.0, 0.0, 1.0),
             Color::from_linear(0.0, f32::INFINITY, 0.0, 1.0),
@@ -946,19 +822,17 @@ mod tests {
                 let mut values = colors;
                 values[index] = invalid;
                 let [off_track, on_track, off_thumb, on_thumb] = values;
-                assert_eq!(
-                    SwitchAppearance::try_new(off_track, on_track, off_thumb, on_thumb),
-                    Err(SwitchAppearanceError::InvalidColor),
-                );
+                assert_eq!(SwitchAppearance::try_new(off_track, on_track, off_thumb, on_thumb), Err(SwitchAppearanceError::InvalidColor),);
             }
         }
     }
 
     #[test]
     fn switch_rounded_recipe_preserves_layout_and_uses_the_binary_palette() {
-        use crate::core::animation::Timeline;
-        use crate::core::paint::Color;
-        use crate::widgets::radio_button::tests::radio_paint;
+        use crate::{
+            core::{animation::Timeline, paint::Color},
+            widgets::radio_button::tests::radio_paint,
+        };
 
         let off_track = Color::from_hex(0x42484d).with_alpha(0.6);
         let on_track = Color::from_hex(0x597c65).with_alpha(0.7);
@@ -979,10 +853,7 @@ mod tests {
         };
         for side in [LabelSide::Leading, LabelSide::Trailing] {
             let stock = Switch::default().with_label("Enabled").with_label_side(side);
-            let rounded = Switch::on(false)
-                .with_label("Enabled")
-                .with_label_side(side)
-                .with_switch_appearance(appearance);
+            let rounded = Switch::on(false).with_label("Enabled").with_label_side(side).with_switch_appearance(appearance);
             assert!(stock.paints_own_focus_indicator());
             assert!(!rounded.paints_own_focus_indicator());
             let measure = |control: Switch| {
@@ -1008,8 +879,12 @@ mod tests {
 
             for scale in [1.0, 1.25, 2.0] {
                 let stock = paint(&Switch::new().with_label("Enabled").with_label_side(side), scale, rect);
-                let SceneNode::RoundedRect(stock_track) = &stock[0] else { panic!("stock track") };
-                let Some(SceneNode::Text(stock_label)) = stock.last() else { panic!("stock label") };
+                let SceneNode::RoundedRect(stock_track) = &stock[0] else {
+                    panic!("stock track")
+                };
+                let Some(SceneNode::Text(stock_label)) = stock.last() else {
+                    panic!("stock label")
+                };
                 let mut positions = Vec::new();
                 for (on, progress, hover, disabled) in [
                     (false, 0.0, 0.0, false),
@@ -1017,16 +892,14 @@ mod tests {
                     (true, 1.0, 1.0, true),
                     (false, 0.0, 1.0, true),
                 ] {
-                    let mut control = Switch::on(on)
-                        .with_label("Enabled")
-                        .with_label_side(side)
-                        .with_switch_appearance(appearance);
+                    let mut control = Switch::on(on).with_label("Enabled").with_label_side(side).with_switch_appearance(appearance);
                     control.toggle_t = progress;
                     control.hover_t = hover;
                     control.set_disabled(disabled);
                     let nodes = paint(&control, scale, rect);
-                    let [SceneNode::RoundedRect(track), SceneNode::RoundedRect(thumb), SceneNode::Text(label)] =
-                        nodes.as_slice() else { panic!("rounded track, thumb, label expected") };
+                    let [SceneNode::RoundedRect(track), SceneNode::RoundedRect(thumb), SceneNode::Text(label)] = nodes.as_slice() else {
+                        panic!("rounded track, thumb, label expected")
+                    };
                     let [track_base, thumb_base] = if on { [on_track, on_thumb] } else { [off_track, off_thumb] };
                     let [track_color, thumb_color] = if disabled {
                         [
@@ -1040,8 +913,7 @@ mod tests {
                     assert_eq!(thumb.color, thumb_color.into());
                     assert_eq!(track.rect, stock_track.rect);
                     assert_eq!(label.position, stock_label.position);
-                    assert_eq!((track.z_index, thumb.z_index, label.z_index),
-                        (LAYER_CONTENT, LAYER_CONTENT + 2, LAYER_CONTENT + 3));
+                    assert_eq!((track.z_index, thumb.z_index, label.z_index), (LAYER_CONTENT, LAYER_CONTENT + 2, LAYER_CONTENT + 3));
                     let bounds = track.rect;
                     let extent = bounds.width.min(bounds.height);
                     let inset = snap_to_physical(2.4, scale).clamp(0.0, extent * 0.5);
@@ -1069,9 +941,11 @@ mod tests {
 
     #[test]
     fn switch_rounded_focus_indicator_encloses_the_owned_label() {
-        use crate::core::event::{InteractionDomains, WindowId};
-        use crate::core::event_router::EventRouter;
-        use crate::core::paint::{Color, LAYER_FOCUS};
+        use crate::core::{
+            event::{InteractionDomains, WindowId},
+            event_router::EventRouter,
+            paint::{Color, LAYER_FOCUS},
+        };
 
         fn collect_focus(nodes: &[SceneNode], rects: &mut Vec<RectF>) {
             for node in nodes {
@@ -1085,8 +959,7 @@ mod tests {
             }
         }
 
-        let appearance = SwitchAppearance::try_new(Color::BLACK, Color::BLACK, Color::WHITE, Color::WHITE)
-            .unwrap();
+        let appearance = SwitchAppearance::try_new(Color::BLACK, Color::BLACK, Color::WHITE, Color::WHITE).unwrap();
         let theme = Theme::dark();
         for rounded in [false, true] {
             let control = Switch::new().with_label("Enabled");
@@ -1120,24 +993,23 @@ mod tests {
 
     #[test]
     fn switch_mouse_commit_requires_a_captured_inside_release() {
-        use crate::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, PointerId,
-            WindowId,
+        use crate::{
+            core::{
+                app::{AppContext, ModalStack, ScreenContext, ScreenStack},
+                event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, PointerId, WindowId},
+                event_router::EventRouter,
+                math::Point,
+            },
+            model::form_binder::FormBinder,
+            runtime::binding_registry::BindingRegistry,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::math::Point;
-        use crate::model::form_binder::FormBinder;
-        use crate::runtime::binding_registry::BindingRegistry;
         use std::cell::RefCell;
         use web_time::Instant;
 
         let mut binder = FormBinder::new();
         let notifications = Rc::new(RefCell::new(Vec::new()));
         let observed = notifications.clone();
-        let mut control = Switch::new()
-            .with_label("Enabled")
-            .on_toggle_changed(move |on| observed.borrow_mut().push(on));
+        let mut control = Switch::new().with_label("Enabled").on_toggle_changed(move |on| observed.borrow_mut().push(on));
         control.set_binding("enabled", binder.writer());
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(control), None, 0);
@@ -1182,10 +1054,7 @@ mod tests {
             pos,
             delta: (1.0, 0.0),
             device: PointerDevice::Mouse,
-            buttons: PointerButtonsState {
-                primary,
-                ..Default::default()
-            },
+            buttons: PointerButtonsState { primary, ..Default::default() },
         };
         let focus = |focused| FusedInputEvent::FocusChanged {
             window_id: WindowId::PRIMARY,
@@ -1234,23 +1103,11 @@ mod tests {
                 .downcast_mut::<Switch>()
                 .unwrap()
                 .set_disabled(disabled);
-            router.route_input_event(
-                &mut tree,
-                input,
-                Some(root),
-                &mut text,
-                None,
-                domains.primary_state_mut(),
-                &mut bindings,
-            );
+            router.route_input_event(&mut tree, input, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
             let control = tree.node(root).unwrap().widget().as_any().downcast_ref::<Switch>().unwrap();
             assert_eq!(control.is_on(), on, "{stage}: Switch state");
             assert_eq!(notifications.borrow().len(), count, "{stage}: callback count");
-            assert_eq!(
-                domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE),
-                captured,
-                "{stage}: pointer capture",
-            );
+            assert_eq!(domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE), captured, "{stage}: pointer capture",);
             let mut written = None;
             binder.bind(&screen, |binding| written = binding.bool("enabled").take());
             assert_eq!(written, (count != previous_count).then_some(on), "{stage}: binding");
@@ -1261,38 +1118,26 @@ mod tests {
 
     #[test]
     fn switch_presentation_update_and_retained_settlement() {
-        use crate::core::animation::{AnimationContext, Timeline};
-        use crate::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
-        use crate::core::event::{InteractionDomains, WindowId};
-        use crate::core::event_router::EventRouter;
-        use crate::core::rect_authority::UpdateAuthorityGuard;
-        use crate::model::form_binder::FormBinder;
-        use crate::widgets::flex::Flex;
-        use crate::widgets::label::Label;
-        use crate::widgets::radio_button::tests::radio_paint;
+        use crate::{
+            core::{
+                animation::{AnimationContext, Timeline},
+                app::{AppContext, ModalStack, ScreenContext, ScreenStack},
+                event::{InteractionDomains, WindowId},
+                event_router::EventRouter,
+                rect_authority::UpdateAuthorityGuard,
+            },
+            model::form_binder::FormBinder,
+            widgets::{flex::Flex, label::Label, radio_button::tests::radio_paint},
+        };
         use std::sync::Arc;
 
         fn switch(tree: &WidgetTree, node: NodeId) -> &Switch {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
         fn switch_mut(tree: &mut WidgetTree, node: NodeId) -> &mut Switch {
-            tree.node_mut(node)
-                .unwrap()
-                .widget
-                .as_any_mut()
-                .downcast_mut()
-                .unwrap()
+            tree.node_mut(node).unwrap().widget.as_any_mut().downcast_mut().unwrap()
         }
-        fn publish(
-            tree: &mut WidgetTree,
-            node: NodeId,
-            animation: Option<AnimationContext<'_>>,
-        ) -> bool {
+        fn publish(tree: &mut WidgetTree, node: NodeId, animation: Option<AnimationContext<'_>>) -> bool {
             let _update = UpdateAuthorityGuard::enter();
             let mut cx = UpdateContext::new(animation);
             cx.begin_widget_update_for_owner(tree.node(node).unwrap().id);
@@ -1324,12 +1169,7 @@ mod tests {
         let geometry = |tree: &WidgetTree| {
             [root, node, peer].map(|id| {
                 let entry = tree.node(id).unwrap();
-                (
-                    entry.id,
-                    entry.widget.id(),
-                    tree.get_absolute_paint_rect(id).unwrap(),
-                    entry.layout_epoch,
-                )
+                (entry.id, entry.widget.id(), tree.get_absolute_paint_rect(id).unwrap(), entry.layout_epoch)
             })
         };
         let presentation = |tree: &WidgetTree| {
@@ -1359,20 +1199,8 @@ mod tests {
         let mut harness = RetainedSceneTestHarness::new();
         let mut domains = InteractionDomains::new();
         let mut router = EventRouter::new();
-        let frame = |tree: &mut WidgetTree,
-                     harness: &mut RetainedSceneTestHarness,
-                     text: &mut FontManagerTextEngine,
-                     domains: &InteractionDomains| {
-            harness.frame_with_appearance(
-                tree,
-                root,
-                Constraints::tight(Size::new(300.0, 100.0)),
-                &theme,
-                text,
-                &icons,
-                domains,
-                WindowId::PRIMARY,
-            )
+        let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
+            harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(300.0, 100.0)), &theme, text, &icons, domains, WindowId::PRIMARY)
         };
         let primitive_geometry = |nodes: &[SceneNode]| {
             let track = nodes
@@ -1402,9 +1230,7 @@ mod tests {
             let label = nodes
                 .iter()
                 .find_map(|node| match node {
-                    SceneNode::Text(label) => {
-                        Some((label.text.clone(), label.position, label.font_size))
-                    }
+                    SceneNode::Text(label) => Some((label.text.clone(), label.position, label.font_size)),
                     _ => None,
                 })
                 .unwrap();
@@ -1417,49 +1243,32 @@ mod tests {
         let rest = harness.local_fragment(owner).unwrap();
         let initial = primitive_geometry(&rest);
         let track_colors = |nodes: &[SceneNode]| {
-            nodes.iter().find_map(|node| match node {
-                SceneNode::GradientRect(track) if track.z_index == LAYER_CONTENT + 1 => {
-                    Some((track.gradient.stops[0].color, track.gradient.stops[1].color))
-                }
-                _ => None,
-            }).unwrap()
+            nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::GradientRect(track) if track.z_index == LAYER_CONTENT + 1 => {
+                        Some((track.gradient.stops[0].color, track.gradient.stops[1].color))
+                    }
+                    _ => None,
+                })
+                .unwrap()
         };
         use crate::core::paint::Color;
         assert_eq!(track_colors(&rest), (Color::from_hex(0xc8cacc), Color::from_hex(0xdadcdd)));
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
-        let hit = tree
-            .hit_test(bounds[1].2.x + 1.0, bounds[1].2.y + 1.0)
-            .unwrap();
+        let hit = tree.hit_test(bounds[1].2.x + 1.0, bounds[1].2.y + 1.0).unwrap();
         router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        router.update_hover(
-            &mut tree,
-            Some(owner),
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
-        let (first_hover, first_toggle) = (
-            switch(&tree, node).hover_anim.unwrap(),
-            switch(&tree, node).toggle_anim.unwrap(),
-        );
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        router.update_hover(&mut tree, Some(owner), Some(harness.animation_context()), domains.primary_state_mut());
+        let (first_hover, first_toggle) = (switch(&tree, node).hover_anim.unwrap(), switch(&tree, node).toggle_anim.unwrap());
         for handle in [first_hover, first_toggle] {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Active(0.0)
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Active(0.0));
         }
         assert_eq!(calls.get(), 1);
         assert_eq!(take_binding(&mut binder), Some(true));
         frame(&mut tree, &mut harness, &mut text, &domains);
-        assert_eq!(
-            (switch(&tree, node).hover_t, switch(&tree, node).toggle_t),
-            (0.0, 0.0)
-        );
+        assert_eq!((switch(&tree, node).hover_t, switch(&tree, node).toggle_t), (0.0, 0.0));
         assert!(switch(&tree, node).needs_update());
         assert!(!switch(&tree, node).needs_animation());
 
@@ -1478,10 +1287,7 @@ mod tests {
             assert_eq!((actual.0, actual.2), (initial.0, initial.2.clone()));
             assert!(actual.1.x > initial.1.x);
             let lift = 0.08 * intermediate.0;
-            assert_eq!(track_colors(&nodes), (
-                Color::from_hex(0x4ca9e7).lighten(lift),
-                Color::from_hex(0x2787cd).lighten(lift),
-            ));
+            assert_eq!(track_colors(&nodes), (Color::from_hex(0x4ca9e7).lighten(lift), Color::from_hex(0x2787cd).lighten(lift),));
             assert_eq!(presentation(&tree), intermediate);
             assert_eq!(switch(&tree, node).state, semantic);
         }
@@ -1490,52 +1296,26 @@ mod tests {
         frame(&mut tree, &mut harness, &mut text, &domains);
 
         // Retarget both live effects from the last Update publication.
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         for handle in [first_hover, first_toggle] {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Cancelled
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Cancelled);
         }
         for (handle, value) in [
             (switch(&tree, node).hover_anim.unwrap(), intermediate.0),
             (switch(&tree, node).toggle_anim.unwrap(), intermediate.4),
         ] {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Active(value)
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Active(value));
         }
         assert_eq!(take_binding(&mut binder), Some(false));
-        let completing = [
-            switch(&tree, node).hover_anim.unwrap(),
-            switch(&tree, node).toggle_anim.unwrap(),
-        ];
+        let completing = [switch(&tree, node).hover_anim.unwrap(), switch(&tree, node).toggle_anim.unwrap()];
         harness.advance_transition_time(0.20);
         for handle in completing {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Completed(0.0)
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Completed(0.0));
         }
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            (switch(&tree, node).hover_t, switch(&tree, node).toggle_t),
-            (0.0, 0.0)
-        );
-        assert!(
-            switch(&tree, node).hover_anim.is_none() && switch(&tree, node).toggle_anim.is_none()
-        );
+        assert_eq!((switch(&tree, node).hover_t, switch(&tree, node).toggle_t), (0.0, 0.0));
+        assert!(switch(&tree, node).hover_anim.is_none() && switch(&tree, node).toggle_anim.is_none());
         assert!(!switch(&tree, node).needs_update());
         let completed = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(completed.scene_built && !completed.needs_next_frame);
@@ -1543,77 +1323,38 @@ mod tests {
         assert_eq!(primitive_geometry(&settled_owner).1, initial.1);
         let idle = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!idle.scene_built && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &settled_owner,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&settled_owner, &harness.local_fragment(owner).unwrap()));
 
         // Cancellation retains hover's publication, but the thumb reaches its boolean endpoint.
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        router.update_hover(
-            &mut tree,
-            Some(owner),
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        router.update_hover(&mut tree, Some(owner), Some(harness.animation_context()), domains.primary_state_mut());
         assert_eq!(take_binding(&mut binder), Some(true));
         harness.advance_transition_time(0.24);
         frame(&mut tree, &mut harness, &mut text, &domains);
         let hover_sample = switch(&tree, node).hover_t;
-        for handle in [
-            switch(&tree, node).hover_anim.unwrap(),
-            switch(&tree, node).toggle_anim.unwrap(),
-        ] {
+        for handle in [switch(&tree, node).hover_anim.unwrap(), switch(&tree, node).toggle_anim.unwrap()] {
             harness.animation_context().cancel(handle);
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Cancelled
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Cancelled);
         }
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            (switch(&tree, node).hover_t, switch(&tree, node).toggle_t),
-            (hover_sample, 1.0)
-        );
+        assert_eq!((switch(&tree, node).hover_t, switch(&tree, node).toggle_t), (hover_sample, 1.0));
         assert!(!switch(&tree, node).needs_update());
         assert_eq!(take_binding(&mut binder), None);
         assert_eq!(calls.get(), 3);
         frame(&mut tree, &mut harness, &mut text, &domains);
 
         // Skip the completion observation window: Missing is a target fallback, not Completed.
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
-        let missed = [
-            switch(&tree, node).hover_anim.unwrap(),
-            switch(&tree, node).toggle_anim.unwrap(),
-        ];
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
+        let missed = [switch(&tree, node).hover_anim.unwrap(), switch(&tree, node).toggle_anim.unwrap()];
         assert_eq!(take_binding(&mut binder), Some(false));
         harness.advance_transition_time(0.50);
         harness.advance_transition_time(0.51);
         for handle in missed {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Missing
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Missing);
         }
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            (switch(&tree, node).hover_t, switch(&tree, node).toggle_t),
-            (0.0, 0.0)
-        );
+        assert_eq!((switch(&tree, node).hover_t, switch(&tree, node).toggle_t), (0.0, 0.0));
         assert!(!switch(&tree, node).needs_update());
         assert_eq!(take_binding(&mut binder), None);
         frame(&mut tree, &mut harness, &mut text, &domains);
@@ -1621,149 +1362,71 @@ mod tests {
         // Capability-free starts settle statically and emit each semantic change once.
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), None));
         router.update_hover(&mut tree, Some(owner), None, domains.primary_state_mut());
-        assert_eq!(
-            (switch(&tree, node).hover_t, switch(&tree, node).toggle_t),
-            (1.0, 1.0)
-        );
+        assert_eq!((switch(&tree, node).hover_t, switch(&tree, node).toggle_t), (1.0, 1.0));
         assert!(!switch(&tree, node).needs_update());
         assert_eq!(take_binding(&mut binder), Some(true));
         frame(&mut tree, &mut harness, &mut text, &domains);
 
         // Capability-free replacement retains the admitted IDs until a real Update cancels them.
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         assert_eq!(take_binding(&mut binder), Some(false));
-        let retiring = [
-            switch(&tree, node).hover_anim.unwrap(),
-            switch(&tree, node).toggle_anim.unwrap(),
-        ];
+        let retiring = [switch(&tree, node).hover_anim.unwrap(), switch(&tree, node).toggle_anim.unwrap()];
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), None));
         router.update_hover(&mut tree, Some(owner), None, domains.primary_state_mut());
         assert_eq!(take_binding(&mut binder), Some(true));
-        assert_eq!(
-            (
-                switch(&tree, node).hover_retiring,
-                switch(&tree, node).toggle_retiring
-            ),
-            (Some(retiring[0]), Some(retiring[1]))
-        );
+        assert_eq!((switch(&tree, node).hover_retiring, switch(&tree, node).toggle_retiring), (Some(retiring[0]), Some(retiring[1])));
         assert!(!publish(&mut tree, node, None));
         for handle in retiring {
-            assert!(matches!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Active(_)
-            ));
+            assert!(matches!(harness.animation_context().sample::<f32>(handle), AnimationSample::Active(_)));
         }
         assert!(switch(&tree, node).needs_update());
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
         for handle in retiring {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Cancelled
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Cancelled);
         }
         assert!(!switch(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
 
         // The normal harness always supplies capability; explicitly exercise Update None here.
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         assert_eq!(take_binding(&mut binder), Some(false));
-        let unavailable = [
-            switch(&tree, node).hover_anim.unwrap(),
-            switch(&tree, node).toggle_anim.unwrap(),
-        ];
+        let unavailable = [switch(&tree, node).hover_anim.unwrap(), switch(&tree, node).toggle_anim.unwrap()];
         assert!(publish(&mut tree, node, None));
-        assert_eq!(
-            (switch(&tree, node).hover_t, switch(&tree, node).toggle_t),
-            (0.0, 0.0)
-        );
-        assert!(
-            switch(&tree, node).hover_anim.is_none() && switch(&tree, node).toggle_anim.is_none()
-        );
+        assert_eq!((switch(&tree, node).hover_t, switch(&tree, node).toggle_t), (0.0, 0.0));
+        assert!(switch(&tree, node).hover_anim.is_none() && switch(&tree, node).toggle_anim.is_none());
         for handle in unavailable {
-            assert!(matches!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Active(_)
-            ));
+            assert!(matches!(harness.animation_context().sample::<f32>(handle), AnimationSample::Active(_)));
         }
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
         for handle in unavailable {
-            assert_eq!(
-                harness.animation_context().sample::<f32>(handle),
-                AnimationSample::Cancelled
-            );
+            assert_eq!(harness.animation_context().sample::<f32>(handle), AnimationSample::Cancelled);
         }
         frame(&mut tree, &mut harness, &mut text, &domains);
 
         // A direct semantic change supersedes an older opposite transition before it can publish.
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
         let obsolete = switch(&tree, node).toggle_anim.unwrap();
         assert_eq!(take_binding(&mut binder), Some(true));
-        assert_eq!(
-            switch_mut(&mut tree, node).on_semantic_event(SwitchEvent::Activate),
-            Some(false)
-        );
+        assert_eq!(switch_mut(&mut tree, node).on_semantic_event(SwitchEvent::Activate), Some(false));
         assert_eq!(take_binding(&mut binder), Some(false));
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(obsolete),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(obsolete), AnimationSample::Cancelled);
         assert_eq!(switch(&tree, node).toggle_t, 0.0);
         assert!(!switch(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         let final_owner = harness.local_fragment(owner).unwrap();
         let idle = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!idle.scene_built && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &final_owner,
-            &harness.local_fragment(owner).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &peer_fragment,
-            &harness.local_fragment(peer_id).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &root_fragment,
-            &harness.local_fragment(root_id).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&final_owner, &harness.local_fragment(owner).unwrap()));
+        assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+        assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
         assert_eq!(geometry(&tree), bounds);
         let final_geometry = primitive_geometry(&final_owner);
         assert_eq!(final_geometry, initial);
-        let final_hit = tree
-            .hit_test(bounds[1].2.x + 1.0, bounds[1].2.y + 1.0)
-            .unwrap();
-        assert_eq!(
-            (
-                final_hit.widget_id,
-                final_hit.local_pos,
-                final_hit.absolute_bounds
-            ),
-            (hit.widget_id, hit.local_pos, hit.absolute_bounds)
-        );
+        let final_hit = tree.hit_test(bounds[1].2.x + 1.0, bounds[1].2.y + 1.0).unwrap();
+        assert_eq!((final_hit.widget_id, final_hit.local_pos, final_hit.absolute_bounds), (hit.widget_id, hit.local_pos, hit.absolute_bounds));
         assert_eq!(calls.get(), 10);
         assert_eq!(take_binding(&mut binder), None);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
@@ -1794,10 +1457,7 @@ mod tests {
         custom.geometry.switch.track_height = 22.0;
         custom.geometry.switch.label_gap = 10.0;
 
-        for (theme, side) in [
-            (product, LabelSide::Trailing),
-            (custom, LabelSide::Leading),
-        ] {
+        for (theme, side) in [(product, LabelSide::Trailing), (custom, LabelSide::Leading)] {
             let callbacks = Rc::new(Cell::new(0));
             let callback_count = callbacks.clone();
             let mut tree = WidgetTree::new();
@@ -1826,14 +1486,8 @@ mod tests {
             let label_run = text.shape("Dark", font_size);
             let metrics = text.font_metrics(font_size);
             let (track_x, label_x) = match side {
-                LabelSide::Leading => (
-                    owner_rect.x + label_run.width + geom.label_gap,
-                    owner_rect.x,
-                ),
-                LabelSide::Trailing => (
-                    owner_rect.x,
-                    owner_rect.x + geom.track_width + geom.label_gap,
-                ),
+                LabelSide::Leading => (owner_rect.x + label_run.width + geom.label_gap, owner_rect.x),
+                LabelSide::Trailing => (owner_rect.x, owner_rect.x + geom.track_width + geom.label_gap),
             };
             let track_y = owner_rect.y + (owner_rect.height - geom.track_height) * 0.5;
             // This existing retained fixture has no custom target and uses scale 1.0.
@@ -1848,74 +1502,30 @@ mod tests {
                 RectF::new(left, top, right - left, one_px),
                 RectF::new(left, top + one_px, one_px, bottom - top - 2.0 * one_px),
                 RectF::new(left, bottom - one_px, right - left, one_px),
-                RectF::new(
-                    right - one_px,
-                    top + one_px,
-                    one_px,
-                    bottom - top - 2.0 * one_px,
-                ),
+                RectF::new(right - one_px, top + one_px, one_px, bottom - top - 2.0 * one_px),
             ];
             let expected_label_y = owner_rect.y
-                + compute_control_text_baseline_y(
-                    owner_rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                )
+                + compute_control_text_baseline_y(owner_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset)
                 - metrics.ascent;
 
             for on in [false, true] {
                 if on {
-                    let switch = tree
-                        .node_mut(root)
-                        .unwrap()
-                        .widget
-                        .as_any_mut()
-                        .downcast_mut::<Switch>()
-                        .unwrap();
+                    let switch = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<Switch>().unwrap();
                     assert_eq!(switch.on_semantic_event(SwitchEvent::Activate), Some(true));
                 }
-                let switch = tree
-                    .node(root)
-                    .unwrap()
-                    .widget
-                    .as_any()
-                    .downcast_ref::<Switch>()
-                    .unwrap();
-                let before = (
-                    switch.id,
-                    switch.state.clone(),
-                    switch.layout_bounds,
-                    switch.label.clone(),
-                );
+                let switch = tree.node(root).unwrap().widget.as_any().downcast_ref::<Switch>().unwrap();
+                let before = (switch.id, switch.state.clone(), switch.layout_bounds, switch.label.clone());
                 let calls_before = callbacks.get();
                 tree.mark_paint_dirty(root);
                 let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
                 assert!(frame.scene_built);
-                let switch = tree
-                    .node(root)
-                    .unwrap()
-                    .widget
-                    .as_any()
-                    .downcast_ref::<Switch>()
-                    .unwrap();
-                assert_eq!(
-                    (
-                        switch.id,
-                        switch.state.clone(),
-                        switch.layout_bounds,
-                        switch.label.clone()
-                    ),
-                    before
-                );
+                let switch = tree.node(root).unwrap().widget.as_any().downcast_ref::<Switch>().unwrap();
+                assert_eq!((switch.id, switch.state.clone(), switch.layout_bounds, switch.label.clone()), before);
                 assert_eq!(switch.is_on(), on);
                 assert_eq!(callbacks.get(), calls_before);
                 assert_eq!(tree.node(root).unwrap().id, widget_id);
                 assert_eq!(tree.get_rect(root), Some(owner_rect));
-                assert_eq!(
-                    switch.layout_bounds,
-                    Size::new(owner_rect.width, owner_rect.height)
-                );
+                assert_eq!(switch.layout_bounds, Size::new(owner_rect.width, owner_rect.height));
                 assert!(tree.children(root).is_empty());
 
                 let nodes = harness.local_fragment(widget_id).unwrap();
@@ -1923,9 +1533,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .find_map(|(i, node)| match node {
-                        SceneNode::Rect(track) if track.z_index == LAYER_CONTENT => {
-                            Some((i, track))
-                        }
+                        SceneNode::Rect(track) if track.z_index == LAYER_CONTENT => Some((i, track)),
                         _ => None,
                     })
                     .unwrap();
@@ -1933,9 +1541,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .filter_map(|(i, node)| match node {
-                        SceneNode::Rect(edge) if edge.z_index == LAYER_CONTENT + 1 => {
-                            Some((i, edge))
-                        }
+                        SceneNode::Rect(edge) if edge.z_index == LAYER_CONTENT + 1 => Some((i, edge)),
                         _ => None,
                     })
                     .collect();
@@ -1943,9 +1549,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .find_map(|(i, node)| match node {
-                        SceneNode::Rect(thumb) if thumb.z_index == LAYER_CONTENT + 2 => {
-                            Some((i, thumb))
-                        }
+                        SceneNode::Rect(thumb) if thumb.z_index == LAYER_CONTENT + 2 => Some((i, thumb)),
                         _ => None,
                     })
                     .unwrap();
@@ -1958,10 +1562,7 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(track.rect, expected_track);
-                assert_eq!(
-                    track.rect.y + track.rect.height * 0.5,
-                    top + (bottom - top) * 0.5
-                );
+                assert_eq!(track.rect.y + track.rect.height * 0.5, top + (bottom - top) * 0.5);
                 let half_width = geom.track_width * 0.5;
                 let fill_x = track_x + if on { half_width } else { 0.0 };
                 let expected_fill = RectF::new(
@@ -1993,26 +1594,14 @@ mod tests {
                     assert_eq!(label.position.x, owner_rect.x);
                     assert!(label.position.x < track.rect.x);
                 } else {
-                    assert_eq!(
-                        label.position.x,
-                        owner_rect.x + geom.track_width + geom.label_gap
-                    );
+                    assert_eq!(label.position.x, owner_rect.x + geom.track_width + geom.label_gap);
                 }
-                let geometry = (
-                    track.rect,
-                    label.position,
-                    label.font_size,
-                    label.text.clone(),
-                );
+                let geometry = (track.rect, label.position, label.font_size, label.text.clone());
                 if on {
                     assert_eq!(Some(geometry), off_geometry);
                     let off = off_fill.unwrap();
                     assert!(thumb.rect.x > off.x);
-                    assert_eq!(
-                        thumb.rect.x - off.x,
-                        snap_to_physical(track_x + half_width, scale)
-                            - snap_to_physical(track_x, scale)
-                    );
+                    assert_eq!(thumb.rect.x - off.x, snap_to_physical(track_x + half_width, scale) - snap_to_physical(track_x, scale));
                 } else {
                     off_geometry = Some(geometry);
                     off_fill = Some(thumb.rect);

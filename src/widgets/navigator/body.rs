@@ -3,59 +3,61 @@
 // Phases 1-6: Static grid, selection, keyboard nav, hover, drag-to-reorder,
 // multi-item drag.
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::ordered_selection::{OrderedSelectionAction, reduce_ordered_selection};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode};
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        ordered_selection::{OrderedSelectionAction, reduce_ordered_selection},
+        paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode},
+        widget::{EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::navigation_host::NavigationIntent,
+    utils::id::WidgetInternalId,
+    widgets::tabular_view::row::RowId,
 };
-use crate::core::widget_tree::NodeId;
-use crate::model::navigation_host::NavigationIntent;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::row::RowId;
 
-use super::data_source::NavigatorDataSource;
-use super::navigator::{DragState, GridAlignment, NavigatorEvent, NavigatorState, RowIdOracle};
+use super::{
+    data_source::NavigatorDataSource,
+    navigator::{DragState, GridAlignment, NavigatorEvent, NavigatorState, RowIdOracle},
+};
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 /// Snapshot of config values needed during paint, extracted from NavigatorState
 /// to avoid holding the RefCell borrow during painter callbacks.
 struct PaintSnapshot {
-    cols: usize,
-    item_count: usize,
-    col_stride: f32,
-    row_stride: f32,
-    left_pad: f32,
-    item_width: f32,
-    item_height: f32,
-    row_ids: Vec<RowId>,
-    selected_keys: HashSet<RowId>,
-    focus_key: Option<RowId>,
-    focused: bool,
-    hovered_index: Option<usize>,
-    viewport_height: f32,
-    scroll_y: f32,
+    cols:                usize,
+    item_count:          usize,
+    col_stride:          f32,
+    row_stride:          f32,
+    left_pad:            f32,
+    item_width:          f32,
+    item_height:         f32,
+    row_ids:             Vec<RowId>,
+    selected_keys:       HashSet<RowId>,
+    focus_key:           Option<RowId>,
+    focused:             bool,
+    hovered_index:       Option<usize>,
+    viewport_height:     f32,
+    scroll_y:            f32,
     /// Indices of all dragged cards (empty if no drag).
     drag_source_indices: Vec<usize>,
     /// Primary dragged RowId (first in dragged_items).
     drag_primary_row_id: Option<RowId>,
     /// All dragged RowIds.
-    drag_items: Vec<RowId>,
-    drag_pointer: Option<(f32, f32)>,
-    drag_grab_offset: Option<(f32, f32)>,
-    shift_offsets: Vec<f32>,
-    painter: Rc<dyn super::item_painter::ItemPainter>,
+    drag_items:          Vec<RowId>,
+    drag_pointer:        Option<(f32, f32)>,
+    drag_grab_offset:    Option<(f32, f32)>,
+    shift_offsets:       Vec<f32>,
+    painter:             Rc<dyn super::item_painter::ItemPainter>,
 }
 
 pub struct NavigatorBody<S: NavigatorDataSource> {
-    id: WidgetInternalId,
+    id:               WidgetInternalId,
     pub(crate) state: Rc<RefCell<NavigatorState>>,
-    source: Rc<RefCell<S>>,
+    source:           Rc<RefCell<S>>,
 }
 
 impl<S: NavigatorDataSource> NavigatorBody<S> {
@@ -97,11 +99,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         }
 
         let idx = row as usize * cols + col as usize;
-        if idx < state.row_ids.len() {
-            Some(idx)
-        } else {
-            None
-        }
+        if idx < state.row_ids.len() { Some(idx) } else { None }
     }
 
     /// Compute item rect for an index (in body-local coordinates).
@@ -142,12 +140,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
 
         let r = idx / cols;
         let c = idx % cols;
-        RectF::new(
-            left_pad + c as f32 * col_stride,
-            r as f32 * row_stride,
-            item_w,
-            cfg.item_height,
-        )
+        RectF::new(left_pad + c as f32 * col_stride, r as f32 * row_stride, item_w, cfg.item_height)
     }
 
     /// Compute insertion index from pointer position during drag.
@@ -161,9 +154,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         let (item_w, left_pad) = Self::resolve_item_x(state, cols, state.available_width);
         let col_stride = item_w + cfg.gap_x;
 
-        let col = ((px - left_pad) / col_stride)
-            .floor()
-            .clamp(0.0, (cols - 1) as f32) as usize;
+        let col = ((px - left_pad) / col_stride).floor().clamp(0.0, (cols - 1) as f32) as usize;
         let row = (py / row_stride).floor().max(0.0) as usize;
         let idx = row * cols + col;
         idx.min(state.row_ids.len())
@@ -180,12 +171,7 @@ impl<S: NavigatorDataSource + 'static> WidgetDowncast for NavigatorBody<S> {
 }
 
 impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let state = self.state.borrow();
         let cfg = &state.config;
         let item_count = state.row_ids.len();
@@ -201,11 +187,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         } else {
             24.0 // Fallback row height for modes not yet wired
         };
-        let content_h = if rows == 0 {
-            0.0
-        } else {
-            rows as f32 * (item_h + cfg.gap_y) - cfg.gap_y
-        };
+        let content_h = if rows == 0 { 0.0 } else { rows as f32 * (item_h + cfg.gap_y) - cfg.gap_y };
         LayoutResult::new(Size::new(width, content_h), Size::new(width, content_h))
     }
 
@@ -221,23 +203,15 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             let item_count = state.row_ids.len();
             // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x).
             // Paint stretches to the true painted width (rect.width).
-            let (resolved_item_w, resolved_left_pad) =
-                Self::resolve_item_x(&state, cols, rect.width);
+            let (resolved_item_w, resolved_left_pad) = Self::resolve_item_x(&state, cols, rect.width);
             let col_stride = snap_px(resolved_item_w + cfg.gap_x);
             let row_stride = snap_px(cfg.item_height + cfg.gap_y);
             let left_pad = snap_px(resolved_left_pad);
 
-            let (drag_src_indices, drag_primary, drag_items_vec, drag_ptr, drag_grab) =
-                match &state.drag {
-                    Some(d) => (
-                        d.source_indices.clone(),
-                        d.dragged_items.first().copied(),
-                        d.dragged_items.clone(),
-                        Some(d.pointer),
-                        Some(d.grab_offset),
-                    ),
-                    None => (Vec::new(), None, Vec::new(), None, None),
-                };
+            let (drag_src_indices, drag_primary, drag_items_vec, drag_ptr, drag_grab) = match &state.drag {
+                Some(d) => (d.source_indices.clone(), d.dragged_items.first().copied(), d.dragged_items.clone(), Some(d.pointer), Some(d.grab_offset)),
+                None => (Vec::new(), None, Vec::new(), None, None),
+            };
 
             PaintSnapshot {
                 cols,
@@ -246,11 +220,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                 row_stride,
                 left_pad,
                 item_width: snap_px(resolved_item_w),
-                item_height: if cfg.item_height > 0.0 {
-                    snap_px(cfg.item_height)
-                } else {
-                    snap_px(24.0)
-                },
+                item_height: if cfg.item_height > 0.0 { snap_px(cfg.item_height) } else { snap_px(24.0) },
                 row_ids: state.row_ids.clone(),
                 selected_keys: state.selection.selected_keys.clone(),
                 focus_key: state.selection.focus_key,
@@ -277,11 +247,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         let is_dragging = !snap.drag_source_indices.is_empty();
         let scroll_top = snap.scroll_y.max(0.0);
         let scroll_bottom = scroll_top + snap.viewport_height;
-        let first_row = if is_dragging {
-            0
-        } else {
-            (scroll_top / snap.row_stride).floor() as usize
-        };
+        let first_row = if is_dragging { 0 } else { (scroll_top / snap.row_stride).floor() as usize };
         let last_row = if is_dragging {
             (snap.item_count + snap.cols - 1) / snap.cols.max(1)
         } else {
@@ -312,12 +278,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             // If this is any dragged item's original slot, paint placeholder
             if snap.drag_source_indices.contains(&item_idx) {
                 let item_rect = RectF::new(base_x, base_y, snap.item_width, snap.item_height);
-                cx.scene.push_rect(
-                    item_rect,
-                    cx.theme.colors.borders.subtle.with_alpha(0.3),
-                    LAYER_CONTENT,
-                    None,
-                );
+                cx.scene
+                    .push_rect(item_rect, cx.theme.colors.borders.subtle.with_alpha(0.3), LAYER_CONTENT, None);
                 continue;
             }
 
@@ -327,10 +289,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                 let shifted_linear = item_idx as f32 + shift;
                 let shifted_col = shifted_linear % snap.cols as f32;
                 let shifted_row = shifted_linear / snap.cols as f32;
-                (
-                    origin_x + snap.left_pad + shifted_col * snap.col_stride,
-                    origin_y + (shifted_row.floor() - first_row as f32) * snap.row_stride,
-                )
+                (origin_x + snap.left_pad + shifted_col * snap.col_stride, origin_y + (shifted_row.floor() - first_row as f32) * snap.row_stride)
             } else {
                 (base_x, base_y)
             };
@@ -342,25 +301,13 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             let is_focused = snap.focused && snap.focus_key == Some(row_id);
 
             // ItemPainter — full item rect, painter owns all visuals
-            snap.painter.paint_item(
-                cx,
-                item_rect,
-                row_id,
-                is_selected,
-                is_hovered,
-                is_focused,
-                &*source,
-            );
+            snap.painter.paint_item(cx, item_rect, row_id, is_selected, is_hovered, is_focused, &*source);
         }
 
         cx.scene.end_scroll();
 
         // Paint ghost item(s) during drag (Phase 5/6)
-        if let (Some(ptr), Some(grab), Some(primary_rid)) = (
-            snap.drag_pointer,
-            snap.drag_grab_offset,
-            snap.drag_primary_row_id,
-        ) {
+        if let (Some(ptr), Some(grab), Some(primary_rid)) = (snap.drag_pointer, snap.drag_grab_offset, snap.drag_primary_row_id) {
             let ghost_x = (origin_x + ptr.0 - grab.0).round();
             let ghost_y = (origin_y + ptr.1 - grab.1).round();
             let drag_count = snap.drag_items.len();
@@ -370,47 +317,23 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                 let stack_offset = 4.0;
                 for i in (1..drag_count.min(3)).rev() {
                     let offset = i as f32 * stack_offset;
-                    let stack_rect = RectF::new(
-                        ghost_x + offset,
-                        ghost_y + offset,
-                        snap.item_width,
-                        snap.item_height,
-                    );
-                    cx.scene.push_rect(
-                        stack_rect,
-                        cx.theme.colors.surfaces.level1.with_alpha(0.6),
-                        LAYER_CONTENT + 9,
-                        None,
-                    );
+                    let stack_rect = RectF::new(ghost_x + offset, ghost_y + offset, snap.item_width, snap.item_height);
+                    cx.scene
+                        .push_rect(stack_rect, cx.theme.colors.surfaces.level1.with_alpha(0.6), LAYER_CONTENT + 9, None);
                 }
             }
 
             let ghost_rect = RectF::new(ghost_x, ghost_y, snap.item_width, snap.item_height);
 
             // Drop shadow
-            cx.scene.push_shadow(
-                ghost_rect,
-                0.0,
-                ShadowMode::Drop,
-                (0.0, 4.0),
-                0.0,
-                12.0,
-                Color::from_srgb(0.0, 0.0, 0.0, 0.4),
-                LAYER_CONTENT + 10,
-                None,
-            );
+            cx.scene
+                .push_shadow(ghost_rect, 0.0, ShadowMode::Drop, (0.0, 4.0), 0.0, 12.0, Color::from_srgb(0.0, 0.0, 0.0, 0.4), LAYER_CONTENT + 10, None);
 
             // Ghost background (elevated)
-            cx.scene.push_rect(
-                ghost_rect,
-                cx.theme.colors.surfaces.level2,
-                LAYER_CONTENT + 11,
-                None,
-            );
+            cx.scene.push_rect(ghost_rect, cx.theme.colors.surfaces.level2, LAYER_CONTENT + 11, None);
 
             // ItemPainter for ghost — full rect
-            snap.painter
-                .paint_item(cx, ghost_rect, primary_rid, true, false, false, &*source);
+            snap.painter.paint_item(cx, ghost_rect, primary_rid, true, false, false, &*source);
 
             // Count badge for multi-item drag
             if drag_count > 1 {
@@ -429,14 +352,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                     None,
                 );
                 let run = cx.text_engine.shape(&badge_text, 11.0);
-                cx.text_engine.draw(
-                    &run,
-                    badge_x + 5.0,
-                    badge_y + 2.0,
-                    cx.theme.colors.typography.inverse,
-                    LAYER_CONTENT + 13,
-                    cx.scene,
-                );
+                cx.text_engine
+                    .draw(&run, badge_x + 5.0, badge_y + 2.0, cx.theme.colors.typography.inverse, LAYER_CONTENT + 13, cx.scene);
             }
         }
     }
@@ -449,9 +366,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         match event {
             Event::Pointer(pe) => {
                 let state = self.state.borrow();
-                if state.policy.selection_mode
-                    == crate::core::ordered_selection::SelectionMode::None
-                {
+                if state.policy.selection_mode == crate::core::ordered_selection::SelectionMode::None {
                     drop(state);
                     if let PointerEventKind::Move = pe.kind {
                         let state = self.state.borrow();
@@ -472,11 +387,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                         // During active drag: update pointer + insertion index
                         if is_dragging {
                             let state_ref = self.state.borrow();
-                            let new_insert = self.compute_insert_index(
-                                pe.local_pos.0,
-                                pe.local_pos.1,
-                                &state_ref,
-                            );
+                            let new_insert = self.compute_insert_index(pe.local_pos.0, pe.local_pos.1, &state_ref);
                             drop(state_ref);
                             let mut state = self.state.borrow_mut();
                             if let Some(ref mut drag) = state.drag {
@@ -497,48 +408,27 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                     let item_rect = self.item_rect_for_index(armed_idx, &state_r);
                                     let len = state_r.row_ids.len();
 
-                                    let dragged_items: Vec<RowId> =
-                                        if state_r.selection.is_selected(row_id) {
-                                            state_r
-                                                .row_ids
-                                                .iter()
-                                                .filter(|r| state_r.selection.is_selected(**r))
-                                                .copied()
-                                                .collect()
-                                        } else {
-                                            vec![row_id]
-                                        };
-                                    let source_indices: Vec<usize> = dragged_items
-                                        .iter()
-                                        .filter_map(|rid| {
-                                            state_r.row_ids.iter().position(|r| r == rid)
-                                        })
-                                        .collect();
+                                    let dragged_items: Vec<RowId> = if state_r.selection.is_selected(row_id) {
+                                        state_r.row_ids.iter().filter(|r| state_r.selection.is_selected(**r)).copied().collect()
+                                    } else {
+                                        vec![row_id]
+                                    };
+                                    let source_indices: Vec<usize> =
+                                        dragged_items.iter().filter_map(|rid| state_r.row_ids.iter().position(|r| r == rid)).collect();
                                     drop(state_r);
 
                                     let mut state = self.state.borrow_mut();
-                                    if dragged_items.len() == 1
-                                        && !state.selection.is_selected(row_id)
-                                    {
+                                    if dragged_items.len() == 1 && !state.selection.is_selected(row_id) {
                                         let row_ids_snapshot = state.row_ids.clone();
-                                        let oracle = RowIdOracle {
-                                            row_ids: &row_ids_snapshot,
-                                        };
-                                        reduce_ordered_selection(
-                                            &mut state.selection,
-                                            OrderedSelectionAction::Select { key: row_id },
-                                            &oracle,
-                                        );
+                                        let oracle = RowIdOracle { row_ids: &row_ids_snapshot };
+                                        reduce_ordered_selection(&mut state.selection, OrderedSelectionAction::Select { key: row_id }, &oracle);
                                     }
                                     state.drag = Some(DragState {
                                         dragged_items,
                                         source_indices,
                                         pointer: pe.local_pos,
                                         insert_index: armed_idx,
-                                        grab_offset: (
-                                            pe.local_pos.0 - item_rect.x,
-                                            pe.local_pos.1 - item_rect.y,
-                                        ),
+                                        grab_offset: (pe.local_pos.0 - item_rect.x, pe.local_pos.1 - item_rect.y),
                                     });
                                     state.drag_arm = None;
                                     state.shift_offsets = vec![0.0; len];
@@ -594,16 +484,11 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                             let now = web_time::Instant::now();
                             let is_double = state
                                 .last_click
-                                .map(|(prev_idx, prev_time)| {
-                                    prev_idx == idx
-                                        && now.duration_since(prev_time).as_millis() < 400
-                                })
+                                .map(|(prev_idx, prev_time)| prev_idx == idx && now.duration_since(prev_time).as_millis() < 400)
                                 .unwrap_or(false);
 
                             if is_double {
-                                state
-                                    .pending_events
-                                    .push(NavigatorEvent::ItemDoubleClicked(row_id));
+                                state.pending_events.push(NavigatorEvent::ItemDoubleClicked(row_id));
 
                                 // Drill into navigable item on double-click
                                 if state.policy.navigation_enabled {
@@ -613,13 +498,9 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                         if let Some(node_id) = source.navigation_node(row_id) {
                                             drop(source);
                                             drop(state);
-                                            host_rc.borrow_mut().apply(
-                                                NavigationIntent::NavigateTo(node_id.into()),
-                                            );
+                                            host_rc.borrow_mut().apply(NavigationIntent::NavigateTo(node_id.into()));
                                             let mut state = self.state.borrow_mut();
-                                            state
-                                                .pending_events
-                                                .push(NavigatorEvent::Navigated(node_id));
+                                            state.pending_events.push(NavigatorEvent::Navigated(node_id));
                                             state.last_click = None;
                                             return true;
                                         }
@@ -633,9 +514,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
                             // Normal click selection logic
                             let row_ids_snapshot = state.row_ids.clone();
-                            let oracle = RowIdOracle {
-                                row_ids: &row_ids_snapshot,
-                            };
+                            let oracle = RowIdOracle { row_ids: &row_ids_snapshot };
 
                             let action = if pe.modifiers.ctrl || pe.modifiers.meta {
                                 OrderedSelectionAction::Toggle { key: row_id }
@@ -645,15 +524,12 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                 OrderedSelectionAction::Select { key: row_id }
                             };
 
-                            let result =
-                                reduce_ordered_selection(&mut state.selection, action, &oracle);
+                            let result = reduce_ordered_selection(&mut state.selection, action, &oracle);
 
                             if result.selection_changed {
                                 state.pending_events.push(NavigatorEvent::SelectionChanged);
                             }
-                            state
-                                .pending_events
-                                .push(NavigatorEvent::ItemClicked(row_id));
+                            state.pending_events.push(NavigatorEvent::ItemClicked(row_id));
 
                             true
                         } else {

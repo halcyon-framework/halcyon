@@ -1,12 +1,17 @@
 //! Immutable observation of canonical application render attempts (SPEC-HAL-361).
 
-use crate::compositor::SurfaceId;
-use crate::renderer::{FrameEpoch, TextRealizationFailure, TextRealizationOutcome};
-use crate::renderer::{MultiTargetDrawPlan, SurfaceTextRealization};
-use std::collections::HashMap;
-use std::io::{self, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use crate::{
+    compositor::SurfaceId,
+    renderer::{FrameEpoch, MultiTargetDrawPlan, SurfaceTextRealization, TextRealizationFailure, TextRealizationOutcome},
+};
+use std::{
+    collections::HashMap,
+    io::{self, Write},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// An opaque application-run identity and non-wrapping attempt sequence.
 ///
@@ -14,7 +19,7 @@ use std::sync::{Arc, Mutex};
 /// within one application run. This is neither a renderer epoch nor completion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AppFrameAttemptId {
-    run: u64,
+    run:      u64,
     sequence: u64,
 }
 
@@ -40,15 +45,15 @@ pub enum AppFrameCompileOutcome {
 /// Mechanical preparation and output facts for one exact surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppSurfaceRealization {
-    surface_id: SurfaceId,
-    text_realization: Option<SurfaceTextRealization>,
-    output_produced: bool,
-    submitted: bool,
-    presented_called: bool,
+    surface_id:                SurfaceId,
+    text_realization:          Option<SurfaceTextRealization>,
+    output_produced:           bool,
+    submitted:                 bool,
+    presented_called:          bool,
     #[cfg(feature = "test-harness")]
     visible_spatial_hud_pairs: Option<u32>,
     #[cfg(feature = "test-harness")]
-    ordinary_draw_counts: (usize, usize, usize),
+    ordinary_draw_counts:      (usize, usize, usize),
 }
 
 impl AppSurfaceRealization {
@@ -91,9 +96,9 @@ impl AppSurfaceRealization {
 /// The immutable result of one application render attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppFrameRealization {
-    attempt_id: AppFrameAttemptId,
+    attempt_id:      AppFrameAttemptId,
     compile_outcome: AppFrameCompileOutcome,
-    surfaces: Vec<AppSurfaceRealization>,
+    surfaces:        Vec<AppSurfaceRealization>,
 }
 
 impl AppFrameRealization {
@@ -111,9 +116,7 @@ impl AppFrameRealization {
     }
 
     pub fn surface(&self, surface_id: SurfaceId) -> Option<&AppSurfaceRealization> {
-        self.surfaces
-            .iter()
-            .find(|surface| surface.surface_id == surface_id)
+        self.surfaces.iter().find(|surface| surface.surface_id == surface_id)
     }
 }
 
@@ -130,10 +133,7 @@ pub struct AppFrameObserver {
 
 impl AppFrameObserver {
     pub fn latest(&self) -> Option<Arc<AppFrameRealization>> {
-        self.latest
-            .lock()
-            .expect("frame observer lock poisoned")
-            .clone()
+        self.latest.lock().expect("frame observer lock poisoned").clone()
     }
 
     pub(crate) fn new() -> Self {
@@ -143,10 +143,7 @@ impl AppFrameObserver {
     }
 
     pub(crate) fn publish(&self, receipt: AppFrameRealization) {
-        assert!(
-            !crate::core::app::in_frame_critical_section(),
-            "SPEC-HAL-361: receipt publication must follow the frame critical section"
-        );
+        assert!(!crate::core::app::in_frame_critical_section(), "SPEC-HAL-361: receipt publication must follow the frame critical section");
         let snapshot = Arc::new(receipt);
         *self.latest.lock().expect("frame observer lock poisoned") = Some(snapshot);
     }
@@ -160,15 +157,15 @@ enum TextFaultNotice {
 }
 
 struct RequiredTextFault {
-    first_attempt: AppFrameAttemptId,
-    first_epoch: FrameEpoch,
-    failed_attempt: AppFrameAttemptId,
-    failed_epoch: FrameEpoch,
-    failure: TextRealizationFailure,
+    first_attempt:         AppFrameAttemptId,
+    first_epoch:           FrameEpoch,
+    failed_attempt:        AppFrameAttemptId,
+    failed_epoch:          FrameEpoch,
+    failure:               TextRealizationFailure,
     missing_cluster_count: usize,
-    degraded_prepared: bool,
-    complete: Option<(AppFrameAttemptId, FrameEpoch)>,
-    notice: Option<TextFaultNotice>,
+    degraded_prepared:     bool,
+    complete:              Option<(AppFrameAttemptId, FrameEpoch)>,
+    notice:                Option<TextFaultNotice>,
 }
 
 /// SPEC-HAL-361 §6: bounded ordinary-path refusal state, independent of observation.
@@ -189,8 +186,7 @@ impl RequiredTextFaultGuard {
 
     fn prepared(&mut self, attempt: AppFrameAttemptId, text: SurfaceTextRealization) {
         match *text.outcome() {
-            outcome @ (TextRealizationOutcome::Unavailable(_)
-            | TextRealizationOutcome::Degraded { .. }) => {
+            outcome @ (TextRealizationOutcome::Unavailable(_) | TextRealizationOutcome::Degraded { .. }) => {
                 let (failure, missing_cluster_count) = match outcome {
                     TextRealizationOutcome::Unavailable(failure) => (failure, 0),
                     TextRealizationOutcome::Degraded {
@@ -202,24 +198,18 @@ impl RequiredTextFaultGuard {
                 };
                 let degraded_prepared = text.is_prepared_for_output();
                 // INV-361-TEXT-FAULT-EXPLICIT: first allocation follows an actual refusal.
-                let fault = self
-                    .faults
-                    .entry(text.surface_id())
-                    .or_insert(RequiredTextFault {
-                        first_attempt: attempt,
-                        first_epoch: text.frame_epoch(),
-                        failed_attempt: attempt,
-                        failed_epoch: text.frame_epoch(),
-                        failure,
-                        missing_cluster_count,
-                        degraded_prepared,
-                        complete: None,
-                        notice: Some(TextFaultNotice::First),
-                    });
-                if fault.failure != failure
-                    || fault.missing_cluster_count != missing_cluster_count
-                    || fault.degraded_prepared != degraded_prepared
-                {
+                let fault = self.faults.entry(text.surface_id()).or_insert(RequiredTextFault {
+                    first_attempt: attempt,
+                    first_epoch: text.frame_epoch(),
+                    failed_attempt: attempt,
+                    failed_epoch: text.frame_epoch(),
+                    failure,
+                    missing_cluster_count,
+                    degraded_prepared,
+                    complete: None,
+                    notice: Some(TextFaultNotice::First),
+                });
+                if fault.failure != failure || fault.missing_cluster_count != missing_cluster_count || fault.degraded_prepared != degraded_prepared {
                     fault.failure = failure;
                     fault.missing_cluster_count = missing_cluster_count;
                     fault.degraded_prepared = degraded_prepared;
@@ -239,10 +229,7 @@ impl RequiredTextFaultGuard {
     }
 
     pub(crate) fn assert_output_allowed(&self, attempt: AppFrameAttemptId, surface: SurfaceId) {
-        assert!(
-            !self.refused(attempt, surface),
-            "INV-361-TEXT-FAULT-NO-FALSE-OUTPUT: same-Compile refused surface cannot produce or submit output"
-        );
+        assert!(!self.refused(attempt, surface), "INV-361-TEXT-FAULT-NO-FALSE-OUTPUT: same-Compile refused surface cannot produce or submit output");
     }
 
     pub(crate) fn refused(&self, attempt: AppFrameAttemptId, surface: SurfaceId) -> bool {
@@ -251,15 +238,10 @@ impl RequiredTextFaultGuard {
             .is_some_and(|fault| fault.failed_attempt == attempt && !fault.degraded_prepared)
     }
 
-    pub(crate) fn submitted_and_presented(
-        &mut self,
-        attempt: AppFrameAttemptId,
-        surface: SurfaceId,
-    ) {
+    pub(crate) fn submitted_and_presented(&mut self, attempt: AppFrameAttemptId, surface: SurfaceId) {
         self.assert_output_allowed(attempt, surface);
         if let Some(fault) = self.faults.get_mut(&surface) {
-            if let Some((complete_attempt, epoch)) = fault.complete.filter(|(id, _)| *id == attempt)
-            {
+            if let Some((complete_attempt, epoch)) = fault.complete.filter(|(id, _)| *id == attempt) {
                 fault.notice = Some(TextFaultNotice::Recovered(complete_attempt, epoch));
             }
         }
@@ -276,19 +258,13 @@ impl RequiredTextFaultGuard {
     pub(crate) fn emit_diagnostics(&mut self) {
         if self.faults.values().any(|fault| fault.notice.is_some()) {
             if let Err(error) = self.write_diagnostics(&mut io::stderr().lock()) {
-                tracing::error!(
-                    ?error,
-                    "INV-361-TEXT-FAULT-EXPLICIT: stderr diagnostic write failed"
-                );
+                tracing::error!(?error, "INV-361-TEXT-FAULT-EXPLICIT: stderr diagnostic write failed");
             }
         }
     }
 
     pub(crate) fn write_diagnostics(&mut self, writer: &mut impl Write) -> io::Result<()> {
-        assert!(
-            !crate::core::app::in_frame_critical_section(),
-            "INV-361-TEXT-FAULT-EXPLICIT: diagnostic must follow the frame critical section"
-        );
+        assert!(!crate::core::app::in_frame_critical_section(), "INV-361-TEXT-FAULT-EXPLICIT: diagnostic must follow the frame critical section");
         let mut result = Ok(());
         self.faults.retain(|surface, fault| {
             let Some(notice) = fault.notice.take() else { return true; };
@@ -311,7 +287,7 @@ impl RequiredTextFaultGuard {
 }
 
 pub(crate) struct AppFrameAttempts {
-    run: u64,
+    run:      u64,
     sequence: u64,
 }
 
@@ -319,9 +295,7 @@ impl AppFrameAttempts {
     pub(crate) fn new() -> Self {
         static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
         let run = NEXT_RUN
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                next.checked_add(1)
-            })
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(1))
             .expect("SPEC-HAL-361: application run identity exhausted");
         Self { run, sequence: 0 }
     }
@@ -332,7 +306,7 @@ impl AppFrameAttempts {
             .checked_add(1)
             .expect("SPEC-HAL-361: application frame attempt identity exhausted");
         AppFrameAttemptId {
-            run: self.run,
+            run:      self.run,
             sequence: self.sequence,
         }
     }
@@ -340,26 +314,20 @@ impl AppFrameAttempts {
 
 /// Exists only while an opted-in canonical attempt is being observed.
 pub(crate) struct AppFrameRecorder {
-    receipt: AppFrameRealization,
+    receipt:     AppFrameRealization,
     #[cfg(feature = "test-harness")]
-    spatial_hud: Vec<(
-        SurfaceId,
-        Arc<crate::renderer::wgpu_renderer::spatial_hud::SpatialHudWork>,
-    )>,
+    spatial_hud: Vec<(SurfaceId, Arc<crate::renderer::wgpu_renderer::spatial_hud::SpatialHudWork>)>,
 }
 
 impl AppFrameRecorder {
     pub(crate) fn snapshot(&self) -> AppFrameRealization {
         self.receipt.clone()
     }
-    pub(crate) fn new(
-        attempt_id: AppFrameAttemptId,
-        surfaces: impl Iterator<Item = SurfaceId>,
-    ) -> Self {
+    pub(crate) fn new(attempt_id: AppFrameAttemptId, surfaces: impl Iterator<Item = SurfaceId>) -> Self {
         Self {
             #[cfg(feature = "test-harness")]
-            spatial_hud: Vec::new(),
-            receipt: AppFrameRealization {
+            spatial_hud:                                  Vec::new(),
+            receipt:                                      AppFrameRealization {
                 attempt_id,
                 compile_outcome: AppFrameCompileOutcome::SceneUnchanged,
                 surfaces: surfaces
@@ -389,9 +357,7 @@ impl AppFrameRecorder {
                     data.frame_batches
                         .batches
                         .iter()
-                        .filter(|batch| {
-                            batch.key.pipeline == crate::renderer::batcher::PipelineId::Image
-                        })
+                        .filter(|batch| batch.key.pipeline == crate::renderer::batcher::PipelineId::Image)
                         .count(),
                     data.draw_commands
                         .iter()
@@ -403,35 +369,20 @@ impl AppFrameRecorder {
         }
     }
 
-    pub(crate) fn compiled_frame(
-        &mut self,
-        frame: &crate::renderer::sdf_frame_custody::SdfCompiledFrame,
-    ) {
+    pub(crate) fn compiled_frame(&mut self, frame: &crate::renderer::sdf_frame_custody::SdfCompiledFrame) {
         self.compiled(frame.plan());
         #[cfg(feature = "test-harness")]
-        self.spatial_hud.extend(
-            frame
-                .companion_work()
-                .map(|(surface, work)| (surface, work.clone())),
-        );
+        self.spatial_hud.extend(frame.companion_work().map(|(surface, work)| (surface, work.clone())));
     }
 
     #[cfg(feature = "test-harness")]
-    pub(crate) fn observe_submitted_hud_for_test_harness(
-        &mut self,
-        renderer: &crate::renderer::wgpu_renderer::WgpuRenderer,
-    ) {
+    pub(crate) fn observe_submitted_hud_for_test_harness(&mut self, renderer: &crate::renderer::wgpu_renderer::WgpuRenderer) {
         if self.spatial_hud.is_empty() {
             return;
         }
         let gpu = renderer.gpu_resources();
         for (id, work) in self.spatial_hud.drain(..) {
-            let surface = self
-                .receipt
-                .surfaces
-                .iter_mut()
-                .find(|surface| surface.surface_id == id)
-                .unwrap();
+            let surface = self.receipt.surfaces.iter_mut().find(|surface| surface.surface_id == id).unwrap();
             if surface.submitted && surface.presented_called {
                 let visible = work.read_visibility_for_test(&gpu).into_iter().sum::<u32>();
                 *surface.visible_spatial_hud_pairs.get_or_insert(0) += visible;
@@ -450,12 +401,7 @@ impl AppFrameRecorder {
             .iter_mut()
             .find(|surface| surface.surface_id == surface_id)
             .expect("SPEC-HAL-361: output surface absent from attempt");
-        assert!(
-            surface
-                .text_realization
-                .is_some_and(|text| text.is_prepared_for_output()),
-            "SPEC-HAL-361: output requires qualified surface text preparation"
-        );
+        assert!(surface.text_realization.is_some_and(|text| text.is_prepared_for_output()), "SPEC-HAL-361: output requires qualified surface text preparation");
         surface.output_produced = true;
     }
 
@@ -466,10 +412,7 @@ impl AppFrameRecorder {
             .iter_mut()
             .find(|surface| surface.surface_id == surface_id)
             .expect("SPEC-HAL-361: submitted surface absent from attempt");
-        assert!(
-            surface.output_produced,
-            "SPEC-HAL-361: submission requires an actual output"
-        );
+        assert!(surface.output_produced, "SPEC-HAL-361: submission requires an actual output");
         surface.submitted = true;
         surface.presented_called = true;
     }
@@ -482,8 +425,10 @@ impl AppFrameRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::{AppConfig, AppContext};
-    use crate::core::theme::Theme;
+    use crate::core::{
+        app::{AppConfig, AppContext},
+        theme::Theme,
+    };
     #[test]
     fn frosted_compile_pending_receipt_is_distinct_and_has_no_output() {
         let identity = crate::renderer::RendererPreparationIdentity::new(Arc::new(()));
@@ -493,26 +438,14 @@ mod tests {
         let mut recorder = AppFrameRecorder::new(attempts.next(), [surface].into_iter());
         recorder.unavailable(AppFrameCompileOutcome::Pending(identity.clone()));
         let pending = recorder.snapshot();
-        assert_eq!(
-            pending.compile_outcome(),
-            &AppFrameCompileOutcome::Pending(identity.clone())
-        );
+        assert_eq!(pending.compile_outcome(), &AppFrameCompileOutcome::Pending(identity.clone()));
         let record = pending.surface(surface).unwrap();
         assert!(record.text_realization().is_none());
         assert!(!record.output_produced() && !record.submitted() && !record.presented_called());
         identity.finish_scope(false);
-        assert_eq!(
-            pending.compile_outcome(),
-            &AppFrameCompileOutcome::Pending(identity)
-        );
-        assert_ne!(
-            pending.compile_outcome(),
-            &AppFrameCompileOutcome::NoTargets
-        );
-        assert_ne!(
-            pending.compile_outcome(),
-            &AppFrameCompileOutcome::Failed(crate::renderer::RendererSurfaceError::OutOfMemory.into())
-        );
+        assert_eq!(pending.compile_outcome(), &AppFrameCompileOutcome::Pending(identity));
+        assert_ne!(pending.compile_outcome(), &AppFrameCompileOutcome::NoTargets);
+        assert_ne!(pending.compile_outcome(), &AppFrameCompileOutcome::Failed(crate::renderer::RendererSurfaceError::OutOfMemory.into()));
     }
 
     fn failed_text(surface: SurfaceId, epoch: u64, primitive: usize) -> SurfaceTextRealization {
@@ -521,8 +454,8 @@ mod tests {
             FrameEpoch(epoch),
             TextRealizationOutcome::Unavailable(TextRealizationFailure {
                 primitive_index: primitive,
-                glyph_index: Some(0),
-                reason: crate::renderer::TextRealizationFailureReason::MissingGlyph,
+                glyph_index:     Some(0),
+                reason:          crate::renderer::TextRealizationFailureReason::MissingGlyph,
             }),
         )
     }
@@ -532,8 +465,8 @@ mod tests {
             surface,
             FrameEpoch(epoch),
             TextRealizationOutcome::Complete {
-                primitive_count: 1,
-                glyph_count: 1,
+                primitive_count:    1,
+                glyph_count:        1,
                 no_ink_glyph_count: 0,
             },
         )
@@ -585,11 +518,7 @@ mod tests {
         let mut output = Vec::new();
         guard.write_diagnostics(&mut output).unwrap();
         assert!(output.is_empty());
-        assert_eq!(
-            guard.faults.len(),
-            1,
-            "Complete without submit is not recovery"
-        );
+        assert_eq!(guard.faults.len(), 1, "Complete without submit is not recovery");
         let _skipped = attempts.next();
         guard.write_diagnostics(&mut output).unwrap();
         assert!(output.is_empty());
@@ -623,10 +552,7 @@ mod tests {
         assert!(guard.faults.is_empty());
         guard.prepared(attempt, failed_text(failed, 1, 14));
         guard.retain_live_surfaces(|surface| surface == healthy);
-        assert!(
-            guard.faults.is_empty(),
-            "retirement through any compositor owner removes custody"
-        );
+        assert!(guard.faults.is_empty(), "retirement through any compositor owner removes custody");
     }
 
     #[test]
@@ -676,14 +602,14 @@ mod tests {
                 surface,
                 FrameEpoch(1),
                 TextRealizationOutcome::Degraded {
-                    primitive_count: 1,
-                    glyph_count: 2,
-                    no_ink_glyph_count: 0,
+                    primitive_count:       1,
+                    glyph_count:           2,
+                    no_ink_glyph_count:    0,
                     missing_cluster_count: 1,
-                    first_failure: TextRealizationFailure {
+                    first_failure:         TextRealizationFailure {
                         primitive_index: 0,
-                        glyph_index: Some(0),
-                        reason: crate::renderer::TextRealizationFailureReason::MissingGlyph,
+                        glyph_index:     Some(0),
+                        reason:          crate::renderer::TextRealizationFailureReason::MissingGlyph,
                     },
                 },
             ),
@@ -717,10 +643,7 @@ mod tests {
         recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
         observer.publish(recorder.finish());
         assert_eq!(held.attempt_id(), first);
-        assert_eq!(
-            held.compile_outcome(),
-            &AppFrameCompileOutcome::SceneUnchanged
-        );
+        assert_eq!(held.compile_outcome(), &AppFrameCompileOutcome::SceneUnchanged);
         assert_eq!(reader.latest().unwrap().attempt_id(), latest);
         assert_eq!(latest.sequence() - first.sequence(), 2);
         assert_ne!(first, skipped);
@@ -729,10 +652,7 @@ mod tests {
         assert_eq!(other_run.sequence(), first.sequence());
         assert_ne!(other_run, first);
         drop(held);
-        assert!(
-            weak.upgrade().is_none(),
-            "observer must not retain overwritten history"
-        );
+        assert!(weak.upgrade().is_none(), "observer must not retain overwritten history");
     }
 
     #[test]
@@ -744,8 +664,7 @@ mod tests {
             AppFrameCompileOutcome::NoTargets,
             AppFrameCompileOutcome::Failed(crate::renderer::RendererSurfaceError::Timeout.into()),
         ] {
-            let mut recorder =
-                AppFrameRecorder::new(attempts.next(), [SurfaceId::test_id(361)].into_iter());
+            let mut recorder = AppFrameRecorder::new(attempts.next(), [SurfaceId::test_id(361)].into_iter());
             recorder.unavailable(outcome.clone());
             let receipt = recorder.finish();
             assert_eq!(receipt.compile_outcome(), &outcome);

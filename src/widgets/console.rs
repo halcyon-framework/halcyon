@@ -8,25 +8,27 @@
 // (crate::core::sliding_window). Auto-evicts oldest on push.
 // FORBID-305-5: Do NOT use VecDeque.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan, ZIndex};
-use crate::core::sliding_window::SlidingWindow;
-use crate::core::text_selection::{find_word_boundaries, hit_test_run, x_for_offset};
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext, Widget,
-    WidgetDowncast,
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
 };
-use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::engines::virtualization::VirtualizationEngine;
-use crate::model::tabular::row_heights::RowHeights;
-use crate::utils::id::TreeWidgetId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::scroll_area::ScrollArea;
+
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, PointerButton},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan, ZIndex},
+        sliding_window::SlidingWindow,
+        text_selection::{find_word_boundaries, hit_test_run, x_for_offset},
+        widget::{EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, OverlayHitRegion},
+    },
+    engines::virtualization::VirtualizationEngine,
+    model::tabular::row_heights::RowHeights,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::scroll_area::ScrollArea,
+};
 use crossbeam_channel::Receiver;
 
 const CONSOLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 1;
@@ -38,17 +40,17 @@ const CONSOLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 1;
 #[derive(Clone, Debug, Default)]
 pub struct ConsoleStyle {
     /// Foreground color. None = level default or theme primary.
-    pub fg: Option<Color>,
+    pub fg:        Option<Color>,
     /// Background color. None = transparent.
-    pub bg: Option<Color>,
+    pub bg:        Option<Color>,
     /// Bold — renders as lightened color (20%).
     /// Real bold font variant requires font switching (future).
-    pub bold: bool,
+    pub bold:      bool,
     /// Italic — no-op until font variant switching is available.
     /// Field exists for API stability (SPEC-HAL-305 §3).
-    pub italic: bool,
+    pub italic:    bool,
     /// Dimmed — alpha multiplied by 0.5.
-    pub dim: bool,
+    pub dim:       bool,
     /// Underline — 1px line below text.
     pub underline: bool,
 }
@@ -57,7 +59,7 @@ pub struct ConsoleStyle {
 #[derive(Clone, Debug)]
 pub struct ConsoleSpan {
     /// Text content.
-    pub text: String,
+    pub text:  String,
     /// Visual style.
     pub style: ConsoleStyle,
 }
@@ -120,7 +122,7 @@ pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
         if bytes[i] == 0x1b && i + 1 < len && bytes[i + 1] == b'[' {
             if !current_text.is_empty() {
                 spans.push(ConsoleSpan {
-                    text: std::mem::take(&mut current_text),
+                    text:  std::mem::take(&mut current_text),
                     style: current_style.clone(),
                 });
             }
@@ -158,7 +160,7 @@ pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
 
     if !current_text.is_empty() {
         spans.push(ConsoleSpan {
-            text: current_text,
+            text:  current_text,
             style: current_style,
         });
     }
@@ -167,13 +169,9 @@ pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
     spans
 }
 
-const ANSI_COLORS: [u32; 8] = [
-    0x000000, 0xCC0000, 0x00CC00, 0xCCCC00, 0x3333CC, 0xCC00CC, 0x00CCCC, 0xCCCCCC,
-];
+const ANSI_COLORS: [u32; 8] = [0x000000, 0xCC0000, 0x00CC00, 0xCCCC00, 0x3333CC, 0xCC00CC, 0x00CCCC, 0xCCCCCC];
 
-const ANSI_BRIGHT_COLORS: [u32; 8] = [
-    0x555555, 0xFF5555, 0x55FF55, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
-];
+const ANSI_BRIGHT_COLORS: [u32; 8] = [0x555555, 0xFF5555, 0x55FF55, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF];
 
 fn apply_sgr_params(params: &[u32], style: &mut ConsoleStyle) {
     if params.is_empty() {
@@ -339,9 +337,7 @@ impl PartialOrd for ConsoleTextPosition {
 
 impl Ord for ConsoleTextPosition {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.entry_index
-            .cmp(&other.entry_index)
-            .then(self.byte_offset.cmp(&other.byte_offset))
+        self.entry_index.cmp(&other.entry_index).then(self.byte_offset.cmp(&other.byte_offset))
     }
 }
 
@@ -349,17 +345,13 @@ impl Ord for ConsoleTextPosition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleTextSelection {
     pub anchor: ConsoleTextPosition,
-    pub head: ConsoleTextPosition,
+    pub head:   ConsoleTextPosition,
 }
 
 impl ConsoleTextSelection {
     /// Ordered (start, end) where start <= end.
     pub fn ordered(&self) -> (ConsoleTextPosition, ConsoleTextPosition) {
-        if self.anchor <= self.head {
-            (self.anchor, self.head)
-        } else {
-            (self.head, self.anchor)
-        }
+        if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -369,33 +361,33 @@ impl ConsoleTextSelection {
 
 pub struct ConsoleConfig {
     /// SPEC-HAL-305 §12: Interaction policy. Default: OutputOnly.
-    pub policy: ConsolePolicy,
+    pub policy:       ConsolePolicy,
     /// Maximum lines in ring buffer. Default: 10_000.
     /// INV-305-0: Bounded memory (enforced by SlidingWindow).
-    pub capacity: usize,
+    pub capacity:     usize,
     /// Row height in logical pixels. Default: 16.0.
-    pub row_height: f32,
+    pub row_height:   f32,
     /// Font size. Default: 12.0.
-    pub font_size: f32,
+    pub font_size:    f32,
     /// Left padding. Default: 8.0.
     pub padding_left: f32,
     /// If true, widget signals needs_animation().
-    pub live: bool,
+    pub live:         bool,
     /// How long entries handle viewport overflow.
     /// Default: HorizontalScroll.
-    pub overflow: ConsoleOverflowMode,
+    pub overflow:     ConsoleOverflowMode,
 }
 
 impl Default for ConsoleConfig {
     fn default() -> Self {
         Self {
-            policy: ConsolePolicy::default(),
-            capacity: 10_000,
-            row_height: 16.0,
-            font_size: 12.0,
+            policy:       ConsolePolicy::default(),
+            capacity:     10_000,
+            row_height:   16.0,
+            font_size:    12.0,
             padding_left: 8.0,
-            live: true,
-            overflow: ConsoleOverflowMode::default(),
+            live:         true,
+            overflow:     ConsoleOverflowMode::default(),
         }
     }
 }
@@ -404,45 +396,45 @@ impl Default for ConsoleConfig {
 
 pub(crate) struct ConsoleState {
     /// INV-305-0: Ring buffer. SlidingWindow auto-evicts oldest.
-    pub lines: SlidingWindow<ConsoleLine>,
-    pub config: ConsoleConfig,
+    pub lines:                      SlidingWindow<ConsoleLine>,
+    pub config:                     ConsoleConfig,
     /// Scroll Y offset from ScrollArea (set by Console in layout).
-    pub scroll_y: f32,
+    pub scroll_y:                   f32,
     /// Viewport height (set by Console in layout).
-    pub viewport_h: f32,
+    pub viewport_h:                 f32,
     /// Viewport width (set by Console in layout).
-    pub viewport_w: f32,
+    pub viewport_w:                 f32,
     /// Visible range engine. Uses RowHeights for O(1) fixed / O(log N) variable.
-    pub virtualization: VirtualizationEngine,
+    pub virtualization:             VirtualizationEngine,
     /// Height oracle. Fixed-height mode for Phase 1.
-    pub row_heights: RowHeights,
+    pub row_heights:                RowHeights,
     /// Identity sorted indices — [0, 1, 2, ..., len-1].
     /// Resized on line count change. No sorting.
-    pub sorted_indices: Vec<usize>,
+    pub sorted_indices:             Vec<usize>,
     /// Topology stamp — incremented on push/clear.
-    pub topology_stamp: u64,
+    pub topology_stamp:             u64,
     /// Cached visible range (first, last_exclusive, y_offset).
-    pub visible_range: (usize, usize, f32),
+    pub visible_range:              (usize, usize, f32),
     /// Maximum content width across all measured entries (for horizontal scroll).
-    pub max_content_width: f32,
+    pub max_content_width:          f32,
     /// SPEC-HAL-305 §11.5: Current viewing mode.
-    pub view_mode: ConsoleViewMode,
+    pub view_mode:                  ConsoleViewMode,
     /// SPEC-HAL-305 §11.5: Frozen snapshot of entire window (Review mode only).
-    pub snapshot: Option<Vec<ConsoleLine>>,
+    pub snapshot:                   Option<Vec<ConsoleLine>>,
     /// Monotonic push counter. Incremented on every push.
-    pub push_count: u64,
+    pub push_count:                 u64,
     /// Push generation represented by `row_heights`.
-    row_heights_push_count: u64,
+    row_heights_push_count:         u64,
     /// Active view represented by `row_heights`.
-    row_heights_view_mode: ConsoleViewMode,
+    row_heights_view_mode:          ConsoleViewMode,
     /// A visible wrapped entry replaced an estimate with an exact height.
     wrap_height_correction_pending: bool,
     /// Push count at the moment the snapshot was taken.
-    pub snapshot_push_count: u64,
+    pub snapshot_push_count:        u64,
     /// SPEC-HAL-305 §13.2: Active text selection.
-    pub text_selection: Option<ConsoleTextSelection>,
+    pub text_selection:             Option<ConsoleTextSelection>,
     /// Horizontal scroll offset (synced from ScrollArea for hit-testing).
-    pub scroll_x: f32,
+    pub scroll_x:                   f32,
 }
 
 impl ConsoleState {
@@ -493,13 +485,9 @@ impl ConsoleState {
         }
 
         let viewport_bottom = self.scroll_y + self.viewport_h;
-        self.visible_range = self.virtualization.compute_visible_range(
-            self.scroll_y,
-            viewport_bottom,
-            &self.row_heights,
-            &self.sorted_indices,
-            self.topology_stamp,
-        );
+        self.visible_range =
+            self.virtualization
+                .compute_visible_range(self.scroll_y, viewport_bottom, &self.row_heights, &self.sorted_indices, self.topology_stamp);
     }
 
     fn reset_wrap_row_heights(&mut self) {
@@ -515,10 +503,7 @@ impl ConsoleState {
     }
 
     fn sync_wrap_row_heights(&mut self, width_changed: bool) -> bool {
-        if width_changed
-            || self.row_heights.fixed_height().is_some()
-            || self.row_heights_view_mode != self.view_mode
-        {
+        if width_changed || self.row_heights.fixed_height().is_some() || self.row_heights_view_mode != self.view_mode {
             self.reset_wrap_row_heights();
             return true;
         }
@@ -535,9 +520,7 @@ impl ConsoleState {
             return changed;
         }
 
-        let Ok(new_entries) =
-            usize::try_from(self.push_count.saturating_sub(self.row_heights_push_count))
-        else {
+        let Ok(new_entries) = usize::try_from(self.push_count.saturating_sub(self.row_heights_push_count)) else {
             self.reset_wrap_row_heights();
             return true;
         };
@@ -563,9 +546,7 @@ impl ConsoleState {
     }
 
     fn total_content_height(&self) -> f32 {
-        (0..self.effective_line_count())
-            .map(|index| self.row_heights.height_at(index))
-            .sum()
+        (0..self.effective_line_count()).map(|index| self.row_heights.height_at(index)).sum()
     }
 }
 
@@ -579,41 +560,41 @@ pub enum ConsoleUpdate {
 // ─── Console Widget (container) ──────────────────────────
 
 pub struct Console {
-    id: WidgetInternalId,
-    pub(crate) state: Rc<RefCell<ConsoleState>>,
+    id:                       WidgetInternalId,
+    pub(crate) state:         Rc<RefCell<ConsoleState>>,
     /// ScrollArea child NodeId (for programmatic scroll).
-    scroll_area_id: Option<NodeId>,
+    scroll_area_id:           Option<NodeId>,
     /// Pending scroll-to-bottom request (applied in layout).
     pending_scroll_to_bottom: bool,
     /// INV-305-7: manual_scroll lives on Console container, not shared state.
-    manual_scroll: bool,
+    manual_scroll:            bool,
     /// Channel receiver for cross-thread updates.
-    update_rx: Option<Receiver<ConsoleUpdate>>,
+    update_rx:                Option<Receiver<ConsoleUpdate>>,
     /// Track line count to detect new content in layout.
     /// Push count at last step 2 detection. Detects new content at capacity.
-    last_push_count: u64,
+    last_push_count:          u64,
     /// True when update() drained content this frame. Cleared next frame.
-    has_pending_activity: bool,
+    has_pending_activity:     bool,
     /// Value last passed to scroll_to_y in step 3.
     /// Used to detect external (user) scroll: if ScrollArea target
     /// differs from this value, the user scrolled.
-    last_set_target: f32,
+    last_set_target:          f32,
     /// Cached pill rect for hit-testing (set in paint_overlay, read in handle_event).
     /// In LOCAL coordinates (relative to Console's origin).
-    review_pill_rect: Cell<Option<RectF>>,
+    review_pill_rect:         Cell<Option<RectF>>,
     /// Review indicator: current opacity (0.0 = hidden, 1.0 = visible).
-    indicator_alpha: f32,
+    indicator_alpha:          f32,
     /// Review indicator: countdown timer before fade starts (seconds).
-    indicator_timer: f32,
+    indicator_timer:          f32,
     /// Review indicator: mouse is hovering directly over the indicator.
-    indicator_hovered: bool,
+    indicator_hovered:        bool,
     /// One-shot: reset horizontal scroll on next step 3 execution.
     pending_horizontal_reset: bool,
     /// Text selection drag in progress.
-    selection_dragging: bool,
+    selection_dragging:       bool,
     /// True if Review mode was entered automatically for selection stability.
     /// Return to Live when selection is cleared.
-    selection_auto_review: bool,
+    selection_auto_review:    bool,
 }
 
 impl Console {
@@ -623,22 +604,22 @@ impl Console {
 
     pub fn with_config(config: ConsoleConfig) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            state: Rc::new(RefCell::new(ConsoleState::new(config))),
-            scroll_area_id: None,
+            id:                       WidgetInternalId::new(),
+            state:                    Rc::new(RefCell::new(ConsoleState::new(config))),
+            scroll_area_id:           None,
             pending_scroll_to_bottom: true,
-            manual_scroll: false,
-            update_rx: None,
-            last_push_count: 0,
-            has_pending_activity: true,
-            last_set_target: 0.0,
-            review_pill_rect: Cell::new(None),
-            indicator_alpha: 0.0,
-            indicator_timer: 0.0,
-            indicator_hovered: false,
+            manual_scroll:            false,
+            update_rx:                None,
+            last_push_count:          0,
+            has_pending_activity:     true,
+            last_set_target:          0.0,
+            review_pill_rect:         Cell::new(None),
+            indicator_alpha:          0.0,
+            indicator_timer:          0.0,
+            indicator_hovered:        false,
             pending_horizontal_reset: false,
-            selection_dragging: false,
-            selection_auto_review: false,
+            selection_dragging:       false,
+            selection_auto_review:    false,
         }
     }
 
@@ -681,7 +662,7 @@ impl Console {
     pub fn push_text(&self, text: &str, level: Option<ConsoleLevel>) {
         self.push_line(ConsoleLine {
             spans: vec![ConsoleSpan {
-                text: text.to_string(),
+                text:  text.to_string(),
                 style: ConsoleStyle::default(),
             }],
             level,
@@ -721,15 +702,7 @@ impl Console {
                 Some(snap) => snap.get(ei).cloned(),
                 None => state.lines.get(ei).cloned(),
             };
-            return (
-                content_x,
-                content_y,
-                font_size,
-                is_wrap,
-                ei,
-                entry_top_y,
-                line,
-            );
+            return (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line);
         }
 
         // Wrap mode: collect visible lines, drop state, walk with exact heights.
@@ -749,32 +722,12 @@ impl Console {
         }
         drop(state);
 
-        let (ei, entry_top_y) = entry_index_from_y_exact(
-            content_y,
-            line_count,
-            true,
-            row_h,
-            visible_range,
-            &visible_lines,
-            available_width,
-            font_size,
-            text_engine,
-        );
+        let (ei, entry_top_y) =
+            entry_index_from_y_exact(content_y, line_count, true, row_h, visible_range, &visible_lines, available_width, font_size, text_engine);
 
-        let line = visible_lines
-            .iter()
-            .find(|(idx, _)| *idx == ei)
-            .map(|(_, l)| l.clone());
+        let line = visible_lines.iter().find(|(idx, _)| *idx == ei).map(|(_, l)| l.clone());
 
-        (
-            content_x,
-            content_y,
-            font_size,
-            is_wrap,
-            ei,
-            entry_top_y,
-            line,
-        )
+        (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line)
     }
 
     /// Change font size at runtime.
@@ -859,9 +812,9 @@ fn entry_index_from_y_exact(
 pub(crate) struct WrappedSegment {
     span_index: usize,
     byte_start: usize,
-    byte_end: usize,
-    x_offset: f32,
-    width: f32,
+    byte_end:   usize,
+    x_offset:   f32,
+    width:      f32,
 }
 
 /// A single visual line within a wrapped entry.
@@ -875,7 +828,7 @@ pub(crate) struct WrappedLine {
 /// text; `gen` drives hard-cap LRU eviction, and a font-size change clears the
 /// whole cache.
 struct CachedConsoleRun {
-    run: crate::core::text_engine::GlyphRun,
+    run:   crate::core::text_engine::GlyphRun,
     r#gen: u64,
 }
 
@@ -884,8 +837,8 @@ const CONSOLE_SHAPE_CACHE_MAX_ENTRIES: usize = 4096;
 #[derive(Hash, Eq, PartialEq)]
 struct ConsoleWrapCacheKey {
     available_width_bits: u32,
-    font_size_bits: u32,
-    spans: String,
+    font_size_bits:       u32,
+    spans:                String,
 }
 
 struct CachedWrappedConsoleLine {
@@ -899,10 +852,7 @@ fn trim_console_shape_cache(cache: &mut std::collections::HashMap<String, Cached
     }
 
     let remove_count = cache.len() - CONSOLE_SHAPE_CACHE_MAX_ENTRIES;
-    let mut oldest: Vec<(String, u64)> = cache
-        .iter()
-        .map(|(key, entry)| (key.clone(), entry.r#gen))
-        .collect();
+    let mut oldest: Vec<(String, u64)> = cache.iter().map(|(key, entry)| (key.clone(), entry.r#gen)).collect();
     oldest.sort_unstable_by_key(|(_, generation)| *generation);
 
     for (key, _) in oldest.into_iter().take(remove_count) {
@@ -910,11 +860,7 @@ fn trim_console_shape_cache(cache: &mut std::collections::HashMap<String, Cached
     }
 }
 
-fn console_wrap_cache_key(
-    line: &ConsoleLine,
-    available_width: f32,
-    font_size: f32,
-) -> ConsoleWrapCacheKey {
+fn console_wrap_cache_key(line: &ConsoleLine, available_width: f32, font_size: f32) -> ConsoleWrapCacheKey {
     let mut spans = String::new();
     spans.push_str(&line.spans.len().to_string());
     spans.push('|');
@@ -969,13 +915,7 @@ fn cached_shape(
         return entry.run.clone();
     }
     let run = text_engine.shape(text, font_size);
-    cache.insert(
-        text.to_string(),
-        CachedConsoleRun {
-            run: run.clone(),
-            r#gen,
-        },
-    );
+    cache.insert(text.to_string(), CachedConsoleRun { run: run.clone(), r#gen });
     run
 }
 
@@ -989,14 +929,7 @@ fn compute_wrapped_lines(
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> Vec<WrappedLine> {
     let mut throwaway = std::collections::HashMap::new();
-    compute_wrapped_lines_cached(
-        line,
-        available_width,
-        font_size,
-        text_engine,
-        &mut throwaway,
-        0,
-    )
+    compute_wrapped_lines_cached(line, available_width, font_size, text_engine, &mut throwaway, 0)
 }
 
 /// SINGLE SOURCE OF TRUTH for wrap decisions. Shapes each word and whitespace
@@ -1010,9 +943,7 @@ fn compute_wrapped_lines_cached(
     r#gen: u64,
 ) -> Vec<WrappedLine> {
     let mut lines: Vec<WrappedLine> = Vec::new();
-    let mut current_line = WrappedLine {
-        segments: Vec::new(),
-    };
+    let mut current_line = WrappedLine { segments: Vec::new() };
     let mut x = 0.0_f32;
 
     for (span_idx, span) in line.spans.iter().enumerate() {
@@ -1021,30 +952,23 @@ fn compute_wrapped_lines_cached(
 
         while pos < span_text.len() {
             let remaining = &span_text[pos..];
-            let word_end = remaining
-                .find(char::is_whitespace)
-                .unwrap_or(remaining.len());
+            let word_end = remaining.find(char::is_whitespace).unwrap_or(remaining.len());
 
             if word_end > 0 {
                 let word = &remaining[..word_end];
                 let word_width = cached_shape_width(cache, r#gen, text_engine, word, font_size);
 
                 if x > 0.0 && x + word_width > available_width {
-                    lines.push(std::mem::replace(
-                        &mut current_line,
-                        WrappedLine {
-                            segments: Vec::new(),
-                        },
-                    ));
+                    lines.push(std::mem::replace(&mut current_line, WrappedLine { segments: Vec::new() }));
                     x = 0.0;
                 }
 
                 current_line.segments.push(WrappedSegment {
                     span_index: span_idx,
                     byte_start: pos,
-                    byte_end: pos + word_end,
-                    x_offset: x,
-                    width: word_width,
+                    byte_end:   pos + word_end,
+                    x_offset:   x,
+                    width:      word_width,
                 });
                 x += word_width;
                 pos += word_end;
@@ -1055,9 +979,7 @@ fn compute_wrapped_lines_cached(
             }
 
             let remaining = &span_text[pos..];
-            let ws_end = remaining
-                .find(|c: char| !c.is_whitespace())
-                .unwrap_or(remaining.len());
+            let ws_end = remaining.find(|c: char| !c.is_whitespace()).unwrap_or(remaining.len());
             if ws_end > 0 {
                 let ws = &remaining[..ws_end];
                 let ws_width = cached_shape_width(cache, r#gen, text_engine, ws, font_size);
@@ -1065,9 +987,9 @@ fn compute_wrapped_lines_cached(
                 current_line.segments.push(WrappedSegment {
                     span_index: span_idx,
                     byte_start: pos,
-                    byte_end: pos + ws_end,
-                    x_offset: x,
-                    width: ws_width,
+                    byte_end:   pos + ws_end,
+                    x_offset:   x,
+                    width:      ws_width,
                 });
                 x += ws_width;
                 pos += ws_end;
@@ -1077,20 +999,13 @@ fn compute_wrapped_lines_cached(
 
     lines.push(current_line);
     if lines.is_empty() {
-        lines.push(WrappedLine {
-            segments: Vec::new(),
-        });
+        lines.push(WrappedLine { segments: Vec::new() });
     }
 
     lines
 }
 
-fn console_scene_run(
-    text: &str,
-    width: f32,
-    font_size: f32,
-    metrics: crate::core::text_engine::TextMetrics,
-) -> crate::core::text_engine::GlyphRun {
+fn console_scene_run(text: &str, width: f32, font_size: f32, metrics: crate::core::text_engine::TextMetrics) -> crate::core::text_engine::GlyphRun {
     crate::core::text_engine::GlyphRun {
         binding: None,
         clusters: Vec::new(),
@@ -1119,21 +1034,8 @@ fn cached_wrapped_lines(
         return entry.lines.clone();
     }
 
-    let lines = compute_wrapped_lines_cached(
-        line,
-        available_width,
-        font_size,
-        text_engine,
-        shape_cache,
-        r#gen,
-    );
-    wrap_cache.insert(
-        key,
-        CachedWrappedConsoleLine {
-            lines: lines.clone(),
-            r#gen,
-        },
-    );
+    let lines = compute_wrapped_lines_cached(line, available_width, font_size, text_engine, shape_cache, r#gen);
+    wrap_cache.insert(key, CachedWrappedConsoleLine { lines: lines.clone(), r#gen });
     lines
 }
 
@@ -1181,10 +1083,7 @@ fn byte_offset_in_wrapped_entry(
 }
 
 /// Extract selected text as plain string. Entries joined by newlines.
-fn extract_selection_text(
-    selection: &ConsoleTextSelection,
-    get_line: impl Fn(usize) -> Option<ConsoleLine>,
-) -> String {
+fn extract_selection_text(selection: &ConsoleTextSelection, get_line: impl Fn(usize) -> Option<ConsoleLine>) -> String {
     let (start, end) = selection.ordered();
     let mut result = String::new();
 
@@ -1194,16 +1093,8 @@ fn extract_selection_text(
             None => continue,
         };
         let full_text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
-        let slice_start = if i == start.entry_index {
-            start.byte_offset
-        } else {
-            0
-        };
-        let slice_end = if i == end.entry_index {
-            end.byte_offset
-        } else {
-            full_text.len()
-        };
+        let slice_start = if i == start.entry_index { start.byte_offset } else { 0 };
+        let slice_end = if i == end.entry_index { end.byte_offset } else { full_text.len() };
         let slice_start = slice_start.min(full_text.len());
         let slice_end = slice_end.min(full_text.len());
 
@@ -1218,12 +1109,7 @@ fn extract_selection_text(
 }
 
 impl Widget for Console {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let w = constraints.max_width;
 
         // Store viewport height for ConsoleBody's visible range computation.
@@ -1239,8 +1125,7 @@ impl Widget for Console {
         // collapse the scroll target to 0).
         let wrap_width_changed = {
             let mut state = self.state.borrow_mut();
-            let width_changed = state.config.overflow == ConsoleOverflowMode::Wrap
-                && (state.viewport_w - w).abs() > 0.5;
+            let width_changed = state.config.overflow == ConsoleOverflowMode::Wrap && (state.viewport_w - w).abs() > 0.5;
             if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
                 state.viewport_h = constraints.max_height;
             }
@@ -1251,8 +1136,7 @@ impl Widget for Console {
 
         let (wrap_geometry_changed, height_correction_pending) = {
             let mut state = self.state.borrow_mut();
-            let geometry_changed = state.config.overflow == ConsoleOverflowMode::Wrap
-                && state.sync_wrap_row_heights(wrap_width_changed);
+            let geometry_changed = state.config.overflow == ConsoleOverflowMode::Wrap && state.sync_wrap_row_heights(wrap_width_changed);
             let correction_pending = state.wrap_height_correction_pending;
             state.wrap_height_correction_pending = false;
             (geometry_changed, correction_pending)
@@ -1265,10 +1149,7 @@ impl Widget for Console {
         // it out. Dirtying it after this point would leave retained paint with
         // invalid completed geometry.
         let content_changed = self.state.borrow().push_count != self.last_push_count;
-        if self.pending_scroll_to_bottom
-            || (content_changed && !self.manual_scroll)
-            || wrap_geometry_changed
-        {
+        if self.pending_scroll_to_bottom || (content_changed && !self.manual_scroll) || wrap_geometry_changed {
             if let Some(sa_id) = self.scroll_area_id {
                 _cx.tree.mark_layout_dirty(sa_id);
                 for child_id in _cx.tree.children(sa_id) {
@@ -1321,8 +1202,7 @@ impl Widget for Console {
                             state.effective_line_count() as f32 * state.config.row_height
                         };
                         let max_scroll = (content_h - h).max(0.0);
-                        let at_bottom = max_scroll < 1.0
-                            || (max_scroll - target_y) < state.config.row_height * 1.5;
+                        let at_bottom = max_scroll < 1.0 || (max_scroll - target_y) < state.config.row_height * 1.5;
                         let user_scrolled = (target_y - self.last_set_target).abs() > 0.5;
 
                         if user_scrolled && !at_bottom {
@@ -1422,19 +1302,14 @@ impl Widget for Console {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+        cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
     }
 
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
         self.has_pending_activity = false;
 
         // Drain update channel.
-        let updates: Vec<ConsoleUpdate> = self
-            .update_rx
-            .as_ref()
-            .map(|rx| rx.try_iter().collect())
-            .unwrap_or_default();
+        let updates: Vec<ConsoleUpdate> = self.update_rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
 
         if !updates.is_empty() {
             self.has_pending_activity = true;
@@ -1487,15 +1362,11 @@ impl Widget for Console {
 
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let policy = self.state.borrow().config.policy;
-        let is_selectable =
-            policy == ConsolePolicy::Selectable || policy == ConsolePolicy::Interactive;
+        let is_selectable = policy == ConsolePolicy::Selectable || policy == ConsolePolicy::Interactive;
 
         match event {
             // ── PointerDown ──
-            Event::Pointer(pe)
-                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                    && pe.kind == crate::core::event::PointerEventKind::Down =>
-            {
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::Down => {
                 // 1. Indicator click (Review mode only).
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
                     if let Some(indicator_rect) = self.review_pill_rect.get() {
@@ -1530,26 +1401,16 @@ impl Widget for Console {
 
                 // 2. Selection start (Selectable, primary button).
                 if is_selectable && pe.button == Some(PointerButton::Primary) {
-                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) =
-                        self.hit_test_at(pe.local_pos, _cx.text_engine());
+                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                     let byte_offset = if let Some(ref line) = line {
                         if is_wrap {
                             let state = self.state.borrow();
                             let within_y = cy_val - entry_top_y;
-                            let available_width =
-                                (state.viewport_w - state.config.padding_left).max(1.0);
+                            let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
                             let base_lh = state.config.row_height;
                             drop(state);
-                            byte_offset_in_wrapped_entry(
-                                line,
-                                content_x,
-                                within_y,
-                                available_width,
-                                base_lh,
-                                font_size,
-                                _cx.text_engine(),
-                            )
+                            byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
                         } else {
                             let mut cum_x = 0.0_f32;
                             let mut cum_bytes = 0_usize;
@@ -1570,28 +1431,19 @@ impl Widget for Console {
                         0
                     };
 
-                    let pos = ConsoleTextPosition {
-                        entry_index,
-                        byte_offset,
-                    };
+                    let pos = ConsoleTextPosition { entry_index, byte_offset };
 
                     let selection = if pe.modifiers.shift {
                         let existing = self.state.borrow().text_selection.clone();
                         match existing {
                             Some(sel) => ConsoleTextSelection {
                                 anchor: sel.anchor,
-                                head: pos,
+                                head:   pos,
                             },
-                            None => ConsoleTextSelection {
-                                anchor: pos,
-                                head: pos,
-                            },
+                            None => ConsoleTextSelection { anchor: pos, head: pos },
                         }
                     } else {
-                        ConsoleTextSelection {
-                            anchor: pos,
-                            head: pos,
-                        }
+                        ConsoleTextSelection { anchor: pos, head: pos }
                     };
 
                     self.state.borrow_mut().text_selection = Some(selection);
@@ -1622,15 +1474,13 @@ impl Widget for Console {
 
             // ── DoubleClick: select word ──
             Event::Pointer(pe)
-                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                    && pe.kind == crate::core::event::PointerEventKind::DoubleClick =>
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::DoubleClick =>
             {
                 if !is_selectable || pe.button != Some(PointerButton::Primary) {
                     return false;
                 }
 
-                let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) =
-                    self.hit_test_at(pe.local_pos, _cx.text_engine());
+                let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                 if let Some(ref line) = line {
                     let full_text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
@@ -1638,19 +1488,10 @@ impl Widget for Console {
                     let byte_offset = if is_wrap {
                         let state = self.state.borrow();
                         let within_y = cy_val - entry_top_y;
-                        let available_width =
-                            (state.viewport_w - state.config.padding_left).max(1.0);
+                        let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
                         let base_lh = state.config.row_height;
                         drop(state);
-                        byte_offset_in_wrapped_entry(
-                            line,
-                            content_x,
-                            within_y,
-                            available_width,
-                            base_lh,
-                            font_size,
-                            _cx.text_engine(),
-                        )
+                        byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
                     } else {
                         let mut cum_x = 0.0_f32;
                         let mut cum_bytes = 0_usize;
@@ -1674,7 +1515,7 @@ impl Widget for Console {
                             entry_index,
                             byte_offset: word_start,
                         },
-                        head: ConsoleTextPosition {
+                        head:   ConsoleTextPosition {
                             entry_index,
                             byte_offset: word_end,
                         },
@@ -1689,26 +1530,18 @@ impl Widget for Console {
 
             // ── TripleClick: select entire entry ──
             Event::Pointer(pe)
-                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                    && pe.kind == crate::core::event::PointerEventKind::TripleClick =>
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::TripleClick =>
             {
                 if !is_selectable || pe.button != Some(PointerButton::Primary) {
                     return false;
                 }
 
-                let (_, _, _, _, entry_index, _, line) =
-                    self.hit_test_at(pe.local_pos, _cx.text_engine());
-                let total_bytes = line
-                    .as_ref()
-                    .map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>())
-                    .unwrap_or(0);
+                let (_, _, _, _, entry_index, _, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
+                let total_bytes = line.as_ref().map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>()).unwrap_or(0);
 
                 let selection = ConsoleTextSelection {
-                    anchor: ConsoleTextPosition {
-                        entry_index,
-                        byte_offset: 0,
-                    },
-                    head: ConsoleTextPosition {
+                    anchor: ConsoleTextPosition { entry_index, byte_offset: 0 },
+                    head:   ConsoleTextPosition {
                         entry_index,
                         byte_offset: total_bytes,
                     },
@@ -1719,10 +1552,7 @@ impl Widget for Console {
             }
 
             // ── PointerMove ──
-            Event::Pointer(pe)
-                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                    && pe.kind == crate::core::event::PointerEventKind::Move =>
-            {
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::Move => {
                 // Indicator hover (existing).
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
                     self.indicator_timer = 2.0;
@@ -1738,26 +1568,16 @@ impl Widget for Console {
 
                 // Selection drag.
                 if self.selection_dragging && is_selectable {
-                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) =
-                        self.hit_test_at(pe.local_pos, _cx.text_engine());
+                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                     let byte_offset = if let Some(ref line) = line {
                         if is_wrap {
                             let state = self.state.borrow();
                             let within_y = cy_val - entry_top_y;
-                            let available_width =
-                                (state.viewport_w - state.config.padding_left).max(1.0);
+                            let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
                             let base_lh = state.config.row_height;
                             drop(state);
-                            byte_offset_in_wrapped_entry(
-                                line,
-                                content_x,
-                                within_y,
-                                available_width,
-                                base_lh,
-                                font_size,
-                                _cx.text_engine(),
-                            )
+                            byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
                         } else {
                             let mut cum_x = 0.0_f32;
                             let mut cum_bytes = 0_usize;
@@ -1778,10 +1598,7 @@ impl Widget for Console {
                         0
                     };
 
-                    let pos = ConsoleTextPosition {
-                        entry_index,
-                        byte_offset,
-                    };
+                    let pos = ConsoleTextPosition { entry_index, byte_offset };
                     let mut state = self.state.borrow_mut();
                     if let Some(ref mut sel) = state.text_selection {
                         sel.head = pos;
@@ -1792,17 +1609,10 @@ impl Widget for Console {
             }
 
             // ── Scroll during selection drag: don't consume ──
-            Event::Pointer(pe)
-                if matches!(pe.kind, crate::core::event::PointerEventKind::Scroll { .. }) =>
-            {
-                false
-            }
+            Event::Pointer(pe) if matches!(pe.kind, crate::core::event::PointerEventKind::Scroll { .. }) => false,
 
             // ── PointerUp ──
-            Event::Pointer(pe)
-                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
-                    && pe.kind == crate::core::event::PointerEventKind::Up =>
-            {
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::Up => {
                 if self.selection_dragging && pe.button == Some(PointerButton::Primary) {
                     self.selection_dragging = false;
                     _cx.release_pointer();
@@ -1921,9 +1731,7 @@ impl Widget for Console {
                             Some(snap) => snap.get(last_idx).cloned(),
                             None => state.lines.get(last_idx).cloned(),
                         };
-                        let last_byte = last_line
-                            .map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>())
-                            .unwrap_or(0);
+                        let last_byte = last_line.map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>()).unwrap_or(0);
                         drop(state);
 
                         let selection = ConsoleTextSelection {
@@ -1931,7 +1739,7 @@ impl Widget for Console {
                                 entry_index: 0,
                                 byte_offset: 0,
                             },
-                            head: ConsoleTextPosition {
+                            head:   ConsoleTextPosition {
                                 entry_index: last_idx,
                                 byte_offset: last_byte,
                             },
@@ -2011,8 +1819,7 @@ impl Widget for Console {
         // Background span renders BEFORE glyphs within the text pipeline.
         // No z-order fight between separate rect and text passes.
         let accent = cx.theme.colors.accents.primary;
-        let text_y =
-            indicator_y + (indicator_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
+        let text_y = indicator_y + (indicator_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
         let text_color = Color::WHITE.with_alpha(alpha);
         cx.scene.push_text_with_backgrounds(
             &count_run,
@@ -2022,28 +1829,23 @@ impl Widget for Console {
             vec![TextBackgroundSpan {
                 x_offset: -pad_h,
                 y_offset: -(text_y - indicator_y),
-                width: indicator_w,
-                height: indicator_h,
-                color: accent.with_alpha(0.9 * alpha),
+                width:    indicator_w,
+                height:   indicator_h,
+                color:    accent.with_alpha(0.9 * alpha),
             }],
             LAYER_OVERLAY + 1,
             cx.scene_key,
         );
 
         // Cache LOCAL rect for hit-test + hover.
-        let local_rect = RectF::new(
-            indicator_x - rect.x,
-            indicator_y - rect.y,
-            indicator_w,
-            indicator_h,
-        );
+        let local_rect = RectF::new(indicator_x - rect.x, indicator_y - rect.y, indicator_w, indicator_h);
         self.review_pill_rect.set(Some(local_rect));
 
         // Overlay hit region for click priority over scrollbar.
         cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: RectF::new(indicator_x, indicator_y, indicator_w, indicator_h),
+            abs_rect:       RectF::new(indicator_x, indicator_y, indicator_w, indicator_h),
             owner_abs_rect: rect,
-            widget_id: tree_widget_id,
+            widget_id:      tree_widget_id,
         });
     }
 
@@ -2064,24 +1866,24 @@ impl WidgetDowncast for Console {
 // ─── Console Body (inner paint widget) ───────────────────
 
 pub struct ConsoleBody {
-    id: WidgetInternalId,
-    pub(crate) state: Rc<RefCell<ConsoleState>>,
+    id:                    WidgetInternalId,
+    pub(crate) state:      Rc<RefCell<ConsoleState>>,
     /// SPEC-PM-016 (Console port): per-text shaped-run cache. Console's paint is
     /// forced every frame in always-on hosts (e.g. the Showcase status bar), so
     /// without this it re-wraps and re-shapes every visible entry each frame.
     /// Keyed by the exact shaped text; reused across frames; entries untouched
     /// since the previous frame are evicted via `shape_gen`. `RefCell` because
     /// paint takes `&self`.
-    shape_cache: RefCell<std::collections::HashMap<String, CachedConsoleRun>>,
+    shape_cache:           RefCell<std::collections::HashMap<String, CachedConsoleRun>>,
     /// SPEC-HAL-344: cached wrap segmentation for exact entry text at the active
     /// width/font. Stores only wrapped segment geometry; GlyphRuns remain owned
     /// by `shape_cache`.
-    wrap_cache: RefCell<std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>>,
+    wrap_cache:            RefCell<std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>>,
     /// Monotonic frame generation, bumped at the start of each paint and stamped
     /// onto every cache entry touched that frame; drives eviction.
-    shape_gen: Cell<u64>,
+    shape_gen:             Cell<u64>,
     /// Font size the cached runs were shaped at. A change clears the cache.
-    shaped_font_size: Cell<f32>,
+    shaped_font_size:      Cell<f32>,
     /// Exact paint-time measurements need one following layout pass to update
     /// ScrollArea's extent and the virtualization prefix sums.
     height_layout_pending: Cell<bool>,
@@ -2102,12 +1904,7 @@ impl ConsoleBody {
 }
 
 impl Widget for ConsoleBody {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let mut state = self.state.borrow_mut();
         let viewport_width = constraints.max_width;
         let line_count = state.effective_line_count();
@@ -2120,10 +1917,7 @@ impl Widget for ConsoleBody {
             state.compute_visible_range();
             let content_h = state.total_content_height();
 
-            LayoutResult::new(
-                Size::new(viewport_width, content_h),
-                Size::new(viewport_width, content_h),
-            )
+            LayoutResult::new(Size::new(viewport_width, content_h), Size::new(viewport_width, content_h))
         } else {
             // HorizontalScroll mode — existing fixed-height path.
             let content_h = line_count as f32 * state.config.row_height;
@@ -2131,10 +1925,7 @@ impl Widget for ConsoleBody {
 
             let content_w = state.max_content_width.max(viewport_width);
 
-            LayoutResult::new(
-                Size::new(viewport_width, content_h),
-                Size::new(content_w, content_h),
-            )
+            LayoutResult::new(Size::new(viewport_width, content_h), Size::new(content_w, content_h))
         }
     }
 
@@ -2185,8 +1976,8 @@ impl Widget for ConsoleBody {
 
             // Collect visible entries, drop state borrow.
             struct VisEntry {
-                index: usize,
-                line: ConsoleLine,
+                index:     usize,
+                line:      ConsoleLine,
                 sel_range: Option<(usize, usize)>,
             }
             let mut vis_entries: Vec<VisEntry> = Vec::new();
@@ -2207,18 +1998,10 @@ impl Widget for ConsoleBody {
                             return None;
                         }
                         let sb = if i == s.entry_index { s.byte_offset } else { 0 };
-                        let eb = if i == e.entry_index {
-                            e.byte_offset
-                        } else {
-                            usize::MAX
-                        };
+                        let eb = if i == e.entry_index { e.byte_offset } else { usize::MAX };
                         Some((sb, eb))
                     });
-                    vis_entries.push(VisEntry {
-                        index: i,
-                        line,
-                        sel_range,
-                    });
+                    vis_entries.push(VisEntry { index: i, line, sel_range });
                 }
             }
             drop(state);
@@ -2231,15 +2014,7 @@ impl Widget for ConsoleBody {
                 let wrapped = {
                     let mut sc = self.shape_cache.borrow_mut();
                     let mut wc = self.wrap_cache.borrow_mut();
-                    cached_wrapped_lines(
-                        &vis.line,
-                        available_width,
-                        font_size,
-                        cx.text_engine,
-                        &mut sc,
-                        &mut wc,
-                        shape_gen,
-                    )
+                    cached_wrapped_lines(&vis.line, available_width, font_size, cx.text_engine, &mut sc, &mut wc, shape_gen)
                 };
                 let exact_height = wrapped.len().max(1) as f32 * row_h;
                 measured_heights.push((vis.index, exact_height));
@@ -2289,13 +2064,7 @@ impl Widget for ConsoleBody {
                             if sel_end > global_byte_start && sel_start < global_byte_end {
                                 let run = {
                                     let mut sc = self.shape_cache.borrow_mut();
-                                    cached_shape(
-                                        &mut sc,
-                                        shape_gen,
-                                        cx.text_engine,
-                                        seg_text,
-                                        font_size,
-                                    )
+                                    cached_shape(&mut sc, shape_gen, cx.text_engine, seg_text, font_size)
                                 };
 
                                 let os = sel_start.max(global_byte_start) - global_byte_start;
@@ -2306,38 +2075,22 @@ impl Widget for ConsoleBody {
                                     backgrounds.push(TextBackgroundSpan {
                                         x_offset: x0,
                                         y_offset: -(text_y_offset),
-                                        width: x1 - x0,
-                                        height: row_h,
-                                        color: sel_color,
+                                        width:    x1 - x0,
+                                        height:   row_h,
+                                        color:    sel_color,
                                     });
                                 }
                                 shaped_run = Some(run);
                             }
                         }
 
-                        let run = shaped_run.unwrap_or_else(|| {
-                            console_scene_run(seg_text, seg.width, font_size, font_metrics)
-                        });
+                        let run = shaped_run.unwrap_or_else(|| console_scene_run(seg_text, seg.width, font_size, font_metrics));
 
                         if backgrounds.is_empty() {
-                            cx.text_engine.draw(
-                                &run,
-                                x,
-                                y + text_y_offset,
-                                color,
-                                CONSOLE_TEXT_LAYER,
-                                cx.scene,
-                            );
+                            cx.text_engine.draw(&run, x, y + text_y_offset, color, CONSOLE_TEXT_LAYER, cx.scene);
                         } else {
-                            cx.text_engine.draw_with_backgrounds(
-                                &run,
-                                x,
-                                y + text_y_offset,
-                                color,
-                                backgrounds,
-                                CONSOLE_TEXT_LAYER,
-                                cx.scene,
-                            );
+                            cx.text_engine
+                                .draw_with_backgrounds(&run, x, y + text_y_offset, color, backgrounds, CONSOLE_TEXT_LAYER, cx.scene);
                         }
                     }
                 }
@@ -2391,11 +2144,7 @@ impl Widget for ConsoleBody {
                         return None;
                     }
                     let sb = if i == s.entry_index { s.byte_offset } else { 0 };
-                    let eb = if i == e.entry_index {
-                        e.byte_offset
-                    } else {
-                        usize::MAX
-                    };
+                    let eb = if i == e.entry_index { e.byte_offset } else { usize::MAX };
                     Some((sb, eb))
                 });
 
@@ -2420,12 +2169,7 @@ impl Widget for ConsoleBody {
                     let span_byte_end = cumulative_bytes + span.text.len();
 
                     if let Some(bg) = span.style.bg {
-                        cx.scene.push_rect(
-                            RectF::new(x, y, span_width, row_h),
-                            bg,
-                            LAYER_CONTENT,
-                            None,
-                        );
+                        cx.scene.push_rect(RectF::new(x, y, span_width, row_h), bg, LAYER_CONTENT, None);
                     }
 
                     let mut backgrounds = Vec::new();
@@ -2439,33 +2183,19 @@ impl Widget for ConsoleBody {
                                 backgrounds.push(TextBackgroundSpan {
                                     x_offset: x0,
                                     y_offset: -(text_y_offset),
-                                    width: x1 - x0,
-                                    height: row_h,
-                                    color: sel_color,
+                                    width:    x1 - x0,
+                                    height:   row_h,
+                                    color:    sel_color,
                                 });
                             }
                         }
                     }
 
                     if backgrounds.is_empty() {
-                        cx.text_engine.draw(
-                            &run,
-                            x,
-                            y + text_y_offset,
-                            color,
-                            CONSOLE_TEXT_LAYER,
-                            cx.scene,
-                        );
+                        cx.text_engine.draw(&run, x, y + text_y_offset, color, CONSOLE_TEXT_LAYER, cx.scene);
                     } else {
-                        cx.text_engine.draw_with_backgrounds(
-                            &run,
-                            x,
-                            y + text_y_offset,
-                            color,
-                            backgrounds,
-                            CONSOLE_TEXT_LAYER,
-                            cx.scene,
-                        );
+                        cx.text_engine
+                            .draw_with_backgrounds(&run, x, y + text_y_offset, color, backgrounds, CONSOLE_TEXT_LAYER, cx.scene);
                     }
 
                     x += span_width;
@@ -2535,18 +2265,18 @@ impl WidgetDowncast for ConsoleBody {
 #[cfg(test)]
 mod text_z_order_tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::icon::IconRegistry;
-    use crate::core::scene::{RectNode, SceneNode, TextNode};
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            icon::IconRegistry,
+            scene::{RectNode, SceneNode, TextNode},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
 
-    fn collect<'a>(
-        nodes: &'a [SceneNode],
-        texts: &mut Vec<&'a TextNode>,
-        rects: &mut Vec<&'a RectNode>,
-    ) {
+    fn collect<'a>(nodes: &'a [SceneNode], texts: &mut Vec<&'a TextNode>, rects: &mut Vec<&'a RectNode>) {
         for node in nodes {
             match node {
                 SceneNode::Text(text) => texts.push(text),
@@ -2565,12 +2295,7 @@ mod text_z_order_tests {
 
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(console), None, 0);
-        let scroll_area = tree.add_child(
-            root,
-            Box::new(ScrollArea::new_unwired().with_scrollbars(false)),
-            None,
-            0,
-        );
+        let scroll_area = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_scrollbars(false)), None, 0);
         let body = tree.add_child(scroll_area, Box::new(body), None, 0);
         tree.node_mut(scroll_area)
             .unwrap()
@@ -2595,10 +2320,7 @@ mod text_z_order_tests {
         use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
 
         let content = "console";
-        for overflow in [
-            ConsoleOverflowMode::HorizontalScroll,
-            ConsoleOverflowMode::Wrap,
-        ] {
+        for overflow in [ConsoleOverflowMode::HorizontalScroll, ConsoleOverflowMode::Wrap] {
             for (theme, expected) in text_selection_palette_cases() {
                 let console = Console::with_config(ConsoleConfig {
                     policy: ConsolePolicy::Selectable,
@@ -2611,7 +2333,7 @@ mod text_z_order_tests {
                         entry_index: 0,
                         byte_offset: 0,
                     },
-                    head: ConsoleTextPosition {
+                    head:   ConsoleTextPosition {
                         entry_index: 0,
                         byte_offset: content.len(),
                     },
@@ -2637,14 +2359,7 @@ mod text_z_order_tests {
         let (mut tree, root) = mount_console(console);
         let mut harness = RetainedSceneTestHarness::new();
         let mut text_engine = FontManagerTextEngine::new();
-        let frame = harness.frame(
-            &mut tree,
-            root,
-            Constraints::tight(Size::new(320.0, 120.0)),
-            &Theme::default(),
-            &mut text_engine,
-            &IconRegistry::new(&[]),
-        );
+        let frame = harness.frame(&mut tree, root, Constraints::tight(Size::new(320.0, 120.0)), &Theme::default(), &mut text_engine, &IconRegistry::new(&[]));
 
         let mut texts = Vec::new();
         let mut rects = Vec::new();

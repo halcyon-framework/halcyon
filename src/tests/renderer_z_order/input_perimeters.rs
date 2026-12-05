@@ -1,29 +1,32 @@
 use super::*;
-use crate::core::app::app_root_overlay_input_tests::dispatch_physical_raw;
-use crate::core::app::{AppContext, AppRoot, settle_test_widget_availability};
-use crate::core::event::{
-    InteractionDomains, KeyState, PhysicalKeyCode, RawButtonState, RawInputEvent,
-};
-use crate::core::input_fusion::InputFusion;
-use crate::core::layout::{EdgeInsets, Alignment};
-use crate::core::theme::ControlChromeState;
-use crate::core::widget::Widget;
-use crate::model::date_value::DateValue;
-use crate::widgets::{
-    date_picker_field::DatePickerField,
-    date_time_picker::{DateTimePicker, DateTimeSelection},
-    spin_box::SpinBox,
-    tag_input::TagCreationMode,
-    text_area::TextArea,
-    text_field::TextField,
-    time_picker::{TimePicker, TimeValue},
+use crate::{
+    core::{
+        app::{AppContext, AppRoot, app_root_overlay_input_tests::dispatch_physical_raw, settle_test_widget_availability},
+        event::{InteractionDomains, KeyState, PhysicalKeyCode, RawButtonState, RawInputEvent},
+        input_fusion::InputFusion,
+        layout::{Alignment, EdgeInsets},
+        theme::ControlChromeState,
+        widget::Widget,
+    },
+    model::date_value::DateValue,
+    widgets::{
+        date_picker_field::DatePickerField,
+        date_time_picker::{DateTimePicker, DateTimeSelection},
+        spin_box::SpinBox,
+        tag_input::TagCreationMode,
+        text_area::TextArea,
+        text_field::TextField,
+        time_picker::{TimePicker, TimeValue},
+    },
 };
 use std::io::Write;
 
 #[test]
 fn color_picker_material_shell_markers_and_operations_real_metal() {
-    use crate::core::paint::Color;
-    use crate::widgets::{color_picker::ColorPicker, color_picker_field::ColorPickerField};
+    use crate::{
+        core::paint::Color,
+        widgets::{color_picker::ColorPicker, color_picker_field::ColorPickerField},
+    };
     fn leaves<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
         for node in nodes {
             match node {
@@ -36,8 +39,10 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
         }
     }
     fn without_sv_markers(nodes: &mut Vec<SceneNode>) {
-        nodes.retain(|node| !matches!(node, SceneNode::BorderRect(n)
-            if n.rect.width == n.rect.height && n.rect.width <= 10.0 && n.radius > 0.0));
+        nodes.retain(|node| {
+            !matches!(node, SceneNode::BorderRect(n)
+            if n.rect.width == n.rect.height && n.rect.width <= 10.0 && n.radius > 0.0)
+        });
         for node in nodes {
             match node {
                 SceneNode::RetainedFragment(_) => unreachable!("render the expanded published scene"),
@@ -48,8 +53,7 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             }
         }
     }
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("target/evidence/color-picker-material/{}", std::process::id()));
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/color-picker-material/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     for dark in [false, true] {
         for scale in [1.0_f32, 1.25, 2.0] {
@@ -59,18 +63,33 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
             let initial = Color::from_hex(0xe3a322);
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(Flex::row().with_spacing(220.0)
-                .with_padding(EdgeInsets::all(12.0)).with_align_items(Alignment::Start)), None, 0);
-            let bounded = tree.add_child(root, Box::new(crate::widgets::container::Container::empty()
-                .with_width(52.0).with_height(36.0)), None, 0);
+            let root = tree.create_root(
+                Box::new(
+                    Flex::row()
+                        .with_spacing(220.0)
+                        .with_padding(EdgeInsets::all(12.0))
+                        .with_align_items(Alignment::Start),
+                ),
+                None,
+                0,
+            );
+            let bounded = tree.add_child(root, Box::new(crate::widgets::container::Container::empty().with_width(52.0).with_height(36.0)), None, 0);
             let scroll = tree.add_child(bounded, Box::new(ScrollArea::new_unwired().with_scrollbars(false)), None, 0);
             let cancels = Rc::new(Cell::new(0_usize));
             let commits = Rc::new(Cell::new(0_usize));
             let mut field_widget = ColorPickerField::new().with_color(initial);
-            let sink = cancels.clone(); field_widget.set_on_cancelled(move || sink.set(sink.get() + 1));
-            let sink = commits.clone(); field_widget.set_on_committed(move |_| sink.set(sink.get() + 1));
+            let sink = cancels.clone();
+            field_widget.set_on_cancelled(move || sink.set(sink.get() + 1));
+            let sink = commits.clone();
+            field_widget.set_on_committed(move |_| sink.set(sink.get() + 1));
             let field = tree.add_child(scroll, Box::new(field_widget), None, 0);
-            tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(field);
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(field);
             let mut inline_picker = ColorPicker::new();
             inline_picker.set_color(initial);
             let inline = tree.add_child(root, Box::new(inline_picker), None, 1);
@@ -90,38 +109,65 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
             frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
             let focus = frames.local_fragment(owner).unwrap();
-            let mut focused_items = Vec::new(); leaves(&focus, &mut focused_items);
+            let mut focused_items = Vec::new();
+            leaves(&focus, &mut focused_items);
             assert!(focused_items.iter().any(|node| matches!(node, SceneNode::BorderRect(n)
                 if n.z_index == 3 && n.border_color == theme.control_focus_color(false).into())));
             for state in [RawButtonState::Pressed, RawButtonState::Released] {
-                dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
-                    &mut fusion, &mut text, RawInputEvent::PointerButton {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                        button: PointerButton::Primary, state, position: trigger.center(),
-                    });
+                dispatch_physical_raw(
+                    &mut app,
+                    &mut tree,
+                    &mut router,
+                    domains.primary_state_mut(),
+                    &mut fusion,
+                    &mut text,
+                    RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        state,
+                        position: trigger.center(),
+                    },
+                );
             }
             let frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
             assert!(frame.scene_built);
             let overlay = frames.overlay_fragment(owner).unwrap();
             let captured = frames.local_fragment(owner).unwrap();
-            let mut captured_items = Vec::new(); leaves(&captured, &mut captured_items);
+            let mut captured_items = Vec::new();
+            leaves(&captured, &mut captured_items);
             assert!(captured_items.iter().any(|node| matches!(node, SceneNode::BorderRect(n)
                 if n.z_index == 3 && n.border_color == theme.control_focus_color(true).into())));
-            let mut items = Vec::new(); leaves(&overlay, &mut items);
-            let popup = items.iter().find_map(|node| match node {
-                SceneNode::RoundedRect(n) if n.z_index == LAYER_OVERLAY + 1 => Some(n.rect), _ => None,
-            }).unwrap();
-            assert!(tree.get_absolute_paint_rect(scroll).unwrap().bottom() + 100.0 < popup.bottom(),
-                "the real window popup must escape its small scrolling ancestor");
+            let mut items = Vec::new();
+            leaves(&overlay, &mut items);
+            let popup = items
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::RoundedRect(n) if n.z_index == LAYER_OVERLAY + 1 => Some(n.rect),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                tree.get_absolute_paint_rect(scroll).unwrap().bottom() + 100.0 < popup.bottom(),
+                "the real window popup must escape its small scrolling ancestor"
+            );
             let target = Point::new(popup.x + 30.0, popup.bottom() - 30.0);
-            assert_eq!(tree.hit_test(target.x, target.y).unwrap().widget_id, owner,
-                "the same retained popup keeps its existing input owner outside the viewport");
+            assert_eq!(
+                tree.hit_test(target.x, target.y).unwrap().widget_id,
+                owner,
+                "the same retained popup keeps its existing input owner outside the viewport"
+            );
             let recipe = theme.color_picker_popup_recipe().unwrap();
             assert!(items.iter().any(|node| matches!(node, SceneNode::GradientRect(n)
                 if n.z_index == LAYER_OVERLAY + 3 && n.gradient.stops[0].color == recipe.surface.face.stops[0].color)));
-            let labels: Vec<_> = items.iter().filter_map(|node| match node {
-                SceneNode::Text(n) => Some(n), _ => None,
-            }).collect();
+            let labels: Vec<_> = items
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text(n) => Some(n),
+                    _ => None,
+                })
+                .collect();
             assert_eq!(labels.len(), 2);
             for label in labels {
                 assert!(label.backgrounds.is_empty());
@@ -129,12 +175,19 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
                 assert_eq!(label.z_index, LAYER_OVERLAY + 8);
             }
             let mut rings = Vec::new();
-            for (fragment, base) in [(&*overlay, LAYER_OVERLAY + 5),
-                (&*frames.local_fragment(tree.widget_id_for_node(inline).unwrap()).unwrap(), LAYER_CONTENT)] {
-                let mut local = Vec::new(); leaves(fragment, &mut local);
-                let sv = local.iter().find_map(|n| match n {
-                    SceneNode::BorderRect(n) if n.z_index == base + 2 && n.rect.width == 10.0 => Some(n.clone()), _ => None,
-                }).unwrap();
+            for (fragment, base) in [
+                (&*overlay, LAYER_OVERLAY + 5),
+                (&*frames.local_fragment(tree.widget_id_for_node(inline).unwrap()).unwrap(), LAYER_CONTENT),
+            ] {
+                let mut local = Vec::new();
+                leaves(fragment, &mut local);
+                let sv = local
+                    .iter()
+                    .find_map(|n| match n {
+                        SceneNode::BorderRect(n) if n.z_index == base + 2 && n.rect.width == 10.0 => Some(n.clone()),
+                        _ => None,
+                    })
+                    .unwrap();
                 assert_eq!(sv.radius, 5.0);
                 assert_eq!(sv.fill_color, Color::TRANSPARENT.into());
                 assert_eq!(sv.border_color, Color::BLACK.into());
@@ -142,23 +195,45 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
                 assert!(local.iter().any(|n| matches!(n, SceneNode::BorderRect(n)
                     if n.z_index == base + 3 && n.border_color == Color::WHITE.into()
                         && n.border_width == 2.0 / scale && n.fill_color == Color::TRANSPARENT.into())));
-                assert_eq!(local.iter().filter(|n| matches!(n, SceneNode::BorderRect(n)
-                    if n.z_index == base + 1 && n.border_width == 1.0 / scale)).count(), 2);
+                assert_eq!(
+                    local
+                        .iter()
+                        .filter(|n| matches!(n, SceneNode::BorderRect(n)
+                    if n.z_index == base + 1 && n.border_width == 1.0 / scale))
+                        .count(),
+                    2
+                );
                 rings.push(sv.rect.center());
             }
-            let mut scene = SceneGraph::new(); scene.clear_color = theme.colors.surfaces.base0.into();
+            let mut scene = SceneGraph::new();
+            scene.clear_color = theme.colors.surfaces.base0.into();
             scene.root = frame.scene_root.clone();
             let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene.clone(), scale);
             // Compare against the same genuine GPU gradient with only the ring
             // decoration removed, so the center must retain its selected color.
             fn expand(nodes: &[SceneNode]) -> Vec<SceneNode> {
-                nodes.iter().flat_map(|node| match node {
-                    SceneNode::RetainedFragment(n) => expand(&n.children),
-                    SceneNode::Clip(n) => { let mut n = n.clone(); n.children = expand(&n.children); vec![SceneNode::Clip(n)] },
-                    SceneNode::Scroll(n) => { let mut n = n.clone(); n.children = expand(&n.children); vec![SceneNode::Scroll(n)] },
-                    SceneNode::Layer(n) => { let mut n = n.clone(); n.children = expand(&n.children); vec![SceneNode::Layer(n)] },
-                    _ => vec![node.clone()],
-                }).collect()
+                nodes
+                    .iter()
+                    .flat_map(|node| match node {
+                        SceneNode::RetainedFragment(n) => expand(&n.children),
+                        SceneNode::Clip(n) => {
+                            let mut n = n.clone();
+                            n.children = expand(&n.children);
+                            vec![SceneNode::Clip(n)]
+                        }
+                        SceneNode::Scroll(n) => {
+                            let mut n = n.clone();
+                            n.children = expand(&n.children);
+                            vec![SceneNode::Scroll(n)]
+                        }
+                        SceneNode::Layer(n) => {
+                            let mut n = n.clone();
+                            n.children = expand(&n.children);
+                            vec![SceneNode::Layer(n)]
+                        }
+                        _ => vec![node.clone()],
+                    })
+                    .collect()
             }
             scene.root = expand(&scene.root);
             without_sv_markers(&mut scene.root);
@@ -169,16 +244,19 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
                 let y = (center.y * scale) as u32;
                 assert_eq!(pixel_at(&rgba, physical_width, x, y), pixel_at(&reference, physical_width, x, y));
             }
-            for origin in [Point::new(popup.x + theme.geometry.color_picker.popup_padding,
-                popup.y + theme.geometry.color_picker.popup_padding), Point::new(inline_rect.x, inline_rect.y)] {
+            for origin in [
+                Point::new(popup.x + theme.geometry.color_picker.popup_padding, popup.y + theme.geometry.color_picker.popup_padding),
+                Point::new(inline_rect.x, inline_rect.y),
+            ] {
                 let sv = theme.geometry.color_picker.sv_size;
-                let sample = |s: f32, v: f32| pixel_at(&rgba, physical_width,
-                    ((origin.x + s * sv) * scale) as u32, ((origin.y + (1.0-v) * sv) * scale) as u32);
+                let sample =
+                    |s: f32, v: f32| pixel_at(&rgba, physical_width, ((origin.x + s * sv) * scale) as u32, ((origin.y + (1.0 - v) * sv) * scale) as u32);
                 let top = sample(0.7, 0.85);
                 let bottom = sample(0.7, 0.15);
-                assert!(top[..3].iter().map(|v| u32::from(*v)).sum::<u32>()
-                    > bottom[..3].iter().map(|v| u32::from(*v)).sum::<u32>() + 100,
-                    "both actual SV shader contributions must remain visible");
+                assert!(
+                    top[..3].iter().map(|v| u32::from(*v)).sum::<u32>() > bottom[..3].iter().map(|v| u32::from(*v)).sum::<u32>() + 100,
+                    "both actual SV shader contributions must remain visible"
+                );
                 let middle = sample(0.85, 0.5);
                 assert!(middle[..3].iter().max().unwrap() - middle[..3].iter().min().unwrap() > 40);
             }
@@ -186,7 +264,7 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             let edge_y = (popup.bottom() * scale).round() as u32 - 1;
             let edge = pixel_at(&rgba, physical_width, edge_x, edge_y);
             let expected = if dark { [20_u8, 21, 22] } else { [150_u8, 152, 155] };
-            assert!(edge[..3].iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 1), "lower rim {edge:?}");
+            assert!(edge[..3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "lower rim {edge:?}");
             assert_eq!(tree.get_absolute_paint_rect(field), Some(trigger));
             assert_eq!(tree.get_absolute_paint_rect(inline), Some(inline_rect));
             assert_eq!(tree.concrete_mount(owner), Some(mount.clone()));
@@ -195,21 +273,45 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
 
             macro_rules! pointer {
                 ($state:expr, $position:expr) => {
-                    dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
-                        &mut fusion, &mut text, RawInputEvent::PointerButton {
-                            window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                            button: PointerButton::Primary, state: $state, position: $position,
-                        })
+                    dispatch_physical_raw(
+                        &mut app,
+                        &mut tree,
+                        &mut router,
+                        domains.primary_state_mut(),
+                        &mut fusion,
+                        &mut text,
+                        RawInputEvent::PointerButton {
+                            window_id: WindowId::PRIMARY,
+                            time:      Instant::now(),
+                            device:    PointerDevice::Mouse,
+                            button:    PointerButton::Primary,
+                            state:     $state,
+                            position:  $position,
+                        },
+                    )
                 };
             }
             macro_rules! click {
-                ($point:expr) => {{ let point=$point; pointer!(RawButtonState::Pressed, point); pointer!(RawButtonState::Released, point); }};
+                ($point:expr) => {{
+                    let point = $point;
+                    pointer!(RawButtonState::Pressed, point);
+                    pointer!(RawButtonState::Released, point);
+                }};
             }
             macro_rules! frame {
-                () => { frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY) };
+                () => {
+                    frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY)
+                };
             }
-            let value = |tree: &WidgetTree| tree.node(field).unwrap().widget().as_any()
-                .downcast_ref::<ColorPickerField>().unwrap().hex_string();
+            let value = |tree: &WidgetTree| {
+                tree.node(field)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<ColorPickerField>()
+                    .unwrap()
+                    .hex_string()
+            };
             let original = value(&tree);
             let pad = theme.geometry.color_picker.popup_padding;
             let preview = Point::new(popup.x + pad + 54.0, popup.y + pad + 68.0);
@@ -220,43 +322,69 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             // This goes through the actual App/session Category-E Escape route,
             // so cancellation must come from Capture leave, not widget Key handling.
             for state in [KeyState::Down, KeyState::Up] {
-                dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
-                    &mut fusion, &mut text, RawInputEvent::Key {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Escape,
-                        physical_key: PhysicalKeyCode::Escape, reservation: None, state,
-                        repeat: false, modifiers: Modifiers::default(),
-                    });
+                dispatch_physical_raw(
+                    &mut app,
+                    &mut tree,
+                    &mut router,
+                    domains.primary_state_mut(),
+                    &mut fusion,
+                    &mut text,
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        key_code: KeyCode::Escape,
+                        physical_key: PhysicalKeyCode::Escape,
+                        reservation: None,
+                        state,
+                        repeat: false,
+                        modifiers: Modifiers::default(),
+                    },
+                );
             }
             assert_eq!(value(&tree), original);
             assert_eq!((cancels.get(), commits.get()), (1, 0));
             assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-            frame!(); assert!(frames.overlay_fragment(owner).unwrap().is_empty());
+            frame!();
+            assert!(frames.overlay_fragment(owner).unwrap().is_empty());
 
-            let inner = theme.geometry.color_picker.sv_size + theme.geometry.color_picker.strip_gap
-                + theme.geometry.color_picker.hue_strip_height;
+            let inner = theme.geometry.color_picker.sv_size + theme.geometry.color_picker.strip_gap + theme.geometry.color_picker.hue_strip_height;
             let ok = Point::new(popup.right() - pad - 25.0, popup.y + pad + inner + 14.0);
             let cancel = Point::new(ok.x - 56.0, ok.y);
-            click!(trigger.center()); frame!();
-            dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
-                &mut fusion, &mut text, RawInputEvent::PointerMoved {
-                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                    position: Point::new(preview.x + 18.0, preview.y + 21.0), delta: (18.0, 21.0),
-                });
+            click!(trigger.center());
+            frame!();
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                domains.primary_state_mut(),
+                &mut fusion,
+                &mut text,
+                RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    device:    PointerDevice::Mouse,
+                    position:  Point::new(preview.x + 18.0, preview.y + 21.0),
+                    delta:     (18.0, 21.0),
+                },
+            );
             frame!();
             assert_eq!(value(&tree), original, "re-entry must not revive the retired SV drag");
             click!(preview);
             let accepted = value(&tree);
             pointer!(RawButtonState::Pressed, ok);
             assert_eq!((cancels.get(), commits.get()), (1, 1), "OK commits on down without later cancellation");
-            pointer!(RawButtonState::Released, ok); frame!();
+            pointer!(RawButtonState::Released, ok);
+            frame!();
             assert_eq!(value(&tree), accepted);
             assert!(frames.overlay_fragment(owner).unwrap().is_empty());
             for (dismiss, expected_cancels) in [(cancel, 2), (Point::new(width as f32 - 4.0, height as f32 - 4.0), 3)] {
-                click!(trigger.center()); frame!();
+                click!(trigger.center());
+                frame!();
                 click!(Point::new(preview.x + 41.0, preview.y + 29.0));
                 assert_ne!(value(&tree), accepted);
-                click!(dismiss); frame!();
+                click!(dismiss);
+                frame!();
                 assert_eq!(value(&tree), accepted);
                 assert_eq!((cancels.get(), commits.get()), (expected_cancels, 1));
                 assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
@@ -265,10 +393,13 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             }
             assert_eq!(tree.get_absolute_paint_rect(field), Some(trigger));
             assert_eq!(tree.concrete_mount(owner), Some(mount));
-            let quiet = frame!(); assert!(!quiet.scene_built && !quiet.needs_next_frame);
-            let mut ppm = format!("P6\n{} {}\n255\n", physical_width, (height as f32*scale) as u32).into_bytes();
-            for p in rgba.chunks_exact(4) { ppm.extend_from_slice(&p[..3]); }
-            std::fs::write(output.join(format!("{}-{scale}x.ppm", if dark {"dark"} else {"light"})), ppm).unwrap();
+            let quiet = frame!();
+            assert!(!quiet.scene_built && !quiet.needs_next_frame);
+            let mut ppm = format!("P6\n{} {}\n255\n", physical_width, (height as f32 * scale) as u32).into_bytes();
+            for p in rgba.chunks_exact(4) {
+                ppm.extend_from_slice(&p[..3]);
+            }
+            std::fs::write(output.join(format!("{}-{scale}x.ppm", if dark { "dark" } else { "light" })), ppm).unwrap();
         }
     }
     for mut custom in [Theme::light(), Theme::dark()] {
@@ -308,7 +439,9 @@ fn color_picker_sv_complete_parameter_identity_and_targets_real_metal() {
                     b.end_clip();
                 }
             }
-            let mut scene = b.build(); scene.clear_color = clear; scene
+            let mut scene = b.build();
+            scene.clear_color = clear;
+            scene
         };
         let combined = render_scene_at_scale(&mut renderer, &compositor, first, scene([true, true]), scale);
         let left = render_scene_at_scale(&mut renderer, &compositor, first, scene([true, false]), scale);
@@ -325,17 +458,22 @@ fn color_picker_sv_complete_parameter_identity_and_targets_real_metal() {
     let second_scale = 2.0;
     let viewport = RectF::new(0.0, 0.0, width as f32, height as f32);
     let second = compositor.create_surface(0, viewport, SceneKey::BASE);
-    renderer.register_headless_render_target(second,
-        ((width as f32 * second_scale) as u32, (height as f32 * second_scale) as u32), second_scale).unwrap();
+    renderer
+        .register_headless_render_target(second, ((width as f32 * second_scale) as u32, (height as f32 * second_scale) as u32), second_scale)
+        .unwrap();
     let scene = |rect: RectF| {
-        let mut b = SceneBuilder::new(); b.push_color_picker_sv(rect, hue, 13.0, LAYER_CONTENT, None);
-        let mut scene = b.build(); scene.clear_color = clear; scene
+        let mut b = SceneBuilder::new();
+        b.push_color_picker_sv(rect, hue, 13.0, LAYER_CONTENT, None);
+        let mut scene = b.build();
+        scene.clear_color = clear;
+        scene
     };
     let a = scene(RectF::new(12.0, 14.0, 180.0, 172.0));
     let b = scene(RectF::new(71.0, 39.0, 221.0, 187.0));
     let render = |renderer: &mut WgpuRenderer, scenes: HashMap<SurfaceId, SceneGraph>, id| {
-        let plan = DrawPlanBuilder::new().build_multi(&scenes, compositor.snapshot_multi(),
-            &mut MeshCache::new(), |id| if id == second { second_scale } else { scale }, 0).unwrap();
+        let plan = DrawPlanBuilder::new()
+            .build_multi(&scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |id| if id == second { second_scale } else { scale }, 0)
+            .unwrap();
         let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("actual SV target parameters");
         read_compiled_surface(renderer, &compiled, id).unwrap()
     };
@@ -348,8 +486,10 @@ fn color_picker_sv_complete_parameter_identity_and_targets_real_metal() {
 
 #[test]
 fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
-    use crate::core::appearance::InputSurfaceAppearance;
-    use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
+    use crate::core::{
+        appearance::InputSurfaceAppearance,
+        paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient},
+    };
     fn leaves<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
         for node in nodes {
             match node {
@@ -364,17 +504,20 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
     fn face(nodes: &[SceneNode]) -> crate::core::scene::GradientRectNode {
         let mut out = Vec::new();
         leaves(nodes, &mut out);
-        out.into_iter().filter_map(|n| match n {
-            SceneNode::GradientRect(n) => Some(n), _ => None,
-        }).max_by_key(|n| n.z_index).unwrap().clone()
+        out.into_iter()
+            .filter_map(|n| match n {
+                SceneNode::GradientRect(n) => Some(n),
+                _ => None,
+            })
+            .max_by_key(|n| n.z_index)
+            .unwrap()
+            .clone()
     }
     fn encoded(value: f32) -> u8 {
-        let encoded = if value <= 0.0031308 { 12.92 * value }
-            else { 1.055 * value.powf(1.0 / 2.4) - 0.055 };
+        let encoded = if value <= 0.0031308 { 12.92 * value } else { 1.055 * value.powf(1.0 / 2.4) - 0.055 };
         (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
     }
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("target/evidence/text-editor-state/{}", std::process::id()));
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/text-editor-state/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     for dark in [false, true] {
         for scale in [1.0_f32, 1.25, 2.0] {
@@ -383,15 +526,34 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
             let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).unwrap();
             assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(Flex::column().with_spacing(12.0)
-                .with_padding(EdgeInsets::all(12.0)).with_align_items(Alignment::Stretch)), None, 0);
+            let root = tree.create_root(
+                Box::new(
+                    Flex::column()
+                        .with_spacing(12.0)
+                        .with_padding(EdgeInsets::all(12.0))
+                        .with_align_items(Alignment::Stretch),
+                ),
+                None,
+                0,
+            );
             let custom_color = Color::from_hex(0x446655);
-            let gradient = SurfaceGradient::new(GradientDef { kind: GradientKind::Linear,
-                p0: (0.0, 0.0), p1: (0.0, 1.0), stops: vec![
-                    ColorStop { offset: 0.0, color: custom_color }, ColorStop { offset: 1.0, color: custom_color },
-                ] }).unwrap();
-            let custom = InputSurfaceAppearance::try_new(gradient, custom_color, custom_color,
-                custom_color, custom_color, custom_color, 3.0).unwrap();
+            let gradient = SurfaceGradient::new(GradientDef {
+                kind:  GradientKind::Linear,
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color:  custom_color,
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color:  custom_color,
+                    },
+                ],
+            })
+            .unwrap();
+            let custom = InputSurfaceAppearance::try_new(gradient, custom_color, custom_color, custom_color, custom_color, custom_color, 3.0).unwrap();
             let ids = [
                 tree.add_child(root, Box::new(TextField::new().with_placeholder("Search")), None, 0),
                 tree.add_child(root, Box::new(TextArea::new().with_placeholder("Notes").with_fixed_height(64.0)), None, 0),
@@ -413,17 +575,27 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
             let geometry = ids.map(|id| tree.get_absolute_paint_rect(id).unwrap());
             let mut last_scene = frame.scene_root.clone();
             let mut render = |nodes: Vec<SceneNode>| {
-                let mut scene = SceneGraph::new(); scene.clear_color = theme.colors.surfaces.base0.into(); scene.root = nodes;
+                let mut scene = SceneGraph::new();
+                scene.clear_color = theme.colors.surfaces.base0.into();
+                scene.root = nodes;
                 render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale)
             };
             for (index, label) in ["Search", "Notes", "Read only", "Disabled", "Custom"].into_iter().enumerate() {
                 let local = frames.local_fragment(owners[index]).unwrap();
-                let mut items = Vec::new(); leaves(&local, &mut items);
-                let glyph = items.into_iter().find_map(|n| match n {
-                    SceneNode::Text(n) if n.text == label => Some(n), _ => None,
-                }).unwrap();
-                let expected = if index < 2 { theme.colors.typography.secondary.with_alpha(0.90) }
-                    else { theme.colors.typography.muted.with_alpha(theme.typography.placeholder_opacity) };
+                let mut items = Vec::new();
+                leaves(&local, &mut items);
+                let glyph = items
+                    .into_iter()
+                    .find_map(|n| match n {
+                        SceneNode::Text(n) if n.text == label => Some(n),
+                        _ => None,
+                    })
+                    .unwrap();
+                let expected = if index < 2 {
+                    theme.colors.typography.secondary.with_alpha(0.90)
+                } else {
+                    theme.colors.typography.muted.with_alpha(theme.typography.placeholder_opacity)
+                };
                 assert_eq!(glyph.color, crate::core::scene::Color::from(expected));
             }
             assert_eq!(face(&frames.local_fragment(owners[4]).unwrap()).gradient.stops[0].color, custom_color);
@@ -435,11 +607,22 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[index]));
                     } else if state == 2 {
                         for state in [RawButtonState::Pressed, RawButtonState::Released] {
-                            dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
-                                &mut fusion, &mut text, RawInputEvent::PointerButton {
-                                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                                    button: PointerButton::Primary, state, position: geometry[index].center(),
-                                });
+                            dispatch_physical_raw(
+                                &mut app,
+                                &mut tree,
+                                &mut router,
+                                domains.primary_state_mut(),
+                                &mut fusion,
+                                &mut text,
+                                RawInputEvent::PointerButton {
+                                    window_id: WindowId::PRIMARY,
+                                    time: Instant::now(),
+                                    device: PointerDevice::Mouse,
+                                    button: PointerButton::Primary,
+                                    state,
+                                    position: geometry[index].center(),
+                                },
+                            );
                         }
                         assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
                     }
@@ -451,9 +634,12 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                     let local = frames.local_fragment(owners[index]).unwrap();
                     let face = face(&local);
                     let colors = match (dark, state > 0) {
-                        (false, false) => [0xffffff, 0xf2f4f5], (false, true) => [0xffffff, 0xffffff],
-                        (true, false) => [0x272829, 0x1d1f20], (true, true) => [0x323536, 0x292b2d],
-                    }.map(Color::from_hex);
+                        (false, false) => [0xffffff, 0xf2f4f5],
+                        (false, true) => [0xffffff, 0xffffff],
+                        (true, false) => [0x272829, 0x1d1f20],
+                        (true, true) => [0x323536, 0x292b2d],
+                    }
+                    .map(Color::from_hex);
                     assert_eq!(face.gradient.stops.first().unwrap().color, colors[0]);
                     assert_eq!(face.gradient.stops.last().unwrap().color, colors[1]);
                     let rgba = if state == 0 { idle.clone() } else { render(last_scene.clone()) };
@@ -467,8 +653,11 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                         let expected = colors[0].lerp(colors[1], t);
                         let expected = [expected.r, expected.g, expected.b].map(encoded);
                         let i = (y * physical_width + x) * 4;
-                        assert!(rgba[i..i+3].iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 1),
-                            "dark={dark}, scale={scale}, state={state}, face pixel {:?} != {expected:?}", &rgba[i..i+3]);
+                        assert!(
+                            rgba[i..i + 3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                            "dark={dark}, scale={scale}, state={state}, face pixel {:?} != {expected:?}",
+                            &rgba[i..i + 3]
+                        );
                     }
                     assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), origin);
                     assert_eq!(tree.concrete_mount(owners[index]), Some(mounts[index].clone()));
@@ -482,12 +671,24 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                 let focus_memory = domains.primary_state().focus_manager.last_user_focused();
                 for press in 0..2 {
                     for state in [KeyState::Down, KeyState::Up] {
-                        dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
-                            &mut fusion, &mut text, RawInputEvent::Key {
-                                window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Escape,
-                                physical_key: PhysicalKeyCode::Escape, reservation: None, state,
-                                repeat: false, modifiers: Modifiers::default(),
-                            });
+                        dispatch_physical_raw(
+                            &mut app,
+                            &mut tree,
+                            &mut router,
+                            domains.primary_state_mut(),
+                            &mut fusion,
+                            &mut text,
+                            RawInputEvent::Key {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                key_code: KeyCode::Escape,
+                                physical_key: PhysicalKeyCode::Escape,
+                                reservation: None,
+                                state,
+                                repeat: false,
+                                modifiers: Modifiers::default(),
+                            },
+                        );
                     }
                     assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
                     assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[index]));
@@ -498,9 +699,12 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                     last_scene = frame.scene_root.clone();
                     let face = face(&frames.local_fragment(owners[index]).unwrap());
                     let colors = match (dark, press == 0) {
-                        (false, false) => [0xffffff, 0xf2f4f5], (false, true) => [0xffffff, 0xffffff],
-                        (true, false) => [0x272829, 0x1d1f20], (true, true) => [0x323536, 0x292b2d],
-                    }.map(Color::from_hex);
+                        (false, false) => [0xffffff, 0xf2f4f5],
+                        (false, true) => [0xffffff, 0xffffff],
+                        (true, false) => [0x272829, 0x1d1f20],
+                        (true, true) => [0x323536, 0x292b2d],
+                    }
+                    .map(Color::from_hex);
                     assert_eq!(face.gradient.stops.first().unwrap().color, colors[0]);
                     assert_eq!(face.gradient.stops.last().unwrap().color, colors[1]);
                     let rgba = render(last_scene.clone());
@@ -510,7 +714,7 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                     let expected = colors[0].lerp(colors[1], t);
                     let expected = [expected.r, expected.g, expected.b].map(encoded);
                     let offset = (y * (width as f32 * scale) as usize + x) * 4;
-                    assert!(rgba[offset..offset+3].iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 1));
+                    assert!(rgba[offset..offset + 3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1));
                     let quiet = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
                     assert!(!quiet.scene_built && !quiet.needs_next_frame);
                     assert_eq!(tree.concrete_mount(owners[index]), Some(mounts[index].clone()));
@@ -524,21 +728,24 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
             assert_eq!(render(last_scene.clone()), idle, "rest is restored after real authority loss");
             for enabled in [false, true] {
                 tree.request_widget_enabled(ids[0], enabled).unwrap();
-                let report = settle_test_widget_availability(&mut tree, &mut router, &mut fusion,
-                    domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
+                let report =
+                    settle_test_widget_availability(&mut tree, &mut router, &mut fusion, domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
                 assert!(report.rejected.is_empty());
                 frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
                 assert!(frame.scene_built);
-                if enabled { assert_eq!(render(frame.scene_root), idle); }
-                else {
+                if enabled {
+                    assert_eq!(render(frame.scene_root), idle);
+                } else {
                     let face = face(&frames.local_fragment(owners[0]).unwrap());
                     assert_eq!(face.gradient.stops[0].color, Color::from_hex(if dark { 0x272829 } else { 0xfafafa }));
                 }
                 assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), geometry);
             }
-            let mut ppm = format!("P6\n{} {}\n255\n", (width as f32*scale) as usize, (height as f32*scale) as usize).into_bytes();
-            for p in idle.chunks_exact(4) { ppm.extend_from_slice(&p[..3]); }
-            std::fs::write(output.join(format!("{}-{scale}x.ppm", if dark {"dark"} else {"light"})), ppm).unwrap();
+            let mut ppm = format!("P6\n{} {}\n255\n", (width as f32 * scale) as usize, (height as f32 * scale) as usize).into_bytes();
+            for p in idle.chunks_exact(4) {
+                ppm.extend_from_slice(&p[..3]);
+            }
+            std::fs::write(output.join(format!("{}-{scale}x.ppm", if dark { "dark" } else { "light" })), ppm).unwrap();
         }
     }
     println!("Text editor Metal evidence {}", output.display());
@@ -560,20 +767,23 @@ fn text_editor_state_material_preserves_theme_placeholder_overrides() {
 
 #[test]
 fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
-    use crate::core::scene::GradientRectNode;
-    use crate::model::{breadcrumbs::breadcrumbs_sink, tab_bar::tab_bar_sink};
-    use crate::platform::font_manager::FontWeight;
-    use crate::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-    use crate::widgets::checkbox::Checkbox;
-    use crate::widgets::radio_group::RadioId;
-    use crate::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
-    use crate::widgets::range_slider::RangeSlider;
-    use crate::widgets::segmented_control::{Segment, SegmentedControl};
-    use crate::widgets::slider::Slider;
-    use crate::widgets::switch::Switch;
-    use crate::widgets::tab_bar::{TabBar, TabId};
-    use crate::widgets::tooltip_surface::TooltipSurface;
-    use crate::model::tooltip::TooltipPayload;
+    use crate::{
+        core::scene::GradientRectNode,
+        model::{breadcrumbs::breadcrumbs_sink, tab_bar::tab_bar_sink, tooltip::TooltipPayload},
+        platform::font_manager::FontWeight,
+        widgets::{
+            breadcrumbs::{Breadcrumbs, CrumbId},
+            checkbox::Checkbox,
+            radio_group::RadioId,
+            radio_group_widget::{RadioGroup, RadioGroupId},
+            range_slider::RangeSlider,
+            segmented_control::{Segment, SegmentedControl},
+            slider::Slider,
+            switch::Switch,
+            tab_bar::{TabBar, TabId},
+            tooltip_surface::TooltipSurface,
+        },
+    };
 
     fn gradients(nodes: &[SceneNode], out: &mut Vec<GradientRectNode>) {
         for node in nodes {
@@ -591,9 +801,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
     fn captions(nodes: &[SceneNode], out: &mut Vec<(String, FontWeight, Color)>) {
         for node in nodes {
             match node {
-                SceneNode::Text(label) => out.push((
-                    label.text.clone(), label.binding.as_ref().unwrap().face().weight(), label.color,
-                )),
+                SceneNode::Text(label) => out.push((label.text.clone(), label.binding.as_ref().unwrap().face().weight(), label.color)),
                 SceneNode::Clip(clip) => captions(&clip.children, out),
                 _ => {}
             }
@@ -605,9 +813,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             match node {
                 SceneNode::RetainedFragment(fragment) => focus_outlines(&fragment.children, clip, out),
                 SceneNode::Clip(clip) => focus_outlines(&clip.children, Some(clip.rect), out),
-                SceneNode::BorderRect(border)
-                    if [0x77797b, 0x55585b, 0x8d9396, 0xbcc2c4].map(Color::from_hex).contains(&border.border_color) =>
-                {
+                SceneNode::BorderRect(border) if [0x77797b, 0x55585b, 0x8d9396, 0xbcc2c4].map(Color::from_hex).contains(&border.border_color) => {
                     out.push((border.rect, border.border_color, border.border_width, clip.unwrap()));
                 }
                 _ => {}
@@ -620,8 +826,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             match node {
                 SceneNode::RetainedFragment(n) => center_marks(&n.children, out),
                 SceneNode::Clip(n) => center_marks(&n.children, out),
-                SceneNode::RoundedRect(n) if matches!(n.z_index, 8 | 11) && n.rect.width <= 4.0 =>
-                    out.push((n.rect, n.color)),
+                SceneNode::RoundedRect(n) if matches!(n.z_index, 8 | 11) && n.rect.width <= 4.0 => out.push((n.rect, n.color)),
                 _ => {}
             }
         }
@@ -638,30 +843,22 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
     }
 
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("target/evidence/mechanical-controls/{}", std::process::id()));
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/mechanical-controls/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     let (width, height) = (440, 400);
-    for (dark, scale) in [false, true].into_iter().flat_map(|dark| {
-        [1.0_f32, 1.25, 2.0].into_iter().map(move |scale| (dark, scale))
-    }) {
+    for (dark, scale) in [false, true]
+        .into_iter()
+        .flat_map(|dark| [1.0_f32, 1.25, 2.0].into_iter().map(move |scale| (dark, scale)))
+    {
         let theme = if dark { Theme::dark() } else { Theme::light() };
-        let (mut renderer, compositor, surface) =
-            setup_with_size_and_scale(width, height, scale).expect("native Metal");
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("native Metal");
         assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Flex::column().with_spacing(10.0).with_padding(EdgeInsets::all(12.0))),
-            None, 0,
-        );
+        let root = tree.create_root(Box::new(Flex::column().with_spacing(10.0).with_padding(EdgeInsets::all(12.0))), None, 0);
         let mut ids = Vec::new();
         for selected in [0, 2, 1] {
-            let segments = vec![
-                Segment::new("First"), Segment::new("Disabled").with_enabled(false),
-                Segment::new("Last"),
-            ];
-            ids.push(tree.add_child(root,
-                Box::new(SegmentedControl::new(segments, selected).with_fill_width(true)), None, 0));
+            let segments = vec![Segment::new("First"), Segment::new("Disabled").with_enabled(false), Segment::new("Last")];
+            ids.push(tree.add_child(root, Box::new(SegmentedControl::new(segments, selected).with_fill_width(true)), None, 0));
         }
         ids.push(tree.add_child(root, Box::new(Slider::new(0.0, 100.0).with_value(42.0)), None, 0));
         let row = tree.add_child(root, Box::new(Flex::row().with_spacing(14.0)), None, 0);
@@ -669,8 +866,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         ids.push(tree.add_child(row, Box::new(Switch::on(true).with_label("On")), None, 1));
         ids.push(tree.add_child(row, Box::new(Switch::on(false).with_label("Off")), None, 2));
         let mut tabs = TabBar::new(tab_bar_sink());
-        tabs.set_tabs(&[(TabId(1), "Active tab", true), (TabId(2), "Other tab", true),
-            (TabId(3), "Disabled tab", false)]);
+        tabs.set_tabs(&[(TabId(1), "Active tab", true), (TabId(2), "Other tab", true), (TabId(3), "Disabled tab", false)]);
         tabs.set_active_tab(Some(TabId(1)));
         ids.push(tree.add_child(root, Box::new(tabs), None, 0));
         let mut crumbs = Breadcrumbs::new(breadcrumbs_sink());
@@ -679,9 +875,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         ids.push(tree.add_child(root, Box::new(crumbs), None, 0));
         let range = tree.add_child(root, Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0)), None, 0);
         let unchecked = tree.add_child(row, Box::new(Checkbox::new().with_label("Unchecked")), None, 3);
-        let mut radios = RadioGroup::with_labeled_options(
-            RadioGroupId(1), &[(RadioId(1), "First option"), (RadioId(2), "Current option")],
-        );
+        let mut radios = RadioGroup::with_labeled_options(RadioGroupId(1), &[(RadioId(1), "First option"), (RadioId(2), "Current option")]);
         radios.set_selected(Some(RadioId(2)));
         let radio = tree.add_child(root, Box::new(radios), None, 0);
         let mut tooltip = TooltipSurface::new();
@@ -696,16 +890,25 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let icons = builtin_registry();
         let mut domains = InteractionDomains::new();
-        let frame = frames.frame_with_appearance(&mut tree, root,
+        let frame = frames.frame_with_appearance(
+            &mut tree,
+            root,
             Constraints::tight(Size::new(width as f32, height as f32)),
-            &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            &theme,
+            &mut text,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
         assert!(frame.scene_built && !frame.needs_next_frame);
-        let tooltip_frame = tooltip_frames.frame(&mut tooltip_tree, tip,
-            Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
+        let tooltip_frame = tooltip_frames.frame(&mut tooltip_tree, tip, Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
         assert!(tooltip_frame.scene_built);
         let tooltip_scene = tooltip_frame.scene_root;
         let geometry = ids.iter().map(|id| tree.get_absolute_paint_rect(*id).unwrap()).collect::<Vec<_>>();
-        let locals = ids.iter().map(|id| frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()).collect::<Vec<_>>();
+        let locals = ids
+            .iter()
+            .map(|id| frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap())
+            .collect::<Vec<_>>();
         let mut labels = Vec::new();
         captions(&locals[0], &mut labels);
         captions(&locals[7], &mut labels);
@@ -732,12 +935,13 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let physical_width = (width as f32 * scale) as usize;
         let physical_height = (height as f32 * scale) as usize;
         let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
-        for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
+        for pixel in rgba.chunks_exact(4) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
         let name = if dark { "dark" } else { "light" };
         std::fs::write(output.join(format!("{name}-{scale}x.ppm")), ppm).unwrap();
         let pixel = |x: f32, y: f32| {
-            let offset = (((y * scale).floor() as usize) * physical_width
-                + (x * scale).floor() as usize) * 4;
+            let offset = (((y * scale).floor() as usize) * physical_width + (x * scale).floor() as usize) * 4;
             <[u8; 4]>::try_from(&rgba[offset..offset + 4]).unwrap()
         };
         let check = geometry[4];
@@ -745,20 +949,17 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let check_top = check.center().y - geom.size * 0.5;
         let mut white = false;
         let mut antialiased = false;
-        for y in ((check_top + 2.0) * scale).ceil() as usize
-            ..((check_top + geom.size - 2.0) * scale).floor() as usize
-        {
-            for x in ((check.x + 2.0) * scale).ceil() as usize
-                ..((check.x + geom.size - 2.0) * scale).floor() as usize
-            {
+        for y in ((check_top + 2.0) * scale).ceil() as usize..((check_top + geom.size - 2.0) * scale).floor() as usize {
+            for x in ((check.x + 2.0) * scale).ceil() as usize..((check.x + geom.size - 2.0) * scale).floor() as usize {
                 let red = rgba[(y * physical_width + x) * 4];
                 white |= red == 255;
                 antialiased |= (150..245).contains(&red);
             }
         }
         assert!(white && antialiased, "{scale}x: checkmark needs an opaque core and subpixel coverage");
-        let selected = painted.iter().filter(|node| node.z_index == LAYER_CONTENT + 1
-            && geometry[..3].iter().any(|rect| rect.y == node.rect.y && rect.height == node.rect.height))
+        let selected = painted
+            .iter()
+            .filter(|node| node.z_index == LAYER_CONTENT + 1 && geometry[..3].iter().any(|rect| rect.y == node.rect.y && rect.height == node.rect.height))
             .collect::<Vec<_>>();
         assert_eq!(selected.len(), 3);
         for (index, selected) in selected.into_iter().enumerate() {
@@ -775,12 +976,13 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 assert_ne!(rounded, pixel(square_x, rect.y), "only the exterior end is rounded");
             }
         }
-        let thumb = painted.iter().find(|node| node.z_index == 6
-            && node.rect.width == node.rect.height && node.gradient.stops.len() == 2).unwrap();
+        let thumb = painted
+            .iter()
+            .find(|node| node.z_index == 6 && node.rect.width == node.rect.height && node.gradient.stops.len() == 2)
+            .unwrap();
         let shadow = pixel(thumb.rect.center().x, thumb.rect.bottom() + 0.75);
         let background = pixel(thumb.rect.center().x + thumb.rect.width * 2.0, thumb.rect.bottom() + 0.75);
-        assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b),
-            "real drop-shadow coverage beyond the resting thumb");
+        assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b), "real drop-shadow coverage beyond the resting thumb");
         if dark {
             let has_ramp = |nodes: &[SceneNode], start, end| {
                 let mut ramps = Vec::new();
@@ -793,8 +995,9 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                         && (actual.b - expected.b).abs() <= f32::EPSILON
                         && actual.a == expected.a
                 };
-                ramps.iter().any(|ramp| matches_color(ramp.gradient.stops.first().unwrap().color, start)
-                    && matches_color(ramp.gradient.stops.last().unwrap().color, end))
+                ramps.iter().any(|ramp| {
+                    matches_color(ramp.gradient.stops.first().unwrap().color, start) && matches_color(ramp.gradient.stops.last().unwrap().color, end)
+                })
             };
             assert!(has_ramp(&locals[0], 0x393c3e, 0x2c2e30));
             assert!(has_ramp(&locals[0], 0x3f759b, 0x315d7d));
@@ -810,15 +1013,20 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 let mut ramps = Vec::new();
                 gradients(&fragment, &mut ramps);
                 for (offset, color) in [(0.45, 0x45494c), (0.58, 0x518cb8)] {
-                    assert!(ramps.iter().any(|ramp| ramp.gradient.stops.iter().any(|stop| {
-                        stop.offset == offset && stop.color == crate::core::paint::Color::from_hex(color)
-                    })));
+                    assert!(ramps.iter().any(|ramp| {
+                        ramp.gradient
+                            .stops
+                            .iter()
+                            .any(|stop| stop.offset == offset && stop.color == crate::core::paint::Color::from_hex(color))
+                    }));
                 }
             }
         }
         let tabs = geometry[7];
         let px = 1.0 / scale;
-        let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
+        let [SceneNode::Clip(strip)] = locals[7].as_ref() else {
+            panic!("clipped tab strip")
+        };
         let recipe = theme.tab_bar_recipe().unwrap();
         if dark {
             assert_eq!(recipe.selected.edge, crate::core::paint::Color::from_hex(0x4f5456));
@@ -868,15 +1076,15 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         assert!(left > right + bevel_delta, "{name} {scale}x: directional bevel must be visible in the actual edge pixels");
         let top = selected.y + px + 0.5 * bevel_width;
         let base = selected.bottom() - 3.0 * px;
-        assert!(pixel(selected.center().x, top)[0] > pixel(selected.center().x, base)[0] + 8,
-            "{scale}x: the upper edge must catch the light");
+        assert!(pixel(selected.center().x, top)[0] > pixel(selected.center().x, base)[0] + 8, "{scale}x: the upper edge must catch the light");
         let neutral_top = neighbor.y + 3.0_f32.max(2.5 * px);
-        assert!(pixel(neighbor.center().x, neutral_top)[0].abs_diff(pixel(neighbor.center().x, base)[0]) <= 8,
-            "{scale}x: inactive faces must remain a quiet plane");
+        assert!(
+            pixel(neighbor.center().x, neutral_top)[0].abs_diff(pixel(neighbor.center().x, base)[0]) <= 8,
+            "{scale}x: inactive faces must remain a quiet plane"
+        );
         if !dark {
             for face in &faces {
-                assert!(pixel(face.center().x, face.bottom() - px * 0.5)[0] > 0xc0,
-                    "the face meets the rail without a bottom lip at {scale}x");
+                assert!(pixel(face.center().x, face.bottom() - px * 0.5)[0] > 0xc0, "the face meets the rail without a bottom lip at {scale}x");
             }
         }
         for pair in faces.windows(2) {
@@ -905,17 +1113,22 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
         let blue = [0x32, 0x99, 0xde, 0xff];
         let tab_x = tabs.x + 8.0;
-        let column = (1..=8).map(|row| pixel(tab_x, (bottom - row as f32 + 0.5) / scale))
-            .collect::<Vec<_>>();
+        let column = (1..=8).map(|row| pixel(tab_x, (bottom - row as f32 + 0.5) / scale)).collect::<Vec<_>>();
         assert!(!column.contains(&blue), "{scale}x: {column:?}");
-        let clean = frames.frame_with_appearance(&mut tree, root,
+        let clean = frames.frame_with_appearance(
+            &mut tree,
+            root,
             Constraints::tight(Size::new(width as f32, height as f32)),
-            &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            &theme,
+            &mut text,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
         assert!(!clean.scene_built && !clean.needs_next_frame);
         for (i, id) in ids.iter().enumerate() {
             assert_eq!(tree.get_absolute_paint_rect(*id), Some(geometry[i]));
-            assert!(std::sync::Arc::ptr_eq(&locals[i],
-                &frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()));
+            assert!(std::sync::Arc::ptr_eq(&locals[i], &frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()));
         }
 
         let mut router = EventRouter::new();
@@ -938,11 +1151,16 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             scene.root.extend_from_slice(&tooltip_scene);
             render_scene_at_scale(renderer, &compositor, surface, scene, scale)
         };
-        let make_frame = |frames: &mut RetainedSceneTestHarness, tree: &mut WidgetTree,
-                          domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
+        let make_frame = |frames: &mut RetainedSceneTestHarness, tree: &mut WidgetTree, domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
             frames.frame_with_appearance(
-                tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
-                &theme, text, &icons, domains, WindowId::PRIMARY,
+                tree,
+                root,
+                Constraints::tight(Size::new(width as f32, height as f32)),
+                &theme,
+                text,
+                &icons,
+                domains,
+                WindowId::PRIMARY,
             )
         };
         if scale == 1.25 {
@@ -951,15 +1169,19 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             router.route_input_event(
                 &mut tree,
                 FusedInputEvent::KeyDown {
-                    window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    key_code: KeyCode::Right,
+                    window_id:    WindowId::PRIMARY,
+                    time:         Instant::now(),
+                    key_code:     KeyCode::Right,
                     physical_key: PhysicalKeyCode::ArrowRight,
-                    reservation: None,
-                    modifiers: Default::default(),
-                    repeat: false,
+                    reservation:  None,
+                    modifiers:    Default::default(),
+                    repeat:       false,
                 },
-                Some(root), &mut text, None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+                Some(root),
+                &mut text,
+                None,
+                domains.primary_state_mut(),
+                &mut BindingRegistry::new(),
             );
             let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
             let mut marks = Vec::new();
@@ -981,73 +1203,127 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
             let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
             if node == ids[3] || node == range {
-                let expected = if dark { [0x85,0x8a,0x8d] } else { [0xa6,0xa9,0xab] };
+                let expected = if dark { [0x85, 0x8a, 0x8d] } else { [0xa6, 0xa9, 0xab] };
                 let marks_for = |frames: &RetainedSceneTestHarness| {
-                    let mut marks=Vec::new();center_marks(&frames.local_fragment(owner).unwrap(), &mut marks);
-                    assert_eq!(marks.len(),1);marks[0]
+                    let mut marks = Vec::new();
+                    center_marks(&frames.local_fragment(owner).unwrap(), &mut marks);
+                    assert_eq!(marks.len(), 1);
+                    marks[0]
                 };
                 let thumbs_for = |frames: &RetainedSceneTestHarness| {
-                    let mut ramps=Vec::new();gradients(&frames.local_fragment(owner).unwrap(), &mut ramps);
-                    let mut thumbs=ramps.iter().filter(|n|matches!(n.z_index,6|9)&&n.gradient.stops.len()==2&&n.rect.width==n.rect.height)
-                        .map(|n|n.rect).collect::<Vec<_>>();thumbs.sort_by(|a,b|a.x.total_cmp(&b.x));thumbs
+                    let mut ramps = Vec::new();
+                    gradients(&frames.local_fragment(owner).unwrap(), &mut ramps);
+                    let mut thumbs = ramps
+                        .iter()
+                        .filter(|n| matches!(n.z_index, 6 | 9) && n.gradient.stops.len() == 2 && n.rect.width == n.rect.height)
+                        .map(|n| n.rect)
+                        .collect::<Vec<_>>();
+                    thumbs.sort_by(|a, b| a.x.total_cmp(&b.x));
+                    thumbs
                 };
                 let check_pixel = |pixels: &[u8], mark: RectF| {
-                    let center=mark.center();let i=(((center.y*scale).floor() as usize)*physical_width+(center.x*scale).floor() as usize)*4;
-                    assert!(pixels[i..i+3].iter().zip(expected).all(|(a,b)|a.abs_diff(b)<=1),
-                        "{name} {scale}x actual center mark {:?}",&pixels[i..i+3]);
+                    let center = mark.center();
+                    let i = (((center.y * scale).floor() as usize) * physical_width + (center.x * scale).floor() as usize) * 4;
+                    assert!(
+                        pixels[i..i + 3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                        "{name} {scale}x actual center mark {:?}",
+                        &pixels[i..i + 3]
+                    );
                 };
-                let (mark,color)=marks_for(&frames);let thumbs=thumbs_for(&frames);
-                let same_center=|mark: RectF,thumb: RectF| {
+                let (mark, color) = marks_for(&frames);
+                let thumbs = thumbs_for(&frames);
+                let same_center = |mark: RectF, thumb: RectF| {
                     // Rect center arithmetic may differ by one f32 ULP; physical identity cannot.
-                    assert!((mark.center().x-thumb.center().x).abs()<0.0001);
-                    assert!((mark.center().y-thumb.center().y).abs()<0.0001);
-                    for (a,b) in [(mark.center().x,thumb.center().x),(mark.center().y,thumb.center().y)] {
-                        assert_eq!((a*scale).round(),(b*scale).round());
+                    assert!((mark.center().x - thumb.center().x).abs() < 0.0001);
+                    assert!((mark.center().y - thumb.center().y).abs() < 0.0001);
+                    for (a, b) in [(mark.center().x, thumb.center().x), (mark.center().y, thumb.center().y)] {
+                        assert_eq!((a * scale).round(), (b * scale).round());
                     }
                 };
-                same_center(mark,thumbs[0]);
-                assert_eq!(mark.width,4.0_f32.min(thumbs[0].width*0.25));
-                assert_eq!(color,Color::from_hex(if dark{0x858a8d}else{0xa6a9ab}));
-                let focused_pixels=render(&mut renderer,focused);check_pixel(&focused_pixels,mark);
-                outside_clip_unchanged(&rgba,&focused_pixels,mark.expand(1.0/scale));
-                let mut app=AppRoot::new(AppContext::new(theme.clone()),root);let mut fusion=InputFusion::new();
-                let key=|app:&mut AppRoot,tree:&mut WidgetTree,router:&mut EventRouter,domains:&mut InteractionDomains,text:&mut FontManagerTextEngine,fusion:&mut InputFusion,code,physical| {
-                    for state in [KeyState::Down,KeyState::Up] {
-                        dispatch_physical_raw(app,tree,router,domains.primary_state_mut(),fusion,text,
-                            RawInputEvent::Key{window_id:WindowId::PRIMARY,time:Instant::now(),key_code:code,
-                                physical_key:physical,reservation:None,state,repeat:false,modifiers:Default::default()});
+                same_center(mark, thumbs[0]);
+                assert_eq!(mark.width, 4.0_f32.min(thumbs[0].width * 0.25));
+                assert_eq!(color, Color::from_hex(if dark { 0x858a8d } else { 0xa6a9ab }));
+                let focused_pixels = render(&mut renderer, focused);
+                check_pixel(&focused_pixels, mark);
+                outside_clip_unchanged(&rgba, &focused_pixels, mark.expand(1.0 / scale));
+                let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+                let mut fusion = InputFusion::new();
+                let key = |app: &mut AppRoot,
+                           tree: &mut WidgetTree,
+                           router: &mut EventRouter,
+                           domains: &mut InteractionDomains,
+                           text: &mut FontManagerTextEngine,
+                           fusion: &mut InputFusion,
+                           code,
+                           physical| {
+                    for state in [KeyState::Down, KeyState::Up] {
+                        dispatch_physical_raw(
+                            app,
+                            tree,
+                            router,
+                            domains.primary_state_mut(),
+                            fusion,
+                            text,
+                            RawInputEvent::Key {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                key_code: code,
+                                physical_key: physical,
+                                reservation: None,
+                                state,
+                                repeat: false,
+                                modifiers: Default::default(),
+                            },
+                        );
                     }
                 };
-                key(&mut app,&mut tree,&mut router,&mut domains,&mut text,&mut fusion,KeyCode::Enter,PhysicalKeyCode::Enter);
-                assert_eq!(domains.primary_state().keyboard_mode,KeyboardAuthorityMode::Capture);
-                let captured=make_frame(&mut frames,&mut tree,&domains,&mut text);
-                assert_eq!(marks_for(&frames),(mark,color));
-                assert_eq!(render(&mut renderer,captured),focused_pixels,"Capture does not change thumb or mark material");
-                if node==range {
-                    for endpoint in [1,0] {
-                        let point=thumbs_for(&frames)[endpoint].center();
-                        for state in [RawButtonState::Pressed,RawButtonState::Released] {
-                            dispatch_physical_raw(&mut app,&mut tree,&mut router,domains.primary_state_mut(),&mut fusion,&mut text,
-                                RawInputEvent::PointerButton{window_id:WindowId::PRIMARY,time:Instant::now(),device:PointerDevice::Mouse,
-                                    button:PointerButton::Primary,state,position:point});
-                            let frame=make_frame(&mut frames,&mut tree,&domains,&mut text);
-                            let (mark,_)=marks_for(&frames);
-                            same_center(mark,thumbs_for(&frames)[endpoint]);
-                            let pixels=render(&mut renderer,frame);check_pixel(&pixels,mark);
+                key(&mut app, &mut tree, &mut router, &mut domains, &mut text, &mut fusion, KeyCode::Enter, PhysicalKeyCode::Enter);
+                assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+                let captured = make_frame(&mut frames, &mut tree, &domains, &mut text);
+                assert_eq!(marks_for(&frames), (mark, color));
+                assert_eq!(render(&mut renderer, captured), focused_pixels, "Capture does not change thumb or mark material");
+                if node == range {
+                    for endpoint in [1, 0] {
+                        let point = thumbs_for(&frames)[endpoint].center();
+                        for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                            dispatch_physical_raw(
+                                &mut app,
+                                &mut tree,
+                                &mut router,
+                                domains.primary_state_mut(),
+                                &mut fusion,
+                                &mut text,
+                                RawInputEvent::PointerButton {
+                                    window_id: WindowId::PRIMARY,
+                                    time: Instant::now(),
+                                    device: PointerDevice::Mouse,
+                                    button: PointerButton::Primary,
+                                    state,
+                                    position: point,
+                                },
+                            );
+                            let frame = make_frame(&mut frames, &mut tree, &domains, &mut text);
+                            let (mark, _) = marks_for(&frames);
+                            same_center(mark, thumbs_for(&frames)[endpoint]);
+                            let pixels = render(&mut renderer, frame);
+                            check_pixel(&pixels, mark);
                         }
                     }
                 }
-                key(&mut app,&mut tree,&mut router,&mut domains,&mut text,&mut fusion,KeyCode::Escape,PhysicalKeyCode::Escape);
-                assert_eq!(domains.primary_state().keyboard_mode,KeyboardAuthorityMode::Navigation);
-                make_frame(&mut frames,&mut tree,&domains,&mut text);let _=marks_for(&frames);
-                key(&mut app,&mut tree,&mut router,&mut domains,&mut text,&mut fusion,KeyCode::Escape,PhysicalKeyCode::Escape);
-                let dismissed=make_frame(&mut frames,&mut tree,&domains,&mut text);
-                let mut marks=Vec::new();center_marks(&frames.local_fragment(owner).unwrap(),&mut marks);assert!(marks.is_empty());
-                let _=render(&mut renderer,dismissed);
-                let quiet=make_frame(&mut frames,&mut tree,&domains,&mut text);
-                assert!(!quiet.scene_built&&!quiet.needs_next_frame);
-                router.clear_focus(&mut tree,domains.primary_state_mut());
-                make_frame(&mut frames,&mut tree,&domains,&mut text);
+                key(&mut app, &mut tree, &mut router, &mut domains, &mut text, &mut fusion, KeyCode::Escape, PhysicalKeyCode::Escape);
+                assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+                make_frame(&mut frames, &mut tree, &domains, &mut text);
+                let _ = marks_for(&frames);
+                key(&mut app, &mut tree, &mut router, &mut domains, &mut text, &mut fusion, KeyCode::Escape, PhysicalKeyCode::Escape);
+                let dismissed = make_frame(&mut frames, &mut tree, &domains, &mut text);
+                let mut marks = Vec::new();
+                center_marks(&frames.local_fragment(owner).unwrap(), &mut marks);
+                assert!(marks.is_empty());
+                let _ = render(&mut renderer, dismissed);
+                let quiet = make_frame(&mut frames, &mut tree, &domains, &mut text);
+                assert!(!quiet.scene_built && !quiet.needs_next_frame);
+                router.clear_focus(&mut tree, domains.primary_state_mut());
+                make_frame(&mut frames, &mut tree, &domains, &mut text);
                 continue;
             }
             let mut marks = Vec::new();
@@ -1064,7 +1340,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             let bottom = (indicator.bottom() * scale).round() as usize - 1;
             for row in [top, bottom] {
                 let i = (row * physical_width + column) * 4;
-                assert_ne!(rgba[i..i+4], focus_pixels[i..i+4], "{scale}x: cue must reach both edges, not form a lower stripe");
+                assert_ne!(rgba[i..i + 4], focus_pixels[i..i + 4], "{scale}x: cue must reach both edges, not form a lower stripe");
             }
             if capture {
                 domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
@@ -1084,19 +1360,23 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let blurred = make_frame(&mut frames, &mut tree, &domains, &mut text);
         assert_eq!(render(&mut renderer, blurred), rgba, "ownership loss must retire the focus outline");
         assert!(!tooltip_tree.node(tip).unwrap().widget().hit_testable());
-        tooltip_tree.node_mut(tip).unwrap().widget.as_any_mut()
-            .downcast_mut::<TooltipSurface>().unwrap().set_visible(false);
+        tooltip_tree
+            .node_mut(tip)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<TooltipSurface>()
+            .unwrap()
+            .set_visible(false);
         tooltip_tree.mark_paint_dirty(tip);
-        let hidden = tooltip_frames.frame(&mut tooltip_tree, tip,
-            Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
+        let hidden = tooltip_frames.frame(&mut tooltip_tree, tip, Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
         let mut outlines_after_hide = Vec::new();
         outlines(&hidden.scene_root, Color::from_hex(if dark { 0x141617 } else { 0xaeb1b3 }), &mut outlines_after_hide);
         assert!(outlines_after_hide.is_empty(), "explicit tooltip retires its whole overlay");
 
         if scale == 1.25 {
             let narrow = Constraints::tight(Size::new(192.0, height as f32));
-            frames.frame_with_appearance(&mut tree, root, narrow, &theme, &mut text, &icons,
-                &domains, WindowId::PRIMARY);
+            frames.frame_with_appearance(&mut tree, root, narrow, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
             let tab_node = ids[7];
             let tab_owner = tree.widget_id_for_node(tab_node).unwrap();
             let viewport = tree.get_absolute_paint_rect(tab_node).unwrap();
@@ -1105,15 +1385,18 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 &mut tree,
                 FusedInputEvent::Scroll {
                     window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    pos: viewport.center(),
-                    delta: (0.0, -26.0),
-                    source: crate::core::event::ScrollSource::Wheel,
+                    time:      Instant::now(),
+                    pos:       viewport.center(),
+                    delta:     (0.0, -26.0),
+                    source:    crate::core::event::ScrollSource::Wheel,
                 },
-                Some(root), &mut text, None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+                Some(root),
+                &mut text,
+                None,
+                domains.primary_state_mut(),
+                &mut BindingRegistry::new(),
             );
-            frames.frame_with_appearance(&mut tree, root, narrow, &theme, &mut text, &icons,
-                &domains, WindowId::PRIMARY);
+            frames.frame_with_appearance(&mut tree, root, narrow, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
             let after = frames.local_fragment(tab_owner).unwrap();
             assert!(!Arc::ptr_eq(&before, &after));
             let tab_bar = tree.node(tab_node).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
@@ -1142,27 +1425,20 @@ fn group_box_recessed_bands_open_under_the_legend_on_metal() {
     };
     let (width, height) = (200, 80);
     for scale in [1.0_f32, 1.25, 2.0] {
-        let (mut renderer, compositor, surface) =
-            setup_with_size_and_scale(width, height, scale).expect("real Metal");
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("real Metal");
         assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
         for (theme, [outer_top, outer_bottom, inner_top, inner_bottom, fill, canvas]) in &palettes {
             for title in ["Inspector", ""] {
                 let mut tree = WidgetTree::new();
-                let root = tree.create_root(
-                    Box::new(GroupBox::empty(title).with_label_size(13.0)), None, 0,
-                );
+                let root = tree.create_root(Box::new(GroupBox::empty(title).with_label_size(13.0)), None, 0);
                 let mut harness = RetainedSceneTestHarness::new_at_scale(scale);
                 let mut text = FontManagerTextEngine::new_with_system_ui();
-                let frame = harness.frame(
-                    &mut tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
-                    theme, &mut text, &builtin_registry(),
-                );
+                let frame = harness.frame(&mut tree, root, Constraints::tight(Size::new(width as f32, height as f32)), theme, &mut text, &builtin_registry());
                 let mut outer = None;
                 visit_scene_nodes(&frame.scene_root, &mut |node| {
                     if let SceneNode::Path(path) = node
                         && let Some(gradient) = &path.gradient
-                        && gradient.gradient().definition().stops[0].color
-                            == crate::core::paint::Color::from_hex(*outer_top)
+                        && gradient.gradient().definition().stops[0].color == crate::core::paint::Color::from_hex(*outer_top)
                     {
                         outer = Some(gradient.mapping_rect());
                     }
@@ -1215,8 +1491,7 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             }
         }
     }
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("target/evidence/input-perimeters/tag-groupbox-{}", std::process::id()));
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/input-perimeters/tag-groupbox-{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     let mut measurements = Vec::new();
     for (dark, scale) in [(false, 2.0_f32), (true, 1.0), (true, 1.25), (true, 2.0)] {
@@ -1230,11 +1505,36 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         let content = tree.add_child(group, Box::new(Flex::column().with_spacing(12.0)), None, 0);
         tree.replace_widget_only(group, Box::new(GroupBox::new(content, "Inspector").with_padding(6.0).with_label_size(13.0)));
         let name = tree.add_child(content, Box::new(TextField::new().with_text("Name")), None, 0);
-        let tags = tree.add_child(content, Box::new(TagInput::new().with_items(vec![
-            TagItem { id: 1, label: "Work".into(), group: None, enabled: true },
-            TagItem { id: 2, label: "Alpha".into(), group: None, enabled: true },
-            TagItem { id: 3, label: "Review".into(), group: None, enabled: false },
-        ]).with_selection(&[1]).with_tag_creation(TagCreationMode::Hybrid)), None, 0);
+        let tags = tree.add_child(
+            content,
+            Box::new(
+                TagInput::new()
+                    .with_items(vec![
+                        TagItem {
+                            id:      1,
+                            label:   "Work".into(),
+                            group:   None,
+                            enabled: true,
+                        },
+                        TagItem {
+                            id:      2,
+                            label:   "Alpha".into(),
+                            group:   None,
+                            enabled: true,
+                        },
+                        TagItem {
+                            id:      3,
+                            label:   "Review".into(),
+                            group:   None,
+                            enabled: false,
+                        },
+                    ])
+                    .with_selection(&[1])
+                    .with_tag_creation(TagCreationMode::Hybrid),
+            ),
+            None,
+            0,
+        );
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let mut domains = InteractionDomains::new();
         let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
@@ -1243,18 +1543,36 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         let mut router = EventRouter::new();
         let mut fusion = InputFusion::new();
         let mut render = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &InteractionDomains, stage: &str| {
-            let frame = frames.frame_with_appearance(tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
-                &theme, text, &icons, domains, WindowId::PRIMARY);
-            let mut labels = Vec::new(); texts(&frame.scene_root, &mut labels);
-            let mut scene = SceneGraph::new(); scene.clear_color = theme.colors.surfaces.base0.into(); scene.root = frame.scene_root;
+            let frame = frames.frame_with_appearance(
+                tree,
+                root,
+                Constraints::tight(Size::new(width as f32, height as f32)),
+                &theme,
+                text,
+                &icons,
+                domains,
+                WindowId::PRIMARY,
+            );
+            let mut labels = Vec::new();
+            texts(&frame.scene_root, &mut labels);
+            let mut scene = SceneGraph::new();
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            scene.root = frame.scene_root;
             let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
             let mut ppm = format!("P6\n{} {}\n255\n", (width as f32 * scale) as u32, (height as f32 * scale) as u32).into_bytes();
-            for p in rgba.chunks_exact(4) { ppm.extend_from_slice(&p[..3]); }
+            for p in rgba.chunks_exact(4) {
+                ppm.extend_from_slice(&p[..3]);
+            }
             std::fs::write(output.join(format!("{}-{scale}x-{stage}.ppm", if dark { "dark" } else { "light" })), ppm).unwrap();
             (rgba, labels)
         };
-        let dispatch = |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter,
-                        fusion: &mut InputFusion, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, raw| {
+        let dispatch = |app: &mut AppRoot,
+                        tree: &mut WidgetTree,
+                        router: &mut EventRouter,
+                        fusion: &mut InputFusion,
+                        text: &mut FontManagerTextEngine,
+                        domains: &mut InteractionDomains,
+                        raw| {
             dispatch_physical_raw(app, tree, router, domains.primary_state_mut(), fusion, text, raw);
         };
         let (idle, labels) = render(&mut tree, &mut text, &domains, "idle");
@@ -1265,7 +1583,10 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         let edge = |rgba: &[u8], rect: RectF| {
             let x = (rect.x * scale).round() as usize;
             let y = ((rect.y + rect.height * 0.5) * scale).round() as usize;
-            [0, 1, 2].map(|dx| { let p = (y * physical_width + x + dx) * 4; <[u8; 4]>::try_from(&rgba[p..p + 4]).unwrap() })
+            [0, 1, 2].map(|dx| {
+                let p = (y * physical_width + x + dx) * 4;
+                <[u8; 4]>::try_from(&rgba[p..p + 4]).unwrap()
+            })
         };
         assert_eq!(edge(&idle, tags_rect)[0], edge(&idle, name_rect)[0], "actual chip/dropdown shell above opaque GroupBox");
         assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[1]);
@@ -1277,9 +1598,16 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             let chip_edge = if dark { [0x1b, 0x1d, 0x1e, 255] } else { [0xb5, 0xb9, 0xbc, 255] };
             assert_eq!(&idle[offset..offset + 4], &chip_edge);
         }
-        let key = |key_code, physical_key, shift, state| RawInputEvent::Key { window_id: WindowId::PRIMARY, time: Instant::now(),
-            key_code, physical_key, reservation: None, state, repeat: false,
-            modifiers: Modifiers { shift, ..Default::default() } };
+        let key = |key_code, physical_key, shift, state| RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key,
+            reservation: None,
+            state,
+            repeat: false,
+            modifiers: Modifiers { shift, ..Default::default() },
+        };
         for _ in 0..2 {
             for state in [KeyState::Down, KeyState::Up] {
                 dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, key(KeyCode::Tab, PhysicalKeyCode::Tab, false, state));
@@ -1288,24 +1616,50 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(tags));
         let (focused, _) = render(&mut tree, &mut text, &domains, "focus");
         assert_ne!(edge(&focused, tags_rect), edge(&idle, tags_rect));
-        let click = |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter,
-                     fusion: &mut InputFusion, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, x| {
+        let click = |app: &mut AppRoot,
+                     tree: &mut WidgetTree,
+                     router: &mut EventRouter,
+                     fusion: &mut InputFusion,
+                     text: &mut FontManagerTextEngine,
+                     domains: &mut InteractionDomains,
+                     x| {
             for state in [RawButtonState::Pressed, RawButtonState::Released] {
-                dispatch(app, tree, router, fusion, text, domains, RawInputEvent::PointerButton {
-                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                    button: PointerButton::Primary, state, position: Point::new(x, tags_rect.y + tags_rect.height * 0.5),
-                });
+                dispatch(
+                    app,
+                    tree,
+                    router,
+                    fusion,
+                    text,
+                    domains,
+                    RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        state,
+                        position: Point::new(x, tags_rect.y + tags_rect.height * 0.5),
+                    },
+                );
             }
         };
         click(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, tags_rect.x + 150.0);
         {
             render(&mut tree, &mut text, &domains, "popup");
-            dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains,
+            dispatch(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut fusion,
+                &mut text,
+                &mut domains,
                 RawInputEvent::PointerMoved {
-                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                    position: Point::new(tags_rect.x + 38.0, tags_rect.bottom() + 36.0),
-                    delta: (0.0, 0.0),
-                });
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    device:    PointerDevice::Mouse,
+                    position:  Point::new(tags_rect.x + 38.0, tags_rect.bottom() + 36.0),
+                    delta:     (0.0, 0.0),
+                },
+            );
             let (_, labels) = render(&mut tree, &mut text, &domains, "checked-and-highlighted");
             let row = |name| labels.iter().find(|label| label.text == name && !label.backgrounds.is_empty()).unwrap();
             let checked = if dark { 0x283b49 } else { 0xeef6fc };
@@ -1314,9 +1668,20 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             assert_eq!(row("Alpha").backgrounds[0].color, popup_chrome.affordance.into());
             assert_eq!(row("Review").color, theme.colors.typography.muted.into());
         }
-        dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, RawInputEvent::TextInput {
-            window_id: WindowId::PRIMARY, time: Instant::now(), text: "Al".into(), modifiers: Modifiers::default(),
-        });
+        dispatch(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut fusion,
+            &mut text,
+            &mut domains,
+            RawInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                text:      "Al".into(),
+                modifiers: Modifiers::default(),
+            },
+        );
         let (typed, labels) = render(&mut tree, &mut text, &domains, "inline");
         assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         assert!(labels.iter().any(|n| n.text == "Al"), "ordinary delegated inline glyphs");
@@ -1337,9 +1702,10 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         let (closed_capture, _) = render(&mut tree, &mut text, &domains, "closed-capture");
         assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         assert_ne!(edge(&closed_capture, tags_rect), edge(&idle, tags_rect));
-        for id in [name, tags] { tree.request_widget_enabled(id, false).unwrap(); }
-        let settled = settle_test_widget_availability(&mut tree, &mut router, &mut fusion,
-            domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
+        for id in [name, tags] {
+            tree.request_widget_enabled(id, false).unwrap();
+        }
+        let settled = settle_test_widget_availability(&mut tree, &mut router, &mut fusion, domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
         assert!(settled.rejected.is_empty());
         let (disabled, labels) = render(&mut tree, &mut text, &domains, "disabled");
         assert_eq!(edge(&disabled, tags_rect)[0], edge(&disabled, name_rect)[0]);
@@ -1347,8 +1713,7 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             let tags = edge(&disabled, tags_rect);
             let name = edge(&disabled, name_rect);
             assert_eq!(&tags[..2], &name[..2], "disabled perimeter");
-            assert!(tags[2].iter().zip(name[2]).all(|(a, b)| a.abs_diff(b) <= 1),
-                "disabled interior allows one code value of R-012 physical-position dither");
+            assert!(tags[2].iter().zip(name[2]).all(|(a, b)| a.abs_diff(b) <= 1), "disabled interior allows one code value of R-012 physical-position dither");
         }
         assert!(!tree.node(tags).unwrap().widget.wants_scroll());
         assert!(labels.iter().any(|n| n.text == "Work"));
@@ -1364,37 +1729,33 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
 
 #[test]
 fn default_input_perimeters_real_metal() {
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("target/evidence/input-perimeters/{}", std::process::id()));
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/input-perimeters/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     let (width, height) = (324, 408);
     let mut measurements = Vec::new();
     for dark in [false, true] {
         for scale in [1.0_f32, 1.25, 2.0] {
             let theme = if dark { Theme::dark() } else { Theme::light() };
-            let (mut renderer, compositor, surface) =
-                setup_with_size_and_scale(width, height, scale).expect("native Metal");
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("native Metal");
             assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
             let physical_width = (width as f32 * scale) as usize;
             let physical_height = (height as f32 * scale) as usize;
             let mut tree = WidgetTree::new();
             let root = tree.create_root(
-                Box::new(Flex::column()
-                    .with_align_items(Alignment::Start)
-                    .with_spacing(12.0)
-                    .with_padding(EdgeInsets::new(12.25, 12.25, 12.25, 12.25))),
+                Box::new(
+                    Flex::column()
+                        .with_align_items(Alignment::Start)
+                        .with_spacing(12.0)
+                        .with_padding(EdgeInsets::new(12.25, 12.25, 12.25, 12.25)),
+                ),
                 None,
                 0,
             );
             let controls: [Box<dyn Widget>; 8] = [
                 Box::new(TextField::new().with_text("Name")),
                 Box::new(ComboBox::simple(vec!["Normal".into(), "High".into()])),
-                Box::new(DateTimePicker::new(DateTimeSelection::Date(
-                    DateValue::new(2026, 11, 30).unwrap(),
-                )).unwrap()),
-                Box::new(TagInput::new()
-                    .with_tag_creation(TagCreationMode::FreeFormOnly)
-                    .with_tag_validator(|_| false)),
+                Box::new(DateTimePicker::new(DateTimeSelection::Date(DateValue::new(2026, 11, 30).unwrap())).unwrap()),
+                Box::new(TagInput::new().with_tag_creation(TagCreationMode::FreeFormOnly).with_tag_validator(|_| false)),
                 Box::new(SpinBox::new().with_value(7)),
                 Box::new(TextArea::new().with_fixed_height(64.0).with_text("Notes")),
                 Box::new(DatePickerField::new()),
@@ -1406,11 +1767,16 @@ fn default_input_perimeters_real_metal() {
             let mut domains = InteractionDomains::new();
             let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
             let icons = builtin_registry();
-            let mut render = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine,
-                              domains: &InteractionDomains, stage: &str| {
+            let mut render = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &InteractionDomains, stage: &str| {
                 let frame = frames.frame_with_appearance(
-                    tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
-                    &theme, text, &icons, domains, WindowId::PRIMARY,
+                    tree,
+                    root,
+                    Constraints::tight(Size::new(width as f32, height as f32)),
+                    &theme,
+                    text,
+                    &icons,
+                    domains,
+                    WindowId::PRIMARY,
                 );
                 assert!(frame.scene_built);
                 if stage == "idle" {
@@ -1426,7 +1792,10 @@ fn default_input_perimeters_real_metal() {
                                     continuous_face |= n.rect.width >= width - 4.0 * one_px;
                                     None
                                 }
-                                SceneNode::BorderRect(_) => { separate_frames += 1; None }
+                                SceneNode::BorderRect(_) => {
+                                    separate_frames += 1;
+                                    None
+                                }
                                 _ => None,
                             };
                             if let Some(children) = children {
@@ -1440,8 +1809,7 @@ fn default_input_perimeters_real_metal() {
                     let spin = ids[4];
                     let owner = tree.widget_id_for_node(spin).unwrap();
                     let fragment = frames.local_fragment(owner).unwrap();
-                    let (continuous_face, separate_frames) = inspect(&fragment,
-                        tree.get_absolute_paint_rect(spin).unwrap().width, 1.0 / scale);
+                    let (continuous_face, separate_frames) = inspect(&fragment, tree.get_absolute_paint_rect(spin).unwrap().width, 1.0 / scale);
                     assert!(continuous_face, "one stock SpinBox gradient spans the complete body");
                     assert_eq!(separate_frames, 0, "no independently framed numeric compartment");
                 }
@@ -1482,8 +1850,12 @@ fn default_input_perimeters_real_metal() {
                 // R-012's bounded display-space dither depends on physical position.
                 assert!(name.iter().zip(choice).all(|(a, b)| a.abs_diff(*b) <= 1));
             }
-            let mut matching = vec![("date", date_rect, false), ("tags", tags_rect, false),
-                ("notes", notes_rect, true), ("time", time_rect, false)];
+            let mut matching = vec![
+                ("date", date_rect, false),
+                ("tags", tags_rect, false),
+                ("notes", notes_rect, true),
+                ("time", time_rect, false),
+            ];
             if !dark {
                 matching.push(("calendar", calendar_rect, false));
             }
@@ -1506,9 +1878,13 @@ fn default_input_perimeters_real_metal() {
                         let low = pixel(&idle, x, row.floor() as usize);
                         let high = pixel(&idle, x, row.ceil() as usize);
                         let actual = pixels[inset];
-                        assert!(actual.iter().zip(low.into_iter().zip(high)).all(|(a, (lo, hi))|
-                            *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1)),
-                            "{name} at {scale}x inset {inset}: {actual:?} vs {low:?}..{high:?}");
+                        assert!(
+                            actual
+                                .iter()
+                                .zip(low.into_iter().zip(high))
+                                .all(|(a, (lo, hi))| *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1)),
+                            "{name} at {scale}x inset {inset}: {actual:?} vs {low:?}..{high:?}"
+                        );
                     }
                 }
                 assert_ne!(pixel(&idle, px(rect.x), px(rect.y)), expected[0], "{name} corner");
@@ -1551,39 +1927,56 @@ fn default_input_perimeters_real_metal() {
             let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
             let mut router = EventRouter::new();
             let mut fusion = InputFusion::new();
-            let mut dispatch = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine,
-                                domains: &mut InteractionDomains, raw: RawInputEvent| {
-                dispatch_physical_raw(&mut app, tree, &mut router, domains.primary_state_mut(),
-                    &mut fusion, text, raw);
+            let mut dispatch = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, raw: RawInputEvent| {
+                dispatch_physical_raw(&mut app, tree, &mut router, domains.primary_state_mut(), &mut fusion, text, raw);
             };
             let key = |key_code, state| RawInputEvent::Key {
-                window_id: WindowId::PRIMARY, time: Instant::now(),
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
                 physical_key: match key_code {
                     KeyCode::Escape => PhysicalKeyCode::Escape,
                     _ => PhysicalKeyCode::Unknown,
                 },
                 key_code,
-                reservation: None, state, repeat: false, modifiers: Modifiers::default(),
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers: Modifiers::default(),
             };
-            for (id, rect, stage) in [(notes, notes_rect, "notes-capture"), (date, date_rect, "date-open"), (tags, tags_rect, "tag-validation")] {
+            for (id, rect, stage) in [
+                (notes, notes_rect, "notes-capture"),
+                (date, date_rect, "date-open"),
+                (tags, tags_rect, "tag-validation"),
+            ] {
                 for state in [RawButtonState::Pressed, RawButtonState::Released] {
-                    dispatch(&mut tree, &mut text, &mut domains, RawInputEvent::PointerButton {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
-                        button: PointerButton::Primary, state,
-                        position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5),
-                    });
+                    dispatch(
+                        &mut tree,
+                        &mut text,
+                        &mut domains,
+                        RawInputEvent::PointerButton {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            device: PointerDevice::Mouse,
+                            button: PointerButton::Primary,
+                            state,
+                            position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5),
+                        },
+                    );
                 }
-                assert_eq!(
-                    domains.primary_state().focus_manager.focused(),
-                    tree.widget_id_for_node(id),
-                    "{stage}",
-                );
+                assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(id), "{stage}",);
                 assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
                 if id == tags {
-                    dispatch(&mut tree, &mut text, &mut domains, RawInputEvent::TextInput {
-                        window_id: WindowId::PRIMARY, time: Instant::now(), text: "Rejected".into(),
-                        modifiers: Modifiers::default(),
-                    });
+                    dispatch(
+                        &mut tree,
+                        &mut text,
+                        &mut domains,
+                        RawInputEvent::TextInput {
+                            window_id: WindowId::PRIMARY,
+                            time:      Instant::now(),
+                            text:      "Rejected".into(),
+                            modifiers: Modifiers::default(),
+                        },
+                    );
                     for state in [KeyState::Down, KeyState::Up] {
                         dispatch(&mut tree, &mut text, &mut domains, key(KeyCode::Enter, state));
                     }
@@ -1591,8 +1984,15 @@ fn default_input_perimeters_real_metal() {
                 let active = render(&mut tree, &mut text, &domains, stage);
                 assert_ne!(active, idle);
                 if id == date {
-                    assert!(tree.node(id).unwrap().widget.as_any()
-                        .downcast_ref::<DateTimePicker>().unwrap().window_popup_open());
+                    assert!(
+                        tree.node(id)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<DateTimePicker>()
+                            .unwrap()
+                            .window_popup_open()
+                    );
                 } else {
                     let style = if id == tags {
                         theme.tag_input_chrome(ControlChromeState::Captured, true, true)
@@ -1601,11 +2001,7 @@ fn default_input_perimeters_real_metal() {
                     };
                     let border = style.chrome.border_color;
                     let expected = [border.r, border.g, border.b].map(|linear| {
-                        let srgb = if linear <= 0.003_130_8 {
-                            linear * 12.92
-                        } else {
-                            1.055 * linear.powf(1.0 / 2.4) - 0.055
-                        };
+                        let srgb = if linear <= 0.003_130_8 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
                         (255.0 * srgb).round() as u8
                     });
                     let actual = edge(&active, rect)[0];
@@ -1617,17 +2013,23 @@ fn default_input_perimeters_real_metal() {
                 if id == date {
                     let closed = render(&mut tree, &mut text, &domains, "date-closed");
                     assert_ne!(closed, active);
-                    assert!(!tree.node(date).unwrap().widget.as_any()
-                        .downcast_ref::<DateTimePicker>().unwrap().window_popup_open());
+                    assert!(
+                        !tree
+                            .node(date)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<DateTimePicker>()
+                            .unwrap()
+                            .window_popup_open()
+                    );
                 }
             }
             for id in &ids[..6] {
                 tree.request_widget_enabled(*id, false).unwrap();
             }
-            let report = settle_test_widget_availability(
-                &mut tree, &mut router, &mut fusion, domains.primary_state_mut(),
-                &mut BindingRegistry::new(), &mut text,
-            );
+            let report =
+                settle_test_widget_availability(&mut tree, &mut router, &mut fusion, domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
             assert!(report.rejected.is_empty());
             let disabled = render(&mut tree, &mut text, &domains, "disabled");
             let disabled_edge = edge(&disabled, name_rect);
@@ -1639,15 +2041,17 @@ fn default_input_perimeters_real_metal() {
                     // physical pixel is the adopted directional inner band,
                     // not a second copy of the old flat fallback's edge color.
                     let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
-                    let phase = (y - (px(rect.y) + 1) as f32)
-                        / (px(rect.bottom()) - px(rect.y) - 2) as f32;
-                    let row = (px(name_rect.y) + 1) as f32
-                        + phase * (px(name_rect.bottom()) - px(name_rect.y) - 2) as f32 - 0.5;
+                    let phase = (y - (px(rect.y) + 1) as f32) / (px(rect.bottom()) - px(rect.y) - 2) as f32;
+                    let row = (px(name_rect.y) + 1) as f32 + phase * (px(name_rect.bottom()) - px(name_rect.y) - 2) as f32 - 0.5;
                     let low = pixel(&disabled, px(name_rect.x) + 1, row.floor() as usize);
                     let high = pixel(&disabled, px(name_rect.x) + 1, row.ceil() as usize);
                     let actual = edge(&disabled, rect)[1];
-                    assert!(actual.iter().zip(low.into_iter().zip(high)).all(|(a, (lo, hi))|
-                        *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1)));
+                    assert!(
+                        actual
+                            .iter()
+                            .zip(low.into_iter().zip(high))
+                            .all(|(a, (lo, hi))| *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1))
+                    );
                     assert_ne!(actual, disabled_edge[0], "disabled stock inner band stays distinct");
                 }
             }

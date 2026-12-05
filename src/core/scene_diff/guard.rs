@@ -37,10 +37,7 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        CacheEntry, CacheEntryOwnership, CacheLifecyclePhase, DeltaReaction, SceneCache,
-        SceneCacheHandle, SceneDelta,
-    };
+    use super::super::{CacheEntry, CacheEntryOwnership, CacheLifecyclePhase, DeltaReaction, SceneCache, SceneCacheHandle, SceneDelta};
     use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
 
     // ========================================================================

@@ -8,8 +8,10 @@
 // - INV-ANCHOR-INV-3: No side effects
 // - INV-ANCHOR-INV-4: Idempotent
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState};
+use halcyon::core::{
+    math::{Point, Size},
+    scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState},
+};
 
 // =============================================================================
 // Test 1: Anchor Cleared When Predicate Matches
@@ -21,11 +23,7 @@ fn anchor_cleared_when_predicate_returns_true() {
     state.set_content_extent(Size::new(400.0, 2000.0));
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 100.0));
     state.set_anchor(anchor);
     assert!(state.anchor.is_some());
 
@@ -42,11 +40,7 @@ fn anchor_cleared_by_range_predicate() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Anchor at item 15
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(15),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(15), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     // Simulate trim of items 0-19 (20 items)
@@ -67,11 +61,7 @@ fn anchor_preserved_when_predicate_returns_false() {
     state.set_content_extent(Size::new(400.0, 2000.0));
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 10.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 10.0), Point::new(0.0, 50.0));
     state.set_anchor(anchor);
 
     // INV-ANCHOR-INV-2: Predicate returns false → preserved
@@ -91,11 +81,7 @@ fn anchor_preserved_by_range_predicate() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Anchor at item 50
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(50),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(50), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     // Simulate trim of items 0-19 (20 items)
@@ -121,21 +107,14 @@ fn offset_unchanged_when_anchor_cleared() {
 
     let offset_before = state.logical_offset;
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
     state.set_anchor(anchor);
 
     // INV-ANCHOR-INV-3: No offset mutation
     state.invalidate_anchor_if(|_| true);
 
     assert!(state.anchor.is_none());
-    assert_eq!(
-        state.logical_offset, offset_before,
-        "Offset must not change"
-    );
+    assert_eq!(state.logical_offset, offset_before, "Offset must not change");
 }
 
 #[test]
@@ -147,21 +126,14 @@ fn offset_unchanged_when_anchor_preserved() {
 
     let offset_before = state.logical_offset;
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
     state.set_anchor(anchor);
 
     // INV-ANCHOR-INV-3: No offset mutation even when anchor preserved
     state.invalidate_anchor_if(|_| false);
 
     assert!(state.anchor.is_some());
-    assert_eq!(
-        state.logical_offset, offset_before,
-        "Offset must not change"
-    );
+    assert_eq!(state.logical_offset, offset_before, "Offset must not change");
 }
 
 // =============================================================================
@@ -187,11 +159,7 @@ fn invalidation_does_not_invoke_resolver() {
     state.set_content_extent(Size::new(400.0, 2000.0));
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
     state.set_anchor(anchor);
 
     // INV-ANCHOR-INV-3: No resolver calls
@@ -246,10 +214,7 @@ fn predicate_not_called_when_no_anchor() {
     });
 
     // INV-ANCHOR-INV-4: Predicate should not be invoked when no anchor
-    assert!(
-        !called,
-        "Predicate should not be called when no anchor exists"
-    );
+    assert!(!called, "Predicate should not be called when no anchor exists");
 }
 
 // =============================================================================
@@ -268,11 +233,7 @@ fn trim_then_invalidate_removes_stale_anchor() {
     state.set_offset_y(50.0 * item_height);
 
     // Anchor on item 10 (above viewport)
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(10),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(10), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     // Trim top 20 items
@@ -302,11 +263,7 @@ fn trim_then_invalidate_preserves_valid_anchor() {
     state.set_offset_y(50.0 * item_height);
 
     // Anchor on item 50 (in viewport)
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(50),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(50), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     // Trim top 20 items
@@ -331,44 +288,28 @@ fn multiple_trims_with_progressive_invalidation() {
     state.set_offset_y(50.0 * item_height);
 
     // Anchor on item 35
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(35),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(35), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     // Trim 1: Remove items 0-9
     state.trim_content_top(10.0 * item_height);
     state.invalidate_anchor_if(|a| a.target_id.0 < 10);
-    assert!(
-        state.anchor.is_some(),
-        "Anchor at 35 should survive trim of 0-9"
-    );
+    assert!(state.anchor.is_some(), "Anchor at 35 should survive trim of 0-9");
 
     // Trim 2: Remove items 10-19 (now at logical 0-9)
     state.trim_content_top(10.0 * item_height);
     state.invalidate_anchor_if(|a| a.target_id.0 < 20);
-    assert!(
-        state.anchor.is_some(),
-        "Anchor at 35 should survive trim of 10-19"
-    );
+    assert!(state.anchor.is_some(), "Anchor at 35 should survive trim of 10-19");
 
     // Trim 3: Remove items 20-29
     state.trim_content_top(10.0 * item_height);
     state.invalidate_anchor_if(|a| a.target_id.0 < 30);
-    assert!(
-        state.anchor.is_some(),
-        "Anchor at 35 should survive trim of 20-29"
-    );
+    assert!(state.anchor.is_some(), "Anchor at 35 should survive trim of 20-29");
 
     // Trim 4: Remove items 30-39 (this includes item 35)
     state.trim_content_top(10.0 * item_height);
     state.invalidate_anchor_if(|a| a.target_id.0 < 40);
-    assert!(
-        state.anchor.is_none(),
-        "Anchor at 35 should be cleared after trim of 30-39"
-    );
+    assert!(state.anchor.is_none(), "Anchor at 35 should be cleared after trim of 30-39");
 }
 
 // =============================================================================
@@ -382,11 +323,7 @@ fn invalidate_with_complex_predicate() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Anchor with specific viewport offset
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(10.0, 20.0),
-        Point::new(30.0, 40.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(10.0, 20.0), Point::new(30.0, 40.0));
     state.set_anchor(anchor);
 
     // Complex predicate checking multiple fields
@@ -407,11 +344,7 @@ fn invalidate_preserves_geometry() {
     let viewport_before = state.viewport_extent;
     let max_before = state.max_scroll();
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     state.invalidate_anchor_if(|_| true);
@@ -428,11 +361,7 @@ fn idempotent_multiple_calls() {
     state.set_content_extent(Size::new(400.0, 2000.0));
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
     state.set_anchor(anchor);
 
     // First call clears

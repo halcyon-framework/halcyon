@@ -6,10 +6,9 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use crate::core::math::RectF;
-use crate::widgets::tabular_view::{
-    BodyDomain, Column, ColumnGeometryTable, ColumnModel, EditIntent, FocusIntent, GeometryView,
-    RowId, RowModel, TabularIntent,
+use crate::{
+    core::math::RectF,
+    widgets::tabular_view::{BodyDomain, Column, ColumnGeometryTable, ColumnModel, EditIntent, FocusIntent, GeometryView, RowId, RowModel, TabularIntent},
 };
 
 fn setup_geometry() -> ColumnGeometryTable {
@@ -132,10 +131,7 @@ fn test_intent_emission_edit() {
     let col_id = crate::widgets::tabular_view::ColumnId::new();
 
     let intent = body.request_begin_edit(row_id, col_id);
-    assert!(matches!(
-        intent,
-        TabularIntent::Edit(EditIntent::RequestBeginEdit { .. })
-    ));
+    assert!(matches!(intent, TabularIntent::Edit(EditIntent::RequestBeginEdit { .. })));
 }
 
 #[test]
@@ -145,24 +141,15 @@ fn test_intent_emission_focus() {
     let col_id = crate::widgets::tabular_view::ColumnId::new();
 
     let intent = body.request_focus(row_id, col_id);
-    assert!(matches!(
-        intent,
-        TabularIntent::Focus(FocusIntent::RequestFocus { .. })
-    ));
+    assert!(matches!(intent, TabularIntent::Focus(FocusIntent::RequestFocus { .. })));
 }
 
 #[test]
 fn test_intent_emission_navigate() {
     let body = BodyDomain::new();
 
-    let intent = body.request_navigate(
-        None,
-        crate::widgets::tabular_view::NavigationDirection::Down,
-    );
-    assert!(matches!(
-        intent,
-        TabularIntent::Focus(FocusIntent::RequestNavigate { .. })
-    ));
+    let intent = body.request_navigate(None, crate::widgets::tabular_view::NavigationDirection::Down);
+    assert!(matches!(intent, TabularIntent::Focus(FocusIntent::RequestNavigate { .. })));
 }
 
 #[test]
@@ -170,10 +157,7 @@ fn test_intent_emission_clear_focus() {
     let body = BodyDomain::new();
 
     let intent = body.request_clear_focus();
-    assert!(matches!(
-        intent,
-        TabularIntent::Focus(FocusIntent::RequestClearFocus)
-    ));
+    assert!(matches!(intent, TabularIntent::Focus(FocusIntent::RequestClearFocus)));
 }
 
 #[test]

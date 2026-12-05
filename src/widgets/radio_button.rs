@@ -2,19 +2,23 @@
 // SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Pure stateless view over RadioGroupState. No behavior, no input, no reducer logic.
 
-use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, RoundedCorners};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        animation::{Animation, AnimationSample, Easing, TransitionHandle},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{LAYER_CONTENT, RoundedCorners},
+        style::{BorderStyle, DecorationStack, DecorationState},
+        text_engine::compute_control_text_baseline_y,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::{
+        checkbox::paint_binary_indicator,
+        radio_group::{RadioGroupState, RadioId},
+    },
 };
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::checkbox::paint_binary_indicator;
-use crate::widgets::radio_group::{RadioGroupState, RadioId};
 
 // ============================================================================
 // Projected State (SPEC-HAL-131 Stage 1)
@@ -25,9 +29,9 @@ use crate::widgets::radio_group::{RadioGroupState, RadioId};
 /// This is a pure derivation from RadioGroupState — no persistent storage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadioButtonState {
-    pub checked: bool,
-    pub focused: bool,
-    pub active: bool,
+    pub checked:  bool,
+    pub focused:  bool,
+    pub active:   bool,
     pub disabled: bool,
 }
 
@@ -43,13 +47,13 @@ pub struct RadioButtonState {
 ///
 /// SPEC-HAL-208: Label is owned directly by this widget (INV-A1).
 pub struct RadioButton {
-    internal_id: WidgetInternalId,
-    id: RadioId,
+    internal_id:    WidgetInternalId,
+    id:             RadioId,
     /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only.
-    label: Option<String>,
-    hover_t: f32,
-    hover_target: f32,
-    hover_anim: Option<TransitionHandle>,
+    label:          Option<String>,
+    hover_t:        f32,
+    hover_target:   f32,
+    hover_anim:     Option<TransitionHandle>,
     hover_retiring: Option<TransitionHandle>,
 }
 
@@ -120,10 +124,7 @@ impl RadioButton {
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
         if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
             self.hover_anim = cx.start_animation(Animation {
@@ -144,21 +145,14 @@ impl RadioButton {
 
 pub(crate) fn project_radio_button(id: RadioId, group: &RadioGroupState) -> RadioButtonState {
     RadioButtonState {
-        checked: group.selected == Some(id),
-        focused: group.focused == Some(id),
-        active: group.active == Some(id),
+        checked:  group.selected == Some(id),
+        focused:  group.focused == Some(id),
+        active:   group.active == Some(id),
         disabled: group.disabled,
     }
 }
 
-pub(crate) fn paint_radio_button(
-    cx: &mut PaintContext,
-    rect: RectF,
-    label: Option<&str>,
-    state: &RadioButtonState,
-    hover_t: f32,
-    _focus_t: f32,
-) {
+pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Option<&str>, state: &RadioButtonState, hover_t: f32, _focus_t: f32) {
     let theme = cx.theme;
     let geom = &theme.geometry.checkbox; // Reuse checkbox geometry for radio
 
@@ -175,11 +169,7 @@ pub(crate) fn paint_radio_button(
     } else if state.active || focused {
         (theme.colors.surfaces.content, theme.colors.borders.focus)
     } else {
-        let hover_border = theme
-            .colors
-            .borders
-            .default
-            .lerp(theme.colors.borders.focus, hover_t);
+        let hover_border = theme.colors.borders.default.lerp(theme.colors.borders.focus, hover_t);
         (theme.colors.surfaces.content, hover_border)
     };
 
@@ -204,21 +194,15 @@ pub(crate) fn paint_radio_button(
         cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
         paint_binary_indicator(cx, circle_rect, outer_radius, &recipe, LAYER_CONTENT + 1);
         if stock_focus && focused && !cx.has_capture() {
-            cx.paint_control_focus(
-                circle_rect, outer_radius, geom.checkmark_inset, false, LAYER_CONTENT + 5,
-            );
+            cx.paint_control_focus(circle_rect, outer_radius, geom.checkmark_inset, false, LAYER_CONTENT + 5);
         }
     } else {
         // The existing circle border carries the qualified indicator tint.
-        let stack = DecorationStack::background(bg_color, outer_radius).with_border(BorderStyle::new(
-            border_thickness,
-            border_color,
-            outer_radius,
-        ));
+        let stack = DecorationStack::background(bg_color, outer_radius).with_border(BorderStyle::new(border_thickness, border_color, outer_radius));
         let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
+            focused:    false,
+            focus_t:    0.0,
+            hover_t:    0.0,
             draw_hover: false,
         };
         stack.paint(cx.scene, circle_rect, deco_state, LAYER_CONTENT);
@@ -226,32 +210,18 @@ pub(crate) fn paint_radio_button(
 
     // Draw selection dot if checked (widget-specific glyph)
     if state.checked {
-        let dot_color = if state.disabled {
-            theme.colors.typography.muted
-        } else {
-            theme.colors.accents.primary
-        };
+        let dot_color = if state.disabled { theme.colors.typography.muted } else { theme.colors.accents.primary };
 
         let inset = geom.checkmark_inset;
         let dot_size = circle_size - inset - inset;
-        let dot_rect = RectF::new(
-            circle_rect.x + inset,
-            circle_rect.y + inset,
-            dot_size,
-            dot_size,
-        );
+        let dot_rect = RectF::new(circle_rect.x + inset, circle_rect.y + inset, dot_size, dot_size);
         let dot_radius = dot_size * geom.checkmark_leg_ratio;
         if mechanical {
             let dot = theme.radio_dot(state.disabled);
             cx.scene.push_gradient_rect(dot_rect, dot_radius, &dot, LAYER_CONTENT + 4, None);
         } else {
-            cx.scene.push_rounded_rect(
-                dot_rect,
-                dot_color,
-                RoundedCorners::uniform(dot_radius),
-                LAYER_CONTENT + 2,
-                None,
-            );
+            cx.scene
+                .push_rounded_rect(dot_rect, dot_color, RoundedCorners::uniform(dot_radius), LAYER_CONTENT + 2, None);
         }
     }
 
@@ -264,28 +234,11 @@ pub(crate) fn paint_radio_button(
 
         // SPEC-HAL-092/208 INV-B3: Baseline-aligned label text
         let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y
-            + compute_control_text_baseline_y(
-                rect.height,
-                metrics.ascent,
-                metrics.descent,
-                theme.typography.baseline_offset,
-            );
+        let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
         let label_y = baseline_y - metrics.ascent;
 
-        let text_color = if state.disabled {
-            theme.colors.typography.muted
-        } else {
-            theme.colors.typography.primary
-        };
-        cx.text_engine.draw(
-            &run,
-            label_x,
-            label_y,
-            text_color,
-            LAYER_CONTENT + 2,
-            cx.scene,
-        );
+        let text_color = if state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+        cx.text_engine.draw(&run, label_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
     }
 }
 
@@ -305,12 +258,7 @@ impl WidgetDowncast for RadioButton {
 }
 
 impl Widget for RadioButton {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Height = control_height for consistent alignment with TextField/SpinBox/etc.
         let width = constraints.max_width;
         let height = cx.theme.geometry.text_field.height;
@@ -321,9 +269,9 @@ impl Widget for RadioButton {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Default paint without group state — paint as unchecked, unfocused, inactive, enabled
         let default_state = RadioButtonState {
-            checked: false,
-            focused: false,
-            active: false,
+            checked:  false,
+            focused:  false,
+            active:   false,
             disabled: false,
         };
         self.paint_projected(cx, rect, &default_state);
@@ -416,15 +364,19 @@ impl Widget for RadioButton {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::core::animation::{AnimationContext, Timeline};
-    use crate::core::event::KeyboardAuthorityMode;
-    use crate::core::icon::IconRegistry;
-    use crate::core::rect_authority::{PaintAuthorityGuard, UpdateAuthorityGuard};
-    use crate::core::scene::{SceneBuilder, SceneNode};
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::utils::id::TreeWidgetId;
+    use crate::{
+        core::{
+            animation::{AnimationContext, Timeline},
+            event::KeyboardAuthorityMode,
+            icon::IconRegistry,
+            rect_authority::{PaintAuthorityGuard, UpdateAuthorityGuard},
+            scene::{SceneBuilder, SceneNode},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        utils::id::TreeWidgetId,
+    };
 
     pub(crate) fn radio_event(timeline: Option<&mut Timeline>) -> EventContext<'_> {
         EventContext::new(
@@ -440,11 +392,7 @@ pub(crate) mod tests {
         )
     }
 
-    pub(crate) fn radio_paint(
-        timeline: &Timeline,
-        theme: &Theme,
-        paint: impl FnOnce(&mut PaintContext),
-    ) -> Vec<SceneNode> {
+    pub(crate) fn radio_paint(timeline: &Timeline, theme: &Theme, paint: impl FnOnce(&mut PaintContext)) -> Vec<SceneNode> {
         let tree = WidgetTree::new();
         let mut scene = SceneBuilder::new();
         let mut text = FontManagerTextEngine::new();
@@ -491,10 +439,7 @@ pub(crate) mod tests {
         let handle = button.hover_anim.unwrap();
         assert!(button.needs_update());
         assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Active(0.0));
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
         assert_eq!(button.hover_t, 0.0);
 
         timeline.update(0.04).unwrap();
@@ -502,15 +447,9 @@ pub(crate) mod tests {
             panic!()
         };
         assert!(value > 0.0 && value < 1.0);
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (true, false, false)
-        );
+        assert_eq!(update(&mut button, Some(&mut timeline)), (true, false, false));
         assert_eq!(button.hover_t, value);
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
 
         timeline.update(0.06).unwrap();
         let theme = Theme::default();
@@ -518,11 +457,7 @@ pub(crate) mod tests {
         for _ in 0..2 {
             radio_paint(&timeline, &theme, |cx| {
                 button.paint(cx, RectF::new(0.0, 0.0, 100.0, 24.0), &[]);
-                button.paint_with_group(
-                    cx,
-                    RectF::new(0.0, 30.0, 100.0, 24.0),
-                    &RadioGroupState::default(),
-                );
+                button.paint_with_group(cx, RectF::new(0.0, 30.0, 100.0, 24.0), &RadioGroupState::default());
             });
             assert_eq!(button.hover_t, value);
             assert_eq!(button.hover_anim, Some(handle));
@@ -533,29 +468,14 @@ pub(crate) mod tests {
         let replacement = button.hover_anim.unwrap();
         assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Cancelled);
         assert_ne!(replacement, handle);
-        assert_eq!(
-            timeline.sample::<f32>(replacement),
-            AnimationSample::Active(value)
-        );
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
+        assert_eq!(timeline.sample::<f32>(replacement), AnimationSample::Active(value));
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
         timeline.update(0.15).unwrap();
-        assert_eq!(
-            timeline.sample::<f32>(replacement),
-            AnimationSample::Completed(0.0)
-        );
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (true, false, false)
-        );
+        assert_eq!(timeline.sample::<f32>(replacement), AnimationSample::Completed(0.0));
+        assert_eq!(update(&mut button, Some(&mut timeline)), (true, false, false));
         assert_eq!(button.hover_t, 0.0);
         assert!(!button.needs_update());
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
     }
 
     #[test]
@@ -568,10 +488,7 @@ pub(crate) mod tests {
         update(&mut button, Some(&mut timeline));
         let value = button.hover_t;
         timeline.cancel(button.hover_anim.unwrap());
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
         assert_eq!(button.hover_t, value);
         assert!(!button.needs_update());
 
@@ -580,44 +497,23 @@ pub(crate) mod tests {
         timeline.update(0.13).unwrap();
         timeline.update(0.14).unwrap();
         assert_eq!(timeline.sample::<f32>(missed), AnimationSample::Missing);
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (true, false, false)
-        );
+        assert_eq!(update(&mut button, Some(&mut timeline)), (true, false, false));
         assert_eq!(button.hover_t, 1.0);
         assert!(!button.needs_update());
 
         button.on_hover_leave(&mut radio_event(Some(&mut timeline)));
         let unavailable = button.hover_anim.unwrap();
-        assert_eq!(
-            timeline.sample::<f32>(unavailable),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(timeline.sample::<f32>(unavailable), AnimationSample::Active(1.0));
         assert_eq!(update(&mut button, None), (true, false, false));
         assert_eq!(button.hover_t, 0.0);
-        assert_eq!(
-            timeline.sample::<f32>(unavailable),
-            AnimationSample::Active(1.0)
-        );
-        assert!(
-            button.needs_update(),
-            "unavailable Update must retain custody while the admitted Timeline ID is still Active"
-        );
+        assert_eq!(timeline.sample::<f32>(unavailable), AnimationSample::Active(1.0));
+        assert!(button.needs_update(), "unavailable Update must retain custody while the admitted Timeline ID is still Active");
         assert_eq!(update(&mut button, None), (false, false, false));
         assert!(button.needs_update());
         assert_eq!(button.hover_t, 0.0);
-        assert_eq!(
-            timeline.sample::<f32>(unavailable),
-            AnimationSample::Active(1.0)
-        );
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
-        assert_eq!(
-            timeline.sample::<f32>(unavailable),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(timeline.sample::<f32>(unavailable), AnimationSample::Active(1.0));
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
+        assert_eq!(timeline.sample::<f32>(unavailable), AnimationSample::Cancelled);
         assert!(!button.needs_update());
 
         button.on_hover_enter(&mut radio_event(None));
@@ -635,43 +531,22 @@ pub(crate) mod tests {
         button.on_hover_enter(&mut radio_event(None));
         assert_eq!(button.hover_t, 1.0);
         assert_eq!(update(&mut button, None), (false, false, false));
-        assert_eq!(
-            timeline.sample::<f32>(event_retiring),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(timeline.sample::<f32>(event_retiring), AnimationSample::Active(1.0));
         assert!(button.needs_update());
         button.on_hover_leave(&mut radio_event(Some(&mut timeline)));
         let replacement = button.hover_anim.unwrap();
         assert_ne!(replacement, event_retiring);
-        assert_eq!(
-            timeline.sample::<f32>(event_retiring),
-            AnimationSample::Cancelled
-        );
-        assert_eq!(
-            timeline.sample::<f32>(replacement),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(timeline.sample::<f32>(event_retiring), AnimationSample::Cancelled);
+        assert_eq!(timeline.sample::<f32>(replacement), AnimationSample::Active(1.0));
         assert_eq!(update(&mut button, None), (true, false, false));
         assert_eq!(button.hover_t, 0.0);
         assert!(button.needs_update());
-        assert_eq!(
-            timeline.sample::<f32>(replacement),
-            AnimationSample::Active(1.0)
-        );
-        assert_eq!(
-            update(&mut button, Some(&mut timeline)),
-            (false, false, false)
-        );
-        assert_eq!(
-            timeline.sample::<f32>(replacement),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(timeline.sample::<f32>(replacement), AnimationSample::Active(1.0));
+        assert_eq!(update(&mut button, Some(&mut timeline)), (false, false, false));
+        assert_eq!(timeline.sample::<f32>(replacement), AnimationSample::Cancelled);
         assert!(!button.needs_update());
         button.on_unmount();
-        assert_eq!(
-            (button.hover_t, button.hover_target, button.hover_anim),
-            (0.0, 0.0, None)
-        );
+        assert_eq!((button.hover_t, button.hover_target, button.hover_anim), (0.0, 0.0, None));
         button.on_mount();
         assert!(!button.needs_update());
     }
@@ -704,17 +579,13 @@ pub(crate) mod tests {
             };
             assert_eq!(button.project(&group), project_radio_button(id, &group));
             let snapshot = group.clone();
-            let nodes = radio_paint(&timeline, &theme, |cx| {
-                button.paint_with_group(cx, rect, &group)
-            });
+            let nodes = radio_paint(&timeline, &theme, |cx| button.paint_with_group(cx, rect, &group));
             assert_eq!(group, snapshot);
             assert_eq!(button.label(), label);
             let size = theme.geometry.checkbox.size;
             let circle = RectF::new(rect.x, rect.y + (rect.height - size) / 2.0, size, size);
             for stock in &stock_palettes {
-                let stock_nodes = radio_paint(&timeline, stock, |cx| {
-                    button.paint_with_group(cx, rect, &group)
-                });
+                let stock_nodes = radio_paint(&timeline, stock, |cx| button.paint_with_group(cx, rect, &group));
                 let edge_color = match (stock.is_dark(), disabled) {
                     (true, true) => 0x303436,
                     (true, false) => 0x151718,
@@ -725,44 +596,38 @@ pub(crate) mod tests {
                     if edge.rect == circle && edge.radius == radius
                         && edge.color == crate::core::paint::Color::from_hex(edge_color).into())));
                 let inset = stock.geometry.checkbox.checkmark_inset;
-                let dots = stock_nodes.iter().filter_map(|node| match node {
-                    SceneNode::GradientRect(dot) if dot.z_index == LAYER_CONTENT + 4 => Some(dot),
-                    _ => None,
-                }).collect::<Vec<_>>();
+                let dots = stock_nodes
+                    .iter()
+                    .filter_map(|node| match node {
+                        SceneNode::GradientRect(dot) if dot.z_index == LAYER_CONTENT + 4 => Some(dot),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
                 assert_eq!(dots.len(), usize::from(checked));
                 if let Some(dot) = dots.first() {
                     assert_eq!(dot.rect, RectF::new(circle.x + inset, circle.y + inset, size - 2.0 * inset, size - 2.0 * inset));
-                    assert_eq!(dot.gradient.stops[1].color, if disabled {
-                        stock.colors.typography.muted
-                    } else {
-                        crate::core::paint::Color::from_hex(if stock.is_dark() { 0x2c638d } else { 0x2787cd })
-                    });
+                    assert_eq!(
+                        dot.gradient.stops[1].color,
+                        if disabled {
+                            stock.colors.typography.muted
+                        } else {
+                            crate::core::paint::Color::from_hex(if stock.is_dark() { 0x2c638d } else { 0x2787cd })
+                        }
+                    );
                 }
                 assert!(!stock_nodes.iter().any(|node| matches!(node, SceneNode::BorderRect(_))));
             }
-            let SceneNode::RoundedRect(border) = &nodes[0] else {
-                panic!()
-            };
+            let SceneNode::RoundedRect(border) = &nodes[0] else { panic!() };
             assert_eq!(border.rect, circle);
             assert_eq!(border.z_index, 2);
             assert_eq!(border.color, theme.colors.borders.default.into());
-            assert_eq!(
-                border.radius,
-                size * theme.geometry.checkbox.checkmark_leg_ratio
-            );
-            let SceneNode::RoundedRect(fill) = &nodes[1] else {
-                panic!()
-            };
+            assert_eq!(border.radius, size * theme.geometry.checkbox.checkmark_leg_ratio);
+            let SceneNode::RoundedRect(fill) = &nodes[1] else { panic!() };
             assert_eq!(fill.z_index, 2);
             let thickness = theme.geometry.checkbox.border_thickness;
             assert_eq!(
                 fill.rect,
-                RectF::new(
-                    circle.x + thickness,
-                    circle.y + thickness,
-                    (size - 2.0 * thickness).max(0.0),
-                    (size - 2.0 * thickness).max(0.0),
-                )
+                RectF::new(circle.x + thickness, circle.y + thickness, (size - 2.0 * thickness).max(0.0), (size - 2.0 * thickness).max(0.0),)
             );
             assert_eq!(fill.color, theme.colors.surfaces.content.into());
             let dots: Vec<_> = nodes
@@ -775,40 +640,17 @@ pub(crate) mod tests {
             assert_eq!(dots.len(), usize::from(checked));
             if let Some(dot) = dots.first() {
                 let inset = theme.geometry.checkbox.checkmark_inset;
-                assert_eq!(
-                    dot.rect,
-                    RectF::new(
-                        circle.x + inset,
-                        circle.y + inset,
-                        size - 2.0 * inset,
-                        size - 2.0 * inset
-                    )
-                );
-                assert_eq!(
-                    dot.color,
-                    if disabled {
-                        theme.colors.typography.muted
-                    } else {
-                        theme.colors.accents.primary
-                    }
-                    .into()
-                );
+                assert_eq!(dot.rect, RectF::new(circle.x + inset, circle.y + inset, size - 2.0 * inset, size - 2.0 * inset));
+                assert_eq!(dot.color, if disabled { theme.colors.typography.muted } else { theme.colors.accents.primary }.into());
             }
             let focus: Vec<_> = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border)
-                        if border.z_index == crate::core::paint::LAYER_FOCUS =>
-                    {
-                        Some(border)
-                    }
+                    SceneNode::BorderRect(border) if border.z_index == crate::core::paint::LAYER_FOCUS => Some(border),
                     _ => None,
                 })
                 .collect();
-            assert!(
-                focus.is_empty(),
-                "projected member focus requires a current framework owner"
-            );
+            assert!(focus.is_empty(), "projected member focus requires a current framework owner");
             if let Some(label) = label.filter(|label| !label.is_empty()) {
                 let text = nodes
                     .iter()
@@ -818,10 +660,7 @@ pub(crate) mod tests {
                     })
                     .unwrap();
                 assert_eq!(text.text, label);
-                assert_eq!(
-                    text.position.x,
-                    rect.x + size + theme.geometry.checkbox.label_gap
-                );
+                assert_eq!(text.position.x, rect.x + size + theme.geometry.checkbox.label_gap);
                 assert_eq!(text.z_index, LAYER_CONTENT + 2);
             } else if label.is_none() {
                 assert!(!nodes.iter().any(|node| matches!(node, SceneNode::Text(_))));

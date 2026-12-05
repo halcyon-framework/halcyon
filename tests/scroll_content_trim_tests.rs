@@ -12,8 +12,10 @@
 // - INV-SCROLL-TRIM-5: Geometry correctness
 // - INV-SCROLL-TRIM-6: No hidden side effects
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState};
+use halcyon::core::{
+    math::{Point, Size},
+    scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState},
+};
 
 // =============================================================================
 // Test 1: Top Trim - Offset Compensation
@@ -33,11 +35,7 @@ fn trim_top_offset_compensation_basic() {
     state.trim_content_top(100.0);
 
     // INV-SCROLL-TRIM-2: Offset decreased by delta
-    assert_eq!(
-        state.logical_offset.y,
-        offset_before - 100.0,
-        "Offset must decrease by trim delta"
-    );
+    assert_eq!(state.logical_offset.y, offset_before - 100.0, "Offset must decrease by trim delta");
 
     // INV-SCROLL-TRIM-5: Content extent shrinks
     assert_eq!(state.content_extent.height, 900.0);
@@ -173,10 +171,7 @@ fn trim_top_viewport_stable_when_off_screen() {
     let new_item_content_y = item_content_y - trim_amount;
     let visual_after = new_item_content_y - state.logical_offset.y;
 
-    assert_eq!(
-        visual_before, visual_after,
-        "INV-SCROLL-TRIM-3: Visual position must be stable"
-    );
+    assert_eq!(visual_before, visual_after, "INV-SCROLL-TRIM-3: Visual position must be stable");
 }
 
 #[test]
@@ -217,10 +212,7 @@ struct TestAnchorResolver {
 
 impl AnchorResolver for TestAnchorResolver {
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
-        self.positions
-            .iter()
-            .find(|(id, _)| *id == anchor.target_id)
-            .map(|(_, pos)| *pos)
+        self.positions.iter().find(|(id, _)| *id == anchor.target_id).map(|(_, pos)| *pos)
     }
 
     fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
@@ -235,11 +227,7 @@ fn trim_top_preserves_anchor_identity() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Set anchor to item in viewport
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
     state.set_anchor(anchor);
 
     // Trim content from top (above anchor)
@@ -257,11 +245,7 @@ fn trim_bottom_preserves_anchor_identity() {
     state.set_viewport_extent(Size::new(400.0, 200.0));
 
     // Set anchor
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(99),
-        Point::new(0.0, 10.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(99), Point::new(0.0, 10.0), Point::new(0.0, 100.0));
     state.set_anchor(anchor);
 
     // Trim content from bottom
@@ -285,11 +269,7 @@ fn trim_does_not_trigger_anchor_resolution() {
     let offset_before = state.logical_offset.y;
 
     // Set anchor (but don't resolve)
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(77),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 25.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(77), Point::new(0.0, 0.0), Point::new(0.0, 25.0));
     state.set_anchor(anchor);
 
     // Trim operations
@@ -327,10 +307,7 @@ fn trim_top_geometry_updates_immediately() {
 
     // Thumb fraction changes (viewport same, content smaller)
     let (_, thumb_after) = state.thumb_fraction();
-    assert!(
-        thumb_after > thumb_before,
-        "Thumb should grow when content shrinks"
-    );
+    assert!(thumb_after > thumb_before, "Thumb should grow when content shrinks");
 }
 
 #[test]
@@ -370,12 +347,7 @@ fn trim_scrollbar_fraction_correct() {
     // fraction = 200/600 = 0.333...
     let (_, frac_after) = state.scroll_fraction();
     let expected = 200.0 / 600.0;
-    assert!(
-        (frac_after - expected).abs() < 0.01,
-        "Expected {}, got {}",
-        expected,
-        frac_after
-    );
+    assert!((frac_after - expected).abs() < 0.01, "Expected {}, got {}", expected, frac_after);
 }
 
 // =============================================================================
@@ -574,9 +546,10 @@ fn prepend_then_trim_top_roundtrip() {
 
 #[test]
 fn scroll_area_forwards_trim_top() {
-    use halcyon::core::math::Size;
-    use halcyon::core::widget_tree::NodeId;
-    use halcyon::widgets::scroll_area::ScrollArea;
+    use halcyon::{
+        core::{math::Size, widget_tree::NodeId},
+        widgets::scroll_area::ScrollArea,
+    };
 
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);
@@ -595,9 +568,10 @@ fn scroll_area_forwards_trim_top() {
 
 #[test]
 fn scroll_area_forwards_trim_bottom() {
-    use halcyon::core::math::Size;
-    use halcyon::core::widget_tree::NodeId;
-    use halcyon::widgets::scroll_area::ScrollArea;
+    use halcyon::{
+        core::{math::Size, widget_tree::NodeId},
+        widgets::scroll_area::ScrollArea,
+    };
 
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);

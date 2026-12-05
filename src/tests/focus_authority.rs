@@ -1,11 +1,14 @@
-use crate::compositor::{Compositor, SceneKey, SurfaceId};
-use crate::core::event::{FocusManager, InteractionDomainId, InteractionDomains, WindowId};
-use crate::core::focus_authority::{
-    FocusAuthorityError, FocusDomainAddition, FocusDomainId, FocusResolver,
-    FocusTargetRegistration, InteractionDomainTransitionCapability,
+use crate::{
+    compositor::{Compositor, SceneKey, SurfaceId},
+    core::{
+        event::{FocusManager, InteractionDomainId, InteractionDomains, WindowId},
+        focus_authority::{
+            FocusAuthorityError, FocusDomainAddition, FocusDomainId, FocusResolver, FocusTargetRegistration, InteractionDomainTransitionCapability,
+        },
+        math::RectF,
+    },
+    utils::id::TreeWidgetId,
 };
-use crate::core::math::RectF;
-use crate::utils::id::TreeWidgetId;
 
 fn domain(id: u64) -> FocusDomainId {
     FocusDomainId(id)
@@ -16,50 +19,27 @@ fn target(id: u64) -> TreeWidgetId {
 }
 
 fn capability(manager: &FocusManager, generation: u64) -> InteractionDomainTransitionCapability {
-    InteractionDomainTransitionCapability::issue(manager.interaction_domain_id(), generation)
-        .unwrap()
+    InteractionDomainTransitionCapability::issue(manager.interaction_domain_id(), generation).unwrap()
 }
 
-fn install_domains(
-    manager: &mut FocusManager,
-    additions: &[FocusDomainAddition],
-    replacement: Option<FocusDomainId>,
-    generation: u64,
-) {
+fn install_domains(manager: &mut FocusManager, additions: &[FocusDomainAddition], replacement: Option<FocusDomainId>, generation: u64) {
     let resolver = FocusResolver::new();
     let capability = capability(manager, generation);
     let prepared = resolver
-        .prepare_focus_domain_graph_mutation(
-            &capability,
-            manager,
-            additions,
-            &[],
-            Vec::new(),
-            replacement,
-        )
+        .prepare_focus_domain_graph_mutation(&capability, manager, additions, &[], Vec::new(), replacement)
         .unwrap();
     resolver.commit_focus_domain_graph_mutation(&capability, prepared);
 }
 
-fn register_targets(
-    manager: &mut FocusManager,
-    additions: &[FocusTargetRegistration],
-    generation: u64,
-) {
+fn register_targets(manager: &mut FocusManager, additions: &[FocusTargetRegistration], generation: u64) {
     let resolver = FocusResolver::new();
     let capability = capability(manager, generation);
-    let prepared = resolver
-        .prepare_focus_target_mutation(&capability, manager, additions, &[])
-        .unwrap();
+    let prepared = resolver.prepare_focus_target_mutation(&capability, manager, additions, &[]).unwrap();
     resolver.commit_focus_target_mutation(&capability, prepared);
 }
 
 fn surface(compositor: &mut Compositor, key: u64) -> SurfaceId {
-    compositor.create_surface(
-        key as i32,
-        RectF::new(0.0, 0.0, 100.0, 100.0),
-        SceneKey::new(key),
-    )
+    compositor.create_surface(key as i32, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::new(key))
 }
 
 #[test]
@@ -68,34 +48,17 @@ fn interaction_domain_state_constructs_focus_manager_for_its_actual_domain() {
     let assigned = domains.register_window(WindowId(42));
 
     assert_ne!(assigned, InteractionDomainId::PRIMARY);
-    assert_eq!(
-        domains
-            .state(assigned)
-            .unwrap()
-            .focus_manager
-            .interaction_domain_id(),
-        assigned
-    );
+    assert_eq!(domains.state(assigned).unwrap().focus_manager.interaction_domain_id(), assigned);
 }
 
 #[test]
 fn batch_graph_preparation_is_abortable_and_admits_parent_before_child_atomically() {
     let resolver = FocusResolver::new();
     let mut manager = FocusManager::new();
-    let additions = [
-        FocusDomainAddition::new(domain(1), None),
-        FocusDomainAddition::new(domain(2), Some(domain(1))),
-    ];
+    let additions = [FocusDomainAddition::new(domain(1), None), FocusDomainAddition::new(domain(2), Some(domain(1)))];
     let capability = capability(&manager, 1);
     let prepared = resolver
-        .prepare_focus_domain_graph_mutation(
-            &capability,
-            &mut manager,
-            &additions,
-            &[],
-            Vec::new(),
-            Some(domain(2)),
-        )
+        .prepare_focus_domain_graph_mutation(&capability, &mut manager, &additions, &[], Vec::new(), Some(domain(2)))
         .unwrap();
     let testimony = prepared.testimony();
     assert_eq!(testimony.additions(), &[domain(1), domain(2)]);
@@ -109,22 +72,12 @@ fn batch_graph_preparation_is_abortable_and_admits_parent_before_child_atomicall
 
     let capability = self::capability(&manager, 2);
     let prepared = resolver
-        .prepare_focus_domain_graph_mutation(
-            &capability,
-            &mut manager,
-            &additions,
-            &[],
-            Vec::new(),
-            Some(domain(2)),
-        )
+        .prepare_focus_domain_graph_mutation(&capability, &mut manager, &additions, &[], Vec::new(), Some(domain(2)))
         .unwrap();
     resolver.commit_focus_domain_graph_mutation(&capability, prepared);
 
     assert_eq!(manager.focus_domain_count(), 2);
-    assert_eq!(
-        manager.focus_domain_parent(domain(2)),
-        Some(Some(domain(1)))
-    );
+    assert_eq!(manager.focus_domain_parent(domain(2)), Some(Some(domain(1))));
     assert_eq!(manager.active_focus_domain(), Some(domain(2)));
     assert_eq!(manager.focused(), None);
 }
@@ -133,15 +86,7 @@ fn batch_graph_preparation_is_abortable_and_admits_parent_before_child_atomicall
 fn graph_mutation_rejects_partial_subtree_removal_and_swaps_complete_trees() {
     let resolver = FocusResolver::new();
     let mut manager = FocusManager::new();
-    install_domains(
-        &mut manager,
-        &[
-            FocusDomainAddition::new(domain(1), None),
-            FocusDomainAddition::new(domain(2), Some(domain(1))),
-        ],
-        Some(domain(2)),
-        1,
-    );
+    install_domains(&mut manager, &[FocusDomainAddition::new(domain(1), None), FocusDomainAddition::new(domain(2), Some(domain(1)))], Some(domain(2)), 1);
 
     let capability = capability(&manager, 2);
     assert!(matches!(
@@ -178,10 +123,7 @@ fn graph_mutation_rejects_partial_subtree_removal_and_swaps_complete_trees() {
 
     assert_eq!(manager.focus_domain_count(), 2);
     assert_eq!(manager.focus_domain_parent(domain(1)), None);
-    assert_eq!(
-        manager.focus_domain_parent(domain(11)),
-        Some(Some(domain(10)))
-    );
+    assert_eq!(manager.focus_domain_parent(domain(11)), Some(Some(domain(10))));
     assert_eq!(manager.active_focus_domain(), Some(domain(11)));
 }
 
@@ -189,27 +131,10 @@ fn graph_mutation_rejects_partial_subtree_removal_and_swaps_complete_trees() {
 fn target_claims_are_unique_and_projection_comes_from_the_authoritative_selection() {
     let resolver = FocusResolver::new();
     let mut manager = FocusManager::new();
-    install_domains(
-        &mut manager,
-        &[
-            FocusDomainAddition::new(domain(1), None),
-            FocusDomainAddition::new(domain(2), None),
-        ],
-        Some(domain(1)),
-        1,
-    );
+    install_domains(&mut manager, &[FocusDomainAddition::new(domain(1), None), FocusDomainAddition::new(domain(2), None)], Some(domain(1)), 1);
     let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 100.0, 100.0));
     let first_surface = surface(&mut compositor, 1);
-    register_targets(
-        &mut manager,
-        &[FocusTargetRegistration::new(
-            domain(1),
-            target(7),
-            Some(first_surface),
-            true,
-        )],
-        2,
-    );
+    register_targets(&mut manager, &[FocusTargetRegistration::new(domain(1), target(7), Some(first_surface), true)], 2);
 
     let capability = capability(&manager, 3);
     assert!(matches!(
@@ -267,9 +192,7 @@ fn nested_overlay_restoration_is_lifo_and_restores_the_exact_previous_target() {
         2,
     );
     let capability = capability(&manager, 3);
-    let prepared = resolver
-        .prepare_focus_target_selection(&capability, &mut manager, target(20))
-        .unwrap();
+    let prepared = resolver.prepare_focus_target_selection(&capability, &mut manager, target(20)).unwrap();
     resolver.commit_focus_target_selection(&capability, prepared);
 
     let capability = self::capability(&manager, 4);
@@ -283,9 +206,7 @@ fn nested_overlay_restoration_is_lifo_and_restores_the_exact_previous_target() {
 
     let nested_token = tokens.pop().unwrap();
     let capability = self::capability(&manager, 5);
-    let prepared = resolver
-        .prepare_restoration_tokens(&capability, &mut manager, vec![nested_token])
-        .unwrap();
+    let prepared = resolver.prepare_restoration_tokens(&capability, &mut manager, vec![nested_token]).unwrap();
     resolver.submit_restoration_tokens_guarded(&capability, prepared);
     assert_eq!(manager.restoration_depth(), 1);
     assert_eq!(manager.active_focus_domain(), Some(domain(2)));
@@ -293,9 +214,7 @@ fn nested_overlay_restoration_is_lifo_and_restores_the_exact_previous_target() {
 
     let outer_token = tokens.pop().unwrap();
     let capability = self::capability(&manager, 6);
-    let prepared = resolver
-        .prepare_restoration_tokens(&capability, &mut manager, vec![outer_token])
-        .unwrap();
+    let prepared = resolver.prepare_restoration_tokens(&capability, &mut manager, vec![outer_token]).unwrap();
     resolver.submit_restoration_tokens_guarded(&capability, prepared);
     assert_eq!(manager.restoration_depth(), 0);
     assert_eq!(manager.active_focus_domain(), Some(domain(1)));
@@ -316,15 +235,7 @@ fn nested_overlay_restoration_is_lifo_and_restores_the_exact_previous_target() {
 fn restoration_falls_back_deterministically_when_the_exact_target_was_invalidated() {
     let resolver = FocusResolver::new();
     let mut manager = FocusManager::new();
-    install_domains(
-        &mut manager,
-        &[
-            FocusDomainAddition::new(domain(1), None),
-            FocusDomainAddition::new(domain(2), Some(domain(1))),
-        ],
-        Some(domain(1)),
-        1,
-    );
+    install_domains(&mut manager, &[FocusDomainAddition::new(domain(1), None), FocusDomainAddition::new(domain(2), Some(domain(1)))], Some(domain(1)), 1);
     register_targets(
         &mut manager,
         &[
@@ -335,28 +246,17 @@ fn restoration_falls_back_deterministically_when_the_exact_target_was_invalidate
         2,
     );
     let capability = capability(&manager, 3);
-    let prepared = resolver
-        .prepare_focus_target_selection(&capability, &mut manager, target(20))
-        .unwrap();
+    let prepared = resolver.prepare_focus_target_selection(&capability, &mut manager, target(20)).unwrap();
     resolver.commit_focus_target_selection(&capability, prepared);
     let capability = self::capability(&manager, 4);
-    let prepared = resolver
-        .prepare_overlay_focus_activation(&capability, &mut manager, &[domain(2)])
-        .unwrap();
-    let token = resolver
-        .commit_overlay_focus_activation(&capability, prepared)
-        .pop()
-        .unwrap();
+    let prepared = resolver.prepare_overlay_focus_activation(&capability, &mut manager, &[domain(2)]).unwrap();
+    let token = resolver.commit_overlay_focus_activation(&capability, prepared).pop().unwrap();
 
     let capability = self::capability(&manager, 5);
-    let prepared = resolver
-        .prepare_focus_target_mutation(&capability, &mut manager, &[], &[target(20)])
-        .unwrap();
+    let prepared = resolver.prepare_focus_target_mutation(&capability, &mut manager, &[], &[target(20)]).unwrap();
     resolver.commit_focus_target_mutation(&capability, prepared);
     let capability = self::capability(&manager, 6);
-    let prepared = resolver
-        .prepare_restoration_tokens(&capability, &mut manager, vec![token])
-        .unwrap();
+    let prepared = resolver.prepare_restoration_tokens(&capability, &mut manager, vec![token]).unwrap();
     resolver.submit_restoration_tokens_guarded(&capability, prepared);
 
     assert_eq!(manager.active_focus_domain(), Some(domain(1)));
@@ -378,13 +278,8 @@ fn retirement_rejects_a_live_peer_restoration_frame_until_the_peer_exits() {
         1,
     );
     let capability = capability(&manager, 2);
-    let prepared = resolver
-        .prepare_overlay_focus_activation(&capability, &mut manager, &[domain(11)])
-        .unwrap();
-    let peer_token = resolver
-        .commit_overlay_focus_activation(&capability, prepared)
-        .pop()
-        .unwrap();
+    let prepared = resolver.prepare_overlay_focus_activation(&capability, &mut manager, &[domain(11)]).unwrap();
+    let peer_token = resolver.commit_overlay_focus_activation(&capability, prepared).pop().unwrap();
 
     let capability = self::capability(&manager, 3);
     assert!(matches!(
@@ -406,12 +301,7 @@ fn retirement_rejects_a_live_peer_restoration_frame_until_the_peer_exits() {
 
     let capability = self::capability(&manager, 4);
     let prepared = resolver
-        .prepare_overlay_focus_exit_to_domain(
-            &capability,
-            &mut manager,
-            vec![peer_token],
-            domain(10),
-        )
+        .prepare_overlay_focus_exit_to_domain(&capability, &mut manager, vec![peer_token], domain(10))
         .unwrap();
     resolver.commit_overlay_focus_exit_to_domain(&capability, prepared);
     assert_eq!(manager.active_focus_domain(), Some(domain(10)));
@@ -430,32 +320,13 @@ fn retirement_rejects_a_live_peer_restoration_frame_until_the_peer_exits() {
 fn owner_tokens_allow_active_overlay_subtree_retirement_without_intermediate_restore() {
     let resolver = FocusResolver::new();
     let mut manager = FocusManager::new();
-    install_domains(
-        &mut manager,
-        &[
-            FocusDomainAddition::new(domain(1), None),
-            FocusDomainAddition::new(domain(2), Some(domain(1))),
-        ],
-        Some(domain(1)),
-        1,
-    );
+    install_domains(&mut manager, &[FocusDomainAddition::new(domain(1), None), FocusDomainAddition::new(domain(2), Some(domain(1)))], Some(domain(1)), 1);
     let capability = capability(&manager, 2);
-    let prepared = resolver
-        .prepare_overlay_focus_activation(&capability, &mut manager, &[domain(2)])
-        .unwrap();
-    let token = resolver
-        .commit_overlay_focus_activation(&capability, prepared)
-        .pop()
-        .unwrap();
+    let prepared = resolver.prepare_overlay_focus_activation(&capability, &mut manager, &[domain(2)]).unwrap();
+    let token = resolver.commit_overlay_focus_activation(&capability, prepared).pop().unwrap();
     let capability = self::capability(&manager, 3);
     let prepared = resolver
-        .prepare_focus_domain_retirement(
-            &capability,
-            &mut manager,
-            &[domain(1), domain(2)],
-            vec![token],
-            None,
-        )
+        .prepare_focus_domain_retirement(&capability, &mut manager, &[domain(1), domain(2)], vec![token], None)
         .unwrap();
     resolver.commit_focus_domain_retirement(&capability, prepared);
 
@@ -472,14 +343,7 @@ fn wrong_interaction_domain_capability_rejects_without_focus_mutation() {
     let wrong = InteractionDomainTransitionCapability::issue(InteractionDomainId(99), 1).unwrap();
 
     assert!(matches!(
-        resolver.prepare_focus_domain_graph_mutation(
-            &wrong,
-            &mut manager,
-            &[FocusDomainAddition::new(domain(1), None)],
-            &[],
-            Vec::new(),
-            Some(domain(1)),
-        ),
+        resolver.prepare_focus_domain_graph_mutation(&wrong, &mut manager, &[FocusDomainAddition::new(domain(1), None)], &[], Vec::new(), Some(domain(1)),),
         Err(FocusAuthorityError::CapabilityMismatch)
     ));
     assert_eq!(manager.focus_domain_count(), 0);
@@ -490,22 +354,11 @@ fn wrong_interaction_domain_capability_rejects_without_focus_mutation() {
 fn overlay_generation_exhaustion_rejects_the_complete_activation_without_mutation() {
     let resolver = FocusResolver::new();
     let mut manager = FocusManager::new();
-    install_domains(
-        &mut manager,
-        &[
-            FocusDomainAddition::new(domain(1), None),
-            FocusDomainAddition::new(domain(2), Some(domain(1))),
-        ],
-        Some(domain(1)),
-        1,
-    );
+    install_domains(&mut manager, &[FocusDomainAddition::new(domain(1), None), FocusDomainAddition::new(domain(2), Some(domain(1)))], Some(domain(1)), 1);
     manager.next_restoration_generation = u64::MAX;
     let capability = capability(&manager, 2);
 
-    assert!(matches!(
-        resolver.prepare_overlay_focus_activation(&capability, &mut manager, &[domain(2)],),
-        Err(FocusAuthorityError::Exhausted)
-    ));
+    assert!(matches!(resolver.prepare_overlay_focus_activation(&capability, &mut manager, &[domain(2)],), Err(FocusAuthorityError::Exhausted)));
     assert_eq!(manager.active_focus_domain(), Some(domain(1)));
     assert_eq!(manager.restoration_depth(), 0);
     assert_eq!(manager.next_restoration_generation, u64::MAX);

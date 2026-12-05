@@ -3,9 +3,8 @@ use crate::renderer::{
     bloom::{BloomPlan, BloomStage, HDR_FORMAT},
     compiled_draw_plan::SurfaceDrawCommand,
     render_graph::{
-        AttachmentDesc, AttachmentHandle, AttachmentSize, BufferDesc, BufferHandle, GraphError,
-        PassContext, PassDrawScope, PassExecutionError, PassExecutor, RenderGraphBuilder,
-        RenderGraphTopology, RenderPassNode, ResourceRef,
+        AttachmentDesc, AttachmentHandle, AttachmentSize, BufferDesc, BufferHandle, GraphError, PassContext, PassDrawScope, PassExecutionError, PassExecutor,
+        RenderGraphBuilder, RenderGraphTopology, RenderPassNode, ResourceRef,
     },
 };
 use std::{collections::HashMap, ops::Range};
@@ -166,17 +165,23 @@ impl ScratchExtent {
 }
 
 struct ScratchGroup {
-    extent: ScratchExtent,
+    extent:      ScratchExtent,
     occurrences: Vec<usize>,
-    bytes: u64,
+    bytes:       u64,
 }
 
 /// Groups remain ordered by their first occurrence. Visiting pairs in that
 /// order and keeping the first pair on equal savings resolves ties.
 fn group_scratch(extents: impl Iterator<Item = (usize, ScratchExtent)>) -> Option<Vec<ScratchGroup>> {
-    let mut groups = extents.map(|(index, extent)| {
-        Some(ScratchGroup { extent, occurrences: vec![index], bytes: extent.texture_bytes()? })
-    }).collect::<Option<Vec<_>>>()?;
+    let mut groups = extents
+        .map(|(index, extent)| {
+            Some(ScratchGroup {
+                extent,
+                occurrences: vec![index],
+                bytes: extent.texture_bytes()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
     loop {
         let mut best: Option<(u64, usize, usize, ScratchExtent, u64)> = None;
         for (i, a) in groups.iter().enumerate() {
@@ -204,13 +209,9 @@ fn attachment_bytes(size: (u32, u32), bytes_per_pixel: u64) -> Option<u64> {
     u64::from(size.0).checked_mul(u64::from(size.1))?.checked_mul(bytes_per_pixel)
 }
 
-fn allocation_bytes(
-    size: (u32, u32),
-    scratch: &[ScratchExtent],
-    occurrence_count: usize,
-    bloom: Option<&BloomPlan>,
-) -> Option<u64> {
-    let uniforms = (occurrence_count as u64).checked_add(1)?
+fn allocation_bytes(size: (u32, u32), scratch: &[ScratchExtent], occurrence_count: usize, bloom: Option<&BloomPlan>) -> Option<u64> {
+    let uniforms = (occurrence_count as u64)
+        .checked_add(1)?
         .checked_mul(std::mem::size_of::<FrostedGlassParams>() as u64)?;
     let mut bytes = attachment_bytes(size, 4)?.checked_add(uniforms)?;
     for extent in scratch {
@@ -234,34 +235,30 @@ pub(super) enum Filter {
 /// CPU only. Logical attachments retain exact regions and distinct writers.
 /// Compile proves any physical alias against the completed graph order.
 pub(crate) struct FrostedSurfacePlan {
-    pub topology: RenderGraphTopology,
-    pub output: AttachmentHandle,
-    pub occurrences: Vec<Occurrence>,
-    pub(crate) bloom: Option<BloomPlan>,
-    pub(super) roles: HashMap<AttachmentHandle, PhysicalRole>,
-    pub(super) groups: Vec<(BufferHandle, Filter, usize)>,
+    pub topology:       RenderGraphTopology,
+    pub output:         AttachmentHandle,
+    pub occurrences:    Vec<Occurrence>,
+    pub(crate) bloom:   Option<BloomPlan>,
+    pub(super) roles:   HashMap<AttachmentHandle, PhysicalRole>,
+    pub(super) groups:  Vec<(BufferHandle, Filter, usize)>,
     pub(super) scratch: Vec<ScratchExtent>,
-    occurrence_group: Vec<usize>,
-    pub size: (u32, u32),
-    pub format: wgpu::TextureFormat,
-    pub minimum_bytes: u64,
-    pub(super) direct: Option<DirectRestore>,
+    occurrence_group:   Vec<usize>,
+    pub size:           (u32, u32),
+    pub format:         wgpu::TextureFormat,
+    pub minimum_bytes:  u64,
+    pub(super) direct:  Option<DirectRestore>,
 }
 
 pub(super) struct DirectRestore {
-    pub source: AttachmentHandle,
+    pub source:  AttachmentHandle,
     pub uniform: BufferHandle,
 }
 
-fn attachment(
-    builder: &mut RenderGraphBuilder,
-    format: wgpu::TextureFormat,
-    size: (u32, u32),
-) -> AttachmentHandle {
+fn attachment(builder: &mut RenderGraphBuilder, format: wgpu::TextureFormat, size: (u32, u32)) -> AttachmentHandle {
     builder.declare_attachment(AttachmentDesc {
         label: "HAL385 logical attachment version",
         size: AttachmentSize::Absolute {
-            width: size.0,
+            width:  size.0,
             height: size.1,
         },
         format,
@@ -274,16 +271,19 @@ fn attachment(
 fn uniform(builder: &mut RenderGraphBuilder) -> BufferHandle {
     builder.declare_buffer(BufferDesc {
         label: "HAL385 immutable occurrence",
-        size: std::mem::size_of::<super::FrostedGlassParams>() as u64,
+        size:  std::mem::size_of::<super::FrostedGlassParams>() as u64,
         usage: wgpu::BufferUsages::UNIFORM,
     })
 }
 
 fn validate_prefix_schedule(commands: &[SurfaceDrawCommand], cutoff: usize) -> Result<(), Refusal> {
-    if cutoff == 0 || cutoff > commands.len()
+    if cutoff == 0
+        || cutoff > commands.len()
         || !matches!(commands[cutoff - 1], SurfaceDrawCommand::FrostedGlass { .. })
         || commands[..cutoff].iter().any(|command| !command.in_main_underlay())
-        || commands[cutoff..].iter().any(|command| matches!(command, SurfaceDrawCommand::FrostedGlass { .. }))
+        || commands[cutoff..]
+            .iter()
+            .any(|command| matches!(command, SurfaceDrawCommand::FrostedGlass { .. }))
     {
         return Err(Refusal::InvalidTarget);
     }
@@ -315,12 +315,19 @@ impl FrostedSurfacePlan {
         let output = attachment(&mut builder, format, size);
         let group = uniform(&mut builder);
         builder.add_pass(
-            RenderPassNode::new("frost_prefix_direct", Box::new(DirectTerminal {
-                seed: FilterPass {
-                    output, group, filter: Filter::Terminal, viewport: [0, 0, size.0, size.1], scissor: None,
-                },
-                suffix: cutoff..commands.len(),
-            }))
+            RenderPassNode::new(
+                "frost_prefix_direct",
+                Box::new(DirectTerminal {
+                    seed:   FilterPass {
+                        output,
+                        group,
+                        filter: Filter::Terminal,
+                        viewport: [0, 0, size.0, size.1],
+                        scissor: None,
+                    },
+                    suffix: cutoff..commands.len(),
+                }),
+            )
             .read(ResourceRef::Attachment(source))
             .read(ResourceRef::Buffer(group))
             .write(ResourceRef::Attachment(output)),
@@ -353,25 +360,35 @@ impl FrostedSurfacePlan {
     ) -> Result<Self, Refusal> {
         use super::prefix::PrefixAction;
         if let Some(action) = prefix {
-            if bloom.is_some() { return Err(Refusal::InvalidTarget); }
+            if bloom.is_some() {
+                return Err(Refusal::InvalidTarget);
+            }
             validate_prefix_schedule(commands, action.cutoff())?;
-            if matches!(action, PrefixAction::Restore(_)) { occurrences.clear(); }
+            if matches!(action, PrefixAction::Restore(_)) {
+                occurrences.clear();
+            }
         }
-        let overflow = Refusal::ResourceBudget { required_bytes: u64::MAX, limit_bytes: super::PLAN_BUDGET };
+        let overflow = Refusal::ResourceBudget {
+            required_bytes: u64::MAX,
+            limit_bytes:    super::PLAN_BUDGET,
+        };
         // Batching sorts primitives by draw key. Group ties use their original
         // ordinals while retaining the original plan's occurrence indices.
         let mut order = (0..occurrences.len()).collect::<Vec<_>>();
         order.sort_unstable_by_key(|&index| occurrences[index].ordinal);
-        let scratch_groups = group_scratch(order.into_iter().map(|index| {
-            (index, ScratchExtent::from_params(&occurrences[index].params))
-        })).ok_or_else(|| overflow.clone())?;
+        let scratch_groups =
+            group_scratch(order.into_iter().map(|index| (index, ScratchExtent::from_params(&occurrences[index].params)))).ok_or_else(|| overflow.clone())?;
         let mut occurrence_group = vec![0; occurrences.len()];
-        let scratch: Vec<_> = scratch_groups.into_iter().enumerate().map(|(group, entry)| {
-            for occurrence in entry.occurrences {
-                occurrence_group[occurrence] = group;
-            }
-            entry.extent
-        }).collect();
+        let scratch: Vec<_> = scratch_groups
+            .into_iter()
+            .enumerate()
+            .map(|(group, entry)| {
+                for occurrence in entry.occurrences {
+                    occurrence_group[occurrence] = group;
+                }
+                entry.extent
+            })
+            .collect();
         let minimum_bytes = allocation_bytes(size, &scratch, occurrences.len(), bloom.as_ref()).ok_or(overflow)?;
         let mut b = RenderGraphBuilder::new();
         let mut roles = HashMap::new();
@@ -385,16 +402,32 @@ impl FrostedSurfacePlan {
             roles.insert(source, PhysicalRole::CheckpointSource);
             let destination = attachment(&mut b, format, size);
             roles.insert(destination, PhysicalRole::Accumulator);
-            previous = Some(b.add_pass(RenderPassNode::new("frost_prefix_restore", Box::new(CopySnapshot {
-                source, destination, roi: [0, 0, size.0, size.1],
-            })).read(ResourceRef::Attachment(source)).write(ResourceRef::Attachment(destination))));
+            previous = Some(
+                b.add_pass(
+                    RenderPassNode::new(
+                        "frost_prefix_restore",
+                        Box::new(CopySnapshot {
+                            source,
+                            destination,
+                            roi: [0, 0, size.0, size.1],
+                        }),
+                    )
+                    .read(ResourceRef::Attachment(source))
+                    .write(ResourceRef::Attachment(destination)),
+                ),
+            );
             version = Some(destination);
             prefix_copies += 1;
         }
         for scope in [PassDrawScope::MainUnderlay, PassDrawScope::Overlay] {
             let mut start = if scope == PassDrawScope::MainUnderlay {
-                match prefix { Some(PrefixAction::Restore(end)) => end, _ => 0 }
-            } else { 0 };
+                match prefix {
+                    Some(PrefixAction::Restore(end)) => end,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
             let markers: Vec<_> = commands
                 .iter()
                 .enumerate()
@@ -403,20 +436,14 @@ impl FrostedSurfacePlan {
                         return None;
                     }
                     let frost = match c {
-                        SurfaceDrawCommand::FrostedGlass { ordinal, .. } => {
-                            occurrences.iter().position(|o| o.ordinal == *ordinal)
-                        }
+                        SurfaceDrawCommand::FrostedGlass { ordinal, .. } => occurrences.iter().position(|o| o.ordinal == *ordinal),
                         _ => None,
                     };
                     let blooms = bloom.as_ref().is_some_and(|b| b.command == i);
                     (frost.is_some() || blooms).then_some((i, frost, blooms))
                 })
                 .collect();
-            for (at, index, blooms) in markers
-                .iter()
-                .copied()
-                .chain(std::iter::once((commands.len(), None, false)))
-            {
+            for (at, index, blooms) in markers.iter().copied().chain(std::iter::once((commands.len(), None, false))) {
                 // An analytic source is drawn by the normal range. A Frosted
                 // source is instead completed by its replacement below.
                 let end = at + usize::from(blooms && index.is_none());
@@ -443,98 +470,109 @@ impl FrostedSurfacePlan {
                 version = Some(out);
                 segment += 1;
                 if let Some(n) = index {
-                let p = &occurrences[n].params;
-                let s = (p.snapshot[2], p.snapshot[3]);
-                let v = (p.filtered_domain[2], p.filtered_domain[3]);
-                let snapshot = attachment(&mut b, format, s);
-                roles.insert(snapshot, PhysicalRole::Snapshot(n));
-                let hx = attachment(&mut b, wgpu::TextureFormat::Rgba16Float, s);
-                roles.insert(hx, PhysicalRole::Horizontal(n));
-                let filtered = attachment(&mut b, wgpu::TextureFormat::Rgba16Float, v);
-                roles.insert(filtered, PhysicalRole::Filtered(n));
-                let copy = b.add_pass(
-                    RenderPassNode::new(
-                        COPIES[n],
-                        Box::new(CopySnapshot {
-                            source: out,
-                            destination: snapshot,
-                            roi: p.snapshot,
-                        }),
-                    )
-                    .read(ResourceRef::Attachment(out))
-                    .write(ResourceRef::Attachment(snapshot))
-                    .depends_on(previous.unwrap()),
-                );
-                let hgroup = uniform(&mut b);
-                groups.push((hgroup, Filter::Horizontal, n));
-                let horizontal = b.add_pass(
-                    RenderPassNode::new(
-                        HORIZONTAL[n],
-                        Box::new(FilterPass {
-                            output: hx,
-                            group: hgroup,
-                            filter: Filter::Horizontal,
-                            viewport: [0, 0, s.0, s.1],
-                            scissor: None,
-                        }),
-                    )
-                    .read(ResourceRef::Attachment(snapshot))
-                    .read(ResourceRef::Buffer(hgroup))
-                    .write(ResourceRef::Attachment(hx))
-                    .depends_on(copy),
-                );
-                let vgroup = uniform(&mut b);
-                groups.push((vgroup, Filter::Vertical, n));
-                let vertical = b.add_pass(
-                    RenderPassNode::new(
-                        VERTICAL[n],
-                        Box::new(FilterPass {
-                            output: filtered,
-                            group: vgroup,
-                            filter: Filter::Vertical,
-                            viewport: [0, 0, v.0, v.1],
-                            scissor: None,
-                        }),
-                    )
-                    .read(ResourceRef::Attachment(hx))
-                    .read(ResourceRef::Buffer(vgroup))
-                    .write(ResourceRef::Attachment(filtered))
-                    .depends_on(horizontal),
-                );
-                let replaced = attachment(&mut b, format, size);
-                roles.insert(replaced, PhysicalRole::Accumulator);
-                let rgroup = uniform(&mut b);
-                groups.push((rgroup, Filter::Replace, n));
-                previous = Some(
-                    b.add_pass(
+                    let p = &occurrences[n].params;
+                    let s = (p.snapshot[2], p.snapshot[3]);
+                    let v = (p.filtered_domain[2], p.filtered_domain[3]);
+                    let snapshot = attachment(&mut b, format, s);
+                    roles.insert(snapshot, PhysicalRole::Snapshot(n));
+                    let hx = attachment(&mut b, wgpu::TextureFormat::Rgba16Float, s);
+                    roles.insert(hx, PhysicalRole::Horizontal(n));
+                    let filtered = attachment(&mut b, wgpu::TextureFormat::Rgba16Float, v);
+                    roles.insert(filtered, PhysicalRole::Filtered(n));
+                    let copy = b.add_pass(
                         RenderPassNode::new(
-                            REPLACE[n],
+                            COPIES[n],
+                            Box::new(CopySnapshot {
+                                source:      out,
+                                destination: snapshot,
+                                roi:         p.snapshot,
+                            }),
+                        )
+                        .read(ResourceRef::Attachment(out))
+                        .write(ResourceRef::Attachment(snapshot))
+                        .depends_on(previous.unwrap()),
+                    );
+                    let hgroup = uniform(&mut b);
+                    groups.push((hgroup, Filter::Horizontal, n));
+                    let horizontal = b.add_pass(
+                        RenderPassNode::new(
+                            HORIZONTAL[n],
                             Box::new(FilterPass {
-                                output: replaced,
-                                group: rgroup,
-                                filter: Filter::Replace,
-                                viewport: p.visible,
-                                 scissor: None,
+                                output:   hx,
+                                group:    hgroup,
+                                filter:   Filter::Horizontal,
+                                viewport: [0, 0, s.0, s.1],
+                                scissor:  None,
                             }),
                         )
                         .read(ResourceRef::Attachment(snapshot))
-                        .read(ResourceRef::Attachment(filtered))
-                        .read(ResourceRef::Attachment(out))
-                        .read(ResourceRef::Buffer(rgroup))
-                        .write(ResourceRef::Attachment(replaced))
-                        .depends_on(vertical),
-                    ),
-                );
-                version = Some(replaced);
-                if prefix == Some(PrefixAction::Capture(at + 1)) {
-                    let destination = attachment(&mut b, format, size);
-                    roles.insert(destination, PhysicalRole::CheckpointDestination);
-                    previous = Some(b.add_pass(RenderPassNode::new("frost_prefix_capture", Box::new(CopySnapshot {
-                        source: replaced, destination, roi: [0, 0, size.0, size.1],
-                    })).read(ResourceRef::Attachment(replaced)).write(ResourceRef::Attachment(destination))
-                        .depends_on(previous.unwrap())));
-                    prefix_copies += 1;
-                }
+                        .read(ResourceRef::Buffer(hgroup))
+                        .write(ResourceRef::Attachment(hx))
+                        .depends_on(copy),
+                    );
+                    let vgroup = uniform(&mut b);
+                    groups.push((vgroup, Filter::Vertical, n));
+                    let vertical = b.add_pass(
+                        RenderPassNode::new(
+                            VERTICAL[n],
+                            Box::new(FilterPass {
+                                output:   filtered,
+                                group:    vgroup,
+                                filter:   Filter::Vertical,
+                                viewport: [0, 0, v.0, v.1],
+                                scissor:  None,
+                            }),
+                        )
+                        .read(ResourceRef::Attachment(hx))
+                        .read(ResourceRef::Buffer(vgroup))
+                        .write(ResourceRef::Attachment(filtered))
+                        .depends_on(horizontal),
+                    );
+                    let replaced = attachment(&mut b, format, size);
+                    roles.insert(replaced, PhysicalRole::Accumulator);
+                    let rgroup = uniform(&mut b);
+                    groups.push((rgroup, Filter::Replace, n));
+                    previous = Some(
+                        b.add_pass(
+                            RenderPassNode::new(
+                                REPLACE[n],
+                                Box::new(FilterPass {
+                                    output:   replaced,
+                                    group:    rgroup,
+                                    filter:   Filter::Replace,
+                                    viewport: p.visible,
+                                    scissor:  None,
+                                }),
+                            )
+                            .read(ResourceRef::Attachment(snapshot))
+                            .read(ResourceRef::Attachment(filtered))
+                            .read(ResourceRef::Attachment(out))
+                            .read(ResourceRef::Buffer(rgroup))
+                            .write(ResourceRef::Attachment(replaced))
+                            .depends_on(vertical),
+                        ),
+                    );
+                    version = Some(replaced);
+                    if prefix == Some(PrefixAction::Capture(at + 1)) {
+                        let destination = attachment(&mut b, format, size);
+                        roles.insert(destination, PhysicalRole::CheckpointDestination);
+                        previous = Some(
+                            b.add_pass(
+                                RenderPassNode::new(
+                                    "frost_prefix_capture",
+                                    Box::new(CopySnapshot {
+                                        source: replaced,
+                                        destination,
+                                        roi: [0, 0, size.0, size.1],
+                                    }),
+                                )
+                                .read(ResourceRef::Attachment(replaced))
+                                .write(ResourceRef::Attachment(destination))
+                                .depends_on(previous.unwrap()),
+                            ),
+                        );
+                        prefix_copies += 1;
+                    }
                 }
                 if blooms {
                     let selected = bloom.as_ref().expect("qualified Bloom marker");
@@ -556,15 +594,21 @@ impl FrostedSurfacePlan {
                         };
                         let group = b.declare_buffer(BufferDesc {
                             label: stage.name(),
-                            size: if stage == BloomStage::Source { selected.source_stride } else { stage.uniform_size() },
+                            size:  if stage == BloomStage::Source { selected.source_stride } else { stage.uniform_size() },
                             usage: wgpu::BufferUsages::UNIFORM,
                         });
                         let filter = Filter::Bloom(stage);
                         groups.push((group, filter, 0));
-                        let mut pass = RenderPassNode::new(stage.name(), Box::new(FilterPass {
-                            output, group, filter, viewport,
-                            scissor: composite.then_some(selected.scissor),
-                        }))
+                        let mut pass = RenderPassNode::new(
+                            stage.name(),
+                            Box::new(FilterPass {
+                                output,
+                                group,
+                                filter,
+                                viewport,
+                                scissor: composite.then_some(selected.scissor),
+                            }),
+                        )
                         .read(ResourceRef::Buffer(group))
                         .write(ResourceRef::Attachment(output))
                         .depends_on(previous.unwrap());
@@ -581,7 +625,9 @@ impl FrostedSurfacePlan {
                         input = Some(output);
                     }
                 }
-                if at == commands.len() { break; }
+                if at == commands.len() {
+                    break;
+                }
                 start = at + 1;
             }
         }
@@ -609,9 +655,7 @@ impl FrostedSurfacePlan {
         // Every pass is in the unique dependency chain. Aliasing A never changes
         // graph writer identity or introduces a future-writer dependency cycle.
         if topology.passes_in_order().count() != segment + (occurrences.len() + usize::from(bloom.is_some())) * 4 + 1 + prefix_copies {
-            return Err(Refusal::Graph(GraphError::DuplicatePassName {
-                name: "frost chain",
-            }));
+            return Err(Refusal::Graph(GraphError::DuplicatePassName { name: "frost chain" }));
         }
         Ok(Self {
             topology,
@@ -633,11 +677,7 @@ impl FrostedSurfacePlan {
         allocation_bytes(self.size, scratch, self.occurrences.len(), self.bloom.as_ref())
     }
 
-    pub(super) fn validate_scratch_slots(
-        &self,
-        capacity: &[ScratchExtent],
-        group_slots: &[usize],
-    ) -> Result<Vec<usize>, Refusal> {
+    pub(super) fn validate_scratch_slots(&self, capacity: &[ScratchExtent], group_slots: &[usize]) -> Result<Vec<usize>, Refusal> {
         if group_slots.len() != self.scratch.len() {
             return Err(Refusal::InvalidTarget);
         }
@@ -656,12 +696,9 @@ impl FrostedSurfacePlan {
 
 /// HAL385 §§8.5, 13.1: the selected physical slot must not be overwritten
 /// while any logical version is still needed.
-fn validate_alias_order(
-    topology: &RenderGraphTopology,
-    roles: &HashMap<AttachmentHandle, PhysicalRole>,
-    occurrence_slots: &[usize],
-) -> Result<(), GraphError> {
-    let mut lifetimes: HashMap<_, Option<(usize, usize)>> = roles.iter()
+fn validate_alias_order(topology: &RenderGraphTopology, roles: &HashMap<AttachmentHandle, PhysicalRole>, occurrence_slots: &[usize]) -> Result<(), GraphError> {
+    let mut lifetimes: HashMap<_, Option<(usize, usize)>> = roles
+        .iter()
         .filter(|(_, role)| !matches!(role, PhysicalRole::Bloom(_) | PhysicalRole::Terminal | PhysicalRole::CheckpointSource))
         .map(|(&handle, _)| (handle, None))
         .collect();
@@ -681,7 +718,11 @@ fn validate_alias_order(
         for resource in &pass.writes {
             if let ResourceRef::Attachment(handle) = resource
                 && roles.get(handle) == Some(&PhysicalRole::CheckpointSource)
-            { return Err(GraphError::CycleDetected { path: vec!["HAL385 immutable checkpoint source"] }); }
+            {
+                return Err(GraphError::CycleDetected {
+                    path: vec!["HAL385 immutable checkpoint source"],
+                });
+            }
             if let ResourceRef::Attachment(handle) = resource
                 && let Some(lifetime) = lifetimes.get_mut(handle)
                 && lifetime.replace((index, index)).is_some()
@@ -706,10 +747,13 @@ fn validate_alias_order(
         // An accumulator writer may Load the previous A version in the same
         // pass. A scratch writer must strictly follow every previous reader.
         versions.sort_unstable();
-        if versions.windows(2).any(|v| v[0].1 > v[1].0 ||
-            (*role != PhysicalRole::Accumulator && v[0].1 == v[1].0))
+        if versions
+            .windows(2)
+            .any(|v| v[0].1 > v[1].0 || (*role != PhysicalRole::Accumulator && v[0].1 == v[1].0))
         {
-            return Err(GraphError::CycleDetected { path: vec!["HAL385 reader before physical overwrite"] });
+            return Err(GraphError::CycleDetected {
+                path: vec!["HAL385 reader before physical overwrite"],
+            });
         }
     }
     Ok(())
@@ -735,7 +779,10 @@ mod tests {
 
     #[test]
     fn frosted_glass_scratch_groups_preserve_cost_and_break_ties_in_occurrence_order() {
-        let extent = |size| ScratchExtent { snapshot: size, filtered: size };
+        let extent = |size| ScratchExtent {
+            snapshot: size,
+            filtered: size,
+        };
         let wide = extent((64, 16));
         let tall = extent((16, 64));
         let small = extent((16, 16));
@@ -754,66 +801,65 @@ mod tests {
     fn frosted_glass_scratch_checks_the_selected_slot_at_the_next_writer() {
         let first = AttachmentHandle(0);
         let next = AttachmentHandle(1);
-        let pass = |name, output| RenderPassNode::new(
-            name,
-            Box::new(NormalSegment {
-                output, range: 0..0, scope: PassDrawScope::MainUnderlay, clear: false,
-            }),
-        );
+        let pass = |name, output| {
+            RenderPassNode::new(
+                name,
+                Box::new(NormalSegment {
+                    output,
+                    range: 0..0,
+                    scope: PassDrawScope::MainUnderlay,
+                    clear: false,
+                }),
+            )
+        };
         let topology = RenderGraphTopology {
-            passes: vec![
+            passes:       vec![
                 pass("first", first).write(ResourceRef::Attachment(first)),
-                pass("overwrite", next).read(ResourceRef::Attachment(first)).write(ResourceRef::Attachment(next)),
+                pass("overwrite", next)
+                    .read(ResourceRef::Attachment(first))
+                    .write(ResourceRef::Attachment(next)),
             ],
             sorted_order: vec![RenderPassNodeId(0), RenderPassNodeId(1)],
-            resources: Vec::new(),
+            resources:    Vec::new(),
         };
-        let scratch = HashMap::from([
-            (first, PhysicalRole::Snapshot(0)),
-            (next, PhysicalRole::Snapshot(1)),
-        ]);
+        let scratch = HashMap::from([(first, PhysicalRole::Snapshot(0)), (next, PhysicalRole::Snapshot(1))]);
         validate_alias_order(&topology, &scratch, &[0, 1]).unwrap();
-        assert!(matches!(validate_alias_order(&topology, &scratch, &[0, 0]),
-            Err(GraphError::CycleDetected { .. })));
-        let accumulator = HashMap::from([
-            (first, PhysicalRole::Accumulator),
-            (next, PhysicalRole::Accumulator),
-        ]);
+        assert!(matches!(validate_alias_order(&topology, &scratch, &[0, 0]), Err(GraphError::CycleDetected { .. })));
+        let accumulator = HashMap::from([(first, PhysicalRole::Accumulator), (next, PhysicalRole::Accumulator)]);
         validate_alias_order(&topology, &accumulator, &[]).unwrap();
     }
 }
 
 struct NormalSegment {
     output: AttachmentHandle,
-    range: Range<usize>,
-    scope: PassDrawScope,
-    clear: bool,
+    range:  Range<usize>,
+    scope:  PassDrawScope,
+    clear:  bool,
 }
 impl PassExecutor for NormalSegment {
     fn execute(&self, c: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
-        let view = c.resources.get_attachment(self.output).ok_or(
-            PassExecutionError::missing_attachment(c.pass_name, self.output),
-        )?;
+        let view = c
+            .resources
+            .get_attachment(self.output)
+            .ok_or(PassExecutionError::missing_attachment(c.pass_name, self.output))?;
         if !self.clear
-            && !c.draw_data.draw_ranges.for_scope(self.scope).any(|admitted| {
-                super::super::render_graph::passes::pipeline_dispatch::admitted_command_range(
-                    &self.range,
-                    admitted,
-                )
-                .is_some()
-            })
+            && !c
+                .draw_data
+                .draw_ranges
+                .for_scope(self.scope)
+                .any(|admitted| super::super::render_graph::passes::pipeline_dispatch::admitted_command_range(&self.range, admitted).is_some())
         {
             return Ok(());
         }
         let color = c.constants.clear_color;
         let mut p = c.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(c.pass_name),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            label:                    Some(c.pass_name),
+            color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
                 depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: if self.clear {
+                    load:  if self.clear {
                         wgpu::LoadOp::Clear(wgpu::Color {
                             r: color.r as f64,
                             g: color.g as f64,
@@ -827,9 +873,9 @@ impl PassExecutor for NormalSegment {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
-            multiview_mask: None,
-            occlusion_query_set: None,
+            timestamp_writes:         None,
+            multiview_mask:           None,
+            occlusion_query_set:      None,
         });
         super::super::render_graph::passes::pipeline_dispatch::encode_draw_commands_range_for_scope(
             &mut p,
@@ -844,51 +890,45 @@ impl PassExecutor for NormalSegment {
     }
 }
 struct CopySnapshot {
-    source: AttachmentHandle,
+    source:      AttachmentHandle,
     destination: AttachmentHandle,
-    roi: [u32; 4],
+    roi:         [u32; 4],
 }
 impl PassExecutor for CopySnapshot {
     fn execute(&self, c: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
-        let resources =
-            &c.resources
-                .frosted
-                .as_ref()
-                .ok_or(PassExecutionError::missing_attachment(
-                    c.pass_name,
-                    self.source,
-                ))?;
-        let source =
-            resources
-                .textures
-                .get(&self.source)
-                .ok_or(PassExecutionError::missing_attachment(
-                    c.pass_name,
-                    self.source,
-                ))?;
-        let destination = resources.textures.get(&self.destination).ok_or(
-            PassExecutionError::missing_attachment(c.pass_name, self.destination),
-        )?;
+        let resources = &c
+            .resources
+            .frosted
+            .as_ref()
+            .ok_or(PassExecutionError::missing_attachment(c.pass_name, self.source))?;
+        let source = resources
+            .textures
+            .get(&self.source)
+            .ok_or(PassExecutionError::missing_attachment(c.pass_name, self.source))?;
+        let destination = resources
+            .textures
+            .get(&self.destination)
+            .ok_or(PassExecutionError::missing_attachment(c.pass_name, self.destination))?;
         c.encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: source,
+                texture:   source,
                 mip_level: 0,
-                origin: wgpu::Origin3d {
+                origin:    wgpu::Origin3d {
                     x: self.roi[0],
                     y: self.roi[1],
                     z: 0,
                 },
-                aspect: wgpu::TextureAspect::All,
+                aspect:    wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyTextureInfo {
-                texture: destination,
+                texture:   destination,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                origin:    wgpu::Origin3d::ZERO,
+                aspect:    wgpu::TextureAspect::All,
             },
             wgpu::Extent3d {
-                width: self.roi[2],
-                height: self.roi[3],
+                width:                 self.roi[2],
+                height:                self.roi[3],
                 depth_or_array_layers: 1,
             },
         );
@@ -896,11 +936,11 @@ impl PassExecutor for CopySnapshot {
     }
 }
 struct FilterPass {
-    output: AttachmentHandle,
-    group: BufferHandle,
-    filter: Filter,
+    output:   AttachmentHandle,
+    group:    BufferHandle,
+    filter:   Filter,
     viewport: [u32; 4],
-    scissor: Option<[u32; 4]>,
+    scissor:  Option<[u32; 4]>,
 }
 impl PassExecutor for FilterPass {
     fn execute(&self, c: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
@@ -909,7 +949,7 @@ impl PassExecutor for FilterPass {
 }
 
 struct DirectTerminal {
-    seed: FilterPass,
+    seed:   FilterPass,
     suffix: Range<usize>,
 }
 
@@ -921,35 +961,31 @@ impl PassExecutor for DirectTerminal {
 
 impl FilterPass {
     fn encode(&self, c: &mut PassContext<'_>, suffix: Option<&Range<usize>>) -> Result<(), PassExecutionError> {
-        let view = c.resources.get_attachment(self.output).ok_or(
-            PassExecutionError::missing_attachment(c.pass_name, self.output),
-        )?;
+        let view = c
+            .resources
+            .get_attachment(self.output)
+            .ok_or(PassExecutionError::missing_attachment(c.pass_name, self.output))?;
         let r = c
             .resources
             .frosted
             .as_ref()
             .ok_or(PassExecutionError::missing_buffer(c.pass_name, self.group))?;
-        let group = r
-            .groups
-            .get(&self.group)
-            .ok_or(PassExecutionError::missing_buffer(c.pass_name, self.group))?;
+        let group = r.groups.get(&self.group).ok_or(PassExecutionError::missing_buffer(c.pass_name, self.group))?;
         let pipeline = match self.filter {
             Filter::Horizontal => &r.pipelines.horizontal,
             Filter::Vertical => &r.pipelines.vertical,
             Filter::Replace => &r.pipelines.replace,
             Filter::Terminal => &r.pipelines.terminal,
-            Filter::Bloom(stage) => r.bloom.as_ref()
-                .ok_or(PassExecutionError::missing_buffer(c.pass_name, self.group))?
-                .get(stage),
+            Filter::Bloom(stage) => r.bloom.as_ref().ok_or(PassExecutionError::missing_buffer(c.pass_name, self.group))?.get(stage),
         };
         let mut p = c.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(c.pass_name),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            label:                    Some(c.pass_name),
+            color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
                 depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: if matches!(self.filter, Filter::Replace | Filter::Bloom(BloomStage::Composite)) {
+                    load:  if matches!(self.filter, Filter::Replace | Filter::Bloom(BloomStage::Composite)) {
                         wgpu::LoadOp::Load
                     } else {
                         wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
@@ -958,16 +994,12 @@ impl FilterPass {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
-            multiview_mask: None,
-            occlusion_query_set: None,
+            timestamp_writes:         None,
+            multiview_mask:           None,
+            occlusion_query_set:      None,
         });
         p.set_pipeline(pipeline);
-        p.set_bind_group(
-            0,
-            c.render_resources.rect_globals_bind_group,
-            &[c.draw_data.target.globals_offset],
-        );
+        p.set_bind_group(0, c.render_resources.rect_globals_bind_group, &[c.draw_data.target.globals_offset]);
         let offsets: &[u32] = if matches!(self.filter, Filter::Bloom(BloomStage::Source)) { &[0] } else { &[] };
         p.set_bind_group(1, group, offsets);
         let v = self.viewport;
@@ -977,13 +1009,8 @@ impl FilterPass {
         p.draw(0..3, 0..1);
         if let Some(suffix) = suffix {
             use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_range_for_scope;
-            for (scope, range) in [
-                (PassDrawScope::MainUnderlay, suffix.clone()),
-                (PassDrawScope::Overlay, 0..suffix.end),
-            ] {
-                encode_draw_commands_range_for_scope(
-                    &mut p, c.constants, c.draw_data, c.render_resources, c.buffers, scope, range,
-                );
+            for (scope, range) in [(PassDrawScope::MainUnderlay, suffix.clone()), (PassDrawScope::Overlay, 0..suffix.end)] {
+                encode_draw_commands_range_for_scope(&mut p, c.constants, c.draw_data, c.render_resources, c.buffers, scope, range);
             }
         }
         Ok(())

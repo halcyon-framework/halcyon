@@ -2,30 +2,34 @@
 // SpanTree Synthetic Trace — drill-in (SPEC-HAL-341)
 // =============================================================================
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::widgets::label::Label;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+        widget_tree::WidgetTree,
+    },
+    widgets::label::Label,
+};
 
 #[path = "temporal_demos/span_tree.rs"]
 mod span_tree;
-use span_tree::{SpanTreeDemo, NUM_RUNS, WINDOW_WIDTH};
+use span_tree::{NUM_RUNS, SpanTreeDemo, WINDOW_WIDTH};
 
 const WINDOW_HEIGHT: f32 = 640.0;
 
 struct SpanTreeScreen {
-    demo: SpanTreeDemo,
+    demo:        SpanTreeDemo,
     placeholder: Label,
-    built: bool,
+    built:       bool,
 }
 
 impl SpanTreeScreen {
     fn new() -> Self {
         Self {
-            demo: SpanTreeDemo::new(),
+            demo:        SpanTreeDemo::new(),
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -51,10 +55,7 @@ impl Screen for SpanTreeScreen {
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
         println!("=== SpanTree Synthetic Trace (SPEC-HAL-341) ===");
         println!();
-        println!(
-            "{} pipeline runs at the top level, lane-packed. Each run nests",
-            NUM_RUNS
-        );
+        println!("{} pipeline runs at the top level, lane-packed. Each run nests", NUM_RUNS);
         println!("stages, parallel crate builds, test shards, and deploy regions —");
         println!("more than 3,000 nested spans in total.");
         println!();
@@ -74,13 +75,8 @@ impl Screen for SpanTreeScreen {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
-    let app = App::new(
-        AppConfig::new("SpanTree Synthetic Trace (SPEC-HAL-341)")
-            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+    let app = App::new(AppConfig::new("SpanTree Synthetic Trace (SPEC-HAL-341)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(SpanTreeScreen::new());
 }

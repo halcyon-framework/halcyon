@@ -1,16 +1,17 @@
 // HAL-333: authored menu structure and local gates. Managed operation facts
 // arrive from AppRoot and are projected to the existing native/in-window hosts.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::runtime::actions::{
-    ActionActivationToken, ActionAvailability, ActionExposure, ActionId, ActionMark,
-    ActionProjection, ActionRefusal, ActionRegistry,
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU64, Ordering},
 };
+
 #[cfg(target_os = "macos")]
 use crate::runtime::actions::Shortcut;
+use crate::{
+    model::menu_item::{MenuItem, MenuItemId},
+    runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure, ActionId, ActionMark, ActionProjection, ActionRefusal, ActionRegistry},
+};
 
 /// Live, host-mirrored state of one item (SPEC-HAL-333 §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,59 +31,67 @@ pub struct MenuTitle {
 /// the actual activation; AppRoot is still the execution authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuActivation {
-    item: MenuItemId,
+    item:      MenuItemId,
     installed: Option<(u64, u64)>,
-    action: Option<ActionActivationToken>,
+    action:    Option<ActionActivationToken>,
 }
 
 impl MenuActivation {
-    pub fn id(self) -> MenuItemId { self.item }
-    pub fn action_token(self) -> Option<ActionActivationToken> { self.action }
+    pub fn id(self) -> MenuItemId {
+        self.item
+    }
+    pub fn action_token(self) -> Option<ActionActivationToken> {
+        self.action
+    }
 
     pub(crate) fn legacy_transport(item: MenuItemId) -> Self {
-        Self { item, installed: None, action: None }
+        Self {
+            item,
+            installed: None,
+            action: None,
+        }
     }
 }
 
 struct ManagedItem {
-    exposure: ActionExposure,
+    exposure:   ActionExposure,
     projection: Option<ActionProjection>,
 }
 
 /// Single source of truth for the application menu (SPEC-HAL-333 Class A).
 pub struct MenuModel {
-    lifetime: u64,
-    managed_revision: u64,
-    titles: Vec<MenuTitle>,
+    lifetime:             u64,
+    managed_revision:     u64,
+    titles:               Vec<MenuTitle>,
     /// Per-item command binding (INV-A4): MenuItemId -> ActionId.
-    bindings: HashMap<MenuItemId, ActionId>,
-    legacy_admitted: HashSet<MenuItemId>,
-    managed: HashMap<MenuItemId, ManagedItem>,
-    caption_overrides: HashSet<MenuItemId>,
+    bindings:             HashMap<MenuItemId, ActionId>,
+    legacy_admitted:      HashSet<MenuItemId>,
+    managed:              HashMap<MenuItemId, ManagedItem>,
+    caption_overrides:    HashSet<MenuItemId>,
     activation_revisions: HashMap<MenuItemId, u64>,
-    binding_revision: Option<(u64, usize)>,
-    state: HashMap<MenuItemId, MenuItemState>,
+    binding_revision:     Option<(u64, usize)>,
+    state:                HashMap<MenuItemId, MenuItemState>,
     /// Item ids mutated since the last drain (INV-A5). Deduplicated, FIFO.
-    dirty: Vec<MenuItemId>,
+    dirty:                Vec<MenuItemId>,
 }
 
 impl MenuModel {
     pub fn new() -> Self {
         static NEXT_LIFETIME: AtomicU64 = AtomicU64::new(1);
         Self {
-            lifetime: NEXT_LIFETIME.try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                next.checked_add(1)
-            }).expect("menu model lifetime exhausted"),
-            managed_revision: 0,
-            titles: Vec::new(),
-            bindings: HashMap::new(),
-            legacy_admitted: HashSet::new(),
-            managed: HashMap::new(),
-            caption_overrides: HashSet::new(),
+            lifetime:             NEXT_LIFETIME
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(1))
+                .expect("menu model lifetime exhausted"),
+            managed_revision:     0,
+            titles:               Vec::new(),
+            bindings:             HashMap::new(),
+            legacy_admitted:      HashSet::new(),
+            managed:              HashMap::new(),
+            caption_overrides:    HashSet::new(),
             activation_revisions: HashMap::new(),
-            binding_revision: None,
-            state: HashMap::new(),
-            dirty: Vec::new(),
+            binding_revision:     None,
+            state:                HashMap::new(),
+            dirty:                Vec::new(),
         }
     }
 
@@ -148,9 +157,7 @@ impl MenuModel {
         if item.projection == projection {
             return;
         }
-        let key = |projection: &Option<ActionProjection>| projection.as_ref().map(|p| {
-            (p.activation, p.facts.availability == ActionAvailability::Enabled)
-        });
+        let key = |projection: &Option<ActionProjection>| projection.as_ref().map(|p| (p.activation, p.facts.availability == ActionAvailability::Enabled));
         let retire = key(&item.projection) != key(&projection);
         item.projection = projection;
         if retire {
@@ -172,13 +179,14 @@ impl MenuModel {
 
     fn publish_legacy_binding(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
         let executable = registry.app_handler(action).is_some();
-        let changed = if executable { self.legacy_admitted.insert(id) }
-            else { self.legacy_admitted.remove(&id) };
+        let changed = if executable { self.legacy_admitted.insert(id) } else { self.legacy_admitted.remove(&id) };
         if changed {
             self.retire_activation(id);
             self.mark_dirty(id);
         }
-        let hint = executable.then(|| registry.binding_registry.preferred_binding(action)).flatten()
+        let hint = executable
+            .then(|| registry.binding_registry.preferred_binding(action))
+            .flatten()
             .map(|binding| binding.shortcut().to_display_string());
         self.update_hint(id, hint);
     }
@@ -193,9 +201,9 @@ impl MenuModel {
     }
 
     fn is_leaf(&self, id: MenuItemId) -> bool {
-        self.titles.iter().any(|title| matches!(
-            find_row(&title.items, id), Some(MenuItem::ActionRow { submenu: None, .. })
-        ))
+        self.titles
+            .iter()
+            .any(|title| matches!(find_row(&title.items, id), Some(MenuItem::ActionRow { submenu: None, .. })))
     }
 
     fn retire_activation(&mut self, id: MenuItemId) {
@@ -206,7 +214,9 @@ impl MenuModel {
     /// Declare an item checkable; initial value false. Build-time API:
     /// does not mark dirty. No effect on items already checkable.
     pub fn set_checkable(&mut self, id: MenuItemId) {
-        if self.managed.contains_key(&id) { return; }
+        if self.managed.contains_key(&id) {
+            return;
+        }
         if let Some(st) = self.state.get_mut(&id) {
             if st.checked.is_none() {
                 st.checked = Some(false);
@@ -235,7 +245,9 @@ impl MenuModel {
     /// set_checkable — no silent upgrade of non-checkable items. Marks
     /// dirty only when the value changes.
     pub fn set_checked(&mut self, id: MenuItemId, checked: bool) {
-        if self.managed.contains_key(&id) { return; }
+        if self.managed.contains_key(&id) {
+            return;
+        }
         let Some(st) = self.state.get_mut(&id) else {
             return;
         };
@@ -282,9 +294,7 @@ impl MenuModel {
             state.enabled &= self.legacy_admitted.contains(&id);
         }
         if let Some(item) = self.managed.get(&id) {
-            state.enabled &= item.projection.as_ref().is_some_and(|p| {
-                p.facts.availability == ActionAvailability::Enabled
-            });
+            state.enabled &= item.projection.as_ref().is_some_and(|p| p.facts.availability == ActionAvailability::Enabled);
             state.checked = match self.item_mark(id) {
                 ActionMark::None => None,
                 ActionMark::On => Some(true),
@@ -309,7 +319,9 @@ impl MenuModel {
     }
 
     pub fn bound_action(&self, id: MenuItemId) -> Option<ActionId> {
-        self.managed.get(&id).map(|item| item.exposure.request.id())
+        self.managed
+            .get(&id)
+            .map(|item| item.exposure.request.id())
             .or_else(|| self.bindings.get(&id).copied())
     }
 
@@ -322,8 +334,7 @@ impl MenuModel {
     }
 
     pub(crate) fn item_hidden(&self, id: MenuItemId) -> bool {
-        self.is_managed(id) && self.managed_projection(id)
-            .is_none_or(|p| p.facts.availability == ActionAvailability::Hidden)
+        self.is_managed(id) && self.managed_projection(id).is_none_or(|p| p.facts.availability == ActionAvailability::Hidden)
     }
 
     pub(crate) fn item_mark(&self, id: MenuItemId) -> ActionMark {
@@ -342,7 +353,9 @@ impl MenuModel {
         if self.is_managed(id) {
             return self.managed_projection(id)?.shortcut;
         }
-        registry.binding_registry.preferred_binding(self.bound_action(id)?)
+        registry
+            .binding_registry
+            .preferred_binding(self.bound_action(id)?)
             .map(|binding| binding.shortcut())
     }
 
@@ -411,13 +424,7 @@ impl Default for MenuModel {
 /// Seed live state for every ActionRow in the tree, recursively.
 fn seed_states(items: &[MenuItem], state: &mut HashMap<MenuItemId, MenuItemState>) {
     for item in items {
-        if let MenuItem::ActionRow {
-            id,
-            disabled,
-            submenu,
-            ..
-        } = item
-        {
+        if let MenuItem::ActionRow { id, disabled, submenu, .. } = item {
             state.insert(
                 *id,
                 MenuItemState {
@@ -442,11 +449,7 @@ pub(crate) fn find_row_mut(items: &mut [MenuItem], id: MenuItemId) -> Option<&mu
         if hit {
             return Some(item);
         }
-        if let MenuItem::ActionRow {
-            submenu: Some(children),
-            ..
-        } = item
-        {
+        if let MenuItem::ActionRow { submenu: Some(children), .. } = item {
             if let Some(found) = find_row_mut(children.as_mut_slice(), id) {
                 return Some(found);
             }
@@ -465,11 +468,7 @@ pub(crate) fn find_row(items: &[MenuItem], id: MenuItemId) -> Option<&MenuItem> 
         if hit {
             return Some(item);
         }
-        if let MenuItem::ActionRow {
-            submenu: Some(children),
-            ..
-        } = item
-        {
+        if let MenuItem::ActionRow { submenu: Some(children), .. } = item {
             if let Some(found) = find_row(children, id) {
                 return Some(found);
             }
@@ -481,8 +480,10 @@ pub(crate) fn find_row(items: &[MenuItem], id: MenuItemId) -> Option<&MenuItem> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::event::KeyCode;
-    use crate::runtime::actions::{Action, ActionScope, Shortcut};
+    use crate::{
+        core::event::KeyCode,
+        runtime::actions::{Action, ActionScope, Shortcut},
+    };
 
     fn noop_handler(_cx: &mut crate::core::app::AppContext) {}
 
@@ -527,20 +528,8 @@ mod tests {
         let mut model = MenuModel::new();
         model.add_title("File", vec![row(1, "Open", false), row(2, "Revert", true)]);
 
-        assert_eq!(
-            model.item_state(1),
-            Some(MenuItemState {
-                enabled: true,
-                checked: None
-            })
-        );
-        assert_eq!(
-            model.item_state(2),
-            Some(MenuItemState {
-                enabled: false,
-                checked: None
-            })
-        );
+        assert_eq!(model.item_state(1), Some(MenuItemState { enabled: true, checked: None }));
+        assert_eq!(model.item_state(2), Some(MenuItemState { enabled: false, checked: None }));
     }
 
     #[test]
@@ -554,7 +543,7 @@ mod tests {
             model.item_state(1),
             Some(MenuItemState {
                 enabled: true,
-                checked: Some(false)
+                checked: Some(false),
             })
         );
         assert!(model.drain_dirty().is_empty());
@@ -567,13 +556,7 @@ mod tests {
 
         model.set_checked(1, true);
 
-        assert_eq!(
-            model.item_state(1),
-            Some(MenuItemState {
-                enabled: true,
-                checked: None
-            })
-        );
+        assert_eq!(model.item_state(1), Some(MenuItemState { enabled: true, checked: None }));
         assert!(model.drain_dirty().is_empty());
     }
 
@@ -588,7 +571,7 @@ mod tests {
             model.item_state(1),
             Some(MenuItemState {
                 enabled: true,
-                checked: Some(true)
+                checked: Some(true),
             })
         );
         assert_eq!(model.drain_dirty(), vec![1]);
@@ -650,12 +633,12 @@ mod tests {
     fn bind_unregistered_action_stores_binding_and_clears_authored_hint() {
         let mut model = MenuModel::new();
         let authored = MenuItem::ActionRow {
-            id: 1,
-            label: "Save".to_string(),
-            icon: None,
+            id:       1,
+            label:    "Save".to_string(),
+            icon:     None,
             shortcut: Some("Authored".to_string()),
             disabled: false,
-            submenu: None,
+            submenu:  None,
         };
         model.add_title("File", vec![authored]);
         let registry = ActionRegistry::new();
@@ -674,22 +657,9 @@ mod tests {
     #[test]
     fn submenu_items_are_seeded_and_reachable() {
         let mut model = MenuModel::new();
-        model.add_title(
-            "File",
-            vec![row_with_submenu(
-                1,
-                "Export",
-                vec![row(10, "As PDF", false), row(11, "As PNG", true)],
-            )],
-        );
+        model.add_title("File", vec![row_with_submenu(1, "Export", vec![row(10, "As PDF", false), row(11, "As PNG", true)])]);
 
-        assert_eq!(
-            model.item_state(11),
-            Some(MenuItemState {
-                enabled: false,
-                checked: None
-            })
-        );
+        assert_eq!(model.item_state(11), Some(MenuItemState { enabled: false, checked: None }));
 
         model.set_label(10, "As PDF…".to_string());
         assert_eq!(model.item_label(10), Some("As PDF…"));

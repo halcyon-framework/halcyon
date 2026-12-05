@@ -8,8 +8,7 @@ pub mod custom_render_prepare;
 pub mod draw_plan;
 pub mod draw_plan_builder;
 pub(crate) mod frosted_glass;
-pub use frosted_glass::{RendererCompileError, FrostedGlassCompileRefusal,
-    RendererCompileOutcome, RendererPreparationIdentity};
+pub use frosted_glass::{FrostedGlassCompileRefusal, RendererCompileError, RendererCompileOutcome, RendererPreparationIdentity};
 mod draw_plan_guard;
 pub mod glyph_atlas;
 pub mod gpu_arena;
@@ -45,8 +44,8 @@ mod cadence_audit {
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub struct RenderCadenceSnapshot {
-        pub surface_submissions: u64,
-        pub surface_presentations: u64,
+        pub surface_submissions:     u64,
+        pub surface_presentations:   u64,
         pub renderer_frame_advances: u64,
     }
 
@@ -90,32 +89,21 @@ pub use cadence_audit::{RenderCadenceSnapshot, snapshot as render_cadence_snapsh
 
 pub use compiled_draw_plan::{CompiledDrawPlan, MultiTargetDrawPlan, MultiTargetRenderOutput};
 pub use custom_render_pass::{
-    CustomRenderAdmission, CustomRenderFrame, CustomRenderLifecycle, CustomRenderPass,
-    CustomRenderPassError, CustomRenderPassResult, CustomRenderPresentationBinding,
-    CustomRenderPresentationId, PhysicalRect,
+    CustomRenderAdmission, CustomRenderFrame, CustomRenderLifecycle, CustomRenderPass, CustomRenderPassError, CustomRenderPassResult,
+    CustomRenderPresentationBinding, CustomRenderPresentationId, PhysicalRect,
 };
-pub use custom_render_prepare::{
-    CustomRenderActivity, CustomRenderParticipant, CustomRenderPreparationOutcome,
-    CustomRenderTargetMetrics,
-};
+pub use custom_render_prepare::{CustomRenderActivity, CustomRenderParticipant, CustomRenderPreparationOutcome, CustomRenderTargetMetrics};
 pub use draw_plan::{DrawPlan, RectVertex};
 pub use draw_plan_builder::DrawPlanBuilder;
 pub use pixel_coverage::PhysicalExtent;
-pub use render_target::{
-    AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry, SurfaceBundle,
-    RendererSurfaceError, TargetDescriptor,
-};
-pub use text_realization::{
-    SurfaceTextRealization, TextRealizationFailure, TextRealizationFailureReason,
-    TextRealizationOutcome,
-};
+pub use render_target::{AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry, RendererSurfaceError, SurfaceBundle, TargetDescriptor};
+pub use text_realization::{SurfaceTextRealization, TextRealizationFailure, TextRealizationFailureReason, TextRealizationOutcome};
 pub use vertex::{BakedVertex, QuadInstance, QuadVertex};
 
 pub use path_renderer::PathRenderer;
 pub use render_graph::{
-    AttachmentDesc, AttachmentHandle, BoundResources, BufferDesc, BufferHandle, CompiledGraph,
-    GraphError, PassContext, PassExecutionError, PassExecutor, RenderGraphBuilder,
-    RenderGraphTopology, RenderPassNode, RenderPassNodeId, ResourceDescriptor, ResourceRef,
+    AttachmentDesc, AttachmentHandle, BoundResources, BufferDesc, BufferHandle, CompiledGraph, GraphError, PassContext, PassExecutionError, PassExecutor,
+    RenderGraphBuilder, RenderGraphTopology, RenderPassNode, RenderPassNodeId, ResourceDescriptor, ResourceRef,
 };
 
 // ============================================================================

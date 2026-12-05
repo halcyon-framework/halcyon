@@ -11,14 +11,20 @@
 
 use std::cell::Cell;
 
-use crate::core::event::{Event, KeyCode, PointerButton, PointerEventKind};
-use crate::core::math::RectF;
-use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
-use crate::core::widget::PaintContext;
-use crate::core::widget_tree::OverlayHitRegion;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
-use crate::widgets::tabular_view::column_config::ColumnMetaSnapshot;
+use crate::{
+    core::{
+        event::{Event, KeyCode, PointerButton, PointerEventKind},
+        math::RectF,
+        paint::{LAYER_OVERLAY, TextBackgroundSpan},
+        widget::PaintContext,
+        widget_tree::OverlayHitRegion,
+    },
+    utils::id::TreeWidgetId,
+    widgets::tabular_view::{
+        column::{ColumnId, ColumnModel, ColumnScrollDomain},
+        column_config::ColumnMetaSnapshot,
+    },
+};
 
 const OVERLAY_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
@@ -60,20 +66,20 @@ pub enum ColumnConfigAction {
 /// Not a tree widget.
 pub struct ColumnConfigOverlayPanel {
     cached_panel_rect: Cell<RectF>,
-    hovered_index: Cell<Option<usize>>,
+    hovered_index:     Cell<Option<usize>>,
     cached_row_height: Cell<f32>,
-    cached_offset_x: Cell<f32>,
-    cached_offset_y: Cell<f32>,
+    cached_offset_x:   Cell<f32>,
+    cached_offset_y:   Cell<f32>,
 }
 
 impl ColumnConfigOverlayPanel {
     pub fn new() -> Self {
         Self {
             cached_panel_rect: Cell::new(RectF::new(0.0, 0.0, 0.0, 0.0)),
-            hovered_index: Cell::new(None),
+            hovered_index:     Cell::new(None),
             cached_row_height: Cell::new(ROW_HEIGHT),
-            cached_offset_x: Cell::new(0.0),
-            cached_offset_y: Cell::new(0.0),
+            cached_offset_x:   Cell::new(0.0),
+            cached_offset_y:   Cell::new(0.0),
         }
     }
 
@@ -106,11 +112,9 @@ impl ColumnConfigOverlayPanel {
             max_title_width = max_title_width.max(w);
         }
 
-        let panel_width =
-            PANEL_PADDING * 2.0 + CHECKBOX_WIDTH + max_title_width + 8.0 + PIN_WIDTH + ARROW_WIDTH;
+        let panel_width = PANEL_PADDING * 2.0 + CHECKBOX_WIDTH + max_title_width + 8.0 + PIN_WIDTH + ARROW_WIDTH;
         let panel_width = panel_width.max(180.0);
-        let panel_height =
-            PANEL_PADDING * 2.0 + (snapshot.len() as f32 * ROW_HEIGHT) + BUTTON_ROW_HEIGHT;
+        let panel_height = PANEL_PADDING * 2.0 + (snapshot.len() as f32 * ROW_HEIGHT) + BUTTON_ROW_HEIGHT;
 
         // Cache geometry for handle_event.
         self.cached_row_height.set(ROW_HEIGHT);
@@ -124,16 +128,16 @@ impl ColumnConfigOverlayPanel {
 
         // Backdrop: full-window overlay for dismiss on outside click.
         cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
+            abs_rect:       RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
             owner_abs_rect: owner,
-            widget_id: tree_widget_id,
+            widget_id:      tree_widget_id,
         });
 
         // Panel region: clicks inside route here.
         cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: panel_rect,
+            abs_rect:       panel_rect,
             owner_abs_rect: owner,
-            widget_id: tree_widget_id,
+            widget_id:      tree_widget_id,
         });
 
         // Panel background — rendered as TextBackgroundSpan in text pass.
@@ -149,33 +153,22 @@ impl ColumnConfigOverlayPanel {
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
-                width: panel_rect.width,
-                height: panel_rect.height,
-                color: cx.theme.colors.surfaces.level2,
+                width:    panel_rect.width,
+                height:   panel_rect.height,
+                color:    cx.theme.colors.surfaces.level2,
             }],
             OVERLAY_TEXT_LAYER - 1,
             None,
         );
         // Panel border — thin stroke in overlay pass (doesn't occlude text).
-        cx.scene.push_border_rect(
-            panel_rect,
-            cx.theme.colors.borders.default,
-            1.0,
-            LAYER_OVERLAY,
-            None,
-        );
+        cx.scene.push_border_rect(panel_rect, cx.theme.colors.borders.default, 1.0, LAYER_OVERLAY, None);
 
         let hovered = self.hovered_index.get();
 
         // Paint column rows.
         for (i, snap) in snapshot.iter().enumerate() {
             let row_y = panel_rect.y + PANEL_PADDING + (i as f32 * ROW_HEIGHT);
-            let row_rect = RectF::new(
-                panel_rect.x + PANEL_PADDING,
-                row_y,
-                panel_width - PANEL_PADDING * 2.0,
-                ROW_HEIGHT,
-            );
+            let row_rect = RectF::new(panel_rect.x + PANEL_PADDING, row_y, panel_width - PANEL_PADDING * 2.0, ROW_HEIGHT);
 
             // Checkbox — themed colors matching Checkbox widget (overlay rect pipeline).
             let cb_geom = &cx.theme.geometry.checkbox;
@@ -185,46 +178,23 @@ impl ColumnConfigOverlayPanel {
             let check_rect = RectF::new(check_x, check_y, box_size, box_size);
             if snap.visible {
                 // Checked: accent fill + white centered indicator.
-                cx.scene.push_rect(
-                    check_rect,
-                    cx.theme.colors.accents.primary,
-                    OVERLAY_TEXT_LAYER,
-                    None,
-                );
+                cx.scene.push_rect(check_rect, cx.theme.colors.accents.primary, OVERLAY_TEXT_LAYER, None);
                 let dot_size = box_size * 0.4;
                 let dot_x = check_x + (box_size - dot_size) / 2.0;
                 let dot_y = check_y + (box_size - dot_size) / 2.0;
                 let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
-                cx.scene.push_rect(
-                    dot_rect,
-                    crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 1.0),
-                    OVERLAY_TEXT_LAYER,
-                    None,
-                );
+                cx.scene
+                    .push_rect(dot_rect, crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 1.0), OVERLAY_TEXT_LAYER, None);
             } else {
                 // Unchecked: content bg + default border.
-                cx.scene.push_rect(
-                    check_rect,
-                    cx.theme.colors.surfaces.content,
-                    OVERLAY_TEXT_LAYER,
-                    None,
-                );
-                cx.scene.push_border_rect(
-                    check_rect,
-                    cx.theme.colors.borders.default,
-                    cb_geom.border_thickness,
-                    OVERLAY_TEXT_LAYER,
-                    None,
-                );
+                cx.scene.push_rect(check_rect, cx.theme.colors.surfaces.content, OVERLAY_TEXT_LAYER, None);
+                cx.scene
+                    .push_border_rect(check_rect, cx.theme.colors.borders.default, cb_geom.border_thickness, OVERLAY_TEXT_LAYER, None);
             }
 
             // Column title with row hover as TextBackgroundSpan (text pass).
             let title_x = row_rect.x + CHECKBOX_WIDTH;
-            let text_color = if snap.visible {
-                cx.theme.colors.typography.primary
-            } else {
-                cx.theme.colors.typography.muted
-            };
+            let text_color = if snap.visible { cx.theme.colors.typography.primary } else { cx.theme.colors.typography.muted };
             let run = cx.text_engine.shape(&snap.title, font_size);
             let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
             let mut title_backgrounds = Vec::new();
@@ -232,20 +202,13 @@ impl ColumnConfigOverlayPanel {
                 title_backgrounds.push(TextBackgroundSpan {
                     x_offset: row_rect.x - title_x,
                     y_offset: row_y - text_y,
-                    width: row_rect.width,
-                    height: ROW_HEIGHT,
-                    color: list_colors.row_hover,
+                    width:    row_rect.width,
+                    height:   ROW_HEIGHT,
+                    color:    list_colors.row_hover,
                 });
             }
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                title_x,
-                text_y,
-                text_color,
-                title_backgrounds,
-                OVERLAY_TEXT_LAYER,
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&run, title_x, text_y, text_color, title_backgrounds, OVERLAY_TEXT_LAYER, None);
 
             // Pin indicator.
             let pin_x = row_rect.x + row_rect.width - PIN_WIDTH - ARROW_WIDTH;
@@ -257,15 +220,8 @@ impl ColumnConfigOverlayPanel {
             if !pin_label.is_empty() {
                 let pin_run = cx.text_engine.shape(pin_label, font_size);
                 let pin_y = row_y + (ROW_HEIGHT - pin_run.height) / 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &pin_run,
-                    pin_x + 4.0,
-                    pin_y,
-                    cx.theme.colors.typography.secondary,
-                    Vec::new(),
-                    OVERLAY_TEXT_LAYER,
-                    None,
-                );
+                cx.scene
+                    .push_text_with_backgrounds(&pin_run, pin_x + 4.0, pin_y, cx.theme.colors.typography.secondary, Vec::new(), OVERLAY_TEXT_LAYER, None);
             }
 
             // Arrow buttons (up/down indicators).
@@ -273,15 +229,8 @@ impl ColumnConfigOverlayPanel {
             if model.adjacent_reorder_indices(snap.id, -1).is_some() {
                 let up_run = cx.text_engine.shape("\u{25B2}", font_size * 0.7);
                 let up_y = row_y + 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &up_run,
-                    arrow_x + 4.0,
-                    up_y,
-                    cx.theme.colors.typography.secondary,
-                    Vec::new(),
-                    OVERLAY_TEXT_LAYER,
-                    None,
-                );
+                cx.scene
+                    .push_text_with_backgrounds(&up_run, arrow_x + 4.0, up_y, cx.theme.colors.typography.secondary, Vec::new(), OVERLAY_TEXT_LAYER, None);
             }
             if model.adjacent_reorder_indices(snap.id, 1).is_some() {
                 let down_run = cx.text_engine.shape("\u{25BC}", font_size * 0.7);
@@ -316,12 +265,7 @@ impl ColumnConfigOverlayPanel {
     /// Handle an event and return an action if one was triggered.
     ///
     /// `snapshot`: current column metadata (same as passed to paint).
-    pub fn handle_event(
-        &self,
-        event: &Event,
-        snapshot: &[ColumnMetaSnapshot],
-        model: &ColumnModel,
-    ) -> Option<ColumnConfigAction> {
+    pub fn handle_event(&self, event: &Event, snapshot: &[ColumnMetaSnapshot], model: &ColumnModel) -> Option<ColumnConfigAction> {
         match event {
             Event::Key(ke) => {
                 if ke.key_code == KeyCode::Escape {
@@ -339,11 +283,8 @@ impl ColumnConfigOverlayPanel {
                 let local_y = pe.global_pos.1 - panel.y;
 
                 // Outside panel = backdrop click → close.
-                if local_x < 0.0 || local_y < 0.0 || local_x > panel.width || local_y > panel.height
-                {
-                    if pe.kind == PointerEventKind::Down
-                        && pe.button == Some(PointerButton::Primary)
-                    {
+                if local_x < 0.0 || local_y < 0.0 || local_x > panel.width || local_y > panel.height {
+                    if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
                         return Some(ColumnConfigAction::Close);
                     }
                     return None;
@@ -368,9 +309,7 @@ impl ColumnConfigOverlayPanel {
                     }
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         // Check button row (reset).
-                        if content_y >= row_area_height
-                            && content_y < row_area_height + BUTTON_ROW_HEIGHT
-                        {
+                        if content_y >= row_area_height && content_y < row_area_height + BUTTON_ROW_HEIGHT {
                             return Some(ColumnConfigAction::ResetAll);
                         }
 
@@ -398,19 +337,11 @@ impl ColumnConfigOverlayPanel {
                                 }
 
                                 // Pin region.
-                                if content_x > row_width - ARROW_WIDTH - PIN_WIDTH
-                                    && content_x <= row_width - ARROW_WIDTH
-                                {
+                                if content_x > row_width - ARROW_WIDTH - PIN_WIDTH && content_x <= row_width - ARROW_WIDTH {
                                     return match snap.domain {
-                                        ColumnScrollDomain::Scrollable => {
-                                            Some(ColumnConfigAction::PinLeft(snap.id))
-                                        }
-                                        ColumnScrollDomain::PinnedLeft => {
-                                            Some(ColumnConfigAction::PinRight(snap.id))
-                                        }
-                                        ColumnScrollDomain::PinnedRight => {
-                                            Some(ColumnConfigAction::Unpin(snap.id))
-                                        }
+                                        ColumnScrollDomain::Scrollable => Some(ColumnConfigAction::PinLeft(snap.id)),
+                                        ColumnScrollDomain::PinnedLeft => Some(ColumnConfigAction::PinRight(snap.id)),
+                                        ColumnScrollDomain::PinnedRight => Some(ColumnConfigAction::Unpin(snap.id)),
                                     };
                                 }
 

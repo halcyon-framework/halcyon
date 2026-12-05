@@ -43,8 +43,7 @@
 //!
 //! If any of these constraints are violated, the test fails with file, line, and reason.
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
 // ============================================================================
 // Helpers
@@ -62,22 +61,15 @@ fn collect_rs_files(dir: &Path, results: &mut Vec<(String, String)>) {
     if !dir.is_dir() {
         return;
     }
-    let entries =
-        fs::read_dir(dir).unwrap_or_else(|e| panic!("Failed to read dir {:?}: {}", dir, e));
+    let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("Failed to read dir {:?}: {}", dir, e));
     for entry in entries {
         let entry = entry.unwrap();
         let path = entry.path();
         if path.is_dir() {
             collect_rs_files(&path, results);
         } else if path.extension().map_or(false, |ext| ext == "rs") {
-            let content = fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("Failed to read {:?}: {}", path, e));
-            results.push((
-                path.display()
-                    .to_string()
-                    .replace(std::path::MAIN_SEPARATOR, "/"),
-                content,
-            ));
+            let content = fs::read_to_string(&path).unwrap_or_else(|e| panic!("Failed to read {:?}: {}", path, e));
+            results.push((path.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"), content));
         }
     }
 }
@@ -98,20 +90,13 @@ fn source_scan_paths_match_existing_guard_scopes() {
             .iter()
             .find(|(scanned_path, _)| scanned_path == path)
             .unwrap_or_else(|| panic!("Missing scanned source path: {path}"));
-        let expected = fs::read_to_string(path)
-            .unwrap_or_else(|error| panic!("Failed to read {path}: {error}"));
-        assert_eq!(
-            content, &expected,
-            "Scanned source content differs for {path}"
-        );
+        let expected = fs::read_to_string(path).unwrap_or_else(|error| panic!("Failed to read {path}: {error}"));
+        assert_eq!(content, &expected, "Scanned source content differs for {path}");
     }
 }
 
 /// Check non-comment lines for a pattern. Returns violations as (file, line_num, line_text).
-fn find_in_non_comment_lines(
-    files: &[(String, String)],
-    pattern: &str,
-) -> Vec<(String, usize, String)> {
+fn find_in_non_comment_lines(files: &[(String, String)], pattern: &str) -> Vec<(String, usize, String)> {
     let mut hits = Vec::new();
     for (path, content) in files {
         for (line_num, line) in content.lines().enumerate() {
@@ -173,31 +158,13 @@ fn renderer_has_no_projection_imports() {
     let mut violations = Vec::new();
 
     let forbidden = &[
-        (
-            "ProjectedSurfaceView",
-            "Renderer must not access ProjectedSurfaceView (FP-248-04)",
-        ),
-        (
-            "NavigationProjection",
-            "Renderer must not access NavigationProjection (FP-248-06)",
-        ),
-        (
-            "NavigationFrameProjection",
-            "Renderer must not access NavigationFrameProjection (FP-248-06)",
-        ),
-        (
-            "NavigationSurfaceOrchestrator",
-            "Renderer must not access NavigationSurfaceOrchestrator",
-        ),
+        ("ProjectedSurfaceView", "Renderer must not access ProjectedSurfaceView (FP-248-04)"),
+        ("NavigationProjection", "Renderer must not access NavigationProjection (FP-248-06)"),
+        ("NavigationFrameProjection", "Renderer must not access NavigationFrameProjection (FP-248-06)"),
+        ("NavigationSurfaceOrchestrator", "Renderer must not access NavigationSurfaceOrchestrator"),
         ("NavigationHost", "Renderer must not access NavigationHost"),
-        (
-            "navigation_orchestrator",
-            "Renderer must not import navigation_orchestrator module",
-        ),
-        (
-            "navigation_host",
-            "Renderer must not import navigation_host module",
-        ),
+        ("navigation_orchestrator", "Renderer must not import navigation_orchestrator module"),
+        ("navigation_host", "Renderer must not import navigation_host module"),
     ];
 
     for (path, content) in &files {
@@ -208,13 +175,7 @@ fn renderer_has_no_projection_imports() {
             }
             for (pattern, reason) in forbidden {
                 if line.contains(pattern) {
-                    violations.push(format!(
-                        "{}:{}: Found '{}'\n  Reason: {}",
-                        path,
-                        line_num + 1,
-                        pattern,
-                        reason
-                    ));
+                    violations.push(format!("{}:{}: Found '{}'\n  Reason: {}", path, line_num + 1, pattern, reason));
                 }
             }
         }
@@ -241,22 +202,10 @@ fn no_widget_imports_projection_authority_types() {
     let mut violations = Vec::new();
 
     let forbidden = &[
-        (
-            "NavigationProjection",
-            "Widget must not access NavigationProjection (FP-248-06)",
-        ),
-        (
-            "NavigationFrameProjection",
-            "Widget must not access NavigationFrameProjection (FP-248-06)",
-        ),
-        (
-            "NavigationSurfaceOrchestrator",
-            "Widget must not access NavigationSurfaceOrchestrator",
-        ),
-        (
-            "navigation_orchestrator",
-            "Widget must not import navigation_orchestrator module",
-        ),
+        ("NavigationProjection", "Widget must not access NavigationProjection (FP-248-06)"),
+        ("NavigationFrameProjection", "Widget must not access NavigationFrameProjection (FP-248-06)"),
+        ("NavigationSurfaceOrchestrator", "Widget must not access NavigationSurfaceOrchestrator"),
+        ("navigation_orchestrator", "Widget must not import navigation_orchestrator module"),
     ];
 
     for (path, content) in &files {
@@ -267,13 +216,7 @@ fn no_widget_imports_projection_authority_types() {
             }
             for (pattern, reason) in forbidden {
                 if line.contains(pattern) {
-                    violations.push(format!(
-                        "{}:{}: Found '{}'\n  Reason: {}",
-                        path,
-                        line_num + 1,
-                        pattern,
-                        reason
-                    ));
+                    violations.push(format!("{}:{}: Found '{}'\n  Reason: {}", path, line_num + 1, pattern, reason));
                 }
             }
         }
@@ -297,8 +240,7 @@ fn no_widget_imports_projection_authority_types() {
 #[test]
 fn screen_host_has_zero_navigation_imports() {
     let path = "src/widgets/screen_host.rs";
-    let content =
-        fs::read_to_string(path).unwrap_or_else(|e| panic!("Failed to read {}: {}", path, e));
+    let content = fs::read_to_string(path).unwrap_or_else(|e| panic!("Failed to read {}: {}", path, e));
 
     let mut violations = Vec::new();
 
@@ -319,12 +261,7 @@ fn screen_host_has_zero_navigation_imports() {
         }
         for pattern in forbidden_imports {
             if line.contains(pattern) {
-                violations.push(format!(
-                    "{}:{}: Found '{}' in non-comment code",
-                    path,
-                    line_num + 1,
-                    pattern
-                ));
+                violations.push(format!("{}:{}: Found '{}' in non-comment code", path, line_num + 1, pattern));
             }
         }
     }
@@ -401,10 +338,7 @@ fn line_matches_any_receiver(line: &str, receivers: &[&str]) -> bool {
 
 /// Find all non-comment lines in files matching any receiver pattern.
 /// Returns (file, line_num, line_text) triples.
-fn find_receiver_calls(
-    files: &[(String, String)],
-    receivers: &[&str],
-) -> Vec<(String, usize, String)> {
+fn find_receiver_calls(files: &[(String, String)], receivers: &[&str]) -> Vec<(String, usize, String)> {
     let mut hits = Vec::new();
     for (path, content) in files {
         for (line_num, line) in content.lines().enumerate() {
@@ -428,9 +362,7 @@ fn project_called_from_single_runtime_location() {
     // Exclude: navigation_orchestrator.rs (defines project()), src/tests/ (guard tests)
     let caller_hits: Vec<_> = hits
         .iter()
-        .filter(|(path, _, _)| {
-            !path.contains("navigation_orchestrator.rs") && !path.contains("src/tests/")
-        })
+        .filter(|(path, _, _)| !path.contains("navigation_orchestrator.rs") && !path.contains("src/tests/"))
         .collect();
 
     let runtime_hits: Vec<_> = caller_hits
@@ -442,16 +374,10 @@ fn project_called_from_single_runtime_location() {
         .filter(|(path, _, _)| !path.contains("frame_projection_binding_registry.rs"))
         .collect();
 
-    assert!(
-        !runtime_hits.is_empty(),
-        "SPEC-HAL-248: Expected project() calls in the frame-projection runtime glue"
-    );
+    assert!(!runtime_hits.is_empty(), "SPEC-HAL-248: Expected project() calls in the frame-projection runtime glue");
 
     if !non_runtime_hits.is_empty() {
-        let msgs: Vec<String> = non_runtime_hits
-            .iter()
-            .map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim()))
-            .collect();
+        let msgs: Vec<String> = non_runtime_hits.iter().map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim())).collect();
         panic!(
             "\n\nFP-248-08 VIOLATION: orchestrator.project() called outside pull_navigation_frame_projection()\n\n{}\n\n\
              orchestrator.project() must only be called from the bounded runtime glue.\n\
@@ -481,16 +407,10 @@ fn apply_frame_projection_called_from_single_runtime_location() {
         .filter(|(path, _, _)| !path.contains("frame_projection_binding_registry.rs"))
         .collect();
 
-    assert!(
-        !runtime_hits.is_empty(),
-        "SPEC-HAL-248: Expected compositor.apply_frame_projection() in runtime glue"
-    );
+    assert!(!runtime_hits.is_empty(), "SPEC-HAL-248: Expected compositor.apply_frame_projection() in runtime glue");
 
     if !non_runtime_hits.is_empty() {
-        let msgs: Vec<String> = non_runtime_hits
-            .iter()
-            .map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim()))
-            .collect();
+        let msgs: Vec<String> = non_runtime_hits.iter().map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim())).collect();
         panic!(
             "\n\nFP-248-08 VIOLATION: compositor.apply_frame_projection() called outside runtime glue\n\n{}\n\n\
              Compositor::apply_frame_projection() must only be called from pull_navigation_frame_projection().\n\
@@ -520,16 +440,10 @@ fn set_projected_view_called_from_single_runtime_location() {
         .filter(|(path, _, _)| !path.contains("frame_projection_binding_registry.rs"))
         .collect();
 
-    assert!(
-        !runtime_hits.is_empty(),
-        "SPEC-HAL-248: Expected ScreenHost publication in runtime glue"
-    );
+    assert!(!runtime_hits.is_empty(), "SPEC-HAL-248: Expected ScreenHost publication in runtime glue");
 
     if !non_runtime_hits.is_empty() {
-        let msgs: Vec<String> = non_runtime_hits
-            .iter()
-            .map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim()))
-            .collect();
+        let msgs: Vec<String> = non_runtime_hits.iter().map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim())).collect();
         panic!(
             "\n\nFP-248-08 VIOLATION: set_projected_view() called outside runtime glue\n\n{}\n\n\
              ScreenHost::set_projected_view() must only be called from pull_navigation_frame_projection().\n\
@@ -541,27 +455,17 @@ fn set_projected_view_called_from_single_runtime_location() {
 
 #[test]
 fn runtime_frame_loops_pull_navigation_frame_projection() {
-    let app = [
-        "src/core/app.rs",
-        "src/core/app/ui_loop.rs",
-        "src/core/app/app_root.rs",
-        "src/core/app/run.rs",
-    ]
-    .into_iter()
-    .map(|path| {
-        std::fs::read_to_string(path)
-            .unwrap_or_else(|error| panic!("Failed to read {path}: {error}"))
-    })
-    .collect::<Vec<_>>()
-    .join("\n");
+    let app = ["src/core/app.rs", "src/core/app/ui_loop.rs", "src/core/app/app_root.rs", "src/core/app/run.rs"]
+        .into_iter()
+        .map(|path| std::fs::read_to_string(path).unwrap_or_else(|error| panic!("Failed to read {path}: {error}")))
+        .collect::<Vec<_>>()
+        .join("\n");
     let constructor_sites: Vec<_> = app
         .lines()
         .enumerate()
         .filter(|(_, line)| {
             let trimmed = line.trim();
-            !trimmed.starts_with("//")
-                && trimmed
-                    .contains("NavigationSurfaceOrchestrator::new_with_existing_root_surface(")
+            !trimmed.starts_with("//") && trimmed.contains("NavigationSurfaceOrchestrator::new_with_existing_root_surface(")
         })
         .map(|(idx, line)| format!("{}: {}", idx + 1, line.trim()))
         .collect();
@@ -581,12 +485,7 @@ fn runtime_frame_loops_pull_navigation_frame_projection() {
         "SPEC-HAL-248: App::run and run_ui_loop must each construct a NavigationSurfaceOrchestrator using the existing base surface.\n{}",
         constructor_sites.join("\n")
     );
-    assert_eq!(
-        pull_sites.len(),
-        2,
-        "SPEC-HAL-248: App::run and run_ui_loop must each call pull_navigation_frame_projection().\n{}",
-        pull_sites.join("\n")
-    );
+    assert_eq!(pull_sites.len(), 2, "SPEC-HAL-248: App::run and run_ui_loop must each call pull_navigation_frame_projection().\n{}", pull_sites.join("\n"));
 }
 
 // ============================================================================
@@ -621,36 +520,15 @@ fn guard5_does_not_false_positive_on_unrelated_project() {
     ];
 
     for line in unrelated_lines {
-        assert!(
-            !line_matches_any_receiver(line, ORCHESTRATOR_PROJECT_RECEIVERS),
-            "False positive on orchestrator receiver for: {}",
-            line
-        );
-        assert!(
-            !line_matches_any_receiver(line, COMPOSITOR_APPLY_PROJECTION_RECEIVERS),
-            "False positive on compositor receiver for: {}",
-            line
-        );
-        assert!(
-            !line_matches_any_receiver(line, SCREEN_HOST_SET_PROJECTED_VIEW_RECEIVERS),
-            "False positive on ScreenHost receiver for: {}",
-            line
-        );
+        assert!(!line_matches_any_receiver(line, ORCHESTRATOR_PROJECT_RECEIVERS), "False positive on orchestrator receiver for: {}", line);
+        assert!(!line_matches_any_receiver(line, COMPOSITOR_APPLY_PROJECTION_RECEIVERS), "False positive on compositor receiver for: {}", line);
+        assert!(!line_matches_any_receiver(line, SCREEN_HOST_SET_PROJECTED_VIEW_RECEIVERS), "False positive on ScreenHost receiver for: {}", line);
     }
 
     // These SHOULD match (positive validation of the actual patterns)
-    assert!(line_matches_any_receiver(
-        "    let proj = orchestrator.project();",
-        ORCHESTRATOR_PROJECT_RECEIVERS
-    ));
-    assert!(line_matches_any_receiver(
-        "    let view = compositor.apply_frame_projection(",
-        COMPOSITOR_APPLY_PROJECTION_RECEIVERS
-    ));
-    assert!(line_matches_any_receiver(
-        "            sh.set_projected_view(view);",
-        SCREEN_HOST_SET_PROJECTED_VIEW_RECEIVERS
-    ));
+    assert!(line_matches_any_receiver("    let proj = orchestrator.project();", ORCHESTRATOR_PROJECT_RECEIVERS));
+    assert!(line_matches_any_receiver("    let view = compositor.apply_frame_projection(", COMPOSITOR_APPLY_PROJECTION_RECEIVERS));
+    assert!(line_matches_any_receiver("            sh.set_projected_view(view);", SCREEN_HOST_SET_PROJECTED_VIEW_RECEIVERS));
 }
 
 // ============================================================================
@@ -670,10 +548,7 @@ fn no_cached_projection_state() {
         ("cached_projection", "Cached projection state (FP-248-03)"),
         ("prev_projected_view", "Cached projection state (FP-248-03)"),
         ("last_projected_view", "Cached projection state (FP-248-03)"),
-        (
-            "cached_projected_view",
-            "Cached projection state (FP-248-03)",
-        ),
+        ("cached_projected_view", "Cached projection state (FP-248-03)"),
         ("projection_cache", "Cached projection state (FP-248-03)"),
         ("projection_history", "Projection history (FP-248-07)"),
     ];
@@ -689,13 +564,7 @@ fn no_cached_projection_state() {
             }
             for (pattern, reason) in forbidden {
                 if line.contains(pattern) {
-                    violations.push(format!(
-                        "{}:{}: Found '{}'\n  Reason: {}",
-                        path,
-                        line_num + 1,
-                        pattern,
-                        reason
-                    ));
+                    violations.push(format!("{}:{}: Found '{}'\n  Reason: {}", path, line_num + 1, pattern, reason));
                 }
             }
         }

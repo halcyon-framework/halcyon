@@ -21,9 +21,7 @@
 
 use crate::model::time::TimeRange;
 
-use super::descriptors::{
-    IntervalDescriptor, IntervalId, IntervalSource, TemporalDescriptors, TemporalInvalidationEvent,
-};
+use super::descriptors::{IntervalDescriptor, IntervalId, IntervalSource, TemporalDescriptors, TemporalInvalidationEvent};
 
 /// Containment discipline declared by a [`ContainmentSource`]. SPEC-HAL-340 §3.
 ///
@@ -53,12 +51,7 @@ pub trait ContainmentSource {
     /// intersecting `range`. Exactly one level — never transitive descendants
     /// (INV-340-C1, FORBID-340-2). Over-returning within the level is permitted;
     /// the projection culls precisely (INV-335-D2).
-    fn children_of(
-        &self,
-        parent: Option<IntervalId>,
-        range: TimeRange,
-        out: &mut TemporalDescriptors,
-    );
+    fn children_of(&self, parent: Option<IntervalId>, range: TimeRange, out: &mut TemporalDescriptors);
 
     /// Parent of `id`, for ancestry / root-path resolution. `None` at a root.
     fn parent_of(&self, id: IntervalId) -> Option<IntervalId>;
@@ -94,7 +87,7 @@ pub trait ContainmentSource {
 /// source's type parameter.
 pub struct RootedContainmentSource {
     source: Box<dyn ContainmentSource>,
-    root: Option<IntervalId>,
+    root:   Option<IntervalId>,
 }
 
 impl RootedContainmentSource {
@@ -156,13 +149,7 @@ mod tests {
         fn policy(&self) -> ContainmentPolicy {
             ContainmentPolicy::Enforced
         }
-        fn children_of(
-            &self,
-            _parent: Option<IntervalId>,
-            _range: TimeRange,
-            _out: &mut TemporalDescriptors,
-        ) {
-        }
+        fn children_of(&self, _parent: Option<IntervalId>, _range: TimeRange, _out: &mut TemporalDescriptors) {}
         fn parent_of(&self, _id: IntervalId) -> Option<IntervalId> {
             None
         }

@@ -64,17 +64,18 @@ use std::cell::UnsafeCell;
 
 use guards::{ColumnModelGuard, EvaluationPhaseGuard, RowModelGuard, SortProcessingGuard};
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::ordered_selection::{
-    OrderedSelectionAction, OrderedSelectionState, SelectionInteractionModel, SelectionMode,
-    reduce_ordered_selection,
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        ordered_selection::{OrderedSelectionAction, OrderedSelectionState, SelectionInteractionModel, SelectionMode, reduce_ordered_selection},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion},
+    utils::id::WidgetInternalId,
 };
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
-use crate::utils::id::WidgetInternalId;
 
 /// Active edit session data.
 ///
@@ -83,7 +84,7 @@ use crate::utils::id::WidgetInternalId;
 /// restore focus on cancel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditSession {
-    editing_cell: CellId,
+    editing_cell:   CellId,
     pre_edit_focus: Option<CellId>,
 }
 
@@ -150,7 +151,7 @@ pub struct FocusState {
     /// Currently focused cell (None = no focus).
     focused: Option<CellId>,
     /// Anchor cell for range selection (None = no anchor).
-    anchor: Option<CellId>,
+    anchor:  Option<CellId>,
     /// Version counter for change detection.
     version: u64,
 }
@@ -190,11 +191,11 @@ impl FocusState {
 #[derive(Debug, Clone, Default)]
 pub struct SelectionState {
     /// Anchor row for range operations (where the range started).
-    anchor: Option<row::RowId>,
+    anchor:        Option<row::RowId>,
     /// Selected rows (identity-based, not index-based).
     selected_rows: Vec<row::RowId>,
     /// Version counter for change detection.
-    version: u64,
+    version:       u64,
 }
 
 impl SelectionState {
@@ -279,25 +280,25 @@ struct EngineInvalidation {
     // No logic enforcement yet. Structural clarity only.
     // =========================================================================
     /// Column geometry needs re-resolution.
-    geometry_dirty: bool,
+    geometry_dirty:       bool,
     /// Virtualization needs recompute (VirtualizationEngine).
     #[allow(dead_code)]
     virtualization_dirty: bool,
     /// Selection needs recompute (placeholder).
     #[allow(dead_code)]
-    selection_dirty: bool,
+    selection_dirty:      bool,
     /// Last available width seen by resolve_geometry (pixel-snapped).
     /// Used to detect container width changes and set geometry_dirty.
-    last_geometry_width: f32,
+    last_geometry_width:  f32,
 }
 
 impl EngineInvalidation {
     fn new() -> Self {
         Self {
-            geometry_dirty: true,       // initial frame must resolve geometry
+            geometry_dirty:       true, // initial frame must resolve geometry
             virtualization_dirty: true, // initial frame must realize visible rows
-            selection_dirty: false,
-            last_geometry_width: -1.0, // sentinel: no width seen yet
+            selection_dirty:      false,
+            last_geometry_width:  -1.0, // sentinel: no width seen yet
         }
     }
 }
@@ -310,10 +311,10 @@ impl EngineInvalidation {
 /// INV-VZ-33: Layout path never produces a token.
 #[must_use]
 struct VisibleRangeToken {
-    first: usize,
-    last: usize,
-    y_offset: f32,
-    epoch: u64,
+    first:             usize,
+    last:              usize,
+    y_offset:          f32,
+    epoch:             u64,
     _no_copy_no_clone: UnsafeCell<()>,
 }
 
@@ -480,66 +481,66 @@ impl TabularSubstrate {
     /// Create a new TabularSubstrate with default configuration.
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            column_model: ColumnModel::new(),
-            geometry_table: ColumnGeometryTable::new(),
-            header: HeaderDomain::default(),
-            body: BodyDomain::default(),
-            sort_state: SortState::new(),
-            comparator: None,
-            pending_comparator: None,
-            focus_state: FocusState::new(),
-            edit_state: EditState::Idle,
-            selection_state: SelectionState::new(),
-            ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
-            evaluation_guard: EvaluationPhaseGuard::new(),
-            column_guard: ColumnModelGuard::new(),
-            row_guard: RowModelGuard::new(),
-            sort_guard: SortProcessingGuard::new(),
-            pending_intents: Vec::new(),
-            on_intent: None,
-            engine_invalidation: EngineInvalidation::new(),
-            row_topology: Box::new(crate::engines::row_topology::RowTopologyEngine::new()),
-            virtualization: Box::new(crate::engines::virtualization::VirtualizationEngine::new()),
-            visible_range: None,
-            scroll_epoch: 0,
-            evaluation_mode: EvaluationMode::None,
+            id:                                                       WidgetInternalId::new(),
+            column_model:                                             ColumnModel::new(),
+            geometry_table:                                           ColumnGeometryTable::new(),
+            header:                                                   HeaderDomain::default(),
+            body:                                                     BodyDomain::default(),
+            sort_state:                                               SortState::new(),
+            comparator:                                               None,
+            pending_comparator:                                       None,
+            focus_state:                                              FocusState::new(),
+            edit_state:                                               EditState::Idle,
+            selection_state:                                          SelectionState::new(),
+            ordered_selection_state:                                  OrderedSelectionState::new(SelectionMode::Multi),
+            evaluation_guard:                                         EvaluationPhaseGuard::new(),
+            column_guard:                                             ColumnModelGuard::new(),
+            row_guard:                                                RowModelGuard::new(),
+            sort_guard:                                               SortProcessingGuard::new(),
+            pending_intents:                                          Vec::new(),
+            on_intent:                                                None,
+            engine_invalidation:                                      EngineInvalidation::new(),
+            row_topology:                                             Box::new(crate::engines::row_topology::RowTopologyEngine::new()),
+            virtualization:                                           Box::new(crate::engines::virtualization::VirtualizationEngine::new()),
+            visible_range:                                            None,
+            scroll_epoch:                                             0,
+            evaluation_mode:                                          EvaluationMode::None,
             #[cfg(any(debug_assertions, test))]
-            is_listview_embedded: false,
-            row_expansion: RowExpansion::default(),
+            is_listview_embedded:                                     false,
+            row_expansion:                                            RowExpansion::default(),
         }
     }
 
     /// Create a TabularSubstrate with explicit columns.
     pub fn with_columns(columns: Vec<Column>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            column_model: ColumnModel::with_columns(columns),
-            geometry_table: ColumnGeometryTable::new(),
-            header: HeaderDomain::default(),
-            body: BodyDomain::default(),
-            sort_state: SortState::new(),
-            comparator: None,
-            pending_comparator: None,
-            focus_state: FocusState::new(),
-            edit_state: EditState::Idle,
-            selection_state: SelectionState::new(),
-            ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
-            evaluation_guard: EvaluationPhaseGuard::new(),
-            column_guard: ColumnModelGuard::new(),
-            row_guard: RowModelGuard::new(),
-            sort_guard: SortProcessingGuard::new(),
-            pending_intents: Vec::new(),
-            on_intent: None,
-            engine_invalidation: EngineInvalidation::new(),
-            row_topology: Box::new(crate::engines::row_topology::RowTopologyEngine::new()),
-            virtualization: Box::new(crate::engines::virtualization::VirtualizationEngine::new()),
-            visible_range: None,
-            scroll_epoch: 0,
-            evaluation_mode: EvaluationMode::None,
+            id:                                                       WidgetInternalId::new(),
+            column_model:                                             ColumnModel::with_columns(columns),
+            geometry_table:                                           ColumnGeometryTable::new(),
+            header:                                                   HeaderDomain::default(),
+            body:                                                     BodyDomain::default(),
+            sort_state:                                               SortState::new(),
+            comparator:                                               None,
+            pending_comparator:                                       None,
+            focus_state:                                              FocusState::new(),
+            edit_state:                                               EditState::Idle,
+            selection_state:                                          SelectionState::new(),
+            ordered_selection_state:                                  OrderedSelectionState::new(SelectionMode::Multi),
+            evaluation_guard:                                         EvaluationPhaseGuard::new(),
+            column_guard:                                             ColumnModelGuard::new(),
+            row_guard:                                                RowModelGuard::new(),
+            sort_guard:                                               SortProcessingGuard::new(),
+            pending_intents:                                          Vec::new(),
+            on_intent:                                                None,
+            engine_invalidation:                                      EngineInvalidation::new(),
+            row_topology:                                             Box::new(crate::engines::row_topology::RowTopologyEngine::new()),
+            virtualization:                                           Box::new(crate::engines::virtualization::VirtualizationEngine::new()),
+            visible_range:                                            None,
+            scroll_epoch:                                             0,
+            evaluation_mode:                                          EvaluationMode::None,
             #[cfg(any(debug_assertions, test))]
-            is_listview_embedded: false,
-            row_expansion: RowExpansion::default(),
+            is_listview_embedded:                                     false,
+            row_expansion:                                            RowExpansion::default(),
         }
     }
 
@@ -617,12 +618,7 @@ impl TabularSubstrate {
     /// SPEC-HAL-174 INV-174-5: Hiding the editing column → Cancel (handled in handle_intent).
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         let version_before = self.column_model.version();
-        self.handle_intent(&TabularIntent::Visibility(
-            intents::VisibilityIntent::SetVisible {
-                column_id: id,
-                visible,
-            },
-        ));
+        self.handle_intent(&TabularIntent::Visibility(intents::VisibilityIntent::SetVisible { column_id: id, visible }));
         self.column_model.version() != version_before
     }
 
@@ -643,10 +639,7 @@ impl TabularSubstrate {
     /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn set_column_width(&mut self, id: ColumnId, width: f32) -> bool {
         let version_before = self.column_model.version();
-        self.handle_intent(&TabularIntent::Width(intents::WidthIntent::SetWidth {
-            column_id: id,
-            width,
-        }));
+        self.handle_intent(&TabularIntent::Width(intents::WidthIntent::SetWidth { column_id: id, width }));
         self.column_model.version() != version_before
     }
 
@@ -654,10 +647,7 @@ impl TabularSubstrate {
     ///
     /// Reorders, sets visibility, and sets scroll domain for all columns.
     /// Returns true if any mutation occurred.
-    pub fn apply_column_configuration(
-        &mut self,
-        config: &column_config::ColumnConfigurationState,
-    ) -> bool {
+    pub fn apply_column_configuration(&mut self, config: &column_config::ColumnConfigurationState) -> bool {
         let mut changed = false;
 
         // Reorder first.
@@ -675,12 +665,8 @@ impl TabularSubstrate {
                 && width > 0.0
                 && let Some(column) = self.column_model.get(*id)
             {
-                let clamped = width
-                    .max(column.min_width.max(column::MIN_COL_WIDTH))
-                    .min(column.max_width);
-                if column.preferred_width != clamped
-                    && self.column_model.set_preferred_width(*id, clamped)
-                {
+                let clamped = width.max(column.min_width.max(column::MIN_COL_WIDTH)).min(column.max_width);
+                if column.preferred_width != clamped && self.column_model.set_preferred_width(*id, clamped) {
                     changed = true;
                 }
             }
@@ -713,10 +699,7 @@ impl TabularSubstrate {
     /// This is the ONLY public method to access geometry. There is no raw
     /// &ColumnGeometryTable accessor.
     pub fn geometry_view(&self) -> GeometryView<'_> {
-        GeometryView::new(
-            &self.geometry_table,
-            self.evaluation_guard.evaluation_epoch(),
-        )
+        GeometryView::new(&self.geometry_table, self.evaluation_guard.evaluation_epoch())
     }
 
     /// Check if column geometry is resolved for the current evaluation epoch.
@@ -726,17 +709,13 @@ impl TabularSubstrate {
     /// so they never access geometry before TabularSubstrate::layout() resolves it.
     #[allow(dead_code, reason = "Retained current-epoch geometry admission query")]
     pub(crate) fn geometry_resolved_for_current_epoch(&self) -> bool {
-        self.geometry_table.is_resolved()
-            && !self
-                .geometry_table
-                .is_stale(self.evaluation_guard.evaluation_epoch())
+        self.geometry_table.is_resolved() && !self.geometry_table.is_stale(self.evaluation_guard.evaluation_epoch())
     }
 
     /// Get total content width.
     pub fn content_width(&self) -> f32 {
         if self.geometry_table.is_resolved() {
-            self.geometry_table
-                .total_width(self.evaluation_guard.evaluation_epoch())
+            self.geometry_table.total_width(self.evaluation_guard.evaluation_epoch())
         } else {
             0.0
         }
@@ -893,9 +872,7 @@ impl TabularSubstrate {
             }
         };
 
-        let recomputed =
-            self.row_topology
-                .ensure_sorted_order(base_row_count, None, sort_dirty, &sorter);
+        let recomputed = self.row_topology.ensure_sorted_order(base_row_count, None, sort_dirty, &sorter);
         if recomputed {
             self.sort_state.clear_dirty();
             self.engine_invalidation.virtualization_dirty = true;
@@ -920,16 +897,14 @@ impl TabularSubstrate {
         // INV-VZ-30: Range token consumed exactly once via take().
         // INV-VZ-32: token.epoch == scroll_epoch guarantees range matches current scroll_y.
         // INV-VZ-3: Realization iterates only the visible slice — O(visible).
-        if self
-            .row_topology
-            .should_realize(self.engine_invalidation.virtualization_dirty)
-        {
+        if self.row_topology.should_realize(self.engine_invalidation.virtualization_dirty) {
             match self.evaluation_mode {
                 EvaluationMode::TokenProduced => {
                     // INV-VZ-31: Consume the token exactly once. Panics if no token was produced.
-                    let token = self.visible_range.take().expect(
-                        "INV-VZ-31: visible_range token must be produced before prepare_evaluation consumes it",
-                    );
+                    let token = self
+                        .visible_range
+                        .take()
+                        .expect("INV-VZ-31: visible_range token must be produced before prepare_evaluation consumes it");
 
                     // INV-VZ-32: Token epoch must match current scroll epoch.
                     debug_assert_eq!(
@@ -963,19 +938,11 @@ impl TabularSubstrate {
     fn prepare_evaluation_core(&mut self, first: usize, last: usize, y_offset: f32) {
         // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
         // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
-        debug_assert!(
-            !self.row_topology.sorted_indices().is_empty(),
-            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
-        );
+        debug_assert!(!self.row_topology.sorted_indices().is_empty(), "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation");
 
         let epoch = self.evaluation_guard.evaluation_epoch();
-        self.body.realize_with_range(
-            GeometryView::new(&self.geometry_table, epoch),
-            self.row_topology.sorted_indices(),
-            first,
-            last,
-            y_offset,
-        );
+        self.body
+            .realize_with_range(GeometryView::new(&self.geometry_table, epoch), self.row_topology.sorted_indices(), first, last, y_offset);
         self.row_topology.on_realized();
         self.engine_invalidation.virtualization_dirty = false;
     }
@@ -1032,8 +999,7 @@ impl TabularSubstrate {
         // SPEC-HAL-166: Project header cells from resolved geometry.
         let epoch = self.evaluation_guard.evaluation_epoch();
         self.column_guard.lock();
-        self.header
-            .project(GeometryView::new(&self.geometry_table, epoch));
+        self.header.project(GeometryView::new(&self.geometry_table, epoch));
         self.column_guard.unlock();
 
         // Layout owns realization this frame. Discard any pre-existing token
@@ -1057,13 +1023,8 @@ impl TabularSubstrate {
             self.row_topology.topology_version(),
         );
         let y_offset = y_offset as f32;
-        self.body.realize_with_range(
-            GeometryView::new(&self.geometry_table, epoch),
-            self.row_topology.sorted_indices(),
-            first,
-            last,
-            y_offset,
-        );
+        self.body
+            .realize_with_range(GeometryView::new(&self.geometry_table, epoch), self.row_topology.sorted_indices(), first, last, y_offset);
 
         self.row_guard.lock();
 
@@ -1071,10 +1032,7 @@ impl TabularSubstrate {
         if projection_active {
             self.sort_guard.end_sort_processing();
         }
-        debug_assert!(
-            !self.sort_guard.is_sort_processing(),
-            "SPEC-HAL-171: SortProcessingGuard stuck in locked state after layout"
-        );
+        debug_assert!(!self.sort_guard.is_sort_processing(), "SPEC-HAL-171: SortProcessingGuard stuck in locked state after layout");
     }
 
     // =========================================================================
@@ -1184,10 +1142,7 @@ impl TabularSubstrate {
         let y_offset = y_offset as f32;
 
         // INV-VZ-34: Must not overwrite an unconsumed token.
-        debug_assert!(
-            self.visible_range.is_none(),
-            "INV-VZ-34: overwriting unconsumed VisibleRangeToken"
-        );
+        debug_assert!(self.visible_range.is_none(), "INV-VZ-34: overwriting unconsumed VisibleRangeToken");
 
         // INV-VZ-30: Store as single-use token with current scroll epoch.
         self.visible_range = Some(VisibleRangeToken {
@@ -1249,11 +1204,7 @@ impl TabularSubstrate {
         let row_index = self.body.row_model().index_of(row_id)?;
 
         // Find row's position in current ordering
-        let visual_position = self
-            .row_topology
-            .sorted_indices()
-            .iter()
-            .position(|&idx| idx == row_index)?;
+        let visual_position = self.row_topology.sorted_indices().iter().position(|&idx| idx == row_index)?;
 
         // Compute cumulative Y offset for the row
         let row_height = self.body.row_model().height_at(row_index);
@@ -1343,10 +1294,7 @@ impl TabularSubstrate {
     where
         C: RowComparator + Send + Sync + 'static,
     {
-        debug_assert!(
-            !self.is_editing(),
-            "SPEC-HAL-174: set_comparator forbidden during active edit session"
-        );
+        debug_assert!(!self.is_editing(), "SPEC-HAL-174: set_comparator forbidden during active edit session");
         if self.is_editing() {
             self.pending_comparator = Some(Box::new(comparator));
             return;
@@ -1354,11 +1302,10 @@ impl TabularSubstrate {
         self.comparator = Some(Box::new(comparator));
         // Mark sort as dirty to recompute with new comparator
         if self.sort_state.is_active() {
-            self.sort_state
-                .apply_intent(&intents::SortIntent::RequestSort {
-                    column_id: self.sort_state.active_column().unwrap(),
-                    direction: self.sort_state.direction(),
-                });
+            self.sort_state.apply_intent(&intents::SortIntent::RequestSort {
+                column_id: self.sort_state.active_column().unwrap(),
+                direction: self.sort_state.direction(),
+            });
         }
     }
 
@@ -1651,10 +1598,7 @@ impl TabularSubstrate {
     /// source for editor placement.
     pub fn editing_content_projection(&self) -> Option<&CellContentProjection> {
         let cell_id = self.edit_state.editing_cell()?;
-        self.body
-            .content_projections()
-            .iter()
-            .find(|p| p.cell_id == cell_id)
+        self.body.content_projections().iter().find(|p| p.cell_id == cell_id)
     }
 
     /// Cancel the current edit due to a destabilizing operation.
@@ -1763,9 +1707,7 @@ impl TabularSubstrate {
     /// DEPRECATED: Use `hit_test_row_id_viewport_y` or `hit_test_row_id_content_y` instead.
     ///
     /// This wrapper exists for backward compatibility. It assumes viewport-local input.
-    #[deprecated(
-        note = "Use hit_test_row_id_viewport_y or hit_test_row_id_content_y for explicit space"
-    )]
+    #[deprecated(note = "Use hit_test_row_id_viewport_y or hit_test_row_id_content_y for explicit space")]
     pub fn hit_test_row_id(&self, viewport_local_y: f32) -> Option<RowId> {
         self.hit_test_row_id_viewport_y(viewport_local_y)
     }
@@ -1803,10 +1745,7 @@ impl TabularSubstrate {
 
     /// Admit an intent to the deferred queue under SPEC-HAL-177A.
     /// The callback observes admission before the intent is enqueued.
-    #[allow(
-        dead_code,
-        reason = "HAL-177A retains the dormant private deferred intent entry"
-    )]
+    #[allow(dead_code, reason = "HAL-177A retains the dormant private deferred intent entry")]
     fn emit_intent(&mut self, intent: TabularIntent) {
         if let Some(handler) = &self.on_intent {
             handler(&intent);
@@ -1820,10 +1759,7 @@ impl TabularSubstrate {
     /// SPEC-HAL-180 INV-COL-RESIZE-2: Last column right edge immovable.
     /// SPEC-HAL-180 INV-COL-RESIZE-3: Hard minimum on neighbor.
     /// SPEC-HAL-169 INVARIANT-5: Substrate applies clamping, not interaction code.
-    fn elastic_freeze_snapshot_for_resize(
-        &self,
-        target_column_id: ColumnId,
-    ) -> Vec<(ColumnId, f32)> {
+    fn elastic_freeze_snapshot_for_resize(&self, target_column_id: ColumnId) -> Vec<(ColumnId, f32)> {
         let epoch = self.evaluation_guard.evaluation_epoch();
         if !self.geometry_table.is_resolved() || self.geometry_table.is_stale(epoch) {
             return Vec::new();
@@ -1836,20 +1772,14 @@ impl TabularSubstrate {
                     return None;
                 }
                 let column = self.column_model.get(slot.column_id)?;
-                column
-                    .flex
-                    .is_some()
-                    .then_some((slot.column_id, slot.width))
+                column.flex.is_some().then_some((slot.column_id, slot.width))
             })
             .collect()
     }
 
     fn handle_resize_intent(&mut self, intent: &intents::ResizeIntent) {
         match intent {
-            intents::ResizeIntent::Commit {
-                column_id,
-                proposed_width,
-            } => {
+            intents::ResizeIntent::Commit { column_id, proposed_width } => {
                 self.column_guard.assert_mutation_allowed();
 
                 // SPEC-HAL-165 INV-1: column-geometry contract (per-column
@@ -1860,9 +1790,7 @@ impl TabularSubstrate {
                 // tracks invalidation; the model performs the mutation.
                 let elastic_freeze = self.elastic_freeze_snapshot_for_resize(*column_id);
                 let froze_elastic = self.column_model.freeze_elastic_widths(elastic_freeze);
-                let resized = self
-                    .column_model
-                    .commit_user_resize(*column_id, *proposed_width);
+                let resized = self.column_model.commit_user_resize(*column_id, *proposed_width);
 
                 if froze_elastic || resized {
                     self.engine_invalidation.geometry_dirty = true;
@@ -1971,18 +1899,10 @@ impl TabularSubstrate {
         // =====================================================================
 
         let action = match intent {
-            intents::SelectionIntent::SelectRow { row_id } => {
-                Some(OrderedSelectionAction::Select { key: *row_id })
-            }
-            intents::SelectionIntent::ExtendToRow { row_id } => {
-                Some(OrderedSelectionAction::ExtendTo { key: *row_id })
-            }
-            intents::SelectionIntent::ToggleRow { row_id } => {
-                Some(OrderedSelectionAction::Toggle { key: *row_id })
-            }
-            intents::SelectionIntent::ClearSelection => {
-                Some(OrderedSelectionAction::ClearSelection)
-            }
+            intents::SelectionIntent::SelectRow { row_id } => Some(OrderedSelectionAction::Select { key: *row_id }),
+            intents::SelectionIntent::ExtendToRow { row_id } => Some(OrderedSelectionAction::ExtendTo { key: *row_id }),
+            intents::SelectionIntent::ToggleRow { row_id } => Some(OrderedSelectionAction::Toggle { key: *row_id }),
+            intents::SelectionIntent::ClearSelection => Some(OrderedSelectionAction::ClearSelection),
             intents::SelectionIntent::SetSelection { .. } => {
                 // SetSelection is a direct state replacement, handled below
                 None
@@ -1991,23 +1911,14 @@ impl TabularSubstrate {
 
         if let Some(action) = action {
             // Apply reducer with RowModel as oracle
-            let _result = reduce_ordered_selection(
-                &mut self.ordered_selection_state,
-                action,
-                self.body.row_model(),
-            );
+            let _result = reduce_ordered_selection(&mut self.ordered_selection_state, action, self.body.row_model());
 
             // Mirror reducer output to legacy selection_state
             self.mirror_ordered_into_legacy_selection();
         } else if let intents::SelectionIntent::SetSelection { rows, anchor } = intent {
             // Direct state replacement for SetSelection
             // Update ordered_selection_state (authoritative), then mirror to legacy
-            let current_keys: std::collections::HashSet<_> = self
-                .ordered_selection_state
-                .selected_keys
-                .iter()
-                .copied()
-                .collect();
+            let current_keys: std::collections::HashSet<_> = self.ordered_selection_state.selected_keys.iter().copied().collect();
             let new_keys: std::collections::HashSet<_> = rows.iter().copied().collect();
             let keys_changed = current_keys != new_keys;
             let anchor_changed = self.ordered_selection_state.anchor_key != *anchor;
@@ -2048,12 +1959,7 @@ impl TabularSubstrate {
     fn mirror_ordered_into_legacy_selection(&mut self) {
         // Convert HashSet to Vec (order is not preserved, but selection_state
         // doesn't guarantee order either)
-        let new_rows: Vec<row::RowId> = self
-            .ordered_selection_state
-            .selected_keys
-            .iter()
-            .copied()
-            .collect();
+        let new_rows: Vec<row::RowId> = self.ordered_selection_state.selected_keys.iter().copied().collect();
         let new_anchor = self.ordered_selection_state.anchor_key;
 
         let rows_changed = self.selection_state.selected_rows != new_rows;
@@ -2072,20 +1978,13 @@ impl TabularSubstrate {
     #[allow(dead_code, reason = "Retained effective-order row-range computation")]
     fn compute_row_range(&mut self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
         let row_order = self.effective_row_order();
-        let anchor_pos = row_order
-            .iter()
-            .position(|&idx| self.body.row_model().get(idx) == Some(anchor));
-        let target_pos = row_order
-            .iter()
-            .position(|&idx| self.body.row_model().get(idx) == Some(target));
+        let anchor_pos = row_order.iter().position(|&idx| self.body.row_model().get(idx) == Some(anchor));
+        let target_pos = row_order.iter().position(|&idx| self.body.row_model().get(idx) == Some(target));
 
         match (anchor_pos, target_pos) {
             (Some(a), Some(t)) => {
                 let (start, end) = if a <= t { (a, t) } else { (t, a) };
-                row_order[start..=end]
-                    .iter()
-                    .filter_map(|&idx| self.body.row_model().get(idx))
-                    .collect()
+                row_order[start..=end].iter().filter_map(|&idx| self.body.row_model().get(idx)).collect()
             }
             _ => {
                 // Anchor or target not in effective order — select just the target
@@ -2099,17 +1998,13 @@ impl TabularSubstrate {
     /// SPEC-HAL-175: Uses effective row order (tree + sort aware) and
     /// visible columns. Clamps to bounds, never panics.
     /// If focus is None, defaults to top-left visible cell.
-    fn resolve_navigation(
-        &mut self,
-        direction: intents::NavigationDirection,
-    ) -> Option<row::CellId> {
+    fn resolve_navigation(&mut self, direction: intents::NavigationDirection) -> Option<row::CellId> {
         let row_order = self.effective_row_order();
         if row_order.is_empty() {
             return None;
         }
 
-        let visible_cols: Vec<column::ColumnId> =
-            self.column_model.visible_columns().map(|c| c.id).collect();
+        let visible_cols: Vec<column::ColumnId> = self.column_model.visible_columns().map(|c| c.id).collect();
         if visible_cols.is_empty() {
             return None;
         }
@@ -2121,10 +2016,7 @@ impl TabularSubstrate {
                     .iter()
                     .position(|&idx| self.body.row_model().get(idx) == Some(cell_id.row_id))
                     .unwrap_or(0);
-                let cp = visible_cols
-                    .iter()
-                    .position(|&id| id == cell_id.column_id)
-                    .unwrap_or(0);
+                let cp = visible_cols.iter().position(|&id| id == cell_id.column_id).unwrap_or(0);
                 (rp, cp)
             }
             None => (0, 0), // Default: top-left visible cell
@@ -2190,11 +2082,7 @@ impl TabularSubstrate {
         if viewport_height <= 0.0 {
             return 10; // Default when viewport not set
         }
-        let row_height = if !self.body.row_model().is_empty() {
-            self.body.row_model().height_at(0)
-        } else {
-            24.0
-        };
+        let row_height = if !self.body.row_model().is_empty() { self.body.row_model().height_at(0) } else { 24.0 };
         if row_height <= 0.0 {
             return 10;
         }
@@ -2272,11 +2160,7 @@ impl TabularSubstrate {
             }
             TabularIntent::Visibility(vis) => {
                 // SPEC-HAL-174 INV-174-5: Hiding edited column cancels edit.
-                if let intents::VisibilityIntent::SetVisible {
-                    column_id,
-                    visible: false,
-                } = vis
-                {
+                if let intents::VisibilityIntent::SetVisible { column_id, visible: false } = vis {
                     if let Some(cell_id) = self.edit_state.editing_cell() {
                         if cell_id.column_id == *column_id {
                             self.cancel_edit_for_destabilization();
@@ -2320,16 +2204,13 @@ impl TabularSubstrate {
     fn handle_edit_intent(&mut self, intent: &intents::EditIntent) {
         match intent {
             intents::EditIntent::RequestBeginEdit { row_id, column_id } => {
-                debug_assert!(
-                    !self.is_editing(),
-                    "SPEC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden"
-                );
+                debug_assert!(!self.is_editing(), "SPEC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden");
                 if self.is_editing() {
                     return;
                 }
                 let cell = row::CellId::new(*row_id, *column_id);
                 let session = EditSession {
-                    editing_cell: cell,
+                    editing_cell:   cell,
                     pre_edit_focus: self.focus_state.focused,
                 };
                 // Armed → Editing is immediate (synchronous)
@@ -2339,17 +2220,13 @@ impl TabularSubstrate {
                 self.focus_state.version += 1;
                 // SPEC-HAL-178 INV-178-5: Beginning edit clears selection
                 // Clear ordered_selection_state (authoritative), then mirror to legacy
-                if !self.ordered_selection_state.selected_keys.is_empty()
-                    || self.ordered_selection_state.anchor_key.is_some()
-                {
+                if !self.ordered_selection_state.selected_keys.is_empty() || self.ordered_selection_state.anchor_key.is_some() {
                     self.ordered_selection_state.selected_keys.clear();
                     self.ordered_selection_state.anchor_key = None;
                     self.mirror_ordered_into_legacy_selection();
                 }
             }
-            intents::EditIntent::RequestCommitEdit {
-                row_id, column_id, ..
-            } => {
+            intents::EditIntent::RequestCommitEdit { row_id, column_id, .. } => {
                 if let EditState::Editing(ref session) = self.edit_state {
                     let target = row::CellId::new(*row_id, *column_id);
                     debug_assert!(
@@ -2405,11 +2282,10 @@ impl TabularSubstrate {
         if let Some(comparator) = self.pending_comparator.take() {
             self.comparator = Some(comparator);
             if self.sort_state.is_active() {
-                self.sort_state
-                    .apply_intent(&intents::SortIntent::RequestSort {
-                        column_id: self.sort_state.active_column().unwrap(),
-                        direction: self.sort_state.direction(),
-                    });
+                self.sort_state.apply_intent(&intents::SortIntent::RequestSort {
+                    column_id: self.sort_state.active_column().unwrap(),
+                    direction: self.sort_state.direction(),
+                });
             }
         }
     }
@@ -2431,11 +2307,10 @@ impl TabularSubstrate {
     /// Used when tree projection filters rows before sort.
     #[allow(dead_code, reason = "Retained subset ordering helper")]
     fn sort_visible_indices(&self, indices: &mut Vec<usize>) {
-        let (column_id, direction) =
-            match (self.sort_state.active_column(), self.sort_state.direction()) {
-                (Some(col), Some(dir)) => (col, dir),
-                _ => return, // No active sort
-            };
+        let (column_id, direction) = match (self.sort_state.active_column(), self.sort_state.direction()) {
+            (Some(col), Some(dir)) => (col, dir),
+            _ => return, // No active sort
+        };
 
         if let Some(ref comparator) = self.comparator {
             indices.sort_by(|&a, &b| match comparator.compare_rows(a, b, column_id) {
@@ -2477,8 +2352,7 @@ impl TabularSubstrate {
 
         // SPEC-HAL-258: Substrate decides recompute vs epoch-stamp.
         if self.engine_invalidation.geometry_dirty {
-            self.geometry_table
-                .resolve(&self.column_model, available_width, epoch, scale_factor);
+            self.geometry_table.resolve(&self.column_model, available_width, epoch, scale_factor);
         } else {
             self.geometry_table.stamp_epoch(epoch);
         }
@@ -2544,10 +2418,7 @@ impl TabularSubstrate {
     /// Test accessor: debug geometry resolve counters.
     #[cfg(debug_assertions)]
     pub(crate) fn debug_geometry_counters(&self) -> (u64, u64) {
-        (
-            self.geometry_table.debug_full_resolve_count(),
-            self.geometry_table.debug_short_circuit_count(),
-        )
+        (self.geometry_table.debug_full_resolve_count(), self.geometry_table.debug_short_circuit_count())
     }
 
     /// Test accessor: base row order epoch for invariant verification.
@@ -2566,23 +2437,14 @@ impl TabularSubstrate {
         let version = self.row_topology.topology_version();
         // SPEC-PM-017: f32 boundary shims — test accessor mirrors the
         // production call shape; rung-5 audit.
-        let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            viewport_top as f64,
-            viewport_bottom as f64,
-            self.body.row_model().heights(),
-            sorted,
-            version,
-        );
+        let (first, last, y_offset) =
+            self.virtualization
+                .compute_visible_range(viewport_top as f64, viewport_bottom as f64, self.body.row_model().heights(), sorted, version);
         let y_offset = y_offset as f32;
         let epoch = self.evaluation_guard.evaluation_epoch();
         let sorted = self.row_topology.sorted_indices();
-        self.body.realize_with_range(
-            GeometryView::new(&self.geometry_table, epoch),
-            sorted,
-            first,
-            last,
-            y_offset,
-        );
+        self.body
+            .realize_with_range(GeometryView::new(&self.geometry_table, epoch), sorted, first, last, y_offset);
     }
 
     /// Test accessor: set topology dirty flag (SPEC-HAL-258: engine-owned).
@@ -2598,20 +2460,11 @@ impl TabularSubstrate {
     /// Test accessor: compute visible range via virtualization engine.
     /// SPEC-PM-017: signature mirrors the f64 trait surface — no shims in
     /// test plumbing. All three callers pass unsuffixed literals (verified).
-    pub(crate) fn test_compute_visible_range(
-        &mut self,
-        vp_top: f64,
-        vp_bottom: f64,
-    ) -> (usize, usize, f64) {
+    pub(crate) fn test_compute_visible_range(&mut self, vp_top: f64, vp_bottom: f64) -> (usize, usize, f64) {
         let sorted = self.row_topology.sorted_indices();
         let version = self.row_topology.topology_version();
-        self.virtualization.compute_visible_range(
-            vp_top,
-            vp_bottom,
-            self.body.row_model().heights(),
-            sorted,
-            version,
-        )
+        self.virtualization
+            .compute_visible_range(vp_top, vp_bottom, self.body.row_model().heights(), sorted, version)
     }
 
     /// Test accessor: set virtualization dirty flag (SPEC-HAL-258 placeholder).
@@ -2646,12 +2499,7 @@ impl WidgetDowncast for TabularSubstrate {
 }
 
 impl Widget for TabularSubstrate {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // SPEC-HAL-164: Begin new frame
         self.evaluation_guard.begin_evaluation();
         self.evaluation_guard.enter_layout();
@@ -2676,8 +2524,7 @@ impl Widget for TabularSubstrate {
         // SPEC-HAL-168: Use GeometryView for epoch-safe access
         let epoch = self.evaluation_guard.evaluation_epoch();
         self.column_guard.lock();
-        self.header
-            .project(GeometryView::new(&self.geometry_table, epoch));
+        self.header.project(GeometryView::new(&self.geometry_table, epoch));
         self.column_guard.unlock();
 
         // SPEC-HAL-167: Set body viewport and realize visible rows
@@ -2685,8 +2532,7 @@ impl Widget for TabularSubstrate {
         let body_height = (constraints.max_height - header_height).max(0.0);
         let total_width = self.geometry_table.total_width(epoch);
 
-        self.body
-            .set_viewport(RectF::new(0.0, header_height, total_width, body_height));
+        self.body.set_viewport(RectF::new(0.0, header_height, total_width, body_height));
 
         // SPEC-HAL-171: Realize with sorted order via VirtualizationEngine.
         self.evaluation_mode = EvaluationMode::LayoutHandled;
@@ -2698,22 +2544,13 @@ impl Widget for TabularSubstrate {
         let version = self.row_topology.topology_version();
         // SPEC-PM-017: f32 boundary shims — legacy tabular_view stays f32
         // internally until the rung-5 audit.
-        let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            viewport_top as f64,
-            viewport_bottom as f64,
-            self.body.row_model().heights(),
-            sorted,
-            version,
-        );
+        let (first, last, y_offset) =
+            self.virtualization
+                .compute_visible_range(viewport_top as f64, viewport_bottom as f64, self.body.row_model().heights(), sorted, version);
         let y_offset = y_offset as f32;
         let sorted = self.row_topology.sorted_indices();
-        self.body.realize_with_range(
-            GeometryView::new(&self.geometry_table, epoch),
-            sorted,
-            first,
-            last,
-            y_offset,
-        );
+        self.body
+            .realize_with_range(GeometryView::new(&self.geometry_table, epoch), sorted, first, last, y_offset);
 
         self.row_guard.lock();
 
@@ -2722,10 +2559,7 @@ impl Widget for TabularSubstrate {
             self.sort_guard.end_sort_processing();
         }
         // Safety net: assert guard is never stuck locked after layout completes
-        debug_assert!(
-            !self.sort_guard.is_sort_processing(),
-            "SPEC-HAL-171: SortProcessingGuard stuck in locked state after layout"
-        );
+        debug_assert!(!self.sort_guard.is_sort_processing(), "SPEC-HAL-171: SortProcessingGuard stuck in locked state after layout");
 
         // Calculate final size
         let width = total_width.min(constraints.max_width);
@@ -2751,19 +2585,9 @@ impl Widget for TabularSubstrate {
             let columns = self.geometry_table.columns(epoch);
             let total_height = self.header.height() + self.body.content_height();
             let active_resize = self.header.resizing_column();
-            separators::emit_column_separators(
-                columns,
-                total_height,
-                active_resize,
-                |segment, color| {
-                    cx.scene.push_rect(
-                        segment.rect,
-                        color,
-                        crate::core::paint::LAYER_CONTENT,
-                        None,
-                    );
-                },
-            );
+            separators::emit_column_separators(columns, total_height, active_resize, |segment, color| {
+                cx.scene.push_rect(segment.rect, color, crate::core::paint::LAYER_CONTENT, None);
+            });
         }
 
         let _ = rect;
@@ -2802,38 +2626,27 @@ pub use cell_content::{CellContentProjection, project_from_cell};
 pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain, MIN_COL_WIDTH};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
-pub use intent_policy::{
-    ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior,
-    TabularIntentPolicy,
-};
+pub use intent_policy::{ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior, TabularIntentPolicy};
 pub use intents::{
-    ActivationIntent, EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent,
-    SelectionIntent, SortDirection, SortIntent, TabularIntent, TreeIntent, VisibilityIntent,
-    WidthIntent,
+    ActivationIntent, EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent, SelectionIntent, SortDirection, SortIntent, TabularIntent,
+    TreeIntent, VisibilityIntent, WidthIntent,
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
-pub use separators::{
-    SEPARATOR_COLOR, SEPARATOR_HOVER_COLOR, SEPARATOR_WIDTH, SeparatorSegment,
-    emit_column_separators,
-};
+pub use separators::{SEPARATOR_COLOR, SEPARATOR_HOVER_COLOR, SEPARATOR_WIDTH, SeparatorSegment, emit_column_separators};
 pub use sort::{NullComparator, RowComparator, SortState};
 pub use tree_paint::{TreeGuideKind, TreeGuideSegment, TreeRenderData};
 
 pub use column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
 pub use view_config::{
-    ViewConfigEnvelope, ViewConfigKey, ViewConfigSchema, ViewConfigStore, apply_raw_config_json,
-    clear_sort_preference, compute_structure_hash, load_and_apply_column_config, normalize_json,
-    reconcile_json, reset_column_config, save_column_config, save_sort_preference,
-    sort_preference_from_raw_json,
+    ViewConfigEnvelope, ViewConfigKey, ViewConfigSchema, ViewConfigStore, apply_raw_config_json, clear_sort_preference, compute_structure_hash,
+    load_and_apply_column_config, normalize_json, reconcile_json, reset_column_config, save_column_config, save_sort_preference, sort_preference_from_raw_json,
 };
 
 // SPEC-HAL-188 Data Adapter exports
 pub use data_adapter::{
-    AdapterInvalidationResult, AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue,
-    ColumnInvalidationScope, DataAdapter, DataInvalidationEvent, DataSource, Extent, OrderAccess,
-    OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope, SortCapability,
-    SortExactness, SortKey, SortKeyId, SortOperation, SortRequest, SortRequestId,
-    SortRequestOutcome, SortSpec, SortTerm, UniverseMode, ValueState,
+    AdapterInvalidationResult, AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, ColumnInvalidationScope, DataAdapter, DataInvalidationEvent,
+    DataSource, Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope, SortCapability, SortExactness, SortKey,
+    SortKeyId, SortOperation, SortRequest, SortRequestId, SortRequestOutcome, SortSpec, SortTerm, UniverseMode, ValueState,
 };
 
 /// Tree indentation step in pixels per depth level.
@@ -2888,12 +2701,10 @@ mod tests {
         let (mut view, cols, rows) = setup_view();
 
         // Begin edit
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         let editing_cell = view.edit_state().editing_cell();
@@ -2901,7 +2712,7 @@ mod tests {
         let sort_version = view.sort_state().version();
         let expected = [
             TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-                row_id: rows[2],
+                row_id:    rows[2],
                 column_id: cols[1],
             }),
             TabularIntent::Sort(intents::SortIntent::RequestSort {
@@ -2910,7 +2721,7 @@ mod tests {
             }),
             TabularIntent::Tree(intents::TreeIntent::Toggle { row_index: 0 }),
             TabularIntent::Resize(intents::ResizeIntent::Begin {
-                column_id: cols[0],
+                column_id:     cols[0],
                 initial_width: 100.0,
             }),
         ];
@@ -2936,17 +2747,15 @@ mod tests {
     fn test_queued_sort_notifies_once_and_executes_only_once() {
         let (mut view, cols, rows) = setup_view();
         view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[1],
+            row_id:    rows[1],
             column_id: cols[1],
         }));
         let pre_edit_focus = view.focus_state().focused();
         assert!(pre_edit_focus.is_some());
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         let notifications = Arc::new(Mutex::new(Vec::new()));
@@ -2962,10 +2771,7 @@ mod tests {
         view.emit_intent(sort.clone());
 
         assert_eq!(view.pending_intents.as_slice(), std::slice::from_ref(&sort));
-        assert_eq!(
-            notifications.lock().unwrap().as_slice(),
-            std::slice::from_ref(&sort)
-        );
+        assert_eq!(notifications.lock().unwrap().as_slice(), std::slice::from_ref(&sort));
         assert!(view.is_editing());
         assert_eq!(view.sort_state().version(), sort_version);
         assert!(!view.sort_state().is_active());
@@ -2974,26 +2780,17 @@ mod tests {
         assert_eq!(*view.edit_state(), EditState::Idle);
         assert_eq!(view.focus_state().focused(), pre_edit_focus);
         assert_eq!(view.sort_state().active_column(), Some(cols[0]));
-        assert_eq!(
-            view.sort_state().direction(),
-            Some(intents::SortDirection::Ascending)
-        );
+        assert_eq!(view.sort_state().direction(), Some(intents::SortDirection::Ascending));
         assert_eq!(view.sort_state().version(), sort_version + 1);
         let pending_after_processing = view.pending_intents.len();
 
         // A replay would toggle the same column to Descending.
         view.process_pending_intents();
-        assert_eq!(
-            view.sort_state().direction(),
-            Some(intents::SortDirection::Ascending)
-        );
+        assert_eq!(view.sort_state().direction(), Some(intents::SortDirection::Ascending));
         assert_eq!(view.sort_state().version(), sort_version + 1);
         assert_eq!(pending_after_processing, 0);
         assert!(view.take_intents().is_empty());
-        assert_eq!(
-            notifications.lock().unwrap().as_slice(),
-            std::slice::from_ref(&sort)
-        );
+        assert_eq!(notifications.lock().unwrap().as_slice(), std::slice::from_ref(&sort));
     }
 
     #[test]
@@ -3001,18 +2798,12 @@ mod tests {
         let (mut view, cols, _) = setup_view();
         let sort_version = view.sort_state().version();
         for column_id in [cols[0], cols[1], cols[1]] {
-            view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
-                column_id,
-                direction: None,
-            }));
+            view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort { column_id, direction: None }));
         }
 
         view.process_pending_intents();
         assert_eq!(view.sort_state().active_column(), Some(cols[1]));
-        assert_eq!(
-            view.sort_state().direction(),
-            Some(intents::SortDirection::Descending)
-        );
+        assert_eq!(view.sort_state().direction(), Some(intents::SortDirection::Descending));
         assert_eq!(view.sort_state().version(), sort_version + 3);
         assert!(view.take_intents().is_empty());
     }
@@ -3023,18 +2814,16 @@ mod tests {
 
         // Set pre-edit focus
         view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[1],
+            row_id:    rows[1],
             column_id: cols[1],
         }));
         let pre_focus = view.focus_state().focused();
 
         // Begin edit
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         // Sort intent → cancels edit, then applies sort
@@ -3054,17 +2843,15 @@ mod tests {
         let (mut view, cols, rows) = setup_view();
 
         // Begin edit
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         // Focus intent → cancels edit, then applies new focus
         view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[2],
+            row_id:    rows[2],
             column_id: cols[1],
         }));
 
@@ -3079,17 +2866,15 @@ mod tests {
     fn test_resize_during_edit_does_not_cancel() {
         let (mut view, cols, rows) = setup_view();
 
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         // Resize passes through without affecting edit
         view.handle_intent(&TabularIntent::Resize(intents::ResizeIntent::Begin {
-            column_id: cols[0],
+            column_id:     cols[0],
             initial_width: 100.0,
         }));
 
@@ -3102,17 +2887,15 @@ mod tests {
 
         // Set pre-edit focus
         view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[1],
+            row_id:    rows[1],
             column_id: cols[0],
         }));
 
         // Begin edit
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         // Scroll change → destabilization cancel
@@ -3129,12 +2912,10 @@ mod tests {
         let (mut view, cols, rows) = setup_view();
 
         // Begin edit on cols[0]
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         // Hide the editing column → destabilization cancel
@@ -3148,12 +2929,10 @@ mod tests {
         let (mut view, cols, rows) = setup_view();
 
         // Begin edit on cols[0]
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(view.is_editing());
 
         // Hide a different column — no cancel
@@ -3170,23 +2949,19 @@ mod tests {
         assert_eq!(*view.edit_state(), EditState::Idle);
 
         // Begin → Editing
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         assert!(matches!(*view.edit_state(), EditState::Editing(_)));
         assert_eq!(view.edit_state().editing_cell().unwrap().row_id, rows[0]);
 
         // Commit → Idle
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestCommitEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-                payload: intents::EditPayload::None,
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestCommitEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+            payload:   intents::EditPayload::None,
+        }));
         assert_eq!(*view.edit_state(), EditState::Idle);
     }
 
@@ -3195,20 +2970,16 @@ mod tests {
     fn test_nested_begin_edit_rejected() {
         let (mut view, cols, rows) = setup_view();
 
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
 
         // Nested begin — rejected, still editing original cell
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[1],
-                column_id: cols[1],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[1],
+            column_id: cols[1],
+        }));
 
         assert_eq!(view.edit_state().editing_cell().unwrap().row_id, rows[0]);
         assert_eq!(view.edit_state().editing_cell().unwrap().column_id, cols[0]);
@@ -3220,27 +2991,23 @@ mod tests {
 
         // Set initial focus
         view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[2],
+            row_id:    rows[2],
             column_id: cols[1],
         }));
 
         // Begin edit on different cell
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
         // Focus moved to editing cell
         assert_eq!(view.focus_state().focused().unwrap().row_id, rows[0]);
 
         // Cancel → restores pre-edit focus
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestCancelEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestCancelEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
 
         let focused = view.focus_state().focused().unwrap();
         assert_eq!(focused.row_id, rows[2]);
@@ -3253,26 +3020,22 @@ mod tests {
 
         // Set initial focus
         view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[2],
+            row_id:    rows[2],
             column_id: cols[1],
         }));
 
         // Begin edit
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+        }));
 
         // Commit → focus remains on edited cell
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestCommitEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-                payload: intents::EditPayload::None,
-            },
-        ));
+        view.handle_intent(&TabularIntent::Edit(intents::EditIntent::RequestCommitEdit {
+            row_id:    rows[0],
+            column_id: cols[0],
+            payload:   intents::EditPayload::None,
+        }));
 
         let focused = view.focus_state().focused().unwrap();
         assert_eq!(focused.row_id, rows[0]);
@@ -3303,30 +3066,21 @@ mod tests {
         let changed1 = view.update_visible_range_from_scroll(0.0);
         // Note: Initial state is (0,0), scrolling to 0.0 computes a non-empty range
         // so this should return true
-        assert!(
-            changed1,
-            "First scroll sync should detect change from initial state"
-        );
+        assert!(changed1, "First scroll sync should detect change from initial state");
 
         // Consume the token before next update (INV-VZ-34)
         view.visible_range.take();
 
         // Same scroll offset should return false
         let changed2 = view.update_visible_range_from_scroll(0.0);
-        assert!(
-            !changed2,
-            "Same scroll offset should not change visible range"
-        );
+        assert!(!changed2, "Same scroll offset should not change visible range");
 
         // Consume the token before next update (INV-VZ-34)
         view.visible_range.take();
 
         // Different scroll offset should return true
         let changed3 = view.update_visible_range_from_scroll(300.0); // Scroll down 10 rows
-        assert!(
-            changed3,
-            "Different scroll offset should change visible range"
-        );
+        assert!(changed3, "Different scroll offset should change visible range");
     }
 
     #[test]
@@ -3344,8 +3098,7 @@ mod tests {
         // Simulate layout: viewport is 300px tall (fits ~10 rows)
         let header_height = 0.0;
         let viewport_height = 300.0;
-        view.body
-            .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
+        view.body.set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
         view.set_sorted_indices((0..100).collect());
         view.test_begin_evaluation();
         view.test_resolve_geometry(100.0);
@@ -3356,34 +3109,19 @@ mod tests {
         let version = view.row_topology.topology_version();
         // SPEC-PM-017: f32 boundary shims — test mirrors the production
         // call shape; rung-5 audit.
-        let (first, last, y_off) = view.virtualization.compute_visible_range(
-            0.0,
-            viewport_height as f64,
-            view.body.row_model().heights(),
-            sorted,
-            version,
-        );
+        let (first, last, y_off) = view
+            .virtualization
+            .compute_visible_range(0.0, viewport_height as f64, view.body.row_model().heights(), sorted, version);
         let y_off = y_off as f32;
         let sorted = view.row_topology.sorted_indices();
-        view.body.realize_with_range(
-            geometry::GeometryView::new(
-                &view.geometry_table,
-                view.evaluation_guard.evaluation_epoch(),
-            ),
-            sorted,
-            first,
-            last,
-            y_off,
-        );
+        view.body
+            .realize_with_range(geometry::GeometryView::new(&view.geometry_table, view.evaluation_guard.evaluation_epoch()), sorted, first, last, y_off);
 
         // Hit test at y=15 (middle of first row) should hit row 0
         // Note: hit_test expects TabularSubstrate-local coords, so y=15 means y=15 in body space
         let hit_at_scroll_0 = view.body.hit_test(50.0, 15.0);
         if let Some(cell_id) = hit_at_scroll_0 {
-            assert_eq!(
-                cell_id.row_id, row_ids[0],
-                "At scroll=0, y=15 should hit row 0"
-            );
+            assert_eq!(cell_id.row_id, row_ids[0], "At scroll=0, y=15 should hit row 0");
         }
 
         // Now scroll down by 300px (10 rows worth)
@@ -3392,20 +3130,13 @@ mod tests {
         let version = view.row_topology.topology_version();
         // SPEC-PM-017: f32 boundary shims — test mirrors the production
         // call shape; rung-5 audit.
-        let (first2, last2, y_off2) = view.virtualization.compute_visible_range(
-            300.0,
-            (300.0 + viewport_height) as f64,
-            view.body.row_model().heights(),
-            sorted,
-            version,
-        );
+        let (first2, last2, y_off2) =
+            view.virtualization
+                .compute_visible_range(300.0, (300.0 + viewport_height) as f64, view.body.row_model().heights(), sorted, version);
         let y_off2 = y_off2 as f32;
         let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
-            geometry::GeometryView::new(
-                &view.geometry_table,
-                view.evaluation_guard.evaluation_epoch(),
-            ),
+            geometry::GeometryView::new(&view.geometry_table, view.evaluation_guard.evaluation_epoch()),
             sorted,
             first2,
             last2,
@@ -3418,10 +3149,7 @@ mod tests {
         // Row 10 starts at y=300, so y=315 is in row 10
         let hit_at_scroll_300 = view.body.hit_test(50.0, 15.0);
         if let Some(cell_id) = hit_at_scroll_300 {
-            assert_eq!(
-                cell_id.row_id, row_ids[10],
-                "At scroll=300, y=15 should hit row 10 (not row 0)"
-            );
+            assert_eq!(cell_id.row_id, row_ids[10], "At scroll=300, y=15 should hit row 10 (not row 0)");
         }
     }
 
@@ -3439,8 +3167,7 @@ mod tests {
 
         let header_height = 30.0;
         let viewport_height = 240.0;
-        view.body
-            .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
+        view.body.set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
         view.set_sorted_indices((0..50).collect());
 
         let scroll_y = 120.0;
@@ -3452,25 +3179,13 @@ mod tests {
         let version = view.row_topology.topology_version();
         // SPEC-PM-017: f32 boundary shims — test mirrors the production
         // call shape; rung-5 audit.
-        let (first, last, y_off) = view.virtualization.compute_visible_range(
-            scroll_y as f64,
-            (scroll_y + viewport_height) as f64,
-            view.body.row_model().heights(),
-            sorted,
-            version,
-        );
+        let (first, last, y_off) =
+            view.virtualization
+                .compute_visible_range(scroll_y as f64, (scroll_y + viewport_height) as f64, view.body.row_model().heights(), sorted, version);
         let y_off = y_off as f32;
         let sorted = view.row_topology.sorted_indices();
-        view.body.realize_with_range(
-            geometry::GeometryView::new(
-                &view.geometry_table,
-                view.evaluation_guard.evaluation_epoch(),
-            ),
-            sorted,
-            first,
-            last,
-            y_off,
-        );
+        view.body
+            .realize_with_range(geometry::GeometryView::new(&view.geometry_table, view.evaluation_guard.evaluation_epoch()), sorted, first, last, y_off);
 
         let test_x = 50.0;
         let test_y = header_height + 12.0;
@@ -3485,12 +3200,7 @@ mod tests {
         );
 
         let hit_test_result = view.body.hit_test(test_x, test_y);
-        assert!(
-            hit_test_result.is_some(),
-            "hit_test() should find a row at y={} with scroll_y={}",
-            test_y,
-            scroll_y
-        );
+        assert!(hit_test_result.is_some(), "hit_test() should find a row at y={} with scroll_y={}", test_y, scroll_y);
 
         let cell_id = hit_test_result.unwrap();
         assert_eq!(
@@ -3570,10 +3280,7 @@ mod tests {
         // Assert: visible rows start at row 0
         let realized = view.body.realized_rows();
         assert!(!realized.is_empty(), "Must realize at least one row");
-        assert_eq!(
-            realized[0].row_id, row_ids[0],
-            "Initial frame: first realized row should be row_ids[0]"
-        );
+        assert_eq!(realized[0].row_id, row_ids[0], "Initial frame: first realized row should be row_ids[0]");
 
         // --- Phase 2: Multi-mutation burst (NO intermediate layout) ---
 
@@ -3615,20 +3322,14 @@ mod tests {
         view.test_resolve_geometry(200.0);
 
         // Token must not exist yet (consumed by phase 1, no new production)
-        assert!(
-            !view.test_has_visible_range_token(),
-            "Token must be None before update_visible_range_from_scroll"
-        );
+        assert!(!view.test_has_visible_range_token(), "Token must be None before update_visible_range_from_scroll");
 
         let changed2 = view.update_visible_range_from_scroll(480.0);
         // Range changed because topology and scroll both mutated
         assert!(changed2, "Multi-mutation scroll sync should detect change");
 
         // Token must exist now
-        assert!(
-            view.test_has_visible_range_token(),
-            "Token must be Some after update_visible_range_from_scroll"
-        );
+        assert!(view.test_has_visible_range_token(), "Token must be Some after update_visible_range_from_scroll");
 
         // Realize
         view.test_set_topology_dirty(false);
@@ -3636,10 +3337,7 @@ mod tests {
         view.prepare_evaluation(200.0, 1.0);
 
         // Token must be consumed (None after prepare_evaluation)
-        assert!(
-            !view.test_has_visible_range_token(),
-            "Token must be consumed (None) after prepare_evaluation"
-        );
+        assert!(!view.test_has_visible_range_token(), "Token must be consumed (None) after prepare_evaluation");
 
         // --- Assertions ---
         let realized = view.body.realized_rows();
@@ -3651,17 +3349,9 @@ mod tests {
         // C) Realized rows within sorted_indices bounds, stable RowId mapping
         for rp in realized {
             let row_id = rp.row_id;
-            assert!(
-                row_ids.contains(&row_id),
-                "Realized row {:?} not found in row_ids — mismatched identity",
-                row_id
-            );
+            assert!(row_ids.contains(&row_id), "Realized row {:?} not found in row_ids — mismatched identity", row_id);
             // Must not be one of the removed rows
-            assert!(
-                !removed_ids.contains(&row_id),
-                "Realized row {:?} was removed — stale identity leak",
-                row_id
-            );
+            assert!(!removed_ids.contains(&row_id), "Realized row {:?} was removed — stale identity leak", row_id);
         }
 
         // D) First realized row corresponds to expected sorted order after reversal.
@@ -3671,10 +3361,7 @@ mod tests {
         let expected_first_sorted_idx = (480.0_f32 / 24.0) as usize; // = 20
         let expected_row_model_idx = view.sorted_indices()[expected_first_sorted_idx];
         let expected_row_id = view.body.row_model().get(expected_row_model_idx).unwrap();
-        assert_eq!(
-            realized[0].row_id, expected_row_id,
-            "First realized row should match expected sorted position after reversal"
-        );
+        assert_eq!(realized[0].row_id, expected_row_id, "First realized row should match expected sorted position after reversal");
 
         // E) Hit test at middle of viewport returns consistent row
         // Viewport: scroll_y=480, height=240. Middle = 120px into viewport.
@@ -3683,25 +3370,15 @@ mod tests {
         let hit = view.body.hit_test(100.0, 120.0);
         if let Some(cell_id) = hit {
             // Verify hit row is one of the realized rows
-            assert!(
-                realized.iter().any(|rp| rp.row_id == cell_id.row_id),
-                "Hit test row must be among realized rows"
-            );
+            assert!(realized.iter().any(|rp| rp.row_id == cell_id.row_id), "Hit test row must be among realized rows");
             // Verify it's a valid row
-            assert!(
-                row_ids.contains(&cell_id.row_id),
-                "Hit test row must exist in row_ids"
-            );
+            assert!(row_ids.contains(&cell_id.row_id), "Hit test row must exist in row_ids");
         }
 
         // F) No duplicate realized rows
         let mut seen_ids = std::collections::HashSet::new();
         for rp in realized {
-            assert!(
-                seen_ids.insert(rp.row_id),
-                "Duplicate realized row: {:?}",
-                rp.row_id
-            );
+            assert!(seen_ids.insert(rp.row_id), "Duplicate realized row: {:?}", rp.row_id);
         }
 
         // G) Realized count ≤ visible capacity + 1

@@ -5,13 +5,17 @@ use bytemuck::{Pod, Zeroable};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct GradientStopUniform {
-    color: [f32; 4],
-    offset: f32,
+    color:   [f32; 4],
+    offset:  f32,
     padding: [f32; 3],
 }
 
 impl From<GradientStopData> for GradientStopUniform {
     fn from(stop: GradientStopData) -> Self {
-        Self { color: stop.color, offset: stop.offset, padding: [0.0; 3] }
+        Self {
+            color:   stop.color,
+            offset:  stop.offset,
+            padding: [0.0; 3],
+        }
     }
 }

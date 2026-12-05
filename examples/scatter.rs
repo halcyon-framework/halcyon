@@ -4,20 +4,20 @@
 // pushes a new point every 100ms via DataUpdate::AppendCircle. Per-point
 // radius and color overrides exercise the SDF path.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::plot::{
-    Circle, CircleSeries, CircleStyle, DataUpdate, LabelConfig, Plot, PlotRenderPool, ViewState,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        paint::Color,
+        widget::Widget,
+    },
+    plot::{Circle, CircleSeries, CircleStyle, DataUpdate, LabelConfig, Plot, PlotRenderPool, ViewState},
+    prelude::*,
 };
-use halcyon::prelude::*;
 use std::sync::Arc;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Scatter Demo (SPEC-HAL-296A) ===");
     println!("SDF circle rendering with live data channel");
@@ -52,8 +52,8 @@ const TICK_INTERVAL_MS: u64 = 100;
 const SERIES_SCATTER: usize = 0;
 
 struct LiveState {
-    points: Vec<Circle>,
-    rng: u64,
+    points:   Vec<Circle>,
+    rng:      u64,
     x_cursor: f64,
     y_center: f64,
 }
@@ -71,31 +71,17 @@ impl LiveState {
             let y = y_center + (x * 0.05).sin() * 10.0;
 
             // ~25% get radius override (2-12px)
-            let radius = if rand_f64(&mut rng) > 0.75 {
-                Some(2.0 + rand_f64(&mut rng) as f32 * 10.0)
-            } else {
-                None
-            };
+            let radius = if rand_f64(&mut rng) > 0.75 { Some(2.0 + rand_f64(&mut rng) as f32 * 10.0) } else { None };
 
             // ~40% get color override (cool→warm by Y)
             let fill_color = if rand_f64(&mut rng) > 0.6 {
                 let t = ((y - 20.0) / 60.0).clamp(0.0, 1.0) as f32;
-                Some(Color::from_linear(
-                    0.2 + t * 0.8,
-                    0.4 * (1.0 - t) + 0.2,
-                    1.0 - t * 0.7,
-                    0.9,
-                ))
+                Some(Color::from_linear(0.2 + t * 0.8, 0.4 * (1.0 - t) + 0.2, 1.0 - t * 0.7, 0.9))
             } else {
                 None
             };
 
-            points.push(Circle {
-                x,
-                y,
-                radius,
-                fill_color,
-            });
+            points.push(Circle { x, y, radius, fill_color });
         }
 
         Self {
@@ -114,14 +100,8 @@ impl LiveState {
         let x_min = self.points[start].x - POINT_INTERVAL;
         let x_max = self.points.last().unwrap().x + POINT_INTERVAL * 5.0;
 
-        let y_min = self.points[start..]
-            .iter()
-            .map(|p| p.y)
-            .fold(f64::INFINITY, f64::min);
-        let y_max = self.points[start..]
-            .iter()
-            .map(|p| p.y)
-            .fold(f64::NEG_INFINITY, f64::max);
+        let y_min = self.points[start..].iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let y_max = self.points[start..].iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
         let y_pad = (y_max - y_min) * 0.1;
 
         let mut vs = ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad);
@@ -132,10 +112,7 @@ impl LiveState {
 
 // -- Ticker thread -------------------------------------------------------
 
-fn spawn_ticker(
-    tx: crossbeam_channel::Sender<DataUpdate>,
-    initial_state: LiveState,
-) -> std::thread::JoinHandle<()> {
+fn spawn_ticker(tx: crossbeam_channel::Sender<DataUpdate>, initial_state: LiveState) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("scatter-ticker".into())
         .spawn(move || {
@@ -157,28 +134,18 @@ fn spawn_ticker(
 
                 let fill_color = if rand_f64(&mut state.rng) > 0.6 {
                     let t = ((y - 20.0) / 60.0).clamp(0.0, 1.0) as f32;
-                    Some(Color::from_linear(
-                        0.2 + t * 0.8,
-                        0.4 * (1.0 - t) + 0.2,
-                        1.0 - t * 0.7,
-                        0.9,
-                    ))
+                    Some(Color::from_linear(0.2 + t * 0.8, 0.4 * (1.0 - t) + 0.2, 1.0 - t * 0.7, 0.9))
                 } else {
                     None
                 };
 
-                let point = Circle {
-                    x,
-                    y,
-                    radius,
-                    fill_color,
-                };
+                let point = Circle { x, y, radius, fill_color };
                 state.points.push(point);
 
                 if tx
                     .send(DataUpdate::AppendCircle {
                         series_index: SERIES_SCATTER,
-                        circle: point,
+                        circle:       point,
                     })
                     .is_err()
                 {
@@ -192,20 +159,20 @@ fn spawn_ticker(
 // -- Screen --------------------------------------------------------------
 
 struct ScatterScreen {
-    needs_rebuild: bool,
-    placeholder: Label,
-    render_pool: Arc<PlotRenderPool>,
-    _data_tx: Option<crossbeam_channel::Sender<DataUpdate>>,
+    needs_rebuild:  bool,
+    placeholder:    Label,
+    render_pool:    Arc<PlotRenderPool>,
+    _data_tx:       Option<crossbeam_channel::Sender<DataUpdate>>,
     _ticker_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ScatterScreen {
     fn new() -> Self {
         Self {
-            needs_rebuild: true,
-            placeholder: Label::new(""),
-            render_pool: Arc::new(PlotRenderPool::new()),
-            _data_tx: None,
+            needs_rebuild:  true,
+            placeholder:    Label::new(""),
+            render_pool:    Arc::new(PlotRenderPool::new()),
+            _data_tx:       None,
             _ticker_handle: None,
         }
     }
@@ -213,17 +180,13 @@ impl ScatterScreen {
 
 impl Screen for ScatterScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let gpu = cx
-            .app
-            .gpu_resources()
-            .expect("GpuResources not available")
-            .clone();
+        let gpu = cx.app.gpu_resources().expect("GpuResources not available").clone();
 
         let live = LiveState::new();
 
         let mut scatter = CircleSeries::new().with_style(CircleStyle {
-            fill_color: Color::from_linear(0.2, 0.7, 1.0, 0.9),
-            radius: 5.0,
+            fill_color:   Color::from_linear(0.2, 0.7, 1.0, 0.9),
+            radius:       5.0,
             border_color: Color::from_linear(1.0, 1.0, 1.0, 0.6),
             border_width: 1.0,
         });

@@ -10,20 +10,15 @@ use super::{axis::AxisKind, view_state::ViewState};
 /// market-detail projections.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PriceTransform {
-    pub min: f64,
-    pub max: f64,
-    pub kind: AxisKind,
+    pub min:       f64,
+    pub max:       f64,
+    pub kind:      AxisKind,
     pub height_px: f32,
 }
 
 impl PriceTransform {
     pub fn new(min: f64, max: f64, kind: AxisKind, height_px: f32) -> Self {
-        Self {
-            min,
-            max,
-            kind,
-            height_px,
-        }
+        Self { min, max, kind, height_px }
     }
 
     #[inline]
@@ -37,12 +32,7 @@ impl PriceTransform {
         if self.height_px <= 0.0 || !py.is_finite() {
             return None;
         }
-        normalized_to_axis(
-            1.0 - (py / self.height_px) as f64,
-            self.min,
-            self.max,
-            self.kind,
-        )
+        normalized_to_axis(1.0 - (py / self.height_px) as f64, self.min, self.max, self.kind)
     }
 
     pub(crate) fn price_to_axis_coordinate(&self, price: f64) -> Option<f64> {
@@ -75,13 +65,13 @@ impl PriceTransform {
 /// INV-296-TR2: Created from ViewState each frame. Never stored across frames.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transform {
-    pub x_min: f64,
-    pub x_max: f64,
-    pub y_min: f64,
-    pub y_max: f64,
-    pub x_kind: AxisKind,
-    pub y_kind: AxisKind,
-    pub width_px: f32,
+    pub x_min:     f64,
+    pub x_max:     f64,
+    pub y_min:     f64,
+    pub y_max:     f64,
+    pub x_kind:    AxisKind,
+    pub y_kind:    AxisKind,
+    pub width_px:  f32,
     pub height_px: f32,
 }
 
@@ -92,13 +82,7 @@ impl Transform {
     }
 
     /// Create Transform from ViewState, viewport dimensions, and axis kinds.
-    pub fn from_view_state_with_axes(
-        vs: &ViewState,
-        width_px: f32,
-        height_px: f32,
-        x_kind: AxisKind,
-        y_kind: AxisKind,
-    ) -> Self {
+    pub fn from_view_state_with_axes(vs: &ViewState, width_px: f32, height_px: f32, x_kind: AxisKind, y_kind: AxisKind) -> Self {
         Self {
             x_min: vs.x_min,
             x_max: vs.x_max,
@@ -162,12 +146,7 @@ impl Transform {
         if self.width_px <= 0.0 || !px.is_finite() {
             return None;
         }
-        normalized_to_axis(
-            (px / self.width_px) as f64,
-            self.x_min,
-            self.x_max,
-            self.x_kind,
-        )
+        normalized_to_axis((px / self.width_px) as f64, self.x_min, self.x_max, self.x_kind)
     }
 
     /// Screen pixel → world Y, returning None for invalid transform domains.
@@ -247,13 +226,7 @@ mod tests {
     #[test]
     fn log_y_transform_maps_decades_evenly() {
         let vs = ViewState::new(0.0, 1.0, 1.0, 100.0);
-        let transform = Transform::from_view_state_with_axes(
-            &vs,
-            100.0,
-            200.0,
-            AxisKind::Linear,
-            AxisKind::Log,
-        );
+        let transform = Transform::from_view_state_with_axes(&vs, 100.0, 200.0, AxisKind::Linear, AxisKind::Log);
 
         assert_eq!(transform.y_to_px_checked(100.0), Some(0.0));
         assert_eq!(transform.y_to_px_checked(10.0), Some(100.0));
@@ -264,8 +237,7 @@ mod tests {
     #[test]
     fn log_transform_rejects_non_positive_domain_values() {
         let vs = ViewState::new(1.0, 100.0, 1.0, 100.0);
-        let transform =
-            Transform::from_view_state_with_axes(&vs, 100.0, 100.0, AxisKind::Log, AxisKind::Log);
+        let transform = Transform::from_view_state_with_axes(&vs, 100.0, 100.0, AxisKind::Log, AxisKind::Log);
 
         assert_eq!(transform.x_to_px_checked(0.0), None);
         assert_eq!(transform.y_to_px_checked(-1.0), None);

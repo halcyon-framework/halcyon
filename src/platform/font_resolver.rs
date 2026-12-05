@@ -3,9 +3,7 @@
 //! Deterministic font resolution from logical styles to concrete LoadedFontFace objects.
 //! Works only with fonts registered in FontManager; never consults OS APIs.
 
-use crate::platform::font_manager::{
-    FontFaceCatalog, FontFamily, FontManager, FontStack, FontWeight, ResolvedFontFace,
-};
+use crate::platform::font_manager::{FontFaceCatalog, FontFamily, FontManager, FontStack, FontWeight, ResolvedFontFace};
 
 enum RegistryView<'a> {
     Manager(&'a FontManager),
@@ -38,20 +36,17 @@ impl<'a> FontResolver<'a> {
         let mut faces: Vec<ResolvedFontFace> = match self.view {
             RegistryView::Manager(manager) => manager
                 .faces()
-                .filter(|face| {
-                    !manager.is_default_ui_medium(face.font_id) && !manager.is_ui_caption(face.font_id)
-                })
+                .filter(|face| !manager.is_default_ui_medium(face.font_id) && !manager.is_ui_caption(face.font_id))
                 .map(|face| ResolvedFontFace::from_loaded(face))
                 .collect(),
-            RegistryView::Catalog(catalog) => {
-                catalog.faces()
-                    .filter(|face| {
-                        let id = face.binding.font_id();
-                        !catalog.is_default_ui_medium(id) && !catalog.is_ui_caption(id)
-                    })
-                    .map(|face| face.resolved.clone())
-                    .collect()
-            }
+            RegistryView::Catalog(catalog) => catalog
+                .faces()
+                .filter(|face| {
+                    let id = face.binding.font_id();
+                    !catalog.is_default_ui_medium(id) && !catalog.is_ui_caption(id)
+                })
+                .map(|face| face.resolved.clone())
+                .collect(),
         };
         faces.sort_by_key(|face: &ResolvedFontFace| face.font_id);
         faces
@@ -59,9 +54,7 @@ impl<'a> FontResolver<'a> {
 
     fn find(&self, family: &str, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         match self.view {
-            RegistryView::Manager(manager) => manager
-                .find(family, weight, italic)
-                .map(|face| ResolvedFontFace::from_loaded(&face)),
+            RegistryView::Manager(manager) => manager.find(family, weight, italic).map(|face| ResolvedFontFace::from_loaded(&face)),
             RegistryView::Catalog(catalog) => catalog.find(family, weight, italic),
         }
     }
@@ -72,12 +65,7 @@ impl<'a> FontResolver<'a> {
     /// 1. Primary matching within FontManager (stack order)
     /// 2. Generic fallback families (SansSerif → SystemUI → Serif → Monospace)
     /// 3. Last-resort fallback (highest coverage face)
-    pub fn resolve(
-        &self,
-        stack: &FontStack,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<ResolvedFontFace> {
+    pub fn resolve(&self, stack: &FontStack, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         // Stage 1: Primary matching within stack
         for family in stack.iter() {
             if let Some(face) = self.resolve_family(family, weight, italic) {
@@ -86,12 +74,7 @@ impl<'a> FontResolver<'a> {
         }
 
         // Stage 2: Generic fallback families
-        let fallback_order = [
-            FontFamily::SansSerif,
-            FontFamily::SystemUI,
-            FontFamily::Serif,
-            FontFamily::Monospace,
-        ];
+        let fallback_order = [FontFamily::SansSerif, FontFamily::SystemUI, FontFamily::Serif, FontFamily::Monospace];
 
         for family in &fallback_order {
             if let Some(face) = self.resolve_family(family, weight, italic) {
@@ -107,18 +90,9 @@ impl<'a> FontResolver<'a> {
     ///
     /// Used during shaping when a glyph is missing from the primary face.
     /// Searches all registered faces for one that covers the codepoint.
-    pub fn find_fallback_for_char(
-        &self,
-        ch: char,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<ResolvedFontFace> {
+    pub fn find_fallback_for_char(&self, ch: char, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         // Collect faces that cover this codepoint
-        let mut candidates: Vec<ResolvedFontFace> = self
-            .faces()
-            .into_iter()
-            .filter(|face| face.coverage_map.covers(ch))
-            .collect();
+        let mut candidates: Vec<ResolvedFontFace> = self.faces().into_iter().filter(|face| face.coverage_map.covers(ch)).collect();
 
         if candidates.is_empty() {
             return None;
@@ -129,9 +103,7 @@ impl<'a> FontResolver<'a> {
             let a_score = self.style_match_score(a, weight, italic);
             let b_score = self.style_match_score(b, weight, italic);
             // Higher score is better, so reverse
-            b_score
-                .cmp(&a_score)
-                .then_with(|| a.font_id.cmp(&b.font_id))
+            b_score.cmp(&a_score).then_with(|| a.font_id.cmp(&b.font_id))
         });
 
         candidates.first().cloned()
@@ -139,12 +111,7 @@ impl<'a> FontResolver<'a> {
 
     /// Coverage only filters trials. The paragraph owner must still shape the
     /// entire source cluster; cmap coverage alone cannot attest a shaped run.
-    pub(crate) fn fallback_candidates_for_cluster(
-        &self,
-        text: &str,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Vec<ResolvedFontFace> {
+    pub(crate) fn fallback_candidates_for_cluster(&self, text: &str, weight: FontWeight, italic: bool) -> Vec<ResolvedFontFace> {
         let mut candidates: Vec<_> = self
             .faces()
             .into_iter()
@@ -159,12 +126,7 @@ impl<'a> FontResolver<'a> {
     }
 
     /// Resolve a single FontFamily to a LoadedFontFace.
-    fn resolve_family(
-        &self,
-        family: &FontFamily,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<ResolvedFontFace> {
+    fn resolve_family(&self, family: &FontFamily, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         match family {
             FontFamily::Named(name) => self.find(name, weight, italic),
             FontFamily::Serif => self.find_generic_family("Serif", weight, italic),
@@ -178,12 +140,7 @@ impl<'a> FontResolver<'a> {
     ///
     /// This searches for faces that have been tagged with generic family names
     /// or whose family names suggest the classification.
-    fn find_generic_family(
-        &self,
-        generic: &str,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<ResolvedFontFace> {
+    fn find_generic_family(&self, generic: &str, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         // First, try exact match on generic name
         if let Some(face) = self.find(generic, weight, italic) {
             return Some(face);
@@ -237,12 +194,7 @@ impl<'a> FontResolver<'a> {
                     || name_lower.contains("menlo")
                     || name_lower.contains("code")
             }
-            "SystemUI" => {
-                name_lower.contains("system")
-                    || name_lower.contains("segoe")
-                    || name_lower.contains("sf pro")
-                    || name_lower.contains("cantarell")
-            }
+            "SystemUI" => name_lower.contains("system") || name_lower.contains("segoe") || name_lower.contains("sf pro") || name_lower.contains("cantarell"),
             _ => false,
         }
     }
@@ -269,11 +221,7 @@ impl<'a> FontResolver<'a> {
     }
 
     /// Find the face with the best coverage as last resort.
-    fn find_best_coverage_face(
-        &self,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Option<ResolvedFontFace> {
+    fn find_best_coverage_face(&self, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
         let mut best: Option<(ResolvedFontFace, i32)> = None;
 
         for face in self.faces() {
@@ -294,17 +242,11 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn registered_textblock_fallback_ties_follow_stable_face_id() {
-        let bytes = std::sync::Arc::new(
-            std::fs::read("/System/Library/Fonts/Supplemental/Arial Unicode.ttf").unwrap(),
-        );
+        let bytes = std::sync::Arc::new(std::fs::read("/System/Library/Fonts/Supplemental/Arial Unicode.ttf").unwrap());
         for names in [["Coverage A", "Coverage B"], ["Coverage B", "Coverage A"]] {
             let mut manager = FontManager::new();
-            let a = manager
-                .load_font_memory(bytes.clone(), Some(names[0].to_owned()))
-                .unwrap();
-            let b = manager
-                .load_font_memory(bytes.clone(), Some(names[1].to_owned()))
-                .unwrap();
+            let a = manager.load_font_memory(bytes.clone(), Some(names[0].to_owned())).unwrap();
+            let b = manager.load_font_memory(bytes.clone(), Some(names[1].to_owned())).unwrap();
             let expected = a.min(b);
             assert_eq!(
                 FontResolver::new(&manager)

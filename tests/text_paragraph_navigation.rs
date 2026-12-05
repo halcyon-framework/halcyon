@@ -1,9 +1,8 @@
 // SPEC-HAL-052 Stage 14: Multi-Paragraph Hard Boundaries + Soft-Wrap Block Movement Tests
 
 use halcyon::core::editing::{
-    ClusterBoundary, CursorAffinity, Selection, TextCursor, ctrl_move_down, ctrl_move_down_select,
-    ctrl_move_up, ctrl_move_up_select, find_paragraph_boundary, hit_test_click, move_down,
-    move_down_select, move_up, move_up_select,
+    ClusterBoundary, CursorAffinity, Selection, TextCursor, ctrl_move_down, ctrl_move_down_select, ctrl_move_up, ctrl_move_up_select, find_paragraph_boundary,
+    hit_test_click, move_down, move_down_select, move_up, move_up_select,
 };
 
 // ============================================================================
@@ -16,17 +15,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -445,10 +444,7 @@ fn test_hit_test_click_above_document() {
     hit_test_click(&mut cursor, &mut selection, &boundaries, 50.0, -10.0);
 
     // Should snap to first line
-    assert_eq!(
-        boundaries[find_boundary_index(&boundaries, cursor.pos)].line_index,
-        0
-    );
+    assert_eq!(boundaries[find_boundary_index(&boundaries, cursor.pos)].line_index, 0);
     assert_eq!(cursor.affinity, CursorAffinity::Left);
     assert!(selection.is_empty());
 }
@@ -466,10 +462,7 @@ fn test_hit_test_click_below_document() {
 
     // Should snap to last line
     let last_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
-    assert_eq!(
-        boundaries[find_boundary_index(&boundaries, cursor.pos)].line_index,
-        last_line
-    );
+    assert_eq!(boundaries[find_boundary_index(&boundaries, cursor.pos)].line_index, last_line);
     assert_eq!(cursor.affinity, CursorAffinity::Left);
     assert!(selection.is_empty());
 }
@@ -701,11 +694,7 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
 
     for (i, (byte_start, _)) in chars.iter().enumerate() {
-        let byte_end = if i + 1 < chars.len() {
-            chars[i + 1].0
-        } else {
-            text.len()
-        };
+        let byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { text.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -716,9 +705,9 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -780,28 +769,28 @@ fn make_ligature_boundaries() -> (String, Vec<ClusterBoundary>) {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1, // 'a'
+            byte_end:   1, // 'a'
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 4, // "ffi" ligature
+            byte_end:   4, // "ffi" ligature
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5, // 'b'
+            byte_end:   5, // 'b'
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
     ];
 
@@ -840,8 +829,5 @@ fn test_ctrl_down_with_ligature() {
 
 /// Find the boundary index for a given byte position.
 fn find_boundary_index(boundaries: &[ClusterBoundary], pos: usize) -> usize {
-    boundaries
-        .iter()
-        .position(|b| b.byte_start == pos)
-        .unwrap_or(0)
+    boundaries.iter().position(|b| b.byte_start == pos).unwrap_or(0)
 }

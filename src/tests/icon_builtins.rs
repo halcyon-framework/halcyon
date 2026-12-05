@@ -1,5 +1,7 @@
-use crate::core::icon::{IconDefinition, IconId, IconRegistry};
-use crate::core::icons::builtin_registry;
+use crate::core::{
+    icon::{IconDefinition, IconId, IconRegistry},
+    icons::builtin_registry,
+};
 use std::collections::HashSet;
 
 // Expected public inventory, in registry order.
@@ -48,11 +50,9 @@ fn theme_menu_sun_moon_have_stable_valid_monochrome_geometry() {
 }
 
 fn builtin_definitions(registry: &IconRegistry) -> impl Iterator<Item = &IconDefinition> {
-    BUILTIN_IDS.into_iter().map(|id| {
-        registry
-            .get(id)
-            .unwrap_or_else(|| panic!("built-in icon {id:?} missing from registry"))
-    })
+    BUILTIN_IDS
+        .into_iter()
+        .map(|id| registry.get(id).unwrap_or_else(|| panic!("built-in icon {id:?} missing from registry")))
 }
 
 #[test]
@@ -80,12 +80,7 @@ fn test_builtin_lookup_all() {
 fn test_builtin_viewbox_24() {
     let registry = builtin_registry();
     for def in builtin_definitions(&registry) {
-        assert_eq!(
-            (def.viewbox_width, def.viewbox_height),
-            (24.0, 24.0),
-            "{}: viewbox must be 24 × 24",
-            def.name
-        );
+        assert_eq!((def.viewbox_width, def.viewbox_height), (24.0, 24.0), "{}: viewbox must be 24 × 24", def.name);
     }
 }
 
@@ -93,15 +88,11 @@ fn test_builtin_viewbox_24() {
 fn test_builtin_path_hash_consistent() {
     let registry = builtin_registry();
     for def in builtin_definitions(&registry) {
-        let recomputed = def.layers.iter().fold(0_u64, |hash, layer| {
-            hash.wrapping_mul(31)
-                .wrapping_add(layer.path.content_hash() ^ (layer.role as u64))
-        });
-        assert_eq!(
-            def.path_hash, recomputed,
-            "{}: path_hash does not match recomputed layer hash",
-            def.name
-        );
+        let recomputed = def
+            .layers
+            .iter()
+            .fold(0_u64, |hash, layer| hash.wrapping_mul(31).wrapping_add(layer.path.content_hash() ^ (layer.role as u64)));
+        assert_eq!(def.path_hash, recomputed, "{}: path_hash does not match recomputed layer hash", def.name);
     }
 }
 
@@ -109,21 +100,12 @@ fn test_builtin_path_hash_consistent() {
 fn test_builtin_paths_nonempty() {
     let registry = builtin_registry();
     for def in builtin_definitions(&registry) {
-        assert!(
-            !def.layers.is_empty(),
-            "{}: expected a path layer",
-            def.name
-        );
+        assert!(!def.layers.is_empty(), "{}: expected a path layer", def.name);
         for (index, layer) in def.layers.iter().enumerate() {
             let mesh = layer
                 .path
                 .try_to_mesh_with_fill_rule(layer.fill_rule)
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "{} layer {index} under {:?}: {error}",
-                        def.name, layer.fill_rule
-                    )
-                });
+                .unwrap_or_else(|error| panic!("{} layer {index} under {:?}: {error}", def.name, layer.fill_rule));
             assert!(
                 !mesh.vertices.is_empty() && !mesh.indices.is_empty(),
                 "{} layer {index} under {:?}: expected nonempty geometry",

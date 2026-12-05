@@ -2,22 +2,22 @@
 // 20 independent Plot widgets in a 5×4 grid.
 // Stress-tests threaded rendering architecture.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::plot::{
-    AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        paint::Color,
+        widget::Widget,
+    },
+    plot::{AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState},
+    prelude::*,
+    replace_widget,
+    widgets::split_pane::SplitPane,
 };
-use halcyon::prelude::*;
-use halcyon::replace_widget;
-use halcyon::widgets::split_pane::SplitPane;
 use std::sync::{Arc, Mutex};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Plot Dashboard Demo ===");
     println!("20 charts (100K candles each, 2M total)");
@@ -54,10 +54,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 
         let (high, low) = if rand2 > 0.4 {
             let body_size = (body_top - body_bottom).abs().max(price * 0.0001);
-            (
-                body_top + body_size * rand3 * 3.0,
-                body_bottom - body_size * rand4 * 3.0,
-            )
+            (body_top + body_size * rand3 * 3.0, body_bottom - body_size * rand4 * 3.0)
         } else {
             (body_top, body_bottom)
         };
@@ -84,36 +81,24 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 fn view_state_from_candles(candles: &[RenderCandle]) -> ViewState {
     let x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
     let initial_count = candles.len().min(200);
-    let x_max = if initial_count > 0 {
-        candles[initial_count - 1].x_close
-    } else {
-        1.0
-    };
+    let x_max = if initial_count > 0 { candles[initial_count - 1].x_close } else { 1.0 };
 
-    let y_min = candles
-        .iter()
-        .take(initial_count)
-        .map(|c| c.low)
-        .fold(f64::INFINITY, f64::min);
-    let y_max = candles
-        .iter()
-        .take(initial_count)
-        .map(|c| c.high)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let y_min = candles.iter().take(initial_count).map(|c| c.low).fold(f64::INFINITY, f64::min);
+    let y_max = candles.iter().take(initial_count).map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
     let y_pad = (y_max - y_min) * 0.05;
     ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad)
 }
 
 struct DashboardScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl DashboardScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 
@@ -146,16 +131,12 @@ impl DashboardScreen {
                 let idx = (i + seed_offset) as u64;
 
                 // Two independent PRNGs: one for total volume, one for buy ratio
-                let mut z1 = idx
-                    .wrapping_mul(0x9E3779B97F4A7C15)
-                    .wrapping_add(0x6A09E667F3BCC908);
+                let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
                 z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z1 = z1 ^ (z1 >> 31);
 
-                let mut z2 = idx
-                    .wrapping_mul(0x517CC1B727220A95)
-                    .wrapping_add(0x9E3779B97F4A7C15);
+                let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
                 z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z2 = z2 ^ (z2 >> 31);
@@ -165,11 +146,7 @@ impl DashboardScreen {
 
                 let vol = 0.1 + rand_vol * 0.9;
 
-                let buy_ratio = if c.is_up {
-                    0.4 + rand_ratio * 0.5
-                } else {
-                    0.1 + rand_ratio * 0.5
-                };
+                let buy_ratio = if c.is_up { 0.4 + rand_ratio * 0.5 } else { 0.1 + rand_ratio * 0.5 };
 
                 let (r, g, b) = if buy_ratio >= 0.5 {
                     let t = (buy_ratio - 0.5) * 2.0;
@@ -181,8 +158,8 @@ impl DashboardScreen {
 
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 halcyon::plot::BarPoint {
-                    x: mid_x,
-                    y: vol,
+                    x:     mid_x,
+                    y:     vol,
                     color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.5)),
                 }
             })
@@ -190,9 +167,9 @@ impl DashboardScreen {
 
         let mut vol_bars = halcyon::plot::BarSeries::new()
             .with_style(halcyon::plot::BarStyle {
-                color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
-                width_fraction: 0.8,
-                baseline: 0.0,
+                color:             Color::from_srgb(0.3, 0.5, 1.0, 0.4),
+                width_fraction:    0.8,
+                baseline:          0.0,
                 viewport_fraction: Some(0.12),
             })
             .with_z_order(50)
@@ -209,11 +186,7 @@ impl DashboardScreen {
                 let total_mins = (val / 60.0) as i64;
                 let hours = total_mins / 60;
                 let mins = total_mins % 60;
-                if hours > 0 {
-                    format!("{}h{:02}", hours, mins)
-                } else {
-                    format!("{}m", mins)
-                }
+                if hours > 0 { format!("{}h{:02}", hours, mins) } else { format!("{}m", mins) }
             })),
             ..halcyon::plot::LabelConfig::default()
         };
@@ -287,25 +260,10 @@ impl DashboardScreen {
         render_pool: Arc<PlotRenderPool>,
     ) -> halcyon::core::widget_tree::NodeId {
         // Row split: Split(Split(c1, c2), Split(c3, c4))
-        let row = tree.add_child(
-            parent,
-            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            slot,
-        );
+        let row = tree.add_child(parent, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, slot);
 
-        let left = tree.add_child(
-            row,
-            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            0,
-        );
-        let right = tree.add_child(
-            row,
-            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            1,
-        );
+        let left = tree.add_child(row, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, 0);
+        let right = tree.add_child(row, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, 1);
 
         let base = row_index * 4;
         let charts: Vec<_> = (0..4)
@@ -328,21 +286,9 @@ impl DashboardScreen {
             })
             .collect();
 
-        replace_widget!(
-            tree,
-            left,
-            SplitPane::horizontal(charts[0], charts[1]).initial_ratio(0.5)
-        );
-        replace_widget!(
-            tree,
-            right,
-            SplitPane::horizontal(charts[2], charts[3]).initial_ratio(0.5)
-        );
-        replace_widget!(
-            tree,
-            row,
-            SplitPane::horizontal(left, right).initial_ratio(0.5)
-        );
+        replace_widget!(tree, left, SplitPane::horizontal(charts[0], charts[1]).initial_ratio(0.5));
+        replace_widget!(tree, right, SplitPane::horizontal(charts[2], charts[3]).initial_ratio(0.5));
+        replace_widget!(tree, row, SplitPane::horizontal(left, right).initial_ratio(0.5));
 
         row
     }
@@ -350,11 +296,7 @@ impl DashboardScreen {
 
 impl Screen for DashboardScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let gpu = cx
-            .app
-            .gpu_resources()
-            .expect("GpuResources not available")
-            .clone();
+        let gpu = cx.app.gpu_resources().expect("GpuResources not available").clone();
 
         let initial_x_span = 200.0 * 60.0;
         let shared_x = Arc::new(Mutex::new(AxisAuthority::new(0.0, initial_x_span)));
@@ -367,100 +309,31 @@ impl Screen for DashboardScreen {
         //     mid2 = Split(row2, row3) ratio=0.5
         //   bot2 = Split(row4, row5) ratio=0.5
 
-        let outer = cx.mount_child(Box::new(
-            SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.6),
-        ));
+        let outer = cx.mount_child(Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.6)));
         let tree = &mut cx.tree;
 
         // Top 3 rows container
-        let top3 = tree.add_child(
-            outer,
-            Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.333)),
-            None,
-            0,
-        );
+        let top3 = tree.add_child(outer, Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.333)), None, 0);
 
-        let row1 = Self::build_row(
-            tree,
-            top3,
-            gpu.clone(),
-            0,
-            0,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
+        let row1 = Self::build_row(tree, top3, gpu.clone(), 0, 0, shared_x.clone(), shared_probe.clone(), render_pool.clone());
 
         // Mid 2 container (rows 2 and 3)
-        let mid2 = tree.add_child(
-            top3,
-            Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            1,
-        );
+        let mid2 = tree.add_child(top3, Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, 1);
 
-        let row2 = Self::build_row(
-            tree,
-            mid2,
-            gpu.clone(),
-            1,
-            0,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
-        let row3 = Self::build_row(
-            tree,
-            mid2,
-            gpu.clone(),
-            2,
-            1,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
+        let row2 = Self::build_row(tree, mid2, gpu.clone(), 1, 0, shared_x.clone(), shared_probe.clone(), render_pool.clone());
+        let row3 = Self::build_row(tree, mid2, gpu.clone(), 2, 1, shared_x.clone(), shared_probe.clone(), render_pool.clone());
 
         // Bottom 2 rows container
-        let bot2 = tree.add_child(
-            outer,
-            Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            1,
-        );
+        let bot2 = tree.add_child(outer, Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, 1);
 
-        let row4 = Self::build_row(
-            tree,
-            bot2,
-            gpu.clone(),
-            3,
-            0,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
+        let row4 = Self::build_row(tree, bot2, gpu.clone(), 3, 0, shared_x.clone(), shared_probe.clone(), render_pool.clone());
         let row5 = Self::build_row(tree, bot2, gpu, 4, 1, shared_x, shared_probe, render_pool);
 
         // Wire up all the splits with correct children
-        replace_widget!(
-            tree,
-            mid2,
-            SplitPane::vertical(row2, row3).initial_ratio(0.5)
-        );
-        replace_widget!(
-            tree,
-            top3,
-            SplitPane::vertical(row1, mid2).initial_ratio(0.333)
-        );
-        replace_widget!(
-            tree,
-            bot2,
-            SplitPane::vertical(row4, row5).initial_ratio(0.5)
-        );
-        replace_widget!(
-            tree,
-            outer,
-            SplitPane::vertical(top3, bot2).initial_ratio(0.6)
-        );
+        replace_widget!(tree, mid2, SplitPane::vertical(row2, row3).initial_ratio(0.5));
+        replace_widget!(tree, top3, SplitPane::vertical(row1, mid2).initial_ratio(0.333));
+        replace_widget!(tree, bot2, SplitPane::vertical(row4, row5).initial_ratio(0.5));
+        replace_widget!(tree, outer, SplitPane::vertical(top3, bot2).initial_ratio(0.6));
 
         &mut self.placeholder
     }

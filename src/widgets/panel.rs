@@ -1,34 +1,35 @@
 // SPEC-HAL-011: Panel (Framed / Bordered Container)
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{
-    Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
-    shrink_constraints,
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
+        math::RectF,
+        paint::{Color, LAYER_CONTENT, ShadowMode, ZIndex},
+        style::{BorderStyle, DecorationStack, DecorationState},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
 };
-use crate::core::math::RectF;
-use crate::core::paint::{Color, LAYER_CONTENT, ShadowMode, ZIndex};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
 
 const PANEL_TITLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 3;
 
 /// Framed container with border and background
 pub struct Panel {
-    id: WidgetInternalId,
-    pub child: NodeId,
-    pub margin: Margins,
-    pub padding: Padding,
-    pub border: Borders,
-    pub radius: CornerRadius,
+    id:             WidgetInternalId,
+    pub child:      NodeId,
+    pub margin:     Margins,
+    pub padding:    Padding,
+    pub border:     Borders,
+    pub radius:     CornerRadius,
     /// Background color. None = `surfaces.card` for Card mode (title is
     /// Some), `surfaces.base0` for full-bleed root Panels, and
     /// `surfaces.content` for ordinary plain Panels.
     pub background: Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
-    pub title: Option<String>,
+    pub title:      Option<String>,
 }
 
 impl Panel {
@@ -105,12 +106,7 @@ impl WidgetDowncast for Panel {
 }
 
 impl Widget for Panel {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // INV-GEOM-SYNC-PANEL: Panel padding and border are instance-owned —
         // set via with_padding / with_border (constructor defaults below) and
         // read directly here, NOT theme-synced. A consumer must be able to zero
@@ -119,11 +115,7 @@ impl Widget for Panel {
         let border = self.border;
 
         // Title occupies vertical space at the top of the content area when present.
-        let title_height = if self.title.is_some() {
-            cx.theme.typography.font_size + 8.0
-        } else {
-            0.0
-        };
+        let title_height = if self.title.is_some() { cx.theme.typography.font_size + 8.0 } else { 0.0 };
 
         // SPEC-HAL-010: Use canonical box model
         let mut child_constraints = shrink_constraints(constraints, self.margin, border, padding);
@@ -139,12 +131,7 @@ impl Widget for Panel {
 
         // SPEC-HAL-010: Compute box model and position child
         let box_model = compute_box_model(child_size, self.margin, border, padding);
-        let new_rect = RectF::new(
-            box_model.content_offset.0,
-            box_model.content_offset.1 + title_height,
-            child_size.width,
-            child_size.height,
-        );
+        let new_rect = RectF::new(box_model.content_offset.0, box_model.content_offset.1 + title_height, child_size.width, child_size.height);
         cx.set_child_rect(self.child, new_rect);
 
         // SPEC-HAL-010: Final size from box model
@@ -163,12 +150,8 @@ impl Widget for Panel {
 
         // SPEC-HAL-010: Paint uses rect from traversal
         // Apply margin inset to get visual panel rect
-        let panel_rect = RectF::new(
-            rect.x + self.margin.left,
-            rect.y + self.margin.top,
-            rect.width - self.margin.horizontal(),
-            rect.height - self.margin.vertical(),
-        );
+        let panel_rect =
+            RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical());
 
         // Plain Panels have two roles:
         // - full-bleed root/chassis panels (zero padding + zero border) use
@@ -197,34 +180,17 @@ impl Widget for Panel {
         // no spread — atmospheric, not sharp. Shadow is the sole edge
         // definition (no visible border). z=0 keeps shadow below content.
         if self.title.is_some() {
-            cx.scene.push_shadow(
-                panel_rect,
-                self.radius.top_left,
-                ShadowMode::Drop,
-                (0.0, 2.0),
-                0.0,
-                10.0,
-                Color::from_linear(0.0, 0.0, 0.0, 0.10),
-                0,
-                None,
-            );
+            cx.scene
+                .push_shadow(panel_rect, self.radius.top_left, ShadowMode::Drop, (0.0, 2.0), 0.0, 10.0, Color::from_linear(0.0, 0.0, 0.0, 0.10), 0, None);
         }
 
         // Border color: Card mode uses transparent (shadow-only elevation).
         // Plain Panels honor the constructor-set border color.
-        let border_color = if self.title.is_some() {
-            Color::TRANSPARENT
-        } else {
-            self.border.color
-        };
+        let border_color = if self.title.is_some() { Color::TRANSPARENT } else { self.border.color };
 
         // Build decoration stack with background and optional border
         let stack = if border_width > 0.0 {
-            DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
-                border_width,
-                border_color,
-                radius,
-            ))
+            DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(border_width, border_color, radius))
         } else {
             DecorationStack::background(bg_color, radius)
         };
@@ -246,24 +212,14 @@ impl Widget for Panel {
             let title_x = panel_rect.x + border_width + self.padding.left;
             let title_y = panel_rect.y + border_width + 4.0;
             let title_run = cx.text_engine.shape(title, font_size);
-            cx.text_engine.draw(
-                &title_run,
-                title_x,
-                title_y,
-                cx.theme.colors.typography.primary,
-                PANEL_TITLE_TEXT_LAYER,
-                cx.scene,
-            );
+            cx.text_engine
+                .draw(&title_run, title_x, title_y, cx.theme.colors.typography.primary, PANEL_TITLE_TEXT_LAYER, cx.scene);
 
             let sep_x = panel_rect.x + border_width;
             let sep_y = panel_rect.y + border_width + title_height;
             let sep_w = (panel_rect.width - 2.0 * border_width).max(0.0);
-            cx.scene.push_rect(
-                RectF::new(sep_x, sep_y, sep_w, 1.0),
-                cx.theme.colors.borders.subtle,
-                4,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(sep_x, sep_y, sep_w, 1.0), cx.theme.colors.borders.subtle, 4, None);
         }
     }
 

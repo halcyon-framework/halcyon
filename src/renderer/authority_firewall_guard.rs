@@ -32,9 +32,10 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::compositor::MultiSurfaceContract;
-    use crate::renderer::mesh_cache::MeshCache;
-    use crate::renderer::{DrawPlan, DrawPlanBuilder};
+    use crate::{
+        compositor::MultiSurfaceContract,
+        renderer::{DrawPlan, DrawPlanBuilder, mesh_cache::MeshCache},
+    };
 
     /// Verify DrawPlanBuilder is Send + Sync + 'static.
     ///
@@ -67,9 +68,10 @@ mod tests {
     /// the architectural boundary is violated.
     #[test]
     fn draw_plan_builder_uses_only_snapshot() {
-        use crate::compositor::{Compositor, SceneKey, SurfaceStackSnapshot};
-        use crate::core::math::RectF;
-        use crate::core::scene::SceneGraph;
+        use crate::{
+            compositor::{Compositor, SceneKey, SurfaceStackSnapshot},
+            core::{math::RectF, scene::SceneGraph},
+        };
         use std::collections::HashMap;
 
         // Verify the signature accepts SurfaceStackSnapshot (immutable, mandatory)
@@ -83,8 +85,7 @@ mod tests {
 
         // build_multi() takes SurfaceStackSnapshot<MultiSurfaceContract> (immutable, mandatory)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let snapshot: SurfaceStackSnapshot<MultiSurfaceContract> = compositor.snapshot_multi();
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
@@ -126,10 +127,7 @@ mod tests {
     #[test]
     fn renderer_exports_are_clean() {
         // These are the public exports from renderer (from mod.rs)
-        use crate::renderer::{
-            BakedVertex, CompiledDrawPlan, DrawPlan, DrawPlanBuilder, FrameEpoch, QuadInstance,
-            QuadVertex, RectVertex,
-        };
+        use crate::renderer::{BakedVertex, CompiledDrawPlan, DrawPlan, DrawPlanBuilder, FrameEpoch, QuadInstance, QuadVertex, RectVertex};
 
         // All renderer types should be CPU-safe and not entangled with compositor
         fn assert_clean<T: Send + Sync + 'static>() {}
@@ -151,15 +149,14 @@ mod tests {
     /// should use when consuming surface stack data.
     #[test]
     fn renderer_can_iterate_snapshot_read_only() {
-        use crate::compositor::{
-            Compositor, SceneKey, SurfaceId, SurfaceStackSnapshot, SurfaceVisibility,
+        use crate::{
+            compositor::{Compositor, SceneKey, SurfaceId, SurfaceStackSnapshot, SurfaceVisibility},
+            core::math::RectF,
         };
-        use crate::core::math::RectF;
 
         // Create compositor and surface (simulating upstream preparation)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let _surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // Take snapshot (this is what SceneFrame carries to renderer)
         let snapshot: SurfaceStackSnapshot<MultiSurfaceContract> = compositor.snapshot_multi();
@@ -194,9 +191,13 @@ mod tests {
     /// If scene_key defaults are reintroduced, this test will catch it.
     #[test]
     fn scene_key_flows_from_compositor_to_batches() {
-        use crate::compositor::{Compositor, SceneKey};
-        use crate::core::math::RectF;
-        use crate::core::scene::{Color, RectNode, SceneGraph, SceneNode};
+        use crate::{
+            compositor::{Compositor, SceneKey},
+            core::{
+                math::RectF,
+                scene::{Color, RectNode, SceneGraph, SceneNode},
+            },
+        };
         use std::collections::HashMap;
 
         // Use a non-default scene_key to prove it's not hardcoded
@@ -204,28 +205,20 @@ mod tests {
 
         // Step 1: Create compositor with surface that has explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), test_scene_key);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), test_scene_key);
         let snapshot = compositor.snapshot_multi();
 
         // Verify the snapshot carries the scene_key
-        let surface = snapshot
-            .iter()
-            .next()
-            .expect("snapshot should have surface");
-        assert_eq!(
-            surface.scene_key,
-            test_scene_key.get(),
-            "Snapshot must carry explicit scene_key from compositor"
-        );
+        let surface = snapshot.iter().next().expect("snapshot should have surface");
+        assert_eq!(surface.scene_key, test_scene_key.get(), "Snapshot must carry explicit scene_key from compositor");
 
         // Step 2: Build DrawPlan with a scene that has some content
         let mut scene = SceneGraph::new();
         scene.root.push(SceneNode::Rect(RectNode {
-            rect: RectF::new(10.0, 10.0, 100.0, 100.0),
-            color: Color::from_srgb(1.0, 0.0, 0.0, 1.0),
+            rect:    RectF::new(10.0, 10.0, 100.0, 100.0),
+            color:   Color::from_srgb(1.0, 0.0, 0.0, 1.0),
             z_index: 0,
-            key: None,
+            key:     None,
         }));
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
@@ -238,14 +231,8 @@ mod tests {
             .expect("scene must satisfy DrawPlan Build admission");
 
         // Step 3: Verify batches carry the compositor's scene_key (via per-surface data)
-        let surface_data = plan
-            .surface_data
-            .get(&surface_id)
-            .expect("surface should have data");
-        assert!(
-            !surface_data.batches.is_empty(),
-            "DrawPlan should have batches from the scene content"
-        );
+        let surface_data = plan.surface_data.get(&surface_id).expect("surface should have data");
+        assert!(!surface_data.batches.is_empty(), "DrawPlan should have batches from the scene content");
         for batch in &surface_data.batches {
             assert_eq!(
                 batch.scene_key, test_scene_key,
@@ -283,17 +270,17 @@ mod tests {
     /// This test documents that build_multi() is the only valid build path.
     #[test]
     fn draw_plan_builder_uses_multi_surface_contract() {
-        use crate::compositor::{Compositor, SceneKey};
-        use crate::core::math::RectF;
-        use crate::core::scene::SceneGraph;
+        use crate::{
+            compositor::{Compositor, SceneKey},
+            core::{math::RectF, scene::SceneGraph},
+        };
         use std::collections::HashMap;
 
         // Verify build_multi works with default DrawPlanBuilder (MultiSurfaceContract)
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
@@ -301,13 +288,7 @@ mod tests {
 
         // This compiles because DrawPlanBuilder defaults to MultiSurfaceContract
         let _plan = builder
-            .build_multi(
-                &surface_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| 1.0,
-                0,
-            )
+            .build_multi(&surface_scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
             .expect("scene must satisfy DrawPlan Build admission");
     }
 }

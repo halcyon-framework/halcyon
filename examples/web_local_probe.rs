@@ -1,27 +1,30 @@
 //! Local browser transport probe using the ordinary Halcyon App and widgets.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::appearance::ButtonMaterialPolicy;
-use halcyon::core::frame_realization::{AppFrameAttemptId, AppFrameObserver};
-use halcyon::core::layout::EdgeInsets;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::core::widget_tree::ControlSubtreePlacement;
-use halcyon::model::form_binder::FormBinder;
-use halcyon::widgets::{button::Button, container::Container, flex::Flex, label::Label, text_field::TextField};
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        frame_realization::{AppFrameAttemptId, AppFrameObserver},
+        layout::EdgeInsets,
+        widget::Widget,
+        widget_tree::{ControlSubtreePlacement, NodeId, WidgetTree},
+    },
+    model::form_binder::FormBinder,
+    widgets::{button::Button, container::Container, flex::Flex, label::Label, text_field::TextField},
+};
 
 #[allow(dead_code)]
 #[path = "frosted_glass.rs"]
 mod frosted_glass;
 
 struct LocalProbe {
-    binder: FormBinder,
-    clicks: u32,
-    status: Option<NodeId>,
-    pending_status: Option<String>,
-    rebuild: bool,
-    placeholder: Label,
-    observer: AppFrameObserver,
+    binder:           FormBinder,
+    clicks:           u32,
+    status:           Option<NodeId>,
+    pending_status:   Option<String>,
+    rebuild:          bool,
+    placeholder:      Label,
+    observer:         AppFrameObserver,
     observed_attempt: Option<AppFrameAttemptId>,
 }
 
@@ -42,25 +45,10 @@ impl LocalProbe {
 
 impl Screen for LocalProbe {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let root = cx.mount_child(Box::new(
-            Flex::column()
-                .with_padding(EdgeInsets::all(32.0))
-                .with_spacing(16.0),
-        ));
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Halcyon").with_size(30.0)),
-            None,
-            0,
-        );
-        cx.tree
-            .add_child(root, Box::new(Label::new("Local browser probe")), None, 1);
-        cx.tree.add_child(
-            root,
-            Box::new(TextField::new().with_text("Browser input")),
-            None,
-            2,
-        );
+        let root = cx.mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(32.0)).with_spacing(16.0)));
+        cx.tree.add_child(root, Box::new(Label::new("Halcyon").with_size(30.0)), None, 0);
+        cx.tree.add_child(root, Box::new(Label::new("Local browser probe")), None, 1);
+        cx.tree.add_child(root, Box::new(TextField::new().with_text("Browser input")), None, 2);
         let writer = self.binder.writer();
         let pressed = writer.intern("pressed");
         cx.tree.add_child(
@@ -71,26 +59,16 @@ impl Screen for LocalProbe {
             None,
             3,
         );
-        self.status = Some(cx.tree.add_child(
-            root,
-            Box::new(Label::new(format!("Clicks: {}", self.clicks))),
-            None,
-            4,
-        ));
-        let glass = cx.tree.add_child(
-            root,
-            Box::new(Container::empty().with_height(400.0)),
-            None,
-            5,
-        );
+        self.status = Some(cx.tree.add_child(root, Box::new(Label::new(format!("Clicks: {}", self.clicks))), None, 4));
+        let glass = cx.tree.add_child(root, Box::new(Container::empty().with_height(400.0)), None, 5);
         let comparison = frosted_glass::Comparison::new();
         #[cfg(target_arch = "wasm32")]
         let comparison = comparison.with_probe_bloom();
         cx.tree.add_child(glass, Box::new(comparison), None, 0);
         let order = cx.tree.children(root).to_vec();
-        cx.tree.set_control_subtree_order(
-            root, &order, ControlSubtreePlacement::Main { z_index: 0 },
-        ).expect("probe's current complete child order");
+        cx.tree
+            .set_control_subtree_order(root, &order, ControlSubtreePlacement::Main { z_index: 0 })
+            .expect("probe's current complete child order");
         &mut self.placeholder
     }
 
@@ -107,10 +85,7 @@ impl Screen for LocalProbe {
             pressed = binding.bool("pressed").take().unwrap_or(false);
         });
         if pressed {
-            self.clicks = self
-                .clicks
-                .checked_add(1)
-                .expect("probe click count overflow");
+            self.clicks = self.clicks.checked_add(1).expect("probe click count overflow");
             self.pending_status = Some(format!("Clicks: {}", self.clicks));
         }
     }
@@ -187,11 +162,7 @@ fn browser_diagnostic(message: &str) {
         .and_then(|document| document.get_element_by_id("boot-error"))
     {
         let previous = output.text_content().unwrap_or_default();
-        let bounded: String = previous
-            .chars()
-            .chain(message.chars())
-            .take(16_384)
-            .collect();
+        let bounded: String = previous.chars().chain(message.chars()).take(16_384).collect();
         output.set_text_content(Some(&bounded));
         if let Err(error) = output.remove_attribute("hidden") {
             web_sys::console::error_1(&error);

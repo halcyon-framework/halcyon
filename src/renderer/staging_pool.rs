@@ -5,8 +5,10 @@
 // allocations with a single pool that recycles buffers across frames.
 // ============================================================================
 
-use super::FrameEpoch;
-use super::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
+use super::{
+    FrameEpoch,
+    gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind},
+};
 
 fn align_up(value: u64, alignment: u64) -> u64 {
     debug_assert!(alignment.is_power_of_two());
@@ -25,11 +27,11 @@ fn size_class(value: u64) -> u64 {
 #[derive(Debug)]
 pub struct StagingBufferHandle {
     /// Arena ID for this buffer (used for lifetime tracking).
-    pub id: GpuResourceId,
+    pub id:     GpuResourceId,
     /// The actual wgpu buffer.
     pub buffer: wgpu::Buffer,
     /// Buffer size in bytes.
-    pub size: u64,
+    pub size:   u64,
 }
 
 /// Pool of reusable staging buffers for CPU→GPU uploads.
@@ -50,7 +52,7 @@ pub struct StagingBufferHandle {
 /// Buffers remain in the pool until explicitly removed (future stages).
 pub struct StagingBufferPool {
     /// Pool of free buffers ready for reuse.
-    free: Vec<StagingBufferHandle>,
+    free:        Vec<StagingBufferHandle>,
     /// Total bytes allocated by the pool (for debugging/profiling).
     total_bytes: u64,
 }
@@ -59,7 +61,7 @@ impl StagingBufferPool {
     /// Create a new, empty staging buffer pool.
     pub fn new() -> Self {
         Self {
-            free: Vec::new(),
+            free:        Vec::new(),
             total_bytes: 0,
         }
     }
@@ -75,13 +77,7 @@ impl StagingBufferPool {
     /// * `arena` - GPU resource arena for lifetime tracking
     /// * `epoch` - Current frame epoch
     /// * `min_size` - Minimum required buffer size in bytes
-    pub fn alloc(
-        &mut self,
-        device: &wgpu::Device,
-        arena: &mut GpuResourceArena,
-        epoch: FrameEpoch,
-        min_size: u64,
-    ) -> StagingBufferHandle {
+    pub fn alloc(&mut self, device: &wgpu::Device, arena: &mut GpuResourceArena, epoch: FrameEpoch, min_size: u64) -> StagingBufferHandle {
         let min_size = size_class(min_size);
 
         // Best-fit preserves the request-size multiset across repeated frames.
@@ -100,20 +96,16 @@ impl StagingBufferPool {
 
         // No suitable buffer found - create a new one
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Staging Buffer"),
-            size: min_size,
-            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::MAP_WRITE,
+            label:              Some("Staging Buffer"),
+            size:               min_size,
+            usage:              wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::MAP_WRITE,
             mapped_at_creation: true,
         });
 
         let id = arena.register(GpuResourceKind::Buffer, epoch);
         self.total_bytes += min_size;
 
-        StagingBufferHandle {
-            id,
-            buffer,
-            size: min_size,
-        }
+        StagingBufferHandle { id, buffer, size: min_size }
     }
 
     /// Return a staging buffer to the pool for reuse.

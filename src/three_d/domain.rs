@@ -1,25 +1,23 @@
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
-use std::fmt;
-use std::mem::size_of;
-use std::ops::Range;
-use std::sync::Arc;
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+    fmt,
+    mem::size_of,
+    ops::Range,
+    sync::Arc,
+};
 
 use glam::{DQuat, DVec3};
 use thiserror::Error;
 
-use super::context::{
-    Context3D, Context3DError, DomainMetadataLease3D, DomainRetentionError3D, DomainRetentionKind3,
-};
-use super::math::{
-    Math3DError, ModelPlacement3, Orientation3, PositiveScale3, Ray3, WorldPoint3, WorldVector3,
-};
-use super::snapshot::{
-    DrawPacketDescriptor, ModelRevision, ModelState, ModelStateDescriptor, ModelStateError,
-    RenderSnapshot, RenderSnapshot3DError, RenderSnapshotDescriptor, StructuralRevision,
-};
-use super::viewport::{
-    Viewport3DRequestSerial, Viewport3DTargetCompatibilityKey, Viewport3DViewRevision,
+use super::{
+    context::{Context3D, Context3DError, DomainMetadataLease3D, DomainRetentionError3D, DomainRetentionKind3},
+    math::{Math3DError, ModelPlacement3, Orientation3, PositiveScale3, Ray3, WorldPoint3, WorldVector3},
+    snapshot::{
+        DrawPacketDescriptor, ModelRevision, ModelState, ModelStateDescriptor, ModelStateError, RenderSnapshot, RenderSnapshot3DError,
+        RenderSnapshotDescriptor, StructuralRevision,
+    },
+    viewport::{Viewport3DRequestSerial, Viewport3DTargetCompatibilityKey, Viewport3DViewRevision},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,10 +71,7 @@ impl DomainStateRevision3 {
     }
 
     pub fn checked_next(self) -> Result<Self, DomainState3Error> {
-        self.0
-            .checked_add(1)
-            .map(Self)
-            .ok_or(DomainState3Error::RevisionExhausted { revision: self })
+        self.0.checked_add(1).map(Self).ok_or(DomainState3Error::RevisionExhausted { revision: self })
     }
 }
 
@@ -115,11 +110,7 @@ impl DomainPoint2 {
     }
 
     fn expanded(self) -> DomainPoint3 {
-        DomainPoint3 {
-            x: self.u,
-            y: self.v,
-            z: 0.0,
-        }
+        DomainPoint3 { x: self.u, y: self.v, z: 0.0 }
     }
 }
 
@@ -139,11 +130,7 @@ impl DomainPoint3 {
     }
 
     pub const fn origin() -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-        }
+        Self { x: 0.0, y: 0.0, z: 0.0 }
     }
 
     pub const fn x(self) -> f64 {
@@ -202,22 +189,14 @@ impl DomainVector3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DomainEmbedding3 {
-    origin_world: WorldPoint3,
-    orientation_world_from_domain: Orientation3,
+    origin_world:                   WorldPoint3,
+    orientation_world_from_domain:  Orientation3,
     uniform_scale_world_per_domain: f32,
 }
 
 impl DomainEmbedding3 {
-    pub fn try_new(
-        origin_world: WorldPoint3,
-        orientation_world_from_domain: Orientation3,
-        uniform_scale_world_per_domain: f32,
-    ) -> Result<Self, Math3DError> {
-        PositiveScale3::try_new(
-            uniform_scale_world_per_domain,
-            uniform_scale_world_per_domain,
-            uniform_scale_world_per_domain,
-        )?;
+    pub fn try_new(origin_world: WorldPoint3, orientation_world_from_domain: Orientation3, uniform_scale_world_per_domain: f32) -> Result<Self, Math3DError> {
+        PositiveScale3::try_new(uniform_scale_world_per_domain, uniform_scale_world_per_domain, uniform_scale_world_per_domain)?;
         Ok(Self {
             origin_world,
             orientation_world_from_domain,
@@ -227,8 +206,8 @@ impl DomainEmbedding3 {
 
     pub fn identity() -> Self {
         Self {
-            origin_world: WorldPoint3::origin(),
-            orientation_world_from_domain: Orientation3::identity(),
+            origin_world:                   WorldPoint3::origin(),
+            orientation_world_from_domain:  Orientation3::identity(),
             uniform_scale_world_per_domain: 1.0,
         }
     }
@@ -255,13 +234,8 @@ impl DomainEmbedding3 {
     }
 
     fn point_to_world(self, point: DomainPoint3) -> Result<WorldPoint3, Math3DError> {
-        let rotated =
-            self.rotation() * (point.to_dvec3() * f64::from(self.uniform_scale_world_per_domain));
-        let world = DVec3::new(
-            self.origin_world.x(),
-            self.origin_world.y(),
-            self.origin_world.z(),
-        ) + rotated;
+        let rotated = self.rotation() * (point.to_dvec3() * f64::from(self.uniform_scale_world_per_domain));
+        let world = DVec3::new(self.origin_world.x(), self.origin_world.y(), self.origin_world.z()) + rotated;
         if !world.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -269,16 +243,11 @@ impl DomainEmbedding3 {
     }
 
     fn point_from_world(self, point: WorldPoint3) -> Result<DomainPoint3, Math3DError> {
-        let translated = DVec3::new(
-            point.x() - self.origin_world.x(),
-            point.y() - self.origin_world.y(),
-            point.z() - self.origin_world.z(),
-        );
+        let translated = DVec3::new(point.x() - self.origin_world.x(), point.y() - self.origin_world.y(), point.z() - self.origin_world.z());
         if !translated.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
-        let local = (self.rotation().conjugate() * translated)
-            / f64::from(self.uniform_scale_world_per_domain);
+        let local = (self.rotation().conjugate() * translated) / f64::from(self.uniform_scale_world_per_domain);
         if !local.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -286,8 +255,7 @@ impl DomainEmbedding3 {
     }
 
     fn vector_to_world(self, vector: DomainVector3) -> Result<WorldVector3, Math3DError> {
-        let world =
-            self.rotation() * (vector.to_dvec3() * f64::from(self.uniform_scale_world_per_domain));
+        let world = self.rotation() * (vector.to_dvec3() * f64::from(self.uniform_scale_world_per_domain));
         if !world.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -295,8 +263,7 @@ impl DomainEmbedding3 {
     }
 
     fn vector_from_world(self, vector: WorldVector3) -> Result<DomainVector3, Math3DError> {
-        let local = (self.rotation().conjugate() * DVec3::new(vector.x(), vector.y(), vector.z()))
-            / f64::from(self.uniform_scale_world_per_domain);
+        let local = (self.rotation().conjugate() * DVec3::new(vector.x(), vector.y(), vector.z())) / f64::from(self.uniform_scale_world_per_domain);
         if !local.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -312,17 +279,13 @@ impl Default for DomainEmbedding3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DomainContentPlacement3 {
-    translation_domain: DomainPoint3,
+    translation_domain:              DomainPoint3,
     orientation_domain_from_content: Orientation3,
-    scale_content: PositiveScale3,
+    scale_content:                   PositiveScale3,
 }
 
 impl DomainContentPlacement3 {
-    pub const fn new(
-        translation_domain: DomainPoint3,
-        orientation_domain_from_content: Orientation3,
-        scale_content: PositiveScale3,
-    ) -> Self {
+    pub const fn new(translation_domain: DomainPoint3, orientation_domain_from_content: Orientation3, scale_content: PositiveScale3) -> Self {
         Self {
             translation_domain,
             orientation_domain_from_content,
@@ -332,9 +295,9 @@ impl DomainContentPlacement3 {
 
     pub const fn identity() -> Self {
         Self {
-            translation_domain: DomainPoint3::origin(),
+            translation_domain:              DomainPoint3::origin(),
             orientation_domain_from_content: Orientation3::identity(),
-            scale_content: PositiveScale3::one(),
+            scale_content:                   PositiveScale3::one(),
         }
     }
 
@@ -352,9 +315,7 @@ impl DomainContentPlacement3 {
 
     fn lower(self, embedding: DomainEmbedding3) -> Result<ModelPlacement3, Math3DError> {
         let translation = embedding.point_to_world(self.translation_domain)?;
-        let orientation = embedding
-            .orientation_world_from_domain
-            .compose_local(self.orientation_domain_from_content)?;
+        let orientation = embedding.orientation_world_from_domain.compose_local(self.orientation_domain_from_content)?;
         let uniform = f64::from(embedding.uniform_scale_world_per_domain);
         let checked_component = |component: f32| {
             let result = uniform * f64::from(component);
@@ -384,7 +345,7 @@ impl Default for DomainContentPlacement3 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DomainContent3Descriptor {
-    id: DomainContentId3,
+    id:           DomainContentId3,
     draw_packets: Arc<[DrawPacketDescriptor]>,
 }
 
@@ -408,25 +369,17 @@ impl DomainContent3Descriptor {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalDomain3Descriptor {
-    id: LocalDomainId3,
-    kind: LocalDomainKind3,
+    id:       LocalDomainId3,
+    kind:     LocalDomainKind3,
     contents: Arc<[DomainContent3Descriptor]>,
 }
 
 impl LocalDomain3Descriptor {
-    pub fn new(
-        id: LocalDomainId3,
-        kind: LocalDomainKind3,
-        contents: Vec<DomainContent3Descriptor>,
-    ) -> Self {
+    pub fn new(id: LocalDomainId3, kind: LocalDomainKind3, contents: Vec<DomainContent3Descriptor>) -> Self {
         Self::from_shared(id, kind, contents.into())
     }
 
-    pub fn from_shared(
-        id: LocalDomainId3,
-        kind: LocalDomainKind3,
-        contents: Arc<[DomainContent3Descriptor]>,
-    ) -> Self {
+    pub fn from_shared(id: LocalDomainId3, kind: LocalDomainKind3, contents: Arc<[DomainContent3Descriptor]>) -> Self {
         Self { id, kind, contents }
     }
 
@@ -446,25 +399,16 @@ impl LocalDomain3Descriptor {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DomainComposition3Descriptor {
     structural_revision: StructuralRevision,
-    domains: Arc<[LocalDomain3Descriptor]>,
+    domains:             Arc<[LocalDomain3Descriptor]>,
 }
 
 impl DomainComposition3Descriptor {
-    pub fn new(
-        structural_revision: StructuralRevision,
-        domains: Vec<LocalDomain3Descriptor>,
-    ) -> Self {
+    pub fn new(structural_revision: StructuralRevision, domains: Vec<LocalDomain3Descriptor>) -> Self {
         Self::from_shared(structural_revision, domains.into())
     }
 
-    pub fn from_shared(
-        structural_revision: StructuralRevision,
-        domains: Arc<[LocalDomain3Descriptor]>,
-    ) -> Self {
-        Self {
-            structural_revision,
-            domains,
-        }
+    pub fn from_shared(structural_revision: StructuralRevision, domains: Arc<[LocalDomain3Descriptor]>) -> Self {
+        Self { structural_revision, domains }
     }
 
     pub const fn structural_revision(&self) -> StructuralRevision {
@@ -478,9 +422,9 @@ impl DomainComposition3Descriptor {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DomainState3Descriptor {
-    domain_id: LocalDomainId3,
-    revision: DomainStateRevision3,
-    embedding: DomainEmbedding3,
+    domain_id:          LocalDomainId3,
+    revision:           DomainStateRevision3,
+    embedding:          DomainEmbedding3,
     content_placements: Arc<[(DomainContentId3, DomainContentPlacement3)]>,
 }
 
@@ -528,7 +472,7 @@ impl DomainState3Descriptor {
 #[derive(Debug, Clone)]
 pub struct DomainFrame3Descriptor {
     model_revision: ModelRevision,
-    states: Arc<[DomainState3]>,
+    states:         Arc<[DomainState3]>,
 }
 
 impl DomainFrame3Descriptor {
@@ -537,10 +481,7 @@ impl DomainFrame3Descriptor {
     }
 
     pub fn from_shared(model_revision: ModelRevision, states: Arc<[DomainState3]>) -> Self {
-        Self {
-            model_revision,
-            states,
-        }
+        Self { model_revision, states }
     }
 
     pub const fn model_revision(&self) -> ModelRevision {
@@ -567,15 +508,9 @@ pub enum DomainComposition3Error {
     #[error("domain {domain_id} must contain at least one content descriptor")]
     EmptyDomain { domain_id: LocalDomainId3 },
     #[error("duplicate content ID {content_id} in domain {domain_id}")]
-    DuplicateContentId {
-        domain_id: LocalDomainId3,
-        content_id: DomainContentId3,
-    },
+    DuplicateContentId { domain_id: LocalDomainId3, content_id: DomainContentId3 },
     #[error("content {content_id} in domain {domain_id} must contain at least one draw packet")]
-    EmptyContent {
-        domain_id: LocalDomainId3,
-        content_id: DomainContentId3,
-    },
+    EmptyContent { domain_id: LocalDomainId3, content_id: DomainContentId3 },
     #[error("unable to reserve bounded domain-composition storage")]
     StorageUnavailable,
 }
@@ -593,36 +528,24 @@ pub enum DomainState3Error {
     #[error("domain state belongs to another immutable composition identity")]
     CompositionIdentityMismatch,
     #[error("domain state targets {requested}, but current domain is {current}")]
-    DomainIdentityMismatch {
-        current: LocalDomainId3,
-        requested: LocalDomainId3,
-    },
+    DomainIdentityMismatch { current: LocalDomainId3, requested: LocalDomainId3 },
     #[error("domain {domain_id} has kind {actual:?}; operation requires {required:?}")]
     WrongDomainKind {
         domain_id: LocalDomainId3,
-        required: LocalDomainKind3,
-        actual: LocalDomainKind3,
+        required:  LocalDomainKind3,
+        actual:    LocalDomainKind3,
     },
     #[error("duplicate content placement {content_id} for domain {domain_id}")]
-    DuplicateContentPlacement {
-        domain_id: LocalDomainId3,
-        content_id: DomainContentId3,
-    },
+    DuplicateContentPlacement { domain_id: LocalDomainId3, content_id: DomainContentId3 },
     #[error("content placement {content_id} is not admitted in domain {domain_id}")]
-    ExtraContentPlacement {
-        domain_id: LocalDomainId3,
-        content_id: DomainContentId3,
-    },
+    ExtraContentPlacement { domain_id: LocalDomainId3, content_id: DomainContentId3 },
     #[error("domain {domain_id} is missing content placement {content_id}")]
-    MissingContentPlacement {
-        domain_id: LocalDomainId3,
-        content_id: DomainContentId3,
-    },
+    MissingContentPlacement { domain_id: LocalDomainId3, content_id: DomainContentId3 },
     #[error("domain-state revision {revision} exhausted its non-wrapping space")]
     RevisionExhausted { revision: DomainStateRevision3 },
     #[error("domain-state revision {requested} is stale; current revision is {current}")]
     StaleRevision {
-        current: DomainStateRevision3,
+        current:   DomainStateRevision3,
         requested: DomainStateRevision3,
     },
     #[error("domain-state revision {revision} is bound to another immutable state identity")]
@@ -653,7 +576,7 @@ pub enum DomainFrame3Error {
     StateTransition {
         domain_id: LocalDomainId3,
         #[source]
-        source: DomainState3Error,
+        source:    DomainState3Error,
     },
     #[error("unable to reserve bounded domain-frame storage")]
     StorageUnavailable,
@@ -664,34 +587,31 @@ pub enum DomainAssociation3Error {
     #[error(transparent)]
     Math(#[from] Math3DError),
     #[error("domain {domain_id} has kind {actual:?}; operation requires Planar2")]
-    PlanarDomainRequired {
-        domain_id: LocalDomainId3,
-        actual: LocalDomainKind3,
-    },
+    PlanarDomainRequired { domain_id: LocalDomainId3, actual: LocalDomainKind3 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DomainContentRecord3 {
-    id: DomainContentId3,
+    id:           DomainContentId3,
     packet_range: Range<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LocalDomainRecord3 {
-    id: LocalDomainId3,
-    kind: LocalDomainKind3,
+    id:            LocalDomainId3,
+    kind:          LocalDomainKind3,
     content_range: Range<usize>,
-    packet_range: Range<usize>,
+    packet_range:  Range<usize>,
 }
 
 struct DomainComposition3Core {
-    context: Context3D,
-    structural_revision: StructuralRevision,
-    domains: Arc<[LocalDomainRecord3]>,
-    contents: Arc<[DomainContentRecord3]>,
-    snapshot: RenderSnapshot,
+    context:                 Context3D,
+    structural_revision:     StructuralRevision,
+    domains:                 Arc<[LocalDomainRecord3]>,
+    contents:                Arc<[DomainContentRecord3]>,
+    snapshot:                RenderSnapshot,
     retained_metadata_bytes: u64,
-    _retention: DomainMetadataLease3D,
+    _retention:              DomainMetadataLease3D,
 }
 
 #[derive(Clone)]
@@ -716,30 +636,17 @@ impl DomainComposition3 {
         self.committed.contents.len()
     }
 
-    pub fn domains(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (LocalDomainId3, LocalDomainKind3)> + '_ {
-        self.committed
-            .domains
-            .iter()
-            .map(|domain| (domain.id, domain.kind))
+    pub fn domains(&self) -> impl ExactSizeIterator<Item = (LocalDomainId3, LocalDomainKind3)> + '_ {
+        self.committed.domains.iter().map(|domain| (domain.id, domain.kind))
     }
 
     pub fn domain_kind(&self, domain_id: LocalDomainId3) -> Option<LocalDomainKind3> {
-        self.domain_index(domain_id)
-            .map(|index| self.committed.domains[index].kind)
+        self.domain_index(domain_id).map(|index| self.committed.domains[index].kind)
     }
 
-    pub fn contents(
-        &self,
-        domain_id: LocalDomainId3,
-    ) -> Option<impl ExactSizeIterator<Item = DomainContentId3> + '_> {
+    pub fn contents(&self, domain_id: LocalDomainId3) -> Option<impl ExactSizeIterator<Item = DomainContentId3> + '_> {
         let domain = &self.committed.domains[self.domain_index(domain_id)?];
-        Some(
-            self.committed.contents[domain.content_range.clone()]
-                .iter()
-                .map(|content| content.id),
-        )
+        Some(self.committed.contents[domain.content_range.clone()].iter().map(|content| content.id))
     }
 
     pub fn same_identity(&self, other: &Self) -> bool {
@@ -751,9 +658,7 @@ impl DomainComposition3 {
     }
 
     pub fn validate_successor(&self, requested: &Self) -> Result<(), DomainFrame3Error> {
-        self.committed
-            .snapshot
-            .validate_successor(&requested.committed.snapshot)?;
+        self.committed.snapshot.validate_successor(&requested.committed.snapshot)?;
         Ok(())
     }
 
@@ -762,10 +667,7 @@ impl DomainComposition3 {
     }
 
     fn domain_index(&self, domain_id: LocalDomainId3) -> Option<usize> {
-        self.committed
-            .domains
-            .iter()
-            .position(|domain| domain.id == domain_id)
+        self.committed.domains.iter().position(|domain| domain.id == domain_id)
     }
 
     fn domain_record(&self, domain_index: usize) -> &LocalDomainRecord3 {
@@ -790,14 +692,14 @@ impl fmt::Debug for DomainComposition3 {
 }
 
 struct DomainState3Core {
-    composition: DomainComposition3,
-    domain_index: usize,
-    revision: DomainStateRevision3,
-    embedding: DomainEmbedding3,
-    content_placements: Arc<[DomainContentPlacement3]>,
+    composition:                DomainComposition3,
+    domain_index:               usize,
+    revision:                   DomainStateRevision3,
+    embedding:                  DomainEmbedding3,
+    content_placements:         Arc<[DomainContentPlacement3]>,
     lowered_content_placements: Arc<[ModelPlacement3]>,
-    retained_metadata_bytes: u64,
-    _retention: DomainMetadataLease3D,
+    retained_metadata_bytes:    u64,
+    _retention:                 DomainMetadataLease3D,
 }
 
 #[derive(Clone)]
@@ -811,17 +713,11 @@ impl DomainState3 {
     }
 
     pub fn domain_id(&self) -> LocalDomainId3 {
-        self.committed
-            .composition
-            .domain_record(self.committed.domain_index)
-            .id
+        self.committed.composition.domain_record(self.committed.domain_index).id
     }
 
     pub fn kind(&self) -> LocalDomainKind3 {
-        self.committed
-            .composition
-            .domain_record(self.committed.domain_index)
-            .kind
+        self.committed.composition.domain_record(self.committed.domain_index).kind
     }
 
     pub fn revision(&self) -> DomainStateRevision3 {
@@ -832,10 +728,7 @@ impl DomainState3 {
         self.committed.embedding
     }
 
-    pub fn content_placement(
-        &self,
-        content_id: DomainContentId3,
-    ) -> Option<DomainContentPlacement3> {
+    pub fn content_placement(&self, content_id: DomainContentId3) -> Option<DomainContentPlacement3> {
         self.committed
             .composition
             .content_records(self.committed.domain_index)
@@ -844,9 +737,7 @@ impl DomainState3 {
             .map(|index| self.committed.content_placements[index])
     }
 
-    pub fn content_placements(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (DomainContentId3, DomainContentPlacement3)> + '_ {
+    pub fn content_placements(&self) -> impl ExactSizeIterator<Item = (DomainContentId3, DomainContentPlacement3)> + '_ {
         self.committed
             .composition
             .content_records(self.committed.domain_index)
@@ -864,22 +755,18 @@ impl DomainState3 {
     }
 
     pub fn validate_successor(&self, requested: &Self) -> Result<(), DomainState3Error> {
-        if !self
-            .committed
-            .composition
-            .same_identity(&requested.committed.composition)
-        {
+        if !self.committed.composition.same_identity(&requested.committed.composition) {
             return Err(DomainState3Error::CompositionIdentityMismatch);
         }
         if self.domain_id() != requested.domain_id() {
             return Err(DomainState3Error::DomainIdentityMismatch {
-                current: self.domain_id(),
+                current:   self.domain_id(),
                 requested: requested.domain_id(),
             });
         }
         match requested.revision().cmp(&self.revision()) {
             Ordering::Less => Err(DomainState3Error::StaleRevision {
-                current: self.revision(),
+                current:   self.revision(),
                 requested: requested.revision(),
             }),
             Ordering::Equal if self.same_identity(requested) => Ok(()),
@@ -890,18 +777,12 @@ impl DomainState3 {
         }
     }
 
-    pub fn planar_point_to_world(
-        &self,
-        point: DomainPoint2,
-    ) -> Result<WorldPoint3, DomainState3Error> {
+    pub fn planar_point_to_world(&self, point: DomainPoint2) -> Result<WorldPoint3, DomainState3Error> {
         self.require_kind(LocalDomainKind3::Planar2)?;
         Ok(self.embedding().point_to_world(point.expanded())?)
     }
 
-    pub fn spatial_point_to_world(
-        &self,
-        point: DomainPoint3,
-    ) -> Result<WorldPoint3, DomainState3Error> {
+    pub fn spatial_point_to_world(&self, point: DomainPoint3) -> Result<WorldPoint3, DomainState3Error> {
         self.require_kind(LocalDomainKind3::Spatial3)?;
         Ok(self.embedding().point_to_world(point)?)
     }
@@ -910,17 +791,11 @@ impl DomainState3 {
         self.embedding().point_from_world(point)
     }
 
-    pub fn domain_vector_to_world(
-        &self,
-        vector: DomainVector3,
-    ) -> Result<WorldVector3, Math3DError> {
+    pub fn domain_vector_to_world(&self, vector: DomainVector3) -> Result<WorldVector3, Math3DError> {
         self.embedding().vector_to_world(vector)
     }
 
-    pub fn world_vector_to_domain(
-        &self,
-        vector: WorldVector3,
-    ) -> Result<DomainVector3, Math3DError> {
+    pub fn world_vector_to_domain(&self, vector: WorldVector3) -> Result<DomainVector3, Math3DError> {
         self.embedding().vector_from_world(vector)
     }
 
@@ -953,11 +828,11 @@ impl fmt::Debug for DomainState3 {
 }
 
 struct DomainFrame3Core {
-    composition: DomainComposition3,
-    states: Arc<[DomainState3]>,
-    model: ModelState,
+    composition:             DomainComposition3,
+    states:                  Arc<[DomainState3]>,
+    model:                   ModelState,
     retained_metadata_bytes: u64,
-    _retention: DomainMetadataLease3D,
+    _retention:              DomainMetadataLease3D,
 }
 
 #[derive(Clone)]
@@ -996,23 +871,13 @@ impl DomainFrame3 {
     }
 
     pub fn validate_successor(&self, requested: &Self) -> Result<(), DomainFrame3Error> {
-        self.committed
-            .composition
-            .validate_successor(&requested.committed.composition)?;
-        self.committed
-            .model
-            .validate_successor(&requested.committed.model)?;
-        if self
-            .committed
-            .composition
-            .same_identity(&requested.committed.composition)
-        {
+        self.committed.composition.validate_successor(&requested.committed.composition)?;
+        self.committed.model.validate_successor(&requested.committed.model)?;
+        if self.committed.composition.same_identity(&requested.committed.composition) {
             for (current, successor) in self.states().iter().zip(requested.states()) {
-                current.validate_successor(successor).map_err(|source| {
-                    DomainFrame3Error::StateTransition {
-                        domain_id: current.domain_id(),
-                        source,
-                    }
+                current.validate_successor(successor).map_err(|source| DomainFrame3Error::StateTransition {
+                    domain_id: current.domain_id(),
+                    source,
                 })?;
             }
         }
@@ -1024,10 +889,7 @@ impl fmt::Debug for DomainFrame3 {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("DomainFrame3")
-            .field(
-                "structural_revision",
-                &self.composition().structural_revision(),
-            )
+            .field("structural_revision", &self.composition().structural_revision())
             .field("model_revision", &self.model_revision())
             .field("domain_count", &self.states().len())
             .finish_non_exhaustive()
@@ -1049,10 +911,10 @@ pub enum PlanarRaySide3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlanarDomainHit3 {
-    point: DomainPoint2,
-    approached_side: PlanarRaySide3,
+    point:            DomainPoint2,
+    approached_side:  PlanarRaySide3,
     domain_parameter: f64,
-    world_distance: f64,
+    world_distance:   f64,
 }
 
 impl PlanarDomainHit3 {
@@ -1075,33 +937,22 @@ impl PlanarDomainHit3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DomainRay3 {
-    domain_id: LocalDomainId3,
-    kind: LocalDomainKind3,
-    origin: DomainPoint3,
-    direction: DomainVector3,
+    domain_id:                       LocalDomainId3,
+    kind:                            LocalDomainKind3,
+    origin:                          DomainPoint3,
+    direction:                       DomainVector3,
     world_units_per_local_parameter: f64,
 }
 
 impl DomainRay3 {
-    fn from_world(
-        domain_id: LocalDomainId3,
-        kind: LocalDomainKind3,
-        embedding: DomainEmbedding3,
-        ray: Ray3,
-    ) -> Result<Self, Math3DError> {
+    fn from_world(domain_id: LocalDomainId3, kind: LocalDomainKind3, embedding: DomainEmbedding3, ray: Ray3) -> Result<Self, Math3DError> {
         let origin = embedding.point_from_world(ray.origin())?;
         let inverse_rotation = embedding.rotation().conjugate();
-        let direction = inverse_rotation
-            * DVec3::new(
-                ray.direction().x(),
-                ray.direction().y(),
-                ray.direction().z(),
-            );
+        let direction = inverse_rotation * DVec3::new(ray.direction().x(), ray.direction().y(), ray.direction().z());
         if !direction.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
-        let direction =
-            DomainVector3::try_new(direction.x, direction.y, direction.z)?.normalized()?;
+        let direction = DomainVector3::try_new(direction.x, direction.y, direction.z)?.normalized()?;
         let world_units_per_local_parameter = f64::from(embedding.uniform_scale_world_per_domain());
         if !world_units_per_local_parameter.is_finite() || world_units_per_local_parameter <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
@@ -1146,30 +997,19 @@ impl DomainRay3 {
         )
     }
 
-    pub fn intersect_planar(
-        self,
-        access: PlanarRayAccess3,
-    ) -> Result<Option<PlanarDomainHit3>, DomainAssociation3Error> {
+    pub fn intersect_planar(self, access: PlanarRayAccess3) -> Result<Option<PlanarDomainHit3>, DomainAssociation3Error> {
         if self.kind != LocalDomainKind3::Planar2 {
             return Err(DomainAssociation3Error::PlanarDomainRequired {
                 domain_id: self.domain_id,
-                actual: self.kind,
+                actual:    self.kind,
             });
         }
         let normal_component = self.direction.z;
         if normal_component == 0.0 {
             return Ok(None);
         }
-        let approached_side = if normal_component < 0.0 {
-            PlanarRaySide3::Front
-        } else {
-            PlanarRaySide3::Back
-        };
-        if matches!(
-            (access, approached_side),
-            (PlanarRayAccess3::FrontOnly, PlanarRaySide3::Back)
-                | (PlanarRayAccess3::BackOnly, PlanarRaySide3::Front)
-        ) {
+        let approached_side = if normal_component < 0.0 { PlanarRaySide3::Front } else { PlanarRaySide3::Back };
+        if matches!((access, approached_side), (PlanarRayAccess3::FrontOnly, PlanarRaySide3::Back) | (PlanarRayAccess3::BackOnly, PlanarRaySide3::Front)) {
             return Ok(None);
         }
         let domain_parameter = -self.origin.z / normal_component;
@@ -1192,11 +1032,11 @@ impl DomainRay3 {
 
 #[derive(Clone)]
 pub struct CommittedDomain3 {
-    target_key: Viewport3DTargetCompatibilityKey,
+    target_key:     Viewport3DTargetCompatibilityKey,
     request_serial: Viewport3DRequestSerial,
-    view_revision: Viewport3DViewRevision,
-    frame: DomainFrame3,
-    domain_index: usize,
+    view_revision:  Viewport3DViewRevision,
+    frame:          DomainFrame3,
+    domain_index:   usize,
 }
 
 impl CommittedDomain3 {
@@ -1285,45 +1125,29 @@ impl fmt::Debug for CommittedDomain3 {
     }
 }
 
-fn checked_metadata_bytes(
-    base: usize,
-    arrays: &[(usize, usize)],
-) -> Result<u64, DomainRetentionError3D> {
-    let mut bytes =
-        u64::try_from(base).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
-            operation: "representing retained 3D domain metadata bytes",
-        })?;
+fn checked_metadata_bytes(base: usize, arrays: &[(usize, usize)]) -> Result<u64, DomainRetentionError3D> {
+    let mut bytes = u64::try_from(base).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
+        operation: "representing retained 3D domain metadata bytes",
+    })?;
     for &(count, element_size) in arrays {
-        let count =
-            u64::try_from(count).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
-                operation: "representing retained 3D domain metadata count",
-            })?;
-        let element_size = u64::try_from(element_size).map_err(|_| {
-            DomainRetentionError3D::ArithmeticOverflow {
-                operation: "representing retained 3D domain metadata element size",
-            }
+        let count = u64::try_from(count).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
+            operation: "representing retained 3D domain metadata count",
         })?;
-        let array_bytes =
-            count
-                .checked_mul(element_size)
-                .ok_or(DomainRetentionError3D::ArithmeticOverflow {
-                    operation: "multiplying retained 3D domain metadata bytes",
-                })?;
-        bytes =
-            bytes
-                .checked_add(array_bytes)
-                .ok_or(DomainRetentionError3D::ArithmeticOverflow {
-                    operation: "summing retained 3D domain metadata bytes",
-                })?;
+        let element_size = u64::try_from(element_size).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
+            operation: "representing retained 3D domain metadata element size",
+        })?;
+        let array_bytes = count.checked_mul(element_size).ok_or(DomainRetentionError3D::ArithmeticOverflow {
+            operation: "multiplying retained 3D domain metadata bytes",
+        })?;
+        bytes = bytes.checked_add(array_bytes).ok_or(DomainRetentionError3D::ArithmeticOverflow {
+            operation: "summing retained 3D domain metadata bytes",
+        })?;
     }
     Ok(bytes)
 }
 
 impl Context3D {
-    pub fn admit_domain_composition(
-        &self,
-        descriptor: DomainComposition3Descriptor,
-    ) -> Result<DomainComposition3, DomainComposition3Error> {
+    pub fn admit_domain_composition(&self, descriptor: DomainComposition3Descriptor) -> Result<DomainComposition3, DomainComposition3Error> {
         if descriptor.domains().is_empty() {
             return Err(DomainComposition3Error::EmptyComposition);
         }
@@ -1341,14 +1165,10 @@ impl Context3D {
 
         for domain in descriptor.domains() {
             if !domain_ids.insert(domain.id()) {
-                return Err(DomainComposition3Error::DuplicateDomainId {
-                    domain_id: domain.id(),
-                });
+                return Err(DomainComposition3Error::DuplicateDomainId { domain_id: domain.id() });
             }
             if domain.contents().is_empty() {
-                return Err(DomainComposition3Error::EmptyDomain {
-                    domain_id: domain.id(),
-                });
+                return Err(DomainComposition3Error::EmptyDomain { domain_id: domain.id() });
             }
             content_records
                 .try_reserve(domain.contents().len())
@@ -1362,13 +1182,13 @@ impl Context3D {
             for content in domain.contents() {
                 if !content_ids.insert(content.id()) {
                     return Err(DomainComposition3Error::DuplicateContentId {
-                        domain_id: domain.id(),
+                        domain_id:  domain.id(),
                         content_id: content.id(),
                     });
                 }
                 if content.draw_packets().is_empty() {
                     return Err(DomainComposition3Error::EmptyContent {
-                        domain_id: domain.id(),
+                        domain_id:  domain.id(),
                         content_id: content.id(),
                     });
                 }
@@ -1378,15 +1198,15 @@ impl Context3D {
                 let content_packet_start = draw_packets.len();
                 draw_packets.extend(content.draw_packets().iter().cloned());
                 content_records.push(DomainContentRecord3 {
-                    id: content.id(),
+                    id:           content.id(),
                     packet_range: content_packet_start..draw_packets.len(),
                 });
             }
             domain_records.push(LocalDomainRecord3 {
-                id: domain.id(),
-                kind: domain.kind(),
+                id:            domain.id(),
+                kind:          domain.kind(),
                 content_range: content_start..content_records.len(),
-                packet_range: packet_start..draw_packets.len(),
+                packet_range:  packet_start..draw_packets.len(),
             });
         }
 
@@ -1397,12 +1217,8 @@ impl Context3D {
                 (content_records.len(), size_of::<DomainContentRecord3>()),
             ],
         )?;
-        let reservation = self
-            .reserve_domain_metadata(DomainRetentionKind3::Composition, retained_metadata_bytes)?;
-        let snapshot = self.admit_render_snapshot(RenderSnapshotDescriptor::new(
-            descriptor.structural_revision(),
-            draw_packets,
-        ))?;
+        let reservation = self.reserve_domain_metadata(DomainRetentionKind3::Composition, retained_metadata_bytes)?;
+        let snapshot = self.admit_render_snapshot(RenderSnapshotDescriptor::new(descriptor.structural_revision(), draw_packets))?;
         let retention = reservation.commit();
         #[cfg(test)]
         super::audit::record_domain_composition_admission();
@@ -1419,29 +1235,20 @@ impl Context3D {
         })
     }
 
-    pub fn admit_domain_state(
-        &self,
-        composition: &DomainComposition3,
-        descriptor: DomainState3Descriptor,
-    ) -> Result<DomainState3, DomainState3Error> {
+    pub fn admit_domain_state(&self, composition: &DomainComposition3, descriptor: DomainState3Descriptor) -> Result<DomainState3, DomainState3Error> {
         if !self.same_resource_family(composition.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
-        let domain_index = composition.domain_index(descriptor.domain_id()).ok_or(
-            DomainState3Error::MissingDomain {
-                domain_id: descriptor.domain_id(),
-            },
-        )?;
+        let domain_index = composition.domain_index(descriptor.domain_id()).ok_or(DomainState3Error::MissingDomain {
+            domain_id: descriptor.domain_id(),
+        })?;
         let content_records = composition.content_records(domain_index);
         let mut supplied = HashMap::new();
         supplied
             .try_reserve(descriptor.content_placements().len())
             .map_err(|_| DomainState3Error::StorageUnavailable)?;
         for &(content_id, placement) in descriptor.content_placements() {
-            if !content_records
-                .iter()
-                .any(|content| content.id == content_id)
-            {
+            if !content_records.iter().any(|content| content.id == content_id) {
                 return Err(DomainState3Error::ExtraContentPlacement {
                     domain_id: descriptor.domain_id(),
                     content_id,
@@ -1464,13 +1271,10 @@ impl Context3D {
             .try_reserve_exact(content_records.len())
             .map_err(|_| DomainState3Error::StorageUnavailable)?;
         for content in content_records {
-            let placement =
-                supplied
-                    .remove(&content.id)
-                    .ok_or(DomainState3Error::MissingContentPlacement {
-                        domain_id: descriptor.domain_id(),
-                        content_id: content.id,
-                    })?;
+            let placement = supplied.remove(&content.id).ok_or(DomainState3Error::MissingContentPlacement {
+                domain_id:  descriptor.domain_id(),
+                content_id: content.id,
+            })?;
             lowered.push(placement.lower(descriptor.embedding())?);
             placements.push(placement);
         }
@@ -1482,8 +1286,7 @@ impl Context3D {
                 (lowered.len(), size_of::<ModelPlacement3>()),
             ],
         )?;
-        let reservation =
-            self.reserve_domain_metadata(DomainRetentionKind3::State, retained_metadata_bytes)?;
+        let reservation = self.reserve_domain_metadata(DomainRetentionKind3::State, retained_metadata_bytes)?;
         let retention = reservation.commit();
         #[cfg(test)]
         super::audit::record_domain_state_admission(placements.len() as u64);
@@ -1501,11 +1304,7 @@ impl Context3D {
         })
     }
 
-    pub fn admit_domain_frame(
-        &self,
-        composition: &DomainComposition3,
-        descriptor: DomainFrame3Descriptor,
-    ) -> Result<DomainFrame3, DomainFrame3Error> {
+    pub fn admit_domain_frame(&self, composition: &DomainComposition3, descriptor: DomainFrame3Descriptor) -> Result<DomainFrame3, DomainFrame3Error> {
         if !self.same_resource_family(composition.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
@@ -1515,19 +1314,13 @@ impl Context3D {
             .map_err(|_| DomainFrame3Error::StorageUnavailable)?;
         for state in descriptor.states() {
             if composition.domain_index(state.domain_id()).is_none() {
-                return Err(DomainFrame3Error::ExtraDomainState {
-                    domain_id: state.domain_id(),
-                });
+                return Err(DomainFrame3Error::ExtraDomainState { domain_id: state.domain_id() });
             }
             if !state.composition().same_identity(composition) {
-                return Err(DomainFrame3Error::ForeignDomainState {
-                    domain_id: state.domain_id(),
-                });
+                return Err(DomainFrame3Error::ForeignDomainState { domain_id: state.domain_id() });
             }
             if supplied.insert(state.domain_id(), state.clone()).is_some() {
-                return Err(DomainFrame3Error::DuplicateDomainState {
-                    domain_id: state.domain_id(),
-                });
+                return Err(DomainFrame3Error::DuplicateDomainState { domain_id: state.domain_id() });
             }
         }
 
@@ -1540,12 +1333,9 @@ impl Context3D {
             .try_reserve_exact(composition.render_snapshot().draw_packets().len())
             .map_err(|_| DomainFrame3Error::StorageUnavailable)?;
         for (domain_index, domain) in composition.committed.domains.iter().enumerate() {
-            let state =
-                supplied
-                    .remove(&domain.id)
-                    .ok_or(DomainFrame3Error::MissingDomainState {
-                        domain_id: domain.id,
-                    })?;
+            let state = supplied
+                .remove(&domain.id)
+                .ok_or(DomainFrame3Error::MissingDomainState { domain_id: domain.id })?;
             for (content, placement) in composition
                 .content_records(domain_index)
                 .iter()
@@ -1556,16 +1346,9 @@ impl Context3D {
             states.push(state);
         }
 
-        let retained_metadata_bytes = checked_metadata_bytes(
-            size_of::<DomainFrame3Core>(),
-            &[(states.len(), size_of::<DomainState3>())],
-        )?;
-        let reservation =
-            self.reserve_domain_metadata(DomainRetentionKind3::Frame, retained_metadata_bytes)?;
-        let model = self.admit_model_state(
-            composition.render_snapshot(),
-            ModelStateDescriptor::new(descriptor.model_revision(), placements),
-        )?;
+        let retained_metadata_bytes = checked_metadata_bytes(size_of::<DomainFrame3Core>(), &[(states.len(), size_of::<DomainState3>())])?;
+        let reservation = self.reserve_domain_metadata(DomainRetentionKind3::Frame, retained_metadata_bytes)?;
+        let model = self.admit_model_state(composition.render_snapshot(), ModelStateDescriptor::new(descriptor.model_revision(), placements))?;
         let retention = reservation.commit();
         #[cfg(test)]
         super::audit::record_domain_frame_admission();

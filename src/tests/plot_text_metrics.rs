@@ -1,22 +1,32 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
-use crate::core::animation::Timeline;
-use crate::core::event::KeyboardAuthorityMode;
-use crate::core::icons::builtin_registry;
-use crate::core::layout_transition::InterpolatedVisualRects;
-use crate::core::math::RectF;
-use crate::core::rect_authority::PaintAuthorityGuard;
-use crate::core::scene::SceneBuilder;
-use crate::core::text_engine::TextMetrics;
-use crate::core::theme::Theme;
-use crate::core::widget::{PaintContext, Widget};
-use crate::core::widget_tree::WidgetTree;
-use crate::platform::backend_text_engine::BackendTextEngine;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
-use crate::plot::Plot;
-use crate::renderer::glyph_atlas::GlyphKey;
+use crate::{
+    core::{
+        animation::Timeline,
+        event::KeyboardAuthorityMode,
+        icons::builtin_registry,
+        layout_transition::InterpolatedVisualRects,
+        math::RectF,
+        rect_authority::PaintAuthorityGuard,
+        scene::SceneBuilder,
+        text_engine::TextMetrics,
+        theme::Theme,
+        widget::{PaintContext, Widget},
+        widget_tree::WidgetTree,
+    },
+    platform::{
+        backend_text_engine::BackendTextEngine,
+        native_font_backend::{GlyphBitmap, NativeFontBackend},
+    },
+    plot::Plot,
+    renderer::glyph_atlas::GlyphKey,
+};
 
 struct CountingFontBackend {
     metric_calls: Arc<AtomicUsize>,
@@ -26,9 +36,9 @@ impl NativeFontBackend for CountingFontBackend {
     fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         self.metric_calls.fetch_add(1, Ordering::Relaxed);
         TextMetrics {
-            ascent: font_size * 0.8,
-            descent: font_size * 0.2,
-            line_gap: 0.0,
+            ascent:      font_size * 0.8,
+            descent:     font_size * 0.2,
+            line_gap:    0.0,
             line_height: font_size,
         }
     }
@@ -79,17 +89,9 @@ fn repeated_plot_paint_reuses_exact_native_font_metrics() {
     assert_eq!(metric_calls.load(Ordering::Relaxed), 1);
 
     paint_plot(&plot, &mut text_engine);
-    assert_eq!(
-        metric_calls.load(Ordering::Relaxed),
-        1,
-        "an unchanged Plot frame must not recreate native metrics for every axis label"
-    );
+    assert_eq!(metric_calls.load(Ordering::Relaxed), 1, "an unchanged Plot frame must not recreate native metrics for every axis label");
 
     text_engine.set_scale(2.0);
     paint_plot(&plot, &mut text_engine);
-    assert_eq!(
-        metric_calls.load(Ordering::Relaxed),
-        2,
-        "a scale identity change must compute one new exact metrics entry"
-    );
+    assert_eq!(metric_calls.load(Ordering::Relaxed), 2, "a scale identity change must compute one new exact metrics entry");
 }

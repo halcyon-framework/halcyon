@@ -1,30 +1,31 @@
 use std::collections::HashMap;
 
-use crate::core::animation::Timeline;
-use crate::core::event::KeyboardAuthorityMode;
-use crate::core::icons::builtin_registry;
-use crate::core::layout::Constraints;
-use crate::core::math::RectF;
-use crate::core::rect_authority::{
-    LayoutAuthorityGuard, enter_paint_authority, exit_paint_authority,
-};
-use crate::core::scene::{SceneBuilder, SceneNode};
-use crate::core::text_engine::TextEngine;
-use crate::core::theme::Theme;
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
-use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
-use crate::model::tooltip::TooltipPayload;
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::{
-    KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid,
-    StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridTonePresentation,
-    StatusGridWideRow,
+use crate::{
+    core::{
+        animation::Timeline,
+        event::KeyboardAuthorityMode,
+        icons::builtin_registry,
+        layout::Constraints,
+        math::RectF,
+        rect_authority::{LayoutAuthorityGuard, enter_paint_authority, exit_paint_authority},
+        scene::{SceneBuilder, SceneNode},
+        text_engine::TextEngine,
+        theme::Theme,
+        widget::{LayoutContext, PaintContext, Widget},
+        widget_tree::{OverlayHitRegion, WidgetTree},
+    },
+    model::tooltip::TooltipPayload,
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{
+        KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid, StatusGridCell, StatusGridMetric, StatusGridTone,
+        StatusGridTonePresentation, StatusGridWideRow,
+    },
 };
 
 fn unbounded_constraints() -> Constraints {
     Constraints {
-        min_width: 0.0,
-        max_width: f32::INFINITY,
+        min_width:  0.0,
+        max_width:  f32::INFINITY,
         min_height: 0.0,
         max_height: f32::INFINITY,
     }
@@ -43,10 +44,7 @@ fn assert_finite_layout(widget: &mut dyn Widget) {
     assert!(result.content_size.height.is_finite());
 }
 
-fn find_text_node<'a>(
-    nodes: &'a [SceneNode],
-    text: &str,
-) -> Option<&'a crate::core::scene::TextNode> {
+fn find_text_node<'a>(nodes: &'a [SceneNode], text: &str) -> Option<&'a crate::core::scene::TextNode> {
     for node in nodes {
         match node {
             SceneNode::Text(node) if node.text == text => return Some(node),
@@ -63,24 +61,23 @@ fn find_text_node<'a>(
 
 #[test]
 fn text_selection_palette_readout_paints_selected_value() {
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::event::{
-        FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, WindowId,
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            event::{FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, WindowId},
+            event_router::EventRouter,
+            math::{Point, Size},
+            text_selection::TextSelectionPolicy,
+        },
+        runtime::binding_registry::BindingRegistry,
+        tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases},
     };
-    use crate::core::event_router::EventRouter;
-    use crate::core::math::{Point, Size};
-    use crate::core::text_selection::TextSelectionPolicy;
-    use crate::runtime::binding_registry::BindingRegistry;
-    use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
     use web_time::Instant;
 
     for (theme, expected) in text_selection_palette_cases() {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
-            Box::new(
-                KeyValueStrip::new(vec![KeyValueItem::new("Value", "readout")])
-                    .with_selection_policy(TextSelectionPolicy::Enabled),
-            ),
+            Box::new(KeyValueStrip::new(vec![KeyValueItem::new("Value", "readout")]).with_selection_policy(TextSelectionPolicy::Enabled)),
             None,
             0,
         );
@@ -113,15 +110,7 @@ fn text_selection_palette_readout_paints_selected_value() {
                 button: PointerButton::Primary,
             },
         ] {
-            router.route_input_event(
-                &mut tree,
-                event,
-                Some(root),
-                &mut text,
-                None,
-                &mut domain,
-                &mut bindings,
-            );
+            router.route_input_event(&mut tree, event, Some(root), &mut text, None, &mut domain, &mut bindings);
         }
         let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
         assert_painted_text_backgrounds(&frame.scene_root, "readout", &[expected]);
@@ -150,14 +139,8 @@ fn find_text_clip_rect(nodes: &[SceneNode], text: &str) -> Option<RectF> {
 #[test]
 fn readout_widgets_report_finite_size_under_unbounded_measurement() {
     let mut table = ReadoutTable::new(
-        vec![
-            ReadoutColumn::new("PATH", 170.0),
-            ReadoutColumn::new("STATE", 150.0),
-        ],
-        vec![vec![
-            ReadoutCell::new("Parent -> Child", false),
-            ReadoutCell::new("closed", true),
-        ]],
+        vec![ReadoutColumn::new("PATH", 170.0), ReadoutColumn::new("STATE", 150.0)],
+        vec![vec![ReadoutCell::new("Parent -> Child", false), ReadoutCell::new("closed", true)]],
     );
 
     let mut grid = StatusGrid::new(vec![
@@ -230,16 +213,8 @@ fn status_grid_and_key_value_strip_share_theme_owned_readout_typography() {
             None,
             KeyboardAuthorityMode::Navigation,
         );
-        StatusGrid::paint_snapshot(
-            &mut paint_cx,
-            RectF::new(0.0, 0.0, 220.0, 50.0),
-            1,
-            &[StatusGridCell::new("Status field", "Status value")],
-            &[],
-            &[],
-        );
-        KeyValueStrip::new(vec![KeyValueItem::new("Strip field", "Strip value")])
-            .paint_strip(&mut paint_cx, RectF::new(0.0, 60.0, 320.0, 34.0));
+        StatusGrid::paint_snapshot(&mut paint_cx, RectF::new(0.0, 0.0, 220.0, 50.0), 1, &[StatusGridCell::new("Status field", "Status value")], &[], &[]);
+        KeyValueStrip::new(vec![KeyValueItem::new("Strip field", "Strip value")]).paint_strip(&mut paint_cx, RectF::new(0.0, 60.0, 320.0, 34.0));
     }
 
     let graph = scene.build();
@@ -288,14 +263,8 @@ fn status_grid_label_clip_regions_cover_active_font_metrics() {
             &mut paint_cx,
             RectF::new(0.0, 0.0, 360.0, 90.0),
             1,
-            &[StatusGridCell::new(
-                "Display name",
-                "BNBUSDT spot @ binance",
-            )],
-            &[StatusGridWideRow::new(
-                "Inspector feed",
-                "Snapshot/heartbeat only",
-            )],
+            &[StatusGridCell::new("Display name", "BNBUSDT spot @ binance")],
+            &[StatusGridWideRow::new("Inspector feed", "Snapshot/heartbeat only")],
             &[],
         );
     }
@@ -306,16 +275,8 @@ fn status_grid_label_clip_regions_cover_active_font_metrics() {
         let clip = find_text_clip_rect(&graph.root, label).expect("status-grid label clip rect");
 
         assert_eq!(node.font_size, label_size);
-        assert!(
-            clip.height >= label_line_height,
-            "label clip height {} must cover typography line height {} for {label}",
-            clip.height,
-            label_line_height
-        );
-        assert!(
-            clip.height > 12.0,
-            "label clip height must not regress to the old fixed 12px rect"
-        );
+        assert!(clip.height >= label_line_height, "label clip height {} must cover typography line height {} for {label}", clip.height, label_line_height);
+        assert!(clip.height > 12.0, "label clip height must not regress to the old fixed 12px rect");
     }
 }
 
@@ -347,13 +308,7 @@ fn status_grid_registers_item_tooltips_and_paints_semantic_markers() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
         layout_cx.set_current_node(root);
-        widget
-            .layout(
-                &mut layout_cx,
-                Constraints::new(0.0, 260.0, 0.0, f32::INFINITY),
-                &children,
-            )
-            .size
+        widget.layout(&mut layout_cx, Constraints::new(0.0, 260.0, 0.0, f32::INFINITY), &children).size
     };
 
     let mut scene = SceneBuilder::new();
@@ -380,11 +335,7 @@ fn status_grid_registers_item_tooltips_and_paints_semantic_markers() {
         );
         paint_cx.set_current_node(root);
         enter_paint_authority();
-        widget.paint(
-            &mut paint_cx,
-            RectF::new(0.0, 0.0, size.width, size.height),
-            &children,
-        );
+        widget.paint(&mut paint_cx, RectF::new(0.0, 0.0, size.width, size.height), &children);
         exit_paint_authority();
     }
 
@@ -403,18 +354,10 @@ fn status_grid_registers_item_tooltips_and_paints_semantic_markers() {
             "No proof records are available.",
         ]
     );
-    assert!(
-        tooltip_triggers
-            .windows(2)
-            .all(|pair| pair[0].trigger_rect != pair[1].trigger_rect)
-    );
+    assert!(tooltip_triggers.windows(2).all(|pair| pair[0].trigger_rect != pair[1].trigger_rect));
 
     let graph = scene.build();
-    for color in [
-        theme.colors.semantic.success,
-        theme.colors.semantic.warning,
-        theme.colors.semantic.error,
-    ] {
+    for color in [theme.colors.semantic.success, theme.colors.semantic.warning, theme.colors.semantic.error] {
         assert!(graph.root.iter().any(|node| matches!(
             node,
             SceneNode::Rect(rect)
@@ -429,17 +372,11 @@ fn status_grid_registers_item_tooltips_and_paints_semantic_markers() {
 fn status_grid_edge_rail_paints_item_owned_semantic_accents() {
     let mut tree = WidgetTree::new();
     let theme = Theme::dark();
-    let grid = StatusGrid::new(vec![
-        StatusGridCell::new("SESSION", "live").with_tone(StatusGridTone::Success),
-    ])
-    .with_columns(1)
-    .with_wide_rows(vec![
-        StatusGridWideRow::new("POLICY", "caution").with_tone(StatusGridTone::Warning),
-    ])
-    .with_metrics(vec![
-        StatusGridMetric::new("PROOF", "missing").with_tone(StatusGridTone::Error),
-    ])
-    .with_tone_presentation(StatusGridTonePresentation::EdgeRail);
+    let grid = StatusGrid::new(vec![StatusGridCell::new("SESSION", "live").with_tone(StatusGridTone::Success)])
+        .with_columns(1)
+        .with_wide_rows(vec![StatusGridWideRow::new("POLICY", "caution").with_tone(StatusGridTone::Warning)])
+        .with_metrics(vec![StatusGridMetric::new("PROOF", "missing").with_tone(StatusGridTone::Error)])
+        .with_tone_presentation(StatusGridTonePresentation::EdgeRail);
     let root = tree.create_root(Box::new(grid), None, 0);
     let (mut widget, children, _) = tree.take_widget(root).unwrap();
     let mut text_engine = FontManagerTextEngine::new();
@@ -448,13 +385,7 @@ fn status_grid_edge_rail_paints_item_owned_semantic_accents() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
         layout_cx.set_current_node(root);
-        widget
-            .layout(
-                &mut layout_cx,
-                Constraints::new(0.0, 260.0, 0.0, f32::INFINITY),
-                &children,
-            )
-            .size
+        widget.layout(&mut layout_cx, Constraints::new(0.0, 260.0, 0.0, f32::INFINITY), &children).size
     };
 
     let mut scene = SceneBuilder::new();
@@ -481,11 +412,7 @@ fn status_grid_edge_rail_paints_item_owned_semantic_accents() {
         );
         paint_cx.set_current_node(root);
         enter_paint_authority();
-        widget.paint(
-            &mut paint_cx,
-            RectF::new(0.0, 0.0, size.width, size.height),
-            &children,
-        );
+        widget.paint(&mut paint_cx, RectF::new(0.0, 0.0, size.width, size.height), &children);
         exit_paint_authority();
     }
 

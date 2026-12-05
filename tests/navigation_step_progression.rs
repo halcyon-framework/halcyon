@@ -1,13 +1,13 @@
 // SPEC-HAL-233: Step-Oriented Surface Progression Contract
 // Integration tests proving step semantics are mechanically derived from path diffs.
 
-use halcyon::compositor::Compositor;
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, StepTransition,
-};
-use halcyon::model::navigation_host::{
-    NavigationDecision, NavigationHost, NavigationIntent, NavigationNodeId,
+use halcyon::{
+    compositor::Compositor,
+    core::{
+        math::RectF,
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, StepTransition},
+    },
+    model::navigation_host::{NavigationDecision, NavigationHost, NavigationIntent, NavigationNodeId},
 };
 
 fn nid(id: u32) -> NavigationNodeId {
@@ -28,12 +28,7 @@ fn forward_step_creates_one_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     assert_eq!(compositor.surface_count(), 1);
     assert_eq!(orch.step_index(), 0);
     assert_eq!(orch.step_count(), 1);
@@ -53,12 +48,7 @@ fn backward_step_destroys_one_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 2);
@@ -84,12 +74,7 @@ fn replace_step_destroys_correctly() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     // Build path [1, 2, 3]
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
@@ -105,13 +90,7 @@ fn replace_step_destroys_correctly() {
     let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
-    assert_eq!(
-        result.step_transition,
-        StepTransition::Replace {
-            removed: 2,
-            added: 0
-        }
-    );
+    assert_eq!(result.step_transition, StepTransition::Replace { removed: 2, added: 0 });
     assert_eq!(compositor.surface_count(), 1);
     assert!(compositor.has_surface(surface_1)); // root survives
     assert!(!compositor.has_surface(surface_2)); // destroyed
@@ -127,12 +106,7 @@ fn noop_navigation_no_surface_mutation() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 2);

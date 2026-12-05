@@ -2,22 +2,22 @@
 // 4 independent Plot widgets in a 2×2 SplitPane grid.
 // Proves Plot works inside the App/Screen framework.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::plot::{
-    AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        paint::Color,
+        widget::Widget,
+    },
+    plot::{AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState},
+    prelude::*,
+    replace_widget,
+    widgets::split_pane::SplitPane,
 };
-use halcyon::prelude::*;
-use halcyon::replace_widget;
-use halcyon::widgets::split_pane::SplitPane;
 use std::sync::{Arc, Mutex};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Plot Quad Demo ===");
     println!("4 synchronized charts in a 2x2 grid (500K candles each)");
@@ -58,10 +58,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 
         let (high, low) = if rand2 > 0.4 {
             let body_size = (body_top - body_bottom).abs().max(price * 0.0001);
-            (
-                body_top + body_size * rand3 * 3.0,
-                body_bottom - body_size * rand4 * 3.0,
-            )
+            (body_top + body_size * rand3 * 3.0, body_bottom - body_size * rand4 * 3.0)
         } else {
             (body_top, body_bottom)
         };
@@ -88,37 +85,25 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 fn view_state_from_candles(candles: &[RenderCandle]) -> ViewState {
     let x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
     let initial_count = candles.len().min(200);
-    let x_max = if initial_count > 0 {
-        candles[initial_count - 1].x_close
-    } else {
-        1.0
-    };
+    let x_max = if initial_count > 0 { candles[initial_count - 1].x_close } else { 1.0 };
 
     // Price range from visible candles only
-    let y_min = candles
-        .iter()
-        .take(initial_count)
-        .map(|c| c.low)
-        .fold(f64::INFINITY, f64::min);
-    let y_max = candles
-        .iter()
-        .take(initial_count)
-        .map(|c| c.high)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let y_min = candles.iter().take(initial_count).map(|c| c.low).fold(f64::INFINITY, f64::min);
+    let y_max = candles.iter().take(initial_count).map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
     let y_pad = (y_max - y_min) * 0.05;
     ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad)
 }
 
 struct PlotQuadScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl PlotQuadScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 
@@ -155,16 +140,12 @@ impl PlotQuadScreen {
                 let idx = (i + seed_offset) as u64;
 
                 // Two independent PRNGs: one for total volume, one for buy ratio
-                let mut z1 = idx
-                    .wrapping_mul(0x9E3779B97F4A7C15)
-                    .wrapping_add(0x6A09E667F3BCC908);
+                let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
                 z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z1 = z1 ^ (z1 >> 31);
 
-                let mut z2 = idx
-                    .wrapping_mul(0x517CC1B727220A95)
-                    .wrapping_add(0x9E3779B97F4A7C15);
+                let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
                 z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z2 = z2 ^ (z2 >> 31);
@@ -206,8 +187,8 @@ impl PlotQuadScreen {
 
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 halcyon::plot::BarPoint {
-                    x: mid_x,
-                    y: vol,
+                    x:     mid_x,
+                    y:     vol,
                     color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.6)),
                 }
             })
@@ -215,9 +196,9 @@ impl PlotQuadScreen {
 
         let mut vol_bars = halcyon::plot::BarSeries::new()
             .with_style(halcyon::plot::BarStyle {
-                color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
-                width_fraction: 0.8,
-                baseline: 0.0,
+                color:             Color::from_srgb(0.3, 0.5, 1.0, 0.4),
+                width_fraction:    0.8,
+                baseline:          0.0,
                 viewport_fraction: Some(0.15),
             })
             .with_z_order(50)
@@ -304,22 +285,20 @@ impl PlotQuadScreen {
             y_tick_count: 5,
             x_tick_count: 6,
             y_formatter: None,
-            x_formatter: Some(std::sync::Arc::new(
-                |ctx: halcyon::plot::axis::AxisFormatContext| {
-                    let val = ctx.value;
-                    let total_mins = (val / 60.0) as i64;
-                    let days = total_mins / 1440;
-                    let hours = (total_mins % 1440) / 60;
-                    let mins = total_mins % 60;
-                    if days > 0 {
-                        format!("{}d {}h", days, hours)
-                    } else if hours > 0 {
-                        format!("{}h {:02}m", hours, mins)
-                    } else {
-                        format!("{}m", mins)
-                    }
-                },
-            )),
+            x_formatter: Some(std::sync::Arc::new(|ctx: halcyon::plot::axis::AxisFormatContext| {
+                let val = ctx.value;
+                let total_mins = (val / 60.0) as i64;
+                let days = total_mins / 1440;
+                let hours = (total_mins % 1440) / 60;
+                let mins = total_mins % 60;
+                if days > 0 {
+                    format!("{}d {}h", days, hours)
+                } else if hours > 0 {
+                    format!("{}h {:02}m", hours, mins)
+                } else {
+                    format!("{}m", mins)
+                }
+            })),
             ..halcyon::plot::LabelConfig::default()
         };
         plot = plot.with_label_config(Some(label_config));
@@ -347,33 +326,17 @@ impl Screen for PlotQuadScreen {
         //   │  (200 base)  │  (75 base)   │
         //   └──────────────┴──────────────┘
 
-        let gpu = cx
-            .app
-            .gpu_resources()
-            .expect("GpuResources not available")
-            .clone();
+        let gpu = cx.app.gpu_resources().expect("GpuResources not available").clone();
 
         // Outer vertical split (placeholder NodeIds)
-        let outer = cx.mount_child(Box::new(
-            SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5),
-        ));
+        let outer = cx.mount_child(Box::new(SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5)));
         let tree = &mut cx.tree;
 
         // Top row: horizontal split
-        let top_row = tree.add_child(
-            outer,
-            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            0,
-        );
+        let top_row = tree.add_child(outer, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, 0);
 
         // Bottom row: horizontal split
-        let bottom_row = tree.add_child(
-            outer,
-            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
-            None,
-            1,
-        );
+        let bottom_row = tree.add_child(outer, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)), None, 1);
 
         // Shared X axis — all 4 charts scroll/zoom together
         let initial_x_span = 200.0 * 60.0; // 200 candles × 60s interval
@@ -382,71 +345,15 @@ impl Screen for PlotQuadScreen {
         let render_pool = Arc::new(PlotRenderPool::new());
 
         // Build 4 charts with different data, shared X axis
-        let chart1 = Self::build_chart(
-            tree,
-            top_row,
-            gpu.clone(),
-            500_000,
-            100.0,
-            0,
-            0,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
-        let chart2 = Self::build_chart(
-            tree,
-            top_row,
-            gpu.clone(),
-            500_000,
-            50.0,
-            10000,
-            1,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
-        let chart3 = Self::build_chart(
-            tree,
-            bottom_row,
-            gpu.clone(),
-            500_000,
-            200.0,
-            20000,
-            0,
-            shared_x.clone(),
-            shared_probe.clone(),
-            render_pool.clone(),
-        );
-        let chart4 = Self::build_chart(
-            tree,
-            bottom_row,
-            gpu,
-            500_000,
-            75.0,
-            30000,
-            1,
-            shared_x,
-            shared_probe,
-            render_pool,
-        );
+        let chart1 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 100.0, 0, 0, shared_x.clone(), shared_probe.clone(), render_pool.clone());
+        let chart2 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 50.0, 10000, 1, shared_x.clone(), shared_probe.clone(), render_pool.clone());
+        let chart3 = Self::build_chart(tree, bottom_row, gpu.clone(), 500_000, 200.0, 20000, 0, shared_x.clone(), shared_probe.clone(), render_pool.clone());
+        let chart4 = Self::build_chart(tree, bottom_row, gpu, 500_000, 75.0, 30000, 1, shared_x, shared_probe, render_pool);
 
         // Replace SplitPanes with correct child NodeIds
-        replace_widget!(
-            tree,
-            top_row,
-            SplitPane::horizontal(chart1, chart2).initial_ratio(0.5)
-        );
-        replace_widget!(
-            tree,
-            bottom_row,
-            SplitPane::horizontal(chart3, chart4).initial_ratio(0.5)
-        );
-        replace_widget!(
-            tree,
-            outer,
-            SplitPane::vertical(top_row, bottom_row).initial_ratio(0.5)
-        );
+        replace_widget!(tree, top_row, SplitPane::horizontal(chart1, chart2).initial_ratio(0.5));
+        replace_widget!(tree, bottom_row, SplitPane::horizontal(chart3, chart4).initial_ratio(0.5));
+        replace_widget!(tree, outer, SplitPane::vertical(top_row, bottom_row).initial_ratio(0.5));
 
         &mut self.placeholder
     }

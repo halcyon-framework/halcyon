@@ -20,28 +20,28 @@ pub struct QuadVertex {
     /// Local position within unit quad (typically 0..1, 0..1 for corners)
     pub local_pos: [f32; 2],
     /// UV coordinates (used by image/text, ignored by rect)
-    pub uv: [f32; 2],
+    pub uv:        [f32; 2],
 }
 
 impl QuadVertex {
     pub const ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
         wgpu::VertexAttribute {
-            offset: 0,
+            offset:          0,
             shader_location: 0,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 8,
+            offset:          8,
             shader_location: 1,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<QuadVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &Self::ATTRIBUTES,
         }
     }
 
@@ -49,19 +49,19 @@ impl QuadVertex {
     pub const UNIT_QUAD: [QuadVertex; 4] = [
         QuadVertex {
             local_pos: [0.0, 0.0],
-            uv: [0.0, 0.0],
+            uv:        [0.0, 0.0],
         }, // bottom-left
         QuadVertex {
             local_pos: [1.0, 0.0],
-            uv: [1.0, 0.0],
+            uv:        [1.0, 0.0],
         }, // bottom-right
         QuadVertex {
             local_pos: [1.0, 1.0],
-            uv: [1.0, 1.0],
+            uv:        [1.0, 1.0],
         }, // top-right
         QuadVertex {
             local_pos: [0.0, 1.0],
-            uv: [0.0, 1.0],
+            uv:        [0.0, 1.0],
         }, // top-left
     ];
 
@@ -76,9 +76,9 @@ impl QuadVertex {
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct QuadInstance {
     /// Rect in Absolute Logical coords: (x, y, width, height)
-    pub rect: [f32; 4],
+    pub rect:   [f32; 4],
     /// Premultiplied RGBA color
-    pub color: [f32; 4],
+    pub color:  [f32; 4],
     /// Pipeline-specific: radius, border width, etc.
     pub extra0: [f32; 4],
     /// Pipeline-specific: glyph params, etc.
@@ -88,32 +88,32 @@ pub struct QuadInstance {
 impl QuadInstance {
     pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
         wgpu::VertexAttribute {
-            offset: 0,
+            offset:          0,
             shader_location: 2,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 16,
+            offset:          16,
             shader_location: 3,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 32,
+            offset:          32,
             shader_location: 4,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 48,
+            offset:          48,
             shader_location: 5,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<QuadInstance>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &Self::ATTRIBUTES,
+            step_mode:    wgpu::VertexStepMode::Instance,
+            attributes:   &Self::ATTRIBUTES,
         }
     }
 }
@@ -130,9 +130,9 @@ impl QuadInstance {
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct BakedVertex {
     /// Position in Absolute Logical coordinates
-    pub pos: [f32; 2],
+    pub pos:   [f32; 2],
     /// UV coordinates (optional, pipeline-specific)
-    pub uv: [f32; 2],
+    pub uv:    [f32; 2],
     /// Premultiplied RGBA color
     pub color: [f32; 4],
     /// Pipeline-specific extra data
@@ -142,32 +142,32 @@ pub struct BakedVertex {
 impl BakedVertex {
     pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
         wgpu::VertexAttribute {
-            offset: 0,
+            offset:          0,
             shader_location: 0,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 8,
+            offset:          8,
             shader_location: 1,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 16,
+            offset:          16,
             shader_location: 2,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
         wgpu::VertexAttribute {
-            offset: 32,
+            offset:          32,
             shader_location: 3,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<BakedVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &Self::ATTRIBUTES,
         }
     }
 
@@ -210,34 +210,34 @@ pub type RectVertex = crate::renderer::draw_plan::RectVertex;
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ImageVertex {
     pub position: [f32; 2],
-    pub uv: [f32; 2],
-    pub color: [f32; 4],
+    pub uv:       [f32; 2],
+    pub color:    [f32; 4],
 }
 
 impl ImageVertex {
     pub const ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
         wgpu::VertexAttribute {
-            offset: 0,
+            offset:          0,
             shader_location: 0,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 8,
+            offset:          8,
             shader_location: 1,
-            format: wgpu::VertexFormat::Float32x2,
+            format:          wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 16,
+            offset:          16,
             shader_location: 2,
-            format: wgpu::VertexFormat::Float32x4,
+            format:          wgpu::VertexFormat::Float32x4,
         },
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ImageVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &Self::ATTRIBUTES,
         }
     }
 }
@@ -252,62 +252,62 @@ impl ImageVertex {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct SdfRectVertex {
-    pub position: [f32; 2],
-    pub fill_color: [f32; 4],
-    pub border_color: [f32; 4],
-    pub rect_center: [f32; 2],
+    pub position:       [f32; 2],
+    pub fill_color:     [f32; 4],
+    pub border_color:   [f32; 4],
+    pub rect_center:    [f32; 2],
     pub rect_half_size: [f32; 2],
-    pub radius: f32,
-    pub border_width: f32,
+    pub radius:         f32,
+    pub border_width:   f32,
 }
 
 impl SdfRectVertex {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &[
                 // position
                 wgpu::VertexAttribute {
-                    offset: 0,
+                    offset:          0,
                     shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
                 // fill_color
                 wgpu::VertexAttribute {
-                    offset: 8,
+                    offset:          8,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format:          wgpu::VertexFormat::Float32x4,
                 },
                 // border_color
                 wgpu::VertexAttribute {
-                    offset: 24,
+                    offset:          24,
                     shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format:          wgpu::VertexFormat::Float32x4,
                 },
                 // rect_center
                 wgpu::VertexAttribute {
-                    offset: 40,
+                    offset:          40,
                     shader_location: 3,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
                 // rect_half_size
                 wgpu::VertexAttribute {
-                    offset: 48,
+                    offset:          48,
                     shader_location: 4,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
                 // radius
                 wgpu::VertexAttribute {
-                    offset: 56,
+                    offset:          56,
                     shader_location: 5,
-                    format: wgpu::VertexFormat::Float32,
+                    format:          wgpu::VertexFormat::Float32,
                 },
                 // border_width
                 wgpu::VertexAttribute {
-                    offset: 60,
+                    offset:          60,
                     shader_location: 6,
-                    format: wgpu::VertexFormat::Float32,
+                    format:          wgpu::VertexFormat::Float32,
                 },
             ],
         }

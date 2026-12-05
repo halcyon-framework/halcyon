@@ -7,23 +7,22 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
-};
-use crate::core::layout::{
-    Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements,
-    ControlSideRequirements, LayoutResult, ResolvedControlParts,
-};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::slider::{
-    SliderDomain, paint_stock_track_thumb, paint_stock_track_indicator, paint_track_fill, paint_track_thumb, paint_track_well,
+use crate::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        layout::{
+            Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements, ControlSideRequirements, LayoutResult, ResolvedControlParts,
+        },
+        math::{RectF, Size, snap_to_physical},
+        paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle},
+        text_engine::compute_control_text_baseline_y,
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::slider::{SliderDomain, paint_stock_track_indicator, paint_stock_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well},
 };
 
 // ============================================================================
@@ -72,18 +71,13 @@ enum BarHoverZone {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RangeValue {
-    pub low: f32,
+    pub low:  f32,
     pub high: f32,
 }
 
 impl RangeValue {
     pub fn new(low: f32, high: f32) -> Self {
-        debug_assert!(
-            low <= high,
-            "RangeValue: low ({}) must be <= high ({})",
-            low,
-            high
-        );
+        debug_assert!(low <= high, "RangeValue: low ({}) must be <= high ({})", low, high);
         Self { low, high }
     }
 }
@@ -93,59 +87,55 @@ impl RangeValue {
 // ============================================================================
 
 pub struct RangeSlider {
-    id: WidgetInternalId,
-    domain: SliderDomain,
-    value: RangeValue,
-    disabled: bool,
-    focused: bool,
+    id:                   WidgetInternalId,
+    domain:               SliderDomain,
+    value:                RangeValue,
+    disabled:             bool,
+    focused:              bool,
     /// Which handle has keyboard focus (when widget is focused).
-    focused_handle: RangeHandle,
+    focused_handle:       RangeHandle,
     /// Current drag state (None = no drag).
-    drag_mode: Option<DragMode>,
+    drag_mode:            Option<DragMode>,
     /// Callback fired continuously during drag.
-    on_change: Option<Box<dyn FnMut(RangeValue)>>,
+    on_change:            Option<Box<dyn FnMut(RangeValue)>>,
     /// Optional label text.
-    label: Option<String>,
+    label:                Option<String>,
     /// Anchor snap points (domain values). Handles stick when dragged within threshold.
-    anchors: Vec<f32>,
+    anchors:              Vec<f32>,
     /// Snap threshold in logical pixels (default: 6.0).
-    snap_threshold: f32,
+    snap_threshold:       f32,
     /// Display style (Track = classic thin, Bar = filled rectangle).
-    display_style: TrackDisplayStyle,
+    display_style:        TrackDisplayStyle,
     /// Current bar hover zone (only used when display_style == Bar).
-    bar_hover_zone: BarHoverZone,
+    bar_hover_zone:       BarHoverZone,
     /// Animation [0.0, 1.0] for low edge handle hover.
-    low_edge_hover_t: Cell<f32>,
-    low_edge_hover_anim: Cell<Option<TransitionHandle>>,
+    low_edge_hover_t:     Cell<f32>,
+    low_edge_hover_anim:  Cell<Option<TransitionHandle>>,
     /// Animation [0.0, 1.0] for high edge handle hover.
-    high_edge_hover_t: Cell<f32>,
+    high_edge_hover_t:    Cell<f32>,
     high_edge_hover_anim: Cell<Option<TransitionHandle>>,
     /// Animation [0.0, 1.0] for center zone hover.
-    center_hover_t: Cell<f32>,
-    center_hover_anim: Cell<Option<TransitionHandle>>,
+    center_hover_t:       Cell<f32>,
+    center_hover_anim:    Cell<Option<TransitionHandle>>,
 
     // Cached layout geometry
-    layout_bounds: Size,
-    cached_track_length: f32,
-    aligned_parts: Option<ResolvedControlParts>,
-    cached_thumb_diameter: f32,
+    layout_bounds:           Size,
+    cached_track_length:     f32,
+    aligned_parts:           Option<ResolvedControlParts>,
+    cached_thumb_diameter:   f32,
     cached_handle_hit_width: f32,
 
     // Animation state
-    hover_t: Cell<f32>,
-    hover_anim: Cell<Option<TransitionHandle>>,
-    drag_anim: Cell<Option<TransitionHandle>>,
-    low_render_t: Cell<f32>,
+    hover_t:       Cell<f32>,
+    hover_anim:    Cell<Option<TransitionHandle>>,
+    drag_anim:     Cell<Option<TransitionHandle>>,
+    low_render_t:  Cell<f32>,
     high_render_t: Cell<f32>,
 }
 
 impl RangeSlider {
     pub fn new(min: f32, max: f32, low: f32, high: f32) -> Self {
-        let domain = SliderDomain {
-            min,
-            max,
-            step: None,
-        };
+        let domain = SliderDomain { min, max, step: None };
         let clamped_low = domain.constrain(low);
         let clamped_high = domain.constrain(high).max(clamped_low);
         Self {
@@ -236,11 +226,7 @@ impl RangeSlider {
     fn x_to_value(&self, local_x: f32) -> f32 {
         let thumb_radius = self.cached_thumb_diameter * 0.5;
         let usable = self.cached_track_length - self.cached_thumb_diameter;
-        let t = if usable > 0.0 {
-            ((local_x - thumb_radius) / usable).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let t = if usable > 0.0 { ((local_x - thumb_radius) / usable).clamp(0.0, 1.0) } else { 0.0 };
         self.domain.denormalize(t)
     }
 
@@ -262,11 +248,7 @@ impl RangeSlider {
         let high_cx = thumb_r + high_t * usable;
         let dist_low = (local_x - low_cx).abs();
         let dist_high = (local_x - high_cx).abs();
-        if dist_low <= dist_high {
-            RangeHandle::Low
-        } else {
-            RangeHandle::High
-        }
+        if dist_low <= dist_high { RangeHandle::Low } else { RangeHandle::High }
     }
 
     fn set_handle_value(&mut self, handle: RangeHandle, raw: f32) {
@@ -368,9 +350,7 @@ impl RangeSlider {
         if local_x > low_px && local_x < high_px {
             let grab_value = self.x_to_value_bar(local_x);
             let offset = grab_value - self.value.low;
-            return Some(DragMode::CenterSlide {
-                grab_offset: offset,
-            });
+            return Some(DragMode::CenterSlide { grab_offset: offset });
         }
 
         // Outside range — move nearest handle
@@ -413,11 +393,7 @@ impl RangeSlider {
 
         // Low edge
         if (old == BarHoverZone::LowEdge) != (new == BarHoverZone::LowEdge) {
-            let target = if new == BarHoverZone::LowEdge {
-                1.0
-            } else {
-                0.0
-            };
+            let target = if new == BarHoverZone::LowEdge { 1.0 } else { 0.0 };
             let anim = Animation {
                 from: self.low_edge_hover_t.get(),
                 to: target,
@@ -430,11 +406,7 @@ impl RangeSlider {
         }
         // High edge
         if (old == BarHoverZone::HighEdge) != (new == BarHoverZone::HighEdge) {
-            let target = if new == BarHoverZone::HighEdge {
-                1.0
-            } else {
-                0.0
-            };
+            let target = if new == BarHoverZone::HighEdge { 1.0 } else { 0.0 };
             let anim = Animation {
                 from: self.high_edge_hover_t.get(),
                 to: target,
@@ -447,11 +419,7 @@ impl RangeSlider {
         }
         // Center
         if (old == BarHoverZone::Center) != (new == BarHoverZone::Center) {
-            let target = if new == BarHoverZone::Center {
-                1.0
-            } else {
-                0.0
-            };
+            let target = if new == BarHoverZone::Center { 1.0 } else { 0.0 };
             let anim = Animation {
                 from: self.center_hover_t.get(),
                 to: target,
@@ -477,24 +445,16 @@ impl RangeSlider {
         if cx.has_capture() || self.drag_mode.is_some() {
             return;
         }
-        let chrome = cx.theme.control_chrome(
-            ControlChromeCategory::TrackRange,
-            ControlChromeState::Focused,
-            ControlValidationState::Neutral,
-        );
+        let chrome = cx
+            .theme
+            .control_chrome(ControlChromeCategory::TrackRange, ControlChromeState::Focused, ControlValidationState::Neutral);
         let width = chrome.focus_width;
         let Some(cue_rect) = target.expand(width).intersection(&bounds) else {
             return;
         };
         let cue_radius = (radius + width).min(cue_rect.width.min(cue_rect.height) * 0.5);
-        cx.scene.push_border_rounded_rect(
-            cue_rect,
-            chrome.focus_color,
-            width,
-            RoundedCorners::uniform(cue_radius),
-            crate::core::paint::LAYER_FOCUS,
-            None,
-        );
+        cx.scene
+            .push_border_rounded_rect(cue_rect, chrome.focus_color, width, RoundedCorners::uniform(cue_radius), crate::core::paint::LAYER_FOCUS, None);
     }
 
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -502,26 +462,17 @@ impl RangeSlider {
         let geom = &theme.geometry.slider;
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let (rest_accent, rest_hover) = theme.track_accent_colors(false);
-        let recipe = theme.slider_track_recipe()
-            .filter(|_| !self.disabled && theme.ordinary_control_focus());
+        let recipe = theme.slider_track_recipe().filter(|_| !self.disabled && theme.ordinary_control_focus());
         let scale = cx.scale_factor;
         let aligned_legacy = recipe.is_none() && self.aligned_parts.is_some();
 
-        let track_x = if aligned_legacy {
-            snap_to_physical(rect.x, scale)
-        } else {
-            rect.x
-        };
+        let track_x = if aligned_legacy { snap_to_physical(rect.x, scale) } else { rect.x };
         let track_length = if aligned_legacy {
-            snap_to_physical(rect.x + self.cached_track_length, scale)
-                - track_x
+            snap_to_physical(rect.x + self.cached_track_length, scale) - track_x
         } else {
             self.cached_track_length
         };
-        if track_length <= 0.0
-            || (self.aligned_parts.is_some()
-                && self.cached_track_length <= self.cached_thumb_diameter)
-        {
+        if track_length <= 0.0 || (self.aligned_parts.is_some() && self.cached_track_length <= self.cached_thumb_diameter) {
             self.paint_label(cx, rect, 0.0);
             return;
         }
@@ -532,8 +483,7 @@ impl RangeSlider {
         let track_rect = if recipe.is_some() {
             let x = snap_to_physical(track_x, scale);
             let y = snap_to_physical(track_y, scale);
-            RectF::new(x, y, snap_to_physical(track_x + track_length, scale) - x,
-                snap_to_physical(track_y + track_thickness, scale) - y)
+            RectF::new(x, y, snap_to_physical(track_x + track_length, scale) - x, snap_to_physical(track_y + track_thickness, scale) - y)
         } else {
             RectF::new(track_x, track_y, track_length, track_thickness)
         };
@@ -578,11 +528,7 @@ impl RangeSlider {
         };
         let low_thumb = thumb_bounds(low_cx);
         let high_thumb = thumb_bounds(high_cx);
-        let (fill_left, fill_right) = if recipe.is_some() {
-            (low_thumb.center().x, high_thumb.center().x)
-        } else {
-            (low_cx, high_cx)
-        };
+        let (fill_left, fill_right) = if recipe.is_some() { (low_thumb.center().x, high_thumb.center().x) } else { (low_cx, high_cx) };
         let fill_width = fill_right - fill_left;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(fill_left, track_rect.y, fill_width, track_rect.height);
@@ -612,11 +558,7 @@ impl RangeSlider {
                 paint_stock_track_thumb(cx, thumb_rect, recipe, z);
                 continue;
             }
-            let painted_thumb = if enlarge_thumbs {
-                thumb_rect.expand(thumb_diameter * 0.125)
-            } else {
-                thumb_rect
-            };
+            let painted_thumb = if enlarge_thumbs { thumb_rect.expand(thumb_diameter * 0.125) } else { thumb_rect };
             // Keyboard Capture belongs to the whole range, including both endpoints.
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
@@ -626,16 +568,11 @@ impl RangeSlider {
                 rest_accent.lerp(rest_hover, self.hover_t.get())
             };
 
-            let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. }))
-                || matches!(self.drag_mode, Some(DragMode::Handle(h)) if h == handle);
+            let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. })) || matches!(self.drag_mode, Some(DragMode::Handle(h)) if h == handle);
             paint_track_thumb(cx, painted_thumb, thumb_color, pressed, self.disabled, z);
 
             if cx.has_focus_cue() && !self.disabled && handle == active_or_focused {
-                let ring_radius = theme.chrome_radius(
-                    ControlChromeCategory::TrackRange,
-                    painted_thumb.height * 0.5,
-                    true,
-                );
+                let ring_radius = theme.chrome_radius(ControlChromeCategory::TrackRange, painted_thumb.height * 0.5, true);
                 self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
             }
         }
@@ -658,13 +595,11 @@ impl RangeSlider {
             rect.x
         };
         let track_length = if self.aligned_parts.is_some() {
-            crate::core::math::snap_to_physical(rect.x + self.cached_track_length, cx.scale_factor)
-                - track_x
+            crate::core::math::snap_to_physical(rect.x + self.cached_track_length, cx.scale_factor) - track_x
         } else {
             self.cached_track_length
         };
-        if track_length <= 0.0 || (self.aligned_parts.is_some() && self.cached_track_length <= 0.0)
-        {
+        if track_length <= 0.0 || (self.aligned_parts.is_some() && self.cached_track_length <= 0.0) {
             self.paint_label(cx, rect, 0.0);
             return;
         }
@@ -677,10 +612,8 @@ impl RangeSlider {
         let focus_emphasis = if cx.has_focus_cue() { 1.0 } else { 0.0 };
 
         // Background + border
-        cx.scene
-            .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
-        cx.scene
-            .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
+        cx.scene.push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
+        cx.scene.push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
 
         // Anchor tick marks
         let anchor_color = theme.colors.borders.strong;
@@ -731,10 +664,7 @@ impl RangeSlider {
             _ => self.focused_handle,
         };
 
-        for (handle, handle_x, anim_t) in [
-            (RangeHandle::Low, low_x, lt),
-            (RangeHandle::High, high_x, ht),
-        ] {
+        for (handle, handle_x, anim_t) in [(RangeHandle::Low, low_x, lt), (RangeHandle::High, high_x, ht)] {
             let handle_color = if self.disabled {
                 theme.colors.typography.muted
             } else if cx.has_capture() {
@@ -742,17 +672,8 @@ impl RangeSlider {
             } else {
                 rest_handle.lerp(hot_handle, anim_t)
             };
-            let handle_rect = RectF::new(
-                handle_x - handle_w * 0.5,
-                bar_y - handle_overhang,
-                handle_w,
-                bar_height + handle_overhang * 2.0,
-            );
-            let painted_handle = if self.handle_is_active(cx, handle) {
-                handle_rect.expand(handle_w * 0.25)
-            } else {
-                handle_rect
-            };
+            let handle_rect = RectF::new(handle_x - handle_w * 0.5, bar_y - handle_overhang, handle_w, bar_height + handle_overhang * 2.0);
+            let painted_handle = if self.handle_is_active(cx, handle) { handle_rect.expand(handle_w * 0.25) } else { handle_rect };
             cx.scene.push_rect(painted_handle, handle_color, 4, None);
         }
 
@@ -761,14 +682,8 @@ impl RangeSlider {
                 RangeHandle::Low => low_x,
                 RangeHandle::High => high_x,
             };
-            let handle_rect = RectF::new(
-                focus_x - handle_w * 0.5,
-                bar_y - handle_overhang,
-                handle_w,
-                bar_height + handle_overhang * 2.0,
-            );
-            let ring_radius =
-                theme.chrome_radius(ControlChromeCategory::TrackRange, geom.radius, false);
+            let handle_rect = RectF::new(focus_x - handle_w * 0.5, bar_y - handle_overhang, handle_w, bar_height + handle_overhang * 2.0);
+            let ring_radius = theme.chrome_radius(ControlChromeCategory::TrackRange, geom.radius, false);
             self.paint_focus_cue(cx, handle_rect, rect, ring_radius);
         }
 
@@ -782,35 +697,14 @@ impl RangeSlider {
             let geom = &theme.geometry.slider;
             let text_x = self
                 .aligned_parts
-                .map_or(rect.x + track_length + geom.label_gap, |p| {
-                    rect.x - p.body.x + p.label.unwrap().x
-                });
+                .map_or(rect.x + track_length + geom.label_gap, |p| rect.x - p.body.x + p.label.unwrap().x);
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
             let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
-            let label_y = self
-                .aligned_parts
-                .map_or(baseline_y - metrics.ascent, |p| rect.y + p.label.unwrap().y);
-            let text_color = if self.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine.draw(
-                &run,
-                text_x,
-                label_y,
-                text_color,
-                LAYER_CONTENT + 2,
-                cx.scene,
-            );
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
+            let label_y = self.aligned_parts.map_or(baseline_y - metrics.ascent, |p| rect.y + p.label.unwrap().y);
+            let text_color = if self.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            cx.text_engine.draw(&run, text_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
     }
 }
@@ -831,21 +725,12 @@ impl WidgetDowncast for RangeSlider {
 }
 
 impl Widget for RangeSlider {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.aligned_parts = None;
         let geom_slider = &cx.theme.geometry.slider;
         let height = match self.display_style {
-            TrackDisplayStyle::Track | TrackDisplayStyle::Radial => {
-                geom_slider.thumb_diameter.max(geom_slider.track_thickness)
-            }
-            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                cx.theme.geometry.track_bar.bar_height
-            }
+            TrackDisplayStyle::Track | TrackDisplayStyle::Radial => geom_slider.thumb_diameter.max(geom_slider.track_thickness),
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => cx.theme.geometry.track_bar.bar_height,
         };
         let track_width = geom_slider.track_length;
 
@@ -869,11 +754,8 @@ impl Widget for RangeSlider {
         }
 
         let label_requirement = self.label.as_ref().map(|text| ControlPartRequirement {
-            width: cx
-                .text_engine
-                .measure(text, cx.theme.typography.font_size)
-                .0,
-            gap: geom_slider.label_gap,
+            width: cx.text_engine.measure(text, cx.theme.typography.font_size).0,
+            gap:   geom_slider.label_gap,
         });
         let requirements = ControlPartsRequirements {
             leading: ControlSideRequirements::default(),
@@ -887,33 +769,19 @@ impl Widget for RangeSlider {
         match cx.control_parts_request() {
             Some(ControlPartsRequest::Measure) => cx.report_control_parts(requirements),
             Some(ControlPartsRequest::Arrange(columns)) => {
-                assert_ne!(
-                    self.display_style,
-                    TrackDisplayStyle::Radial,
-                    "radial alignment is not supported"
-                );
+                assert_ne!(self.display_style, TrackDisplayStyle::Radial, "radial alignment is not supported");
                 let size = constraints.constrain(Size::new(total_width, height));
                 let mut parts = columns.resolve(requirements, size.height);
                 if let Some(label) = parts.label.as_mut() {
                     let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
-                    label.y = compute_control_text_baseline_y(
-                        size.height,
-                        metrics.ascent,
-                        metrics.descent,
-                        cx.theme.typography.baseline_offset,
-                    ) - metrics.ascent;
+                    label.y =
+                        compute_control_text_baseline_y(size.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent;
                     label.height = metrics.ascent + metrics.descent;
                 }
                 self.cached_track_length = parts.body.width;
                 self.aligned_parts = Some(parts);
                 self.layout_bounds = size;
-                return LayoutResult::new(
-                    size,
-                    Size::new(
-                        columns.content_width().max(size.width),
-                        height.max(size.height),
-                    ),
-                );
+                return LayoutResult::new(size, Size::new(columns.content_width().max(size.width), height.max(size.height)));
             }
             None => {}
         }
@@ -960,17 +828,14 @@ impl Widget for RangeSlider {
             }
             // Update render positions from current values
             self.low_render_t.set(self.domain.normalize(self.value.low));
-            self.high_render_t
-                .set(self.domain.normalize(self.value.high));
+            self.high_render_t.set(self.domain.normalize(self.value.high));
         }
 
-        let rect = self.aligned_parts.map_or(rect, |p| {
-            RectF::new(rect.x + p.body.x, rect.y, p.body.width, rect.height)
-        });
+        let rect = self
+            .aligned_parts
+            .map_or(rect, |p| RectF::new(rect.x + p.body.x, rect.y, p.body.width, rect.height));
         match self.display_style {
-            TrackDisplayStyle::Track | TrackDisplayStyle::Radial => {
-                self.paint_track_style(cx, rect)
-            }
+            TrackDisplayStyle::Track | TrackDisplayStyle::Radial => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
         }
     }
@@ -995,9 +860,7 @@ impl Widget for RangeSlider {
         match event {
             Event::Pointer(pe) => {
                 let pointer_travel = match self.display_style {
-                    TrackDisplayStyle::Track | TrackDisplayStyle::Radial => {
-                        self.cached_track_length - self.cached_thumb_diameter
-                    }
+                    TrackDisplayStyle::Track | TrackDisplayStyle::Radial => self.cached_track_length - self.cached_thumb_diameter,
                     TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.cached_track_length,
                 };
                 if pointer_travel <= 0.0 && pe.kind != PointerEventKind::Up {
@@ -1006,17 +869,12 @@ impl Widget for RangeSlider {
                 let (mut local_x, local_y) = pe.local_pos;
                 local_x -= self.aligned_parts.map_or(0.0, |p| p.body.x);
                 let inside = local_x >= 0.0
-                    && local_x
-                        <= self
-                            .aligned_parts
-                            .map_or(self.layout_bounds.width, |p| p.body.width)
+                    && local_x <= self.aligned_parts.map_or(self.layout_bounds.width, |p| p.body.width)
                     && local_y >= 0.0
                     && local_y <= self.layout_bounds.height;
 
                 match pe.kind {
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick => {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
@@ -1030,9 +888,7 @@ impl Widget for RangeSlider {
                                     DragMode::Handle(handle)
                                 }
                                 TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                                    let mode = self
-                                        .hit_test_bar(local_x)
-                                        .unwrap_or(DragMode::Handle(RangeHandle::Low));
+                                    let mode = self.hit_test_bar(local_x).unwrap_or(DragMode::Handle(RangeHandle::Low));
                                     // For edge handle hits, move the handle to the click position
                                     if let DragMode::Handle(handle) = mode {
                                         let raw = self.x_to_value_bar(local_x);
@@ -1050,10 +906,10 @@ impl Widget for RangeSlider {
                             cx.capture_pointer(PointerButton::Primary);
                             // Keep frame loop alive during drag
                             let keep_alive = Animation {
-                                from: 0.0,
-                                to: 1.0,
+                                from:     0.0,
+                                to:       1.0,
                                 duration: 3600.0,
-                                easing: Easing::Linear,
+                                easing:   Easing::Linear,
                             };
                             if let Some(handle) = cx.start_animation(keep_alive) {
                                 self.drag_anim.set(Some(handle));
@@ -1085,8 +941,7 @@ impl Widget for RangeSlider {
                                     let cursor_value = self.x_to_value_bar(local_x);
                                     let new_low = cursor_value - grab_offset;
                                     let gap = self.value.high - self.value.low;
-                                    let clamped_low =
-                                        new_low.clamp(self.domain.min, self.domain.max - gap);
+                                    let clamped_low = new_low.clamp(self.domain.min, self.domain.max - gap);
                                     let clamped_high = clamped_low + gap;
                                     if (clamped_low - self.value.low).abs() > f32::EPSILON {
                                         self.value.low = self.domain.constrain(clamped_low);
@@ -1096,11 +951,7 @@ impl Widget for RangeSlider {
                                     true
                                 }
                             }
-                        } else if matches!(
-                            self.display_style,
-                            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill
-                        ) && inside
-                        {
+                        } else if matches!(self.display_style, TrackDisplayStyle::Bar | TrackDisplayStyle::Pill) && inside {
                             // Update hover zone for visual feedback
                             let old_zone = self.bar_hover_zone;
                             let new_zone = self.compute_bar_zone(local_x);
@@ -1144,22 +995,14 @@ impl Widget for RangeSlider {
                 }
                 match ke.key_code {
                     KeyCode::Right | KeyCode::Up => {
-                        let handle = if ke.modifiers.shift {
-                            RangeHandle::High
-                        } else {
-                            RangeHandle::Low
-                        };
+                        let handle = if ke.modifiers.shift { RangeHandle::High } else { RangeHandle::Low };
                         self.adjust_handle(handle, self.domain.small_delta());
                         self.focused_handle = handle;
                         cx.request_continuous_frames();
                         true
                     }
                     KeyCode::Left | KeyCode::Down => {
-                        let handle = if ke.modifiers.shift {
-                            RangeHandle::High
-                        } else {
-                            RangeHandle::Low
-                        };
+                        let handle = if ke.modifiers.shift { RangeHandle::High } else { RangeHandle::Low };
                         self.adjust_handle(handle, -self.domain.small_delta());
                         self.focused_handle = handle;
                         cx.request_continuous_frames();
@@ -1167,34 +1010,22 @@ impl Widget for RangeSlider {
                     }
                     KeyCode::Tab => {
                         // Toggle focused handle between Low and High
-                        self.focused_handle = if ke.modifiers.shift {
-                            RangeHandle::Low
-                        } else {
-                            RangeHandle::High
-                        };
+                        self.focused_handle = if ke.modifiers.shift { RangeHandle::Low } else { RangeHandle::High };
                         cx.request_continuous_frames();
                         true
                     }
                     KeyCode::Home => {
                         match self.focused_handle {
-                            RangeHandle::Low => {
-                                self.set_handle_value(RangeHandle::Low, self.domain.min)
-                            }
-                            RangeHandle::High => {
-                                self.set_handle_value(RangeHandle::High, self.value.low)
-                            }
+                            RangeHandle::Low => self.set_handle_value(RangeHandle::Low, self.domain.min),
+                            RangeHandle::High => self.set_handle_value(RangeHandle::High, self.value.low),
                         }
                         cx.request_continuous_frames();
                         true
                     }
                     KeyCode::End => {
                         match self.focused_handle {
-                            RangeHandle::Low => {
-                                self.set_handle_value(RangeHandle::Low, self.value.high)
-                            }
-                            RangeHandle::High => {
-                                self.set_handle_value(RangeHandle::High, self.domain.max)
-                            }
+                            RangeHandle::Low => self.set_handle_value(RangeHandle::Low, self.value.high),
+                            RangeHandle::High => self.set_handle_value(RangeHandle::High, self.domain.max),
                         }
                         cx.request_continuous_frames();
                         true
@@ -1209,21 +1040,13 @@ impl Widget for RangeSlider {
             // for unmodified letter keys; Shift produces "H" / "L". Handle
             // selection is read from te.modifiers.shift (authoritative even
             // under CapsLock).
-            Event::Text(te)
-                if self.focused
-                    && cx.keyboard_mode == KeyboardAuthorityMode::Capture
-                    && matches!(te.text.as_str(), "h" | "H" | "l" | "L") =>
-            {
+            Event::Text(te) if self.focused && cx.keyboard_mode == KeyboardAuthorityMode::Capture && matches!(te.text.as_str(), "h" | "H" | "l" | "L") => {
                 let delta = if te.text.eq_ignore_ascii_case("l") {
                     self.domain.small_delta()
                 } else {
                     -self.domain.small_delta()
                 };
-                let handle = if te.modifiers.shift {
-                    RangeHandle::High
-                } else {
-                    RangeHandle::Low
-                };
+                let handle = if te.modifiers.shift { RangeHandle::High } else { RangeHandle::Low };
                 self.adjust_handle(handle, delta);
                 self.focused_handle = handle;
                 cx.request_continuous_frames();
@@ -1256,10 +1079,10 @@ impl Widget for RangeSlider {
             return;
         }
         let anim = Animation {
-            from: self.hover_t.get(),
-            to: 1.0,
+            from:     self.hover_t.get(),
+            to:       1.0,
             duration: 0.08,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
@@ -1276,10 +1099,10 @@ impl Widget for RangeSlider {
             self.animate_zone_transition(cx, old, BarHoverZone::None);
         }
         let anim = Animation {
-            from: self.hover_t.get(),
-            to: 0.0,
+            from:     self.hover_t.get(),
+            to:       0.0,
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));

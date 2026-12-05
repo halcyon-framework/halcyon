@@ -2,11 +2,15 @@
 // Bound Timeline Composition (SPEC-HAL-337 §8.6 / SPEC-HAL-336 §8)
 // =============================================================================
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::widgets::label::Label;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+        widget_tree::WidgetTree,
+    },
+    widgets::label::Label,
+};
 
 #[path = "temporal_demos/bound.rs"]
 mod bound;
@@ -15,17 +19,17 @@ use bound::{BoundTimelineDemo, WINDOW_WIDTH};
 const WINDOW_HEIGHT: f32 = 640.0;
 
 struct BoundTimelineScreen {
-    demo: BoundTimelineDemo,
+    demo:        BoundTimelineDemo,
     placeholder: Label,
-    built: bool,
+    built:       bool,
 }
 
 impl BoundTimelineScreen {
     fn new() -> Self {
         Self {
-            demo: BoundTimelineDemo::new(),
+            demo:        BoundTimelineDemo::new(),
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -75,12 +79,8 @@ impl Screen for BoundTimelineScreen {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
-    let app = App::new(
-        AppConfig::new("Bound Timeline (SPEC-HAL-337 §8.6)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+    let app = App::new(AppConfig::new("Bound Timeline (SPEC-HAL-337 §8.6)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(BoundTimelineScreen::new());
 }

@@ -146,9 +146,8 @@ mod listview_dirty_enforcement;
 mod listview_dynamic_invalidation;
 mod listview_interaction_callbacks;
 mod listview_provider_sorting;
-mod market_detail;
 pub(crate) mod markdown_view;
-mod registered_editable_text;
+mod market_detail;
 mod mesh_cache;
 mod mesh_cache_integration;
 mod navigation_domain_router;
@@ -158,6 +157,7 @@ mod order_book_cadence;
 mod overlay_domain_coordinator;
 mod paragraph_hard_break;
 mod path_paint_context;
+mod registered_editable_text;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.
 // mod listview_data_contract;
@@ -185,14 +185,14 @@ mod renderer_staging;
 mod renderer_text_index_width;
 mod renderer_text_metrics;
 mod renderer_z_order;
-#[cfg(all(target_os = "macos", debug_assertions))]
-mod source_ink;
 mod retained_value_updates;
 mod route_geometry;
 mod scene_text_ownership;
 mod scroll_layout_anchor;
 mod slider_focus_appearance;
 mod slider_value_field_side;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod source_ink;
 mod spatial_public_contract;
 mod split_pane;
 mod svg_import;

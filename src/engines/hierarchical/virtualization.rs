@@ -19,8 +19,7 @@
 // INVARIANT-VZ-2: Variable-height mapping must be sublinear after index build.
 // =============================================================================
 
-use crate::engines::virtualization::VirtualizationStrategy;
-use crate::model::tabular::row_heights::RowHeights;
+use crate::{engines::virtualization::VirtualizationStrategy, model::tabular::row_heights::RowHeights};
 
 /// Hierarchical block virtualization strategy.
 ///
@@ -35,43 +34,37 @@ pub(crate) struct HierarchicalBlockVirtualization {
     /// Prefix sum of row heights in sorted order (variable-height only).
     /// f64 per SPEC-PM-017 FORBID-PM-017-2 (no f32 accumulation of
     /// content extents).
-    prefix_sums: Vec<f64>,
+    prefix_sums:         Vec<f64>,
     /// Last seen row count for staleness detection.
-    last_row_count: usize,
+    last_row_count:      usize,
     /// Last seen RowHeights height version for staleness detection.
     last_height_version: u64,
     /// Last seen topology stamp for staleness detection.
     last_topology_stamp: u64,
-    last_fixed_window: Option<FixedWindow>,
+    last_fixed_window:   Option<FixedWindow>,
 }
 
 #[derive(Debug)]
 struct FixedWindow {
-    viewport: (f64, f64),
-    height: f32,
+    viewport:  (f64, f64),
+    height:    f32,
     row_count: usize,
-    range: (usize, usize, f64),
+    range:     (usize, usize, f64),
 }
 
 impl HierarchicalBlockVirtualization {
     pub(crate) fn new() -> Self {
         Self {
-            prefix_sums: Vec::new(),
-            last_row_count: 0,
+            prefix_sums:         Vec::new(),
+            last_row_count:      0,
             last_height_version: 0,
             last_topology_stamp: 0,
-            last_fixed_window: None,
+            last_fixed_window:   None,
         }
     }
 
     /// O(1) visible range for uniform row height.
-    fn compute_fixed_height(
-        &self,
-        viewport_top: f64,
-        viewport_bottom: f64,
-        h: f32,
-        row_count: usize,
-    ) -> (usize, usize, f64) {
+    fn compute_fixed_height(&self, viewport_top: f64, viewport_bottom: f64, h: f32, row_count: usize) -> (usize, usize, f64) {
         if h <= 0.0 {
             return (0, 0, 0.0);
         }
@@ -79,42 +72,23 @@ impl HierarchicalBlockVirtualization {
         let h = h as f64;
         let first = (viewport_top / h).floor().max(0.0) as usize;
         let first = first.min(row_count);
-        let last = ((viewport_bottom / h).floor().max(0.0) as usize)
-            .saturating_add(1)
-            .min(row_count);
+        let last = ((viewport_bottom / h).floor().max(0.0) as usize).saturating_add(1).min(row_count);
         let y_offset = first as f64 * h;
         (first, last, y_offset)
     }
 
     /// O(log N) visible range for variable row heights using prefix-sum binary search.
-    fn compute_variable_height(
-        &self,
-        viewport_top: f64,
-        viewport_bottom: f64,
-        row_count: usize,
-    ) -> (usize, usize, f64) {
-        debug_assert_eq!(
-            self.prefix_sums.len(),
-            row_count + 1,
-            "prefix_sums not built"
-        );
+    fn compute_variable_height(&self, viewport_top: f64, viewport_bottom: f64, row_count: usize) -> (usize, usize, f64) {
+        debug_assert_eq!(self.prefix_sums.len(), row_count + 1, "prefix_sums not built");
         let first = self.prefix_sums[1..].partition_point(|&p| p <= viewport_top);
         let first = first.min(row_count);
-        let last = self
-            .prefix_sums
-            .partition_point(|&p| p <= viewport_bottom)
-            .min(row_count);
+        let last = self.prefix_sums.partition_point(|&p| p <= viewport_bottom).min(row_count);
         let y_offset = self.prefix_sums[first];
         (first, last, y_offset)
     }
 
     /// Rebuild prefix sums if topology or heights have changed.
-    fn ensure_prefix_sums(
-        &mut self,
-        row_heights: &RowHeights,
-        sorted_indices: &[usize],
-        topology_stamp: u64,
-    ) {
+    fn ensure_prefix_sums(&mut self, row_heights: &RowHeights, sorted_indices: &[usize], topology_stamp: u64) {
         let row_count = sorted_indices.len();
         let height_version = row_heights.height_version();
 

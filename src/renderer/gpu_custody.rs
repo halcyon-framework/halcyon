@@ -1,162 +1,77 @@
 //! Bounds for GPU custody on the adopted shared-memory browser profile.
 //! CPU jobs and their proof values retain their own Send contracts.
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 pub(crate) trait GpuValue: std::any::Any {}
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 impl<T: std::any::Any + ?Sized> GpuValue for T {}
 
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 pub(crate) trait GpuValue: std::any::Any + Send + Sync {}
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 impl<T: std::any::Any + Send + Sync + ?Sized> GpuValue for T {}
 
 /// Keeps the original typed Arc allocation; only its GPU-local erasure differs.
 pub(crate) struct GpuErasedArc {
-    #[cfg(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        target_feature = "atomics"
-    ))]
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
     value: Box<dyn std::any::Any>,
-    #[cfg(not(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        target_feature = "atomics"
-    )))]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
     value: std::sync::Arc<dyn std::any::Any + Send + Sync>,
 }
 
 impl GpuErasedArc {
     pub(crate) fn new<T: GpuValue>(value: std::sync::Arc<T>) -> Self {
-        #[cfg(all(
-            target_arch = "wasm32",
-            target_os = "unknown",
-            target_feature = "atomics"
-        ))]
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
         {
-            Self {
-                value: Box::new(value),
-            }
+            Self { value: Box::new(value) }
         }
-        #[cfg(not(all(
-            target_arch = "wasm32",
-            target_os = "unknown",
-            target_feature = "atomics"
-        )))]
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
         {
             Self { value }
         }
     }
 
     pub(crate) fn clone_as<T: GpuValue>(&self) -> Option<std::sync::Arc<T>> {
-        #[cfg(all(
-            target_arch = "wasm32",
-            target_os = "unknown",
-            target_feature = "atomics"
-        ))]
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
         {
-            self.value
-                .as_ref()
-                .downcast_ref::<std::sync::Arc<T>>()
-                .cloned()
+            self.value.as_ref().downcast_ref::<std::sync::Arc<T>>().cloned()
         }
-        #[cfg(not(all(
-            target_arch = "wasm32",
-            target_os = "unknown",
-            target_feature = "atomics"
-        )))]
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
         {
             self.value.clone().downcast::<T>().ok()
         }
     }
 
     pub(crate) const fn metadata_bytes() -> usize {
-        #[cfg(all(
-            target_arch = "wasm32",
-            target_os = "unknown",
-            target_feature = "atomics"
-        ))]
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
         {
             std::mem::size_of::<std::sync::Arc<()>>()
         }
-        #[cfg(not(all(
-            target_arch = "wasm32",
-            target_os = "unknown",
-            target_feature = "atomics"
-        )))]
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
         {
             0
         }
     }
 }
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 pub(crate) trait GpuCompletionCallback: 'static {}
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 impl<T: 'static> GpuCompletionCallback for T {}
 
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 pub(crate) trait GpuCompletionCallback: Send + 'static {}
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 impl<T: Send + 'static> GpuCompletionCallback for T {}
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 pub(crate) type GpuNotify = dyn Fn();
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 pub(crate) type GpuNotify = dyn Fn() + Send + Sync;
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 pub(crate) type GpuCharge = dyn std::any::Any;
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 pub(crate) type GpuCharge = dyn Send + Sync;
 
 #[cfg(test)]
@@ -187,11 +102,7 @@ mod tests {
         worker::<PbrGeometryCpuResult3D>();
     }
 
-    #[cfg(not(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        target_feature = "atomics"
-    )))]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
     #[test]
     fn existing_profiles_keep_their_gpu_thread_contracts() {
         fn threaded<T: Send + Sync + ?Sized>() {}

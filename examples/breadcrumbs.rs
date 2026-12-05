@@ -10,24 +10,29 @@
 // - Optional dropdown on current crumb (INV-220-C3)
 // - Keyboard: N=deeper, B=back, Tab/Left/Right/Enter/Space for crumb nav
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
-use halcyon::model::dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle};
-use halcyon::model::menu_item::{MenuItem, MenuItemId};
-use halcyon::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
-use halcyon::prelude::*;
-use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-use halcyon::widgets::divider::Divider;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    model::{
+        breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
+        dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle},
+        menu_item::{MenuItem, MenuItemId},
+        navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId},
+    },
+    prelude::*,
+    widgets::{
+        breadcrumbs::{Breadcrumbs, CrumbId},
+        divider::Divider,
+    },
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228) ===");
     println!("Click a past crumb to navigate back.");
@@ -70,13 +75,13 @@ fn next_child(id: u32) -> Option<u32> {
 }
 
 struct BreadcrumbsDemoScreen {
-    needs_rebuild: bool,
-    placeholder: Label,
-    host: NavigationHost,
-    sink: BreadcrumbsSink,
+    needs_rebuild:   bool,
+    placeholder:     Label,
+    host:            NavigationHost,
+    sink:            BreadcrumbsSink,
     dropdown_handle: DropdownMenuHandle,
-    dropdown_sink: Rc<Cell<Option<MenuItemId>>>,
-    last_event: Option<String>,
+    dropdown_sink:   Rc<Cell<Option<MenuItemId>>>,
+    last_event:      Option<String>,
 }
 
 impl BreadcrumbsDemoScreen {
@@ -105,29 +110,16 @@ impl Screen for BreadcrumbsDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Flex::column()));
 
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228)")),
-            None,
-            1,
-        );
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 2);
-        cx.tree
-            .add_child(root, Box::new(Divider::horizontal()), None, 3);
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
+            .add_child(root, Box::new(Label::new("Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228)")), None, 1);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 2);
+        cx.tree.add_child(root, Box::new(Divider::horizontal()), None, 3);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
 
         // Breadcrumbs — pure projection of NavigationHost state
         let mut breadcrumbs = Breadcrumbs::new(self.sink.clone());
-        let crumbs: Vec<(CrumbId, &str, bool)> = self
-            .host
-            .path()
-            .iter()
-            .map(|n| (CrumbId(n.0), node_label(n.0), node_enabled(n.0)))
-            .collect();
+        let crumbs: Vec<(CrumbId, &str, bool)> = self.host.path().iter().map(|n| (CrumbId(n.0), node_label(n.0), node_enabled(n.0))).collect();
         breadcrumbs.set_crumbs(&crumbs);
         breadcrumbs.set_current_crumb(Some(CrumbId(self.host.current().0)));
 
@@ -137,68 +129,51 @@ impl Screen for BreadcrumbsDemoScreen {
             self.dropdown_sink.clone(),
             vec![
                 MenuItem::ActionRow {
-                    id: 1,
-                    label: "Home".to_string(),
-                    icon: None,
+                    id:       1,
+                    label:    "Home".to_string(),
+                    icon:     None,
                     shortcut: None,
                     disabled: false,
-                    submenu: None,
+                    submenu:  None,
                 },
                 MenuItem::ActionRow {
-                    id: 2,
-                    label: "Library".to_string(),
-                    icon: None,
+                    id:       2,
+                    label:    "Library".to_string(),
+                    icon:     None,
                     shortcut: None,
                     disabled: false,
-                    submenu: None,
+                    submenu:  None,
                 },
             ],
         );
 
         cx.tree.add_child(root, Box::new(breadcrumbs), None, 5);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
 
         // Status: current node (from host)
-        let current_label = format!(
-            "Current: {} (id={})",
-            node_label(self.host.current().0),
-            self.host.current().0
-        );
-        cx.tree
-            .add_child(root, Box::new(Label::new(&current_label)), None, 7);
+        let current_label = format!("Current: {} (id={})", node_label(self.host.current().0), self.host.current().0);
+        cx.tree.add_child(root, Box::new(Label::new(&current_label)), None, 7);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
 
         // Status: path (from host)
         let path_labels: Vec<&str> = self.host.path().iter().map(|n| node_label(n.0)).collect();
         let path_str = format!("Path: {}", path_labels.join(" > "));
-        cx.tree
-            .add_child(root, Box::new(Label::new(&path_str)), None, 9);
+        cx.tree.add_child(root, Box::new(Label::new(&path_str)), None, 9);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 10);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 10);
 
         // Status: last navigation event
         let event_label = match &self.last_event {
             Some(msg) => msg.clone(),
             None => "No navigation yet".to_string(),
         };
-        cx.tree
-            .add_child(root, Box::new(Label::new(&event_label)), None, 11);
+        cx.tree.add_child(root, Box::new(Label::new(&event_label)), None, 11);
 
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 12);
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 12);
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new(
-                "Click crumb=navigate, N=deeper, B=back. Close the window to exit",
-            )),
-            None,
-            13,
-        );
+            .add_child(root, Box::new(Label::new("Click crumb=navigate, N=deeper, B=back. Close the window to exit")), None, 13);
 
         &mut self.placeholder
     }
@@ -207,72 +182,30 @@ impl Screen for BreadcrumbsDemoScreen {
         // Poll breadcrumb sink → apply to host
         if let Some(crumb_id) = self.sink.take() {
             let node_id = NavigationNodeId(crumb_id.0);
-            let state = self
-                .host
-                .apply(NavigationIntent::NavigateTo(node_id.into()));
+            let state = self.host.apply(NavigationIntent::NavigateTo(node_id.into()));
             let label = node_label(state.current().node_id().0);
-            println!(
-                "Crumb click: NavigateTo {} → Path: {:?}",
-                label,
-                state
-                    .path()
-                    .iter()
-                    .map(|entry| entry.node_id().0)
-                    .collect::<Vec<_>>()
-            );
-            self.last_event = Some(format!(
-                "Navigated to: {} (id={})",
-                label,
-                state.current().node_id().0
-            ));
+            println!("Crumb click: NavigateTo {} → Path: {:?}", label, state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
+            self.last_event = Some(format!("Navigated to: {} (id={})", label, state.current().node_id().0));
             self.needs_rebuild = true;
         }
 
         // Poll dropdown sink → apply to host
         if let Some(menu_id) = self.dropdown_sink.take() {
             let node_id = NavigationNodeId(menu_id);
-            let state = self
-                .host
-                .apply(NavigationIntent::NavigateTo(node_id.into()));
+            let state = self.host.apply(NavigationIntent::NavigateTo(node_id.into()));
             let label = node_label(state.current().node_id().0);
-            println!(
-                "Dropdown: NavigateTo {} → Path: {:?}",
-                label,
-                state
-                    .path()
-                    .iter()
-                    .map(|entry| entry.node_id().0)
-                    .collect::<Vec<_>>()
-            );
-            self.last_event = Some(format!(
-                "Dropdown to: {} (id={})",
-                label,
-                state.current().node_id().0
-            ));
+            println!("Dropdown: NavigateTo {} → Path: {:?}", label, state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
+            self.last_event = Some(format!("Dropdown to: {} (id={})", label, state.current().node_id().0));
             self.needs_rebuild = true;
         }
 
         match event {
             FusedInputEvent::TextInput { text, .. } if text == "n" || text == "N" => {
                 if let Some(child_id) = next_child(self.host.current().0) {
-                    let state = self.host.apply(NavigationIntent::NavigateTo(
-                        NavigationNodeId(child_id).into(),
-                    ));
+                    let state = self.host.apply(NavigationIntent::NavigateTo(NavigationNodeId(child_id).into()));
                     let label = node_label(state.current().node_id().0);
-                    println!(
-                        "Deeper: NavigateTo {} → Path: {:?}",
-                        label,
-                        state
-                            .path()
-                            .iter()
-                            .map(|entry| entry.node_id().0)
-                            .collect::<Vec<_>>()
-                    );
-                    self.last_event = Some(format!(
-                        "Navigated deeper to: {} (id={})",
-                        label,
-                        state.current().node_id().0
-                    ));
+                    println!("Deeper: NavigateTo {} → Path: {:?}", label, state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
+                    self.last_event = Some(format!("Navigated deeper to: {} (id={})", label, state.current().node_id().0));
                     self.needs_rebuild = true;
                 }
                 true
@@ -280,19 +213,8 @@ impl Screen for BreadcrumbsDemoScreen {
             FusedInputEvent::TextInput { text, .. } if text == "b" || text == "B" => {
                 let state = self.host.apply(NavigationIntent::NavigateUp);
                 let label = node_label(state.current().node_id().0);
-                println!(
-                    "Back → Path: {:?}",
-                    state
-                        .path()
-                        .iter()
-                        .map(|entry| entry.node_id().0)
-                        .collect::<Vec<_>>()
-                );
-                self.last_event = Some(format!(
-                    "Navigated back to: {} (id={})",
-                    label,
-                    state.current().node_id().0
-                ));
+                println!("Back → Path: {:?}", state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
+                self.last_event = Some(format!("Navigated back to: {} (id={})", label, state.current().node_id().0));
                 self.needs_rebuild = true;
                 true
             }

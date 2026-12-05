@@ -1,8 +1,6 @@
 // SPEC-HAL-052 Stage 8: Text Insertion Ops Tests
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op};
 
 // ============================================================================
 // Test Helpers
@@ -14,17 +12,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -35,11 +33,7 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
 
     for (i, (byte_start, _)) in chars.iter().enumerate() {
-        let byte_end = if i + 1 < chars.len() {
-            chars[i + 1].0
-        } else {
-            text.len()
-        };
+        let byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { text.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -50,9 +44,9 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -99,13 +93,7 @@ fn test_insert_cyrillic_into_empty() {
     let mut selection = Selection::at(0);
     let mut cursor = TextCursor::at(0);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        "Привет",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "Привет");
 
     assert_eq!(text, "Привет");
     assert_eq!(cursor.pos, 12); // 6 chars * 2 bytes each
@@ -181,13 +169,7 @@ fn test_caret_pos_equals_old_plus_len() {
     let mut cursor = TextCursor::at(old_pos);
 
     let insert_str = "XYZ";
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        insert_str,
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, insert_str);
 
     assert_eq!(cursor.pos, old_pos + insert_str.len());
 }
@@ -224,13 +206,7 @@ fn test_replace_utf8_selection() {
 
     let mut cursor = TextCursor::at(12);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        "Здравствуй",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "Здравствуй");
 
     assert_eq!(text, "Здравствуй мир");
     assert_eq!(cursor.pos, 20); // 10 chars * 2 bytes
@@ -264,13 +240,7 @@ fn test_replace_with_longer_string() {
 
     let mut cursor = TextCursor::at(2);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        "hello world",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "hello world");
 
     assert_eq!(text, "hello world");
     assert_eq!(cursor.pos, 11);
@@ -287,13 +257,7 @@ fn test_replace_multibyte_with_ascii() {
 
     let mut cursor = TextCursor::at(9);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        "Japanese",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "Japanese");
 
     assert_eq!(text, "Japanese");
     assert_eq!(cursor.pos, 8);
@@ -467,13 +431,7 @@ fn test_insert_after_backspace() {
     let mut cursor = TextCursor::at(3);
 
     // Backspace to delete 'l'
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
     assert_eq!(text, "helo");
     assert_eq!(cursor.pos, 2);
 
@@ -495,13 +453,7 @@ fn test_insert_after_delete() {
     let mut cursor = TextCursor::at(1);
 
     // Delete 'e'
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
     assert_eq!(text, "hllo");
     assert_eq!(cursor.pos, 1);
 
@@ -526,13 +478,7 @@ fn test_delete_selection_then_insert() {
     let mut cursor = TextCursor::at(6);
 
     // Delete selection via backspace
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
     assert_eq!(text, "world");
     assert_eq!(cursor.pos, 0);
 
@@ -540,13 +486,7 @@ fn test_delete_selection_then_insert() {
     boundaries = make_ascii_boundaries(&text);
 
     // Insert replacement
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        "goodbye ",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "goodbye ");
     assert_eq!(text, "goodbye world");
     assert_eq!(cursor.pos, 8);
 }
@@ -594,13 +534,7 @@ fn test_insert_multiline_string() {
     let mut selection = Selection::at(1);
     let mut cursor = TextCursor::at(1);
 
-    apply_insert_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        "X\nY\nZ",
-    );
+    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X\nY\nZ");
 
     assert_eq!(text, "aX\nY\nZb");
     assert_eq!(cursor.pos, 6); // 1 + 5 bytes

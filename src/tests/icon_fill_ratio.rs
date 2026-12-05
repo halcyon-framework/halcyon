@@ -1,5 +1,7 @@
-use crate::core::icon::{IconDefinition, IconId};
-use crate::core::icons::builtin_registry;
+use crate::core::{
+    icon::{IconDefinition, IconId},
+    icons::builtin_registry,
+};
 
 /// Measure the fill ratio of an icon at a given target size.
 ///
@@ -65,10 +67,7 @@ fn test_fill_ratio_audit() {
 
     eprintln!();
     eprintln!("=== SPEC-265A §6.3: Icon Fill Ratio Audit ===");
-    eprintln!(
-        "{:<16}| {:>5} | {:>5} | {:>5} | {:>5} | {:>5}",
-        "Icon", "10px", "12px", "14px", "16px", "20px"
-    );
+    eprintln!("{:<16}| {:>5} | {:>5} | {:>5} | {:>5} | {:>5}", "Icon", "10px", "12px", "14px", "16px", "20px");
     eprintln!("----------------+-------+-------+-------+-------+------");
 
     let mut warnings = Vec::new();
@@ -81,18 +80,12 @@ fn test_fill_ratio_audit() {
             ratios[si] = measure_fill_ratio(def, size);
         }
 
-        eprintln!(
-            "{:<16}| {:.2}  | {:.2}  | {:.2}  | {:.2}  | {:.2}",
-            name, ratios[0], ratios[1], ratios[2], ratios[3], ratios[4]
-        );
+        eprintln!("{:<16}| {:.2}  | {:.2}  | {:.2}  | {:.2}  | {:.2}", name, ratios[0], ratios[1], ratios[2], ratios[3], ratios[4]);
 
         for (si, &size) in SIZES.iter().enumerate() {
             let (lo, hi) = TARGET_RANGES[si];
             if ratios[si] < lo || ratios[si] > hi {
-                warnings.push(format!(
-                    "WARNING: {} at {}px = {:.3} (target {:.2}–{:.2})",
-                    name, size as u32, ratios[si], lo, hi
-                ));
+                warnings.push(format!("WARNING: {} at {}px = {:.3} (target {:.2}–{:.2})", name, size as u32, ratios[si], lo, hi));
             }
         }
     }
@@ -116,12 +109,7 @@ fn test_fill_ratio_positive() {
         let def = registry.get(id).expect(name);
         for &size in &SIZES {
             let ratio = measure_fill_ratio(def, size);
-            assert!(
-                ratio > 0.0,
-                "{} at {}px has zero fill ratio — degenerate geometry",
-                name,
-                size as u32
-            );
+            assert!(ratio > 0.0, "{} at {}px has zero fill ratio — degenerate geometry", name, size as u32);
         }
     }
 }

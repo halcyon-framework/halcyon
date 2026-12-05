@@ -6,10 +6,12 @@
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
-use crate::core::math::RectF;
-use crate::widgets::tabular_view::{
-    BodyDomain, Column, ColumnGeometryTable, ColumnId, ColumnModel, GeometryView, RowComparator,
-    RowId, RowModel, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
+use crate::{
+    core::math::RectF,
+    widgets::tabular_view::{
+        BodyDomain, Column, ColumnGeometryTable, ColumnId, ColumnModel, GeometryView, RowComparator, RowId, RowModel, SortDirection, SortIntent, TabularIntent,
+        TabularSubstrate,
+    },
 };
 use std::cmp::Ordering;
 
@@ -107,10 +109,7 @@ fn test_sort_with_explicit_direction() {
         direction: Some(SortDirection::Descending),
     }));
 
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Descending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Descending));
 }
 
 #[test]
@@ -132,10 +131,7 @@ fn test_sort_determinism_via_tabular_view() {
     // Sort state should be consistent
     assert!(view.sort_state().is_active());
     assert_eq!(view.sort_state().active_column(), Some(col_id));
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Ascending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Ascending));
 }
 
 #[test]
@@ -166,10 +162,7 @@ fn test_sort_with_multiple_columns() {
     }));
     assert_eq!(view.sort_state().active_column(), Some(col2));
     // Direction resets to ascending when switching columns
-    assert_eq!(
-        view.sort_state().direction(),
-        Some(SortDirection::Ascending)
-    );
+    assert_eq!(view.sort_state().direction(), Some(SortDirection::Ascending));
 }
 
 #[test]
@@ -215,9 +208,7 @@ fn test_clear_sort_for_different_column_is_noop() {
     let version = view.sort_state().version();
 
     // Clear sort for col2 (not the active column)
-    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort {
-        column_id: col2,
-    }));
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort { column_id: col2 }));
 
     // Sort should still be active on col1
     assert!(view.sort_state().is_active());
@@ -269,19 +260,11 @@ fn test_sort_never_mutates_rowmodel_order() {
     assert_eq!(view.row_model().len(), row_ids.len());
     // - Same IDs at same indices
     let ids_after: Vec<RowId> = view.row_model().rows().to_vec();
-    assert_eq!(
-        ids_before, ids_after,
-        "RowModel order must not change after sort"
-    );
+    assert_eq!(ids_before, ids_after, "RowModel order must not change after sort");
 
     // Verify each position
     for (i, &original_id) in row_ids.iter().enumerate() {
-        assert_eq!(
-            view.row_model().get(i),
-            Some(original_id),
-            "RowId at index {} must be unchanged after sort",
-            i
-        );
+        assert_eq!(view.row_model().get(i), Some(original_id), "RowId at index {} must be unchanged after sort", i);
     }
 }
 
@@ -354,12 +337,7 @@ fn test_multiple_sort_column_switches_preserve_identity() {
     // RowModel must be unchanged
     assert_eq!(view.row_model().len(), row_ids.len());
     for (i, &original_id) in row_ids.iter().enumerate() {
-        assert_eq!(
-            view.row_model().get(i),
-            Some(original_id),
-            "RowId at index {} must survive column switching",
-            i
-        );
+        assert_eq!(view.row_model().get(i), Some(original_id), "RowId at index {} must survive column switching", i);
     }
 }
 
@@ -384,9 +362,7 @@ fn test_sort_clear_preserves_rowmodel() {
         column_id: col_id,
         direction: Some(SortDirection::Descending),
     }));
-    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort {
-        column_id: col_id,
-    }));
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort { column_id: col_id }));
 
     // Sort should be inactive
     assert!(!view.sort_state().is_active());
@@ -438,29 +414,16 @@ fn test_sort_realization_identity_stable_and_order_differs() {
 
     // 1. RowModel identity unchanged
     for (i, &original_id) in row_ids.iter().enumerate() {
-        assert_eq!(
-            body.row_model().get(i),
-            Some(original_id),
-            "RowModel[{}] identity changed after sorted realization",
-            i
-        );
+        assert_eq!(body.row_model().get(i), Some(original_id), "RowModel[{}] identity changed after sorted realization", i);
     }
 
     // 2. Realized row order differs from physical order
     let realized_indices: Vec<usize> = body.realized_rows().iter().map(|r| r.row_index).collect();
-    assert_eq!(
-        realized_indices,
-        vec![4, 3, 2, 1, 0],
-        "Realized order must match sorted_indices"
-    );
+    assert_eq!(realized_indices, vec![4, 3, 2, 1, 0], "Realized order must match sorted_indices");
 
     // 3. Realized RowIds come from the correct RowModel positions
     for (i, row_proj) in body.realized_rows().iter().enumerate() {
-        assert_eq!(
-            row_proj.row_id, row_ids[sorted_indices[i]],
-            "Realized row {} has wrong RowId",
-            i
-        );
+        assert_eq!(row_proj.row_id, row_ids[sorted_indices[i]], "Realized row {} has wrong RowId", i);
     }
 }
 

@@ -4,11 +4,15 @@
 // No widgets, substrate, renderer, or geometry.
 // Covers the minimum test matrix from SPEC-HAL-200 §13.
 
-use halcyon::core::event::{KeyCode, Modifiers};
-use halcyon::core::ordered_selection::SelectionMode;
-use halcyon::widgets::tabular_view::{
-    ActivationIntent, ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, RowId,
-    SelectionIntent, SubcontrolBehavior, TabularIntent, TabularIntentPolicy,
+use halcyon::{
+    core::{
+        event::{KeyCode, Modifiers},
+        ordered_selection::SelectionMode,
+    },
+    widgets::tabular_view::{
+        ActivationIntent, ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, RowId, SelectionIntent, SubcontrolBehavior, TabularIntent,
+        TabularIntentPolicy,
+    },
 };
 
 // ============================================================================
@@ -50,53 +54,45 @@ fn ctx_default() -> IntentContext {
 
 fn ctx_with_focus(row_id: RowId) -> IntentContext {
     IntentContext {
-        focused: true,
-        has_anchor: false,
-        is_editing: false,
-        focused_row: Some(row_id),
+        focused:              true,
+        has_anchor:           false,
+        is_editing:           false,
+        focused_row:          Some(row_id),
         focused_row_expanded: false,
     }
 }
 
 fn ctx_editing(row_id: RowId) -> IntentContext {
     IntentContext {
-        focused: true,
-        has_anchor: false,
-        is_editing: true,
-        focused_row: Some(row_id),
+        focused:              true,
+        has_anchor:           false,
+        is_editing:           true,
+        focused_row:          Some(row_id),
         focused_row_expanded: false,
     }
 }
 
 /// Assert the output contains exactly the given selection intent.
 fn assert_has_selection(intents: &[TabularIntent], expected: SelectionIntent) {
-    let found = intents
-        .iter()
-        .any(|i| matches!(i, TabularIntent::Selection(s) if *s == expected));
+    let found = intents.iter().any(|i| matches!(i, TabularIntent::Selection(s) if *s == expected));
     assert!(found, "Expected {:?} in {:?}", expected, intents);
 }
 
 /// Assert the output contains exactly the given activation intent.
 fn assert_has_activation(intents: &[TabularIntent], expected: ActivationIntent) {
-    let found = intents
-        .iter()
-        .any(|i| matches!(i, TabularIntent::Activation(a) if *a == expected));
+    let found = intents.iter().any(|i| matches!(i, TabularIntent::Activation(a) if *a == expected));
     assert!(found, "Expected {:?} in {:?}", expected, intents);
 }
 
 /// Assert the output contains no selection intents.
 fn assert_no_selection(intents: &[TabularIntent]) {
-    let found = intents
-        .iter()
-        .any(|i| matches!(i, TabularIntent::Selection(_)));
+    let found = intents.iter().any(|i| matches!(i, TabularIntent::Selection(_)));
     assert!(!found, "Expected no selection intents, got {:?}", intents);
 }
 
 /// Assert the output contains no activation intents.
 fn assert_no_activation(intents: &[TabularIntent]) {
-    let found = intents
-        .iter()
-        .any(|i| matches!(i, TabularIntent::Activation(_)));
+    let found = intents.iter().any(|i| matches!(i, TabularIntent::Activation(_)));
     assert!(!found, "Expected no activation intents, got {:?}", intents);
 }
 
@@ -110,8 +106,8 @@ fn click_single_no_modifiers() {
     let policy = TabularIntentPolicy::single();
     let r = row(1);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: no_modifiers(),
+        target:        r,
+        modifiers:     no_modifiers(),
         is_subcontrol: false,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -127,8 +123,8 @@ fn click_multi_no_modifiers() {
     let policy = TabularIntentPolicy::multi();
     let r = row(2);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: no_modifiers(),
+        target:        r,
+        modifiers:     no_modifiers(),
         is_subcontrol: false,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -144,8 +140,8 @@ fn click_multi_ctrl() {
     let policy = TabularIntentPolicy::multi();
     let r = row(3);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: ctrl(),
+        target:        r,
+        modifiers:     ctrl(),
         is_subcontrol: false,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -161,8 +157,8 @@ fn click_multi_cmd() {
     let policy = TabularIntentPolicy::multi();
     let r = row(3);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: cmd(),
+        target:        r,
+        modifiers:     cmd(),
         is_subcontrol: false,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -177,8 +173,8 @@ fn click_multi_shift() {
     let policy = TabularIntentPolicy::multi();
     let r = row(4);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: shift(),
+        target:        r,
+        modifiers:     shift(),
         is_subcontrol: false,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -195,17 +191,12 @@ fn click_none_any_modifiers() {
 
     for mods in [no_modifiers(), ctrl(), shift(), cmd()] {
         let input = IntentInput::Click {
-            target: r,
-            modifiers: mods,
+            target:        r,
+            modifiers:     mods,
             is_subcontrol: false,
         };
         let result = policy.interpret(&input, &ctx_default());
-        assert!(
-            result.is_empty(),
-            "Expected empty for SelectionMode::None, got {:?} with {:?}",
-            result,
-            mods
-        );
+        assert!(result.is_empty(), "Expected empty for SelectionMode::None, got {:?} with {:?}", result, mods);
     }
 }
 
@@ -243,7 +234,7 @@ fn key_down_single_no_modifiers() {
     let next = row(10);
     let ctx = ctx_with_focus(next);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Down,
+        key:       KeyCode::Down,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -259,7 +250,7 @@ fn key_down_multi_shift() {
     let next = row(11);
     let ctx = ctx_with_focus(next);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Down,
+        key:       KeyCode::Down,
         modifiers: shift(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -275,7 +266,7 @@ fn key_down_ctrl_focus_only() {
     let next = row(12);
     let ctx = ctx_with_focus(next);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Down,
+        key:       KeyCode::Down,
         modifiers: ctrl(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -290,7 +281,7 @@ fn key_enter_activates() {
     let r = row(13);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Enter,
+        key:       KeyCode::Enter,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -304,7 +295,7 @@ fn key_enter_activates() {
 fn key_enter_no_focus() {
     let policy = TabularIntentPolicy::single();
     let input = IntentInput::KeyPress {
-        key: KeyCode::Enter,
+        key:       KeyCode::Enter,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -317,7 +308,7 @@ fn key_enter_no_focus() {
 fn key_escape_clears_selection() {
     let policy = TabularIntentPolicy::multi();
     let input = IntentInput::KeyPress {
-        key: KeyCode::Escape,
+        key:       KeyCode::Escape,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -333,7 +324,7 @@ fn key_escape_while_editing() {
     let r = row(14);
     let ctx = ctx_editing(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Escape,
+        key:       KeyCode::Escape,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -348,7 +339,7 @@ fn key_space_multi_toggles() {
     let r = row(15);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Space,
+        key:       KeyCode::Space,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -364,7 +355,7 @@ fn key_space_single_selects() {
     let r = row(16);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Space,
+        key:       KeyCode::Space,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -380,7 +371,7 @@ fn key_space_none_mode() {
     let r = row(17);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Space,
+        key:       KeyCode::Space,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -422,7 +413,7 @@ fn drag_start_empty() {
     let policy = TabularIntentPolicy::multi();
     let r = row(22);
     let input = IntentInput::DragStart {
-        target: r,
+        target:    r,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -450,8 +441,8 @@ fn subcontrol_click_does_not_select() {
     let policy = TabularIntentPolicy::multi();
     let r = row(30);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: no_modifiers(),
+        target:        r,
+        modifiers:     no_modifiers(),
         is_subcontrol: true,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -465,8 +456,8 @@ fn subcontrol_click_selects_row() {
     let policy = TabularIntentPolicy::single();
     let r = row(31);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: no_modifiers(),
+        target:        r,
+        modifiers:     no_modifiers(),
         is_subcontrol: true,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -481,8 +472,8 @@ fn shift_click_range_disabled() {
     let policy = TabularIntentPolicy::single();
     let r = row(32);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: shift(),
+        target:        r,
+        modifiers:     shift(),
         is_subcontrol: false,
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -496,7 +487,7 @@ fn shift_click_range_disabled() {
 fn nav_no_focused_row() {
     let policy = TabularIntentPolicy::single();
     let input = IntentInput::KeyPress {
-        key: KeyCode::Up,
+        key:       KeyCode::Up,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx_default());
@@ -511,7 +502,7 @@ fn nav_none_mode() {
     let r = row(33);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Down,
+        key:       KeyCode::Down,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -526,7 +517,7 @@ fn key_home_single() {
     let r = row(34);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::Home,
+        key:       KeyCode::Home,
         modifiers: no_modifiers(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -541,7 +532,7 @@ fn key_pagedown_multi_shift() {
     let r = row(35);
     let ctx = ctx_with_focus(r);
     let input = IntentInput::KeyPress {
-        key: KeyCode::PageDown,
+        key:       KeyCode::PageDown,
         modifiers: shift(),
     };
     let result = policy.interpret(&input, &ctx);
@@ -570,10 +561,7 @@ fn factory_multi() {
     assert_eq!(p.activation_mode, ActivationMode::OnDoubleClick);
     assert_eq!(p.range_selection, RangePolicy::ShiftRange);
     assert_eq!(p.drag_selection, DragPolicy::RangeOnDrag);
-    assert_eq!(
-        p.subcontrol_behavior,
-        SubcontrolBehavior::ClickDoesNotSelectRow
-    );
+    assert_eq!(p.subcontrol_behavior, SubcontrolBehavior::ClickDoesNotSelectRow);
 }
 
 #[test]
@@ -603,8 +591,8 @@ fn interpret_is_deterministic() {
     let policy = TabularIntentPolicy::multi();
     let r = row(50);
     let input = IntentInput::Click {
-        target: r,
-        modifiers: ctrl(),
+        target:        r,
+        modifiers:     ctrl(),
         is_subcontrol: false,
     };
     let ctx = ctx_default();

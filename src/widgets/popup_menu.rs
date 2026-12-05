@@ -2,28 +2,41 @@
 // Thin delegation to MenuSurface (SPEC-HAL-223).
 // No local hover state, keyboard logic, or dismissal rules.
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::popup_menu::PopupMenuHandle;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::menu_surface::MenuSurfaceOverlay;
+use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::popup_menu::PopupMenuHandle,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::menu_surface::MenuSurfaceOverlay,
+};
 
 const POPUP_MIN_WIDTH: f32 = 120.0;
 
 pub struct PopupMenu {
-    id: WidgetInternalId,
+    id:         WidgetInternalId,
     controller: PopupMenuHandle,
-    overlay: MenuSurfaceOverlay,
+    overlay:    MenuSurfaceOverlay,
 }
 
 impl PopupMenu {
-    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
-        self.overlay.prepare(text, theme, self.controller.borrow().surface(), (owner.x, owner.y), POPUP_MIN_WIDTH, owner, viewport)
+    pub(crate) fn prepare_menu_surface(
+        &self,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+        theme: &crate::core::theme::Theme,
+        owner: RectF,
+        viewport: RectF,
+    ) -> bool {
+        self.overlay
+            .prepare(text, theme, self.controller.borrow().surface(), (owner.x, owner.y), POPUP_MIN_WIDTH, owner, viewport)
     }
-    pub(crate) fn window_menu_open(&self) -> bool { self.overlay.window_popup_open(self.controller.borrow().surface()) }
+    pub(crate) fn window_menu_open(&self) -> bool {
+        self.overlay.window_popup_open(self.controller.borrow().surface())
+    }
 
     pub fn new(controller: PopupMenuHandle) -> Self {
         Self {
@@ -44,12 +57,7 @@ impl WidgetDowncast for PopupMenu {
 }
 
 impl Widget for PopupMenu {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(0.0, 0.0))
     }
 
@@ -60,15 +68,8 @@ impl Widget for PopupMenu {
         if !ctrl.is_open() {
             return;
         }
-        self.overlay.paint(
-            cx,
-            ctrl.surface(),
-            (rect.x, rect.y),
-            POPUP_MIN_WIDTH,
-            tree_widget_id,
-            Some(rect),
-            rect,
-        );
+        self.overlay
+            .paint(cx, ctrl.surface(), (rect.x, rect.y), POPUP_MIN_WIDTH, tree_widget_id, Some(rect), rect);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -81,12 +82,7 @@ impl Widget for PopupMenu {
 
         match event {
             // PopupMenu ignores non-Primary pointer events entirely (returns false).
-            Event::Pointer(pe)
-                if pe.kind == PointerEventKind::Down
-                    && pe.button != Some(PointerButton::Primary) =>
-            {
-                false
-            }
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button != Some(PointerButton::Primary) => false,
             _ => {
                 let mut ctrl = self.controller.borrow_mut();
                 let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, false);

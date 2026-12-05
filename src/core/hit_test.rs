@@ -4,8 +4,10 @@
 // Grid stores candidates in PAINT ORDER (back-to-front).
 // Query returns candidates; caller iterates in reverse for front-to-back.
 
-use crate::core::math::{Point, RectF};
-use crate::core::widget_tree::NodeId;
+use crate::core::{
+    math::{Point, RectF},
+    widget_tree::NodeId,
+};
 
 /// Cell width for the hit-test grid (logical pixels).
 pub const HIT_TEST_CELL_WIDTH: f32 = 64.0;
@@ -20,7 +22,7 @@ pub const HIT_TEST_ACCEL_THRESHOLD: usize = 128;
 /// A candidate node for hit-testing, with its absolute rect.
 #[derive(Clone, Copy, Debug)]
 pub struct HitTestCandidate {
-    pub node_id: NodeId,
+    pub node_id:  NodeId,
     pub abs_rect: RectF,
 }
 
@@ -31,11 +33,11 @@ pub struct HitTestCandidate {
 /// for a point; caller iterates in reverse (front-to-back) to find topmost.
 pub struct HitTestGrid {
     pub viewport: RectF,
-    cell_width: f32,
-    cell_height: f32,
-    cols: u32,
-    rows: u32,
-    buckets: Vec<Vec<HitTestCandidate>>,
+    cell_width:   f32,
+    cell_height:  f32,
+    cols:         u32,
+    rows:         u32,
+    buckets:      Vec<Vec<HitTestCandidate>>,
 }
 
 impl HitTestGrid {
@@ -90,8 +92,7 @@ impl HitTestGrid {
             let end_row = (((bottom - viewport.y) / self.cell_height).ceil() as u32).min(self.rows);
             for row in first_row..end_row {
                 for col in first_col..end_col {
-                    self.buckets[(row * self.cols + col) as usize]
-                        .push(HitTestCandidate { node_id, abs_rect });
+                    self.buckets[(row * self.cols + col) as usize].push(HitTestCandidate { node_id, abs_rect });
                 }
             }
         }

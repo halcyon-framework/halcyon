@@ -2,8 +2,7 @@
 
 use crate::core::app::UiWakeHandle;
 use js_sys::{Array, Function, Reflect, Uint8Array};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{EventTarget, History, PopStateEvent, Window};
 use winit::platform::web::WindowExtWebSys;
@@ -14,8 +13,8 @@ const TOKEN_LENGTH: usize = 2 + 32 + 1 + 16;
 #[derive(PartialEq, Eq)]
 struct NativeEntry {
     index: i32,
-    key: String,
-    id: String,
+    key:   String,
+    id:    String,
 }
 
 impl NativeEntry {
@@ -26,12 +25,8 @@ impl NativeEntry {
         }
         Some(Self {
             index: index as i32,
-            key: property(entry, "key")?
-                .as_string()
-                .filter(|key| !key.is_empty())?,
-            id: property(entry, "id")?
-                .as_string()
-                .filter(|id| !id.is_empty())?,
+            key:   property(entry, "key")?.as_string().filter(|key| !key.is_empty())?,
+            id:    property(entry, "id")?.as_string().filter(|id| !id.is_empty())?,
         })
     }
 }
@@ -52,33 +47,27 @@ fn token(value: JsValue) -> Option<String> {
     let value = value.as_string()?;
     let suffix = value.strip_prefix("h:")?;
     let (nonce, sequence) = suffix.split_once(':')?;
-    (nonce.len() == 32
-        && sequence.len() == 16
-        && nonce
-            .bytes()
-            .chain(sequence.bytes())
-            .all(|byte| byte.is_ascii_hexdigit()))
-    .then_some(value)
+    (nonce.len() == 32 && sequence.len() == 16 && nonce.bytes().chain(sequence.bytes()).all(|byte| byte.is_ascii_hexdigit())).then_some(value)
 }
 
 #[derive(PartialEq, Eq)]
 struct Visit {
     native: NativeEntry,
-    token: String,
+    token:  String,
 }
 
 impl Visit {
     fn read(navigation: &JsValue, state: JsValue) -> Option<Self> {
         Some(Self {
             native: current_entry(navigation)?,
-            token: token(state)?,
+            token:  token(state)?,
         })
     }
 }
 
 #[derive(Default)]
 struct PopInbox {
-    visits: Vec<Visit>,
+    visits:  Vec<Visit>,
     invalid: bool,
 }
 
@@ -91,14 +80,14 @@ pub(crate) enum BrowserTraversal {
 /// Owns only the correspondence between confirmed host slot numbers and
 /// genuine browser entries. It never stores application route state.
 pub(crate) struct BrowserHistory {
-    window: Window,
-    history: History,
+    window:     Window,
+    history:    History,
     navigation: JsValue,
-    nonce: u128,
-    next: u64,
-    slots: Vec<Visit>,
-    inbox: Rc<RefCell<PopInbox>>,
-    listener: Closure<dyn FnMut(PopStateEvent)>,
+    nonce:      u128,
+    next:       u64,
+    slots:      Vec<Visit>,
+    inbox:      Rc<RefCell<PopInbox>>,
+    listener:   Closure<dyn FnMut(PopStateEvent)>,
 }
 
 impl BrowserHistory {
@@ -114,11 +103,7 @@ impl BrowserHistory {
         current_entry(&navigation)?;
         // WebCrypto requires a nonshared view even when WASM memory is shared.
         let random_bytes = Uint8Array::new_with_length(16);
-        window
-            .crypto()
-            .ok()?
-            .get_random_values_with_js_u8_array(&random_bytes)
-            .ok()?;
+        window.crypto().ok()?.get_random_values_with_js_u8_array(&random_bytes).ok()?;
         let mut random = [0; 16];
         random_bytes.copy_to(&mut random);
         let inbox = Rc::new(RefCell::new(PopInbox::default()));
@@ -126,10 +111,7 @@ impl BrowserHistory {
         let source: EventTarget = window.clone().into();
         let event_navigation = navigation.clone();
         let listener = Closure::<dyn FnMut(PopStateEvent)>::new(move |event: PopStateEvent| {
-            if !event.is_trusted()
-                || event.target().as_ref() != Some(&source)
-                || event.current_target().as_ref() != Some(&source)
-            {
+            if !event.is_trusted() || event.target().as_ref() != Some(&source) || event.current_target().as_ref() != Some(&source) {
                 return;
             }
             let Some(inbox) = weak.upgrade() else {
@@ -138,9 +120,7 @@ impl BrowserHistory {
             let mut inbox = inbox.borrow_mut();
             if !inbox.invalid {
                 match Visit::read(&event_navigation, event.state()) {
-                    Some(visit) if inbox.visits.len() < MAX_PENDING_POPS => {
-                        inbox.visits.push(visit)
-                    }
+                    Some(visit) if inbox.visits.len() < MAX_PENDING_POPS => inbox.visits.push(visit),
                     _ => {
                         inbox.invalid = true;
                         inbox.visits.clear();
@@ -151,9 +131,7 @@ impl BrowserHistory {
             // Only the ordinary App event loop may act on this observation.
             let _ = wake.wake();
         });
-        window
-            .add_event_listener_with_callback("popstate", listener.as_ref().unchecked_ref())
-            .ok()?;
+        window.add_event_listener_with_callback("popstate", listener.as_ref().unchecked_ref()).ok()?;
         Some(Self {
             window,
             history,
@@ -275,9 +253,8 @@ impl BrowserHistory {
 
 impl Drop for BrowserHistory {
     fn drop(&mut self) {
-        let _ = self.window.remove_event_listener_with_callback(
-            "popstate",
-            self.listener.as_ref().unchecked_ref(),
-        );
+        let _ = self
+            .window
+            .remove_event_listener_with_callback("popstate", self.listener.as_ref().unchecked_ref());
     }
 }

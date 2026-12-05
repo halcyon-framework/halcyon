@@ -1,38 +1,66 @@
 //! Actual App refusal, one entry/event loop per owned native process.
-use halcyon::core::app::{App, AppConfig, AppEvent, AppStartupError, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::text_engine::TextInputError;
-use halcyon::core::widget::{Widget};
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::font_manager::{FontAsset, FontWeight};
-use halcyon::widgets::label::Label;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, AppEvent, AppStartupError, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        text_engine::TextInputError,
+        widget::Widget,
+        widget_tree::WidgetTree,
+    },
+    platform::font_manager::{FontAsset, FontWeight},
+    widgets::label::Label,
+};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::MainThreadMarker;
-use std::{cell::{Cell, RefCell}, collections::BTreeMap, error::Error, fs::OpenOptions,
-    os::unix::fs::OpenOptionsExt, process::{Command, Stdio}, rc::Rc, sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    error::Error,
+    fs::OpenOptions,
+    os::unix::fs::OpenOptionsExt,
+    process::{Command, Stdio},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use tracing_subscriber::prelude::*;
 
-const ROUTES: [&str; 12] = ["on_enter", "on_leave", "mount", "build", "startup_ready",
-    "handle_app_event", "handle_input", "flush_pending_actions", "update", "mark_rebuild",
-    "take_rebuild_flag", "action_definitions"];
+const ROUTES: [&str; 12] = [
+    "on_enter",
+    "on_leave",
+    "mount",
+    "build",
+    "startup_ready",
+    "handle_app_event",
+    "handle_input",
+    "flush_pending_actions",
+    "update",
+    "mark_rebuild",
+    "take_rebuild_flag",
+    "action_definitions",
+];
 
 #[derive(Default)]
 struct State {
-    routes: RefCell<BTreeMap<&'static str, u32>>,
-    drops: Cell<u32>,
+    routes:      RefCell<BTreeMap<&'static str, u32>>,
+    drops:       Cell<u32>,
     typed_calls: Cell<u32>,
-    gpu_calls: Cell<u32>,
-    error: RefCell<Option<AppStartupError>>,
+    gpu_calls:   Cell<u32>,
+    error:       RefCell<Option<AppStartupError>>,
 }
 impl State {
     fn entered(&self, route: &'static str) {
         *self.routes.borrow_mut().entry(route).or_default() += 1;
     }
 }
-struct UnstartedScreen { state: Rc<State>, legacy: Label }
+struct UnstartedScreen {
+    state:  Rc<State>,
+    legacy: Label,
+}
 impl Drop for UnstartedScreen {
-    fn drop(&mut self) { self.state.drops.set(self.state.drops.get() + 1); }
+    fn drop(&mut self) {
+        self.state.drops.set(self.state.drops.get() + 1);
+    }
 }
 impl Screen for UnstartedScreen {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
@@ -40,35 +68,67 @@ impl Screen for UnstartedScreen {
         cx.mount_child(Box::new(Label::new("Unexpected startup")));
     }
     fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        self.state.entered("build"); &mut self.legacy
+        self.state.entered("build");
+        &mut self.legacy
     }
-    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) { self.state.entered("on_enter"); }
-    fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) { self.state.entered("on_leave"); }
-    fn startup_ready(&self) -> Result<bool, String> { self.state.entered("startup_ready"); Ok(true) }
-    fn handle_app_event(&mut self, _: &AppEvent, _: &mut ScreenContext<'_>) { self.state.entered("handle_app_event"); }
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
+        self.state.entered("on_enter");
+    }
+    fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {
+        self.state.entered("on_leave");
+    }
+    fn startup_ready(&self) -> Result<bool, String> {
+        self.state.entered("startup_ready");
+        Ok(true)
+    }
+    fn handle_app_event(&mut self, _: &AppEvent, _: &mut ScreenContext<'_>) {
+        self.state.entered("handle_app_event");
+    }
     fn handle_input(&mut self, _: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
-        self.state.entered("handle_input"); false
+        self.state.entered("handle_input");
+        false
     }
-    fn flush_pending_actions(&mut self, _: &mut ScreenContext<'_>) { self.state.entered("flush_pending_actions"); }
-    fn update(&mut self, _: &mut WidgetTree) { self.state.entered("update"); }
-    fn mark_rebuild(&mut self) { self.state.entered("mark_rebuild"); }
-    fn take_rebuild_flag(&mut self) -> bool { self.state.entered("take_rebuild_flag"); false }
+    fn flush_pending_actions(&mut self, _: &mut ScreenContext<'_>) {
+        self.state.entered("flush_pending_actions");
+    }
+    fn update(&mut self, _: &mut WidgetTree) {
+        self.state.entered("update");
+    }
+    fn mark_rebuild(&mut self) {
+        self.state.entered("mark_rebuild");
+    }
+    fn take_rebuild_flag(&mut self) -> bool {
+        self.state.entered("take_rebuild_flag");
+        false
+    }
     fn action_definitions(&self) -> &[halcyon::runtime::actions::ActionDefinition] {
-        self.state.entered("action_definitions"); &[]
+        self.state.entered("action_definitions");
+        &[]
     }
 }
 
 pub(super) fn run_child(case: &str) {
-    tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().without_time()
-        .with_ansi(false).with_writer(std::io::stderr).with_filter(
-            tracing_subscriber::filter::filter_fn(|metadata| matches!(metadata.target(),
-                "halcyon::native_startup" | "halcyon::core::app")),
-        )).init();
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(std::io::stderr)
+                .with_filter(tracing_subscriber::filter::filter_fn(|metadata| matches!(metadata.target(), "halcyon::native_startup" | "halcyon::core::app"))),
+        )
+        .init();
     let title = format!("Font refusal {case} {}", std::process::id());
-    let asset = FontAsset { family_name: "Invalid application font".into(),
-        weight: FontWeight::Regular, italic: false, data: Arc::new(Vec::new()) };
+    let asset = FontAsset {
+        family_name: "Invalid application font".into(),
+        weight:      FontWeight::Regular,
+        italic:      false,
+        data:        Arc::new(Vec::new()),
+    };
     let state = Rc::new(State::default());
-    let screen = UnstartedScreen { state: Rc::clone(&state), legacy: Label::new("Unused legacy root") };
+    let screen = UnstartedScreen {
+        state:  Rc::clone(&state),
+        legacy: Label::new("Unused legacy root"),
+    };
     let app = App::new(AppConfig::new(&title).with_font_assets(vec![asset]));
     match case {
         "typed" => {
@@ -111,20 +171,30 @@ pub(super) fn run_child(case: &str) {
 }
 
 pub(super) fn run_parent() {
-    let root = std::env::temp_dir().join(format!("halcyon-font-startup-{}-{}", std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()));
+    let root =
+        std::env::temp_dir().join(format!("halcyon-font-startup-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()));
     std::fs::create_dir(&root).expect("exclusive native evidence directory");
     let executable = std::env::current_exe().unwrap();
     let mut failures = Vec::new();
     for case in ["typed", "default", "legacy"] {
         let path = root.join(format!("{case}.log"));
         let log = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();
-        let mut child = Command::new(&executable).args(["font_startup_errors_child", case])
-            .stdout(Stdio::from(log.try_clone().unwrap())).stderr(Stdio::from(log)).spawn().unwrap();
+        let mut child = Command::new(&executable)
+            .args(["font_startup_errors_child", case])
+            .stdout(Stdio::from(log.try_clone().unwrap()))
+            .stderr(Stdio::from(log))
+            .spawn()
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
         let status = loop {
-            if let Some(status) = child.try_wait().unwrap() { break Some(status); }
-            if Instant::now() >= deadline { child.kill().unwrap(); child.wait().unwrap(); break None; }
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
             std::thread::sleep(Duration::from_millis(10));
         };
         let output = std::fs::read_to_string(&path).unwrap();
@@ -136,7 +206,9 @@ pub(super) fn run_parent() {
             && reports == usize::from(case != "typed")
             && !output.contains("panicked");
         println!("FONT_STARTUP case={case} status={status:?} valid={valid} evidence={}", path.display());
-        if !valid { failures.push(case); }
+        if !valid {
+            failures.push(case);
+        }
     }
     assert!(failures.is_empty(), "font startup failed {failures:?}; {}", root.display());
 }

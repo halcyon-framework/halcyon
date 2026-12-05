@@ -1,10 +1,13 @@
 use super::{read_compiled_surface, setup_with_size_and_scale};
-use crate::compositor::SceneKey;
-use crate::core::math::RectF;
-use crate::core::paint::Color;
-use crate::core::scene::{RoundedCorners, SceneBuilder, SceneGraph};
-use crate::renderer::DrawPlanBuilder;
-use crate::renderer::mesh_cache::MeshCache;
+use crate::{
+    compositor::SceneKey,
+    core::{
+        math::RectF,
+        paint::Color,
+        scene::{RoundedCorners, SceneBuilder, SceneGraph},
+    },
+    renderer::{DrawPlanBuilder, mesh_cache::MeshCache},
+};
 use std::collections::{HashMap, HashSet};
 
 const IMAGE: u64 = 20_001;
@@ -39,10 +42,9 @@ fn complete_rounded_clip_bindings_past_initial_capacity_on_two_metal_targets() {
     renderer.register_headless_render_target(second, (224, 208), 2.0).unwrap();
     renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[0, 255, 0, 255]);
     let scenes = HashMap::from([(first, clip_grid()), (second, clip_grid())]);
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes, compositor.snapshot_multi(), &mut MeshCache::new(),
-        |id| if id == second { 2.0 } else { 1.0 }, 0,
-    ).unwrap();
+    let plan = DrawPlanBuilder::new()
+        .build_multi(&scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |id| if id == second { 2.0 } else { 1.0 }, 0)
+        .unwrap();
     let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("full clip slab");
     let first_offsets = &compiled.surface_compiled_data(first).unwrap().rounded_clip_offsets;
     let second_offsets = &compiled.surface_compiled_data(second).unwrap().rounded_clip_offsets;

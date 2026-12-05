@@ -1,11 +1,15 @@
 // SPEC-HAL-226A: Consumer-facing tooltip trigger wrapper.
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::tooltip::{TooltipPayload, TooltipPlacement};
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::tooltip::{TooltipPayload, TooltipPlacement},
+    utils::id::WidgetInternalId,
+};
 
 /// Layout-transparent single-child wrapper that binds tooltip content to its bounds.
 ///
@@ -13,8 +17,8 @@ use crate::utils::id::WidgetInternalId;
 /// wrapper does not own another widget directly. Tooltip timing, visibility, and
 /// placement are managed by Halcyon's tooltip manager.
 pub struct TooltipHost {
-    id: WidgetInternalId,
-    content: TooltipPayload,
+    id:        WidgetInternalId,
+    content:   TooltipPayload,
     placement: TooltipPlacement,
 }
 
@@ -22,8 +26,8 @@ impl TooltipHost {
     /// Creates a tooltip host with plain text and automatic placement.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            content: TooltipPayload::Text(text.into()),
+            id:        WidgetInternalId::new(),
+            content:   TooltipPayload::Text(text.into()),
             placement: TooltipPlacement::Auto,
         }
     }
@@ -51,20 +55,12 @@ impl WidgetDowncast for TooltipHost {
 }
 
 impl Widget for TooltipHost {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let Some(&child) = children.first() else {
             return LayoutResult::fit(Size::zero());
         };
         let result = cx.forward_control_parts(child, constraints);
-        cx.set_child_rect(
-            child,
-            RectF::new(0.0, 0.0, result.size.width, result.size.height),
-        );
+        cx.set_child_rect(child, RectF::new(0.0, 0.0, result.size.width, result.size.height));
         LayoutResult::new(result.size, result.content_size)
     }
 

@@ -3,23 +3,25 @@
 // Side-by-side layout: candle chart (left) with depth sidebar (right).
 // Both share a Y axis (price). Depth bars show bid/ask quantity.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::plot::{
-    AxisAuthority, BookLevel, BookSide, CandleSeries, DepthBarSeries, LabelConfig,
-    LevelClassification, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+        widget_tree::NodeId,
+    },
+    plot::{
+        AxisAuthority, BookLevel, BookSide, CandleSeries, DepthBarSeries, LabelConfig, LevelClassification, Plot, PlotRenderPool, Probe, RenderCandle,
+        ViewState,
+    },
+    prelude::*,
+    replace_widget,
+    widgets::split_pane::SplitPane,
 };
-use halcyon::prelude::*;
-use halcyon::replace_widget;
-use halcyon::widgets::split_pane::SplitPane;
 use std::sync::{Arc, Mutex};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     let app = App::new(AppConfig::new("Depth Demo").with_size(1200.0, 700.0));
     app.run(DepthScreen::new());
@@ -56,11 +58,7 @@ fn generate_mock_candles(count: usize, base_price: f64, interval: f64) -> Vec<Re
     candles
 }
 
-fn generate_mock_book(
-    mid_price: f64,
-    tick_size: f64,
-    levels_per_side: usize,
-) -> (BookSide, BookSide) {
+fn generate_mock_book(mid_price: f64, tick_size: f64, levels_per_side: usize) -> (BookSide, BookSide) {
     let mut bids = Vec::new();
     for i in 0..levels_per_side {
         let price = mid_price - tick_size * (i + 1) as f64;
@@ -98,9 +96,7 @@ fn generate_mock_book(
         bids[15].classification = LevelClassification::OwnOrder;
     }
     if asks.len() > 8 {
-        asks[8].classification = LevelClassification::Iceberg {
-            inferred_total: 1200.0,
-        };
+        asks[8].classification = LevelClassification::Iceberg { inferred_total: 1200.0 };
     }
     if asks.len() > 3 {
         asks[3].classification = LevelClassification::SuspectedSpoof;
@@ -112,34 +108,27 @@ fn generate_mock_book(
 
 struct DepthScreen {
     needs_rebuild: bool,
-    placeholder: Label,
-    render_pool: Arc<PlotRenderPool>,
+    placeholder:   Label,
+    render_pool:   Arc<PlotRenderPool>,
 }
 
 impl DepthScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            render_pool: Arc::new(PlotRenderPool::new()),
+            placeholder:   Label::new(""),
+            render_pool:   Arc::new(PlotRenderPool::new()),
         }
     }
 }
 
 impl Screen for DepthScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let gpu = cx
-            .app
-            .gpu_resources()
-            .expect("GpuResources not available")
-            .clone();
+        let gpu = cx.app.gpu_resources().expect("GpuResources not available").clone();
 
         // Candle data
         let candles = generate_mock_candles(500, 100.0, 60.0);
-        let last_price = candles
-            .last()
-            .map(|c| (c.body_top + c.body_bottom) / 2.0)
-            .unwrap_or(100.0);
+        let last_price = candles.last().map(|c| (c.body_top + c.body_bottom) / 2.0).unwrap_or(100.0);
 
         // Book data around last price
         let (bid_side, ask_side) = generate_mock_book(last_price, 0.01, 50);
@@ -147,28 +136,19 @@ impl Screen for DepthScreen {
 
         // Shared Y axis
         let y_lo = candles.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
-        let y_hi = candles
-            .iter()
-            .map(|c| c.high)
-            .fold(f64::NEG_INFINITY, f64::max);
+        let y_hi = candles.iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
         let y_pad = (y_hi - y_lo) * 0.15;
         let shared_y = Arc::new(Mutex::new(AxisAuthority::new(y_lo - y_pad, y_hi + y_pad)));
         let shared_probe = Arc::new(Mutex::new(Probe::new()));
 
         // Horizontal split: 80% candles, 20% depth
-        let outer = cx.mount_child(Box::new(
-            SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.8),
-        ));
+        let outer = cx.mount_child(Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.8)));
         let tree = &mut cx.tree;
 
         // Left: Candle chart
         let visible_count = 100usize;
         let n = candles.len();
-        let start = if n > visible_count {
-            n - visible_count
-        } else {
-            0
-        };
+        let start = if n > visible_count { n - visible_count } else { 0 };
         let x_min = candles[start].x_open;
         let x_max = candles.last().unwrap().x_close + 60.0 * 2.0;
         let mut vs = ViewState::new(x_min, x_max, y_lo - y_pad, y_hi + y_pad);
@@ -187,11 +167,7 @@ impl Screen for DepthScreen {
                 let total_mins = (val / 60.0) as i64;
                 let hours = total_mins / 60;
                 let mins = total_mins % 60;
-                if hours > 0 {
-                    format!("{}h{:02}", hours, mins)
-                } else {
-                    format!("{}m", mins)
-                }
+                if hours > 0 { format!("{}h{:02}", hours, mins) } else { format!("{}m", mins) }
             })),
             ..LabelConfig::default()
         };
@@ -218,22 +194,13 @@ impl Screen for DepthScreen {
             .with_shared_y(shared_y)
             .with_probe(shared_probe)
             .add_series(Box::new(depth))
-            .with_view_state(ViewState::new(
-                -max_qty * 1.1,
-                max_qty * 1.1,
-                y_lo - y_pad,
-                y_hi + y_pad,
-            ))
+            .with_view_state(ViewState::new(-max_qty * 1.1, max_qty * 1.1, y_lo - y_pad, y_hi + y_pad))
             .without_labels()
             .with_title("Depth");
 
         let depth_node = tree.add_child(outer, Box::new(depth_plot), None, 1);
 
-        replace_widget!(
-            tree,
-            outer,
-            SplitPane::horizontal(candle_node, depth_node).initial_ratio(0.8)
-        );
+        replace_widget!(tree, outer, SplitPane::horizontal(candle_node, depth_node).initial_ratio(0.8));
 
         &mut self.placeholder
     }

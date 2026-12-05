@@ -1,11 +1,10 @@
-use halcyon::compositor::Compositor;
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator,
-};
-use halcyon::model::navigation_host::{
-    GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent,
-    NavigationNodeId, NavigationState,
+use halcyon::{
+    compositor::Compositor,
+    core::{
+        math::RectF,
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator},
+    },
+    model::navigation_host::{GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent, NavigationNodeId, NavigationState},
 };
 use std::any::Any;
 
@@ -70,12 +69,7 @@ fn deny_guard_zero_compositor_mutation() {
     let mut host = NavigationHost::new(nid(1));
     host.set_guard(Box::new(DenyAllGuard));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     let count_before = compositor.surface_count();
     let node_before = orch.current_node();
 
@@ -94,12 +88,7 @@ fn allow_navigate_to_creates_compositor_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     assert_eq!(compositor.surface_count(), 1); // root
 
     let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
@@ -116,12 +105,7 @@ fn navigate_back_destroys_correct_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     // Navigate to node 2, then node 3
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
@@ -149,12 +133,7 @@ fn replacewith_redirect_no_ghost_surfaces() {
         target: nid(10),
     }));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let result = orch.dispatch(NavigationIntent::NavigateTo(nid(5).into()), &mut compositor);
 

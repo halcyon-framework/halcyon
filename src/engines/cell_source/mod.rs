@@ -27,11 +27,11 @@
 // Cell is the read-hot path: every paint pass calls `cell()` per visible
 // row × per visible column. Cell must stay cheap.
 
-use crate::core::paint::Color;
-use crate::core::scene::linear_to_srgb;
-use crate::core::widget::Widget;
-use crate::model::tabular::column::ColumnId;
-use crate::runtime::actions::Shortcut;
+use crate::{
+    core::{paint::Color, scene::linear_to_srgb, widget::Widget},
+    model::tabular::column::ColumnId,
+    runtime::actions::Shortcut,
+};
 
 // ----------------------------------------------------------------------------
 // Severity — semantic role for `PropertyValue::Badge`.
@@ -93,10 +93,7 @@ pub enum PropertyValue {
     /// may render their own affordance.
     Bool(bool),
     /// Choice from fixed options. Mounts ComboBox (SPEC-HAL-201–206).
-    Choice {
-        selected: usize,
-        options: Vec<String>,
-    },
+    Choice { selected: usize, options: Vec<String> },
     /// Color value. Mounts ColorPickerField (SPEC-HAL-272).
     Color(Color),
     /// Key binding. Mounts KeybindEditor (SPEC-HAL-329). Carries the
@@ -139,9 +136,7 @@ impl PropertyValue {
                     "No".to_string()
                 }
             }
-            PropertyValue::Choice { selected, options } => {
-                options.get(*selected).cloned().unwrap_or_default()
-            }
+            PropertyValue::Choice { selected, options } => options.get(*selected).cloned().unwrap_or_default(),
             PropertyValue::Color(c) => {
                 // Color stores linear RGB internally; convert to sRGB for hex.
                 let r = linear_to_srgb(c.r);
@@ -168,10 +163,7 @@ impl PropertyValue {
     /// `Cell.editable` flag, and consumer permission gating layers on top
     /// of that (e.g., PE's §13 permission_check).
     pub fn is_editable(&self) -> bool {
-        !matches!(
-            self,
-            PropertyValue::ReadOnly(_) | PropertyValue::Badge(_, _)
-        )
+        !matches!(self, PropertyValue::ReadOnly(_) | PropertyValue::Badge(_, _))
     }
 }
 
@@ -189,7 +181,7 @@ impl PropertyValue {
 #[derive(Debug, Clone)]
 pub struct Cell {
     /// Cell value.
-    pub value: PropertyValue,
+    pub value:    PropertyValue,
     /// Per-cell editability. The CONSUMER computes this — typically the
     /// column's default editability AND'd with any row-level or cell-level
     /// overrides (e.g., calculated cells are non-editable; locked rows are
@@ -205,10 +197,7 @@ impl Cell {
 
     /// Convenience constructor: a read-only cell.
     pub fn read_only(value: PropertyValue) -> Self {
-        Self {
-            value,
-            editable: false,
-        }
+        Self { value, editable: false }
     }
 }
 
@@ -248,13 +237,13 @@ pub enum RowArchetype {
 /// Query passed to `CellSource::permission_check`. Identifies the cell or
 /// row being acted on and the action being attempted.
 pub struct PermissionQuery {
-    pub row_id: u64,
+    pub row_id:       u64,
     /// `None` when the action is row-wide (Focus, Select, Tree).
     /// `Some(idx)` when the action is cell-specific (Edit, Activate),
     /// where `idx` is the column's index in the consumer widget's
     /// registered display order.
     pub column_index: Option<usize>,
-    pub action: PermissionAction,
+    pub action:       PermissionAction,
 }
 
 /// Action being checked. `#[non_exhaustive]` so the action set can widen
@@ -322,12 +311,7 @@ pub trait CellSource {
 
     /// Validate a candidate value before commit. Returns `Ok(())` if valid,
     /// `Err(msg)` if invalid. Default: always valid.
-    fn validate(
-        &self,
-        _row_id: u64,
-        _column_id: ColumnId,
-        _candidate: &PropertyValue,
-    ) -> Result<(), String> {
+    fn validate(&self, _row_id: u64, _column_id: ColumnId, _candidate: &PropertyValue) -> Result<(), String> {
         Ok(())
     }
 
@@ -380,21 +364,21 @@ pub enum AdvanceDirection {
 #[derive(Debug, Clone)]
 pub struct ComboBoxCellEditorSpec {
     pub current_value: String,
-    pub options: Vec<(String, String)>,
+    pub options:       Vec<(String, String)>,
 }
 
 /// Prepared display facts for a typed date/time cell; never part of its value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DateTimeCellPresentation {
-    pub caption: String,
+    pub caption:  String,
     pub severity: Severity,
-    pub subdued: bool,
+    pub subdued:  bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DateTimeCellEditorSpec {
     pub current_value: crate::model::date_time::DateTimeSelection,
-    pub presentation: Option<DateTimeCellPresentation>,
+    pub presentation:  Option<DateTimeCellPresentation>,
 }
 
 // ----------------------------------------------------------------------------
@@ -429,22 +413,11 @@ pub trait CellEditorFactory {
         None
     }
 
-    fn create_bool_editor(
-        &self,
-        checked: bool,
-        disabled: bool,
-        cell_key: (u64, ColumnId),
-        on_toggle: Box<dyn Fn(bool)>,
-    ) -> Box<dyn Widget>;
+    fn create_bool_editor(&self, checked: bool, disabled: bool, cell_key: (u64, ColumnId), on_toggle: Box<dyn Fn(bool)>) -> Box<dyn Widget>;
 
     fn sync_bool_editor(&self, widget: &mut dyn Widget, checked: bool, disabled: bool);
 
-    fn create_combo_box_editor(
-        &self,
-        spec: &ComboBoxCellEditorSpec,
-        cell_key: (u64, ColumnId),
-        on_commit: Box<dyn Fn(String)>,
-    ) -> Box<dyn Widget>;
+    fn create_combo_box_editor(&self, spec: &ComboBoxCellEditorSpec, cell_key: (u64, ColumnId), on_commit: Box<dyn Fn(String)>) -> Box<dyn Widget>;
 
     fn sync_combo_box_editor(
         &self,
@@ -453,10 +426,5 @@ pub trait CellEditorFactory {
         spec: ComboBoxCellEditorSpec,
     ) -> crate::core::composite_text_edit::CompositeEditReply;
 
-    fn create_editor(
-        &self,
-        value: &PropertyValue,
-        cell_key: (u64, ColumnId),
-        on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-    ) -> Box<dyn Widget>;
+    fn create_editor(&self, value: &PropertyValue, cell_key: (u64, ColumnId), on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> Box<dyn Widget>;
 }

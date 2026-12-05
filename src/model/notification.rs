@@ -28,12 +28,12 @@ pub struct NotificationAction {
 
 #[derive(Debug, Clone)]
 pub struct NotificationEntry {
-    pub id: NotificationId,
-    pub level: NotificationLevel,
-    pub title: Option<String>,
-    pub message: String,
+    pub id:           NotificationId,
+    pub level:        NotificationLevel,
+    pub title:        Option<String>,
+    pub message:      String,
     pub timestamp_ms: u64,
-    pub action: Option<NotificationAction>,
+    pub action:       Option<NotificationAction>,
 }
 
 // ============================================================================
@@ -52,7 +52,7 @@ pub struct NotificationHandle {
 pub const DEFAULT_CAPACITY: usize = 256;
 
 pub struct NotificationManager {
-    log: Series<NotificationEntry>,
+    log:     Series<NotificationEntry>,
     next_id: u64,
 }
 
@@ -63,7 +63,7 @@ impl NotificationManager {
 
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            log: Series::new(capacity),
+            log:     Series::new(capacity),
             next_id: 0,
         }
     }
@@ -98,8 +98,7 @@ impl NotificationManager {
     pub fn remove(&mut self, id: NotificationId) {
         // Series does not support arbitrary removal; rebuild without the entry.
         // This is an infrequent operation — allocation cost is acceptable.
-        let mut retained: Vec<NotificationEntry> =
-            self.log.iter().filter(|e| e.id != id).cloned().collect();
+        let mut retained: Vec<NotificationEntry> = self.log.iter().filter(|e| e.id != id).cloned().collect();
         // iter() is newest-first; re-push in oldest-first order to preserve ring semantics.
         retained.reverse();
         let cap = self.log.capacity();

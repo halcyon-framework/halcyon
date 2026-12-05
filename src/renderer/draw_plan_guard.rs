@@ -32,14 +32,20 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::compositor::MultiSurfaceContract;
-    use crate::core::math::RectF;
-    use crate::core::scene::{Color, SceneGraph};
-    use crate::renderer::batcher::{DrawBatch, FlatPrimitive};
-    use crate::renderer::draw_plan::DrawPlan;
-    use crate::renderer::draw_plan_builder::DrawPlanBuilder;
-    use crate::renderer::mesh_cache::MeshCache;
-    use crate::renderer::path::PathDraw;
+    use crate::{
+        compositor::MultiSurfaceContract,
+        core::{
+            math::RectF,
+            scene::{Color, SceneGraph},
+        },
+        renderer::{
+            batcher::{DrawBatch, FlatPrimitive},
+            draw_plan::DrawPlan,
+            draw_plan_builder::DrawPlanBuilder,
+            mesh_cache::MeshCache,
+            path::PathDraw,
+        },
+    };
 
     // ========================================================================
     // DrawPlan ABI Freeze (compile-time field enumeration)
@@ -63,20 +69,13 @@ mod tests {
         let scene = SceneGraph::new();
         // SPEC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan = builder
-            .build_multi(
-                &surface_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| 1.0,
-                0,
-            )
+            .build_multi(&surface_scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
             .expect("scene must satisfy DrawPlan Build admission");
 
         // SPEC-HAL-163: Exhaustive destructuring - compile fails if fields added/removed
@@ -102,11 +101,7 @@ mod tests {
         // - Color (16 bytes)
         // - SurfaceStackSnapshot (~24 bytes) - MANDATORY per SPEC-HAL-081B
         // Allow generous headroom
-        assert!(
-            size <= 256,
-            "DrawPlan size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 256, "DrawPlan size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Verify DrawPlan is Clone + Send + Sync + 'static.
@@ -151,8 +146,7 @@ mod tests {
 
         // build_multi() with surfaces - mandatory path per SPEC-HAL-081B
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let snapshot = compositor.snapshot_multi();
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
@@ -218,11 +212,7 @@ mod tests {
         // - wgpu::Color (32 bytes)
         // - SurfaceStackSnapshot (~24 bytes, SPEC-HAL-081A)
         // Allow generous headroom for platform variation
-        assert!(
-            size <= 512,
-            "CompiledDrawPlan size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 512, "CompiledDrawPlan size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     // ========================================================================
@@ -247,20 +237,13 @@ mod tests {
         let scene = SceneGraph::new();
         // SPEC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan: DrawPlan<MultiSurfaceContract> = builder
-            .build_multi(
-                &surface_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| 1.0,
-                0,
-            )
+            .build_multi(&surface_scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
             .expect("scene must satisfy DrawPlan Build admission");
 
         // DrawPlan can be passed to compile phase (by value)
@@ -283,20 +266,13 @@ mod tests {
         let scene = SceneGraph::new();
         // SPEC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan = builder
-            .build_multi(
-                &surface_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| 1.0,
-                0,
-            )
+            .build_multi(&surface_scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
             .expect("scene must satisfy DrawPlan Build admission");
 
         // SPEC-HAL-163: Access per-surface data to verify CPU types

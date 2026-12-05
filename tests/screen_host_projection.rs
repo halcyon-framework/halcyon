@@ -2,13 +2,15 @@
 // Integration tests proving ScreenHost is a pure, pull-only consumer of projection data.
 // Navigation state changes are invisible to ScreenHost until an explicit projection pull.
 
-use halcyon::compositor::{Compositor, NavigationFrameProjection, NavigationProjectionContext};
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator,
+use halcyon::{
+    compositor::{Compositor, NavigationFrameProjection, NavigationProjectionContext},
+    core::{
+        math::RectF,
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator},
+    },
+    model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId},
+    widgets::screen_host::ScreenHost,
 };
-use halcyon::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
-use halcyon::widgets::screen_host::ScreenHost;
 
 fn nid(id: u32) -> NavigationNodeId {
     NavigationNodeId(id)
@@ -29,7 +31,7 @@ fn pull(orch: &NavigationSurfaceOrchestrator, compositor: &Compositor, sh: &mut 
         compositor.identity(),
         vec![NavigationProjectionContext {
             navigation_surfaces: proj.navigation_surfaces,
-            active_surface: proj.active_surface,
+            active_surface:      proj.active_surface,
         }],
         Vec::new(),
         None,
@@ -43,19 +45,12 @@ fn pull(orch: &NavigationSurfaceOrchestrator, compositor: &Compositor, sh: &mut 
 fn nav_change_invisible_until_pull() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     let mut sh = ScreenHost::new();
 
     // Initial pull: single root surface
     pull(&orch, &compositor, &mut sh);
-    let initial_nav_count = sh.projected_view().unwrap().navigation_contexts[0]
-        .navigation_surfaces
-        .len();
+    let initial_nav_count = sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len();
     let initial_active = sh.projected_view().unwrap().navigation_contexts[0].active_surface;
     assert_eq!(initial_nav_count, 1);
 
@@ -63,31 +58,15 @@ fn nav_change_invisible_until_pull() {
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     // ScreenHost still shows old state (single surface, same active)
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        initial_nav_count
-    );
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0].active_surface,
-        initial_active
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), initial_nav_count);
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].active_surface, initial_active);
 
     // NOW pull
     pull(&orch, &compositor, &mut sh);
 
     // ScreenHost now shows new state (two surfaces, different active)
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        2
-    );
-    assert_ne!(
-        sh.projected_view().unwrap().navigation_contexts[0].active_surface,
-        initial_active
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), 2);
+    assert_ne!(sh.projected_view().unwrap().navigation_contexts[0].active_surface, initial_active);
 }
 
 // 2. Two frames with no navigation mutation produce identical render input
@@ -95,12 +74,7 @@ fn nav_change_invisible_until_pull() {
 fn two_pulls_without_mutation_produce_identical_input() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     let mut sh = ScreenHost::new();
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
@@ -145,46 +119,26 @@ fn starts_with_no_projected_view() {
 fn pull_replaces_previous_view() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     let mut sh = ScreenHost::new();
 
     // First pull: single root
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        1
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), 1);
 
     // Navigate forward
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     // Second pull: root + child
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        2
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), 2);
 
     // Navigate back
     orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // Third pull: back to single root
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        1
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), 1);
 }
 
 // 5. Resolved context grouping and within-context order are retained.
@@ -192,12 +146,7 @@ fn pull_replaces_previous_view() {
 fn rendering_contract_fields_present() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     let mut sh = ScreenHost::new();
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
@@ -207,10 +156,7 @@ fn rendering_contract_fields_present() {
 
     // navigation_surfaces: ordered descriptors with IDs
     assert_eq!(view.navigation_contexts[0].navigation_surfaces.len(), 2);
-    assert_ne!(
-        view.navigation_contexts[0].navigation_surfaces[0].id,
-        view.navigation_contexts[0].navigation_surfaces[1].id
-    );
+    assert_ne!(view.navigation_contexts[0].navigation_surfaces[0].id, view.navigation_contexts[0].navigation_surfaces[1].id);
     assert!(view.focused_surface.is_none());
 }
 
@@ -219,12 +165,7 @@ fn rendering_contract_fields_present() {
 fn multiple_navigations_between_pulls() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
     let mut sh = ScreenHost::new();
 
     // Initial pull
@@ -236,19 +177,9 @@ fn multiple_navigations_between_pulls() {
     orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // ScreenHost still shows initial state (1 surface)
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        1
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), 1);
 
     // Pull captures final state: root(1) + node(2)
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(
-        sh.projected_view().unwrap().navigation_contexts[0]
-            .navigation_surfaces
-            .len(),
-        2
-    );
+    assert_eq!(sh.projected_view().unwrap().navigation_contexts[0].navigation_surfaces.len(), 2);
 }

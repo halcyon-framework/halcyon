@@ -23,26 +23,21 @@ pub(super) fn v3_outsets(scale: f32) -> Option<[f32; 4]> {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct StaticSdfMaterial {
-    half_size: [f32; 2],
-    center: [f32; 2],
+    half_size:               [f32; 2],
+    center:                  [f32; 2],
     pixels_per_logical_unit: f32,
-    radius: f32,
-    hover_progress: f32,
-    press_progress: f32,
-    base_linear: [f32; 4],
-    light_linear: [f32; 4],
-    shadow: [f32; 4],
+    radius:                  f32,
+    hover_progress:          f32,
+    press_progress:          f32,
+    base_linear:             [f32; 4],
+    light_linear:            [f32; 4],
+    shadow:                  [f32; 4],
 }
 
 impl StaticSdfMaterial {
     /// Face position/extent must come from the owner's admitted F/E mapping.
     /// This source does not allocate layout or select a target/clip.
-    pub(super) fn resting(
-        dark: bool,
-        scale: f32,
-        half_size: [f32; 2],
-        center: [f32; 2],
-    ) -> Result<Self, &'static str> {
+    pub(super) fn resting(dark: bool, scale: f32, half_size: [f32; 2], center: [f32; 2]) -> Result<Self, &'static str> {
         let (hex, deltas, opacity) = if dark {
             (0x3F3F3F, [0.025, 0.015, 0.045, 0.040], 0.18)
         } else {
@@ -94,20 +89,10 @@ impl StaticSdfMaterial {
     }
 
     /// Separate V2 endpoints, keeping the P6 resting constructor and ABI intact.
-    pub(super) fn v2(
-        dark: bool,
-        scale: f32,
-        half_size: [f32; 2],
-        center: [f32; 2],
-        pressed: bool,
-    ) -> Result<Self, &'static str> {
+    pub(super) fn v2(dark: bool, scale: f32, half_size: [f32; 2], center: [f32; 2], pressed: bool) -> Result<Self, &'static str> {
         let mut material = Self::resting(dark, scale, half_size, center)?;
         let srgb: f32 = if dark { 63.0 / 255.0 } else { 229.0 / 255.0 };
-        let deltas: [f32; 4] = if dark {
-            [0.030, 0.020, 0.070, 0.065]
-        } else {
-            [0.025, 0.020, 0.060, 0.085]
-        };
+        let deltas: [f32; 4] = if dark { [0.030, 0.020, 0.070, 0.065] } else { [0.025, 0.020, 0.060, 0.085] };
         let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
         material.light_linear = [
             linear((srgb + deltas[0]).min(1.0)) - material.base_linear[0],
@@ -125,13 +110,7 @@ impl StaticSdfMaterial {
     }
 
     /// Separate reference-E profile; the V1/V2 constructors remain reproducible.
-    pub(super) fn v3(
-        dark: bool,
-        scale: f32,
-        half_size: [f32; 2],
-        center: [f32; 2],
-        pressed: bool,
-    ) -> Result<Self, &'static str> {
+    pub(super) fn v3(dark: bool, scale: f32, half_size: [f32; 2], center: [f32; 2], pressed: bool) -> Result<Self, &'static str> {
         let mut material = Self::resting(dark, scale, half_size, center)?;
         let base = if dark {
             let srgb = 72.0 / 255.0;
@@ -161,8 +140,8 @@ impl StaticSdfMaterial {
 }
 
 pub(super) struct StaticSdfPipelines {
-    pub(super) shadow: wgpu::RenderPipeline,
-    pub(super) face: wgpu::RenderPipeline,
+    pub(super) shadow:   wgpu::RenderPipeline,
+    pub(super) face:     wgpu::RenderPipeline,
     pub(super) bindings: wgpu::BindGroupLayout,
 }
 
@@ -180,8 +159,7 @@ impl StaticSdfPipelines {
     }
 
     fn from_source(gpu: &GpuResources, source: &str) -> Self {
-        let (shader, bindings, layout) =
-            material_shader_layout(gpu, source, "admitted private static 4E source");
+        let (shader, bindings, layout) = material_shader_layout(gpu, source, "admitted private static 4E source");
         Self {
             shadow: pipeline(gpu, &shader, &layout, "fs_shadow"),
             face: pipeline(gpu, &shader, &layout, "fs_face"),
@@ -190,101 +168,73 @@ impl StaticSdfPipelines {
     }
 }
 
-pub(super) fn material_shader_layout(
-    gpu: &GpuResources,
-    source: &str,
-    label: &str,
-) -> (
-    wgpu::ShaderModule,
-    wgpu::BindGroupLayout,
-    wgpu::PipelineLayout,
-) {
-    let shader = gpu
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-    let bindings = gpu
-        .device
-        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Button SDF material parameters"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-    let layout = gpu
-        .device
-        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Button SDF private pipeline layout"),
-            bind_group_layouts: &[Some(&bindings)],
-            immediate_size: 0,
-        });
+pub(super) fn material_shader_layout(gpu: &GpuResources, source: &str, label: &str) -> (wgpu::ShaderModule, wgpu::BindGroupLayout, wgpu::PipelineLayout) {
+    let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label:  Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let bindings = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label:   Some("Button SDF material parameters"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding:    0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty:         wgpu::BindingType::Buffer {
+                ty:                 wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size:   None,
+            },
+            count:      None,
+        }],
+    });
+    let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label:              Some("Button SDF private pipeline layout"),
+        bind_group_layouts: &[Some(&bindings)],
+        immediate_size:     0,
+    });
     (shader, bindings, layout)
 }
 
-pub(super) fn pipeline(
-    gpu: &GpuResources,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    entry: &str,
-) -> wgpu::RenderPipeline {
-    gpu.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(entry),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some(entry),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: gpu.format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        })
+pub(super) fn pipeline(gpu: &GpuResources, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, entry: &str) -> wgpu::RenderPipeline {
+    gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label:          Some(entry),
+        layout:         Some(layout),
+        vertex:         wgpu::VertexState {
+            module:              shader,
+            entry_point:         Some("vs_main"),
+            buffers:             &[],
+            compilation_options: Default::default(),
+        },
+        fragment:       Some(wgpu::FragmentState {
+            module:              shader,
+            entry_point:         Some(entry),
+            targets:             &[Some(wgpu::ColorTargetState {
+                format:     gpu.format,
+                blend:      Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive:      Default::default(),
+        depth_stencil:  None,
+        multisample:    Default::default(),
+        multiview_mask: None,
+        cache:          None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::wgpu_renderer::WgpuRenderer;
-    use super::*;
+    use super::{super::wgpu_renderer::WgpuRenderer, *};
     use wgpu::util::DeviceExt;
 
     #[test]
     fn static_sdf_source_preserves_abi_and_compiles() {
         assert_eq!(SHADER, include_str!("../tests/shaders/button_4e_sdf.wgsl"));
         let module = naga::front::wgsl::parse_str(SHADER).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .unwrap();
-        let (_, ty) = module
-            .types
-            .iter()
-            .find(|(_, ty)| ty.name.as_deref() == Some("Material"))
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
             .unwrap();
+        let (_, ty) = module.types.iter().find(|(_, ty)| ty.name.as_deref() == Some("Material")).unwrap();
         let naga::TypeInner::Struct { members, span } = &ty.inner else {
             panic!("selected shader Material must remain a struct");
         };
@@ -300,41 +250,29 @@ mod tests {
             std::mem::offset_of!(StaticSdfMaterial, light_linear),
             std::mem::offset_of!(StaticSdfMaterial, shadow),
         ];
-        assert_eq!(
-            members
-                .iter()
-                .map(|member| member.offset as usize)
-                .collect::<Vec<_>>(),
-            offsets
-        );
+        assert_eq!(members.iter().map(|member| member.offset as usize).collect::<Vec<_>>(), offsets);
         let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("headless GPU");
         let gpu = renderer.gpu_resources();
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipelines = StaticSdfPipelines::new(&gpu);
         for dark in [false, true] {
             for scale in [1.0, 2.0] {
-                let material =
-                    StaticSdfMaterial::resting(dark, scale, [60.0, 15.0], [80.0, 30.0]).unwrap();
-                let uniform = gpu
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("validated static 4E ABI"),
-                        contents: material.as_bytes(),
-                        usage: wgpu::BufferUsages::UNIFORM,
-                    });
+                let material = StaticSdfMaterial::resting(dark, scale, [60.0, 15.0], [80.0, 30.0]).unwrap();
+                let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("validated static 4E ABI"),
+                    contents: material.as_bytes(),
+                    usage:    wgpu::BufferUsages::UNIFORM,
+                });
                 let _group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("static 4E ABI proof"),
-                    layout: &pipelines.bindings,
+                    label:   Some("static 4E ABI proof"),
+                    layout:  &pipelines.bindings,
                     entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
+                        binding:  0,
                         resource: uniform.as_entire_binding(),
                     }],
                 });
             }
         }
-        assert!(
-            pollster::block_on(validation_scope.pop()).is_none(),
-            "promoted static shader pipelines and ABI must validate"
-        );
+        assert!(pollster::block_on(validation_scope.pop()).is_none(), "promoted static shader pipelines and ABI must validate");
     }
 }

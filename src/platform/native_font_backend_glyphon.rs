@@ -5,21 +5,24 @@
 //!
 //! Used as fallback for unsupported platforms and during migration.
 
-use crate::core::text_engine::TextMetrics;
-use crate::platform::font_loader::load_inter_font;
-use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
-use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
-use glyphon::fontdb;
-use glyphon::{FontSystem, SwashCache};
+use crate::{
+    core::text_engine::TextMetrics,
+    platform::{
+        font_loader::load_inter_font,
+        native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend},
+    },
+    renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
+};
+use glyphon::{FontSystem, SwashCache, fontdb};
 
 /// Glyphon-based implementation of `NativeFontBackend`.
 ///
 /// Provides compatibility fallback using glyphon for shaping and swash for rasterization.
 pub struct GlyphonBackend {
-    font_system: FontSystem,
-    swash_cache: SwashCache,
+    font_system:   FontSystem,
+    swash_cache:   SwashCache,
     /// Cached raw font data for metric extraction
-    font_data: Option<Vec<u8>>,
+    font_data:     Option<Vec<u8>>,
     admitted_face: Option<(u64, fontdb::ID)>,
 }
 
@@ -90,9 +93,9 @@ impl GlyphonBackend {
 
         // Fallback synthetic metrics (logical units)
         TextMetrics {
-            ascent: font_size * 0.8,
-            descent: font_size * 0.2,
-            line_gap: font_size * 0.05,
+            ascent:      font_size * 0.8,
+            descent:     font_size * 0.2,
+            line_gap:    font_size * 0.05,
             line_height: font_size * 1.25,
         }
     }
@@ -105,30 +108,14 @@ impl GlyphonBackend {
     /// Rasterize a glyph using the font_id from shaping.
     ///
     /// This is called internally by `rasterize_glyph` after extracting the font_id.
-    fn rasterize_glyph_internal(
-        &mut self,
-        glyph_id: u32,
-        font_id: fontdb::ID,
-        physical_size: f32,
-    ) -> Option<(Vec<u8>, GlyphMetrics)> {
+    fn rasterize_glyph_internal(&mut self, glyph_id: u32, font_id: fontdb::ID, physical_size: f32) -> Option<(Vec<u8>, GlyphMetrics)> {
         // Build cache key for swash
-        let weight = ttf_parser::Face::parse(self.font_data.as_deref()?, 0)
-            .ok()?
-            .weight()
-            .to_number();
-        let (cache_key, _, _) = glyphon::CacheKey::new(
-            font_id,
-            glyph_id as u16,
-            physical_size,
-            (0.0, 0.0),
-            glyphon::Weight(weight),
-            glyphon::cosmic_text::CacheKeyFlags::empty(),
-        );
+        let weight = ttf_parser::Face::parse(self.font_data.as_deref()?, 0).ok()?.weight().to_number();
+        let (cache_key, _, _) =
+            glyphon::CacheKey::new(font_id, glyph_id as u16, physical_size, (0.0, 0.0), glyphon::Weight(weight), glyphon::cosmic_text::CacheKeyFlags::empty());
 
         // Rasterize using swash cache
-        let image = self
-            .swash_cache
-            .get_image_uncached(&mut self.font_system, cache_key)?;
+        let image = self.swash_cache.get_image_uncached(&mut self.font_system, cache_key)?;
 
         let (width, height) = (image.placement.width as u32, image.placement.height as u32);
 
@@ -157,9 +144,7 @@ impl GlyphonBackend {
                 let units_per_em = face.units_per_em() as f32;
                 let scale = physical_size / units_per_em;
                 let glyph = ttf_parser::GlyphId(glyph_id as u16);
-                face.glyph_hor_advance(glyph)
-                    .map(|a| a as f32 * scale)
-                    .unwrap_or(physical_size * 0.5)
+                face.glyph_hor_advance(glyph).map(|a| a as f32 * scale).unwrap_or(physical_size * 0.5)
             } else {
                 physical_size * 0.5
             }
@@ -177,18 +162,10 @@ impl GlyphonBackend {
                 let gap = face.line_gap() as f32 * scale;
                 (asc, desc, asc - desc + gap)
             } else {
-                (
-                    physical_size * 0.8,
-                    physical_size * -0.2,
-                    physical_size * 1.25,
-                )
+                (physical_size * 0.8, physical_size * -0.2, physical_size * 1.25)
             }
         } else {
-            (
-                physical_size * 0.8,
-                physical_size * -0.2,
-                physical_size * 1.25,
-            )
+            (physical_size * 0.8, physical_size * -0.2, physical_size * 1.25)
         };
 
         let metrics = GlyphMetrics {
@@ -216,11 +193,7 @@ impl NativeFontBackend for GlyphonBackend {
     fn from_font_data(data: std::sync::Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
         ttf_parser::Face::parse(&data, 0).ok()?;
         let mut font_system = FontSystem::new();
-        let native_id = font_system
-            .db_mut()
-            .load_font_source(fontdb::Source::Binary(data.clone()))
-            .into_iter()
-            .next()?;
+        let native_id = font_system.db_mut().load_font_source(fontdb::Source::Binary(data.clone())).into_iter().next()?;
         Some(Self {
             font_system,
             swash_cache: SwashCache::new(),
@@ -250,8 +223,7 @@ impl NativeFontBackend for GlyphonBackend {
         let oversample = 2.0_f32;
         let physical_size = font_size * scale * oversample;
 
-        let (pixels, metrics) =
-            self.rasterize_glyph_internal(key.glyph_id, font_id, physical_size)?;
+        let (pixels, metrics) = self.rasterize_glyph_internal(key.glyph_id, font_id, physical_size)?;
 
         Some(GlyphBitmap {
             key: *key,

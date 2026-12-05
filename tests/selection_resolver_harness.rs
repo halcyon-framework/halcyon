@@ -1,6 +1,5 @@
 use halcyon::model::selection_resolver::{
-    CommitSource, CommittedValue, OptionEntry, OptionId, RejectionReason, ResolverDecision,
-    ResolverHandle, ResolverInput, SelectionResolver,
+    CommitSource, CommittedValue, OptionEntry, OptionId, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput, SelectionResolver,
 };
 
 /// A trivial deterministic resolver used as an oracle.
@@ -32,16 +31,10 @@ impl SelectionResolver for TestResolver {
                     None => return ResolverDecision::Reject(RejectionReason::EmptyInput),
                 };
 
-                let mut matches = input
-                    .options
-                    .iter()
-                    .filter(|opt| opt.label == text)
-                    .map(|opt| opt.id);
+                let mut matches = input.options.iter().filter(|opt| opt.label == text).map(|opt| opt.id);
 
                 match (matches.next(), matches.next()) {
-                    (Some(id), None) => {
-                        ResolverDecision::Commit(CommittedValue::ExistingOption(id))
-                    }
+                    (Some(id), None) => ResolverDecision::Commit(CommittedValue::ExistingOption(id)),
                     _ => ResolverDecision::Reject(RejectionReason::NoMatch),
                 }
             }
@@ -53,20 +46,14 @@ impl SelectionResolver for TestResolver {
 fn selection_commit_via_highlight() {
     let resolver = TestResolver::handle();
 
-    let options = vec![
-        (OptionId::from_raw(1), "One"),
-        (OptionId::from_raw(2), "Two"),
-    ];
-    let entries: Vec<OptionEntry<'_>> = options
-        .iter()
-        .map(|(id, label)| OptionEntry { id: *id, label })
-        .collect();
+    let options = vec![(OptionId::from_raw(1), "One"), (OptionId::from_raw(2), "Two")];
+    let entries: Vec<OptionEntry<'_>> = options.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect();
 
     let input = ResolverInput {
-        input_text: None,
+        input_text:     None,
         highlighted_id: Some(OptionId::from_raw(2)),
-        commit_source: CommitSource::Selection,
-        options: &entries,
+        commit_source:  CommitSource::Selection,
+        options:        &entries,
     };
 
     match resolver.resolve(&input) {
@@ -81,20 +68,14 @@ fn selection_commit_via_highlight() {
 fn input_confirm_exact_match() {
     let resolver = TestResolver::handle();
 
-    let options = vec![
-        (OptionId::from_raw(1), "Apple"),
-        (OptionId::from_raw(2), "Banana"),
-    ];
-    let entries: Vec<OptionEntry<'_>> = options
-        .iter()
-        .map(|(id, label)| OptionEntry { id: *id, label })
-        .collect();
+    let options = vec![(OptionId::from_raw(1), "Apple"), (OptionId::from_raw(2), "Banana")];
+    let entries: Vec<OptionEntry<'_>> = options.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect();
 
     let input = ResolverInput {
-        input_text: Some("Banana"),
+        input_text:     Some("Banana"),
         highlighted_id: None,
-        commit_source: CommitSource::InputConfirm,
-        options: &entries,
+        commit_source:  CommitSource::InputConfirm,
+        options:        &entries,
     };
 
     match resolver.resolve(&input) {
@@ -110,20 +91,14 @@ fn input_confirm_ambiguous_rejects() {
     let resolver = TestResolver::handle();
 
     let options = vec![(OptionId::from_raw(1), "X"), (OptionId::from_raw(2), "X")];
-    let entries: Vec<OptionEntry<'_>> = options
-        .iter()
-        .map(|(id, label)| OptionEntry { id: *id, label })
-        .collect();
+    let entries: Vec<OptionEntry<'_>> = options.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect();
 
     let input = ResolverInput {
-        input_text: Some("X"),
+        input_text:     Some("X"),
         highlighted_id: None,
-        commit_source: CommitSource::InputConfirm,
-        options: &entries,
+        commit_source:  CommitSource::InputConfirm,
+        options:        &entries,
     };
 
-    assert!(matches!(
-        resolver.resolve(&input),
-        ResolverDecision::Reject(_)
-    ));
+    assert!(matches!(resolver.resolve(&input), ResolverDecision::Reject(_)));
 }

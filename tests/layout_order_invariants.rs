@@ -2,20 +2,13 @@
 // Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 
-use halcyon::core::editing::TextCursor;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::widgets::text_layout_cache::TextLayoutCache;
+use halcyon::{core::editing::TextCursor, platform::font_manager_text_engine::FontManagerTextEngine, widgets::text_layout_cache::TextLayoutCache};
 use std::ops::Range;
 
 fn rebuild_layout(text: &str, width: f32) -> TextLayoutCache {
     let mut text_engine = FontManagerTextEngine::new();
     let mut cache = TextLayoutCache::default();
-    cache.rebuild(
-        text,
-        text.split('\n').count() as u64,
-        width,
-        &mut text_engine,
-    );
+    cache.rebuild(text, text.split('\n').count() as u64, width, &mut text_engine);
     cache
 }
 
@@ -32,11 +25,7 @@ fn collect_run_ranges(cache: &TextLayoutCache) -> Vec<Range<usize>> {
 }
 
 fn non_empty_ranges(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
-    ranges
-        .iter()
-        .filter(|range| !range.is_empty())
-        .cloned()
-        .collect()
+    ranges.iter().filter(|range| !range.is_empty()).cloned().collect()
 }
 
 fn assert_ranges_are_in_document_order(ranges: &[Range<usize>], text: &str) {
@@ -51,10 +40,7 @@ fn assert_ranges_are_in_document_order(ranges: &[Range<usize>], text: &str) {
     for pair in ranges.windows(2) {
         let previous = &pair[0];
         let current = &pair[1];
-        assert!(
-            current.start >= previous.end,
-            "layout ranges overlap or move backward: {previous:?} then {current:?}"
-        );
+        assert!(current.start >= previous.end, "layout ranges overlap or move backward: {previous:?} then {current:?}");
     }
 }
 
@@ -75,13 +61,7 @@ fn layout_lines_preserve_document_order() {
     let line_starts: Vec<usize> = cache
         .lines()
         .iter()
-        .filter_map(|line| {
-            line.runs
-                .iter()
-                .filter(|run| !run.range.is_empty())
-                .map(|run| run.range.start)
-                .min()
-        })
+        .filter_map(|line| line.runs.iter().filter(|run| !run.range.is_empty()).map(|run| run.range.start).min())
         .collect();
 
     assert_eq!(line_starts, vec![0, 6, 11]);
@@ -117,16 +97,6 @@ fn layout_rebuild_does_not_invalidate_cursor() {
     let after = rebuild_layout(text, 180.0);
 
     assert!(cursor.pos <= text.len());
-    assert!(
-        before
-            .boundaries()
-            .iter()
-            .any(|boundary| boundary.byte_start == cursor.pos)
-    );
-    assert!(
-        after
-            .boundaries()
-            .iter()
-            .any(|boundary| boundary.byte_start == cursor.pos)
-    );
+    assert!(before.boundaries().iter().any(|boundary| boundary.byte_start == cursor.pos));
+    assert!(after.boundaries().iter().any(|boundary| boundary.byte_start == cursor.pos));
 }

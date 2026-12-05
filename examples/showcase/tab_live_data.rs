@@ -1,36 +1,45 @@
 // Showcase - High-Frequency Data tab.
 
-use std::cell::{Cell as StdCell, RefCell};
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{
+    cell::{Cell as StdCell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
-use halcyon::core::text_selection::TextSelectionPolicy;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::engines::cell_source::{Cell as SourceCell, CellSource, PropertyValue, Severity};
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::section_header::SectionHeader;
-use halcyon::widgets::tabular_view::column::{Column as TreeColumn, ColumnModel};
-use halcyon::widgets::tabular_view::data_adapter::ColumnInvalidationScope;
-use halcyon::widgets::tree_view::TreeView;
-use halcyon::widgets::{
-    ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid, StatusGridCell, StatusGridMetric,
-    StatusGridWideRow,
+use halcyon::{
+    core::{
+        app::ScreenFrameContext,
+        layout::{Alignment, EdgeInsets, FlexParams},
+        text_selection::TextSelectionPolicy,
+        widget_tree::NodeId,
+    },
+    engines::{
+        cell_source::{Cell as SourceCell, CellSource, PropertyValue, Severity},
+        hierarchical::NodeMeta,
+    },
+    widgets::{
+        ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid, StatusGridCell, StatusGridMetric, StatusGridWideRow,
+        scroll_area::ScrollArea,
+        section_header::SectionHeader,
+        tabular_view::{
+            column::{Column as TreeColumn, ColumnModel},
+            data_adapter::ColumnInvalidationScope,
+        },
+        tree_view::TreeView,
+    },
 };
 
 use super::*;
 
 struct LiveTreeSource {
-    revision: Rc<StdCell<u64>>,
-    type_col_id: ColumnId,
-    rev_col_id: ColumnId,
-    load_col_id: ColumnId,
-    rate_col_id: ColumnId,
-    lag_col_id: ColumnId,
+    revision:     Rc<StdCell<u64>>,
+    type_col_id:  ColumnId,
+    rev_col_id:   ColumnId,
+    load_col_id:  ColumnId,
+    rate_col_id:  ColumnId,
+    lag_col_id:   ColumnId,
     state_col_id: ColumnId,
-    node_depths: HashMap<u64, u32>,
+    node_depths:  HashMap<u64, u32>,
 }
 
 impl LiveTreeSource {
@@ -44,10 +53,7 @@ impl LiveTreeSource {
         state_col_id: ColumnId,
         nodes: &[NodeMeta],
     ) -> Self {
-        let node_depths = nodes
-            .iter()
-            .map(|node| (node.node_id, node.depth))
-            .collect();
+        let node_depths = nodes.iter().map(|node| (node.node_id, node.depth)).collect();
         Self {
             revision,
             type_col_id,
@@ -62,9 +68,7 @@ impl LiveTreeSource {
 
     fn wave(&self, row_id: u64, column_salt: u64, scale: f64, offset: f64) -> f64 {
         let tick = self.revision.get();
-        let seed = row_id
-            .wrapping_mul(73)
-            .wrapping_add(column_salt.wrapping_mul(131));
+        let seed = row_id.wrapping_mul(73).wrapping_add(column_salt.wrapping_mul(131));
         let speed = 5 + seed % 19;
         let phase = (tick.wrapping_mul(speed).wrapping_add(seed * 29) % 360) as f64;
         let range = scale * (0.55 + (seed % 37) as f64 / 80.0);
@@ -77,57 +81,30 @@ impl CellSource for LiveTreeSource {
         let depth = *self.node_depths.get(&row_id)?;
         let tick = self.revision.get();
         if column_id == self.type_col_id {
-            return Some(SourceCell::read_only(PropertyValue::String(
-                live_tree_type(depth).to_string(),
-            )));
+            return Some(SourceCell::read_only(PropertyValue::String(live_tree_type(depth).to_string())));
         }
         if column_id == self.rev_col_id {
-            return Some(SourceCell::read_only(PropertyValue::String(format!(
-                "r{:03}",
-                tick.wrapping_add(row_id) % 1000
-            ))));
+            return Some(SourceCell::read_only(PropertyValue::String(format!("r{:03}", tick.wrapping_add(row_id) % 1000))));
         }
         if column_id == self.load_col_id {
-            return Some(SourceCell::read_only(PropertyValue::String(format!(
-                "{:.1}%",
-                self.wave(row_id, 1, 82.0, 8.0).min(99.9)
-            ))));
+            return Some(SourceCell::read_only(PropertyValue::String(format!("{:.1}%", self.wave(row_id, 1, 82.0, 8.0).min(99.9)))));
         }
         if column_id == self.rate_col_id {
-            return Some(SourceCell::read_only(PropertyValue::String(format!(
-                "{:.0}/s",
-                self.wave(row_id, 2, 2600.0, 120.0)
-            ))));
+            return Some(SourceCell::read_only(PropertyValue::String(format!("{:.0}/s", self.wave(row_id, 2, 2600.0, 120.0)))));
         }
         if column_id == self.lag_col_id {
-            let lag = if row_id % 5 == 0 {
-                self.wave(row_id, 3, 3.2, 0.2)
-            } else {
-                self.wave(row_id, 4, 140.0, 8.0)
-            };
-            let text = if row_id % 5 == 0 {
-                format!("{lag:.2}s")
-            } else {
-                format!("{lag:.1}ms")
-            };
+            let lag = if row_id % 5 == 0 { self.wave(row_id, 3, 3.2, 0.2) } else { self.wave(row_id, 4, 140.0, 8.0) };
+            let text = if row_id % 5 == 0 { format!("{lag:.2}s") } else { format!("{lag:.1}ms") };
             return Some(SourceCell::read_only(PropertyValue::String(text)));
         }
         if column_id == self.state_col_id {
             let (state, severity) = live_tree_state(row_id, tick);
-            return Some(SourceCell::read_only(PropertyValue::Badge(
-                state.to_string(),
-                severity,
-            )));
+            return Some(SourceCell::read_only(PropertyValue::Badge(state.to_string(), severity)));
         }
         None
     }
 
-    fn commit_cell(
-        &mut self,
-        _row_id: u64,
-        _column_id: ColumnId,
-        _new_value: PropertyValue,
-    ) -> bool {
+    fn commit_cell(&mut self, _row_id: u64, _column_id: ColumnId, _new_value: PropertyValue) -> bool {
         false
     }
 
@@ -157,37 +134,34 @@ fn live_tree_state(row_id: u64, tick: u64) -> (&'static str, Severity) {
 fn build_live_tree_topology() -> Vec<NodeMeta> {
     let mut nodes = Vec::with_capacity(17);
     nodes.push(NodeMeta {
-        node_id: 30_000,
+        node_id:      30_000,
         parent_index: None,
-        depth: 0,
+        depth:        0,
         has_children: true,
-        label: "market.session".to_string(),
+        label:        "market.session".to_string(),
     });
     let groups = [
         ("ingress", ["mdf.ny4.a", "mdf.ny4.b", "telemetry.eu"]),
         ("routing", ["orders.router", "book.delta", "replay.shadow"]),
-        (
-            "execution",
-            ["matcher.core", "journal.writer", "egress.bridge"],
-        ),
+        ("execution", ["matcher.core", "journal.writer", "egress.bridge"]),
         ("risk", ["risk.window", "sla.guard", "alerts.filter"]),
     ];
     for (group_index, (group, lanes)) in groups.iter().enumerate() {
         let parent_index = nodes.len();
         nodes.push(NodeMeta {
-            node_id: 30_100 + group_index as u64,
+            node_id:      30_100 + group_index as u64,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: true,
-            label: (*group).to_string(),
+            label:        (*group).to_string(),
         });
         for (lane_index, lane) in lanes.iter().enumerate() {
             nodes.push(NodeMeta {
-                node_id: 31_000 + group_index as u64 * 16 + lane_index as u64,
+                node_id:      31_000 + group_index as u64 * 16 + lane_index as u64,
                 parent_index: Some(parent_index),
-                depth: 2,
+                depth:        2,
                 has_children: false,
-                label: (*lane).to_string(),
+                label:        (*lane).to_string(),
             });
         }
     }
@@ -196,50 +170,43 @@ fn build_live_tree_topology() -> Vec<NodeMeta> {
 
 #[derive(Debug, Clone)]
 struct LiveDataRow {
-    row_id: RowId,
-    lane: &'static str,
-    value: String,
-    rate: String,
+    row_id:  RowId,
+    lane:    &'static str,
+    value:   String,
+    rate:    String,
     latency: String,
-    state: &'static str,
+    state:   &'static str,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct LiveDataColumns {
-    lane: ColumnId,
-    value: ColumnId,
-    rate: ColumnId,
+    lane:    ColumnId,
+    value:   ColumnId,
+    rate:    ColumnId,
     latency: ColumnId,
-    state: ColumnId,
+    state:   ColumnId,
 }
 
 struct LiveDataSource {
-    rows: Vec<LiveDataRow>,
+    rows:    Vec<LiveDataRow>,
     row_ids: Vec<RowId>,
     columns: Option<LiveDataColumns>,
-    events: Vec<DataInvalidationEvent>,
+    events:  Vec<DataInvalidationEvent>,
 }
 
 impl LiveDataSource {
     fn new(engine: &DataEngine, frame: u64) -> Self {
         let mut source = Self {
-            rows: Vec::new(),
+            rows:    Vec::new(),
             row_ids: (0..18).map(|i| RowId::from_raw(10_000 + i)).collect(),
             columns: None,
-            events: Vec::new(),
+            events:  Vec::new(),
         };
         source.recompute(engine, frame);
         source
     }
 
-    fn set_columns(
-        &mut self,
-        lane: ColumnId,
-        value: ColumnId,
-        rate: ColumnId,
-        latency: ColumnId,
-        state: ColumnId,
-    ) {
+    fn set_columns(&mut self, lane: ColumnId, value: ColumnId, rate: ColumnId, latency: ColumnId, state: ColumnId) {
         self.columns = Some(LiveDataColumns {
             lane,
             value,
@@ -252,7 +219,7 @@ impl LiveDataSource {
     fn update_from_engine(&mut self, engine: &DataEngine, frame: u64) {
         self.recompute(engine, frame);
         self.events.push(DataInvalidationEvent::CellsInvalidated {
-            rows: self.row_ids.clone(),
+            rows:    self.row_ids.clone(),
             columns: ColumnInvalidationScope::All,
         });
     }
@@ -260,132 +227,24 @@ impl LiveDataSource {
     fn recompute(&mut self, engine: &DataEngine, frame: u64) {
         let pulse = (frame % 97) as f64;
         let rows = [
-            (
-                "market.ingress",
-                engine.spark_a.value,
-                engine.spark_a.value * 2.0 + pulse,
-                engine.spark_b.value * 0.18,
-                "live",
-            ),
-            (
-                "orders.router",
-                engine.delta.value,
-                engine.spark_a.value * 1.4,
-                engine.spark_b.value * 0.21,
-                "nominal",
-            ),
-            (
-                "matcher.core",
-                engine.alpha.value,
-                engine.spark_a.value * 1.1,
-                engine.spark_b.value * 0.34,
-                "active",
-            ),
-            (
-                "risk.window",
-                engine.omega.value.abs(),
-                engine.spark_a.value * 0.7,
-                engine.spark_b.value * 0.42,
-                "armed",
-            ),
-            (
-                "journal.writer",
-                engine.gamma.value,
-                engine.spark_a.value * 0.5,
-                engine.spark_b.value * 0.63,
-                "bursty",
-            ),
-            (
-                "mdf.ny4.a",
-                engine.beta.value,
-                engine.spark_a.value * 2.6,
-                engine.spark_b.value * 0.16,
-                "synced",
-            ),
-            (
-                "mdf.ny4.b",
-                (engine.beta.value + 3.0).min(100.0),
-                engine.spark_a.value * 2.4,
-                engine.spark_b.value * 0.17,
-                "synced",
-            ),
-            (
-                "telemetry.eu",
-                engine.delta.value * 0.8,
-                engine.spark_a.value * 0.3,
-                18.4 + pulse * 0.03,
-                "delayed",
-            ),
-            (
-                "allocator.pool",
-                engine.beta.value * 0.9,
-                engine.spark_a.value * 0.4,
-                engine.spark_b.value * 0.12,
-                "stable",
-            ),
-            (
-                "gpu.queue",
-                engine.omega.value.abs(),
-                engine.spark_a.value * 0.2,
-                engine.spark_b.value * 0.09,
-                "active",
-            ),
-            (
-                "replay.shadow",
-                engine.gamma.value * 0.6,
-                engine.spark_a.value * 0.15,
-                2100.0 + pulse * 2.0,
-                "replay",
-            ),
-            (
-                "alerts.filter",
-                (engine.alpha.value + engine.gamma.value) * 0.5,
-                engine.spark_a.value * 0.12,
-                engine.spark_b.value * 0.28,
-                "watch",
-            ),
-            (
-                "cutover.passive",
-                engine.delta.value * 0.35,
-                engine.spark_a.value * 0.08,
-                engine.spark_b.value * 0.19,
-                "armed",
-            ),
-            (
-                "book.delta",
-                engine.spark_a.value * 0.1,
-                engine.spark_a.value * 1.9,
-                engine.spark_b.value * 0.14,
-                "live",
-            ),
-            (
-                "sla.guard",
-                99.982,
-                engine.spark_a.value * 0.05,
-                engine.spark_b.value * 0.11,
-                "nominal",
-            ),
-            (
-                "burst.bucket",
-                4.2 + pulse * 0.01,
-                engine.spark_a.value * 0.09,
-                engine.spark_b.value * 0.31,
-                "spiky",
-            ),
-            (
-                "egress.bridge",
-                engine.delta.value,
-                engine.spark_a.value * 1.7,
-                engine.spark_b.value * 0.23,
-                "active",
-            ),
-            (
-                "audit.tail",
-                engine.gamma.value * 0.45,
-                engine.spark_a.value * 0.2,
-                engine.spark_b.value * 0.51,
-                "stable",
-            ),
+            ("market.ingress", engine.spark_a.value, engine.spark_a.value * 2.0 + pulse, engine.spark_b.value * 0.18, "live"),
+            ("orders.router", engine.delta.value, engine.spark_a.value * 1.4, engine.spark_b.value * 0.21, "nominal"),
+            ("matcher.core", engine.alpha.value, engine.spark_a.value * 1.1, engine.spark_b.value * 0.34, "active"),
+            ("risk.window", engine.omega.value.abs(), engine.spark_a.value * 0.7, engine.spark_b.value * 0.42, "armed"),
+            ("journal.writer", engine.gamma.value, engine.spark_a.value * 0.5, engine.spark_b.value * 0.63, "bursty"),
+            ("mdf.ny4.a", engine.beta.value, engine.spark_a.value * 2.6, engine.spark_b.value * 0.16, "synced"),
+            ("mdf.ny4.b", (engine.beta.value + 3.0).min(100.0), engine.spark_a.value * 2.4, engine.spark_b.value * 0.17, "synced"),
+            ("telemetry.eu", engine.delta.value * 0.8, engine.spark_a.value * 0.3, 18.4 + pulse * 0.03, "delayed"),
+            ("allocator.pool", engine.beta.value * 0.9, engine.spark_a.value * 0.4, engine.spark_b.value * 0.12, "stable"),
+            ("gpu.queue", engine.omega.value.abs(), engine.spark_a.value * 0.2, engine.spark_b.value * 0.09, "active"),
+            ("replay.shadow", engine.gamma.value * 0.6, engine.spark_a.value * 0.15, 2100.0 + pulse * 2.0, "replay"),
+            ("alerts.filter", (engine.alpha.value + engine.gamma.value) * 0.5, engine.spark_a.value * 0.12, engine.spark_b.value * 0.28, "watch"),
+            ("cutover.passive", engine.delta.value * 0.35, engine.spark_a.value * 0.08, engine.spark_b.value * 0.19, "armed"),
+            ("book.delta", engine.spark_a.value * 0.1, engine.spark_a.value * 1.9, engine.spark_b.value * 0.14, "live"),
+            ("sla.guard", 99.982, engine.spark_a.value * 0.05, engine.spark_b.value * 0.11, "nominal"),
+            ("burst.bucket", 4.2 + pulse * 0.01, engine.spark_a.value * 0.09, engine.spark_b.value * 0.31, "spiky"),
+            ("egress.bridge", engine.delta.value, engine.spark_a.value * 1.7, engine.spark_b.value * 0.23, "active"),
+            ("audit.tail", engine.gamma.value * 0.45, engine.spark_a.value * 0.2, engine.spark_b.value * 0.51, "stable"),
         ];
 
         self.rows = rows
@@ -396,11 +255,7 @@ impl LiveDataSource {
                 lane,
                 value: format!("{value:.3}"),
                 rate: format!("{rate:.1}/s"),
-                latency: if *latency >= 1000.0 {
-                    format!("{:.2}s", latency / 1000.0)
-                } else {
-                    format!("{latency:.2}ms")
-                },
+                latency: if *latency >= 1000.0 { format!("{:.2}s", latency / 1000.0) } else { format!("{latency:.2}ms") },
                 state,
             })
             .collect();
@@ -474,9 +329,7 @@ impl ShowcaseScreen {
         let match_latency = self.engine.spark_b.value * 0.34;
         let risk_queue = self.engine.omega.value.abs();
         let replay_lag = 1.4 + (self.live_data_frame % 180) as f64 / 80.0;
-        let active_workers = (34.0 + self.engine.beta.value / 10.0)
-            .round()
-            .clamp(32.0, 44.0) as u32;
+        let active_workers = (34.0 + self.engine.beta.value / 10.0).round().clamp(32.0, 44.0) as u32;
         let invalidations = 18 * 5;
         vec![
             vec![
@@ -533,9 +386,7 @@ impl ShowcaseScreen {
     fn live_data_session_cells(&self) -> Vec<StatusGridCell> {
         let ingress = self.engine.spark_a.value.clamp(0.0, 9999.0);
         let table_revision = self.live_data_frame % 1000;
-        let active_workers = (34.0 + self.engine.beta.value / 10.0)
-            .round()
-            .clamp(32.0, 44.0) as u32;
+        let active_workers = (34.0 + self.engine.beta.value / 10.0).round().clamp(32.0, 44.0) as u32;
         let sla = (99.995 - self.engine.spark_b.value / 20_000.0).clamp(99.900, 99.999);
         vec![
             StatusGridCell::new("INGRESS", format!("{ingress:.0}/s")),
@@ -546,13 +397,7 @@ impl ShowcaseScreen {
         ]
     }
 
-    fn live_data_probe_readout(
-        &self,
-    ) -> (
-        Vec<StatusGridCell>,
-        Vec<StatusGridWideRow>,
-        Vec<StatusGridMetric>,
-    ) {
+    fn live_data_probe_readout(&self) -> (Vec<StatusGridCell>, Vec<StatusGridWideRow>, Vec<StatusGridMetric>) {
         let pressure = self.engine.spark_a.value.clamp(0.0, 9999.0);
         let match_latency = self.engine.spark_b.value * 0.34;
         let replay_lag = 1.4 + (self.live_data_frame % 180) as f64 / 80.0;
@@ -604,18 +449,10 @@ impl ShowcaseScreen {
         }
     }
 
-    fn refresh_readout_table(
-        tree: &mut halcyon::core::widget_tree::WidgetTree,
-        node_id: Option<NodeId>,
-        rows: Vec<Vec<ReadoutCell>>,
-    ) {
+    fn refresh_readout_table(tree: &mut halcyon::core::widget_tree::WidgetTree, node_id: Option<NodeId>, rows: Vec<Vec<ReadoutCell>>) {
         if let Some(node_id) = node_id {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(table) = node
-                    .widget_mut()
-                    .as_any_mut()
-                    .downcast_mut::<ReadoutTable>()
-                {
+                if let Some(table) = node.widget_mut().as_any_mut().downcast_mut::<ReadoutTable>() {
                     table.set_rows(rows);
                     true
                 } else {
@@ -630,45 +467,19 @@ impl ShowcaseScreen {
         }
     }
 
-    pub(super) fn refresh_live_data_table(
-        &mut self,
-        tree: &mut halcyon::core::widget_tree::WidgetTree,
-    ) {
+    pub(super) fn refresh_live_data_table(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
         self.live_data_frame = self.live_data_frame.wrapping_add(1);
         self.live_data_tree_revision.set(self.live_data_frame);
-        Self::refresh_status_grid(
-            tree,
-            self.live_data_session_grid_id,
-            self.live_data_session_cells(),
-            Vec::new(),
-            Vec::new(),
-        );
+        Self::refresh_status_grid(tree, self.live_data_session_grid_id, self.live_data_session_cells(), Vec::new(), Vec::new());
         let (cells, wide_rows, metrics) = self.live_data_probe_readout();
-        Self::refresh_status_grid(
-            tree,
-            self.live_data_probe_grid_id,
-            cells,
-            wide_rows,
-            metrics,
-        );
-        Self::refresh_readout_table(
-            tree,
-            self.live_data_readout_table_id,
-            self.live_data_readout_rows(),
-        );
+        Self::refresh_status_grid(tree, self.live_data_probe_grid_id, cells, wide_rows, metrics);
+        Self::refresh_readout_table(tree, self.live_data_readout_table_id, self.live_data_readout_rows());
         let Some(list_id) = self.live_data_list_id else {
             return;
         };
         if let Some(node) = tree.node_mut(list_id) {
-            if let Some(list_view) = node
-                .widget_mut()
-                .as_any_mut()
-                .downcast_mut::<ListView<LiveDataSource>>()
-            {
-                list_view
-                    .adapter_mut()
-                    .source_mut()
-                    .update_from_engine(&self.engine, self.live_data_frame);
+            if let Some(list_view) = node.widget_mut().as_any_mut().downcast_mut::<ListView<LiveDataSource>>() {
+                list_view.adapter_mut().source_mut().update_from_engine(&self.engine, self.live_data_frame);
                 list_view.refresh_visible_cells();
             }
         }
@@ -688,23 +499,14 @@ impl ShowcaseScreen {
     }
 
     pub(super) fn build_live_data(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let root = cx.tree.add_child(
-            parent,
-            Box::new(
-                Flex::column()
-                    .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
-            ),
-            None,
-            0,
-        );
+        let root = cx
+            .tree
+            .add_child(parent, Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(8.0))), None, 0);
         cx.tree.set_flex(root, FlexParams::flexible(1.0));
 
         cx.tree.add_child(
             root,
-            Box::new(SectionHeader::new("High-Frequency Data").with_secondary(
-                "Venue pressure, execution latency, and risk state under continuous updates.",
-            )),
+            Box::new(SectionHeader::new("High-Frequency Data").with_secondary("Venue pressure, execution latency, and risk state under continuous updates.")),
             None,
             0,
         );
@@ -729,13 +531,10 @@ impl ShowcaseScreen {
         let col_rate = list_view.add_column("Rate", 92.0);
         let col_latency = list_view.add_column("Latency", 86.0);
         let col_state = list_view.add_column("State", 78.0);
-        list_view.adapter_mut().source_mut().set_columns(
-            col_lane,
-            col_value,
-            col_rate,
-            col_latency,
-            col_state,
-        );
+        list_view
+            .adapter_mut()
+            .source_mut()
+            .set_columns(col_lane, col_value, col_rate, col_latency, col_state);
 
         let hscroll_link = HorizontalScrollLink::new();
         let hscroll_freeze = Rc::new(Cell::new(false));
@@ -761,24 +560,14 @@ impl ShowcaseScreen {
         }
         cx.tree.add_child(list_id, Box::new(footer_widget), None, 0);
 
-        let lower_row = cx.tree.add_child(
-            root,
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_align_items(Alignment::Start),
-            ),
-            None,
-            3,
-        );
+        let lower_row = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(8.0).with_align_items(Alignment::Start)), None, 3);
         cx.tree.set_flex(lower_row, FlexParams::fixed(208.0));
 
-        let readout_table = cx.tree.add_child(
-            lower_row,
-            Box::new(live_data_readout_table(self.live_data_readout_rows())),
-            None,
-            0,
-        );
+        let readout_table = cx
+            .tree
+            .add_child(lower_row, Box::new(live_data_readout_table(self.live_data_readout_rows())), None, 0);
         self.live_data_readout_table_id = Some(readout_table);
         cx.tree.set_flex(readout_table, FlexParams::fixed(390.0));
 
@@ -857,19 +646,14 @@ impl ShowcaseScreen {
             .with_horizontal_scroll_link(tree_scroll_link)
             .with_horizontal_freeze(tree_scroll_freeze)
             .with_content_owned_vertical_translation();
-        let tree_scroll_id = cx
-            .tree
-            .add_child(tree_id, Box::new(tree_scroll_area), None, 0);
-        let tree_body_id = cx
-            .tree
-            .add_child(tree_scroll_id, Box::new(tree_body_widget), None, 0);
+        let tree_scroll_id = cx.tree.add_child(tree_id, Box::new(tree_scroll_area), None, 0);
+        let tree_body_id = cx.tree.add_child(tree_scroll_id, Box::new(tree_body_widget), None, 0);
         self.live_data_tree_body_id = Some(tree_body_id);
         if let Some(node) = cx.tree.node_mut(tree_scroll_id) {
             if let Some(scroll_area) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area.wire_content(tree_body_id);
             }
         }
-        cx.tree
-            .add_child(tree_id, Box::new(tree_footer_widget), None, 0);
+        cx.tree.add_child(tree_id, Box::new(tree_footer_widget), None, 0);
     }
 }

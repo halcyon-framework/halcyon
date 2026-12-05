@@ -17,11 +17,7 @@ mod sort_virtualization;
 /// Replaces the removed `BodyDomain::realize_viewport_sorted` by computing
 /// the visible range from scroll state and fixed row heights, then calling
 /// `realize_with_range`.
-fn test_realize_sorted(
-    body: &mut BodyDomain,
-    geometry: GeometryView<'_>,
-    sorted_indices: &[usize],
-) {
+fn test_realize_sorted(body: &mut BodyDomain, geometry: GeometryView<'_>, sorted_indices: &[usize]) {
     if sorted_indices.is_empty() || body.row_model().is_empty() {
         body.realize_with_range(geometry, sorted_indices, 0, 0, 0.0);
         return;
@@ -52,13 +48,7 @@ fn test_realize_sorted(
         y_offset_at_first = 0.0;
     }
 
-    body.realize_with_range(
-        geometry,
-        sorted_indices,
-        first,
-        last_exclusive,
-        y_offset_at_first,
-    );
+    body.realize_with_range(geometry, sorted_indices, first, last_exclusive, y_offset_at_first);
 }
 
 /// Test helper: realize viewport in natural (unsorted) order.

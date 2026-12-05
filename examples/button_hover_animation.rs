@@ -2,17 +2,19 @@
 // Demonstrates hover and pressed animations using the capability injection pipeline.
 // Single button, visual confirmation only.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::appearance::ButtonMaterialPolicy;
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::replace_widget;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    prelude::*,
+    replace_widget,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== SPEC-HAL-021: Button Animation Demo ===");
     println!("Hover: White overlay fades in/out (0.12s)");
@@ -28,14 +30,14 @@ fn main() {
 
 struct ButtonHoverScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl ButtonHoverScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -46,54 +48,28 @@ impl Screen for ButtonHoverScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top spacer to push button toward center
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 0);
 
         // Centered row for button
-        let center_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
+        let center_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
 
         // Left spacer
-        cx.tree.add_child(
-            center_row,
-            Box::new(FixedSpacer::horizontal(120.0)),
-            None,
-            0,
-        );
+        cx.tree.add_child(center_row, Box::new(FixedSpacer::horizontal(120.0)), None, 0);
 
         // Button with label child
-        let button_node =
-            cx.tree
-                .add_child(center_row, Box::new(Label::new("placeholder")), None, 1);
-        let label_node = cx
-            .tree
-            .add_child(button_node, Box::new(Label::new("Click Me")), None, 0);
-        replace_widget!(
-            cx.tree,
-            button_node,
-            Button::new(label_node).with_padding(16.0)
-        );
+        let button_node = cx.tree.add_child(center_row, Box::new(Label::new("placeholder")), None, 1);
+        let label_node = cx.tree.add_child(button_node, Box::new(Label::new("Click Me")), None, 0);
+        replace_widget!(cx.tree, button_node, Button::new(label_node).with_padding(16.0));
 
         // Right spacer
-        cx.tree.add_child(
-            center_row,
-            Box::new(FixedSpacer::horizontal(120.0)),
-            None,
-            2,
-        );
+        cx.tree.add_child(center_row, Box::new(FixedSpacer::horizontal(120.0)), None, 2);
 
         // Bottom spacer
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 2);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 2);
 
         // Help text
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Hover and click button | Close the window to exit")),
-            None,
-            3,
-        );
+        cx.tree
+            .add_child(root, Box::new(Label::new("Hover and click button | Close the window to exit")), None, 3);
 
         &mut self.placeholder
     }

@@ -208,7 +208,7 @@ pub enum ValidationResult {
 /// Validation error (advisory).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidationError {
-    pub field: Option<String>,
+    pub field:   Option<String>,
     pub message: String,
 }
 
@@ -235,26 +235,26 @@ pub enum CommitResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capabilities {
     /// Cell may be rendered at all.
-    pub visible: bool,
+    pub visible:     bool,
     /// Cell value may be read.
-    pub readable: bool,
+    pub readable:    bool,
     /// Cell may enter edit mode.
-    pub editable: bool,
+    pub editable:    bool,
     /// Cell edit may be committed now.
     pub committable: bool,
     /// Cell is visible but content is masked.
-    pub redacted: bool,
+    pub redacted:    bool,
 }
 
 impl Default for Capabilities {
     /// Baseline oracle default: all permissive and non-redacted.
     fn default() -> Self {
         Self {
-            visible: true,
-            readable: true,
-            editable: true,
+            visible:     true,
+            readable:    true,
+            editable:    true,
             committable: true,
-            redacted: false,
+            redacted:    false,
         }
     }
 }
@@ -274,10 +274,7 @@ pub enum InvalidationEvent {
     /// Rows no longer exist.
     RowsRemoved { rows: Vec<RowId> },
     /// Specific cell values have changed.
-    CellsInvalidated {
-        rows: Vec<RowId>,
-        columns: ColumnScope,
-    },
+    CellsInvalidated { rows: Vec<RowId>, columns: ColumnScope },
     /// Capabilities have changed.
     PolicyInvalidated { scope: PolicyScope },
     /// Row count has changed without base-order replacement.
@@ -370,9 +367,7 @@ pub struct InvalidationSink {
 impl InvalidationSink {
     /// Create a new empty sink.
     pub fn new() -> Self {
-        Self {
-            events: VecDeque::new(),
-        }
+        Self { events: VecDeque::new() }
     }
 
     /// Push an event to the sink.
@@ -412,8 +407,8 @@ impl InvalidationSink {
 
 /// Internal edit session tracking.
 struct ActiveEditSession {
-    row: RowId,
-    column: ColumnId,
+    row:            RowId,
+    column:         ColumnId,
     proposed_value: Option<CellValue>,
 }
 
@@ -462,11 +457,11 @@ impl BaselineDataOracle {
     /// Create a new empty oracle.
     pub fn new() -> Self {
         Self {
-            rows: Vec::new(),
-            cells: HashMap::new(),
-            invalidation_sink: InvalidationSink::new(),
+            rows:               Vec::new(),
+            cells:              HashMap::new(),
+            invalidation_sink:  InvalidationSink::new(),
             edit_token_counter: 0,
-            active_edits: HashMap::new(),
+            active_edits:       HashMap::new(),
         }
     }
 
@@ -538,12 +533,7 @@ impl BaselineDataOracle {
     ///
     /// SPEC-HAL-188 §7.1: Baseline oracle always applies mutations.
     /// Emits CellsInvalidated event.
-    pub fn mutate_cell(
-        &mut self,
-        row: RowId,
-        column: ColumnId,
-        value: CellValue,
-    ) -> MutationResult {
+    pub fn mutate_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> MutationResult {
         if !self.rows.contains(&row) {
             return MutationResult::Rejected {
                 reason: Some(RejectionReason::Custom("Row not found".into())),
@@ -553,11 +543,10 @@ impl BaselineDataOracle {
         self.cells.insert((row, column), value);
 
         // Emit invalidation
-        self.invalidation_sink
-            .push(InvalidationEvent::CellsInvalidated {
-                rows: vec![row],
-                columns: ColumnScope::Specific(vec![column]),
-            });
+        self.invalidation_sink.push(InvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnScope::Specific(vec![column]),
+        });
 
         MutationResult::Applied
     }
@@ -601,7 +590,7 @@ impl BaselineDataOracle {
         } else {
             ValidationResult::Invalid {
                 errors: vec![ValidationError {
-                    field: None,
+                    field:   None,
                     message: "Invalid edit token".into(),
                 }],
             }
@@ -618,11 +607,10 @@ impl BaselineDataOracle {
                 self.cells.insert((session.row, session.column), value);
 
                 // Emit invalidation
-                self.invalidation_sink
-                    .push(InvalidationEvent::CellsInvalidated {
-                        rows: vec![session.row],
-                        columns: ColumnScope::Specific(vec![session.column]),
-                    });
+                self.invalidation_sink.push(InvalidationEvent::CellsInvalidated {
+                    rows:    vec![session.row],
+                    columns: ColumnScope::Specific(vec![session.column]),
+                });
             }
             CommitResult::Applied
         } else {
@@ -679,11 +667,10 @@ impl BaselineDataOracle {
     /// Emits CellsInvalidated event for the affected cell.
     pub fn set_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) {
         self.cells.insert((row, column), value);
-        self.invalidation_sink
-            .push(InvalidationEvent::CellsInvalidated {
-                rows: vec![row],
-                columns: ColumnScope::Specific(vec![column]),
-            });
+        self.invalidation_sink.push(InvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnScope::Specific(vec![column]),
+        });
     }
 
     /// Add a row.
@@ -693,8 +680,7 @@ impl BaselineDataOracle {
     pub fn add_row(&mut self, row_id: RowId) {
         self.rows.push(row_id);
         // Per SPEC-HAL-187: any change to base RowId sequence is a replacement
-        self.invalidation_sink
-            .push(InvalidationEvent::BaseOrderReplaced);
+        self.invalidation_sink.push(InvalidationEvent::BaseOrderReplaced);
     }
 
     /// Add a row and return its ID.
@@ -720,8 +706,7 @@ impl BaselineDataOracle {
             self.cells.retain(|(r, _), _| *r != row_id);
 
             // Per SPEC-HAL-187: any change to base RowId sequence is a replacement
-            self.invalidation_sink
-                .push(InvalidationEvent::BaseOrderReplaced);
+            self.invalidation_sink.push(InvalidationEvent::BaseOrderReplaced);
         }
     }
 
@@ -734,8 +719,7 @@ impl BaselineDataOracle {
     /// Any operation that reorders rows MUST use this method.
     pub fn replace_rows(&mut self, rows: Vec<RowId>) {
         self.rows = rows;
-        self.invalidation_sink
-            .push(InvalidationEvent::BaseOrderReplaced);
+        self.invalidation_sink.push(InvalidationEvent::BaseOrderReplaced);
     }
 
     /// Clear all rows.
@@ -745,8 +729,7 @@ impl BaselineDataOracle {
     pub fn clear_rows(&mut self) {
         self.rows.clear();
         self.cells.clear();
-        self.invalidation_sink
-            .push(InvalidationEvent::BaseOrderReplaced);
+        self.invalidation_sink.push(InvalidationEvent::BaseOrderReplaced);
     }
 
     /// Get the number of rows.
@@ -761,14 +744,12 @@ impl BaselineDataOracle {
 
     /// Emit an ExtentChanged event (for testing).
     pub fn emit_extent_changed(&mut self) {
-        self.invalidation_sink
-            .push(InvalidationEvent::ExtentChanged);
+        self.invalidation_sink.push(InvalidationEvent::ExtentChanged);
     }
 
     /// Emit a PolicyInvalidated event (for testing).
     pub fn emit_policy_invalidated(&mut self, scope: PolicyScope) {
-        self.invalidation_sink
-            .push(InvalidationEvent::PolicyInvalidated { scope });
+        self.invalidation_sink.push(InvalidationEvent::PolicyInvalidated { scope });
     }
 }
 
@@ -850,10 +831,7 @@ mod tests {
 
         let events = oracle.drain_events();
         assert_eq!(events.len(), 1);
-        assert!(matches!(
-            events[0],
-            InvalidationEvent::CellsInvalidated { .. }
-        ));
+        assert!(matches!(events[0], InvalidationEvent::CellsInvalidated { .. }));
     }
 
     #[test]
@@ -884,11 +862,7 @@ mod tests {
 
         // Verify invalidation emitted
         let events = oracle.drain_events();
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, InvalidationEvent::CellsInvalidated { .. }))
-        );
+        assert!(events.iter().any(|e| matches!(e, InvalidationEvent::CellsInvalidated { .. })));
     }
 
     #[test]

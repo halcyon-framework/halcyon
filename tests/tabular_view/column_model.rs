@@ -51,11 +51,7 @@ fn test_column_creation() {
 
 #[test]
 fn test_column_builder_methods() {
-    let col = Column::new(100.0)
-        .with_min_width(50.0)
-        .with_max_width(200.0)
-        .with_flex(1.0)
-        .with_visible(false);
+    let col = Column::new(100.0).with_min_width(50.0).with_max_width(200.0).with_flex(1.0).with_visible(false);
 
     assert_eq!(col.preferred_width, 100.0);
     assert_eq!(col.min_width, 50.0);
@@ -208,10 +204,7 @@ fn test_tabular_view_column_operations() {
 
     let col_id = view.column_model().columns()[0].id;
     assert!(view.set_column_width(col_id, 120.0));
-    assert_eq!(
-        view.column_model().get(col_id).unwrap().preferred_width,
-        120.0
-    );
+    assert_eq!(view.column_model().get(col_id).unwrap().preferred_width, 120.0);
 }
 
 #[test]

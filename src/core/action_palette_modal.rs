@@ -1,45 +1,42 @@
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use crate::core::event::{FusedInputEvent, KeyCode, PointerButton, PointerId};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::overlay_root::DismissPolicy;
-use crate::core::paint::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::runtime::actions::ActionActivationToken;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::ActionPalette;
+use crate::{
+    core::{
+        app::{Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode, PointerButton, PointerId},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        overlay_root::DismissPolicy,
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    runtime::actions::ActionActivationToken,
+    utils::id::WidgetInternalId,
+    widgets::ActionPalette,
+};
 
 /// One modal root owns the dim layer and positions its real palette child.
 struct PaletteLayer {
-    id: WidgetInternalId,
+    id:           WidgetInternalId,
     palette_rect: Rc<Cell<RectF>>,
 }
 
 impl WidgetDowncast for PaletteLayer {
-    fn as_any(&self) -> &dyn std::any::Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for PaletteLayer {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let size = Size::new(constraints.max_width, constraints.max_height);
         if let [child] = children {
             let palette = cx.layout_child(*child, Constraints::loose(size));
-            let bounds = RectF::new(
-                (size.width - palette.width) * 0.5,
-                (size.height - palette.height) * 0.5,
-                palette.width,
-                palette.height,
-            );
+            let bounds = RectF::new((size.width - palette.width) * 0.5, (size.height - palette.height) * 0.5, palette.width, palette.height);
             cx.set_child_rect(*child, bounds);
             self.palette_rect.set(bounds);
         }
@@ -50,33 +47,35 @@ impl Widget for PaletteLayer {
         cx.scene.push_rect(rect, Color::from_srgb(0.0, 0.0, 0.0, 0.67), 0, None);
     }
 
-    fn id(&self) -> WidgetInternalId { self.id }
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ArmedRow {
-    index: usize,
+    index:      usize,
     activation: ActionActivationToken,
-    pointer: PointerId,
+    pointer:    PointerId,
 }
 
 /// Existing chooser lifetime and input owner. Operation eligibility remains
 /// in AppRoot's immutable projection of the context that opened the palette.
 pub struct ActionPaletteModal {
-    needs_rebuild: bool,
-    palette_node: Option<NodeId>,
-    palette_rect: Rc<Cell<RectF>>,
-    armed: Option<ArmedRow>,
+    needs_rebuild:     bool,
+    palette_node:      Option<NodeId>,
+    palette_rect:      Rc<Cell<RectF>>,
+    armed:             Option<ArmedRow>,
     build_placeholder: crate::widgets::label::Label,
 }
 
 impl ActionPaletteModal {
     pub fn new() -> Self {
         Self {
-            needs_rebuild: true,
-            palette_node: None,
-            palette_rect: Rc::new(Cell::new(RectF::zero())),
-            armed: None,
+            needs_rebuild:     true,
+            palette_node:      None,
+            palette_rect:      Rc::new(Cell::new(RectF::zero())),
+            armed:             None,
             build_placeholder: crate::widgets::label::Label::new(""),
         }
     }
@@ -88,15 +87,19 @@ impl ActionPaletteModal {
 }
 
 impl Default for ActionPaletteModal {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Screen for ActionPaletteModal {
-    fn is_action_palette(&self) -> bool { true }
+    fn is_action_palette(&self) -> bool {
+        true
+    }
 
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let layer = cx.mount_child(Box::new(PaletteLayer {
-            id: WidgetInternalId::new(),
+            id:           WidgetInternalId::new(),
             palette_rect: Rc::clone(&self.palette_rect),
         }));
         let mut palette = ActionPalette::new();
@@ -113,9 +116,9 @@ impl Screen for ActionPaletteModal {
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         let Some(node) = self.palette_node else { return false };
         let Some(tree) = cx.tree.as_deref_mut() else { return false };
-        let Some(palette) = tree.node_mut(node).and_then(|n| {
-            n.widget.as_any_mut().downcast_mut::<ActionPalette>()
-        }) else { return false };
+        let Some(palette) = tree.node_mut(node).and_then(|n| n.widget.as_any_mut().downcast_mut::<ActionPalette>()) else {
+            return false;
+        };
         let bounds = self.palette_rect.get();
         let mut dirty = palette.set_action_projections(&cx.app.action_palette_projection);
         let mut chosen = None;
@@ -130,17 +133,22 @@ impl Screen for ActionPaletteModal {
             }
         };
         match event {
-            FusedInputEvent::PointerDown { pos, button: PointerButton::Primary, .. }
-                if bounds.contains(*pos) => pointer_down(*pos, PointerId::MOUSE),
-            FusedInputEvent::TouchDown { pos, pointer_id, .. }
-                if bounds.contains(*pos) => pointer_down(*pos, *pointer_id),
-            FusedInputEvent::PointerMove { pos, .. }
-            | FusedInputEvent::TouchMove { pos, .. } => {
+            FusedInputEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            } if bounds.contains(*pos) => pointer_down(*pos, PointerId::MOUSE),
+            FusedInputEvent::TouchDown { pos, pointer_id, .. } if bounds.contains(*pos) => pointer_down(*pos, *pointer_id),
+            FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::TouchMove { pos, .. } => {
                 if self.armed.is_some_and(|armed| palette.hit_row(*pos, bounds) != Some(armed.index)) {
                     self.armed = None;
                 }
             }
-            FusedInputEvent::PointerUp { pos, button: PointerButton::Primary, .. } => {
+            FusedInputEvent::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            } => {
                 if let Some(armed) = self.armed.take()
                     && armed.pointer == PointerId::MOUSE
                     && palette.hit_row(*pos, bounds) == Some(armed.index)
@@ -161,8 +169,11 @@ impl Screen for ActionPaletteModal {
             FusedInputEvent::TouchCancel { .. } => self.armed = None,
             FusedInputEvent::Scroll { delta, .. } => {
                 self.armed = None;
-                if delta.1 < 0.0 { palette.on_move_up(); }
-                else if delta.1 > 0.0 { palette.on_move_down(); }
+                if delta.1 < 0.0 {
+                    palette.on_move_up();
+                } else if delta.1 > 0.0 {
+                    palette.on_move_down();
+                }
                 dirty = true;
             }
             FusedInputEvent::TextInput { text, .. } => {
@@ -207,19 +218,28 @@ impl Screen for ActionPaletteModal {
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         let Some(node) = self.palette_node else { return };
         let Some(tree) = cx.tree.as_deref_mut() else { return };
-        let changed = tree.node_mut(node).and_then(|n| {
-            n.widget.as_any_mut().downcast_mut::<ActionPalette>()
-        }).is_some_and(|palette| palette.set_action_projections(&cx.app.action_palette_projection));
+        let changed = tree
+            .node_mut(node)
+            .and_then(|n| n.widget.as_any_mut().downcast_mut::<ActionPalette>())
+            .is_some_and(|palette| palette.set_action_projections(&cx.app.action_palette_projection));
         if changed {
             tree.mark_paint_dirty(node);
         }
     }
 
-    fn dismiss_policy(&self) -> DismissPolicy { DismissPolicy::popup_default() }
+    fn dismiss_policy(&self) -> DismissPolicy {
+        DismissPolicy::popup_default()
+    }
 
-    fn covers_point(&self, point: Point) -> bool { self.palette_rect.get().contains(point) }
+    fn covers_point(&self, point: Point) -> bool {
+        self.palette_rect.get().contains(point)
+    }
 
-    fn mark_rebuild(&mut self) { self.needs_rebuild = true; }
+    fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+    }
 
-    fn take_rebuild_flag(&mut self) -> bool { std::mem::take(&mut self.needs_rebuild) }
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.needs_rebuild)
+    }
 }

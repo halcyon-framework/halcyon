@@ -1,5 +1,4 @@
-use crate::core::svg_path::parse_svg_path;
-use crate::renderer::path::PathCommand;
+use crate::{core::svg_path::parse_svg_path, renderer::path::PathCommand};
 
 fn approx(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-4
@@ -104,12 +103,8 @@ fn test_parse_compact_numbers() {
     let path = parse_svg_path("M10-5L.3.7L1.5.3Z").unwrap();
     assert_eq!(path.commands.len(), 4);
     assert!(matches!(&path.commands[0], PathCommand::MoveTo(x, y) if *x == 10.0 && *y == -5.0));
-    assert!(
-        matches!(&path.commands[1], PathCommand::LineTo(x, y) if approx(*x, 0.3) && approx(*y, 0.7))
-    );
-    assert!(
-        matches!(&path.commands[2], PathCommand::LineTo(x, y) if approx(*x, 1.5) && approx(*y, 0.3))
-    );
+    assert!(matches!(&path.commands[1], PathCommand::LineTo(x, y) if approx(*x, 0.3) && approx(*y, 0.7)));
+    assert!(matches!(&path.commands[2], PathCommand::LineTo(x, y) if approx(*x, 1.5) && approx(*y, 0.3)));
     assert!(matches!(&path.commands[3], PathCommand::Close));
 }
 

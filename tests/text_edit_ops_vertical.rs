@@ -1,8 +1,7 @@
 // SPEC-HAL-052 Stage 10: Vertical Navigation Tests
 
 use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, find_best_x_match, find_cluster_index, move_down,
-    move_down_select, move_up, move_up_select,
+    ClusterBoundary, Selection, TextCursor, find_best_x_match, find_cluster_index, move_down, move_down_select, move_up, move_up_select,
 };
 
 // ============================================================================
@@ -19,9 +18,9 @@ fn make_two_line_boundaries(line0: &str, line1: &str) -> Vec<ClusterBoundary> {
     for (i, _) in line0.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
 
@@ -30,9 +29,9 @@ fn make_two_line_boundaries(line0: &str, line1: &str) -> Vec<ClusterBoundary> {
     for (i, _) in line1.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: offset + i,
-            byte_end: offset + i + 1,
+            byte_end:   offset + i + 1,
             line_index: 1,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
 
@@ -40,9 +39,9 @@ fn make_two_line_boundaries(line0: &str, line1: &str) -> Vec<ClusterBoundary> {
     let total_len = line0.len() + line1.len();
     boundaries.push(ClusterBoundary {
         byte_start: total_len,
-        byte_end: total_len,
+        byte_end:   total_len,
         line_index: 1,
-        x_logical: line1.len() as f32 * 10.0,
+        x_logical:  line1.len() as f32 * 10.0,
     });
 
     boundaries
@@ -78,9 +77,9 @@ fn make_variable_x_boundaries(lines: &[&[(usize, f32)]]) -> Vec<ClusterBoundary>
     let last_line_idx = if lines.is_empty() { 0 } else { lines.len() - 1 };
     boundaries.push(ClusterBoundary {
         byte_start: last_byte_start,
-        byte_end: last_byte_start,
+        byte_end:   last_byte_start,
         line_index: last_line_idx,
-        x_logical: last_line_max_x + 10.0, // After last cluster
+        x_logical:  last_line_max_x + 10.0, // After last cluster
     });
 
     boundaries
@@ -93,11 +92,7 @@ fn make_utf8_two_line_boundaries(line0: &str, line1: &str) -> Vec<ClusterBoundar
     // Line 0
     let chars0: Vec<(usize, char)> = line0.char_indices().collect();
     for (i, (byte_start, _)) in chars0.iter().enumerate() {
-        let byte_end = if i + 1 < chars0.len() {
-            chars0[i + 1].0
-        } else {
-            line0.len()
-        };
+        let byte_end = if i + 1 < chars0.len() { chars0[i + 1].0 } else { line0.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -110,16 +105,12 @@ fn make_utf8_two_line_boundaries(line0: &str, line1: &str) -> Vec<ClusterBoundar
     let offset = line0.len();
     let chars1: Vec<(usize, char)> = line1.char_indices().collect();
     for (i, (byte_start, _)) in chars1.iter().enumerate() {
-        let byte_end = if i + 1 < chars1.len() {
-            chars1[i + 1].0
-        } else {
-            line1.len()
-        };
+        let byte_end = if i + 1 < chars1.len() { chars1[i + 1].0 } else { line1.len() };
         boundaries.push(ClusterBoundary {
             byte_start: offset + *byte_start,
-            byte_end: offset + byte_end,
+            byte_end:   offset + byte_end,
             line_index: 1,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
 
@@ -127,9 +118,9 @@ fn make_utf8_two_line_boundaries(line0: &str, line1: &str) -> Vec<ClusterBoundar
     let total_len = line0.len() + line1.len();
     boundaries.push(ClusterBoundary {
         byte_start: total_len,
-        byte_end: total_len,
+        byte_end:   total_len,
         line_index: 1,
-        x_logical: line1.chars().count() as f32 * 10.0,
+        x_logical:  line1.chars().count() as f32 * 10.0,
     });
 
     boundaries
@@ -186,15 +177,15 @@ fn test_find_best_x_match_empty_line() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
     ];
 
@@ -378,32 +369,32 @@ fn test_shift_up_twice_anchor_stays() {
     for i in 0..3 {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     for i in 0..3 {
         boundaries.push(ClusterBoundary {
             byte_start: 3 + i,
-            byte_end: 4 + i,
+            byte_end:   4 + i,
             line_index: 1,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     for i in 0..3 {
         boundaries.push(ClusterBoundary {
             byte_start: 6 + i,
-            byte_end: 7 + i,
+            byte_end:   7 + i,
             line_index: 2,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     boundaries.push(ClusterBoundary {
         byte_start: 9,
-        byte_end: 9,
+        byte_end:   9,
         line_index: 2,
-        x_logical: 30.0,
+        x_logical:  30.0,
     });
 
     let mut cursor = TextCursor::at(7); // Line 2, x=10
@@ -467,37 +458,37 @@ fn test_utf8_preferred_x_with_different_widths() {
         // Line 0: wide char at x=0 (4 bytes)
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         // Line 0: narrow char at x=20 (1 byte)
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Line 1: char at x=0 (2 bytes)
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         // Line 1: char at x=15 (2 bytes)
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 9,
+            byte_end:   9,
             line_index: 1,
-            x_logical: 15.0,
+            x_logical:  15.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 9,
-            byte_end: 9,
+            byte_end:   9,
             line_index: 1,
-            x_logical: 25.0,
+            x_logical:  25.0,
         },
     ];
 
@@ -599,10 +590,7 @@ fn test_uneven_line_widths_best_match() {
 
 #[test]
 fn test_extreme_left_position() {
-    let boundaries = make_variable_x_boundaries(&[
-        &[(0, 0.0), (1, 100.0), (2, 200.0)],
-        &[(3, 50.0), (4, 150.0)],
-    ]);
+    let boundaries = make_variable_x_boundaries(&[&[(0, 0.0), (1, 100.0), (2, 200.0)], &[(3, 50.0), (4, 150.0)]]);
 
     let mut cursor = TextCursor::at(0); // x=0
     let mut selection = Selection::at(0);
@@ -615,8 +603,7 @@ fn test_extreme_left_position() {
 
 #[test]
 fn test_extreme_right_position() {
-    let boundaries =
-        make_variable_x_boundaries(&[&[(0, 0.0), (1, 100.0), (2, 200.0)], &[(3, 50.0), (4, 80.0)]]);
+    let boundaries = make_variable_x_boundaries(&[&[(0, 0.0), (1, 100.0), (2, 200.0)], &[(3, 50.0), (4, 80.0)]]);
 
     let mut cursor = TextCursor::at(2); // x=200
     let mut selection = Selection::at(2);
@@ -660,21 +647,21 @@ fn test_single_line_up() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
     ];
 
@@ -692,21 +679,21 @@ fn test_single_line_down() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
     ];
 

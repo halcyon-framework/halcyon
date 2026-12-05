@@ -7,8 +7,7 @@
 // Upstream resolution decides actual mutations.
 // =============================================================================
 
-use super::column::ColumnId;
-use super::row::RowId;
+use super::{column::ColumnId, row::RowId};
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -26,7 +25,7 @@ pub enum ResizeIntent {
     ///
     /// SPEC-HAL-169 INVARIANT-2: Must reference exactly one column_id.
     Begin {
-        column_id: ColumnId,
+        column_id:     ColumnId,
         /// Initial column width at drag start (snapshot).
         initial_width: f32,
     },
@@ -36,7 +35,7 @@ pub enum ResizeIntent {
     /// SPEC-HAL-169 INVARIANT-4: Must not read or write column geometry.
     /// May only reference initial_width (snapshot) and pointer delta.
     Update {
-        column_id: ColumnId,
+        column_id:      ColumnId,
         /// Proposed new width (initial_width + delta).
         proposed_width: f32,
     },
@@ -48,7 +47,7 @@ pub enum ResizeIntent {
     /// SPEC-HAL-169 INVARIANT-5: Interaction code emits proposed_width only.
     /// TabularSubstrate decides final clamped width.
     Commit {
-        column_id: ColumnId,
+        column_id:      ColumnId,
         /// Proposed width — substrate applies clamping and two-column logic.
         proposed_width: f32,
     },
@@ -192,10 +191,10 @@ pub enum EditIntent {
     /// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
     /// Upstream state decides validation, data mutation, persistence.
     RequestCommitEdit {
-        row_id: RowId,
+        row_id:    RowId,
         column_id: ColumnId,
         /// Opaque payload - interpretation is upstream.
-        payload: EditPayload,
+        payload:   EditPayload,
     },
 
     /// Request to cancel edit.
@@ -283,7 +282,7 @@ pub enum FocusIntent {
     /// SPEC-HAL-175: Emitted intents reference target cell coordinates, not widgets.
     RequestNavigate {
         /// Current focused cell (if any).
-        from: Option<(RowId, ColumnId)>,
+        from:      Option<(RowId, ColumnId)>,
         /// Direction to navigate.
         direction: NavigationDirection,
     },
@@ -353,10 +352,7 @@ pub enum SelectionIntent {
     /// - Sets `anchor` to provided value (or None to clear anchor).
     /// - Updates `version` exactly once.
     /// - No List-specific or policy-specific behavior.
-    SetSelection {
-        rows: Vec<RowId>,
-        anchor: Option<RowId>,
-    },
+    SetSelection { rows: Vec<RowId>, anchor: Option<RowId> },
 }
 
 // =============================================================================

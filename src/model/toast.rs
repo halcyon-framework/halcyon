@@ -4,8 +4,7 @@
 // All timing uses cx.frame_time_ms() (INV-ANIM-TIMER).
 // Queue mutations only in Phase 2 (INV-DEFERRED-MUT).
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 // ============================================================================
 // Types
@@ -27,29 +26,29 @@ pub struct ToastAction {
 }
 
 pub struct ToastEntry {
-    pub id: ToastId,
-    pub message: String,
-    pub duration_ms: u64,
-    pub action: Option<ToastAction>,
-    pub show_at_ms: Cell<Option<u64>>,
+    pub id:            ToastId,
+    pub message:       String,
+    pub duration_ms:   u64,
+    pub action:        Option<ToastAction>,
+    pub show_at_ms:    Cell<Option<u64>>,
     pub dismiss_state: Cell<DismissState>,
     pub exit_start_ms: Cell<Option<u64>>,
-    pub paused_ms: Cell<u64>,
+    pub paused_ms:     Cell<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToastStats {
-    pub total_pushed: u64,
-    pub next_id: u64,
-    pub queue_len: usize,
-    pub pending: usize,
-    pub visible: usize,
-    pub exiting: usize,
-    pub dismissed: usize,
-    pub active: usize,
-    pub render_tracked: usize,
+    pub total_pushed:       u64,
+    pub next_id:            u64,
+    pub queue_len:          usize,
+    pub pending:            usize,
+    pub visible:            usize,
+    pub exiting:            usize,
+    pub dismissed:          usize,
+    pub active:             usize,
+    pub render_tracked:     usize,
     pub capacity_evictions: u64,
-    pub flushed_dismissed: u64,
+    pub flushed_dismissed:  u64,
 }
 
 // ============================================================================
@@ -59,7 +58,7 @@ pub struct ToastStats {
 #[derive(Clone)]
 pub struct ToastHandle {
     pub id: ToastId,
-    inner: Rc<ToastEntry>,
+    inner:  Rc<ToastEntry>,
 }
 
 impl ToastHandle {
@@ -81,53 +80,42 @@ impl ToastHandle {
 const MAX_VISIBLE: usize = 5;
 
 pub struct ToastManager {
-    queue: Vec<Rc<ToastEntry>>,
-    next_id: u64,
-    total_pushed: u64,
+    queue:              Vec<Rc<ToastEntry>>,
+    next_id:            u64,
+    total_pushed:       u64,
     capacity_evictions: u64,
-    flushed_dismissed: u64,
+    flushed_dismissed:  u64,
 }
 
 impl ToastManager {
     pub fn new() -> Self {
         Self {
-            queue: Vec::new(),
-            next_id: 0,
-            total_pushed: 0,
+            queue:              Vec::new(),
+            next_id:            0,
+            total_pushed:       0,
             capacity_evictions: 0,
-            flushed_dismissed: 0,
+            flushed_dismissed:  0,
         }
     }
 
     /// Push a new toast. Enforces INV-TM-MAX: if 5 visible entries exist,
     /// transitions the oldest visible entry to Exiting before appending.
-    pub fn push(
-        &mut self,
-        message: impl Into<String>,
-        duration_ms: u64,
-        action: Option<ToastAction>,
-    ) -> ToastHandle {
+    pub fn push(&mut self, message: impl Into<String>, duration_ms: u64, action: Option<ToastAction>) -> ToastHandle {
         self.flush_dismissed();
 
         // INV-TM-MAX: evict oldest visible if at capacity
         let mut visible_count = self
             .queue
             .iter()
-            .filter(|e| {
-                matches!(
-                    e.dismiss_state.get(),
-                    DismissState::Pending | DismissState::Visible
-                )
-            })
+            .filter(|e| matches!(e.dismiss_state.get(), DismissState::Pending | DismissState::Visible))
             .count();
         while visible_count >= MAX_VISIBLE {
             // Find oldest visible entry and transition to Exiting
-            if let Some(oldest) = self.queue.iter().find(|e| {
-                matches!(
-                    e.dismiss_state.get(),
-                    DismissState::Pending | DismissState::Visible
-                )
-            }) {
+            if let Some(oldest) = self
+                .queue
+                .iter()
+                .find(|e| matches!(e.dismiss_state.get(), DismissState::Pending | DismissState::Visible))
+            {
                 oldest.dismiss_state.set(DismissState::Exiting);
                 self.capacity_evictions += 1;
                 visible_count -= 1;
@@ -151,10 +139,7 @@ impl ToastManager {
             paused_ms: Cell::new(0),
         });
 
-        let handle = ToastHandle {
-            id,
-            inner: Rc::clone(&entry),
-        };
+        let handle = ToastHandle { id, inner: Rc::clone(&entry) };
         self.queue.push(entry);
         handle
     }
@@ -169,10 +154,7 @@ impl ToastManager {
 
     pub fn dismiss_all(&mut self) {
         for entry in &self.queue {
-            if matches!(
-                entry.dismiss_state.get(),
-                DismissState::Pending | DismissState::Visible
-            ) {
+            if matches!(entry.dismiss_state.get(), DismissState::Pending | DismissState::Visible) {
                 entry.dismiss_state.set(DismissState::Exiting);
             }
         }
@@ -182,28 +164,20 @@ impl ToastManager {
     /// MUST only be called during Phase 2 (Deferred Mutations).
     pub fn flush_dismissed(&mut self) {
         let before = self.queue.len();
-        self.queue
-            .retain(|e| e.dismiss_state.get() != DismissState::Dismissed);
+        self.queue.retain(|e| e.dismiss_state.get() != DismissState::Dismissed);
         self.flushed_dismissed += before.saturating_sub(self.queue.len()) as u64;
     }
 
     /// True if any entry is Pending, Visible, or Exiting (drives needs_animation).
     pub fn has_active(&self) -> bool {
-        self.queue
-            .iter()
-            .any(|e| e.dismiss_state.get() != DismissState::Dismissed)
+        self.queue.iter().any(|e| e.dismiss_state.get() != DismissState::Dismissed)
     }
 
     /// Entries in render order: newest-first (LIFO visual, capped by INV-TM-MAX).
     pub fn visible_entries(&self) -> Vec<Rc<ToastEntry>> {
         self.queue
             .iter()
-            .filter(|e| {
-                matches!(
-                    e.dismiss_state.get(),
-                    DismissState::Visible | DismissState::Exiting
-                )
-            })
+            .filter(|e| matches!(e.dismiss_state.get(), DismissState::Visible | DismissState::Exiting))
             .cloned()
             .rev() // newest first
             .take(MAX_VISIBLE)
@@ -214,12 +188,7 @@ impl ToastManager {
     pub fn active_entries(&self) -> Vec<Rc<ToastEntry>> {
         self.queue
             .iter()
-            .filter(|e| {
-                matches!(
-                    e.dismiss_state.get(),
-                    DismissState::Pending | DismissState::Visible | DismissState::Exiting
-                )
-            })
+            .filter(|e| matches!(e.dismiss_state.get(), DismissState::Pending | DismissState::Visible | DismissState::Exiting))
             .cloned()
             .rev() // newest first
             .take(MAX_VISIBLE)
@@ -231,13 +200,7 @@ impl ToastManager {
         self.queue.iter().find(|e| e.id == id).cloned()
     }
 
-    pub fn advance_lifecycle(
-        &self,
-        now_ms: u64,
-        paused: bool,
-        pause_delta_ms: u64,
-        exit_duration_ms: u64,
-    ) {
+    pub fn advance_lifecycle(&self, now_ms: u64, paused: bool, pause_delta_ms: u64, exit_duration_ms: u64) {
         for entry in &self.queue {
             let state = entry.dismiss_state.get();
             if state == DismissState::Dismissed {
@@ -256,14 +219,10 @@ impl ToastManager {
 
             if current_state == DismissState::Visible && entry.duration_ms > 0 {
                 if paused {
-                    entry
-                        .paused_ms
-                        .set(entry.paused_ms.get().saturating_add(pause_delta_ms));
+                    entry.paused_ms.set(entry.paused_ms.get().saturating_add(pause_delta_ms));
                 }
 
-                let effective_elapsed = now_ms
-                    .saturating_sub(show_at)
-                    .saturating_sub(entry.paused_ms.get());
+                let effective_elapsed = now_ms.saturating_sub(show_at).saturating_sub(entry.paused_ms.get());
 
                 if effective_elapsed >= entry.duration_ms {
                     entry.dismiss_state.set(DismissState::Exiting);

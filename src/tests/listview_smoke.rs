@@ -12,13 +12,14 @@
 
 #![cfg(test)]
 
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
-    Extent, PolicyInvalidationScope, UniverseMode, ValueState,
+use crate::widgets::tabular_view::{
+    column::ColumnId,
+    data_adapter::{
+        CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, Extent, PolicyInvalidationScope, UniverseMode, ValueState,
+    },
+    intents::{SelectionIntent, TabularIntent},
+    row::RowId,
 };
-use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
-use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
 // Test Data Source (Simple In-Memory Implementation)
@@ -30,9 +31,9 @@ use crate::widgets::tabular_view::row::RowId;
 /// For comprehensive testing, use the baseline oracle.
 struct TestDataSource {
     /// RowId sequence (base row order).
-    rows: Vec<RowId>,
+    rows:           Vec<RowId>,
     /// Cell data (keyed by row index, single column).
-    data: Vec<String>,
+    data:           Vec<String>,
     /// Pending invalidation events.
     pending_events: Vec<DataInvalidationEvent>,
 }
@@ -55,8 +56,7 @@ impl TestDataSource {
     fn replace_rows(&mut self, new_rows: Vec<RowId>, new_data: Vec<String>) {
         self.rows = new_rows;
         self.data = new_data;
-        self.pending_events
-            .push(DataInvalidationEvent::BaseOrderReplaced);
+        self.pending_events.push(DataInvalidationEvent::BaseOrderReplaced);
     }
 
     /// Get row index by RowId.
@@ -66,19 +66,17 @@ impl TestDataSource {
 
     /// Emit CellsInvalidated for specific rows.
     fn invalidate_cells(&mut self, rows: Vec<RowId>) {
-        self.pending_events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows,
-                columns: ColumnInvalidationScope::All,
-            });
+        self.pending_events.push(DataInvalidationEvent::CellsInvalidated {
+            rows,
+            columns: ColumnInvalidationScope::All,
+        });
     }
 
     /// Emit PolicyInvalidated for all rows.
     fn invalidate_policy_all(&mut self) {
-        self.pending_events
-            .push(DataInvalidationEvent::PolicyInvalidated {
-                scope: PolicyInvalidationScope::All,
-            });
+        self.pending_events.push(DataInvalidationEvent::PolicyInvalidated {
+            scope: PolicyInvalidationScope::All,
+        });
     }
 }
 
@@ -162,19 +160,13 @@ fn test_base_order_replaced_invalidation() {
     // Trigger BaseOrderReplaced via adapter.
     let new_rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
     let new_data: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(new_rows.clone(), new_data);
+    list_view.adapter_mut().source_mut().replace_rows(new_rows.clone(), new_data);
 
     // Process invalidation.
     let result = list_view.process_invalidation();
 
     // Verify invalidation was processed.
-    assert!(
-        result.base_order_replaced,
-        "BaseOrderReplaced should be true"
-    );
+    assert!(result.base_order_replaced, "BaseOrderReplaced should be true");
 
     // Verify row model was rebuilt.
     assert_eq!(list_view.row_count(), 3);
@@ -255,30 +247,21 @@ fn test_multiple_base_order_replacements() {
     // First replacement.
     let rows1: Vec<RowId> = (0..10).map(|_| RowId::new()).collect();
     let data1: Vec<String> = (0..10).map(|i| format!("R1-{}", i)).collect();
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(rows1, data1);
+    list_view.adapter_mut().source_mut().replace_rows(rows1, data1);
     list_view.process_invalidation();
     assert_eq!(list_view.row_count(), 10);
 
     // Second replacement.
     let rows2: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
     let data2: Vec<String> = vec!["X".into(), "Y".into(), "Z".into()];
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(rows2, data2);
+    list_view.adapter_mut().source_mut().replace_rows(rows2, data2);
     list_view.process_invalidation();
     assert_eq!(list_view.row_count(), 3);
 
     // Third replacement (back to larger).
     let rows3: Vec<RowId> = (0..20).map(|_| RowId::new()).collect();
     let data3: Vec<String> = (0..20).map(|i| format!("Final-{}", i)).collect();
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(rows3, data3);
+    list_view.adapter_mut().source_mut().replace_rows(rows3, data3);
     list_view.process_invalidation();
     assert_eq!(list_view.row_count(), 20);
 
@@ -309,9 +292,13 @@ fn test_empty_data_source() {
 /// populates the RowHost with RowWidgetState entries for realized rows.
 #[test]
 fn test_row_host_lifecycle_creates_entries() {
-    use crate::core::layout::{Constraints, LayoutResult};
-    use crate::core::math::RectF;
-    use crate::widgets::list_view::ListView;
+    use crate::{
+        core::{
+            layout::{Constraints, LayoutResult},
+            math::RectF,
+        },
+        widgets::list_view::ListView,
+    };
 
     let source = TestDataSource::with_rows(10);
     let mut list_view = ListView::new(source);
@@ -338,8 +325,7 @@ fn test_row_host_lifecycle_creates_entries() {
 /// Test: RowHost is cleared on BaseOrderReplaced.
 #[test]
 fn test_row_host_cleared_on_base_order_replaced() {
-    use crate::core::math::RectF;
-    use crate::widgets::list_view::ListView;
+    use crate::{core::math::RectF, widgets::list_view::ListView};
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -355,27 +341,16 @@ fn test_row_host_cleared_on_base_order_replaced() {
     // Trigger BaseOrderReplaced.
     let new_rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
     let new_data: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(new_rows, new_data);
+    list_view.adapter_mut().source_mut().replace_rows(new_rows, new_data);
     list_view.process_invalidation();
 
     // RowHost should be cleared.
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        0,
-        "RowHost should be cleared on BaseOrderReplaced"
-    );
+    assert_eq!(list_view.debug_row_host_count(), 0, "RowHost should be cleared on BaseOrderReplaced");
 
     // Re-realize to get new entries.
     list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        3,
-        "RowHost should have 3 entries after re-realize"
-    );
+    assert_eq!(list_view.debug_row_host_count(), 3, "RowHost should have 3 entries after re-realize");
 }
 
 // =============================================================================
@@ -385,8 +360,7 @@ fn test_row_host_cleared_on_base_order_replaced() {
 /// Test: CellsInvalidated marks affected rows for rebind.
 #[test]
 fn test_cells_invalidated_marks_rows_for_rebind() {
-    use crate::core::math::RectF;
-    use crate::widgets::list_view::ListView;
+    use crate::{core::math::RectF, widgets::list_view::ListView};
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -402,18 +376,12 @@ fn test_cells_invalidated_marks_rows_for_rebind() {
     let rows_to_invalidate = vec![row_ids[1], row_ids[3]];
 
     // Emit CellsInvalidated.
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .invalidate_cells(rows_to_invalidate);
+    list_view.adapter_mut().source_mut().invalidate_cells(rows_to_invalidate);
 
     // Process invalidation.
     let result = list_view.process_invalidation();
     assert!(result.cells_invalidated, "cells_invalidated should be true");
-    assert!(
-        !result.base_order_replaced,
-        "base_order_replaced should be false"
-    );
+    assert!(!result.base_order_replaced, "base_order_replaced should be false");
 
     // The rows should be marked for rebind internally.
     // We can verify this indirectly: realize_row_host should clear rebind flags.
@@ -424,8 +392,7 @@ fn test_cells_invalidated_marks_rows_for_rebind() {
 /// Test: PolicyInvalidated marks rows for rebind.
 #[test]
 fn test_policy_invalidated_marks_rows_for_rebind() {
-    use crate::core::math::RectF;
-    use crate::widgets::list_view::ListView;
+    use crate::{core::math::RectF, widgets::list_view::ListView};
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -441,14 +408,8 @@ fn test_policy_invalidated_marks_rows_for_rebind() {
 
     // Process invalidation.
     let result = list_view.process_invalidation();
-    assert!(
-        result.policy_invalidated,
-        "policy_invalidated should be true"
-    );
-    assert!(
-        !result.base_order_replaced,
-        "base_order_replaced should be false"
-    );
+    assert!(result.policy_invalidated, "policy_invalidated should be true");
+    assert!(!result.base_order_replaced, "base_order_replaced should be false");
 
     // The invalidation was processed; rows should be marked for rebind.
     // Calling realize_row_host again should clear rebind flags.
@@ -484,24 +445,14 @@ fn test_selection_intent_select_row() {
     let target_row = row_ids[2];
 
     // Initial state: no selection.
-    assert!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .is_empty(),
-        "Initially no rows selected"
-    );
+    assert!(list_view.substrate().legacy_selection_state().selected_rows().is_empty(), "Initially no rows selected");
 
     // Send SelectRow intent through substrate (as ListView would).
     let intent = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: target_row });
     list_view.substrate_mut().handle_intent(&intent);
 
     // Selection state is in substrate.
-    let selected = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows();
+    let selected = list_view.substrate().legacy_selection_state().selected_rows();
     assert_eq!(selected.len(), 1, "One row should be selected");
     assert_eq!(selected[0], target_row, "Correct row should be selected");
 
@@ -524,22 +475,13 @@ fn test_selection_intent_select_replaces_previous() {
     // Select first row.
     let intent1 = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[0] });
     list_view.substrate_mut().handle_intent(&intent1);
-    assert_eq!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows(),
-        &[row_ids[0]]
-    );
+    assert_eq!(list_view.substrate().legacy_selection_state().selected_rows(), &[row_ids[0]]);
 
     // Select third row - should replace, not add.
     let intent2 = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[2] });
     list_view.substrate_mut().handle_intent(&intent2);
 
-    let selected = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows();
+    let selected = list_view.substrate().legacy_selection_state().selected_rows();
     assert_eq!(selected.len(), 1, "Selection should be replaced, not added");
     assert_eq!(selected[0], row_ids[2], "Third row should now be selected");
 }
@@ -557,43 +499,19 @@ fn test_selection_intent_toggle_row() {
     // Toggle first row (add to selection).
     let toggle1 = TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: row_ids[0] });
     list_view.substrate_mut().handle_intent(&toggle1);
-    assert!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .contains(&row_ids[0]),
-        "Row should be selected after toggle"
-    );
+    assert!(list_view.substrate().legacy_selection_state().selected_rows().contains(&row_ids[0]), "Row should be selected after toggle");
 
     // Toggle second row (add to selection).
     let toggle2 = TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: row_ids[1] });
     list_view.substrate_mut().handle_intent(&toggle2);
-    assert_eq!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .len(),
-        2,
-        "Two rows should be selected"
-    );
+    assert_eq!(list_view.substrate().legacy_selection_state().selected_rows().len(), 2, "Two rows should be selected");
 
     // Toggle first row again (remove from selection).
     list_view.substrate_mut().handle_intent(&toggle1);
-    let selected = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows();
+    let selected = list_view.substrate().legacy_selection_state().selected_rows();
     assert_eq!(selected.len(), 1, "One row should remain selected");
-    assert!(
-        !selected.contains(&row_ids[0]),
-        "First row should be deselected"
-    );
-    assert!(
-        selected.contains(&row_ids[1]),
-        "Second row should still be selected"
-    );
+    assert!(!selected.contains(&row_ids[0]), "First row should be deselected");
+    assert!(selected.contains(&row_ids[1]), "Second row should still be selected");
 }
 
 /// Test: ClearSelection intent clears all selection.
@@ -611,27 +529,13 @@ fn test_selection_intent_clear_selection() {
         let toggle = TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: *row_id });
         list_view.substrate_mut().handle_intent(&toggle);
     }
-    assert_eq!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .len(),
-        3
-    );
+    assert_eq!(list_view.substrate().legacy_selection_state().selected_rows().len(), 3);
 
     // Clear selection.
     let clear = TabularIntent::Selection(SelectionIntent::ClearSelection);
     list_view.substrate_mut().handle_intent(&clear);
 
-    assert!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .is_empty(),
-        "Selection should be empty after clear"
-    );
+    assert!(list_view.substrate().legacy_selection_state().selected_rows().is_empty(), "Selection should be empty after clear");
 }
 
 /// Test: ExtendToRow intent for range selection.
@@ -653,22 +557,10 @@ fn test_selection_intent_extend_to_row() {
     list_view.substrate_mut().handle_intent(&extend);
 
     // Should select range from anchor to target.
-    let selected = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows();
-    assert!(
-        selected.len() >= 2,
-        "Range selection should include multiple rows"
-    );
-    assert!(
-        selected.contains(&row_ids[0]),
-        "Anchor should be in selection"
-    );
-    assert!(
-        selected.contains(&row_ids[2]),
-        "Target should be in selection"
-    );
+    let selected = list_view.substrate().legacy_selection_state().selected_rows();
+    assert!(selected.len() >= 2, "Range selection should include multiple rows");
+    assert!(selected.contains(&row_ids[0]), "Anchor should be in selection");
+    assert!(selected.contains(&row_ids[2]), "Target should be in selection");
 }
 
 /// Test: ListView has NO selection state - it's a dumb mirror.
@@ -698,10 +590,7 @@ fn test_listview_has_no_selection_state() {
     //
     // If someone adds list_view.selected_rows(), this test should fail compilation
     // or require explicit SPEC justification.
-    let substrate_selection = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows();
+    let substrate_selection = list_view.substrate().legacy_selection_state().selected_rows();
     assert_eq!(substrate_selection, &[row_ids[1]]);
 
     // There is NO:
@@ -726,48 +615,22 @@ fn test_selection_state_persists_in_substrate() {
     // Build up selection through multiple operations.
     list_view
         .substrate_mut()
-        .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-            row_id: row_ids[0],
-        }));
+        .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[0] }));
     list_view
         .substrate_mut()
-        .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-            row_id: row_ids[3],
-        }));
+        .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: row_ids[3] }));
     list_view
         .substrate_mut()
-        .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-            row_id: row_ids[7],
-        }));
+        .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: row_ids[7] }));
 
     // Query multiple times - state should be consistent.
-    let sel1 = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows()
-        .to_vec();
-    let sel2 = list_view
-        .substrate()
-        .legacy_selection_state()
-        .selected_rows()
-        .to_vec();
+    let sel1 = list_view.substrate().legacy_selection_state().selected_rows().to_vec();
+    let sel2 = list_view.substrate().legacy_selection_state().selected_rows().to_vec();
     assert_eq!(sel1, sel2, "Selection should be consistent across queries");
 
     // State persists (substrate is the authority).
-    assert!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .contains(&row_ids[3])
-    );
-    assert!(
-        list_view
-            .substrate()
-            .legacy_selection_state()
-            .selected_rows()
-            .contains(&row_ids[7])
-    );
+    assert!(list_view.substrate().legacy_selection_state().selected_rows().contains(&row_ids[3]));
+    assert!(list_view.substrate().legacy_selection_state().selected_rows().contains(&row_ids[7]));
 }
 
 // =============================================================================
@@ -782,8 +645,7 @@ fn test_selection_state_persists_in_substrate() {
 /// This test must FAIL on current code until the bug is fixed.
 #[test]
 fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
-    use crate::core::math::RectF;
-    use crate::widgets::list_view::ListView;
+    use crate::{core::math::RectF, widgets::list_view::ListView};
 
     // Create ListView with many rows.
     let source = TestDataSource::with_rows(1000);
@@ -802,20 +664,14 @@ fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
 
     // Verify we have realized rows at deep scroll position.
     let deep_scroll_count = list_view.debug_row_host_count();
-    assert!(
-        deep_scroll_count > 0,
-        "Should have realized rows at deep scroll"
-    );
+    assert!(deep_scroll_count > 0, "Should have realized rows at deep scroll");
 
     // Now trigger BaseOrderReplaced with a MUCH smaller dataset (only 5 rows).
     // Content height becomes 5 * 24px = 120px.
     // But scroll_y is still 20000px.
     let new_rows: Vec<RowId> = (0..5).map(|_| RowId::new()).collect();
     let new_data: Vec<String> = vec!["A".into(), "B".into(), "C".into(), "D".into(), "E".into()];
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(new_rows, new_data);
+    list_view.adapter_mut().source_mut().replace_rows(new_rows, new_data);
 
     // Process the invalidation.
     let result = list_view.process_invalidation();
@@ -843,8 +699,5 @@ fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
 
     // Additional verification: all 5 new rows should be realizable in the viewport.
     // (5 rows * 24px = 120px fits in 300px viewport)
-    assert_eq!(
-        row_count_after, 5,
-        "All 5 rows should be realized after scroll correction"
-    );
+    assert_eq!(row_count_after, 5, "All 5 rows should be realized after scroll correction");
 }

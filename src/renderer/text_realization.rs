@@ -2,14 +2,20 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compositor::SurfaceId;
-use crate::core::text_engine::{GlyphRun, TextMetrics};
-use crate::platform::backend_text_engine::BackendTextEngine;
-use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
-use crate::renderer::FrameEpoch;
-use crate::renderer::batcher::{FlatPrimitive, PrimitiveData};
-use crate::renderer::glyph_atlas::{GlyphAtlas, GlyphKey};
-use crate::renderer::gpu_arena::GpuResourceArena;
+use crate::{
+    compositor::SurfaceId,
+    core::text_engine::{GlyphRun, TextMetrics},
+    platform::{
+        backend_text_engine::BackendTextEngine,
+        native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend},
+    },
+    renderer::{
+        FrameEpoch,
+        batcher::{FlatPrimitive, PrimitiveData},
+        glyph_atlas::{GlyphAtlas, GlyphKey},
+        gpu_arena::GpuResourceArena,
+    },
+};
 
 /// The stage/reason that prevented complete text preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,24 +33,24 @@ pub enum TextRealizationFailureReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextRealizationFailure {
     pub primitive_index: usize,
-    pub glyph_index: Option<usize>,
-    pub reason: TextRealizationFailureReason,
+    pub glyph_index:     Option<usize>,
+    pub reason:          TextRealizationFailureReason,
 }
 
 /// Preparation evidence only; it does not certify GPU execution or presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextRealizationOutcome {
     Complete {
-        primitive_count: usize,
-        glyph_count: usize,
+        primitive_count:    usize,
+        glyph_count:        usize,
         no_ink_glyph_count: usize,
     },
     Degraded {
-        primitive_count: usize,
-        glyph_count: usize,
-        no_ink_glyph_count: usize,
+        primitive_count:       usize,
+        glyph_count:           usize,
+        no_ink_glyph_count:    usize,
         missing_cluster_count: usize,
-        first_failure: TextRealizationFailure,
+        first_failure:         TextRealizationFailure,
     },
     Unavailable(TextRealizationFailure),
 }
@@ -63,9 +69,9 @@ impl TextRealizationOutcome {
 /// Copying this value does not extend the plan's resource lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceTextRealization {
-    surface_id: SurfaceId,
-    frame_epoch: FrameEpoch,
-    outcome: TextRealizationOutcome,
+    surface_id:       SurfaceId,
+    frame_epoch:      FrameEpoch,
+    outcome:          TextRealizationOutcome,
     markers_prepared: bool,
 }
 
@@ -83,16 +89,10 @@ impl SurfaceTextRealization {
     }
 
     pub(crate) fn is_prepared_for_output(&self) -> bool {
-        self.outcome.is_renderable()
-            && (!matches!(self.outcome, TextRealizationOutcome::Degraded { .. })
-                || self.markers_prepared)
+        self.outcome.is_renderable() && (!matches!(self.outcome, TextRealizationOutcome::Degraded { .. }) || self.markers_prepared)
     }
 
-    pub(crate) fn new(
-        surface_id: SurfaceId,
-        frame_epoch: FrameEpoch,
-        outcome: TextRealizationOutcome,
-    ) -> Self {
+    pub(crate) fn new(surface_id: SurfaceId, frame_epoch: FrameEpoch, outcome: TextRealizationOutcome) -> Self {
         Self {
             surface_id,
             frame_epoch,
@@ -104,21 +104,21 @@ impl SurfaceTextRealization {
 
 pub(crate) struct TextRunDemand {
     pub primitive_index: usize,
-    pub glyph_run: GlyphRun,
-    pub keys: Vec<GlyphKey>,
-    pub metrics: TextMetrics,
-    pub ink: Vec<Option<crate::core::text_engine::source_ink::GlyphInk>>,
+    pub glyph_run:       GlyphRun,
+    pub keys:            Vec<GlyphKey>,
+    pub metrics:         TextMetrics,
+    pub ink:             Vec<Option<crate::core::text_engine::source_ink::GlyphInk>>,
     /// Compile-local only; never changes keys, source bytes or advances.
-    pub suppressed: Vec<bool>,
-    pub markers: Vec<(f32, f32)>,
+    pub suppressed:      Vec<bool>,
+    pub markers:         Vec<(f32, f32)>,
 }
 
 #[derive(Default)]
 pub(crate) struct SurfaceTextDemand {
-    pub runs: Vec<TextRunDemand>,
-    pub no_ink: HashSet<GlyphKey>,
-    pub failure: Option<TextRealizationFailure>,
-    pub first_missing: Option<TextRealizationFailure>,
+    pub runs:             Vec<TextRunDemand>,
+    pub no_ink:           HashSet<GlyphKey>,
+    pub failure:          Option<TextRealizationFailure>,
+    pub first_missing:    Option<TextRealizationFailure>,
     pub markers_prepared: bool,
 }
 
@@ -128,25 +128,12 @@ enum RasterClassification {
 }
 
 /// HAL360 §7.3: six geometry-only quads, with no change to the source advance.
-pub(crate) fn missing_cluster_rects(
-    origin: [f32; 2],
-    interval: (f32, f32),
-    metrics: TextMetrics,
-    scale: f32,
-) -> Option<[crate::core::math::RectF; 6]> {
+pub(crate) fn missing_cluster_rects(origin: [f32; 2], interval: (f32, f32), metrics: TextMetrics, scale: f32) -> Option<[crate::core::math::RectF; 6]> {
     use crate::core::math::RectF;
     let (x0, x1) = interval;
-    if ![
-        origin[0],
-        origin[1],
-        x0,
-        x1,
-        metrics.ascent,
-        metrics.descent,
-        scale,
-    ]
-    .iter()
-    .all(|v| v.is_finite())
+    if ![origin[0], origin[1], x0, x1, metrics.ascent, metrics.descent, scale]
+        .iter()
+        .all(|v| v.is_finite())
         || scale <= 0.0
         || x1 < x0
         || metrics.ascent < 0.0
@@ -170,20 +157,13 @@ pub(crate) fn missing_cluster_rects(
     ];
     (minimum > 0.0
         && minimum.is_finite()
-        && rects.iter().all(|r| {
-            [r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height]
-                .iter()
-                .all(|v| v.is_finite())
-                && r.width >= 0.0
-                && r.height >= 0.0
-        }))
+        && rects
+            .iter()
+            .all(|r| [r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height].iter().all(|v| v.is_finite()) && r.width >= 0.0 && r.height >= 0.0))
     .then_some(rects)
 }
 
-fn classify_bitmap(
-    key: &GlyphKey,
-    bitmap: Option<GlyphBitmap>,
-) -> Result<RasterClassification, TextRealizationFailureReason> {
+fn classify_bitmap(key: &GlyphKey, bitmap: Option<GlyphBitmap>) -> Result<RasterClassification, TextRealizationFailureReason> {
     use TextRealizationFailureReason as Reason;
     if key.glyph_id == 0 {
         return Err(Reason::MissingGlyph);
@@ -222,11 +202,7 @@ fn classify_bitmap(
 }
 
 impl SurfaceTextDemand {
-    pub fn gather<B: NativeFontBackend>(
-        primitives: &[FlatPrimitive],
-        engine: &mut BackendTextEngine<B>,
-        scale: f32,
-    ) -> Self {
+    pub fn gather<B: NativeFontBackend>(primitives: &[FlatPrimitive], engine: &mut BackendTextEngine<B>, scale: f32) -> Self {
         let mut demand = Self::default();
         let previous_scale = engine.scale();
         engine.set_scale(scale);
@@ -241,34 +217,20 @@ impl SurfaceTextDemand {
             else {
                 continue;
             };
-            let shaping_failure = !font_size.is_finite()
-                || *font_size <= 0.0
-                || !scale.is_finite()
-                || scale <= 0.0
-                || (!text.is_empty() && !engine.has_shaper());
+            let shaping_failure =
+                !font_size.is_finite() || *font_size <= 0.0 || !scale.is_finite() || scale <= 0.0 || (!text.is_empty() && !engine.has_shaper());
             if shaping_failure {
-                demand.fail(
-                    primitive_index,
-                    None,
-                    TextRealizationFailureReason::ShapingUnavailable,
-                );
+                demand.fail(primitive_index, None, TextRealizationFailureReason::ShapingUnavailable);
                 break;
             }
             let (glyph_run, keys, metrics) = if let Some(binding) = binding {
                 match engine
                     .shape_bound_with_keys(text, *font_size, binding)
-                    .and_then(|(run, keys)| {
-                        engine
-                            .metrics_bound(*font_size, binding)
-                            .map(|metrics| (run, keys, metrics))
-                    }) {
+                    .and_then(|(run, keys)| engine.metrics_bound(*font_size, binding).map(|metrics| (run, keys, metrics)))
+                {
                     Ok(shaped) => shaped,
                     Err(error) => {
-                        demand.fail(
-                            primitive_index,
-                            None,
-                            TextRealizationFailureReason::InvalidTypographyInput(error),
-                        );
+                        demand.fail(primitive_index, None, TextRealizationFailureReason::InvalidTypographyInput(error));
                         break;
                     }
                 }
@@ -277,11 +239,7 @@ impl SurfaceTextDemand {
                 (run, keys, engine.metrics_for_scale(*font_size, scale))
             };
             if glyph_run.glyphs.len() != keys.len() || (!text.is_empty() && keys.is_empty()) {
-                demand.fail(
-                    primitive_index,
-                    None,
-                    TextRealizationFailureReason::ShapingUnavailable,
-                );
+                demand.fail(primitive_index, None, TextRealizationFailureReason::ShapingUnavailable);
                 break;
             }
             let ink = match binding.as_ref().and_then(|binding| binding.source_ink()) {
@@ -295,17 +253,9 @@ impl SurfaceTextDemand {
                         Ok(ink) => ink,
                         Err(reason) => {
                             let reason = match reason {
-                                TextRangeEffectError::MissingGlyph => {
-                                    TextRealizationFailureReason::MissingGlyph
-                                }
-                                TextRangeEffectError::InvalidGeometry => {
-                                    TextRealizationFailureReason::InvalidTypographyInput(
-                                        TextInputError::PositionOverflow,
-                                    )
-                                }
-                                _ => TextRealizationFailureReason::InvalidTypographyInput(
-                                    TextInputError::UnsupportedTypography,
-                                ),
+                                TextRangeEffectError::MissingGlyph => TextRealizationFailureReason::MissingGlyph,
+                                TextRangeEffectError::InvalidGeometry => TextRealizationFailureReason::InvalidTypographyInput(TextInputError::PositionOverflow),
+                                _ => TextRealizationFailureReason::InvalidTypographyInput(TextInputError::UnsupportedTypography),
                             };
                             demand.fail(primitive_index, None, reason);
                             break;
@@ -323,11 +273,7 @@ impl SurfaceTextDemand {
                     reason: TextRealizationFailureReason::MissingGlyph,
                 };
                 let Some(ranges) = engine.verified_glyph_source_ranges(&glyph_run) else {
-                    demand.fail(
-                        primitive_index,
-                        Some(glyph_index),
-                        TextRealizationFailureReason::ShapingUnavailable,
-                    );
+                    demand.fail(primitive_index, Some(glyph_index), TextRealizationFailureReason::ShapingUnavailable);
                     break;
                 };
                 let missing: HashSet<_> = keys
@@ -340,10 +286,7 @@ impl SurfaceTextDemand {
                 let mut seen = HashSet::new();
                 for cluster in &glyph_run.clusters {
                     if missing.contains(&cluster.source) && seen.insert(cluster.source.clone()) {
-                        markers.push((
-                            cluster.x_start.min(cluster.x_end),
-                            cluster.x_start.max(cluster.x_end),
-                        ));
+                        markers.push((cluster.x_start.min(cluster.x_end), cluster.x_start.max(cluster.x_end)));
                     }
                 }
                 if markers.len() != missing.len()
@@ -361,11 +304,7 @@ impl SurfaceTextDemand {
                     || metrics.ascent < 0.0
                     || metrics.descent < 0.0
                 {
-                    demand.fail(
-                        primitive_index,
-                        Some(glyph_index),
-                        TextRealizationFailureReason::ShapingUnavailable,
-                    );
+                    demand.fail(primitive_index, Some(glyph_index), TextRealizationFailureReason::ShapingUnavailable);
                     break;
                 }
                 demand.first_missing.get_or_insert(failure);
@@ -390,12 +329,7 @@ impl SurfaceTextDemand {
         }
         let primitive_count = self.runs.len();
         let glyph_count = self.runs.iter().map(|run| run.keys.len()).sum();
-        let no_ink_glyph_count = self
-            .runs
-            .iter()
-            .flat_map(|run| &run.keys)
-            .filter(|key| self.no_ink.contains(key))
-            .count();
+        let no_ink_glyph_count = self.runs.iter().flat_map(|run| &run.keys).filter(|key| self.no_ink.contains(key)).count();
         if let Some(first_failure) = self.first_missing {
             if !self.markers_prepared {
                 return TextRealizationOutcome::Unavailable(first_failure);
@@ -415,25 +349,16 @@ impl SurfaceTextDemand {
         }
     }
 
-    pub(crate) fn realization(
-        &self,
-        surface: SurfaceId,
-        epoch: FrameEpoch,
-    ) -> SurfaceTextRealization {
+    pub(crate) fn realization(&self, surface: SurfaceId, epoch: FrameEpoch) -> SurfaceTextRealization {
         SurfaceTextRealization {
-            surface_id: surface,
-            frame_epoch: epoch,
-            outcome: self.outcome(),
+            surface_id:       surface,
+            frame_epoch:      epoch,
+            outcome:          self.outcome(),
             markers_prepared: self.markers_prepared,
         }
     }
 
-    pub fn fail(
-        &mut self,
-        primitive_index: usize,
-        glyph_index: Option<usize>,
-        reason: TextRealizationFailureReason,
-    ) {
+    pub fn fail(&mut self, primitive_index: usize, glyph_index: Option<usize>, reason: TextRealizationFailureReason) {
         self.failure.get_or_insert(TextRealizationFailure {
             primitive_index,
             glyph_index,
@@ -493,33 +418,14 @@ impl SurfaceTextDemand {
                 keys.push((*key, run.primitive_index, glyph_index));
             }
         }
-        let added: Vec<_> = keys
-            .iter()
-            .map(|(key, _, _)| *key)
-            .filter(|key| protected.insert(*key))
-            .collect();
+        let added: Vec<_> = keys.iter().map(|(key, _, _)| *key).filter(|key| protected.insert(*key)).collect();
         for (key, primitive_index, glyph_index) in keys {
             if let Some(bitmap) = bitmaps.remove(&key) {
                 if atlas
-                    .insert_glyph_protected(
-                        key,
-                        &bitmap.pixels,
-                        bitmap.format,
-                        bitmap.metrics,
-                        2.0,
-                        device,
-                        queue,
-                        arena,
-                        epoch,
-                        protected,
-                    )
+                    .insert_glyph_protected(key, &bitmap.pixels, bitmap.format, bitmap.metrics, 2.0, device, queue, arena, epoch, protected)
                     .is_none()
                 {
-                    self.fail(
-                        primitive_index,
-                        Some(glyph_index),
-                        TextRealizationFailureReason::AtlasCapacity,
-                    );
+                    self.fail(primitive_index, Some(glyph_index), TextRealizationFailureReason::AtlasCapacity);
                     for key in added {
                         protected.remove(&key);
                     }
@@ -534,15 +440,14 @@ impl SurfaceTextDemand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::text_engine::Glyph;
-    use crate::renderer::glyph_atlas::GlyphMetrics;
+    use crate::{core::text_engine::Glyph, renderer::glyph_atlas::GlyphMetrics};
 
     #[test]
     fn complete_text_realization_marker_geometry_keeps_fractional_origin_and_minimum() {
         let metrics = TextMetrics {
-            ascent: 8.0,
-            descent: 2.0,
-            line_gap: 0.0,
+            ascent:      8.0,
+            descent:     2.0,
+            line_gap:    0.0,
             line_height: 10.0,
         };
         for scale in [1.0, 2.0] {
@@ -553,9 +458,7 @@ mod tests {
             assert_eq!(rects[0].y, 8.5);
         }
         assert!(missing_cluster_rects([f32::NAN, 0.0], (0.0, 0.0), metrics, 1.0).is_none());
-        assert!(
-            missing_cluster_rects([f32::MAX, 0.0], (f32::MAX, f32::MAX), metrics, 1.0).is_none()
-        );
+        assert!(missing_cluster_rects([f32::MAX, 0.0], (f32::MAX, f32::MAX), metrics, 1.0).is_none());
         assert!(missing_cluster_rects([0.0, 0.0], (0.0, 0.0), metrics, 1.0e-40).is_none());
     }
 
@@ -580,28 +483,13 @@ mod tests {
     #[test]
     fn complete_text_realization_classifies_no_ink_and_backend_storage_without_silent_loss() {
         let key = GlyphKey::new(1, 16.0, 3, 1.0);
-        assert!(matches!(
-            classify_bitmap(&key, Some(bitmap(key, 0, 0, Vec::new()))),
-            Ok(RasterClassification::NoInk)
-        ));
-        assert!(matches!(
-            classify_bitmap(&key, None),
-            Err(TextRealizationFailureReason::RasterizationUnavailable)
-        ));
+        assert!(matches!(classify_bitmap(&key, Some(bitmap(key, 0, 0, Vec::new()))), Ok(RasterClassification::NoInk)));
+        assert!(matches!(classify_bitmap(&key, None), Err(TextRealizationFailureReason::RasterizationUnavailable)));
         let missing = GlyphKey { glyph_id: 0, ..key };
-        assert!(matches!(
-            classify_bitmap(&missing, Some(bitmap(missing, 0, 0, Vec::new()))),
-            Err(TextRealizationFailureReason::MissingGlyph)
-        ));
+        assert!(matches!(classify_bitmap(&missing, Some(bitmap(missing, 0, 0, Vec::new()))), Err(TextRealizationFailureReason::MissingGlyph)));
         // The old CoreText no-ink shape had positive height but only one byte.
-        assert!(matches!(
-            classify_bitmap(&key, Some(bitmap(key, 1, 20, vec![0]))),
-            Err(TextRealizationFailureReason::InvalidBitmap)
-        ));
-        assert!(matches!(
-            classify_bitmap(&key, Some(bitmap(key, 2, 2, vec![0; 4]))),
-            Ok(RasterClassification::Bitmap(_))
-        ));
+        assert!(matches!(classify_bitmap(&key, Some(bitmap(key, 1, 20, vec![0]))), Err(TextRealizationFailureReason::InvalidBitmap)));
+        assert!(matches!(classify_bitmap(&key, Some(bitmap(key, 2, 2, vec![0; 4]))), Ok(RasterClassification::Bitmap(_))));
     }
 
     struct UnavailableBackend;
@@ -609,9 +497,9 @@ mod tests {
     impl NativeFontBackend for UnavailableBackend {
         fn font_metrics(&mut self, _: f32, _: f32) -> TextMetrics {
             TextMetrics {
-                ascent: 8.0,
-                descent: 2.0,
-                line_gap: 0.0,
+                ascent:      8.0,
+                descent:     2.0,
+                line_gap:    0.0,
                 line_height: 10.0,
             }
         }
@@ -622,9 +510,7 @@ mod tests {
 
     #[test]
     fn complete_text_realization_backend_failure_refuses_surface_before_atlas_mutation() {
-        let renderer =
-            pollster::block_on(crate::renderer::wgpu_renderer::WgpuRenderer::new_headless())
-                .expect("SPEC-HAL-360 GPU required");
+        let renderer = pollster::block_on(crate::renderer::wgpu_renderer::WgpuRenderer::new_headless()).expect("SPEC-HAL-360 GPU required");
         let gpu = renderer.gpu_resources();
         let epoch = renderer.frame_epoch();
         let mut arena = GpuResourceArena::new();
@@ -634,50 +520,38 @@ mod tests {
         let mut demand = SurfaceTextDemand {
             runs: vec![TextRunDemand {
                 primitive_index: 7,
-                glyph_run: GlyphRun {
-                    binding: None,
-                    clusters: Vec::new(),
-                    glyphs: vec![Glyph {
-                        id: 3,
-                        x: 0.0,
-                        y: 0.0,
+                glyph_run:       GlyphRun {
+                    binding:   None,
+                    clusters:  Vec::new(),
+                    glyphs:    vec![Glyph {
+                        id:      3,
+                        x:       0.0,
+                        y:       0.0,
                         advance: 8.0,
                     }],
-                    width: 8.0,
-                    height: 10.0,
-                    text: "A".into(),
+                    width:     8.0,
+                    height:    10.0,
+                    text:      "A".into(),
                     font_size: 16.0,
-                    ascent: 8.0,
-                    descent: 2.0,
+                    ascent:    8.0,
+                    descent:   2.0,
                 },
-                keys: vec![key],
-                metrics: backend.font_metrics(16.0, 1.0),
-                ink: Vec::new(),
-                suppressed: Vec::new(),
-                markers: Vec::new(),
+                keys:            vec![key],
+                metrics:         backend.font_metrics(16.0, 1.0),
+                ink:             Vec::new(),
+                suppressed:      Vec::new(),
+                markers:         Vec::new(),
             }],
             ..Default::default()
         };
         let mut protected = HashSet::new();
-        assert_eq!(
-            demand.admit(
-                &mut backend,
-                1.0,
-                &mut atlas,
-                &mut protected,
-                &gpu.device,
-                &gpu.queue,
-                &mut arena,
-                epoch
-            ),
-            1
-        );
+        assert_eq!(demand.admit(&mut backend, 1.0, &mut atlas, &mut protected, &gpu.device, &gpu.queue, &mut arena, epoch), 1);
         assert_eq!(
             demand.outcome(),
             TextRealizationOutcome::Unavailable(TextRealizationFailure {
                 primitive_index: 7,
-                glyph_index: Some(0),
-                reason: TextRealizationFailureReason::RasterizationUnavailable,
+                glyph_index:     Some(0),
+                reason:          TextRealizationFailureReason::RasterizationUnavailable,
             })
         );
         assert!(protected.is_empty());

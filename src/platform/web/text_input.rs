@@ -1,11 +1,15 @@
 //! HAL-398. DOM focus, trusted input and viewport observation for one canvas.
 
 use super::{AppLoopEvent, Handler};
-use crate::core::event::{KeyCode, KeyState, Modifiers, PhysicalKeyCode, RawInputEvent, WindowId};
-use crate::core::event_router::browser_text::{BrowserTextKind, BrowserTextProjection};
-use crate::core::math::Size;
-use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+use crate::core::{
+    event::{KeyCode, KeyState, Modifiers, PhysicalKeyCode, RawInputEvent, WindowId},
+    event_router::browser_text::{BrowserTextKind, BrowserTextProjection},
+    math::Size,
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Event, EventTarget, HtmlCanvasElement, HtmlElement, PointerEvent};
 use winit::platform::web::WindowExtWebSys;
@@ -13,25 +17,16 @@ use winit::platform::web::WindowExtWebSys;
 pub(crate) use crate::core::event_router::browser_text::BrowserTextReport;
 
 pub(super) struct Listener {
-    target: EventTarget,
-    kind: &'static str,
-    capture: bool,
+    target:   EventTarget,
+    kind:     &'static str,
+    capture:  bool,
     callback: Closure<dyn FnMut(Event)>,
 }
 
 impl Listener {
-    pub(super) fn install(
-        target: &EventTarget,
-        kind: &'static str,
-        capture: bool,
-        callback: impl FnMut(Event) + 'static,
-    ) -> Result<Self, JsValue> {
+    pub(super) fn install(target: &EventTarget, kind: &'static str, capture: bool, callback: impl FnMut(Event) + 'static) -> Result<Self, JsValue> {
         let callback = Closure::wrap(Box::new(callback) as Box<dyn FnMut(Event)>);
-        target.add_event_listener_with_callback_and_bool(
-            kind,
-            callback.as_ref().unchecked_ref(),
-            capture,
-        )?;
+        target.add_event_listener_with_callback_and_bool(kind, callback.as_ref().unchecked_ref(), capture)?;
         Ok(Self {
             target: target.clone(),
             kind,
@@ -43,49 +38,33 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.target.remove_event_listener_with_callback_and_bool(
-            self.kind,
-            self.callback.as_ref().unchecked_ref(),
-            self.capture,
-        );
+        let _ = self
+            .target
+            .remove_event_listener_with_callback_and_bool(self.kind, self.callback.as_ref().unchecked_ref(), self.capture);
     }
 }
 
 struct Proxy {
-    element: HtmlElement,
-    kind: BrowserTextKind,
-    projected_selection: Cell<(u32, u32)>,
+    element:                  HtmlElement,
+    kind:                     BrowserTextKind,
+    projected_selection:      Cell<(u32, u32)>,
     refused_clipboard_cursor: Cell<Option<u32>>,
-    _listeners: Vec<Listener>,
+    _listeners:               Vec<Listener>,
 }
 
 impl Proxy {
     fn selection(&self) -> Option<(u32, u32)> {
-        let (start, end, direction) =
-            if let Some(input) = self.element.dyn_ref::<web_sys::HtmlInputElement>() {
-                (
-                    input.selection_start().ok()??,
-                    input.selection_end().ok()??,
-                    input.selection_direction().ok()?,
-                )
-            } else {
-                let area = self.element.dyn_ref::<web_sys::HtmlTextAreaElement>()?;
-                (
-                    area.selection_start().ok()??,
-                    area.selection_end().ok()??,
-                    area.selection_direction().ok()?,
-                )
-            };
-        Some(if direction.as_deref() == Some("backward") {
-            (end, start)
+        let (start, end, direction) = if let Some(input) = self.element.dyn_ref::<web_sys::HtmlInputElement>() {
+            (input.selection_start().ok()??, input.selection_end().ok()??, input.selection_direction().ok()?)
         } else {
-            (start, end)
-        })
+            let area = self.element.dyn_ref::<web_sys::HtmlTextAreaElement>()?;
+            (area.selection_start().ok()??, area.selection_end().ok()??, area.selection_direction().ok()?)
+        };
+        Some(if direction.as_deref() == Some("backward") { (end, start) } else { (start, end) })
     }
 
     fn value(&self) -> Option<String> {
-        let value =
-            js_sys::Reflect::get(self.element.as_ref(), &JsValue::from_str("value")).ok()?;
+        let value = js_sys::Reflect::get(self.element.as_ref(), &JsValue::from_str("value")).ok()?;
         let value = value.dyn_into::<js_sys::JsString>().ok()?;
         value.is_valid_utf16().then(|| String::from(&value))
     }
@@ -94,16 +73,11 @@ impl Proxy {
         let (start, end) = (anchor.min(head), anchor.max(head));
         let direction = if head < anchor { "backward" } else { "forward" };
         if let Some(input) = self.element.dyn_ref::<web_sys::HtmlInputElement>() {
-            input
-                .set_selection_range_with_direction(start, end, direction)
-                .is_ok()
+            input.set_selection_range_with_direction(start, end, direction).is_ok()
         } else {
             self.element
                 .dyn_ref::<web_sys::HtmlTextAreaElement>()
-                .is_some_and(|area| {
-                    area.set_selection_range_with_direction(start, end, direction)
-                        .is_ok()
-                })
+                .is_some_and(|area| area.set_selection_range_with_direction(start, end, direction).is_ok())
         }
     }
 
@@ -149,11 +123,7 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self._listeners.clear();
-        let _ = js_sys::Reflect::set(
-            self.element.as_ref(),
-            &JsValue::from_str("value"),
-            &JsValue::from_str(""),
-        );
+        let _ = js_sys::Reflect::set(self.element.as_ref(), &JsValue::from_str("value"), &JsValue::from_str(""));
         self.element.remove();
     }
 }
@@ -166,15 +136,15 @@ enum CanvasFocusRestore {
 }
 
 struct BrowserTextState {
-    choice: Option<super::choice_picker::BrowserChoiceBridge>,
-    canvas: HtmlCanvasElement,
-    window: winit::window::WindowId,
-    handler: Weak<RefCell<Option<Handler>>>,
-    trusted_up: RefCell<Option<PointerEvent>>,
-    proxy: RefCell<Option<Proxy>>,
-    projecting: Cell<bool>,
+    choice:               Option<super::choice_picker::BrowserChoiceBridge>,
+    canvas:               HtmlCanvasElement,
+    window:               winit::window::WindowId,
+    handler:              Weak<RefCell<Option<Handler>>>,
+    trusted_up:           RefCell<Option<PointerEvent>>,
+    proxy:                RefCell<Option<Proxy>>,
+    projecting:           Cell<bool>,
     canvas_focus_restore: Cell<CanvasFocusRestore>,
-    listeners: RefCell<Vec<Listener>>,
+    listeners:            RefCell<Vec<Listener>>,
 }
 
 #[derive(Clone)]
@@ -186,9 +156,7 @@ impl BrowserTextBridge {
         handler: &Rc<RefCell<Option<Handler>>>,
         choice: Option<super::choice_picker::BrowserChoiceBridge>,
     ) -> Result<Self, JsValue> {
-        let canvas = window
-            .canvas()
-            .ok_or_else(|| JsValue::from_str("App canvas unavailable"))?;
+        let canvas = window.canvas().ok_or_else(|| JsValue::from_str("App canvas unavailable"))?;
         let state = Rc::new(BrowserTextState {
             choice,
             canvas,
@@ -214,16 +182,14 @@ impl BrowserTextBridge {
         state.listeners.borrow_mut().push(touch);
         for kind in ["copy", "cut"] {
             let weak = Rc::downgrade(&state);
-            state.listeners.borrow_mut().push(Listener::install(
-                state.canvas.as_ref(),
-                kind,
-                false,
-                move |event| {
+            state
+                .listeners
+                .borrow_mut()
+                .push(Listener::install(state.canvas.as_ref(), kind, false, move |event| {
                     if let Some(state) = weak.upgrade() {
                         BrowserTextBridge(state).clipboard_write_event(&event, false);
                     }
-                },
-            )?);
+                })?);
         }
         if let Some(viewport) = state
             .canvas
@@ -233,34 +199,26 @@ impl BrowserTextBridge {
         {
             for kind in ["resize", "scroll"] {
                 let weak = Rc::downgrade(&state);
-                state.listeners.borrow_mut().push(Listener::install(
-                    viewport.as_ref(),
-                    kind,
-                    false,
-                    move |_| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-                        if let Some(choice) = &state.choice {
-                            choice.geometry_changed();
-                        }
-                        if state.proxy.borrow().is_none() {
-                            return;
-                        }
-                        let bridge = Self(state);
-                        bridge.report(BrowserTextReport::Viewport(bridge.visible_canvas_size()));
-                    },
-                )?);
+                state.listeners.borrow_mut().push(Listener::install(viewport.as_ref(), kind, false, move |_| {
+                    let Some(state) = weak.upgrade() else {
+                        return;
+                    };
+                    if let Some(choice) = &state.choice {
+                        choice.geometry_changed();
+                    }
+                    if state.proxy.borrow().is_none() {
+                        return;
+                    }
+                    let bridge = Self(state);
+                    bridge.report(BrowserTextReport::Viewport(bridge.visible_canvas_size()));
+                })?);
             }
         }
         Ok(Self(state))
     }
 
     fn report(&self, event: BrowserTextReport) {
-        self.dispatch(AppLoopEvent::BrowserText {
-            text: self.clone(),
-            event,
-        });
+        self.dispatch(AppLoopEvent::BrowserText { text: self.clone(), event });
     }
 
     fn dispatch(&self, event: AppLoopEvent) {
@@ -284,11 +242,7 @@ impl BrowserTextBridge {
     }
 
     pub(super) fn finish_dispatch(&self) {
-        if let CanvasFocusRestore::Requested = self
-            .0
-            .canvas_focus_restore
-            .replace(CanvasFocusRestore::Immediate)
-        {
+        if let CanvasFocusRestore::Requested = self.0.canvas_focus_restore.replace(CanvasFocusRestore::Immediate) {
             let _ = self.0.canvas.focus();
         }
     }
@@ -307,9 +261,7 @@ impl BrowserTextBridge {
         }
     }
 
-    pub(crate) fn owns_clipboard_write_event(
-        &self, event: &web_sys::ClipboardEvent, from_proxy: bool,
-    ) -> bool {
+    pub(crate) fn owns_clipboard_write_event(&self, event: &web_sys::ClipboardEvent, from_proxy: bool) -> bool {
         let proxy = self.0.proxy.borrow();
         let target: &HtmlElement = if from_proxy {
             let Some(proxy) = proxy.as_ref() else {
@@ -323,10 +275,9 @@ impl BrowserTextBridge {
             && event.cancelable()
             && !event.default_prevented()
             && event.target().as_ref() == Some(target.as_ref())
-            && target.owner_document().is_some_and(|document| {
-                document.has_focus().unwrap_or(false)
-                    && document.active_element().as_ref() == Some(target.as_ref())
-            })
+            && target
+                .owner_document()
+                .is_some_and(|document| document.has_focus().unwrap_or(false) && document.active_element().as_ref() == Some(target.as_ref()))
     }
 
     pub(crate) fn choice(&self) -> Option<&super::choice_picker::BrowserChoiceBridge> {
@@ -335,40 +286,30 @@ impl BrowserTextBridge {
 
     pub(crate) fn trusted_touch_up(&self, window: winit::window::WindowId, contact: u64) -> bool {
         self.0.window == window
-            && self.0.trusted_up.borrow().as_ref().is_some_and(|event| {
-                event.event_phase() != 0
-                    && event.pointer_id() as u64 == contact
-                    && event.is_trusted()
-            })
+            && self
+                .0
+                .trusted_up
+                .borrow()
+                .as_ref()
+                .is_some_and(|event| event.event_phase() != 0 && event.pointer_id() as u64 == contact && event.is_trusted())
     }
 
     pub(crate) fn has_proxy_focus(&self) -> bool {
         self.0.proxy.borrow().as_ref().is_some_and(|proxy| {
-            proxy.element.owner_document().is_some_and(|document| {
-                document.has_focus().unwrap_or(false)
-                    && document.active_element().as_ref() == Some(proxy.element.as_ref())
-            })
+            proxy
+                .element
+                .owner_document()
+                .is_some_and(|document| document.has_focus().unwrap_or(false) && document.active_element().as_ref() == Some(proxy.element.as_ref()))
         })
     }
 
-    pub(crate) fn activate(
-        &self,
-        window: winit::window::WindowId,
-        contact: u64,
-        projection: &BrowserTextProjection,
-    ) -> bool {
+    pub(crate) fn activate(&self, window: winit::window::WindowId, contact: u64, projection: &BrowserTextProjection) -> bool {
         if !self.trusted_touch_up(window, contact) {
             return false;
         }
         self.0.trusted_up.borrow_mut().take();
         let result = (|| {
-            if self
-                .0
-                .proxy
-                .borrow()
-                .as_ref()
-                .is_none_or(|proxy| proxy.kind != projection.kind)
-            {
+            if self.0.proxy.borrow().as_ref().is_none_or(|proxy| proxy.kind != projection.kind) {
                 self.retire();
                 let proxy = self.make_proxy(projection.kind).ok()?;
                 self.0.proxy.replace(Some(proxy));
@@ -413,32 +354,17 @@ impl BrowserTextBridge {
     }
 
     pub(crate) fn visible_canvas_size(&self) -> Option<Size> {
-        let viewport = self
-            .0
-            .canvas
-            .owner_document()?
-            .default_view()?
-            .visual_viewport()?;
+        let viewport = self.0.canvas.owner_document()?.default_view()?.visual_viewport()?;
         let canvas = self.0.canvas.get_bounding_client_rect();
-        let height =
-            (viewport.offset_top() + viewport.height() - canvas.top()).min(canvas.height());
+        let height = (viewport.offset_top() + viewport.height() - canvas.top()).min(canvas.height());
         let width = (viewport.offset_left() + viewport.width() - canvas.left()).min(canvas.width());
-        (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
-            .then_some(Size::new(width as f32, height as f32))
+        (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0).then_some(Size::new(width as f32, height as f32))
     }
 
     fn make_proxy(&self, kind: BrowserTextKind) -> Result<Proxy, JsValue> {
-        let document = self
-            .0
-            .canvas
-            .owner_document()
-            .ok_or_else(|| JsValue::from_str("App document unavailable"))?;
+        let document = self.0.canvas.owner_document().ok_or_else(|| JsValue::from_str("App document unavailable"))?;
         let element = document
-            .create_element(if kind == BrowserTextKind::Multiline {
-                "textarea"
-            } else {
-                "input"
-            })?
+            .create_element(if kind == BrowserTextKind::Multiline { "textarea" } else { "input" })?
             .dyn_into::<HtmlElement>()?;
         if kind == BrowserTextKind::Password {
             element.set_attribute("type", "password")?;
@@ -465,16 +391,11 @@ impl BrowserTextBridge {
             "copy",
         ] {
             let weak = Rc::downgrade(&self.0);
-            listeners.push(Listener::install(
-                element.as_ref(),
-                name,
-                false,
-                move |event| {
-                    if let Some(state) = weak.upgrade() {
-                        Self(state).proxy_event(name, event);
-                    }
-                },
-            )?);
+            listeners.push(Listener::install(element.as_ref(), name, false, move |event| {
+                if let Some(state) = weak.upgrade() {
+                    Self(state).proxy_event(name, event);
+                }
+            })?);
         }
         self.0
             .canvas
@@ -528,10 +449,7 @@ impl BrowserTextBridge {
                         return;
                     };
                     let kind = input.input_type();
-                    if matches!(
-                        kind.as_str(),
-                        "insertFromPaste" | "insertFromDrop" | "deleteByCut"
-                    ) {
+                    if matches!(kind.as_str(), "insertFromPaste" | "insertFromDrop" | "deleteByCut") {
                         event.prevent_default();
                     }
                     BrowserTextReport::BeforeInput
@@ -542,11 +460,11 @@ impl BrowserTextBridge {
                     };
                     let value = proxy.value();
                     BrowserTextReport::Input {
-                        value: match value {
+                        value:     match value {
                             Some(value) => value,
                             None => return,
                         },
-                        kind: input.input_type(),
+                        kind:      input.input_type(),
                         composing: input.is_composing(),
                         selection: proxy.selection(),
                     }
@@ -578,17 +496,11 @@ impl BrowserTextBridge {
                     let character = key.key();
                     let clipboard_shortcut = (key.ctrl_key() || key.meta_key())
                         && (character.eq_ignore_ascii_case("v")
-                            || (!key.alt_key()
-                                && !key.shift_key()
-                                && (character.eq_ignore_ascii_case("c")
-                                    || character.eq_ignore_ascii_case("x"))));
+                            || (!key.alt_key() && !key.shift_key() && (character.eq_ignore_ascii_case("c") || character.eq_ignore_ascii_case("x"))));
                     if !clipboard_shortcut {
                         event.prevent_default();
                     }
-                    BrowserTextReport::Key {
-                        key: raw,
-                        shortcut_text,
-                    }
+                    BrowserTextReport::Key { key: raw, shortcut_text }
                 }
                 "paste" => {
                     let Ok(event) = event.dyn_into::<web_sys::ClipboardEvent>() else {
@@ -600,13 +512,7 @@ impl BrowserTextBridge {
                     if let Ok(mut handler) = handler.try_borrow_mut()
                         && let Some(handler) = handler.as_mut()
                     {
-                        handler(
-                            AppLoopEvent::Paste {
-                                window: self.0.window,
-                                event,
-                            },
-                            None,
-                        );
+                        handler(AppLoopEvent::Paste { window: self.0.window, event }, None);
                     }
                     return;
                 }
@@ -618,10 +524,7 @@ impl BrowserTextBridge {
     }
 }
 
-fn physical_key(
-    event: &web_sys::KeyboardEvent,
-    down: bool,
-) -> Option<(RawInputEvent, Option<RawInputEvent>)> {
+fn physical_key(event: &web_sys::KeyboardEvent, down: bool) -> Option<(RawInputEvent, Option<RawInputEvent>)> {
     use KeyCode as K;
     use PhysicalKeyCode as P;
     if event.is_composing() {
@@ -629,9 +532,9 @@ fn physical_key(
     }
     let modifiers = Modifiers {
         shift: event.shift_key(),
-        ctrl: event.ctrl_key(),
-        alt: event.alt_key(),
-        meta: event.meta_key(),
+        ctrl:  event.ctrl_key(),
+        alt:   event.alt_key(),
+        meta:  event.meta_key(),
     };
     let code = event.code();
     macro_rules! named {
@@ -767,14 +670,12 @@ fn physical_key(
     let time = web_time::Instant::now();
     // The existing shortcut router expects the observed physical key and
     // its modifier-qualified Text half to share one ingress timestamp.
-    let shortcut_text =
-        (down && (modifiers.ctrl || modifiers.meta) && matches!(key_code, K::Character(_)))
-            .then_some(RawInputEvent::TextInput {
-                window_id: WindowId::PRIMARY,
-                time,
-                text: key,
-                modifiers,
-            });
+    let shortcut_text = (down && (modifiers.ctrl || modifiers.meta) && matches!(key_code, K::Character(_))).then_some(RawInputEvent::TextInput {
+        window_id: WindowId::PRIMARY,
+        time,
+        text: key,
+        modifiers,
+    });
     Some((
         RawInputEvent::Key {
             window_id: WindowId::PRIMARY,

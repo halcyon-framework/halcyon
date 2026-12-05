@@ -14,11 +14,11 @@ use crate::utils::id::WidgetInternalId;
 #[derive(Debug, Clone)]
 pub struct Probe {
     /// World X coordinate. None = no X probe active.
-    pub x: Option<f64>,
+    pub x:          Option<f64>,
     /// World Y coordinate. None = no Y probe active.
-    pub y: Option<f64>,
+    pub y:          Option<f64>,
     /// Which widget wrote the probe (for self-suppression).
-    pub source: Option<WidgetInternalId>,
+    pub source:     Option<WidgetInternalId>,
     /// Generation counter for change detection.
     pub generation: u64,
 }
@@ -27,9 +27,9 @@ impl Probe {
     /// Create an inactive probe.
     pub fn new() -> Self {
         Self {
-            x: None,
-            y: None,
-            source: None,
+            x:          None,
+            y:          None,
+            source:     None,
             generation: 0,
         }
     }

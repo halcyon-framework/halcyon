@@ -1,58 +1,41 @@
-use crate::core::{
-    app::RetainedSceneTestHarness,
-    event::{
-        FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerButton,
-        PointerButtonsState, PointerDevice, WindowId,
+use crate::{
+    core::{
+        app::RetainedSceneTestHarness,
+        event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerButton, PointerButtonsState, PointerDevice, WindowId},
+        event_router::EventRouter,
+        input_fusion::InputFusion,
+        layout::{Alignment, Constraints, FlexParams},
+        math::{Point, Size},
+        theme::Theme,
+        widget_tree::{NodeId, WidgetTree},
     },
-    event_router::EventRouter,
-    input_fusion::InputFusion,
-    layout::FlexParams,
-    math::Point,
-    widget_tree::WidgetTree,
+    engines::cell_source::Severity,
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::binding_registry::BindingRegistry,
+    widgets::{
+        flex::Flex,
+        readout::{LabelValueReadout, StatusBadge},
+    },
 };
-use crate::core::{
-    layout::{Alignment, Constraints},
-    math::Size,
-    theme::Theme,
-    widget_tree::NodeId,
-};
-use crate::engines::cell_source::Severity;
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::binding_registry::BindingRegistry;
-use crate::widgets::flex::Flex;
-use crate::widgets::readout::{LabelValueReadout, StatusBadge};
 use std::{cell::Cell, rc::Rc};
 use web_time::Instant;
 
 struct Mounted {
-    tree: WidgetTree,
-    root: NodeId,
+    tree:    WidgetTree,
+    root:    NodeId,
     passive: NodeId,
-    action: NodeId,
-    calls: Rc<Cell<usize>>,
-    router: EventRouter,
+    action:  NodeId,
+    calls:   Rc<Cell<usize>>,
+    router:  EventRouter,
     domains: InteractionDomains,
-    text: FontManagerTextEngine,
-    frames: RetainedSceneTestHarness,
+    text:    FontManagerTextEngine,
+    frames:  RetainedSceneTestHarness,
 }
 impl Mounted {
     fn new() -> Self {
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_align_items(Alignment::Center),
-            ),
-            None,
-            0,
-        );
-        let passive = tree.add_child(
-            root,
-            Box::new(LabelValueReadout::new("Total", "24")),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)), None, 0);
+        let passive = tree.add_child(root, Box::new(LabelValueReadout::new("Total", "24")), None, 0);
         let calls = Rc::new(Cell::new(0));
         let count = calls.clone();
         let action = tree.add_child(
@@ -144,12 +127,7 @@ impl Mounted {
             delta: (0.0, 0.0),
             device: PointerDevice::Mouse,
             buttons: PointerButtonsState {
-                primary: !self
-                    .domains
-                    .primary_state()
-                    .pointer_capture_manager
-                    .active_pointers()
-                    .is_empty(),
+                primary: !self.domains.primary_state().pointer_capture_manager.active_pointers().is_empty(),
                 ..Default::default()
             },
         });
@@ -162,49 +140,26 @@ fn compact_readout_actual_mount_passive_action_drag_out_and_disabled_custody() {
     let point = f.point(f.action);
     let passive = f.point(f.passive);
     assert!(!f.tree.node(f.passive).unwrap().widget.focusable());
-    assert!(
-        !f.tree
-            .node(f.passive)
-            .unwrap()
-            .widget
-            .accepts_keyboard_activation()
-    );
+    assert!(!f.tree.node(f.passive).unwrap().widget.accepts_keyboard_activation());
     let passive_owner = f.tree.widget_id_for_node(f.passive).unwrap();
     f.down(passive);
     f.up(passive);
     assert_eq!(f.calls.get(), 0);
-    assert_ne!(
-        f.domains.primary_state().focus_manager.focused(),
-        Some(passive_owner)
-    );
+    assert_ne!(f.domains.primary_state().focus_manager.focused(), Some(passive_owner));
     f.down(point);
     f.up(point);
     assert_eq!(f.calls.get(), 1);
     f.up(point);
-    assert_eq!(
-        f.calls.get(),
-        1,
-        "release without a surviving press cannot activate"
-    );
+    assert_eq!(f.calls.get(), 1, "release without a surviving press cannot activate");
     f.down(point);
     f.movement(Point::new(299.0, 39.0));
     f.movement(point);
     f.up(point);
-    assert_eq!(
-        f.calls.get(),
-        1,
-        "first exit disarms until the next physical press"
-    );
+    assert_eq!(f.calls.get(), 1, "first exit disarms until the next physical press");
     f.down(point);
     f.tree.request_widget_enabled(f.action, false).unwrap();
     f.frame();
-    assert!(
-        f.domains
-            .primary_state()
-            .pointer_capture_manager
-            .active_pointers()
-            .is_empty()
-    );
+    assert!(f.domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
     f.up(point);
     assert_eq!(f.calls.get(), 1);
     f.tree.request_widget_enabled(f.action, true).unwrap();
@@ -234,10 +189,7 @@ fn compact_readout_actual_mount_passive_action_drag_out_and_disabled_custody() {
             .value(),
         "120"
     );
-    assert_eq!(
-        f.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
 }
 
 #[test]
@@ -254,42 +206,31 @@ fn compact_readout_hover_press_geometry_is_stable() {
 
 #[test]
 fn compact_readout_keyboard_semantic_repeat_release_and_blur_cancel() {
-    use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PhysicalKeyCode};
-    use crate::core::widget::EventContext;
+    use crate::core::{
+        event::{Event, EventPhase, KeyCode, KeyEvent, PhysicalKeyCode},
+        widget::EventContext,
+    };
 
     let mut f = Mounted::new();
     let point = f.point(f.action);
     f.down(point);
     f.up(point);
     let owner = f.tree.widget_id_for_node(f.action).unwrap();
-    assert_eq!(
-        f.domains.primary_state().focus_manager.focused(),
-        Some(owner)
-    );
+    assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
     let pointer = &mut f.tree as *mut WidgetTree;
-    let mut cx = EventContext::new(
-        owner,
-        pointer,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    );
+    let mut cx = EventContext::new(owner, pointer, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
     let widget = &mut f.tree.node_mut(f.action).unwrap().widget;
     // The ordinary engine semantic hook may repeat while a physical key is held.
     widget.on_keyboard_activate(&mut cx);
     widget.on_keyboard_activate(&mut cx);
     assert_eq!(f.calls.get(), 1);
     let release = Event::Key(KeyEvent {
-        key_code: KeyCode::Enter,
+        key_code:     KeyCode::Enter,
         physical_key: PhysicalKeyCode::Enter,
-        is_down: false,
-        is_repeat: false,
-        modifiers: Default::default(),
-        text: None,
+        is_down:      false,
+        is_repeat:    false,
+        modifiers:    Default::default(),
+        text:         None,
     });
     assert!(widget.handle_event(&mut cx, &release, EventPhase::Target));
     assert_eq!(f.calls.get(), 2);
@@ -297,9 +238,5 @@ fn compact_readout_keyboard_semantic_repeat_release_and_blur_cancel() {
     widget.on_keyboard_activate(&mut cx);
     widget.on_blur(&mut cx);
     assert!(!widget.handle_event(&mut cx, &release, EventPhase::Target));
-    assert_eq!(
-        f.calls.get(),
-        2,
-        "blur cannot release a retired keyboard press as an action"
-    );
+    assert_eq!(f.calls.get(), 2, "blur cannot release a retired keyboard press as an action");
 }

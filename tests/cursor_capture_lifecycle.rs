@@ -1,21 +1,25 @@
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, InteractionDomainState,
-    PointerButton, PointerDevice, PointerEventKind, PointerId, WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{
+            CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, PointerEventKind,
+            PointerId, WindowId,
+        },
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::binding_registry::BindingRegistry,
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::runtime::binding_registry::BindingRegistry;
-use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::time::Instant;
 
 struct CursorCaptureWidget {
-    id: WidgetInternalId,
+    id:              WidgetInternalId,
     capture_on_down: bool,
 }
 
@@ -44,12 +48,7 @@ impl WidgetDowncast for CursorCaptureWidget {
 }
 
 impl Widget for CursorCaptureWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -104,12 +103,12 @@ impl Widget for CursorCaptureWidget {
 }
 
 struct Harness {
-    tree: WidgetTree,
-    root: NodeId,
-    widget_id: TreeWidgetId,
-    router: EventRouter,
-    domain_state: InteractionDomainState,
-    text_engine: FontManagerTextEngine,
+    tree:             WidgetTree,
+    root:             NodeId,
+    widget_id:        TreeWidgetId,
+    router:           EventRouter,
+    domain_state:     InteractionDomainState,
+    text_engine:      FontManagerTextEngine,
     binding_registry: BindingRegistry,
 }
 
@@ -138,11 +137,11 @@ impl Harness {
         self.router.route_input_event(
             &mut self.tree,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(50.0, 50.0),
-                device: PointerDevice::Mouse,
-                button: PointerButton::Secondary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         Point::new(50.0, 50.0),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Secondary,
                 click_count: 1,
             },
             Some(self.root),
@@ -176,8 +175,8 @@ impl Harness {
             &mut self.tree,
             FusedInputEvent::FocusChanged {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                focused: false,
+                time:      Instant::now(),
+                focused:   false,
             },
             Some(self.root),
             &mut self.text_engine,
@@ -192,8 +191,8 @@ impl Harness {
             &mut self.tree,
             FusedInputEvent::Tick {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                dt: std::time::Duration::from_millis(16),
+                time:      Instant::now(),
+                dt:        std::time::Duration::from_millis(16),
             },
             Some(self.root),
             &mut self.text_engine,
@@ -204,9 +203,7 @@ impl Harness {
     }
 
     fn is_captured(&self) -> bool {
-        self.domain_state
-            .pointer_capture_manager
-            .is_captured_by(PointerId::MOUSE, self.widget_id)
+        self.domain_state.pointer_capture_manager.is_captured_by(PointerId::MOUSE, self.widget_id)
     }
 }
 
@@ -228,18 +225,12 @@ fn cursor_capture_hides_until_normal_up_outside_bounds() {
 
     harness.secondary_down();
     assert!(harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Hidden)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Hidden));
 
     harness.secondary_up(Point::new(500.0, 500.0));
 
     assert!(!harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Default)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Default));
 }
 
 #[test]
@@ -248,22 +239,14 @@ fn cursor_capture_leave_honors_owner_restore_and_release_requests() {
     let mut harness = Harness::new(true);
 
     harness.secondary_down();
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Hidden)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Hidden));
 
-    harness.router.notify_capture_leave(
-        &mut harness.tree,
-        &mut harness.domain_state,
-        &mut harness.text_engine,
-    );
+    harness
+        .router
+        .notify_capture_leave(&mut harness.tree, &mut harness.domain_state, &mut harness.text_engine);
 
     assert!(!harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Default)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Default));
 }
 
 #[test]
@@ -272,10 +255,7 @@ fn cursor_forced_cancel_restoration_survives_frame_reset() {
     let mut harness = Harness::new(true);
 
     harness.secondary_down();
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Hidden)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Hidden));
 
     harness
         .router
@@ -283,10 +263,7 @@ fn cursor_forced_cancel_restoration_survives_frame_reset() {
     harness.router.reset_cursor_request();
 
     assert!(!harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Default)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Default));
 }
 
 #[test]
@@ -295,18 +272,12 @@ fn cursor_window_focus_loss_restores_and_releases_capture() {
     let mut harness = Harness::new(true);
 
     harness.secondary_down();
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Hidden)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Hidden));
 
     harness.window_focus_lost();
 
     assert!(!harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Default)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Default));
 }
 
 #[test]
@@ -315,23 +286,15 @@ fn cursor_owner_destruction_restoration_survives_frame_reset() {
     let mut harness = Harness::new(true);
 
     harness.secondary_down();
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Hidden)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Hidden));
 
     harness.tree.remove_node(harness.root);
     let removed = harness.tree.drain_pending_removals();
-    harness
-        .router
-        .on_widgets_destroyed(&removed, &mut harness.domain_state);
+    harness.router.on_widgets_destroyed(&removed, &mut harness.domain_state);
     harness.router.reset_cursor_request();
 
     assert!(!harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Default)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Default));
 }
 
 #[test]
@@ -340,10 +303,7 @@ fn cursor_invalid_capture_target_is_cancelled_and_restored() {
     let mut harness = Harness::new(true);
 
     harness.secondary_down();
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Hidden)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Hidden));
 
     harness.tree.remove_node(harness.root);
     let _ = harness.tree.drain_pending_removals();
@@ -351,8 +311,5 @@ fn cursor_invalid_capture_target_is_cancelled_and_restored() {
     harness.tick();
 
     assert!(!harness.is_captured());
-    assert_eq!(
-        harness.router.take_requested_cursor(),
-        Some(CursorIcon::Default)
-    );
+    assert_eq!(harness.router.take_requested_cursor(), Some(CursorIcon::Default));
 }

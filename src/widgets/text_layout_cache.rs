@@ -37,13 +37,15 @@
 //
 // ============================================================================
 
-use crate::core::editing::ClusterBoundary;
-use crate::core::paint::Color;
-use crate::core::paragraph::{
-    LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, TextStyle,
+use crate::{
+    core::{
+        editing::ClusterBoundary,
+        paint::Color,
+        paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, TextStyle},
+        text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError, TextMetrics},
+    },
+    platform::font_manager::FontFaceCatalog,
 };
-use crate::core::text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError, TextMetrics};
-use crate::platform::font_manager::FontFaceCatalog;
 
 /// Cached text layout data for efficient rendering and hit-testing.
 ///
@@ -57,37 +59,37 @@ use crate::platform::font_manager::FontFaceCatalog;
 /// K.INV1: After document mutation, cache must be rebuilt before querying.
 pub struct TextLayoutCache {
     /// Cached shaped lines
-    lines: Vec<Line>,
+    lines:               Vec<Line>,
     /// Cached cluster boundaries (SPEC-HAL-052)
-    boundaries: Vec<ClusterBoundary>,
+    boundaries:          Vec<ClusterBoundary>,
     /// Document version when cache was built
-    cached_version: u64,
+    cached_version:      u64,
     /// Layout width when cache was built
-    cached_width: f32,
+    cached_width:        f32,
     /// Font size used for shaping
-    font_size: f32,
+    font_size:           f32,
     /// Text color
-    color: Color,
+    color:               Color,
     /// Total content height
-    content_height: f32,
+    content_height:      f32,
     /// S1.INV5: Max line width for horizontal scroll
-    content_width: f32,
+    content_width:       f32,
     /// Line height for cursor positioning
-    line_height: f32,
+    line_height:         f32,
     /// K.INV1: Document length when cache was built (for stale detection)
-    cached_doc_len: usize,
+    cached_doc_len:      usize,
     /// Caret thickness for content width calculation (theme-backed)
-    caret_thickness: f32,
+    caret_thickness:     f32,
     // HAL049 §18: immutable typography identity, shared by geometry and Paint.
-    cached_catalog: Option<FontFaceCatalog>,
-    cached_primary: Option<TextBinding>,
-    cached_metrics: [u32; 4],
+    cached_catalog:      Option<FontFaceCatalog>,
+    cached_primary:      Option<TextBinding>,
+    cached_metrics:      [u32; 4],
     typography_revision: u64,
     /// SPEC-HAL-141: Debug-only staleness flag.
     /// Set true by mark_stale(), set false by rebuild().
     /// Getters assert this is false in debug builds.
     #[cfg(debug_assertions)]
-    is_stale: bool,
+    is_stale:            bool,
 }
 
 impl std::fmt::Debug for TextLayoutCache {
@@ -137,26 +139,17 @@ impl TextLayoutCache {
 
     /// Check if cache needs rebuild.
     pub fn needs_rebuild(&self, document_version: u64, layout_width: f32) -> bool {
-        self.cached_version != document_version
-            || self.cached_width.to_bits() != layout_width.to_bits()
+        self.cached_version != document_version || self.cached_width.to_bits() != layout_width.to_bits()
     }
 
-    fn typography(
-        &self,
-        engine: &mut dyn TextEngine,
-    ) -> Result<(Option<FontFaceCatalog>, Option<TextBinding>, TextMetrics), TextInputError> {
+    fn typography(&self, engine: &mut dyn TextEngine) -> Result<(Option<FontFaceCatalog>, Option<TextBinding>, TextMetrics), TextInputError> {
         if !self.font_size.is_finite() || self.font_size <= 0.0 {
             return Err(TextInputError::InvalidFontSize);
         }
         let catalog = engine.font_face_catalog();
         let primary = if let Some(catalog) = &catalog {
-            let binding = engine
-                .resolve_text_style(&TextStyle::default().with_size(self.font_size))?
-                .binding;
-            if catalog
-                .get(binding.face().font_id())
-                .is_none_or(|face| face.binding != *binding.face())
-            {
+            let binding = engine.resolve_text_style(&TextStyle::default().with_size(self.font_size))?.binding;
+            if catalog.get(binding.face().font_id()).is_none_or(|face| face.binding != *binding.face()) {
                 return Err(TextInputError::FontUnavailable);
             }
             Some(binding)
@@ -165,14 +158,9 @@ impl TextLayoutCache {
         };
         let metrics = engine.metrics("", self.font_size);
         if catalog.is_some()
-            && (![
-                metrics.ascent,
-                metrics.descent,
-                metrics.line_gap,
-                metrics.line_height,
-            ]
-            .into_iter()
-            .all(f32::is_finite)
+            && (![metrics.ascent, metrics.descent, metrics.line_gap, metrics.line_height]
+                .into_iter()
+                .all(f32::is_finite)
                 || metrics.line_height <= 0.0)
         {
             return Err(TextInputError::PositionOverflow);
@@ -191,19 +179,14 @@ impl TextLayoutCache {
 
     /// INV-EDIT-CACHE-IDENTITY: an equal document/width cannot bless another
     /// admitted catalog, primary face or current native metric qualification.
-    pub(crate) fn typography_changed(
-        &self,
-        engine: &mut dyn TextEngine,
-    ) -> Result<bool, TextInputError> {
+    pub(crate) fn typography_changed(&self, engine: &mut dyn TextEngine) -> Result<bool, TextInputError> {
         let (catalog, primary, metrics) = self.typography(engine)?;
         let same_catalog = match (&catalog, &self.cached_catalog) {
             (Some(a), Some(b)) => a.same_generation(b),
             (None, None) => true,
             _ => false,
         };
-        Ok(!same_catalog
-            || primary != self.cached_primary
-            || Self::metrics_key(metrics) != self.cached_metrics)
+        Ok(!same_catalog || primary != self.cached_primary || Self::metrics_key(metrics) != self.cached_metrics)
     }
 
     pub(crate) fn typography_revision(&self) -> u64 {
@@ -276,13 +259,7 @@ impl TextLayoutCache {
     ///
     /// Uses ParagraphLayoutEngine for soft-wrap layout and
     /// ClusterBoundary::build_from_lines for boundary extraction.
-    pub fn rebuild(
-        &mut self,
-        text: &str,
-        document_version: u64,
-        layout_width: f32,
-        text_engine: &mut dyn TextEngine,
-    ) {
+    pub fn rebuild(&mut self, text: &str, document_version: u64, layout_width: f32, text_engine: &mut dyn TextEngine) {
         self.try_rebuild(text, document_version, layout_width, text_engine)
             .expect("UI-TYPOGRAPHY-INPUT: editable registered layout failed");
     }
@@ -290,13 +267,7 @@ impl TextLayoutCache {
     /// HAL049 §18 / HAL383: prepare all derived values before publishing any.
     /// A catalog that cannot certify its binding is an error, never permission
     /// to silently re-enter the single-shaper path.
-    pub(crate) fn try_rebuild(
-        &mut self,
-        text: &str,
-        document_version: u64,
-        layout_width: f32,
-        text_engine: &mut dyn TextEngine,
-    ) -> Result<(), TextInputError> {
+    pub(crate) fn try_rebuild(&mut self, text: &str, document_version: u64, layout_width: f32, text_engine: &mut dyn TextEngine) -> Result<(), TextInputError> {
         if layout_width.is_nan() || layout_width <= 0.0 {
             return Err(TextInputError::PositionOverflow);
         }
@@ -306,15 +277,10 @@ impl TextLayoutCache {
             (None, None) => true,
             _ => false,
         };
-        let typography_revision = if same_catalog
-            && primary == self.cached_primary
-            && Self::metrics_key(metrics) == self.cached_metrics
-        {
+        let typography_revision = if same_catalog && primary == self.cached_primary && Self::metrics_key(metrics) == self.cached_metrics {
             self.typography_revision
         } else {
-            self.typography_revision
-                .checked_add(1)
-                .ok_or(TextInputError::PositionOverflow)?
+            self.typography_revision.checked_add(1).ok_or(TextInputError::PositionOverflow)?
         };
 
         // Build paragraph with uniform styling
@@ -322,12 +288,8 @@ impl TextLayoutCache {
 
         // Layout parameters
         let params = LayoutParams {
-            max_width: if layout_width.is_finite() {
-                layout_width
-            } else {
-                f32::INFINITY
-            },
-            scale: 1.0,
+            max_width:         if layout_width.is_finite() { layout_width } else { f32::INFINITY },
+            scale:             1.0,
             canonical_metrics: metrics,
         };
 
@@ -335,11 +297,7 @@ impl TextLayoutCache {
             ParagraphLayoutEngine::try_layout_with_catalog(
                 &paragraph,
                 catalog,
-                primary
-                    .as_ref()
-                    .ok_or(TextInputError::FontUnavailable)?
-                    .face()
-                    .font_id(),
+                primary.as_ref().ok_or(TextInputError::FontUnavailable)?.face().font_id(),
                 &params,
             )?
         } else if let Some(shaper) = text_engine.shaper() {
@@ -354,14 +312,8 @@ impl TextLayoutCache {
 
         // Compute total height
         let content_height: f32 = lines.iter().map(|line| line.height).sum();
-        let content_width =
-            lines.iter().map(|line| line.width).fold(0.0_f32, f32::max) + self.caret_thickness;
-        if catalog.is_some()
-            && (!content_height.is_finite()
-                || !content_width.is_finite()
-                || boundaries
-                    .iter()
-                    .any(|boundary| !boundary.x_logical.is_finite()))
+        let content_width = lines.iter().map(|line| line.width).fold(0.0_f32, f32::max) + self.caret_thickness;
+        if catalog.is_some() && (!content_height.is_finite() || !content_width.is_finite() || boundaries.iter().any(|boundary| !boundary.x_logical.is_finite()))
         {
             return Err(TextInputError::PositionOverflow);
         }
@@ -386,10 +338,7 @@ impl TextLayoutCache {
                     layout_width,
                     self.lines.len(),
                     self.content_height,
-                    self.lines
-                        .iter()
-                        .map(|l| l.width)
-                        .fold(0.0_f32, |a, b| a.max(b))
+                    self.lines.iter().map(|l| l.width).fold(0.0_f32, |a, b| a.max(b))
                 );
             }
         }
@@ -412,12 +361,7 @@ impl TextLayoutCache {
 
     /// Reproduce a final laid-out run through the admitted source/face/direction,
     /// exactly as the registered TextBlock path. No shaped history is retained.
-    pub(crate) fn shape_run(
-        &self,
-        text: &str,
-        run: &Run,
-        engine: &mut dyn TextEngine,
-    ) -> Result<GlyphRun, TextInputError> {
+    pub(crate) fn shape_run(&self, text: &str, run: &Run, engine: &mut dyn TextEngine) -> Result<GlyphRun, TextInputError> {
         ParagraphLayoutEngine::shape_uniform_run(text, run, self.cached_catalog.as_ref(), engine)
     }
 
@@ -439,17 +383,15 @@ impl TextLayoutCache {
         {
             return false;
         }
-        if self.lines.len() != 1
-            || self.cached_doc_len != run.text.len()
-            || self.font_size != run.font_size
-            || (self.lines[0].width - run.width).abs() > 0.001
+        if self.lines.len() != 1 || self.cached_doc_len != run.text.len() || self.font_size != run.font_size || (self.lines[0].width - run.width).abs() > 0.001
         {
             return false;
         }
         let runs = &self.lines[0].runs;
-        if runs.iter().any(|r| {
-            r.font_id != binding.face().font_id() || r.style.cluster_gap != binding.cluster_gap()
-        }) {
+        if runs
+            .iter()
+            .any(|r| r.font_id != binding.face().font_id() || r.style.cluster_gap != binding.cluster_gap())
+        {
             return false;
         }
         runs.iter().map(|r| r.glyphs.len()).sum::<usize>() == run.glyphs.len()
@@ -598,11 +540,11 @@ impl TextLayoutCache {
         use crate::core::paragraph::Line;
         self.lines = (0..line_count)
             .map(|_| Line {
-                runs: Vec::new(),
-                width: 100.0,
-                ascent: line_height * 0.8,
-                descent: line_height * 0.2,
-                height: line_height,
+                runs:     Vec::new(),
+                width:    100.0,
+                ascent:   line_height * 0.8,
+                descent:  line_height * 0.2,
+                height:   line_height,
                 baseline: line_height * 0.8,
             })
             .collect();

@@ -1,10 +1,9 @@
 // SPEC-HAL-297: Plot Tool System — trait, types, built-in tools.
 
-use crate::core::event::Modifiers;
-use crate::core::paint::Color;
-use crate::plot::PlotColorScheme;
-use crate::plot::series::candle::Vertex as OverlayVertex;
-use crate::plot::transform::Transform;
+use crate::{
+    core::{event::Modifiers, paint::Color},
+    plot::{PlotColorScheme, series::candle::Vertex as OverlayVertex, transform::Transform},
+};
 
 /// Phase of a pointer gesture within a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,43 +34,23 @@ pub enum ToolOutput {
 /// Result of a completed measurement gesture.
 #[derive(Debug, Clone)]
 pub struct MeasureResult {
-    pub start_x: f64,
-    pub start_y: f64,
-    pub end_x: f64,
-    pub end_y: f64,
+    pub start_x:    f64,
+    pub start_y:    f64,
+    pub end_x:      f64,
+    pub end_y:      f64,
     pub y_distance: f64,
-    pub y_percent: f64,
+    pub y_percent:  f64,
     pub x_distance: f64,
 }
 
 /// Geometry describing an annotation produced by a tool.
 pub enum AnnotationData {
-    HorizontalLine {
-        y: f64,
-    },
-    VerticalLine {
-        x: f64,
-    },
-    Rectangle {
-        x_min: f64,
-        x_max: f64,
-        y_min: f64,
-        y_max: f64,
-    },
-    TrendLine {
-        start: (f64, f64),
-        end: (f64, f64),
-    },
-    FibonacciRetracement {
-        top: f64,
-        bottom: f64,
-        x_start: f64,
-        x_end: f64,
-    },
-    Text {
-        position: (f64, f64),
-        content: String,
-    },
+    HorizontalLine { y: f64 },
+    VerticalLine { x: f64 },
+    Rectangle { x_min: f64, x_max: f64, y_min: f64, y_max: f64 },
+    TrendLine { start: (f64, f64), end: (f64, f64) },
+    FibonacciRetracement { top: f64, bottom: f64, x_start: f64, x_end: f64 },
+    Text { position: (f64, f64), content: String },
     Custom(Box<dyn std::any::Any + Send>),
 }
 
@@ -81,14 +60,7 @@ pub trait PlotTool: Send + Sync {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
 
-    fn handle_gesture(
-        &mut self,
-        phase: GesturePhase,
-        screen_x: f32,
-        screen_y: f32,
-        transform: &Transform,
-        modifiers: Modifiers,
-    ) -> GestureResult;
+    fn handle_gesture(&mut self, phase: GesturePhase, screen_x: f32, screen_y: f32, transform: &Transform, modifiers: Modifiers) -> GestureResult;
 
     fn deactivate(&mut self) {}
 
@@ -98,12 +70,7 @@ pub trait PlotTool: Send + Sync {
     /// explicitly implement this hook.
     fn apply_color_scheme(&mut self, _scheme: &PlotColorScheme) {}
 
-    fn overlay_vertices(
-        &self,
-        transform: &Transform,
-        viewport_w: f32,
-        viewport_h: f32,
-    ) -> Vec<OverlayVertex> {
+    fn overlay_vertices(&self, transform: &Transform, viewport_w: f32, viewport_h: f32) -> Vec<OverlayVertex> {
         let _ = (transform, viewport_w, viewport_h);
         Vec::new()
     }
@@ -126,48 +93,38 @@ impl PlotTool for PointerTool {
         "Pointer"
     }
 
-    fn handle_gesture(
-        &mut self,
-        _phase: GesturePhase,
-        _sx: f32,
-        _sy: f32,
-        _transform: &Transform,
-        _modifiers: Modifiers,
-    ) -> GestureResult {
+    fn handle_gesture(&mut self, _phase: GesturePhase, _sx: f32, _sy: f32, _transform: &Transform, _modifiers: Modifiers) -> GestureResult {
         GestureResult::Passthrough
     }
 }
 
 /// Drag between two points to measure distance and percentage.
 pub struct MeasureTool {
-    start: Option<(f64, f64)>,
-    end: Option<(f64, f64)>,
-    start_px: Option<(f32, f32)>,
-    end_px: Option<(f32, f32)>,
+    start:       Option<(f64, f64)>,
+    end:         Option<(f64, f64)>,
+    start_px:    Option<(f32, f32)>,
+    end_px:      Option<(f32, f32)>,
     /// Custom label formatter. Receives a MeasureResult, returns the label string.
-    formatter: Option<Box<dyn Fn(&MeasureResult) -> String + Send + Sync>>,
-    line_color: Color,
+    formatter:   Option<Box<dyn Fn(&MeasureResult) -> String + Send + Sync>>,
+    line_color:  Color,
     guide_color: Color,
 }
 
 impl MeasureTool {
     pub fn new() -> Self {
         Self {
-            start: None,
-            end: None,
-            start_px: None,
-            end_px: None,
-            formatter: None,
-            line_color: Color::from_linear(1.0, 1.0, 1.0, 0.8),
+            start:       None,
+            end:         None,
+            start_px:    None,
+            end_px:      None,
+            formatter:   None,
+            line_color:  Color::from_linear(1.0, 1.0, 1.0, 0.8),
             guide_color: Color::from_linear(0.5, 0.5, 0.5, 0.4),
         }
     }
 
     /// Set a custom formatter for the measurement label.
-    pub fn with_formatter(
-        mut self,
-        f: impl Fn(&MeasureResult) -> String + Send + Sync + 'static,
-    ) -> Self {
+    pub fn with_formatter(mut self, f: impl Fn(&MeasureResult) -> String + Send + Sync + 'static) -> Self {
         self.formatter = Some(Box::new(f));
         self
     }
@@ -188,14 +145,7 @@ impl PlotTool for MeasureTool {
         "Measure"
     }
 
-    fn handle_gesture(
-        &mut self,
-        phase: GesturePhase,
-        sx: f32,
-        sy: f32,
-        transform: &Transform,
-        _modifiers: Modifiers,
-    ) -> GestureResult {
+    fn handle_gesture(&mut self, phase: GesturePhase, sx: f32, sy: f32, transform: &Transform, _modifiers: Modifiers) -> GestureResult {
         match phase {
             GesturePhase::Down => {
                 let wx = transform.px_to_x(sx);
@@ -216,18 +166,14 @@ impl PlotTool for MeasureTool {
             GesturePhase::Up => {
                 if let (Some((sx_w, sy_w)), Some((ex_w, ey_w))) = (self.start, self.end) {
                     let y_dist = ey_w - sy_w;
-                    let y_pct = if sy_w.abs() > f64::EPSILON {
-                        y_dist / sy_w
-                    } else {
-                        0.0
-                    };
+                    let y_pct = if sy_w.abs() > f64::EPSILON { y_dist / sy_w } else { 0.0 };
                     let result = MeasureResult {
-                        start_x: sx_w,
-                        start_y: sy_w,
-                        end_x: ex_w,
-                        end_y: ey_w,
+                        start_x:    sx_w,
+                        start_y:    sy_w,
+                        end_x:      ex_w,
+                        end_y:      ey_w,
                         y_distance: y_dist,
-                        y_percent: y_pct,
+                        y_percent:  y_pct,
                         x_distance: ex_w - sx_w,
                     };
                     self.clear();
@@ -260,31 +206,22 @@ impl PlotTool for MeasureTool {
         let (epx, epy) = self.end_px?;
 
         let y_dist = ey_w - sy_w;
-        let y_pct = if sy_w.abs() > f64::EPSILON {
-            y_dist / sy_w
-        } else {
-            0.0
-        };
+        let y_pct = if sy_w.abs() > f64::EPSILON { y_dist / sy_w } else { 0.0 };
 
         let result = MeasureResult {
-            start_x: sx_w,
-            start_y: sy_w,
-            end_x: ex_w,
-            end_y: ey_w,
+            start_x:    sx_w,
+            start_y:    sy_w,
+            end_x:      ex_w,
+            end_y:      ey_w,
             y_distance: y_dist,
-            y_percent: y_pct,
+            y_percent:  y_pct,
             x_distance: ex_w - sx_w,
         };
 
         let label = if let Some(ref fmt) = self.formatter {
             fmt(&result)
         } else {
-            format!(
-                "{:+.2} ({:+.1}%) | dx: {:.1}",
-                y_dist,
-                y_pct * 100.0,
-                result.x_distance
-            )
+            format!("{:+.2} ({:+.1}%) | dx: {:.1}", y_dist, y_pct * 100.0, result.x_distance)
         };
 
         // Top-right corner of the measure rectangle (same offset style as axis labels)
@@ -294,12 +231,7 @@ impl PlotTool for MeasureTool {
         Some((label, label_x, label_y))
     }
 
-    fn overlay_vertices(
-        &self,
-        transform: &Transform,
-        _viewport_w: f32,
-        _viewport_h: f32,
-    ) -> Vec<OverlayVertex> {
+    fn overlay_vertices(&self, transform: &Transform, _viewport_w: f32, _viewport_h: f32) -> Vec<OverlayVertex> {
         // Convert world coordinates to physical pixels via transform
         let (sw_x, sw_y) = match self.start {
             Some(p) => p,
@@ -377,54 +309,54 @@ impl PlotTool for MeasureTool {
         let (hx1, hx2) = if sx < ex { (sx, ex) } else { (ex, sx) };
         verts.push(OverlayVertex {
             position: [hx1, sy],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [hx2, sy],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [hx1, sy + gt],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [hx1, sy + gt],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [hx2, sy],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [hx2, sy + gt],
-            color: guide_color,
+            color:    guide_color,
         });
 
         // Vertical guide at end_x
         let (vy1, vy2) = if sy < ey { (sy, ey) } else { (ey, sy) };
         verts.push(OverlayVertex {
             position: [ex, vy1],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [ex + gt, vy1],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [ex, vy2],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [ex, vy2],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [ex + gt, vy1],
-            color: guide_color,
+            color:    guide_color,
         });
         verts.push(OverlayVertex {
             position: [ex + gt, vy2],
-            color: guide_color,
+            color:    guide_color,
         });
 
         verts
@@ -436,14 +368,14 @@ impl PlotTool for MeasureTool {
 pub struct HorizontalLineTool {
     /// World Y position during gesture (for preview line).
     preview_y: Option<f64>,
-    color: Color,
+    color:     Color,
 }
 
 impl HorizontalLineTool {
     pub fn new() -> Self {
         Self {
             preview_y: None,
-            color: Color::from_linear(0.8, 0.8, 0.8, 0.6),
+            color:     Color::from_linear(0.8, 0.8, 0.8, 0.6),
         }
     }
 }
@@ -456,14 +388,7 @@ impl PlotTool for HorizontalLineTool {
         "Horizontal Line"
     }
 
-    fn handle_gesture(
-        &mut self,
-        phase: GesturePhase,
-        _sx: f32,
-        sy: f32,
-        transform: &Transform,
-        _modifiers: Modifiers,
-    ) -> GestureResult {
+    fn handle_gesture(&mut self, phase: GesturePhase, _sx: f32, sy: f32, transform: &Transform, _modifiers: Modifiers) -> GestureResult {
         match phase {
             GesturePhase::Down => {
                 self.preview_y = Some(transform.px_to_y(sy));
@@ -476,9 +401,7 @@ impl PlotTool for HorizontalLineTool {
             GesturePhase::Up => {
                 let world_y = transform.px_to_y(sy);
                 self.preview_y = None;
-                GestureResult::Output(ToolOutput::Annotation(AnnotationData::HorizontalLine {
-                    y: world_y,
-                }))
+                GestureResult::Output(ToolOutput::Annotation(AnnotationData::HorizontalLine { y: world_y }))
             }
             GesturePhase::Cancel => {
                 self.preview_y = None;
@@ -495,12 +418,7 @@ impl PlotTool for HorizontalLineTool {
         self.color = scheme.tool_horizontal_line;
     }
 
-    fn overlay_vertices(
-        &self,
-        transform: &Transform,
-        viewport_w: f32,
-        _viewport_h: f32,
-    ) -> Vec<OverlayVertex> {
+    fn overlay_vertices(&self, transform: &Transform, viewport_w: f32, _viewport_h: f32) -> Vec<OverlayVertex> {
         let world_y = match self.preview_y {
             Some(y) => y,
             None => return Vec::new(),
@@ -518,30 +436,12 @@ impl PlotTool for HorizontalLineTool {
             let end = (x + dash).min(viewport_w);
             let y1 = y - thickness / 2.0;
             let y2 = y + thickness / 2.0;
-            verts.push(OverlayVertex {
-                position: [x, y1],
-                color,
-            });
-            verts.push(OverlayVertex {
-                position: [end, y1],
-                color,
-            });
-            verts.push(OverlayVertex {
-                position: [x, y2],
-                color,
-            });
-            verts.push(OverlayVertex {
-                position: [x, y2],
-                color,
-            });
-            verts.push(OverlayVertex {
-                position: [end, y1],
-                color,
-            });
-            verts.push(OverlayVertex {
-                position: [end, y2],
-                color,
-            });
+            verts.push(OverlayVertex { position: [x, y1], color });
+            verts.push(OverlayVertex { position: [end, y1], color });
+            verts.push(OverlayVertex { position: [x, y2], color });
+            verts.push(OverlayVertex { position: [x, y2], color });
+            verts.push(OverlayVertex { position: [end, y1], color });
+            verts.push(OverlayVertex { position: [end, y2], color });
             x += dash + gap;
         }
         verts
@@ -551,23 +451,23 @@ impl PlotTool for HorizontalLineTool {
 /// Drag to define a rectangle in world coordinates.
 /// Emits AnnotationData::Rectangle. Consumer creates a PlotRegion.
 pub struct DrawRectTool {
-    start: Option<(f64, f64)>,
-    end: Option<(f64, f64)>,
+    start:        Option<(f64, f64)>,
+    end:          Option<(f64, f64)>,
     /// Logical pixel positions for minimum-size check.
-    start_px: Option<(f32, f32)>,
-    end_px: Option<(f32, f32)>,
-    fill_color: Color,
+    start_px:     Option<(f32, f32)>,
+    end_px:       Option<(f32, f32)>,
+    fill_color:   Color,
     border_color: Color,
 }
 
 impl DrawRectTool {
     pub fn new() -> Self {
         Self {
-            start: None,
-            end: None,
-            start_px: None,
-            end_px: None,
-            fill_color: Color::from_linear(0.3, 0.5, 1.0, 0.1),
+            start:        None,
+            end:          None,
+            start_px:     None,
+            end_px:       None,
+            fill_color:   Color::from_linear(0.3, 0.5, 1.0, 0.1),
             border_color: Color::from_linear(0.3, 0.5, 1.0, 0.6),
         }
     }
@@ -588,14 +488,7 @@ impl PlotTool for DrawRectTool {
         "Rectangle"
     }
 
-    fn handle_gesture(
-        &mut self,
-        phase: GesturePhase,
-        sx: f32,
-        sy: f32,
-        transform: &Transform,
-        _modifiers: Modifiers,
-    ) -> GestureResult {
+    fn handle_gesture(&mut self, phase: GesturePhase, sx: f32, sy: f32, transform: &Transform, _modifiers: Modifiers) -> GestureResult {
         match phase {
             GesturePhase::Down => {
                 let wx = transform.px_to_x(sx);
@@ -618,14 +511,12 @@ impl PlotTool for DrawRectTool {
                     if (ex_px - sx_px).abs() >= 5.0 && (ey_px - sy_px).abs() >= 5.0 {
                         if let (Some((sw_x, sw_y)), Some((ew_x, ew_y))) = (self.start, self.end) {
                             self.clear();
-                            return GestureResult::Output(ToolOutput::Annotation(
-                                AnnotationData::Rectangle {
-                                    x_min: sw_x.min(ew_x),
-                                    x_max: sw_x.max(ew_x),
-                                    y_min: sw_y.min(ew_y),
-                                    y_max: sw_y.max(ew_y),
-                                },
-                            ));
+                            return GestureResult::Output(ToolOutput::Annotation(AnnotationData::Rectangle {
+                                x_min: sw_x.min(ew_x),
+                                x_max: sw_x.max(ew_x),
+                                y_min: sw_y.min(ew_y),
+                                y_max: sw_y.max(ew_y),
+                            }));
                         }
                     }
                 }
@@ -648,12 +539,7 @@ impl PlotTool for DrawRectTool {
         self.border_color = scheme.tool_preview_border;
     }
 
-    fn overlay_vertices(
-        &self,
-        transform: &Transform,
-        _viewport_w: f32,
-        _viewport_h: f32,
-    ) -> Vec<OverlayVertex> {
+    fn overlay_vertices(&self, transform: &Transform, _viewport_w: f32, _viewport_h: f32) -> Vec<OverlayVertex> {
         let (sw_x, sw_y) = match self.start {
             Some(p) => p,
             None => return Vec::new(),
@@ -682,128 +568,128 @@ impl PlotTool for DrawRectTool {
         // Fill
         verts.push(OverlayVertex {
             position: [x1, y1],
-            color: fill_color,
+            color:    fill_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1],
-            color: fill_color,
+            color:    fill_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y2],
-            color: fill_color,
+            color:    fill_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y2],
-            color: fill_color,
+            color:    fill_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1],
-            color: fill_color,
+            color:    fill_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y2],
-            color: fill_color,
+            color:    fill_color,
         });
 
         // Top
         verts.push(OverlayVertex {
             position: [x1, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y1 + t],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y1 + t],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1 + t],
-            color: border_color,
+            color:    border_color,
         });
         // Bottom
         verts.push(OverlayVertex {
             position: [x1, y2 - t],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y2 - t],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y2],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y2],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y2 - t],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y2],
-            color: border_color,
+            color:    border_color,
         });
         // Left
         verts.push(OverlayVertex {
             position: [x1, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1 + t, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y2],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1, y2],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1 + t, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x1 + t, y2],
-            color: border_color,
+            color:    border_color,
         });
         // Right
         verts.push(OverlayVertex {
             position: [x2 - t, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2 - t, y2],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2 - t, y2],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y1],
-            color: border_color,
+            color:    border_color,
         });
         verts.push(OverlayVertex {
             position: [x2, y2],
-            color: border_color,
+            color:    border_color,
         });
 
         verts

@@ -38,14 +38,14 @@
 #[cfg(test)]
 mod tests {
     use super::super::{
-        BorderRectNode, CircleNode, ClipNode, Color, EllipseNode, ImageNode, LayerNode, LineNode,
-        LuminousContourAppearance, LuminousContourFronts, LuminousContourNode, PathNode,
-        PolylineNode, RectNode, RoundedCorners, RoundedRectNode, SceneBuilder, SceneFrame,
-        SceneGraph, SceneNode, ScrollNode, ScrollbarHNode, ScrollbarVNode, TextBackgroundSpan,
-        TextNode, TextQuad, TextQuadBatch,
+        BorderRectNode, CircleNode, ClipNode, Color, EllipseNode, ImageNode, LayerNode, LineNode, LuminousContourAppearance, LuminousContourFronts,
+        LuminousContourNode, PathNode, PolylineNode, RectNode, RoundedCorners, RoundedRectNode, SceneBuilder, SceneFrame, SceneGraph, SceneNode, ScrollNode,
+        ScrollbarHNode, ScrollbarVNode, TextBackgroundSpan, TextNode, TextQuad, TextQuadBatch,
     };
-    use crate::core::math::{Point, RectF};
-    use crate::core::scene_identity::SceneNodeKey;
+    use crate::core::{
+        math::{Point, RectF},
+        scene_identity::SceneNodeKey,
+    };
     use std::time::Instant;
 
     // ========================================================================

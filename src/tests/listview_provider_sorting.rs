@@ -1,24 +1,25 @@
-use std::cell::Cell;
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
-use crate::widgets::list_view::ListView;
-use crate::widgets::tabular_view::column::{Column, ColumnId};
-use crate::widgets::tabular_view::data_adapter::{
-    AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, DataAdapter, DataInvalidationEvent,
-    DataSource, Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest,
-    SortCapability, SortExactness, SortKey, SortOperation, SortRequest, SortRequestOutcome,
-    SortSpec, SortTerm, UniverseMode, ValueState,
+use crate::widgets::{
+    list_view::ListView,
+    tabular_view::{
+        column::{Column, ColumnId},
+        data_adapter::{
+            AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, DataAdapter, DataInvalidationEvent, DataSource, Extent, OrderAccess,
+            OrderRevision, OrderWindow, OrderWindowRequest, SortCapability, SortExactness, SortKey, SortOperation, SortRequest, SortRequestOutcome, SortSpec,
+            SortTerm, UniverseMode, ValueState,
+        },
+        intents::SortDirection,
+        row::RowId,
+    },
 };
-use crate::widgets::tabular_view::intents::SortDirection;
-use crate::widgets::tabular_view::row::RowId;
 
 const ROWS: usize = 1_000_000;
 
 struct WindowedSortSource {
-    column: ColumnId,
-    snapshot: AppliedSortSnapshot,
-    events: Vec<DataInvalidationEvent>,
+    column:        ColumnId,
+    snapshot:      AppliedSortSnapshot,
+    events:        Vec<DataInvalidationEvent>,
     max_requested: Rc<Cell<usize>>,
 }
 
@@ -27,8 +28,8 @@ impl WindowedSortSource {
         Self {
             column,
             snapshot: AppliedSortSnapshot {
-                spec: SortSpec::baseline(BaselineOrderId::new("test.baseline")),
-                exactness: SortExactness::Exact,
+                spec:           SortSpec::baseline(BaselineOrderId::new("test.baseline")),
+                exactness:      SortExactness::Exact,
                 order_revision: OrderRevision(1),
             },
             events: Vec::new(),
@@ -44,11 +45,7 @@ impl WindowedSortSource {
                     Some(term) if term.key == key && term.direction == SortDirection::Ascending => {
                         vec![SortTerm::new(key, SortDirection::Descending)]
                     }
-                    Some(term)
-                        if term.key == key && term.direction == SortDirection::Descending =>
-                    {
-                        Vec::new()
-                    }
+                    Some(term) if term.key == key && term.direction == SortDirection::Descending => Vec::new(),
                     _ => vec![SortTerm::new(key, SortDirection::Ascending)],
                 };
             }
@@ -56,17 +53,12 @@ impl WindowedSortSource {
                 if let Some(term) = spec.terms.iter_mut().find(|term| term.key == key) {
                     term.direction = term.direction.toggle();
                 } else {
-                    spec.terms
-                        .push(SortTerm::new(key, SortDirection::Ascending));
+                    spec.terms.push(SortTerm::new(key, SortDirection::Ascending));
                 }
             }
             SortOperation::ClearToBaseline(baseline) => spec = SortSpec::baseline(baseline),
             SortOperation::ApplySpec(restored) => spec = restored,
-            SortOperation::SetDirection {
-                key,
-                direction,
-                additive,
-            } => {
+            SortOperation::SetDirection { key, direction, additive } => {
                 if !additive {
                     spec.terms.clear();
                 }
@@ -94,22 +86,12 @@ impl DataSource for WindowedSortSource {
                 error: Some("stale".to_string()),
             };
         }
-        self.max_requested
-            .set(self.max_requested.get().max(request.length));
-        let descending = self
-            .snapshot
-            .spec
-            .terms
-            .first()
-            .is_some_and(|term| term.direction == SortDirection::Descending);
+        self.max_requested.set(self.max_requested.get().max(request.length));
+        let descending = self.snapshot.spec.terms.first().is_some_and(|term| term.direction == SortDirection::Descending);
         let end = request.start.saturating_add(request.length).min(ROWS);
         let row_ids = (request.start..end)
             .map(|ordinal| {
-                let index = if descending {
-                    ROWS - ordinal - 1
-                } else {
-                    ordinal
-                };
+                let index = if descending { ROWS - ordinal - 1 } else { ordinal };
                 RowId::from_raw(index as u64 + 1)
             })
             .collect();
@@ -127,12 +109,7 @@ impl DataSource for WindowedSortSource {
             };
         }
         let index = row_id.raw().checked_sub(1).map(|raw| raw as usize);
-        let descending = self
-            .snapshot
-            .spec
-            .terms
-            .first()
-            .is_some_and(|term| term.direction == SortDirection::Descending);
+        let descending = self.snapshot.spec.terms.first().is_some_and(|term| term.direction == SortDirection::Descending);
         ValueState::Ready(
             index
                 .filter(|index| *index < ROWS)
@@ -161,7 +138,7 @@ impl DataSource for WindowedSortSource {
         }
         SortRequestOutcome::Applied {
             request_id: request.request_id,
-            snapshot: self.snapshot.clone(),
+            snapshot:   self.snapshot.clone(),
         }
     }
 
@@ -215,26 +192,17 @@ fn provider_cycle_replaces_order_and_preserves_row_identity_selection() {
     let initial_epoch = core.borrow().cms.hts().base_row_order_epoch();
 
     list.request_sort(SortOperation::CycleReplace(SortKey::Column(column)));
-    assert_eq!(
-        list.applied_sort().unwrap().spec.terms[0].direction,
-        SortDirection::Ascending
-    );
+    assert_eq!(list.applied_sort().unwrap().spec.terms[0].direction, SortDirection::Ascending);
 
     list.request_sort(SortOperation::CycleReplace(SortKey::Column(column)));
-    assert_eq!(
-        list.applied_sort().unwrap().spec.terms[0].direction,
-        SortDirection::Descending
-    );
+    assert_eq!(list.applied_sort().unwrap().spec.terms[0].direction, SortDirection::Descending);
     let first = list.adapter_mut().fetch_order_window(0, 1).unwrap();
     assert_eq!(first.row_ids, vec![RowId::from_raw(ROWS as u64)]);
 
     list.request_sort(SortOperation::CycleReplace(SortKey::Column(column)));
     assert!(list.applied_sort().unwrap().spec.terms.is_empty());
     assert!(core.borrow().selection.is_selected(selected));
-    assert_eq!(
-        core.borrow().cms.hts().base_row_order_epoch(),
-        initial_epoch + 3
-    );
+    assert_eq!(core.borrow().cms.hts().base_row_order_epoch(), initial_epoch + 3);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -247,27 +215,27 @@ enum RevisionBreak {
 
 /// Controlled provider testimony exercises the actual adapter/Core synchronization boundary.
 struct RemovalSource {
-    rows: Vec<RowId>,
+    rows:     Vec<RowId>,
     revision: Cell<u64>,
-    events: Vec<DataInvalidationEvent>,
-    answer: ValueState<Option<RowId>>,
+    events:   Vec<DataInvalidationEvent>,
+    answer:   ValueState<Option<RowId>>,
     location: Option<ValueState<Option<usize>>>,
-    window: Option<ValueState<OrderWindow>>,
-    drift: RevisionBreak,
-    queries: Rc<Cell<usize>>,
+    window:   Option<ValueState<OrderWindow>>,
+    drift:    RevisionBreak,
+    queries:  Rc<Cell<usize>>,
 }
 
 impl RemovalSource {
     fn new() -> Self {
         Self {
-            rows: (1..=4).map(RowId::from_raw).collect(),
+            rows:     (1..=4).map(RowId::from_raw).collect(),
             revision: Cell::new(1),
-            events: Vec::new(),
-            answer: ValueState::Missing,
+            events:   Vec::new(),
+            answer:   ValueState::Missing,
             location: None,
-            window: None,
-            drift: RevisionBreak::None,
-            queries: Rc::new(Cell::new(0)),
+            window:   None,
+            drift:    RevisionBreak::None,
+            queries:  Rc::new(Cell::new(0)),
         }
     }
     fn replace(&mut self, rows: &[u64], dead: &[u64]) {
@@ -309,11 +277,7 @@ impl DataSource for RemovalSource {
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         std::mem::take(&mut self.events)
     }
-    fn removal_neighbor(
-        &self,
-        revision: OrderRevision,
-        removed: RowId,
-    ) -> ValueState<Option<RowId>> {
+    fn removal_neighbor(&self, revision: OrderRevision, removed: RowId) -> ValueState<Option<RowId>> {
         assert_eq!(removed, RowId::from_raw(1));
         assert_eq!(revision, self.order_revision());
         self.queries.set(self.queries.get() + 1);
@@ -337,14 +301,8 @@ impl DataSource for RemovalSource {
         self.window.clone().unwrap_or_else(|| {
             ValueState::Ready(OrderWindow {
                 revision: request.revision,
-                start: request.start,
-                row_ids: self
-                    .rows
-                    .iter()
-                    .skip(request.start)
-                    .take(request.length)
-                    .copied()
-                    .collect(),
+                start:    request.start,
+                row_ids:  self.rows.iter().skip(request.start).take(request.length).copied().collect(),
             })
         })
     }
@@ -376,10 +334,7 @@ impl DataSource for DefaultRemovalSource {
 #[test]
 fn provider_removal_default_missing_does_not_infer_a_local_neighbor() {
     let source = DefaultRemovalSource(RemovalSource::new());
-    assert_eq!(
-        source.removal_neighbor(OrderRevision(1), RowId::from_raw(1)),
-        ValueState::Missing
-    );
+    assert_eq!(source.removal_neighbor(OrderRevision(1), RowId::from_raw(1)), ValueState::Missing);
     let mut list = ListView::new(source);
     let core = list.test_core_weak().upgrade().unwrap();
     core.borrow_mut().action_select_row(RowId::from_raw(1));
@@ -405,9 +360,9 @@ fn provider_removal_preserves_hidden_selection_and_recovers_only_valid_focus_wit
     list.set_focused_row_callback(move |_| c.set(c.get() + 1));
     {
         let mut state = core.borrow_mut();
-        state.selection.set_interaction_model(
-            crate::core::ordered_selection::SelectionInteractionModel::Transactional,
-        );
+        state
+            .selection
+            .set_interaction_model(crate::core::ordered_selection::SelectionInteractionModel::Transactional);
         state.selection.begin_transaction();
     }
     {
@@ -421,19 +376,11 @@ fn provider_removal_preserves_hidden_selection_and_recovers_only_valid_focus_wit
     assert_eq!(list.selection_count(), 1);
     let mut state = core.borrow_mut();
     assert_eq!(state.selection.selected_keys, HashSet::from([r(4)]));
-    assert_eq!(
-        state.selection.anchor_key,
-        Some(r(4)),
-        "living anchor is preserved"
-    );
+    assert_eq!(state.selection.anchor_key, Some(r(4)), "living anchor is preserved");
     assert!(state.selection.is_transaction_active());
     assert!(state.selection.cancel_transaction());
     assert_eq!(state.selection.selected_keys, HashSet::from([r(4)]));
-    assert_eq!(
-        calls.get(),
-        0,
-        "data synchronization has no routed-event callback lane"
-    );
+    assert_eq!(calls.get(), 0, "data synchronization has no routed-event callback lane");
     assert!(focus.is_some());
 }
 
@@ -444,24 +391,15 @@ fn provider_removal_refuses_unavailable_stale_dead_and_unprojected_testimony() {
         ValueState::Missing,
         ValueState::Ready(None),
         ValueState::Pending,
-        ValueState::Denied {
-            reason: Some("denied".into()),
-        },
+        ValueState::Denied { reason: Some("denied".into()) },
         ValueState::Error {
             error: Some("unavailable".into()),
         },
         ValueState::Ready(Some(r(1))),
         ValueState::Ready(Some(r(9))),
     ];
-    let mut cases: Vec<_> = refused
-        .into_iter()
-        .map(|answer| (answer, RevisionBreak::None, None, None))
-        .collect();
-    for drift in [
-        RevisionBreak::Query,
-        RevisionBreak::Locate,
-        RevisionBreak::Window,
-    ] {
+    let mut cases: Vec<_> = refused.into_iter().map(|answer| (answer, RevisionBreak::None, None, None)).collect();
+    for drift in [RevisionBreak::Query, RevisionBreak::Locate, RevisionBreak::Window] {
         cases.push((ValueState::Ready(Some(r(2))), drift, None, None));
     }
     for location in [
@@ -471,38 +409,28 @@ fn provider_removal_refuses_unavailable_stale_dead_and_unprojected_testimony() {
         ValueState::Denied { reason: None },
         ValueState::Error { error: None },
     ] {
-        cases.push((
-            ValueState::Ready(Some(r(2))),
-            RevisionBreak::None,
-            Some(location),
-            None,
-        ));
+        cases.push((ValueState::Ready(Some(r(2))), RevisionBreak::None, Some(location), None));
     }
     for window in [
         ValueState::Missing,
         ValueState::Pending,
         ValueState::Ready(OrderWindow {
             revision: OrderRevision(999),
-            start: 0,
-            row_ids: vec![r(2)],
+            start:    0,
+            row_ids:  vec![r(2)],
         }),
         ValueState::Ready(OrderWindow {
             revision: OrderRevision(2),
-            start: 1,
-            row_ids: vec![r(2)],
+            start:    1,
+            row_ids:  vec![r(2)],
         }),
         ValueState::Ready(OrderWindow {
             revision: OrderRevision(2),
-            start: 0,
-            row_ids: vec![r(3)],
+            start:    0,
+            row_ids:  vec![r(3)],
         }),
     ] {
-        cases.push((
-            ValueState::Ready(Some(r(2))),
-            RevisionBreak::None,
-            None,
-            Some(window),
-        ));
+        cases.push((ValueState::Ready(Some(r(2))), RevisionBreak::None, None, Some(window)));
     }
     for (index, (answer, drift, location, window)) in cases.into_iter().enumerate() {
         let mut list = ListView::new(RemovalSource::new());
@@ -525,9 +453,5 @@ fn provider_removal_refuses_unavailable_stale_dead_and_unprojected_testimony() {
     adapter.source_mut().revision.set(2); // Source moved without an adopted invalidation.
     adapter.source_mut().answer = ValueState::Ready(Some(r(2)));
     assert_eq!(adapter.removal_neighbor(r(1), &HashSet::from([r(1)])), None);
-    assert_eq!(
-        adapter.source().queries.get(),
-        0,
-        "stale revision refuses before asking"
-    );
+    assert_eq!(adapter.source().queries.get(), 0, "stale revision refuses before asking");
 }

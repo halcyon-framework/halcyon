@@ -1,9 +1,10 @@
-use crate::core::paint::Color;
-use crate::core::theme::Theme;
-use crate::core::widget::{UpdateContext, Widget};
-use crate::plot::{
-    BarSeries, BarStyle, CandleSeries, LabelConfig, LineSeries, LineStyle, Plot, PlotColorScheme,
-    Series,
+use crate::{
+    core::{
+        paint::Color,
+        theme::Theme,
+        widget::{UpdateContext, Widget},
+    },
+    plot::{BarSeries, BarStyle, CandleSeries, LabelConfig, LineSeries, LineStyle, Plot, PlotColorScheme, Series},
 };
 
 #[test]
@@ -17,10 +18,7 @@ fn plot_defaults_resolve_from_the_active_theme() {
     plot.update(0.0, &mut light_cx);
 
     assert_eq!(plot.color_scheme, expected_light);
-    assert_eq!(
-        plot.label_colors_for_test(),
-        Some((expected_light.label_text, expected_light.label_background))
-    );
+    assert_eq!(plot.label_colors_for_test(), Some((expected_light.label_text, expected_light.label_background)));
     assert_eq!(plot.render_generation_for_test(), initial_generation + 1);
     assert_ne!(expected_light.background, expected_light.candle_up);
     assert_ne!(expected_light.background, expected_light.candle_down);
@@ -37,21 +35,12 @@ fn plot_defaults_resolve_from_the_active_theme() {
     let mut bar = BarSeries::new();
     bar.apply_color_scheme(&expected_light);
     assert_eq!(bar.color_for_test(), expected_light.bar);
-    assert_eq!(
-        bar.viewport_scrim_color_for_test(),
-        expected_light.volume_scrim
-    );
+    assert_eq!(bar.viewport_scrim_color_for_test(), expected_light.volume_scrim);
     assert_eq!(expected_light.volume_scrim, Color::TRANSPARENT);
 
     let mut candles = CandleSeries::new();
     candles.apply_color_scheme(&expected_light);
-    assert_eq!(
-        candles.colors_for_test(),
-        (
-            expected_light.candle_up.to_array(),
-            expected_light.candle_down.to_array()
-        )
-    );
+    assert_eq!(candles.colors_for_test(), (expected_light.candle_up.to_array(), expected_light.candle_down.to_array()));
 
     let stable_generation = plot.render_generation_for_test();
     plot.update(0.0, &mut light_cx);
@@ -63,18 +52,9 @@ fn plot_defaults_resolve_from_the_active_theme() {
 
     assert_eq!(plot.color_scheme, PlotColorScheme::dark());
     assert_eq!(plot.color_scheme.background, Color::BLACK);
-    assert_eq!(
-        plot.color_scheme.candle_up,
-        Color::from_linear(0.0, 1.0, 0.0, 1.0)
-    );
-    assert_eq!(
-        plot.color_scheme.candle_down,
-        Color::from_linear(1.0, 0.0, 0.0, 1.0)
-    );
-    assert_eq!(
-        plot.color_scheme.volume_scrim,
-        Color::from_linear(0.0, 0.0, 0.0, 0.65)
-    );
+    assert_eq!(plot.color_scheme.candle_up, Color::from_linear(0.0, 1.0, 0.0, 1.0));
+    assert_eq!(plot.color_scheme.candle_down, Color::from_linear(1.0, 0.0, 0.0, 1.0));
+    assert_eq!(plot.color_scheme.volume_scrim, Color::from_linear(0.0, 0.0, 0.0, 0.65));
     assert_eq!(plot.render_generation_for_test(), stable_generation + 1);
 }
 
@@ -102,18 +82,10 @@ fn explicit_plot_and_series_colors_survive_theme_switches() {
     plot.update(0.0, &mut dark_cx);
 
     assert_eq!(plot.color_scheme, custom_scheme);
-    assert_eq!(
-        plot.label_colors_for_test(),
-        Some((custom_label, custom_label_background))
-    );
+    assert_eq!(plot.label_colors_for_test(), Some((custom_label, custom_label_background)));
 
-    let default_labels_after_scheme = Plot::new()
-        .with_color_scheme(custom_scheme)
-        .with_label_config(Some(LabelConfig::default()));
-    assert_eq!(
-        default_labels_after_scheme.label_colors_for_test(),
-        Some((custom_scheme.label_text, custom_scheme.label_background))
-    );
+    let default_labels_after_scheme = Plot::new().with_color_scheme(custom_scheme).with_label_config(Some(LabelConfig::default()));
+    assert_eq!(default_labels_after_scheme.label_colors_for_test(), Some((custom_scheme.label_text, custom_scheme.label_background)));
 
     let custom_line = Color::from_hex(0xB03060);
     let mut line = LineSeries::new().with_style(LineStyle {
@@ -130,10 +102,7 @@ fn explicit_plot_and_series_colors_survive_theme_switches() {
     });
     bar.apply_color_scheme(&PlotColorScheme::light());
     assert_eq!(bar.color_for_test(), custom_bar);
-    assert_eq!(
-        bar.viewport_scrim_color_for_test(),
-        PlotColorScheme::light().volume_scrim
-    );
+    assert_eq!(bar.viewport_scrim_color_for_test(), PlotColorScheme::light().volume_scrim);
 
     let custom_scrim = Color::from_hex(0x654321).with_alpha(0.25);
     let mut viewport_bars = BarSeries::new().with_viewport_scrim_color(custom_scrim);
@@ -144,10 +113,7 @@ fn explicit_plot_and_series_colors_survive_theme_switches() {
     let custom_down = Color::from_hex(0xFF00FF);
     let mut candles = CandleSeries::new().with_colors(custom_up, custom_down);
     candles.apply_color_scheme(&PlotColorScheme::light());
-    assert_eq!(
-        candles.colors_for_test(),
-        (custom_up.to_array(), custom_down.to_array())
-    );
+    assert_eq!(candles.colors_for_test(), (custom_up.to_array(), custom_down.to_array()));
 }
 
 #[test]

@@ -24,41 +24,17 @@ pub mod widgets;
 mod tests;
 
 pub mod prelude {
-    pub use crate::core::app::*;
-    pub use crate::core::event::*;
-    pub use crate::core::layout::*;
-    pub use crate::core::math::*;
-    pub use crate::core::scene::*;
-    pub use crate::core::scheduler::*;
-    pub use crate::core::text_engine::*;
-    pub use crate::core::text_linebreaker::*;
-    pub use crate::core::theme::*;
-    pub use crate::core::widget::*;
-    pub use crate::core::widget_tree::*;
-    pub use crate::platform::font_manager_text_engine::*;
-    pub use crate::platform::window::*;
-    pub use crate::renderer::wgpu_renderer::*;
-    pub use crate::utils::id::*;
+    pub use crate::{
+        core::{app::*, event::*, layout::*, math::*, scene::*, scheduler::*, text_engine::*, text_linebreaker::*, theme::*, widget::*, widget_tree::*},
+        platform::{font_manager_text_engine::*, window::*},
+        renderer::wgpu_renderer::*,
+        utils::id::*,
+    };
     // SPEC-HAL-238: DatePicker
-    pub use crate::model::date_value::*;
-    pub use crate::widgets::date_picker::*;
+    pub use crate::{model::date_value::*, widgets::date_picker::*};
     // SPEC-HAL-011 v2.0: Tier-1 Widgets
-    pub use crate::widgets::auxiliary_text::*;
-    pub use crate::widgets::button::*;
-    pub use crate::widgets::container::*;
-    pub use crate::widgets::divider::*;
-    pub use crate::widgets::fixed_spacer::*;
-    pub use crate::widgets::flex::*;
-    pub use crate::widgets::toolbar::*;
-    pub use crate::widgets::flex_spacer::*;
-    pub use crate::widgets::flow_grid::*;
-    pub use crate::widgets::groupbox::*;
-    pub use crate::widgets::label::*;
-    pub use crate::widgets::notification_log::*;
-    pub use crate::widgets::panel::*;
-    pub use crate::widgets::scroll_area::*;
-    pub use crate::widgets::section_header::*;
-    pub use crate::widgets::text_block::*;
-    pub use crate::widgets::text_edit::*;
-    pub use crate::widgets::text_field::*;
+    pub use crate::widgets::{
+        auxiliary_text::*, button::*, container::*, divider::*, fixed_spacer::*, flex::*, flex_spacer::*, flow_grid::*, groupbox::*, label::*,
+        notification_log::*, panel::*, scroll_area::*, section_header::*, text_block::*, text_edit::*, text_field::*, toolbar::*,
+    };
 }

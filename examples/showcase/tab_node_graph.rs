@@ -1,46 +1,41 @@
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::event::{
-    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers,
-    PointerButton, PointerEvent, PointerEventKind,
+use halcyon::{
+    core::{
+        app::ScreenFrameContext,
+        event::{CursorIcon, Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind},
+        layout::{Constraints, FlexParams, LayoutResult},
+        math::{Point, RectF, Size},
+        paint::{Color, RoundedCorners},
+        theme::Theme,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::{
+        canvas::{CanvasEntityId, CanvasProjection, CanvasTransform, CanvasViewportState, WorldPoint, WorldRect},
+        node_editor::{
+            AlignmentGuide, AlignmentGuideAxis, AlignmentGuideRole, AlignmentSnapConfig, AlignmentSnapResult, DEFAULT_FRAME_PADDING, ExecutionOverlay,
+            NodeEditorIntent, NodeEditorSession, NodeFlowActionPublication, NodeFlowConfig, NodeFlowInputs, NodeFlowView, NodeSearchIntent, PortEndpoint,
+            SearchCursorDelta, SelectionIntent, SessionIntent, WireDragOrigin, resolve_alignment_snap,
+        },
+        node_graph::{
+            GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType, NodeTypeCatalog, PortCardinality, PortDefinition,
+            PortDirection, PortTypeId, PortTypeInfo, PortTypeRegistry,
+        },
+        node_graph_projection::{
+            FrameProjection, FrameVisualState, NodeGraphProjection, NodeProjection, NodeVisualState, PortProjection, WireProjection, WireStyle,
+            WireVisualState, wire_path,
+        },
+        spatial::{
+            CanvasSpatialBridge, SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts, SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole,
+            SpatialInteractionPolicy, SpatialOverlayAnchor, SpatialOverlayPlan, SpatialRoleVisual, SpatialVisualPolicy, realize_spatial_grid,
+            resolve_spatial_overlay_rect,
+        },
+    },
+    runtime::{
+        actions::{ActionClaim, ActionDefinition, ActionId, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject, Shortcut},
+        binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern},
+    },
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::canvas::{
-    CanvasEntityId, CanvasProjection, CanvasTransform, CanvasViewportState, WorldPoint, WorldRect,
-};
-use halcyon::model::node_editor::{
-    AlignmentGuide, AlignmentGuideAxis, AlignmentGuideRole, AlignmentSnapConfig,
-    AlignmentSnapResult, DEFAULT_FRAME_PADDING, ExecutionOverlay, NodeEditorIntent,
-    NodeFlowActionPublication,
-    NodeEditorSession, NodeFlowConfig, NodeFlowInputs, NodeFlowView, NodeSearchIntent,
-    PortEndpoint, SearchCursorDelta, SelectionIntent, SessionIntent, WireDragOrigin,
-    resolve_alignment_snap,
-};
-use halcyon::model::node_graph::{
-    GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType,
-    NodeTypeCatalog, PortCardinality, PortDefinition, PortDirection, PortTypeId, PortTypeInfo,
-    PortTypeRegistry,
-};
-use halcyon::model::node_graph_projection::{
-    FrameProjection, FrameVisualState, NodeGraphProjection, NodeProjection, NodeVisualState,
-    PortProjection, WireProjection, WireStyle, WireVisualState, wire_path,
-};
-use halcyon::model::spatial::{
-    CanvasSpatialBridge, SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts,
-    SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole,
-    SpatialInteractionPolicy, SpatialOverlayAnchor, SpatialOverlayPlan, SpatialRoleVisual,
-    SpatialVisualPolicy, realize_spatial_grid, resolve_spatial_overlay_rect,
-};
-use halcyon::runtime::actions::{
-    ActionClaim, ActionDefinition, ActionId, ActionOutcome, ActionRefusal, ActionRequest,
-    ActionSubject, Shortcut,
-};
-use halcyon::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
-use halcyon::utils::id::WidgetInternalId;
 
 use super::ShowcaseScreen;
 
@@ -53,34 +48,31 @@ const DEMO_WORLD_BOTTOM: f64 = 576.0;
 
 impl ShowcaseScreen {
     pub(super) fn build_node_graph(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let node = cx
-            .tree
-            .add_child(parent, Box::new(NodeGraphDemoWidget::new()), None, 0);
+        let node = cx.tree.add_child(parent, Box::new(NodeGraphDemoWidget::new()), None, 0);
         cx.tree.set_flex(node, FlexParams::flexible(1.0));
-        cx.register_action_provider(node)
-            .expect("register the mounted NodeFlow command definitions");
+        cx.register_action_provider(node).expect("register the mounted NodeFlow command definitions");
     }
 }
 
 struct NodeGraphDemoWidget {
-    id: WidgetInternalId,
-    document: NodeGraphDocument,
-    catalog: NodeTypeCatalog,
-    registry: PortTypeRegistry,
-    session: NodeEditorSession,
-    view: NodeFlowView,
-    actions: NodeFlowActionPublication,
-    overlay: ExecutionOverlay,
-    selected_node: u64,
-    status: String,
-    interaction: DemoInteraction,
-    viewport_fitted: bool,
-    last_layout_size: Size,
-    space_down: bool,
-    hover_cursor: Option<CursorIcon>,
+    id:                 WidgetInternalId,
+    document:           NodeGraphDocument,
+    catalog:            NodeTypeCatalog,
+    registry:           PortTypeRegistry,
+    session:            NodeEditorSession,
+    view:               NodeFlowView,
+    actions:            NodeFlowActionPublication,
+    overlay:            ExecutionOverlay,
+    selected_node:      u64,
+    status:             String,
+    interaction:        DemoInteraction,
+    viewport_fitted:    bool,
+    last_layout_size:   Size,
+    space_down:         bool,
+    hover_cursor:       Option<CursorIcon>,
     last_pointer_local: Option<(f32, f32)>,
-    alignment_snap: AlignmentSnapConfig,
-    alignment_guides: Vec<AlignmentGuide>,
+    alignment_snap:     AlignmentSnapConfig,
+    alignment_guides:   Vec<AlignmentGuide>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,8 +80,8 @@ enum DemoInteraction {
     Idle,
     MovingSelection,
     Panning {
-        gesture: SpatialGestureClass,
-        start_local: (f32, f32),
+        gesture:      SpatialGestureClass,
+        start_local:  (f32, f32),
         start_offset: (f64, f64),
     },
     RubberBand,
@@ -101,327 +93,48 @@ impl NodeGraphDemoWidget {
         let (catalog, registry) = demo_catalog_and_registry();
         let mut document = NodeGraphDocument::new(900, "showcase node graph");
 
-        let frame_inputs = add_frame(
-            &mut document,
-            &catalog,
-            &registry,
-            "Market Inputs",
-            (44.0, 56.0),
-            (280.0, 520.0),
-            (62, 116, 204),
-        );
-        let frame_features = add_frame(
-            &mut document,
-            &catalog,
-            &registry,
-            "Feature Engineering",
-            (360.0, 56.0),
-            (430.0, 520.0),
-            (71, 166, 123),
-        );
-        let frame_gates = add_frame(
-            &mut document,
-            &catalog,
-            &registry,
-            "Decision Gates",
-            (820.0, 92.0),
-            (470.0, 420.0),
-            (204, 146, 62),
-        );
-        let frame_outputs = add_frame(
-            &mut document,
-            &catalog,
-            &registry,
-            "Execution Outputs",
-            (1285.0, 160.0),
-            (280.0, 360.0),
-            (138, 104, 206),
-        );
+        let frame_inputs = add_frame(&mut document, &catalog, &registry, "Market Inputs", (44.0, 56.0), (280.0, 520.0), (62, 116, 204));
+        let frame_features = add_frame(&mut document, &catalog, &registry, "Feature Engineering", (360.0, 56.0), (430.0, 520.0), (71, 166, 123));
+        let frame_gates = add_frame(&mut document, &catalog, &registry, "Decision Gates", (820.0, 92.0), (470.0, 420.0), (204, 146, 62));
+        let frame_outputs = add_frame(&mut document, &catalog, &registry, "Execution Outputs", (1285.0, 160.0), (280.0, 360.0), (138, 104, 206));
 
-        let price_feed = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            10,
-            (86.0, 110.0),
-            Some("Price"),
-        );
-        let volume_feed = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            10,
-            (86.0, 205.0),
-            Some("Volume"),
-        );
-        let volatility_feed = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            10,
-            (86.0, 300.0),
-            Some("Volatility"),
-        );
-        let liquidity_index = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            10,
-            (86.0, 395.0),
-            Some("Liquidity"),
-        );
-        let news_score = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            10,
-            (86.0, 490.0),
-            Some("News"),
-        );
+        let price_feed = add_node(&mut document, &catalog, &registry, 10, (86.0, 110.0), Some("Price"));
+        let volume_feed = add_node(&mut document, &catalog, &registry, 10, (86.0, 205.0), Some("Volume"));
+        let volatility_feed = add_node(&mut document, &catalog, &registry, 10, (86.0, 300.0), Some("Volatility"));
+        let liquidity_index = add_node(&mut document, &catalog, &registry, 10, (86.0, 395.0), Some("Liquidity"));
+        let news_score = add_node(&mut document, &catalog, &registry, 10, (86.0, 490.0), Some("News"));
 
-        let normalize_price = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            70,
-            (400.0, 110.0),
-            Some("Normalize"),
-        );
-        let volume_smooth = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            70,
-            (400.0, 230.0),
-            Some("Smooth Vol"),
-        );
-        let volatility_model = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            70,
-            (400.0, 350.0),
-            Some("Vol Model"),
-        );
-        let alpha_blend = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            20,
-            (600.0, 170.0),
-            Some("Alpha Blend"),
-        );
-        let risk_adjust = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            20,
-            (600.0, 350.0),
-            Some("Risk Adjust"),
-        );
-        let composite_score = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            20,
-            (600.0, 470.0),
-            Some("Composite"),
-        );
+        let normalize_price = add_node(&mut document, &catalog, &registry, 70, (400.0, 110.0), Some("Normalize"));
+        let volume_smooth = add_node(&mut document, &catalog, &registry, 70, (400.0, 230.0), Some("Smooth Vol"));
+        let volatility_model = add_node(&mut document, &catalog, &registry, 70, (400.0, 350.0), Some("Vol Model"));
+        let alpha_blend = add_node(&mut document, &catalog, &registry, 20, (600.0, 170.0), Some("Alpha Blend"));
+        let risk_adjust = add_node(&mut document, &catalog, &registry, 20, (600.0, 350.0), Some("Risk Adjust"));
+        let composite_score = add_node(&mut document, &catalog, &registry, 20, (600.0, 470.0), Some("Composite"));
 
-        let trend_threshold = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            30,
-            (850.0, 160.0),
-            Some("Trend Gate"),
-        );
-        let risk_threshold = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            30,
-            (850.0, 340.0),
-            Some("Risk Gate"),
-        );
-        let signal_gate = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            50,
-            (1085.0, 250.0),
-            Some("Signal Gate"),
-        );
+        let trend_threshold = add_node(&mut document, &catalog, &registry, 30, (850.0, 160.0), Some("Trend Gate"));
+        let risk_threshold = add_node(&mut document, &catalog, &registry, 30, (850.0, 340.0), Some("Risk Gate"));
+        let signal_gate = add_node(&mut document, &catalog, &registry, 50, (1085.0, 250.0), Some("Signal Gate"));
 
-        let strategy_output = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            40,
-            (1325.0, 210.0),
-            Some("Strategy"),
-        );
-        let alert_output = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            40,
-            (1325.0, 330.0),
-            Some("Alert"),
-        );
-        let audit_output = add_node(
-            &mut document,
-            &catalog,
-            &registry,
-            60,
-            (1325.0, 450.0),
-            Some("Audit"),
-        );
+        let strategy_output = add_node(&mut document, &catalog, &registry, 40, (1325.0, 210.0), Some("Strategy"));
+        let alert_output = add_node(&mut document, &catalog, &registry, 40, (1325.0, 330.0), Some("Alert"));
+        let audit_output = add_node(&mut document, &catalog, &registry, 60, (1325.0, 450.0), Some("Audit"));
 
-        let wire_price = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            price_feed,
-            0,
-            normalize_price,
-            0,
-        );
-        let wire_volume = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            volume_feed,
-            0,
-            volume_smooth,
-            0,
-        );
-        let wire_volatility = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            volatility_feed,
-            0,
-            volatility_model,
-            0,
-        );
-        let wire_alpha_a = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            normalize_price,
-            1,
-            alpha_blend,
-            0,
-        );
-        let wire_alpha_b = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            volume_smooth,
-            1,
-            alpha_blend,
-            1,
-        );
-        let wire_risk_a = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            volatility_model,
-            1,
-            risk_adjust,
-            0,
-        );
-        let wire_risk_b = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            liquidity_index,
-            0,
-            risk_adjust,
-            1,
-        );
-        let wire_score_a = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            alpha_blend,
-            2,
-            composite_score,
-            0,
-        );
-        let wire_score_b = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            news_score,
-            0,
-            composite_score,
-            1,
-        );
-        let wire_trend = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            composite_score,
-            2,
-            trend_threshold,
-            0,
-        );
-        let wire_risk = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            risk_adjust,
-            2,
-            risk_threshold,
-            0,
-        );
-        let wire_gate_a = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            trend_threshold,
-            1,
-            signal_gate,
-            0,
-        );
-        let wire_gate_b = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            risk_threshold,
-            1,
-            signal_gate,
-            1,
-        );
-        let wire_strategy = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            signal_gate,
-            2,
-            strategy_output,
-            0,
-        );
-        let wire_alert = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            trend_threshold,
-            1,
-            alert_output,
-            0,
-        );
-        let wire_audit = add_connection(
-            &mut document,
-            &catalog,
-            &registry,
-            composite_score,
-            2,
-            audit_output,
-            0,
-        );
+        let wire_price = add_connection(&mut document, &catalog, &registry, price_feed, 0, normalize_price, 0);
+        let wire_volume = add_connection(&mut document, &catalog, &registry, volume_feed, 0, volume_smooth, 0);
+        let wire_volatility = add_connection(&mut document, &catalog, &registry, volatility_feed, 0, volatility_model, 0);
+        let wire_alpha_a = add_connection(&mut document, &catalog, &registry, normalize_price, 1, alpha_blend, 0);
+        let wire_alpha_b = add_connection(&mut document, &catalog, &registry, volume_smooth, 1, alpha_blend, 1);
+        let wire_risk_a = add_connection(&mut document, &catalog, &registry, volatility_model, 1, risk_adjust, 0);
+        let wire_risk_b = add_connection(&mut document, &catalog, &registry, liquidity_index, 0, risk_adjust, 1);
+        let wire_score_a = add_connection(&mut document, &catalog, &registry, alpha_blend, 2, composite_score, 0);
+        let wire_score_b = add_connection(&mut document, &catalog, &registry, news_score, 0, composite_score, 1);
+        let wire_trend = add_connection(&mut document, &catalog, &registry, composite_score, 2, trend_threshold, 0);
+        let wire_risk = add_connection(&mut document, &catalog, &registry, risk_adjust, 2, risk_threshold, 0);
+        let wire_gate_a = add_connection(&mut document, &catalog, &registry, trend_threshold, 1, signal_gate, 0);
+        let wire_gate_b = add_connection(&mut document, &catalog, &registry, risk_threshold, 1, signal_gate, 1);
+        let wire_strategy = add_connection(&mut document, &catalog, &registry, signal_gate, 2, strategy_output, 0);
+        let wire_alert = add_connection(&mut document, &catalog, &registry, trend_threshold, 1, alert_output, 0);
+        let wire_audit = add_connection(&mut document, &catalog, &registry, composite_score, 2, audit_output, 0);
 
         let _ = (
             frame_inputs,
@@ -449,7 +162,7 @@ impl NodeGraphDemoWidget {
             transform: CanvasTransform {
                 offset_x: 0.0,
                 offset_y: 32.0,
-                zoom: 0.55,
+                zoom:     0.55,
             },
         };
         session.selection.entities = vec![
@@ -460,36 +173,16 @@ impl NodeGraphDemoWidget {
         session.selection.anchor = Some(CanvasEntityId::Node(alpha_blend));
 
         let mut overlay = ExecutionOverlay::default();
-        overlay
-            .node_states
-            .insert(price_feed, NodeVisualState::Completed);
-        overlay
-            .node_states
-            .insert(volume_feed, NodeVisualState::Completed);
-        overlay
-            .node_states
-            .insert(volatility_feed, NodeVisualState::Completed);
-        overlay
-            .node_states
-            .insert(normalize_price, NodeVisualState::Completed);
-        overlay
-            .node_states
-            .insert(volume_smooth, NodeVisualState::Completed);
-        overlay
-            .node_states
-            .insert(volatility_model, NodeVisualState::Completed);
-        overlay
-            .node_states
-            .insert(composite_score, NodeVisualState::Running);
-        overlay
-            .node_states
-            .insert(signal_gate, NodeVisualState::Running);
-        overlay
-            .wire_states
-            .insert(wire_trend, WireVisualState::Critical);
-        overlay
-            .wire_states
-            .insert(wire_strategy, WireVisualState::Critical);
+        overlay.node_states.insert(price_feed, NodeVisualState::Completed);
+        overlay.node_states.insert(volume_feed, NodeVisualState::Completed);
+        overlay.node_states.insert(volatility_feed, NodeVisualState::Completed);
+        overlay.node_states.insert(normalize_price, NodeVisualState::Completed);
+        overlay.node_states.insert(volume_smooth, NodeVisualState::Completed);
+        overlay.node_states.insert(volatility_model, NodeVisualState::Completed);
+        overlay.node_states.insert(composite_score, NodeVisualState::Running);
+        overlay.node_states.insert(signal_gate, NodeVisualState::Running);
+        overlay.wire_states.insert(wire_trend, WireVisualState::Critical);
+        overlay.wire_states.insert(wire_strategy, WireVisualState::Critical);
 
         let mut view = NodeFlowView::new()
             .with_config(NodeFlowConfig::default())
@@ -497,11 +190,11 @@ impl NodeGraphDemoWidget {
         // This demo has always used Home as an alias of its ordinary fit
         // command. Keep the alias in the same local registry as F.
         view.action_bindings().add(Binding {
-            pattern: InputPattern::key_only(KeyCode::Home),
+            pattern:   InputPattern::key_only(KeyCode::Home),
             action_id: ActionId::NODE_FLOW_ZOOM_TO_FIT,
-            layer: BindingLayer::App,
-            priority: BindingPriority::Normal,
-            tag: Some("node_flow"),
+            layer:     BindingLayer::App,
+            priority:  BindingPriority::Normal,
+            tag:       Some("node_flow"),
         });
         let mut actions = NodeFlowActionPublication::default();
         actions.publish(view.config(), &document, &session);
@@ -530,10 +223,10 @@ impl NodeGraphDemoWidget {
 
     fn inputs(&self) -> NodeFlowInputs<'_> {
         NodeFlowInputs {
-            document: &self.document,
-            session: &self.session,
-            catalog: &self.catalog,
-            port_registry: &self.registry,
+            document:          &self.document,
+            session:           &self.session,
+            catalog:           &self.catalog,
+            port_registry:     &self.registry,
             execution_overlay: Some(&self.overlay),
         }
     }
@@ -544,19 +237,16 @@ impl NodeGraphDemoWidget {
 
     fn fit_viewport_to_demo(&mut self, size: Size) {
         let bounds = WorldRect {
-            x: DEMO_WORLD_LEFT,
-            y: DEMO_WORLD_TOP,
-            width: DEMO_WORLD_RIGHT - DEMO_WORLD_LEFT,
+            x:      DEMO_WORLD_LEFT,
+            y:      DEMO_WORLD_TOP,
+            width:  DEMO_WORLD_RIGHT - DEMO_WORLD_LEFT,
             height: DEMO_WORLD_BOTTOM - DEMO_WORLD_TOP,
         };
         self.fit_viewport_to_bounds(size, bounds, 0.42, 0.82);
     }
 
     fn fit_viewport_to_graph(&mut self, size: Size) {
-        let bounds = self
-            .current_projection()
-            .as_ref()
-            .and_then(projection_content_bounds);
+        let bounds = self.current_projection().as_ref().and_then(projection_content_bounds);
         if let Some(bounds) = bounds {
             self.fit_viewport_to_bounds(size, bounds, 0.25, 1.05);
         } else {
@@ -564,20 +254,12 @@ impl NodeGraphDemoWidget {
         }
     }
 
-    fn fit_viewport_to_bounds(
-        &mut self,
-        size: Size,
-        bounds: WorldRect,
-        min_zoom: f64,
-        max_zoom: f64,
-    ) {
+    fn fit_viewport_to_bounds(&mut self, size: Size, bounds: WorldRect, min_zoom: f64, max_zoom: f64) {
         let world_width = bounds.width.max(1.0);
         let world_height = bounds.height.max(1.0);
         let available_width = (size.width as f64 - 72.0).max(360.0);
         let available_height = (size.height as f64 - 118.0).max(260.0);
-        let zoom = (available_width / world_width)
-            .min(available_height / world_height)
-            .clamp(min_zoom, max_zoom);
+        let zoom = (available_width / world_width).min(available_height / world_height).clamp(min_zoom, max_zoom);
 
         self.session.viewport.transform = CanvasTransform {
             offset_x: bounds.x - 34.0 / zoom,
@@ -587,27 +269,19 @@ impl NodeGraphDemoWidget {
     }
 
     fn world_from_local(&self, local: (f32, f32)) -> WorldPoint {
-        self.session
-            .viewport
-            .transform
-            .screen_to_world(local.0, local.1)
+        self.session.viewport.transform.screen_to_world(local.0, local.1)
     }
 
     fn spatial_interaction_policy(&self) -> SpatialInteractionPolicy {
         spatial_interaction_policy()
     }
 
-    fn spatial_gesture_class(
-        &self,
-        modifiers: Modifiers,
-        button: PointerButton,
-    ) -> SpatialGestureClass {
-        self.spatial_interaction_policy()
-            .gesture_class(SpatialGestureFacts {
-                modifiers,
-                button,
-                space_pressed: self.space_down,
-            })
+    fn spatial_gesture_class(&self, modifiers: Modifiers, button: PointerButton) -> SpatialGestureClass {
+        self.spatial_interaction_policy().gesture_class(SpatialGestureFacts {
+            modifiers,
+            button,
+            space_pressed: self.space_down,
+        })
     }
 
     fn set_hover_cursor(&mut self, cx: &mut EventContext, cursor: CursorIcon) {
@@ -686,11 +360,7 @@ impl NodeGraphDemoWidget {
         cx.release_pointer();
     }
 
-    fn hit_port(
-        &self,
-        projection: &NodeGraphProjection,
-        world: WorldPoint,
-    ) -> Option<PortEndpoint> {
+    fn hit_port(&self, projection: &NodeGraphProjection, world: WorldPoint) -> Option<PortEndpoint> {
         let radius = 12.0 / self.session.viewport.transform.zoom.max(0.25);
         let radius_sq = radius * radius;
         let mut hit = None;
@@ -700,8 +370,8 @@ impl NodeGraphDemoWidget {
             let dy = world.y - port.world_pos.y;
             if dx * dx + dy * dy <= radius_sq {
                 hit = Some(PortEndpoint {
-                    node_id: port.node_id,
-                    port_id: port.definition.port_id,
+                    node_id:   port.node_id,
+                    port_id:   port.definition.port_id,
                     direction: port.definition.direction,
                 });
             }
@@ -736,10 +406,7 @@ impl NodeGraphDemoWidget {
 
         for wire in projection.wires() {
             let points = wire.path.flatten();
-            if points
-                .windows(2)
-                .any(|segment| distance_to_segment(world, segment[0], segment[1]) <= tolerance)
-            {
+            if points.windows(2).any(|segment| distance_to_segment(world, segment[0], segment[1]) <= tolerance) {
                 hit = Some(wire.id);
             }
         }
@@ -747,16 +414,9 @@ impl NodeGraphDemoWidget {
         hit
     }
 
-    fn endpoint_position(
-        &self,
-        projection: &NodeGraphProjection,
-        endpoint: PortEndpoint,
-    ) -> Option<WorldPoint> {
+    fn endpoint_position(&self, projection: &NodeGraphProjection, endpoint: PortEndpoint) -> Option<WorldPoint> {
         projection.ports().find_map(|port| {
-            if port.node_id == endpoint.node_id
-                && port.definition.port_id == endpoint.port_id
-                && port.definition.direction == endpoint.direction
-            {
+            if port.node_id == endpoint.node_id && port.definition.port_id == endpoint.port_id && port.definition.direction == endpoint.direction {
                 Some(port.world_pos)
             } else {
                 None
@@ -808,31 +468,23 @@ impl NodeGraphDemoWidget {
         drag.frame_captures = captures;
     }
 
-    fn begin_node_drag(
-        &mut self,
-        projection: &NodeGraphProjection,
-        node_id: u64,
-        world: WorldPoint,
-        additive: bool,
-    ) -> bool {
+    fn begin_node_drag(&mut self, projection: &NodeGraphProjection, node_id: u64, world: WorldPoint, additive: bool) -> bool {
         let entity = CanvasEntityId::Node(node_id);
         let already_selected = self.selection_contains(entity);
         if additive {
-            self.session
-                .apply_selection_intent(SelectionIntent::Toggle(entity), projection.canvas());
+            self.session.apply_selection_intent(SelectionIntent::Toggle(entity), projection.canvas());
             if already_selected {
                 self.interaction = DemoInteraction::Idle;
                 self.status = format!("Deselected node {node_id}");
                 return false;
             }
         } else if !already_selected {
-            self.session
-                .apply_selection_intent(SelectionIntent::Replace(entity), projection.canvas());
+            self.session.apply_selection_intent(SelectionIntent::Replace(entity), projection.canvas());
         }
 
         self.session.apply_selection_intent(
             SelectionIntent::BeginMove {
-                anchor: world,
+                anchor:  world,
                 primary: entity,
             },
             projection.canvas(),
@@ -844,18 +496,11 @@ impl NodeGraphDemoWidget {
         true
     }
 
-    fn begin_frame_drag(
-        &mut self,
-        projection: &NodeGraphProjection,
-        frame_id: u64,
-        world: WorldPoint,
-        additive: bool,
-    ) -> bool {
+    fn begin_frame_drag(&mut self, projection: &NodeGraphProjection, frame_id: u64, world: WorldPoint, additive: bool) -> bool {
         let entity = CanvasEntityId::Frame(frame_id);
         let already_selected = self.selection_contains(entity);
         if additive {
-            self.session
-                .apply_selection_intent(SelectionIntent::Toggle(entity), projection.canvas());
+            self.session.apply_selection_intent(SelectionIntent::Toggle(entity), projection.canvas());
             if already_selected {
                 self.interaction = DemoInteraction::Idle;
                 self.status = format!("Deselected frame {frame_id}");
@@ -882,24 +527,15 @@ impl NodeGraphDemoWidget {
             let snap = self.resolve_move_snap(&projection, &drag, requested_delta);
             let delta = snap.delta;
             self.alignment_guides = snap.guides;
-            self.session
-                .apply_selection_intent(SelectionIntent::UpdateMove { delta }, projection.canvas());
+            self.session.apply_selection_intent(SelectionIntent::UpdateMove { delta }, projection.canvas());
             self.status = if self.alignment_guides.is_empty() {
                 format!("Move delta=({:.1}, {:.1})", delta.0, delta.1)
             } else {
-                format!(
-                    "Snapped delta=({:.1}, {:.1}) guides={}",
-                    delta.0,
-                    delta.1,
-                    self.alignment_guides.len()
-                )
+                format!("Snapped delta=({:.1}, {:.1}) guides={}", delta.0, delta.1, self.alignment_guides.len())
             };
         } else {
             self.alignment_guides.clear();
-            self.status = format!(
-                "Move delta=({:.1}, {:.1})",
-                requested_delta.0, requested_delta.1
-            );
+            self.status = format!("Move delta=({:.1}, {:.1})", requested_delta.0, requested_delta.1);
         }
         true
     }
@@ -968,8 +604,7 @@ impl NodeGraphDemoWidget {
         };
 
         if let Some(projection) = self.current_projection() {
-            self.session
-                .apply_selection_intent(SelectionIntent::CommitMove, projection.canvas());
+            self.session.apply_selection_intent(SelectionIntent::CommitMove, projection.canvas());
         } else {
             self.session.drag = None;
         }
@@ -984,19 +619,14 @@ impl NodeGraphDemoWidget {
         }
     }
 
-    fn move_transaction_from_drag(
-        &self,
-        drag: &halcyon::model::node_editor::DragSession,
-    ) -> Option<GraphTransaction> {
+    fn move_transaction_from_drag(&self, drag: &halcyon::model::node_editor::DragSession) -> Option<GraphTransaction> {
         let mut transactions = Vec::new();
         let mut moved_node_ids = Vec::new();
         let mut moved_frame_ids = Vec::new();
 
         for capture in &drag.frame_captures {
             let frame_id = capture.frame_id;
-            if !drag.entities.contains(&CanvasEntityId::Frame(frame_id))
-                || moved_frame_ids.contains(&frame_id)
-            {
+            if !drag.entities.contains(&CanvasEntityId::Frame(frame_id)) || moved_frame_ids.contains(&frame_id) {
                 continue;
             }
             let Some(frame) = self.document.frame(frame_id) else {
@@ -1012,23 +642,14 @@ impl NodeGraphDemoWidget {
                         if !moved_node_ids.contains(node_id) {
                             moved_node_ids.push(*node_id);
                         }
-                        (
-                            *node_id,
-                            (
-                                node.position.0 + drag.delta.0,
-                                node.position.1 + drag.delta.1,
-                            ),
-                        )
+                        (*node_id, (node.position.0 + drag.delta.0, node.position.1 + drag.delta.1))
                     })
                 })
                 .collect();
 
             transactions.push(GraphTransaction::MoveFrameWithNodes {
                 frame_id,
-                new_pos: (
-                    frame.position.0 + drag.delta.0,
-                    frame.position.1 + drag.delta.1,
-                ),
+                new_pos: (frame.position.0 + drag.delta.0, frame.position.1 + drag.delta.1),
                 node_moves,
             });
         }
@@ -1046,10 +667,7 @@ impl NodeGraphDemoWidget {
             moved_frame_ids.push(frame_id);
             transactions.push(GraphTransaction::MoveFrame {
                 frame_id,
-                new_pos: (
-                    frame.position.0 + drag.delta.0,
-                    frame.position.1 + drag.delta.1,
-                ),
+                new_pos: (frame.position.0 + drag.delta.0, frame.position.1 + drag.delta.1),
             });
         }
 
@@ -1057,18 +675,10 @@ impl NodeGraphDemoWidget {
             .entities
             .iter()
             .filter_map(|entity| match *entity {
-                CanvasEntityId::Node(node_id) if !moved_node_ids.contains(&node_id) => {
-                    self.document.node(node_id).map(|node| {
-                        moved_node_ids.push(node_id);
-                        (
-                            node_id,
-                            (
-                                node.position.0 + drag.delta.0,
-                                node.position.1 + drag.delta.1,
-                            ),
-                        )
-                    })
-                }
+                CanvasEntityId::Node(node_id) if !moved_node_ids.contains(&node_id) => self.document.node(node_id).map(|node| {
+                    moved_node_ids.push(node_id);
+                    (node_id, (node.position.0 + drag.delta.0, node.position.1 + drag.delta.1))
+                }),
                 _ => None,
             })
             .collect();
@@ -1084,17 +694,11 @@ impl NodeGraphDemoWidget {
     }
 
     fn begin_wire_drag(&mut self, endpoint: PortEndpoint, world: WorldPoint) -> bool {
-        match self
-            .session
-            .begin_wire_drag(&self.document, &self.catalog, endpoint, world)
-        {
+        match self.session.begin_wire_drag(&self.document, &self.catalog, endpoint, world) {
             Ok(()) => {
                 self.alignment_guides.clear();
                 self.interaction = DemoInteraction::Wiring;
-                self.status = format!(
-                    "Dragging wire from node {} port {}",
-                    endpoint.node_id, endpoint.port_id
-                );
+                self.status = format!("Dragging wire from node {} port {}", endpoint.node_id, endpoint.port_id);
                 true
             }
             Err(error) => {
@@ -1109,10 +713,7 @@ impl NodeGraphDemoWidget {
         match self.session.update_wire_drag(world, snapped_port) {
             Ok(()) => {
                 self.status = if let Some(endpoint) = snapped_port {
-                    format!(
-                        "Wire target node {} port {}",
-                        endpoint.node_id, endpoint.port_id
-                    )
+                    format!("Wire target node {} port {}", endpoint.node_id, endpoint.port_id)
                 } else {
                     "Dragging wire".to_string()
                 };
@@ -1130,10 +731,7 @@ impl NodeGraphDemoWidget {
         self.interaction = DemoInteraction::Idle;
         self.alignment_guides.clear();
 
-        match self
-            .session
-            .commit_wire_drag(&self.document, &self.catalog, &self.registry, target)
-        {
+        match self.session.commit_wire_drag(&self.document, &self.catalog, &self.registry, target) {
             Ok(Some(transaction)) => self.apply_graph_transaction(transaction, "Committed wire"),
             Ok(None) => {
                 self.status = "Wire drag cancelled".to_string();
@@ -1161,10 +759,7 @@ impl NodeGraphDemoWidget {
         self.interaction = DemoInteraction::Panning {
             gesture,
             start_local: local,
-            start_offset: (
-                self.session.viewport.transform.offset_x,
-                self.session.viewport.transform.offset_y,
-            ),
+            start_offset: (self.session.viewport.transform.offset_x, self.session.viewport.transform.offset_y),
         };
         self.status = "Panning canvas".to_string();
     }
@@ -1173,11 +768,7 @@ impl NodeGraphDemoWidget {
         self.alignment_guides.clear();
         self.session.begin_rubber_band(world, additive);
         self.interaction = DemoInteraction::RubberBand;
-        self.status = if additive {
-            "Box selecting additively".to_string()
-        } else {
-            "Box selecting".to_string()
-        };
+        self.status = if additive { "Box selecting additively".to_string() } else { "Box selecting".to_string() };
     }
 
     fn update_rubber_band(&mut self, world: WorldPoint) -> bool {
@@ -1243,12 +834,7 @@ impl NodeGraphDemoWidget {
                 cx.capture_pointer(PointerButton::Auxiliary);
                 self.begin_pan(pe.local_pos, gesture);
                 cx.invalidate_layout();
-                self.set_hover_cursor(
-                    cx,
-                    cursor_icon_for_spatial_policy(
-                        interaction_policy.cursor_for_gesture(gesture, true),
-                    ),
-                );
+                self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(gesture, true)));
                 true
             }
             PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
@@ -1260,12 +846,7 @@ impl NodeGraphDemoWidget {
                 if interaction_policy.is_pan_gesture(gesture) {
                     self.begin_pan(pe.local_pos, gesture);
                     cx.invalidate_layout();
-                    self.set_hover_cursor(
-                        cx,
-                        cursor_icon_for_spatial_policy(
-                            interaction_policy.cursor_for_gesture(gesture, true),
-                        ),
-                    );
+                    self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(gesture, true)));
                     return true;
                 }
 
@@ -1278,70 +859,42 @@ impl NodeGraphDemoWidget {
                     let handled = self.begin_wire_drag(endpoint, world);
                     if handled {
                         cx.invalidate_layout();
-                        let route_gesture = if interaction_policy.is_route_creation_gesture(gesture)
-                        {
+                        let route_gesture = if interaction_policy.is_route_creation_gesture(gesture) {
                             gesture
                         } else {
                             interaction_policy.route_creation_gesture
                         };
-                        self.set_hover_cursor(
-                            cx,
-                            cursor_icon_for_spatial_policy(
-                                interaction_policy.cursor_for_route_creation(route_gesture, true),
-                            ),
-                        );
+                        self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_route_creation(route_gesture, true)));
                     }
                     return handled;
                 }
 
                 if let Some(node_id) = self.hit_node(&projection, world) {
-                    let moving = self.begin_node_drag(
-                        &projection,
-                        node_id,
-                        world,
-                        interaction_policy.selection_toggle_requested(pe.modifiers),
-                    );
+                    let moving = self.begin_node_drag(&projection, node_id, world, interaction_policy.selection_toggle_requested(pe.modifiers));
                     cx.invalidate_layout();
                     if moving {
-                        self.set_hover_cursor(
-                            cx,
-                            cursor_icon_for_spatial_policy(
-                                interaction_policy.cursor_for_gesture(gesture, true),
-                            ),
-                        );
+                        self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(gesture, true)));
                     }
                     return true;
                 }
 
                 if let Some(frame_id) = self.hit_frame(&projection, world) {
-                    let moving = self.begin_frame_drag(
-                        &projection,
-                        frame_id,
-                        world,
-                        interaction_policy.selection_toggle_requested(pe.modifiers),
-                    );
+                    let moving = self.begin_frame_drag(&projection, frame_id, world, interaction_policy.selection_toggle_requested(pe.modifiers));
                     cx.invalidate_layout();
                     if moving {
-                        self.set_hover_cursor(
-                            cx,
-                            cursor_icon_for_spatial_policy(
-                                interaction_policy.cursor_for_gesture(gesture, true),
-                            ),
-                        );
+                        self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(gesture, true)));
                     }
                     return true;
                 }
 
                 if let Some(wire_id) = self.hit_wire(&projection, world) {
                     let entity = CanvasEntityId::Wire(wire_id);
-                    let selection_intent =
-                        if interaction_policy.selection_toggle_requested(pe.modifiers) {
-                            SelectionIntent::Toggle(entity)
-                        } else {
-                            SelectionIntent::Replace(entity)
-                        };
-                    self.session
-                        .apply_selection_intent(selection_intent, projection.canvas());
+                    let selection_intent = if interaction_policy.selection_toggle_requested(pe.modifiers) {
+                        SelectionIntent::Toggle(entity)
+                    } else {
+                        SelectionIntent::Replace(entity)
+                    };
+                    self.session.apply_selection_intent(selection_intent, projection.canvas());
                     self.status = format!("Selected {} item(s)", self.selected_count());
                     cx.invalidate_layout();
                     self.clear_hover_cursor();
@@ -1350,26 +903,12 @@ impl NodeGraphDemoWidget {
                 }
 
                 if interaction_policy.is_rubber_band_gesture(gesture) {
-                    self.begin_rubber_band(
-                        world,
-                        interaction_policy.selection_toggle_requested(pe.modifiers),
-                    );
-                    self.set_hover_cursor(
-                        cx,
-                        cursor_icon_for_spatial_policy(
-                            interaction_policy.cursor_for_gesture(gesture, true),
-                        ),
-                    );
+                    self.begin_rubber_band(world, interaction_policy.selection_toggle_requested(pe.modifiers));
+                    self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(gesture, true)));
                 } else {
-                    self.session
-                        .apply_selection_intent(SelectionIntent::Clear, projection.canvas());
+                    self.session.apply_selection_intent(SelectionIntent::Clear, projection.canvas());
                     self.begin_pan(pe.local_pos, gesture);
-                    self.set_hover_cursor(
-                        cx,
-                        cursor_icon_for_spatial_policy(
-                            interaction_policy.cursor_for_gesture(gesture, true),
-                        ),
-                    );
+                    self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(gesture, true)));
                 }
                 cx.invalidate_layout();
                 true
@@ -1390,23 +929,11 @@ impl NodeGraphDemoWidget {
                     start_offset,
                 } => {
                     let zoom = self.session.viewport.transform.zoom;
-                    self.session.viewport.transform.offset_x =
-                        start_offset.0 - (pe.local_pos.0 - start_local.0) as f64 / zoom;
-                    self.session.viewport.transform.offset_y =
-                        start_offset.1 - (pe.local_pos.1 - start_local.1) as f64 / zoom;
-                    self.status = format!(
-                        "Pan offset=({:.1}, {:.1})",
-                        self.session.viewport.transform.offset_x,
-                        self.session.viewport.transform.offset_y
-                    );
+                    self.session.viewport.transform.offset_x = start_offset.0 - (pe.local_pos.0 - start_local.0) as f64 / zoom;
+                    self.session.viewport.transform.offset_y = start_offset.1 - (pe.local_pos.1 - start_local.1) as f64 / zoom;
+                    self.status = format!("Pan offset=({:.1}, {:.1})", self.session.viewport.transform.offset_x, self.session.viewport.transform.offset_y);
                     cx.invalidate_layout();
-                    self.set_hover_cursor(
-                        cx,
-                        cursor_icon_for_spatial_policy(
-                            self.spatial_interaction_policy()
-                                .cursor_for_gesture(gesture, true),
-                        ),
-                    );
+                    self.set_hover_cursor(cx, cursor_icon_for_spatial_policy(self.spatial_interaction_policy().cursor_for_gesture(gesture, true)));
                     true
                 }
                 DemoInteraction::RubberBand => {
@@ -1417,12 +944,7 @@ impl NodeGraphDemoWidget {
                         let interaction_policy = self.spatial_interaction_policy();
                         self.set_hover_cursor(
                             cx,
-                            cursor_icon_for_spatial_policy(
-                                interaction_policy.cursor_for_gesture(
-                                    interaction_policy.rubber_band_gesture,
-                                    true,
-                                ),
-                            ),
+                            cursor_icon_for_spatial_policy(interaction_policy.cursor_for_gesture(interaction_policy.rubber_band_gesture, true)),
                         );
                     }
                     handled
@@ -1438,12 +960,7 @@ impl NodeGraphDemoWidget {
                         let interaction_policy = self.spatial_interaction_policy();
                         self.set_hover_cursor(
                             cx,
-                            cursor_icon_for_spatial_policy(
-                                interaction_policy.cursor_for_route_creation(
-                                    interaction_policy.route_creation_gesture,
-                                    true,
-                                ),
-                            ),
+                            cursor_icon_for_spatial_policy(interaction_policy.cursor_for_route_creation(interaction_policy.route_creation_gesture, true)),
                         );
                     }
                     handled
@@ -1453,12 +970,7 @@ impl NodeGraphDemoWidget {
                     self.refresh_hover_cursor(cx, world)
                 }
             },
-            PointerEventKind::Up
-                if matches!(
-                    pe.button,
-                    Some(PointerButton::Primary | PointerButton::Auxiliary)
-                ) =>
-            {
+            PointerEventKind::Up if matches!(pe.button, Some(PointerButton::Primary | PointerButton::Auxiliary)) => {
                 let handled = match self.interaction {
                     DemoInteraction::MovingSelection => self.commit_active_move(),
                     DemoInteraction::Panning { .. } => {
@@ -1497,10 +1009,7 @@ impl NodeGraphDemoWidget {
                     match self.document.apply(transaction, context) {
                         Ok(commit) => {
                             applied = true;
-                            self.status = format!(
-                                "Applied graph transaction; revision {}",
-                                commit.revision.0
-                            );
+                            self.status = format!("Applied graph transaction; revision {}", commit.revision.0);
                         }
                         Err(error) => {
                             self.status = format!("Rejected graph transaction: {error:?}");
@@ -1558,15 +1067,10 @@ impl NodeGraphDemoWidget {
                 self.status = "Rubber-band selection cancelled".to_string();
             }
             SessionIntent::BeginWireDrag { endpoint, cursor } => {
-                let _ =
-                    self.session
-                        .begin_wire_drag(&self.document, &self.catalog, endpoint, cursor);
+                let _ = self.session.begin_wire_drag(&self.document, &self.catalog, endpoint, cursor);
                 self.status = "Wire drag session started".to_string();
             }
-            SessionIntent::UpdateWireDrag {
-                cursor,
-                snapped_port,
-            } => {
+            SessionIntent::UpdateWireDrag { cursor, snapped_port } => {
                 let _ = self.session.update_wire_drag(cursor, snapped_port);
                 self.status = "Wire drag session updated".to_string();
             }
@@ -1584,12 +1088,8 @@ impl NodeGraphDemoWidget {
             }
             SessionIntent::SetViewport(viewport) => {
                 self.session.viewport = viewport;
-                self.status = format!(
-                    "Viewport offset=({:.1}, {:.1}) zoom={:.2}",
-                    viewport.transform.offset_x,
-                    viewport.transform.offset_y,
-                    viewport.transform.zoom
-                );
+                self.status =
+                    format!("Viewport offset=({:.1}, {:.1}) zoom={:.2}", viewport.transform.offset_x, viewport.transform.offset_y, viewport.transform.zoom);
             }
             SessionIntent::SetTool(tool) => {
                 self.session.active_tool = tool;
@@ -1600,10 +1100,7 @@ impl NodeGraphDemoWidget {
 
     fn apply_search_intent(&mut self, intent: NodeSearchIntent) {
         match intent {
-            NodeSearchIntent::Open {
-                position,
-                dangling_wire,
-            } => {
+            NodeSearchIntent::Open { position, dangling_wire } => {
                 self.session.open_search(position, dangling_wire);
                 self.status = format!("Search opened at ({:.1}, {:.1})", position.x, position.y);
             }
@@ -1635,9 +1132,7 @@ impl NodeGraphDemoWidget {
                     self.status = "Search created a node".to_string();
                 }
             }
-            NodeSearchIntent::CommitCreateAndConnect {
-                type_id, position, ..
-            } => {
+            NodeSearchIntent::CommitCreateAndConnect { type_id, position, .. } => {
                 let transaction = GraphTransaction::AddNode {
                     type_id,
                     position: (position.x, position.y),
@@ -1646,8 +1141,7 @@ impl NodeGraphDemoWidget {
                 let context = graph_context(&self.catalog, &self.registry);
                 if self.document.apply(transaction, context).is_ok() {
                     self.session.close_search();
-                    self.status =
-                        "Search created a node; dangling wire kept for owner routing".to_string();
+                    self.status = "Search created a node; dangling wire kept for owner routing".to_string();
                 }
             }
         }
@@ -1668,30 +1162,13 @@ impl NodeGraphDemoWidget {
         for port in projection.ports() {
             paint_port(cx, rect, &self.session.viewport.transform, port);
         }
-        paint_alignment_guides(
-            cx,
-            rect,
-            &self.session.viewport.transform,
-            &self.alignment_guides,
-        );
+        paint_alignment_guides(cx, rect, &self.session.viewport.transform, &self.alignment_guides);
         if let Some(rubber_band) = &self.session.rubber_band {
-            paint_rubber_band(
-                cx,
-                rect,
-                &self.session.viewport.transform,
-                normalized_world_rect(rubber_band.start, rubber_band.current),
-            );
+            paint_rubber_band(cx, rect, &self.session.viewport.transform, normalized_world_rect(rubber_band.start, rubber_band.current));
         }
         if let Some(wire_drag) = &self.session.wire_drag {
             if let Some(origin) = wire_drag_origin_position(self, projection, &wire_drag.origin) {
-                paint_wire_preview(
-                    cx,
-                    rect,
-                    &self.session.viewport.transform,
-                    origin,
-                    wire_drag.cursor,
-                    wire_drag.snapped_port.is_some(),
-                );
+                paint_wire_preview(cx, rect, &self.session.viewport.transform, origin, wire_drag.cursor, wire_drag.snapped_port.is_some());
             }
         }
 
@@ -1705,29 +1182,16 @@ impl NodeGraphDemoWidget {
         let panel = resolve_spatial_overlay_rect(
             rect,
             SpatialOverlayPlan {
-                anchor: SpatialOverlayAnchor::BottomLeft,
-                offset: Point::zero(),
-                size: RectF::new(0.0, 0.0, panel_width, panel_height),
+                anchor:       SpatialOverlayAnchor::BottomLeft,
+                offset:       Point::zero(),
+                size:         RectF::new(0.0, 0.0, panel_width, panel_height),
                 edge_padding: policy.hud_edge_padding,
             },
         );
-        cx.scene.push_rounded_rect(
-            panel,
-            policy.hud_background,
-            RoundedCorners::uniform(8.0),
-            30,
-            cx.scene_key,
-        );
         cx.scene
-            .push_border_rect(panel, policy.hud_border, 1.0, 31, cx.scene_key);
-        paint_graph_text(
-            cx,
-            (panel.x + 14.0, panel.y + 14.0),
-            "Node Graph Demo",
-            13.0,
-            policy.hud_text,
-            32,
-        );
+            .push_rounded_rect(panel, policy.hud_background, RoundedCorners::uniform(8.0), 30, cx.scene_key);
+        cx.scene.push_border_rect(panel, policy.hud_border, 1.0, 31, cx.scene_key);
+        paint_graph_text(cx, (panel.x + 14.0, panel.y + 14.0), "Node Graph Demo", 13.0, policy.hud_text, 32);
         let stats = format!(
             "n={} w={} f={} items={} sel={}",
             self.document.nodes().count(),
@@ -1736,19 +1200,8 @@ impl NodeGraphDemoWidget {
             canvas.iter().count(),
             self.selected_node
         );
-        let meta = fit_text(
-            &format!("{stats}  {}", self.status),
-            panel.width - 28.0,
-            10.0,
-        );
-        paint_graph_text(
-            cx,
-            (panel.x + 14.0, panel.y + 38.0),
-            &meta,
-            10.0,
-            policy.hud_secondary_text,
-            32,
-        );
+        let meta = fit_text(&format!("{stats}  {}", self.status), panel.width - 28.0, 10.0);
+        paint_graph_text(cx, (panel.x + 14.0, panel.y + 38.0), &meta, 10.0, policy.hud_secondary_text, 32);
     }
 }
 
@@ -1779,12 +1232,7 @@ impl Widget for NodeGraphDemoWidget {
         self.actions.evaluate(request, subject)
     }
 
-    fn execute_action(
-        &mut self,
-        cx: &mut EventContext<'_>,
-        request: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionOutcome {
+    fn execute_action(&mut self, cx: &mut EventContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         if let Err(reason) = self.actions.authorize(request, subject) {
             return ActionOutcome::Rejected(reason);
         }
@@ -1798,16 +1246,15 @@ impl Widget for NodeGraphDemoWidget {
         let Some(projection) = self.current_projection() else {
             return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
         };
-        let intents = self.view.projected_action_intents(
-            request.id(), &self.document, &self.session, projection.canvas(),
-        );
+        let intents = self
+            .view
+            .projected_action_intents(request.id(), &self.document, &self.session, projection.canvas());
         let cancels_gesture = intents.iter().any(|intent| {
             matches!(
                 (self.interaction, intent),
-                (DemoInteraction::MovingSelection,
-                 NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::CancelMove)))
-                | (DemoInteraction::RubberBand, NodeEditorIntent::Session(SessionIntent::CancelRubberBand))
-                | (DemoInteraction::Wiring, NodeEditorIntent::Session(SessionIntent::CancelWireDrag))
+                (DemoInteraction::MovingSelection, NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::CancelMove)))
+                    | (DemoInteraction::RubberBand, NodeEditorIntent::Session(SessionIntent::CancelRubberBand))
+                    | (DemoInteraction::Wiring, NodeEditorIntent::Session(SessionIntent::CancelWireDrag))
             )
         });
         if !self.apply_intents(intents) {
@@ -1824,26 +1271,12 @@ impl Widget for NodeGraphDemoWidget {
         ActionOutcome::Handled
     }
 
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        let target_width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            WIDTH
-        };
-        let target_height = if constraints.max_height.is_finite() {
-            constraints.max_height
-        } else {
-            HEIGHT
-        };
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        let target_width = if constraints.max_width.is_finite() { constraints.max_width } else { WIDTH };
+        let target_height = if constraints.max_height.is_finite() { constraints.max_height } else { HEIGHT };
         let size = constraints.constrain(Size::new(target_width, target_height));
         if size != self.last_layout_size {
-            self.view = std::mem::take(&mut self.view)
-                .with_viewport_size(size.width as f64, size.height as f64);
+            self.view = std::mem::take(&mut self.view).with_viewport_size(size.width as f64, size.height as f64);
         }
         self.last_layout_size = size;
         if !self.viewport_fitted {
@@ -1854,24 +1287,12 @@ impl Widget for NodeGraphDemoWidget {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        cx.scene.push_rect(
-            rect,
-            spatial_visual_policy(cx.theme).canvas_background,
-            0,
-            cx.scene_key,
-        );
+        cx.scene.push_rect(rect, spatial_visual_policy(cx.theme).canvas_background, 0, cx.scene_key);
 
         if let Some(projection) = self.current_projection() {
             self.paint_graph(cx, rect, &projection);
         } else {
-            paint_graph_text(
-                cx,
-                (rect.x + 24.0, rect.y + 24.0),
-                "Node graph projection failed",
-                18.0,
-                Color::from_srgb(1.0, 0.25, 0.25, 1.0),
-                10,
-            );
+            paint_graph_text(cx, (rect.x + 24.0, rect.y + 24.0), "Node graph projection failed", 18.0, Color::from_srgb(1.0, 0.25, 0.25, 1.0), 10);
         }
     }
 
@@ -1933,188 +1354,185 @@ fn demo_catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
 
     let mut registry = PortTypeRegistry::new();
     registry.register(PortTypeInfo {
-        type_id: number,
-        name: "Number".to_string(),
-        color: Color::from_srgb(0.25, 0.68, 1.0, 1.0),
+        type_id:         number,
+        name:            "Number".to_string(),
+        color:           Color::from_srgb(0.25, 0.68, 1.0, 1.0),
         compatible_with: vec![number],
     });
     registry.register(PortTypeInfo {
-        type_id: boolean,
-        name: "Boolean".to_string(),
-        color: Color::from_srgb(0.94, 0.78, 0.22, 1.0),
+        type_id:         boolean,
+        name:            "Boolean".to_string(),
+        color:           Color::from_srgb(0.94, 0.78, 0.22, 1.0),
         compatible_with: vec![boolean],
     });
 
     let mut catalog = NodeTypeCatalog::new();
     catalog.register(NodeType {
-        type_id: 10,
-        name: "Number Source".to_string(),
-        category: "Input".to_string(),
+        type_id:       10,
+        name:          "Number Source".to_string(),
+        category:      "Input".to_string(),
         default_title: "Number Source".to_string(),
         default_color: Color::from_srgb(0.23, 0.50, 0.92, 1.0),
-        input_ports: vec![],
-        output_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "out".to_string(),
-            direction: PortDirection::Output,
-            type_id: number,
+        input_ports:   vec![],
+        output_ports:  vec![PortDefinition {
+            port_id:         0,
+            label:           "out".to_string(),
+            direction:       PortDirection::Output,
+            type_id:         number,
             max_connections: PortCardinality::Multiple,
         }],
-        resizable: false,
-        collapsible: true,
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 20,
-        name: "Multiply".to_string(),
-        category: "Math".to_string(),
+        type_id:       20,
+        name:          "Multiply".to_string(),
+        category:      "Math".to_string(),
         default_title: "Multiply".to_string(),
         default_color: Color::from_srgb(0.18, 0.68, 0.48, 1.0),
-        input_ports: vec![
+        input_ports:   vec![
             PortDefinition {
-                port_id: 0,
-                label: "a".to_string(),
-                direction: PortDirection::Input,
-                type_id: number,
+                port_id:         0,
+                label:           "a".to_string(),
+                direction:       PortDirection::Input,
+                type_id:         number,
                 max_connections: PortCardinality::Single,
             },
             PortDefinition {
-                port_id: 1,
-                label: "b".to_string(),
-                direction: PortDirection::Input,
-                type_id: number,
+                port_id:         1,
+                label:           "b".to_string(),
+                direction:       PortDirection::Input,
+                type_id:         number,
                 max_connections: PortCardinality::Single,
             },
         ],
-        output_ports: vec![PortDefinition {
-            port_id: 2,
-            label: "out".to_string(),
-            direction: PortDirection::Output,
-            type_id: number,
+        output_ports:  vec![PortDefinition {
+            port_id:         2,
+            label:           "out".to_string(),
+            direction:       PortDirection::Output,
+            type_id:         number,
             max_connections: PortCardinality::Multiple,
         }],
-        resizable: false,
-        collapsible: true,
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 30,
-        name: "Threshold".to_string(),
-        category: "Logic".to_string(),
+        type_id:       30,
+        name:          "Threshold".to_string(),
+        category:      "Logic".to_string(),
         default_title: "Threshold".to_string(),
         default_color: Color::from_srgb(0.72, 0.45, 0.16, 1.0),
-        input_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "value".to_string(),
-            direction: PortDirection::Input,
-            type_id: number,
+        input_ports:   vec![PortDefinition {
+            port_id:         0,
+            label:           "value".to_string(),
+            direction:       PortDirection::Input,
+            type_id:         number,
             max_connections: PortCardinality::Single,
         }],
-        output_ports: vec![PortDefinition {
-            port_id: 1,
-            label: "passed".to_string(),
-            direction: PortDirection::Output,
-            type_id: boolean,
+        output_ports:  vec![PortDefinition {
+            port_id:         1,
+            label:           "passed".to_string(),
+            direction:       PortDirection::Output,
+            type_id:         boolean,
             max_connections: PortCardinality::Multiple,
         }],
-        resizable: false,
-        collapsible: true,
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 40,
-        name: "Boolean Output".to_string(),
-        category: "Output".to_string(),
+        type_id:       40,
+        name:          "Boolean Output".to_string(),
+        category:      "Output".to_string(),
         default_title: "Boolean Output".to_string(),
         default_color: Color::from_srgb(0.56, 0.44, 0.84, 1.0),
-        input_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "in".to_string(),
-            direction: PortDirection::Input,
-            type_id: boolean,
+        input_ports:   vec![PortDefinition {
+            port_id:         0,
+            label:           "in".to_string(),
+            direction:       PortDirection::Input,
+            type_id:         boolean,
             max_connections: PortCardinality::Single,
         }],
-        output_ports: vec![],
-        resizable: false,
-        collapsible: true,
+        output_ports:  vec![],
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 50,
-        name: "Boolean Gate".to_string(),
-        category: "Logic".to_string(),
+        type_id:       50,
+        name:          "Boolean Gate".to_string(),
+        category:      "Logic".to_string(),
         default_title: "Boolean Gate".to_string(),
         default_color: Color::from_srgb(0.17, 0.62, 0.66, 1.0),
-        input_ports: vec![
+        input_ports:   vec![
             PortDefinition {
-                port_id: 0,
-                label: "a".to_string(),
-                direction: PortDirection::Input,
-                type_id: boolean,
+                port_id:         0,
+                label:           "a".to_string(),
+                direction:       PortDirection::Input,
+                type_id:         boolean,
                 max_connections: PortCardinality::Single,
             },
             PortDefinition {
-                port_id: 1,
-                label: "b".to_string(),
-                direction: PortDirection::Input,
-                type_id: boolean,
+                port_id:         1,
+                label:           "b".to_string(),
+                direction:       PortDirection::Input,
+                type_id:         boolean,
                 max_connections: PortCardinality::Single,
             },
         ],
-        output_ports: vec![PortDefinition {
-            port_id: 2,
-            label: "out".to_string(),
-            direction: PortDirection::Output,
-            type_id: boolean,
+        output_ports:  vec![PortDefinition {
+            port_id:         2,
+            label:           "out".to_string(),
+            direction:       PortDirection::Output,
+            type_id:         boolean,
             max_connections: PortCardinality::Multiple,
         }],
-        resizable: false,
-        collapsible: true,
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 60,
-        name: "Number Output".to_string(),
-        category: "Output".to_string(),
+        type_id:       60,
+        name:          "Number Output".to_string(),
+        category:      "Output".to_string(),
         default_title: "Number Output".to_string(),
         default_color: Color::from_srgb(0.46, 0.42, 0.70, 1.0),
-        input_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "in".to_string(),
-            direction: PortDirection::Input,
-            type_id: number,
+        input_ports:   vec![PortDefinition {
+            port_id:         0,
+            label:           "in".to_string(),
+            direction:       PortDirection::Input,
+            type_id:         number,
             max_connections: PortCardinality::Single,
         }],
-        output_ports: vec![],
-        resizable: false,
-        collapsible: true,
+        output_ports:  vec![],
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 70,
-        name: "Numeric Transform".to_string(),
-        category: "Math".to_string(),
+        type_id:       70,
+        name:          "Numeric Transform".to_string(),
+        category:      "Math".to_string(),
         default_title: "Numeric Transform".to_string(),
         default_color: Color::from_srgb(0.22, 0.58, 0.76, 1.0),
-        input_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "in".to_string(),
-            direction: PortDirection::Input,
-            type_id: number,
+        input_ports:   vec![PortDefinition {
+            port_id:         0,
+            label:           "in".to_string(),
+            direction:       PortDirection::Input,
+            type_id:         number,
             max_connections: PortCardinality::Single,
         }],
-        output_ports: vec![PortDefinition {
-            port_id: 1,
-            label: "out".to_string(),
-            direction: PortDirection::Output,
-            type_id: number,
+        output_ports:  vec![PortDefinition {
+            port_id:         1,
+            label:           "out".to_string(),
+            direction:       PortDirection::Output,
+            type_id:         number,
             max_connections: PortCardinality::Multiple,
         }],
-        resizable: false,
-        collapsible: true,
+        resizable:     false,
+        collapsible:   true,
     });
 
     (catalog, registry)
 }
 
-fn graph_context<'a>(
-    catalog: &'a NodeTypeCatalog,
-    registry: &'a PortTypeRegistry,
-) -> GraphTransactionContext<'a> {
+fn graph_context<'a>(catalog: &'a NodeTypeCatalog, registry: &'a PortTypeRegistry) -> GraphTransactionContext<'a> {
     GraphTransactionContext {
         catalog,
         port_registry: registry,
@@ -2225,11 +1643,7 @@ fn spatial_guide_visual(policy: &SpatialVisualPolicy, role: SpatialGuideRole) ->
     }
 }
 
-fn spatial_wire_visual(
-    policy: &SpatialVisualPolicy,
-    state: WireVisualState,
-    fallback: Option<Color>,
-) -> SpatialRoleVisual {
+fn spatial_wire_visual(policy: &SpatialVisualPolicy, state: WireVisualState, fallback: Option<Color>) -> SpatialRoleVisual {
     let mut visual = match state {
         WireVisualState::Default | WireVisualState::Dimmed => policy.route_default,
         WireVisualState::Hovered => policy.route_hovered,
@@ -2282,12 +1696,7 @@ fn fit_text(text: &str, width: f32, font_size: f32) -> String {
 
 fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
     let policy = spatial_visual_policy(cx.theme);
-    let Ok(transform) = CanvasSpatialBridge::spatial_transform(
-        CanvasViewportState {
-            transform: *transform,
-        },
-        rect,
-    ) else {
+    let Ok(transform) = CanvasSpatialBridge::spatial_transform(CanvasViewportState { transform: *transform }, rect) else {
         return;
     };
     let Ok(lines) = realize_spatial_grid(transform, SpatialGridPolicy::default()) else {
@@ -2298,33 +1707,16 @@ fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
             SpatialGridLineRole::Minor => policy.grid_minor,
             SpatialGridLineRole::Major => policy.grid_major,
         };
-        cx.scene
-            .push_rect(line.rect, visual.stroke, 1, cx.scene_key);
+        cx.scene.push_rect(line.rect, visual.stroke, 1, cx.scene_key);
     }
 }
 
-fn paint_frame(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    frame: &FrameProjection,
-) {
-    let rect = world_rect_to_screen(
-        origin,
-        transform,
-        WorldRect::new(
-            frame.position.x,
-            frame.position.y,
-            frame.size.0,
-            frame.size.1,
-        ),
-    );
+fn paint_frame(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, frame: &FrameProjection) {
+    let rect = world_rect_to_screen(origin, transform, WorldRect::new(frame.position.x, frame.position.y, frame.size.0, frame.size.1));
     let border = match frame.state {
         FrameVisualState::Selected if cx.theme.is_dark() => Color::from_srgb(0.78, 0.88, 1.0, 0.95),
         FrameVisualState::Selected => Color::from_srgb(0.14, 0.36, 0.76, 0.92),
-        FrameVisualState::Resizing if cx.theme.is_dark() => {
-            Color::from_srgb(0.92, 0.82, 0.36, 0.95)
-        }
+        FrameVisualState::Resizing if cx.theme.is_dark() => Color::from_srgb(0.92, 0.82, 0.36, 0.95),
         FrameVisualState::Resizing => Color::from_srgb(0.82, 0.52, 0.08, 0.92),
         FrameVisualState::Hovered if cx.theme.is_dark() => Color::from_srgb(0.82, 0.88, 0.94, 0.75),
         FrameVisualState::Hovered => frame.color.with_alpha(0.62),
@@ -2337,159 +1729,77 @@ fn paint_frame(
         }
     };
     let fill_alpha = if cx.theme.is_dark() { 0.10 } else { 0.11 };
-    cx.scene.push_rounded_rect(
-        rect,
-        frame.color.with_alpha(fill_alpha),
-        RoundedCorners::uniform(10.0),
-        2,
-        cx.scene_key,
-    );
     cx.scene
-        .push_border_rect(rect, border, 1.5, 3, cx.scene_key);
+        .push_rounded_rect(rect, frame.color.with_alpha(fill_alpha), RoundedCorners::uniform(10.0), 2, cx.scene_key);
+    cx.scene.push_border_rect(rect, border, 1.5, 3, cx.scene_key);
     let title = format!("{} ({})", frame.title, frame.contained_nodes.len());
     let label = fit_text(&title, rect.width - 28.0, 13.0);
-    paint_graph_text(
-        cx,
-        (rect.x + 14.0, rect.y + 10.0),
-        &label,
-        13.0,
-        frame_title_color(cx.theme),
-        4,
-    );
+    paint_graph_text(cx, (rect.x + 14.0, rect.y + 10.0), &label, 13.0, frame_title_color(cx.theme), 4);
 }
 
-fn paint_wire(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    wire: &WireProjection,
-) {
+fn paint_wire(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, wire: &WireProjection) {
     let policy = spatial_visual_policy(cx.theme);
     let visual = spatial_wire_visual(&policy, wire.state, wire.color);
     let points: Vec<Point> = wire
         .path
         .flatten()
         .into_iter()
-        .map(|point| {
-            world_point_to_screen(
-                origin,
-                transform,
-                WorldPoint::new(point[0] as f64, point[1] as f64),
-            )
-        })
+        .map(|point| world_point_to_screen(origin, transform, WorldPoint::new(point[0] as f64, point[1] as f64)))
         .collect();
 
     if points.len() >= 2 {
-        cx.scene
-            .push_polyline(points, visual.stroke_width, visual.stroke, 8, cx.scene_key);
+        cx.scene.push_polyline(points, visual.stroke_width, visual.stroke, 8, cx.scene_key);
     }
 }
 
-fn wire_drag_origin_position(
-    widget: &NodeGraphDemoWidget,
-    projection: &NodeGraphProjection,
-    origin: &WireDragOrigin,
-) -> Option<WorldPoint> {
+fn wire_drag_origin_position(widget: &NodeGraphDemoWidget, projection: &NodeGraphProjection, origin: &WireDragOrigin) -> Option<WorldPoint> {
     match origin {
-        WireDragOrigin::Output(endpoint) | WireDragOrigin::Input(endpoint) => {
-            widget.endpoint_position(projection, *endpoint)
-        }
+        WireDragOrigin::Output(endpoint) | WireDragOrigin::Input(endpoint) => widget.endpoint_position(projection, *endpoint),
         WireDragOrigin::Reroute { output, .. } => widget.endpoint_position(projection, *output),
     }
 }
 
-fn paint_wire_preview(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    from_world: WorldPoint,
-    to_world: WorldPoint,
-    snapped: bool,
-) {
+fn paint_wire_preview(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, from_world: WorldPoint, to_world: WorldPoint, snapped: bool) {
     let policy = spatial_visual_policy(cx.theme);
-    let visual = if snapped {
-        policy.route_selected
-    } else {
-        policy.route_preview
-    };
+    let visual = if snapped { policy.route_selected } else { policy.route_preview };
     let points: Vec<Point> = wire_path(WireStyle::Bezier, from_world, to_world)
         .flatten()
         .into_iter()
-        .map(|point| {
-            world_point_to_screen(
-                origin,
-                transform,
-                WorldPoint::new(point[0] as f64, point[1] as f64),
-            )
-        })
+        .map(|point| world_point_to_screen(origin, transform, WorldPoint::new(point[0] as f64, point[1] as f64)))
         .collect();
 
     if points.len() >= 2 {
-        cx.scene
-            .push_polyline(points, visual.stroke_width, visual.stroke, 18, cx.scene_key);
+        cx.scene.push_polyline(points, visual.stroke_width, visual.stroke, 18, cx.scene_key);
     }
 }
 
-fn paint_alignment_guides(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    guides: &[AlignmentGuide],
-) {
+fn paint_alignment_guides(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, guides: &[AlignmentGuide]) {
     let visible = visible_world_rect(origin, transform);
     let policy = spatial_visual_policy(cx.theme);
 
     for guide in guides {
         let visual = match guide.role {
-            AlignmentGuideRole::ActiveSnap => {
-                spatial_guide_visual(&policy, SpatialGuideRole::Active)
-            }
-            AlignmentGuideRole::Structural => {
-                spatial_guide_visual(&policy, SpatialGuideRole::Structural)
-            }
+            AlignmentGuideRole::ActiveSnap => spatial_guide_visual(&policy, SpatialGuideRole::Active),
+            AlignmentGuideRole::Structural => spatial_guide_visual(&policy, SpatialGuideRole::Structural),
         };
         let thickness = visual.stroke_width;
 
         match guide.axis {
             AlignmentGuideAxis::Vertical => {
-                let start = world_point_to_screen(
-                    origin,
-                    transform,
-                    WorldPoint::new(guide.position, visible.y),
-                );
-                let end = world_point_to_screen(
-                    origin,
-                    transform,
-                    WorldPoint::new(guide.position, visible.y + visible.height),
-                );
+                let start = world_point_to_screen(origin, transform, WorldPoint::new(guide.position, visible.y));
+                let end = world_point_to_screen(origin, transform, WorldPoint::new(guide.position, visible.y + visible.height));
                 let y = start.y.min(end.y);
                 let height = (start.y - end.y).abs().max(1.0);
-                cx.scene.push_rect(
-                    RectF::new(start.x - thickness * 0.5, y, thickness, height),
-                    visual.stroke,
-                    24,
-                    cx.scene_key,
-                );
+                cx.scene
+                    .push_rect(RectF::new(start.x - thickness * 0.5, y, thickness, height), visual.stroke, 24, cx.scene_key);
             }
             AlignmentGuideAxis::Horizontal => {
-                let start = world_point_to_screen(
-                    origin,
-                    transform,
-                    WorldPoint::new(visible.x, guide.position),
-                );
-                let end = world_point_to_screen(
-                    origin,
-                    transform,
-                    WorldPoint::new(visible.x + visible.width, guide.position),
-                );
+                let start = world_point_to_screen(origin, transform, WorldPoint::new(visible.x, guide.position));
+                let end = world_point_to_screen(origin, transform, WorldPoint::new(visible.x + visible.width, guide.position));
                 let x = start.x.min(end.x);
                 let width = (start.x - end.x).abs().max(1.0);
-                cx.scene.push_rect(
-                    RectF::new(x, start.y - thickness * 0.5, width, thickness),
-                    visual.stroke,
-                    24,
-                    cx.scene_key,
-                );
+                cx.scene
+                    .push_rect(RectF::new(x, start.y - thickness * 0.5, width, thickness), visual.stroke, 24, cx.scene_key);
             }
         }
     }
@@ -2498,12 +1808,7 @@ fn paint_alignment_guides(
 fn visible_world_rect(origin: RectF, transform: &CanvasTransform) -> WorldRect {
     let top_left = transform.screen_to_world(0.0, 0.0);
     let bottom_right = transform.screen_to_world(origin.width, origin.height);
-    WorldRect::new(
-        top_left.x.min(bottom_right.x),
-        top_left.y.min(bottom_right.y),
-        (top_left.x - bottom_right.x).abs(),
-        (top_left.y - bottom_right.y).abs(),
-    )
+    WorldRect::new(top_left.x.min(bottom_right.x), top_left.y.min(bottom_right.y), (top_left.x - bottom_right.x).abs(), (top_left.y - bottom_right.y).abs())
 }
 
 fn projection_content_bounds(projection: &NodeGraphProjection) -> Option<WorldRect> {
@@ -2546,45 +1851,21 @@ fn translate_world_rect(rect: WorldRect, delta: (f64, f64)) -> WorldRect {
 fn inset_world_rect(rect: WorldRect, inset: f64) -> Option<WorldRect> {
     let width = rect.width - inset * 2.0;
     let height = rect.height - inset * 2.0;
-    (width > 0.0 && height > 0.0)
-        .then(|| WorldRect::new(rect.x + inset, rect.y + inset, width, height))
+    (width > 0.0 && height > 0.0).then(|| WorldRect::new(rect.x + inset, rect.y + inset, width, height))
 }
 
-fn paint_rubber_band(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    world_rect: WorldRect,
-) {
+fn paint_rubber_band(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, world_rect: WorldRect) {
     let rect = world_rect_to_screen(origin, transform, world_rect);
     let policy = spatial_visual_policy(cx.theme);
-    cx.scene.push_rounded_rect(
-        rect,
-        policy.drag_preview.fill,
-        RoundedCorners::uniform(3.0),
-        20,
-        cx.scene_key,
-    );
-    cx.scene.push_border_rect(
-        rect,
-        policy.drag_preview.stroke,
-        policy.drag_preview.stroke_width,
-        21,
-        cx.scene_key,
-    );
+    cx.scene
+        .push_rounded_rect(rect, policy.drag_preview.fill, RoundedCorners::uniform(3.0), 20, cx.scene_key);
+    cx.scene
+        .push_border_rect(rect, policy.drag_preview.stroke, policy.drag_preview.stroke_width, 21, cx.scene_key);
 }
 
-fn paint_node(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    node: &NodeProjection,
-) {
+fn paint_node(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, node: &NodeProjection) {
     let rect = world_rect_to_screen(origin, transform, node.bounds());
-    let selected = matches!(
-        node.state,
-        NodeVisualState::Selected | NodeVisualState::Running
-    );
+    let selected = matches!(node.state, NodeVisualState::Selected | NodeVisualState::Running);
     let border = match node.state {
         NodeVisualState::Selected if cx.theme.is_dark() => Color::from_srgb(0.74, 0.86, 1.0, 1.0),
         NodeVisualState::Selected => Color::from_srgb(0.12, 0.38, 0.82, 1.0),
@@ -2601,39 +1882,16 @@ fn paint_node(
     let title_h = 32.0 * transform.zoom as f32;
     let title_rect = RectF::new(rect.x, rect.y, rect.width, title_h);
 
+    cx.scene.push_rounded_rect(rect, node_body_color(cx.theme), radius, 10, cx.scene_key);
     cx.scene
-        .push_rounded_rect(rect, node_body_color(cx.theme), radius, 10, cx.scene_key);
-    cx.scene.push_rect(
-        title_rect,
-        node.color.with_alpha(if selected { 0.95 } else { 0.84 }),
-        11,
-        cx.scene_key,
-    );
-    cx.scene.push_border_rect(
-        rect,
-        border,
-        if selected { 2.0 } else { 1.0 },
-        12,
-        cx.scene_key,
-    );
+        .push_rect(title_rect, node.color.with_alpha(if selected { 0.95 } else { 0.84 }), 11, cx.scene_key);
+    cx.scene.push_border_rect(rect, border, if selected { 2.0 } else { 1.0 }, 12, cx.scene_key);
     let font_size = (13.0 * transform.zoom as f32).clamp(10.0, 13.0);
     let title = fit_text(&node.title, rect.width - 28.0, font_size);
-    paint_graph_text(
-        cx,
-        (rect.x + 14.0, rect.y + (title_h - font_size) * 0.5 - 1.0),
-        &title,
-        font_size,
-        Color::WHITE,
-        13,
-    );
+    paint_graph_text(cx, (rect.x + 14.0, rect.y + (title_h - font_size) * 0.5 - 1.0), &title, font_size, Color::WHITE, 13);
 }
 
-fn paint_port(
-    cx: &mut PaintContext,
-    origin: RectF,
-    transform: &CanvasTransform,
-    port: &PortProjection,
-) {
+fn paint_port(cx: &mut PaintContext, origin: RectF, transform: &CanvasTransform, port: &PortProjection) {
     let center = world_point_to_screen(origin, transform, port.world_pos);
     let radius = 3.5_f32.max((3.5 * transform.zoom as f32).min(5.5));
     let policy = spatial_visual_policy(cx.theme);
@@ -2642,15 +1900,9 @@ fn paint_port(
     } else {
         policy.handle_anchor.stroke.with_alpha(0.58)
     };
-    cx.scene.push_circle(
-        center,
-        radius + policy.handle_anchor.stroke_width.max(1.0),
-        outline,
-        16,
-        cx.scene_key,
-    );
     cx.scene
-        .push_circle(center, radius, port.color, 17, cx.scene_key);
+        .push_circle(center, radius + policy.handle_anchor.stroke_width.max(1.0), outline, 16, cx.scene_key);
+    cx.scene.push_circle(center, radius, port.color, 17, cx.scene_key);
 }
 
 fn distance_to_segment(point: WorldPoint, start: [f32; 2], end: [f32; 2]) -> f64 {
@@ -2678,24 +1930,10 @@ fn distance_to_segment(point: WorldPoint, start: [f32; 2], end: [f32; 2]) -> f64
     (dx * dx + dy * dy).sqrt()
 }
 
-fn paint_graph_text(
-    cx: &mut PaintContext,
-    position: (f32, f32),
-    text: &str,
-    font_size: f32,
-    color: Color,
-    z_index: u32,
-) {
+fn paint_graph_text(cx: &mut PaintContext, position: (f32, f32), text: &str, font_size: f32, color: Color, z_index: u32) {
     let run = cx.text_engine.shape(text, font_size);
-    cx.scene.push_text_with_backgrounds(
-        &run,
-        position.0,
-        position.1,
-        color,
-        Vec::new(),
-        z_index,
-        None,
-    );
+    cx.scene
+        .push_text_with_backgrounds(&run, position.0, position.1, color, Vec::new(), z_index, None);
 }
 
 fn world_point_to_screen(origin: RectF, transform: &CanvasTransform, point: WorldPoint) -> Point {
@@ -2705,10 +1943,5 @@ fn world_point_to_screen(origin: RectF, transform: &CanvasTransform, point: Worl
 
 fn world_rect_to_screen(origin: RectF, transform: &CanvasTransform, rect: WorldRect) -> RectF {
     let top_left = world_point_to_screen(origin, transform, WorldPoint::new(rect.x, rect.y));
-    RectF::new(
-        top_left.x,
-        top_left.y,
-        (rect.width * transform.zoom) as f32,
-        (rect.height * transform.zoom) as f32,
-    )
+    RectF::new(top_left.x, top_left.y, (rect.width * transform.zoom) as f32, (rect.height * transform.zoom) as f32)
 }

@@ -1,51 +1,28 @@
 //! HAL359 §2.6: AppRoot's closed, completed mount declaration.
 use super::*;
-use crate::core::paint::ModalPaintBand;
-use crate::core::widget_tree::WidgetMountToken;
+use crate::core::{paint::ModalPaintBand, widget_tree::WidgetMountToken};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ModalCompositionDeclaration {
-    host: WidgetMountToken,
-    members: Vec<(WidgetMountToken, Option<ModalPaintBand>)>,
+    host:     WidgetMountToken,
+    members:  Vec<(WidgetMountToken, Option<ModalPaintBand>)>,
     overlays: Vec<crate::core::overlay_root::OverlayId>,
 }
 
 impl ModalCompositionDeclaration {
     pub(crate) fn direct_band(&self, owner: TreeWidgetId) -> Option<ModalPaintBand> {
-        self.members
-            .iter()
-            .find(|(mount, _)| mount.owner() == owner)
-            .and_then(|(_, band)| *band)
+        self.members.iter().find(|(mount, _)| mount.owner() == owner).and_then(|(_, band)| *band)
     }
     pub(crate) fn assert_current(&self, tree: &WidgetTree) {
-        let host = tree
-            .find_by_id(self.host.owner())
-            .expect("INV-359-MODAL-HOST");
-        assert_eq!(
-            tree.concrete_mount(self.host.owner()).as_ref(),
-            Some(&self.host),
-            "INV-359-MODAL-HOST-LIFETIME"
-        );
+        let host = tree.find_by_id(self.host.owner()).expect("INV-359-MODAL-HOST");
+        assert_eq!(tree.concrete_mount(self.host.owner()).as_ref(), Some(&self.host), "INV-359-MODAL-HOST-LIFETIME");
         let children = tree.children(host);
-        assert_eq!(
-            children.len(),
-            self.members.len(),
-            "INV-359-MODAL-DIRECT-MEMBERSHIP"
-        );
+        assert_eq!(children.len(), self.members.len(), "INV-359-MODAL-DIRECT-MEMBERSHIP");
         let mut unique = std::collections::HashSet::new();
         for (mount, _) in &self.members {
-            let node = tree
-                .find_by_id(mount.owner())
-                .expect("INV-359-MODAL-LIVE-MEMBER");
-            assert!(
-                unique.insert(node) && children.contains(&node),
-                "INV-359-MODAL-UNIQUE-MEMBER"
-            );
-            assert_eq!(
-                tree.concrete_mount(mount.owner()).as_ref(),
-                Some(mount),
-                "INV-359-MODAL-MOUNT-LIFETIME"
-            );
+            let node = tree.find_by_id(mount.owner()).expect("INV-359-MODAL-LIVE-MEMBER");
+            assert!(unique.insert(node) && children.contains(&node), "INV-359-MODAL-UNIQUE-MEMBER");
+            assert_eq!(tree.concrete_mount(mount.owner()).as_ref(), Some(mount), "INV-359-MODAL-MOUNT-LIFETIME");
         }
     }
 
@@ -53,11 +30,7 @@ impl ModalCompositionDeclaration {
         let mut node = tree.find_by_id(owner)?;
         loop {
             let stored = tree.node(node)?;
-            if let Some((_, band)) = self
-                .members
-                .iter()
-                .find(|(mount, _)| mount.owner() == stored.id)
-            {
+            if let Some((_, band)) = self.members.iter().find(|(mount, _)| mount.owner() == stored.id) {
                 return *band;
             }
             node = stored.parent?;
@@ -71,53 +44,28 @@ impl AppRoot {
             tree.set_modal_composition(None, self.root_node);
             return;
         }
-        assert!(
-            self.pending_widget_teardowns.is_empty(),
-            "INV-359-MODAL-TEARDOWN"
-        );
-        assert_eq!(
-            self.modals.len(),
-            self.overlay_root.len(),
-            "INV-359-MODAL-STACK-PARITY"
-        );
+        assert!(self.pending_widget_teardowns.is_empty(), "INV-359-MODAL-TEARDOWN");
+        assert_eq!(self.modals.len(), self.overlay_root.len(), "INV-359-MODAL-STACK-PARITY");
         let mount = |node: NodeId| {
             let stored = tree.node(node).expect("INV-359-MODAL-LIVE-ROOT");
-            assert_eq!(
-                stored.parent,
-                Some(self.root_node),
-                "INV-359-MODAL-DIRECT-ROOT"
-            );
-            tree.concrete_mount(stored.id)
-                .expect("INV-359-MODAL-ROOT-MOUNT")
+            assert_eq!(stored.parent, Some(self.root_node), "INV-359-MODAL-DIRECT-ROOT");
+            tree.concrete_mount(stored.id).expect("INV-359-MODAL-ROOT-MOUNT")
         };
         let mut members = Vec::new();
         if let Some(base) = self.base_screen_node {
             members.push((mount(base), None));
         }
-        if let Some(menu) = self.menu_bar_node.filter(|node| {
-            tree.node(*node)
-                .is_some_and(|n| n.parent == Some(self.root_node))
-        }) {
+        if let Some(menu) = self
+            .menu_bar_node
+            .filter(|node| tree.node(*node).is_some_and(|n| n.parent == Some(self.root_node)))
+        {
             members.push((mount(menu), None));
         }
         let mut overlays = Vec::new();
-        for (rank, (modal, overlay)) in self
-            .modals
-            .stack
-            .iter()
-            .zip(self.overlay_root.iter())
-            .enumerate()
-        {
+        for (rank, (modal, overlay)) in self.modals.stack.iter().zip(self.overlay_root.iter()).enumerate() {
             let root = modal.mounted_node.expect("INV-359-MODAL-MOUNTED");
-            assert_eq!(
-                overlay.mounted_node,
-                Some(root),
-                "INV-359-MODAL-OVERLAY-MOUNT-PARITY"
-            );
-            assert!(
-                !overlays.contains(&overlay.id),
-                "INV-359-MODAL-OVERLAY-IDENTITY"
-            );
+            assert_eq!(overlay.mounted_node, Some(root), "INV-359-MODAL-OVERLAY-MOUNT-PARITY");
+            assert!(!overlays.contains(&overlay.id), "INV-359-MODAL-OVERLAY-IDENTITY");
             overlays.push(overlay.id);
             members.push((mount(root), Some(ModalPaintBand::Modal(rank))));
         }
@@ -139,25 +87,22 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::layout::Constraints;
-    use crate::core::math::Size;
-    use crate::widgets::{label::Label, screen_host::ScreenHost};
+    use crate::{
+        core::{layout::Constraints, math::Size},
+        widgets::{label::Label, screen_host::ScreenHost},
+    };
 
     struct Root {
         placeholder: Label,
-        mounted: Rc<Cell<Option<NodeId>>>,
-        text: &'static str,
+        mounted:     Rc<Cell<Option<NodeId>>>,
+        text:        &'static str,
     }
     impl Screen for Root {
         fn take_rebuild_flag(&mut self) -> bool {
             false
         }
-        fn build<'a>(
-            &'a mut self,
-            cx: &'a mut ScreenFrameContext<'a>,
-        ) -> &'a mut dyn crate::core::widget::Widget {
-            self.mounted
-                .set(Some(cx.mount_child(Box::new(Label::new(self.text)))));
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn crate::core::widget::Widget {
+            self.mounted.set(Some(cx.mount_child(Box::new(Label::new(self.text)))));
             &mut self.placeholder
         }
         fn handle_input(&mut self, _: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
@@ -182,21 +127,11 @@ mod tests {
         app.open_modal(screen(2, "Second"));
         app.rebuild_active_view(&mut tree);
         let mut frames = RetainedSceneTestHarness::new();
-        let mut text =
-            crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
+        let mut text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
         let icons = crate::core::icons::builtin_registry();
         let constraints = Constraints::tight(Size::new(320.0, 180.0));
-        frames.frame(
-            &mut tree,
-            host,
-            constraints,
-            &Theme::light(),
-            &mut text,
-            &icons,
-        );
-        let owners = nodes
-            .each_ref()
-            .map(|node| tree.widget_id_for_node(node.get().unwrap()).unwrap());
+        frames.frame(&mut tree, host, constraints, &Theme::light(), &mut text, &icons);
+        let owners = nodes.each_ref().map(|node| tree.widget_id_for_node(node.get().unwrap()).unwrap());
         let locals = owners.map(|id| frames.local_fragment(id).unwrap());
         app.modals.stack.swap(0, 1);
         {
@@ -211,28 +146,12 @@ mod tests {
         }
         assert_eq!(tree.modal_band(owners[1]), Some(ModalPaintBand::Modal(1)));
         assert_eq!(tree.modal_band(owners[2]), Some(ModalPaintBand::Modal(0)));
-        assert!(
-            frames
-                .frame(
-                    &mut tree,
-                    host,
-                    constraints,
-                    &Theme::light(),
-                    &mut text,
-                    &icons
-                )
-                .scene_built
-        );
+        assert!(frames.frame(&mut tree, host, constraints, &Theme::light(), &mut text, &icons).scene_built);
         for (owner, before) in owners.into_iter().zip(locals) {
             assert!(Arc::ptr_eq(&before, &frames.local_fragment(owner).unwrap()));
         }
         // A stale slot is not allowed to silently become base output.
         tree.remove_node(nodes[1].get().unwrap());
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || tree.assert_modal_composition_current()
-            ))
-            .is_err()
-        );
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tree.assert_modal_composition_current())).is_err());
     }
 }

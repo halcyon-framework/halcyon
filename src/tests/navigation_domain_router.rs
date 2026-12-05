@@ -1,14 +1,15 @@
-use crate::compositor::SurfaceId;
-use crate::core::event::{InteractionDomainId, InteractionDomains};
-use crate::core::focus_authority::{FocusDomainAddition, FocusDomainId, FocusResolver};
-use crate::core::navigation_domain_router::{
-    NavigationDomainRouter, NavigationDomainRouterError, NavigationRootFocusBindingError,
-    NavigationRootFocusBindingPort, NavigationRootFocusBindingPortId,
-    NavigationRootFocusBindingReplacement, RoutedNavigationCandidate,
-};
-use crate::core::navigation_orchestrator::NavigationRootId;
-use crate::core::overlay_domain_coordinator::{
-    OverlayActivationAdmission, OverlayDomainCoordinator, OverlayOwnerId, OverlayOwnerLifecyclePort,
+use crate::{
+    compositor::SurfaceId,
+    core::{
+        event::{InteractionDomainId, InteractionDomains},
+        focus_authority::{FocusDomainAddition, FocusDomainId, FocusResolver},
+        navigation_domain_router::{
+            NavigationDomainRouter, NavigationDomainRouterError, NavigationRootFocusBindingError, NavigationRootFocusBindingPort,
+            NavigationRootFocusBindingPortId, NavigationRootFocusBindingReplacement, RoutedNavigationCandidate,
+        },
+        navigation_orchestrator::NavigationRootId,
+        overlay_domain_coordinator::{OverlayActivationAdmission, OverlayDomainCoordinator, OverlayOwnerId, OverlayOwnerLifecyclePort},
+    },
 };
 
 const ROOT: NavigationRootId = NavigationRootId(10);
@@ -24,20 +25,12 @@ fn initial_surface() -> SurfaceId {
     SurfaceId::test_id(50)
 }
 
-fn setup() -> (
-    InteractionDomains,
-    OverlayDomainCoordinator,
-    NavigationDomainRouter,
-) {
+fn setup() -> (InteractionDomains, OverlayDomainCoordinator, NavigationDomainRouter) {
     let interaction_domains = InteractionDomains::new();
     let coordinator = OverlayDomainCoordinator::new().unwrap();
-    coordinator
-        .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
-        .unwrap();
+    coordinator.register_domain(&interaction_domains, InteractionDomainId::PRIMARY).unwrap();
     let router = NavigationDomainRouter::new(coordinator.clone());
-    router
-        .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
-        .unwrap();
+    router.register_domain(&interaction_domains, InteractionDomainId::PRIMARY).unwrap();
     (interaction_domains, coordinator, router)
 }
 
@@ -52,9 +45,7 @@ fn admit_root(
             OverlayActivationAdmission::RouterEligibilityRequired,
         )
         .unwrap();
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let resolver = FocusResolver::new();
     let graph = resolver
         .prepare_focus_domain_graph_mutation(
@@ -69,15 +60,7 @@ fn admit_root(
             Some(ROOT_FOCUS),
         )
         .unwrap();
-    let port = NavigationRootFocusBindingPort::prepare_create_guarded(
-        &guard,
-        ROOT,
-        PORT,
-        initial_surface(),
-        ROOT_FOCUS,
-        graph.testimony(),
-    )
-    .unwrap();
+    let port = NavigationRootFocusBindingPort::prepare_create_guarded(&guard, ROOT, PORT, initial_surface(), ROOT_FOCUS, graph.testimony()).unwrap();
     let mut association = router
         .prepare_root_association_guarded(&guard, ROOT, OWNER, port.testimony(), graph.testimony())
         .unwrap();
@@ -95,39 +78,26 @@ fn association_is_atomic_claimed_and_routable_only_after_publication() {
     let (mut interaction_domains, coordinator, router) = setup();
     let port = admit_root(&mut interaction_domains, &coordinator, &router);
 
-    assert_eq!(
-        router.route_snapshot(InteractionDomainId::PRIMARY, None),
-        RoutedNavigationCandidate::RoutingUnavailable
-    );
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    assert_eq!(router.route_snapshot(InteractionDomainId::PRIMARY, None), RoutedNavigationCandidate::RoutingUnavailable);
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     router.prime_root_guarded(&guard, ROOT).unwrap();
     drop(guard);
 
-    let RoutedNavigationCandidate::Snapshot(snapshot) =
-        router.route_snapshot(InteractionDomainId::PRIMARY, None)
-    else {
+    let RoutedNavigationCandidate::Snapshot(snapshot) = router.route_snapshot(InteractionDomainId::PRIMARY, None) else {
         panic!("primed root must produce one coherent routing snapshot");
     };
     assert_eq!(snapshot.root_id, ROOT);
     assert_eq!(snapshot.overlay_owner_id, OWNER);
     assert_eq!(snapshot.focus_binding.focus_binding_port_id, PORT);
-    assert_eq!(
-        snapshot.focus_binding.navigation_surface_id,
-        initial_surface()
-    );
+    assert_eq!(snapshot.focus_binding.navigation_surface_id, initial_surface());
     assert_eq!(snapshot.focus_binding.focus_domain_id, ROOT_FOCUS);
-    assert_eq!(
-        snapshot.focus_binding.owned_focus_domains,
-        [ROOT_FOCUS, CHILD_FOCUS].into_iter().collect()
-    );
+    assert_eq!(snapshot.focus_binding.owned_focus_domains, [ROOT_FOCUS, CHILD_FOCUS].into_iter().collect());
     assert_eq!(
         port.candidate_identity(),
         crate::core::navigation_domain_router::NavigationRootFocusBindingCandidate::Stable(
             crate::core::navigation_domain_router::NavigationRootFocusBindingCandidateIdentity {
                 focus_binding_port_id: PORT,
-                generation: snapshot.focus_binding.generation,
+                generation:            snapshot.focus_binding.generation,
             }
         )
     );
@@ -136,9 +106,7 @@ fn association_is_atomic_claimed_and_routable_only_after_publication() {
 #[test]
 fn binding_port_rejects_partial_subtree_and_foreign_coordinator_guard() {
     let (mut interaction_domains, coordinator, _) = setup();
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let resolver = FocusResolver::new();
     let parent = resolver
         .prepare_focus_domain_graph_mutation(
@@ -162,15 +130,7 @@ fn binding_port_rejects_partial_subtree_and_foreign_coordinator_guard() {
         )
         .unwrap();
     assert_eq!(
-        NavigationRootFocusBindingPort::prepare_create_guarded(
-            &guard,
-            ROOT,
-            PORT,
-            initial_surface(),
-            CHILD_FOCUS,
-            child.testimony(),
-        )
-        .unwrap_err(),
+        NavigationRootFocusBindingPort::prepare_create_guarded(&guard, ROOT, PORT, initial_surface(), CHILD_FOCUS, child.testimony(),).unwrap_err(),
         NavigationRootFocusBindingError::IncompleteOwnedFocusTree(CHILD_FOCUS)
     );
     drop(child);
@@ -180,29 +140,18 @@ fn binding_port_rejects_partial_subtree_and_foreign_coordinator_guard() {
     let mut fresh_domains = InteractionDomains::new();
     let port = admit_root(&mut fresh_domains, &coordinator, &router);
     let foreign = OverlayDomainCoordinator::new().unwrap();
-    foreign
-        .register_domain(&fresh_domains, InteractionDomainId::PRIMARY)
-        .unwrap();
-    let foreign_guard = foreign
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    assert_eq!(
-        port.snapshot_guarded(&foreign_guard),
-        Err(NavigationRootFocusBindingError::GuardMismatch)
-    );
+    foreign.register_domain(&fresh_domains, InteractionDomainId::PRIMARY).unwrap();
+    let foreign_guard = foreign.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    assert_eq!(port.snapshot_guarded(&foreign_guard), Err(NavigationRootFocusBindingError::GuardMismatch));
 }
 
 #[test]
 fn batch_membership_change_commits_focus_port_and_claims_as_one_generation() {
     let (mut interaction_domains, coordinator, router) = setup();
     let port = admit_root(&mut interaction_domains, &coordinator, &router);
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let before = port.snapshot_guarded(&guard).unwrap();
-    let RoutedNavigationCandidate::Snapshot(routing_before) =
-        router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT))
-    else {
+    let RoutedNavigationCandidate::Snapshot(routing_before) = router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)) else {
         panic!("resident scoped root must route before membership change");
     };
     let resolver = FocusResolver::new();
@@ -223,13 +172,7 @@ fn batch_membership_change_commits_focus_port_and_claims_as_one_generation() {
         .prepare_owned_domain_change_guarded(&guard, before.generation, graph.testimony(), None)
         .unwrap();
     let mut router_change = router
-        .prepare_root_focus_membership_change_guarded(
-            &guard,
-            ROOT,
-            routing_before.router_generation,
-            port_change.testimony(),
-            graph.testimony(),
-        )
+        .prepare_root_focus_membership_change_guarded(&guard, ROOT, routing_before.router_generation, port_change.testimony(), graph.testimony())
         .unwrap();
 
     router.begin_root_focus_membership_commit_guarded(&guard, &mut router_change);
@@ -239,35 +182,21 @@ fn batch_membership_change_commits_focus_port_and_claims_as_one_generation() {
     router.finish_root_focus_membership_commit_guarded(&guard, router_change);
     drop(guard);
 
-    let RoutedNavigationCandidate::Snapshot(after) =
-        router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT))
-    else {
+    let RoutedNavigationCandidate::Snapshot(after) = router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)) else {
         panic!("membership commit must restore stable routing publication");
     };
     assert!(after.router_generation > routing_before.router_generation);
     assert!(after.focus_binding.generation > before.generation);
-    assert_eq!(
-        after.focus_binding.owned_focus_domains,
-        [ROOT_FOCUS, CHILD_FOCUS, PEER_ROOT_FOCUS, PEER_CHILD_FOCUS]
-            .into_iter()
-            .collect()
-    );
+    assert_eq!(after.focus_binding.owned_focus_domains, [ROOT_FOCUS, CHILD_FOCUS, PEER_ROOT_FOCUS, PEER_CHILD_FOCUS].into_iter().collect());
 }
 
 #[test]
 fn eligibility_exclusively_leases_router_and_binding_generation() {
     let (mut interaction_domains, coordinator, router) = setup();
     admit_root(&mut interaction_domains, &coordinator, &router);
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    let eligibility = router
-        .overlay_activation_eligibility_guarded(&guard, OWNER)
-        .unwrap();
-    assert_eq!(
-        router.prime_root_guarded(&guard, ROOT),
-        Err(NavigationDomainRouterError::Busy)
-    );
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    let eligibility = router.overlay_activation_eligibility_guarded(&guard, OWNER).unwrap();
+    assert_eq!(router.prime_root_guarded(&guard, ROOT), Err(NavigationDomainRouterError::Busy));
     drop(eligibility);
     router.prime_root_guarded(&guard, ROOT).unwrap();
 }
@@ -276,17 +205,11 @@ fn eligibility_exclusively_leases_router_and_binding_generation() {
 fn retirement_clears_focus_claims_routing_owner_and_association_in_order() {
     let (mut interaction_domains, coordinator, router) = setup();
     let port = admit_root(&mut interaction_domains, &coordinator, &router);
-    let RoutedNavigationCandidate::Snapshot(routing_before) =
-        router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT))
-    else {
+    let RoutedNavigationCandidate::Snapshot(routing_before) = router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)) else {
         panic!("resident root must route before retirement");
     };
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    let delegation_plan = router
-        .root_delegation_retirement_plan_guarded(&guard, ROOT, None)
-        .unwrap();
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    let delegation_plan = router.root_delegation_retirement_plan_guarded(&guard, ROOT, None).unwrap();
     let resolver = FocusResolver::new();
     let graph = resolver
         .prepare_focus_domain_retirement(
@@ -297,22 +220,11 @@ fn retirement_clears_focus_claims_routing_owner_and_association_in_order() {
             None,
         )
         .unwrap();
-    let port_retirement = port
-        .prepare_retire_guarded(&guard, graph.testimony())
-        .unwrap();
+    let port_retirement = port.prepare_retire_guarded(&guard, graph.testimony()).unwrap();
     let mut router_retirement = router
-        .prepare_root_retirement_guarded(
-            &guard,
-            ROOT,
-            routing_before.router_generation,
-            port_retirement.testimony(),
-            graph.testimony(),
-            &delegation_plan,
-        )
+        .prepare_root_retirement_guarded(&guard, ROOT, routing_before.router_generation, port_retirement.testimony(), graph.testimony(), &delegation_plan)
         .unwrap();
-    let owner_retirement = coordinator
-        .prepare_owner_unregistration(&guard, OWNER)
-        .unwrap();
+    let owner_retirement = coordinator.prepare_owner_unregistration(&guard, OWNER).unwrap();
 
     router.begin_root_retirement_commit_guarded(&guard, &mut router_retirement);
     resolver.commit_focus_domain_retirement(guard.focus_capability(), graph);
@@ -324,26 +236,15 @@ fn retirement_clears_focus_claims_routing_owner_and_association_in_order() {
     router.finish_root_retirement_commit_guarded(&guard, router_retirement);
     drop(guard);
 
-    assert_eq!(
-        router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)),
-        RoutedNavigationCandidate::RoutingUnavailable
-    );
-    assert_eq!(
-        interaction_domains
-            .primary_state()
-            .focus_manager
-            .focus_domain_count(),
-        0
-    );
+    assert_eq!(router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)), RoutedNavigationCandidate::RoutingUnavailable);
+    assert_eq!(interaction_domains.primary_state().focus_manager.focus_domain_count(), 0);
 }
 
 #[test]
 fn domain_retirement_accepts_complete_focus_graph_with_unclaimed_domain_local_tree() {
     let (mut interaction_domains, coordinator, router) = setup();
     let port = admit_root(&mut interaction_domains, &coordinator, &router);
-    let guard = coordinator
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = coordinator.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let resolver = FocusResolver::new();
     let domain_local_graph = resolver
         .prepare_focus_domain_graph_mutation(
@@ -366,27 +267,14 @@ fn domain_retirement_accepts_complete_focus_graph_with_unclaimed_domain_local_tr
             &[],
         )
         .unwrap();
-    let port_retirement = port
-        .prepare_retire_for_domain_guarded(&guard, focus_retirement.testimony())
-        .unwrap();
+    let port_retirement = port.prepare_retire_for_domain_guarded(&guard, focus_retirement.testimony()).unwrap();
     let mut router_retirement = router
-        .prepare_domain_retirement_guarded(
-            &guard,
-            snapshot.router_generation(),
-            &[port_retirement.testimony()],
-            focus_retirement.testimony(),
-        )
+        .prepare_domain_retirement_guarded(&guard, snapshot.router_generation(), &[port_retirement.testimony()], focus_retirement.testimony())
         .unwrap();
-    let owner_retirement = coordinator
-        .prepare_owner_unregistration(&guard, OWNER)
-        .unwrap();
+    let owner_retirement = coordinator.prepare_owner_unregistration(&guard, OWNER).unwrap();
 
     router.begin_domain_retirement_commit_guarded(&guard, &mut router_retirement);
-    resolver.commit_complete_focus_domain_retirement(
-        guard.focus_capability(),
-        &mut interaction_domains.primary_state_mut().focus_manager,
-        focus_retirement,
-    );
+    resolver.commit_complete_focus_domain_retirement(guard.focus_capability(), &mut interaction_domains.primary_state_mut().focus_manager, focus_retirement);
     port.commit_retire_guarded(&guard, port_retirement);
     router.apply_domain_retirement_claims_guarded(&guard, &mut router_retirement);
     router.apply_domain_routing_retirement_guarded(&guard, &mut router_retirement);
@@ -395,15 +283,6 @@ fn domain_retirement_accepts_complete_focus_graph_with_unclaimed_domain_local_tr
     router.finish_domain_retirement_commit_guarded(&guard, router_retirement);
     drop(guard);
 
-    assert_eq!(
-        router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)),
-        RoutedNavigationCandidate::RoutingUnavailable
-    );
-    assert_eq!(
-        interaction_domains
-            .primary_state()
-            .focus_manager
-            .focus_domain_count(),
-        0
-    );
+    assert_eq!(router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)), RoutedNavigationCandidate::RoutingUnavailable);
+    assert_eq!(interaction_domains.primary_state().focus_manager.focus_domain_count(), 0);
 }

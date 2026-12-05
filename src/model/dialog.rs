@@ -1,12 +1,11 @@
 //! Dialog handle for observing modal result from calling screen.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 /// Internal state shared between Dialog and the calling screen via DialogHandle.
 struct DialogState {
     pressed_key: Option<String>,
-    is_open: bool,
+    is_open:     bool,
 }
 
 /// Observable handle for a dialog's result.
@@ -25,7 +24,7 @@ impl DialogHandle {
         Self {
             inner: Rc::new(RefCell::new(DialogState {
                 pressed_key: None,
-                is_open: true,
+                is_open:     true,
             })),
         }
     }

@@ -1,25 +1,24 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use crate::core::animation::Timeline;
-use crate::core::event::{
-    Event, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind,
-    PointerId, PointerType,
+use crate::{
+    core::{
+        animation::Timeline,
+        event::{Event, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType},
+        icons::builtin_registry,
+        layout::Constraints,
+        math::Size,
+        paint::{Color, PaintSink, TextBackgroundSpan},
+        rect_authority::{enter_paint_authority, exit_paint_authority},
+        scene::{SceneBuilder, SceneNode},
+        text_engine::{GlyphRun, TextEngine, TextMetrics},
+        theme::Theme,
+        widget::{EventContext, LayoutContext, PaintContext, Widget},
+        widget_tree::{OverlayHitRegion, WidgetTree},
+    },
+    model::toast::ToastManager,
+    utils::id::TreeWidgetId,
+    widgets::toast::ToastWidget,
 };
-use crate::core::icons::builtin_registry;
-use crate::core::layout::Constraints;
-use crate::core::math::Size;
-use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
-use crate::core::rect_authority::{enter_paint_authority, exit_paint_authority};
-use crate::core::scene::{SceneBuilder, SceneNode};
-use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
-use crate::core::theme::Theme;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
-use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
-use crate::model::toast::ToastManager;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::toast::ToastWidget;
 
 struct ToastTestTextEngine;
 
@@ -46,16 +45,7 @@ impl TextEngine for ToastTestTextEngine {
         }
     }
 
-    fn draw(
-        &mut self,
-        _run: &GlyphRun,
-        _x: f32,
-        _y: f32,
-        _color: Color,
-        _z_index: crate::core::paint::ZIndex,
-        _sink: &mut dyn PaintSink,
-    ) {
-    }
+    fn draw(&mut self, _run: &GlyphRun, _x: f32, _y: f32, _color: Color, _z_index: crate::core::paint::ZIndex, _sink: &mut dyn PaintSink) {}
 
     fn draw_with_backgrounds(
         &mut self,
@@ -71,9 +61,9 @@ impl TextEngine for ToastTestTextEngine {
 
     fn font_metrics(&mut self, font_size: f32) -> TextMetrics {
         TextMetrics {
-            ascent: font_size,
-            descent: 4.0,
-            line_gap: 0.0,
+            ascent:      font_size,
+            descent:     4.0,
+            line_gap:    0.0,
             line_height: font_size + 4.0,
         }
     }
@@ -160,20 +150,16 @@ fn toast_paint_uses_theme_surface_without_dismiss_affordance() {
 
     {
         let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
-        widget.layout(
-            &mut layout_cx,
-            Constraints::tight(Size::new(800.0, 600.0)),
-            &[],
-        );
+        widget.layout(&mut layout_cx, Constraints::tight(Size::new(800.0, 600.0)), &[]);
     }
 
     let move_event = Event::Pointer(PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (400.0, 540.0),
-        local_pos: (400.0, 540.0),
-        kind: PointerEventKind::Move,
-        button: None,
-        modifiers: Modifiers::default(),
+        id:           PointerId::MOUSE,
+        global_pos:   (400.0, 540.0),
+        local_pos:    (400.0, 540.0),
+        kind:         PointerEventKind::Move,
+        button:       None,
+        modifiers:    Modifiers::default(),
         pointer_type: PointerType::Mouse,
     });
     let mut event_cx = EventContext::new(
@@ -187,11 +173,7 @@ fn toast_paint_uses_theme_surface_without_dismiss_affordance() {
         false,
         KeyboardAuthorityMode::Navigation,
     );
-    widget.handle_event(
-        &mut event_cx,
-        &move_event,
-        crate::core::event::EventPhase::Target,
-    );
+    widget.handle_event(&mut event_cx, &move_event, crate::core::event::EventPhase::Target);
 
     let icon_registry = builtin_registry();
     let timeline = Timeline::new();
@@ -219,21 +201,14 @@ fn toast_paint_uses_theme_surface_without_dismiss_affordance() {
 
         enter_paint_authority();
         widget.paint(&mut paint_cx, crate::core::math::RectF::zero(), &[]);
-        widget.paint_overlay(
-            &mut paint_cx,
-            crate::core::math::RectF::zero(),
-            TreeWidgetId::from_raw(1),
-        );
+        widget.paint_overlay(&mut paint_cx, crate::core::math::RectF::zero(), TreeWidgetId::from_raw(1));
         exit_paint_authority();
     }
 
     let graph = scene.build();
     let expected_bg: crate::core::scene::Color = theme.colors.surfaces.card.with_alpha(1.0).into();
     let has_light_theme_toast_bg = graph.root.iter().any(|node| match node {
-        SceneNode::Text(text) => text
-            .backgrounds
-            .iter()
-            .any(|bg| bg.width >= 200.0 && bg.color == expected_bg),
+        SceneNode::Text(text) => text.backgrounds.iter().any(|bg| bg.width >= 200.0 && bg.color == expected_bg),
         _ => false,
     });
     assert!(has_light_theme_toast_bg);
@@ -248,32 +223,28 @@ fn toast_paint_uses_theme_surface_without_dismiss_affordance() {
         .collect();
     assert!(dismiss_affordance_lines.is_empty());
 
-    let has_text_fallback_close = graph
-        .root
-        .iter()
-        .any(|node| matches!(node, SceneNode::Text(text) if text.text == "x"));
+    let has_text_fallback_close = graph.root.iter().any(|node| matches!(node, SceneNode::Text(text) if text.text == "x"));
     assert!(!has_text_fallback_close);
 
     let has_hover_square_background = graph.root.iter().any(|node| match node {
-        SceneNode::Text(text) => text.backgrounds.iter().any(|bg| {
-            bg.width >= 16.0 && bg.width <= 24.0 && bg.height >= 16.0 && bg.height <= 24.0
-        }),
+        SceneNode::Text(text) => text
+            .backgrounds
+            .iter()
+            .any(|bg| bg.width >= 16.0 && bg.width <= 24.0 && bg.height >= 16.0 && bg.height <= 24.0),
         _ => false,
     });
     assert!(!has_hover_square_background);
 
-    let hit_region = overlay_hit_regions
-        .first()
-        .expect("toast body hit region must be registered");
+    let hit_region = overlay_hit_regions.first().expect("toast body hit region must be registered");
     let click_x = hit_region.abs_rect.x + hit_region.abs_rect.width * 0.5;
     let click_y = hit_region.abs_rect.y + hit_region.abs_rect.height * 0.5;
     let down_event = Event::Pointer(PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (click_x, click_y),
-        local_pos: (click_x, click_y),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
+        id:           PointerId::MOUSE,
+        global_pos:   (click_x, click_y),
+        local_pos:    (click_x, click_y),
+        kind:         PointerEventKind::Down,
+        button:       Some(PointerButton::Primary),
+        modifiers:    Modifiers::default(),
         pointer_type: PointerType::Mouse,
     });
     let mut click_cx = EventContext::new(
@@ -287,11 +258,7 @@ fn toast_paint_uses_theme_surface_without_dismiss_affordance() {
         false,
         KeyboardAuthorityMode::Navigation,
     );
-    assert!(widget.handle_event(
-        &mut click_cx,
-        &down_event,
-        crate::core::event::EventPhase::Target,
-    ));
+    assert!(widget.handle_event(&mut click_cx, &down_event, crate::core::event::EventPhase::Target,));
     let stats = manager_for_assert.borrow().stats();
     assert_eq!(stats.visible, 1);
     assert_eq!(stats.exiting, 1);

@@ -46,9 +46,7 @@ impl Default for TransitionLayer {
 impl TransitionLayer {
     /// Create a new TransitionLayer with an empty Timeline.
     pub fn new() -> Self {
-        Self {
-            timeline: Timeline::new(),
-        }
+        Self { timeline: Timeline::new() }
     }
 
     /// Advance all owned timelines to the given time.
@@ -61,9 +59,7 @@ impl TransitionLayer {
     ///
     /// INV-TL-3: Timeline does not request frames; caller decides when to call.
     pub fn advance(&mut self, now_secs: f64) {
-        self.timeline
-            .update(now_secs)
-            .expect("EngineTicker supplied an invalid animation timestamp");
+        self.timeline.update(now_secs).expect("EngineTicker supplied an invalid animation timestamp");
     }
 
     /// Returns true if there are any active animations.
@@ -122,8 +118,7 @@ mod tests {
         // Start an animation via AnimationContext
         let handle = {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 100.0f32, 1.0, Easing::Linear))
-                .unwrap()
+            ctx.start(Animation::new(0.0f32, 100.0f32, 1.0, Easing::Linear)).unwrap()
         };
 
         // Now has active animations
@@ -149,14 +144,12 @@ mod tests {
         // Can create multiple scoped contexts (not simultaneously)
         {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 10.0f32, 0.5, Easing::Linear))
-                .unwrap();
+            ctx.start(Animation::new(0.0f32, 10.0f32, 0.5, Easing::Linear)).unwrap();
         }
 
         {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 20.0f32, 1.0, Easing::Linear))
-                .unwrap();
+            ctx.start(Animation::new(0.0f32, 20.0f32, 1.0, Easing::Linear)).unwrap();
         }
 
         // Both animations active
@@ -186,10 +179,7 @@ mod tests {
             .unwrap();
 
         // INV-TL-2: Absence of animation capability is safe and explicit
-        assert!(
-            handle.is_none(),
-            "Animation handle should be None when capability absent"
-        );
+        assert!(handle.is_none(), "Animation handle should be None when capability absent");
     }
 
     /// Simulates widget behavior when animation capability is present.
@@ -202,30 +192,18 @@ mod tests {
         let handle: Option<TransitionHandle> = {
             let mut ctx = layer.animation_context();
             // Widget starts animation through the provided capability
-            Some(
-                ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear))
-                    .unwrap(),
-            )
+            Some(ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)).unwrap())
         };
 
         // Animation was started successfully
-        assert!(
-            handle.is_some(),
-            "Animation handle should be Some when capability present"
-        );
-        assert!(
-            layer.has_active_animations(),
-            "TransitionLayer should have active animations"
-        );
+        assert!(handle.is_some(), "Animation handle should be Some when capability present");
+        assert!(layer.has_active_animations(), "TransitionLayer should have active animations");
 
         // Widget can query animation value during paint
         layer.advance(0.25); // 50% through 0.5s animation
         let value: Option<f32> = layer.timeline().get(handle.unwrap());
         assert!(value.is_some());
-        assert!(
-            (value.unwrap() - 0.5).abs() < 0.1,
-            "Animation should be at ~50%"
-        );
+        assert!((value.unwrap() - 0.5).abs() < 0.1, "Animation should be at ~50%");
     }
 
     /// Tests that widget code pattern works correctly for both cases.
@@ -246,25 +224,16 @@ mod tests {
                 .unwrap();
             widget_handle.set(result);
         }
-        assert!(
-            widget_handle.get().is_none(),
-            "No handle when capability absent"
-        );
+        assert!(widget_handle.get().is_none(), "No handle when capability absent");
 
         // Case 2: Animation capability present (e.g., hover event)
         let mut layer = TransitionLayer::new();
         {
             let mut ctx = layer.animation_context();
-            let result = Some(
-                ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear))
-                    .unwrap(),
-            );
+            let result = Some(ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)).unwrap());
             widget_handle.set(result);
         }
-        assert!(
-            widget_handle.get().is_some(),
-            "Handle stored when capability present"
-        );
+        assert!(widget_handle.get().is_some(), "Handle stored when capability present");
 
         // Widget queries value during paint (regardless of how handle was obtained)
         layer.advance(0.25);
@@ -286,8 +255,7 @@ mod tests {
         // Start animation → frame needed
         {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 1.0f32, 1.0, Easing::Linear))
-                .unwrap();
+            ctx.start(Animation::new(0.0f32, 1.0f32, 1.0, Easing::Linear)).unwrap();
         }
         assert!(layer.has_active_animations());
 
@@ -326,21 +294,12 @@ mod tests {
         {
             let mut ctx = layer.animation_context();
             // Widget's on_hover_enter can start animation because capability is present
-            handle_with_capability = Some(
-                ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear))
-                    .unwrap(),
-            );
+            handle_with_capability = Some(ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)).unwrap());
         }
 
         // Verify: animation was started
-        assert!(
-            handle_with_capability.is_some(),
-            "With capability: animation handle should be created"
-        );
-        assert!(
-            layer.has_active_animations(),
-            "With capability: TransitionLayer should have active animation"
-        );
+        assert!(handle_with_capability.is_some(), "With capability: animation handle should be created");
+        assert!(layer.has_active_animations(), "With capability: TransitionLayer should have active animation");
 
         // Case 2: Hover enter WITHOUT animation capability (simulates non-PointerMove path)
         // This is what happens when update_hover is called with None
@@ -354,10 +313,7 @@ mod tests {
         }
 
         // Verify: no animation was started (capability was absent)
-        assert!(
-            handle_without_capability.is_none(),
-            "Without capability: animation handle should be None"
-        );
+        assert!(handle_without_capability.is_none(), "Without capability: animation handle should be None");
 
         // Case 3: Non-hover events never receive capability
         // This is verified by the injection policy in route_input_event:
@@ -374,16 +330,10 @@ mod tests {
         if let Some(handle) = handle_with_capability {
             let value: Option<f32> = layer.timeline().get(handle);
             assert!(value.is_some(), "Animation value should be queryable");
-            assert!(
-                (value.unwrap() - 0.5).abs() < 0.1,
-                "Animation should be at ~50%"
-            );
+            assert!((value.unwrap() - 0.5).abs() < 0.1, "Animation should be at ~50%");
         }
 
         // Animation without capability doesn't exist to query
-        assert!(
-            handle_without_capability.is_none(),
-            "No handle means no animation to query"
-        );
+        assert!(handle_without_capability.is_none(), "No handle means no animation to query");
     }
 }

@@ -19,13 +19,19 @@
 pub(crate) mod topology;
 pub(crate) mod virtualization;
 
-use crate::core::ordered_selection::OrderedIndex;
-use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
-use crate::engines::row_topology::TopologyEngine;
-use crate::engines::virtualization::VirtualizationStrategy;
-use crate::model::tabular::column::{self, Column, ColumnId, ColumnModel, ColumnScrollDomain};
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
-use crate::model::tabular::row_heights::RowHeights;
+use crate::{
+    core::ordered_selection::OrderedIndex,
+    engines::{
+        column_geometry::{ColumnGeometryEngine, GeometryView},
+        row_topology::TopologyEngine,
+        virtualization::VirtualizationStrategy,
+    },
+    model::tabular::{
+        column::{self, Column, ColumnId, ColumnModel, ColumnScrollDomain},
+        row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion},
+        row_heights::RowHeights,
+    },
+};
 
 pub use topology::NodeMeta;
 
@@ -40,22 +46,22 @@ use virtualization::HierarchicalBlockVirtualization;
 pub struct VisibleRow {
     /// Caller-assigned stable node identifier.
     /// INV-NODE-ID-STABLE: Stable across scroll and expand/collapse.
-    pub node_id: u64,
+    pub node_id:      u64,
     /// Physical row index in the dataset.
-    pub row_index: usize,
+    pub row_index:    usize,
     /// Tree depth (0 for root nodes).
-    pub depth: u32,
+    pub depth:        u32,
     /// Whether this node is expanded (children visible).
-    pub expanded: bool,
+    pub expanded:     bool,
     /// Whether this node has children.
     pub has_children: bool,
     /// Guide mask: bit `d` set means "draw vertical continuation line at depth d".
-    pub guide_mask: u64,
+    pub guide_mask:   u64,
     /// Stem-down flag: true when this node is expanded and has children
     /// (draw vertical stem down from this node at its depth level).
-    pub stem_down: bool,
+    pub stem_down:    bool,
     /// Display label for this node.
-    pub label: String,
+    pub label:        String,
 }
 
 /// Visible viewport window: the rows plus the content-space y of the
@@ -66,11 +72,11 @@ pub struct VisibleRow {
 /// y-offset, published instead of discarded.
 #[derive(Debug, Clone)]
 pub struct VisibleWindow {
-    pub rows: Vec<VisibleRow>,
+    pub rows:         Vec<VisibleRow>,
     /// Content-space y of `rows[0]` (the value `compute_visible_range`
     /// already produces), in f64 per SPEC-PM-017 INV-PM-017-2. `0.0`
     /// when `rows` is empty.
-    pub first_y: f64,
+    pub first_y:      f64,
     /// Engine-computed sorted index of `rows[0]` — the single source
     /// for consumers (SPEC-PM-017 / SPEC-PM-009: consumers must not
     /// re-derive this from an f32 scroll division). `0` when `rows`
@@ -101,8 +107,8 @@ pub struct VisibleWindow {
 /// These belong to higher layers (SPEC-HAL-259 §13).
 pub struct HierarchicalTabularSubstrate {
     // --- Engines ---
-    geometry: ColumnGeometryEngine,
-    topology: HierarchicalRowTopology,
+    geometry:       ColumnGeometryEngine,
+    topology:       HierarchicalRowTopology,
     virtualization: HierarchicalBlockVirtualization,
 
     // --- Column model ---
@@ -116,14 +122,14 @@ pub struct HierarchicalTabularSubstrate {
 
     // --- Scroll state (SPEC-HAL-259 §5.5, amended by SPEC-PM-017
     // INV-PM-017-1: scroll authorities store f64) ---
-    scroll_y: f64,
+    scroll_y:        f64,
     viewport_height: f32,
 
     // --- Evaluation epoch (geometry epoch tracking) ---
     evaluation_epoch: u64,
 
     // --- Revision counter (combined change detection) ---
-    revision_counter: u64,
+    revision_counter:    u64,
     fixed_window_source: Option<std::sync::Arc<()>>,
 
     /// SPEC-HAL-313 §3.2: Row expansion state.
@@ -137,9 +143,9 @@ pub struct HierarchicalTabularSubstrate {
 /// Evidence from a completed fixed-height layout. The source marker distinguishes
 /// replacement substrates even when a public shared handle and revision match.
 pub(crate) struct FixedWindowStamp {
-    source: std::sync::Arc<()>,
-    revision: u64,
-    geometry_epoch: u64,
+    source:           std::sync::Arc<()>,
+    revision:         u64,
+    geometry_epoch:   u64,
     topology_version: u64,
 }
 
@@ -162,17 +168,17 @@ impl HierarchicalTabularSubstrate {
     /// Create a new HierarchicalTabularSubstrate with default configuration.
     pub fn new() -> Self {
         Self {
-            geometry: ColumnGeometryEngine::new(),
-            topology: HierarchicalRowTopology::new(),
-            virtualization: HierarchicalBlockVirtualization::new(),
-            column_model: ColumnModel::new(),
-            row_heights: RowHeights::with_fixed_height(24.0),
-            scroll_y: 0.0,
-            viewport_height: 0.0,
-            evaluation_epoch: 0,
-            revision_counter: 0,
+            geometry:            ColumnGeometryEngine::new(),
+            topology:            HierarchicalRowTopology::new(),
+            virtualization:      HierarchicalBlockVirtualization::new(),
+            column_model:        ColumnModel::new(),
+            row_heights:         RowHeights::with_fixed_height(24.0),
+            scroll_y:            0.0,
+            viewport_height:     0.0,
+            evaluation_epoch:    0,
+            revision_counter:    0,
             fixed_window_source: None,
-            row_expansion: RowExpansion::default(),
+            row_expansion:       RowExpansion::default(),
         }
     }
 
@@ -302,20 +308,13 @@ impl HierarchicalTabularSubstrate {
     /// elastic siblings before the target mutation so the drag cannot reflow
     /// unrelated columns through flex redistribution.
     pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> Option<f32> {
-        if !self
-            .column_model
-            .get(id)
-            .is_some_and(|column| column.resizable)
-        {
+        if !self.column_model.get(id).is_some_and(|column| column.resizable) {
             return None;
         }
 
         let froze_elastic = self.freeze_elastic_widths_for_resize(id);
         let resized = self.column_model.commit_user_resize(id, proposed_width);
-        let applied_width = self
-            .column_model
-            .get(id)
-            .map(|column| column.preferred_width);
+        let applied_width = self.column_model.get(id).map(|column| column.preferred_width);
 
         if froze_elastic || resized {
             self.geometry.invalidate();
@@ -337,12 +336,9 @@ impl HierarchicalTabularSubstrate {
                 if slot.column_id == target_column_id {
                     return None;
                 }
-                self.column_model.get(slot.column_id).and_then(|column| {
-                    column
-                        .flex
-                        .is_some()
-                        .then_some((slot.column_id, slot.width))
-                })
+                self.column_model
+                    .get(slot.column_id)
+                    .and_then(|column| column.flex.is_some().then_some((slot.column_id, slot.width)))
             })
             .collect::<Vec<_>>();
 
@@ -403,10 +399,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Query a column's visibility.
     pub fn is_column_visible(&self, id: ColumnId) -> bool {
-        self.column_model
-            .get(id)
-            .map(|c| c.visible)
-            .unwrap_or(false)
+        self.column_model.get(id).map(|c| c.visible).unwrap_or(false)
     }
 
     /// Set a column's scroll domain.
@@ -545,24 +538,16 @@ impl HierarchicalTabularSubstrate {
             return None;
         }
         Some(FixedWindowStamp {
-            source: self
-                .fixed_window_source
-                .get_or_insert_with(|| std::sync::Arc::new(()))
-                .clone(),
-            revision: self.revision_counter,
-            geometry_epoch: self.evaluation_epoch,
+            source:           self.fixed_window_source.get_or_insert_with(|| std::sync::Arc::new(())).clone(),
+            revision:         self.revision_counter,
+            geometry_epoch:   self.evaluation_epoch,
             topology_version: self.topology.topology_version(),
         })
     }
 
     /// Reuse an existing realization only when this substrate's own window
     /// calculation yields the same range with unchanged layout inputs.
-    pub(crate) fn scroll_within_fixed_window(
-        &mut self,
-        offset: f64,
-        realized: std::ops::Range<usize>,
-        stamp: &mut FixedWindowStamp,
-    ) -> bool {
+    pub(crate) fn scroll_within_fixed_window(&mut self, offset: f64, realized: std::ops::Range<usize>, stamp: &mut FixedWindowStamp) -> bool {
         if stamp.revision != self.revision_counter
             || stamp.geometry_epoch != self.evaluation_epoch
             || stamp.topology_version != self.topology.topology_version()
@@ -614,20 +599,15 @@ impl HierarchicalTabularSubstrate {
         // row_count is node_count; HTS forbids RowHeights/tree divergence by invariant.
         let row_count = self.topology.node_count();
         let no_sort = |_: &mut [usize]| {};
-        self.topology
-            .ensure_sorted_order(row_count, None, false, &no_sort);
+        self.topology.ensure_sorted_order(row_count, None, false, &no_sort);
 
         // Phase 2: Compute visible range via virtualization.
         let sorted = self.topology.sorted_indices();
         let stamp = self.topology.topology_version();
         let viewport_bottom = self.scroll_y + self.viewport_height as f64;
-        let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            self.scroll_y,
-            viewport_bottom,
-            &self.row_heights,
-            sorted,
-            stamp,
-        );
+        let (first, last, y_offset) = self
+            .virtualization
+            .compute_visible_range(self.scroll_y, viewport_bottom, &self.row_heights, sorted, stamp);
 
         // Phase 3: Build visible row entries.
         let mut rows = Vec::with_capacity(last - first);
@@ -673,8 +653,7 @@ impl HierarchicalTabularSubstrate {
         // Phase 1: Ensure topology is current (SINGLE evaluation).
         let row_count = self.topology.node_count();
         let no_sort = |_: &mut [usize]| {};
-        self.topology
-            .ensure_sorted_order(row_count, None, false, &no_sort);
+        self.topology.ensure_sorted_order(row_count, None, false, &no_sort);
 
         // Read total BEFORE windowing.
         let sorted = self.topology.sorted_indices();
@@ -683,13 +662,9 @@ impl HierarchicalTabularSubstrate {
         // Phase 2: Compute visible range via virtualization.
         let stamp = self.topology.topology_version();
         let viewport_bottom = self.scroll_y + self.viewport_height as f64;
-        let (first, last, _y_offset) = self.virtualization.compute_visible_range(
-            self.scroll_y,
-            viewport_bottom,
-            &self.row_heights,
-            sorted,
-            stamp,
-        );
+        let (first, last, _y_offset) = self
+            .virtualization
+            .compute_visible_range(self.scroll_y, viewport_bottom, &self.row_heights, sorted, stamp);
 
         // Phase 3: Build visible row entries.
         let mut result = Vec::with_capacity(last - first);
@@ -717,16 +692,8 @@ impl HierarchicalTabularSubstrate {
     /// trigger topology rebuild.
     pub fn resolve_geometry(&mut self, available_width: f32, scale_factor: f32) {
         self.evaluation_epoch += 1;
-        if self
-            .geometry
-            .needs_resolve(&self.column_model, available_width, scale_factor)
-        {
-            self.geometry.resolve(
-                &self.column_model,
-                available_width,
-                self.evaluation_epoch,
-                scale_factor,
-            );
+        if self.geometry.needs_resolve(&self.column_model, available_width, scale_factor) {
+            self.geometry.resolve(&self.column_model, available_width, self.evaluation_epoch, scale_factor);
         } else {
             self.geometry.stamp_epoch(self.evaluation_epoch);
         }
@@ -840,10 +807,7 @@ impl HierarchicalTabularSubstrate {
     #[cold]
     #[inline(never)]
     fn row_count_invariant_fail(node_count: usize, row_len: usize, has_fixed_height: bool) -> ! {
-        panic!(
-            "INVARIANT-HTS-ROW-COUNT: node_count={}, row_heights.len()={}, fixed_height={}",
-            node_count, row_len, has_fixed_height
-        );
+        panic!("INVARIANT-HTS-ROW-COUNT: node_count={}, row_heights.len()={}, fixed_height={}", node_count, row_len, has_fixed_height);
     }
 
     // =========================================================================
@@ -907,9 +871,6 @@ impl OrderedIndex<u64> for HierarchicalTabularSubstrate {
         // O(1) HashMap lookup: node_id → physical row_index
         let physical = self.topology.index_for_id(key)?;
         // O(n) linear scan: find sorted position of physical row_index
-        self.topology
-            .sorted_indices()
-            .iter()
-            .position(|&idx| idx == physical)
+        self.topology.sorted_indices().iter().position(|&idx| idx == physical)
     }
 }

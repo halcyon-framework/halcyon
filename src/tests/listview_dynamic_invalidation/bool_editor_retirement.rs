@@ -1,44 +1,43 @@
 use super::*;
-use crate::core::app::app_root_overlay_input_tests::dispatch_physical_raw;
-use crate::core::app::{AppContext, AppRoot};
-use crate::core::event::{
-    InteractionDomains, PointerDevice, RawButtonState, RawInputEvent, WindowId,
-};
-use crate::core::event_router::EventRouter;
-use crate::core::input_fusion::InputFusion;
-use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::checkbox::Checkbox;
-use crate::widgets::property_editor::{
-    PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
-};
-use crate::widgets::tabular_view::data_adapter::{
-    OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest,
+use crate::{
+    core::{
+        app::{AppContext, AppRoot, app_root_overlay_input_tests::dispatch_physical_raw},
+        event::{InteractionDomains, PointerDevice, RawButtonState, RawInputEvent, WindowId},
+        event_router::EventRouter,
+        input_fusion::InputFusion,
+    },
+    engines::cell_source::{Cell, CellSource, PropertyValue},
+    utils::id::TreeWidgetId,
+    widgets::{
+        checkbox::Checkbox,
+        property_editor::{PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind},
+        tabular_view::data_adapter::{OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest},
+    },
 };
 use std::time::Instant;
 
 const BOOL_COLUMN: ColumnId = ColumnId::from_raw(1);
 
 struct BoolRows {
-    rows: Vec<(RowId, bool)>,
-    extent: Extent,
-    ready: bool,
+    rows:             Vec<(RowId, bool)>,
+    extent:           Extent,
+    ready:            bool,
     remove_on_commit: bool,
-    revision: u64,
-    events: Vec<DataInvalidationEvent>,
-    commits: Vec<(RowId, bool)>,
+    revision:         u64,
+    events:           Vec<DataInvalidationEvent>,
+    commits:          Vec<(RowId, bool)>,
 }
 
 impl BoolRows {
     fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
-            rows: vec![(RowId::from_raw(11), false), (RowId::from_raw(24), true)],
-            extent: Extent::Exact(2),
-            ready: true,
+            rows:             vec![(RowId::from_raw(11), false), (RowId::from_raw(24), true)],
+            extent:           Extent::Exact(2),
+            ready:            true,
             remove_on_commit: false,
-            revision: 1,
-            events: Vec::new(),
-            commits: Vec::new(),
+            revision:         1,
+            events:           Vec::new(),
+            commits:          Vec::new(),
         }))
     }
 
@@ -74,14 +73,8 @@ impl DataSource for BoolSource {
         assert_eq!(request.revision, OrderRevision(state.revision));
         ValueState::Ready(OrderWindow {
             revision: request.revision,
-            start: request.start,
-            row_ids: state
-                .rows
-                .iter()
-                .skip(request.start)
-                .take(request.length)
-                .map(|(id, _)| *id)
-                .collect(),
+            start:    request.start,
+            row_ids:  state.rows.iter().skip(request.start).take(request.length).map(|(id, _)| *id).collect(),
         })
     }
 
@@ -132,7 +125,7 @@ impl DataSource for BoolSource {
 }
 
 struct BoolProperties {
-    state: Rc<RefCell<BoolRows>>,
+    state:  Rc<RefCell<BoolRows>>,
     column: ColumnId,
 }
 
@@ -152,11 +145,7 @@ impl CellSource for BoolProperties {
         let PropertyValue::Bool(value) = value else {
             return false;
         };
-        BoolSource(Rc::clone(&self.state)).commit_cell(
-            RowId::from_raw(row),
-            column,
-            CellValue::Bool(value),
-        )
+        BoolSource(Rc::clone(&self.state)).commit_cell(RowId::from_raw(row), column, CellValue::Bool(value))
     }
     fn revision(&self) -> u64 {
         self.state.borrow().revision
@@ -170,25 +159,25 @@ impl PropertyDataSource for BoolProperties {
             .rows
             .iter()
             .map(|(id, _)| PropertyNode {
-                node_id: id.raw(),
-                label: format!("Row {}", id.raw()),
+                node_id:   id.raw(),
+                label:     format!("Row {}", id.raw()),
                 parent_id: None,
-                kind: PropertyNodeKind::Data,
+                kind:      PropertyNodeKind::Data,
             })
             .collect()
     }
 }
 
 struct BoolFixture {
-    tree: WidgetTree,
-    root: NodeId,
-    body: NodeId,
+    tree:     WidgetTree,
+    root:     NodeId,
+    body:     NodeId,
     retained: RetainedSceneTestHarness,
-    text: FontManagerTextEngine,
-    router: EventRouter,
-    domains: InteractionDomains,
-    fusion: InputFusion,
-    app: AppRoot,
+    text:     FontManagerTextEngine,
+    router:   EventRouter,
+    domains:  InteractionDomains,
+    fusion:   InputFusion,
+    app:      AppRoot,
 }
 
 #[test]
@@ -202,16 +191,21 @@ fn listview_full_cell_bool_keeps_natural_mark_and_uses_entire_allocation() {
         let scroll = list.take_body_scroll_area();
         let body = list.create_body_widget();
         let mut fixture = BoolFixture::mount(Box::new(list), scroll, Box::new(body));
-        let editor = fixture
-            .editors()
-            .into_iter()
-            .find(|(row, _, _)| *row == 11)
-            .unwrap();
+        let editor = fixture.editors().into_iter().find(|(row, _, _)| *row == 11).unwrap();
         let rect = fixture.tree.get_rect(editor.1).unwrap();
         assert_eq!(rect.x, 0.0);
         assert_eq!(rect.width, width);
-        let core = fixture.tree.node(fixture.root).unwrap().widget.as_any()
-            .downcast_ref::<ListView<BoolSource>>().unwrap().test_core_weak().upgrade().unwrap();
+        let core = fixture
+            .tree
+            .node(fixture.root)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ListView<BoolSource>>()
+            .unwrap()
+            .test_core_weak()
+            .upgrade()
+            .unwrap();
         assert_eq!(rect.height, core.borrow().item_height);
         assert!(rect.right() <= width);
         let bounds = fixture.tree.get_absolute_paint_rect(editor.1).unwrap();
@@ -226,15 +220,7 @@ fn listview_full_cell_bool_keeps_natural_mark_and_uses_entire_allocation() {
         fixture.button(Point::new(bounds.right() + 3.0, point.y), false);
         fixture.frame();
         assert_eq!(state.borrow().commits.len(), 1, "drag-out release must cancel");
-        assert_eq!(
-            fixture
-                .editors()
-                .into_iter()
-                .find(|(row, _, _)| *row == 11)
-                .unwrap()
-                .1,
-            editor.1
-        );
+        assert_eq!(fixture.editors().into_iter().find(|(row, _, _)| *row == 11).unwrap().1, editor.1);
     }
 }
 
@@ -302,17 +288,11 @@ impl BoolFixture {
     }
 
     fn frame(&mut self) -> RetainedSceneTestFrame {
-        let frame = self.retained.frame(
-            &mut self.tree,
-            self.root,
-            Constraints::tight(Size::new(320.0, 192.0)),
-            &Theme::light(),
-            &mut self.text,
-            &builtin_registry(),
-        );
+        let frame =
+            self.retained
+                .frame(&mut self.tree, self.root, Constraints::tight(Size::new(320.0, 192.0)), &Theme::light(), &mut self.text, &builtin_registry());
         let removed = self.tree.drain_pending_removals();
-        self.router
-            .on_widgets_destroyed(&removed, self.domains.primary_state_mut());
+        self.router.on_widgets_destroyed(&removed, self.domains.primary_state_mut());
         frame
     }
 
@@ -336,15 +316,11 @@ impl BoolFixture {
             &mut self.text,
             RawInputEvent::PointerButton {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
-                state: if down {
-                    RawButtonState::Pressed
-                } else {
-                    RawButtonState::Released
-                },
-                position: point,
+                time:      Instant::now(),
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
+                state:     if down { RawButtonState::Pressed } else { RawButtonState::Released },
+                position:  point,
             },
         );
     }
@@ -352,14 +328,7 @@ impl BoolFixture {
     fn measure_empty(&mut self) {
         let _authority = LayoutAuthorityGuard::enter();
         test_begin_frame_layout_tracking();
-        layout_tree(
-            &mut self.tree,
-            self.root,
-            Constraints::tight(Size::new(320.0, 0.0)),
-            &Theme::light(),
-            &mut self.text,
-            None,
-        );
+        layout_tree(&mut self.tree, self.root, Constraints::tight(Size::new(320.0, 0.0)), &Theme::light(), &mut self.text, None);
     }
 
     fn assert_retired(&self, old: &[(u64, NodeId, TreeWidgetId)], point: Point) {
@@ -367,24 +336,10 @@ impl BoolFixture {
         for (_, node, owner) in old {
             assert!(self.tree.node(*node).is_none());
             assert!(self.tree.find_by_id(*owner).is_none());
-            assert!(
-                self.retained.local_fragment(*owner).is_none(),
-                "old paint retained"
-            );
-            assert_ne!(
-                self.tree
-                    .hit_test(point.x, point.y)
-                    .map(|hit| hit.widget_id),
-                Some(*owner)
-            );
+            assert!(self.retained.local_fragment(*owner).is_none(), "old paint retained");
+            assert_ne!(self.tree.hit_test(point.x, point.y).map(|hit| hit.widget_id), Some(*owner));
         }
-        assert!(
-            !self
-                .domains
-                .primary_state()
-                .pointer_capture_manager
-                .is_captured(PointerId::MOUSE)
-        );
+        assert!(!self.domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE));
     }
 }
 
@@ -392,30 +347,13 @@ impl BoolFixture {
 fn listview_confirmed_empty_order_retires_bool_editors() {
     let state = BoolRows::new();
     let mut fixture = BoolFixture::list(Rc::clone(&state));
-    for extent in [
-        Extent::Exact(0),
-        Extent::UpperBound(0),
-        Extent::Bounded { lower: 0, upper: 0 },
-    ] {
+    for extent in [Extent::Exact(0), Extent::UpperBound(0), Extent::Bounded { lower: 0, upper: 0 }] {
         let old = fixture.editors();
         assert_eq!(old.len(), 2);
         let point = fixture.point(old[0].1);
-        assert!(
-            !fixture
-                .retained
-                .local_fragment(old[0].2)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(!fixture.retained.local_fragment(old[0].2).unwrap().is_empty());
         fixture.button(point, true);
-        assert_eq!(
-            fixture
-                .domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(old[0].2)
-        );
+        assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(old[0].2));
 
         state.borrow_mut().replace(Vec::new(), extent);
         fixture.invalidate();
@@ -423,28 +361,17 @@ fn listview_confirmed_empty_order_retires_bool_editors() {
         assert!(first.scene_built && first.visual_changed);
         fixture.assert_retired(&old, point);
         fixture.button(point, false);
-        assert!(
-            state.borrow().commits.is_empty(),
-            "release committed a retired row"
-        );
+        assert!(state.borrow().commits.is_empty(), "release committed a retired row");
         fixture.invalidate();
         fixture.frame();
         fixture.assert_retired(&old, point);
 
-        state.borrow_mut().replace(
-            vec![(RowId::from_raw(11), false), (RowId::from_raw(24), true)],
-            Extent::Exact(2),
-        );
+        state
+            .borrow_mut()
+            .replace(vec![(RowId::from_raw(11), false), (RowId::from_raw(24), true)], Extent::Exact(2));
         fixture.invalidate();
         fixture.frame();
-        assert_eq!(
-            fixture
-                .editors()
-                .iter()
-                .map(|(row, _, _)| *row)
-                .collect::<Vec<_>>(),
-            [11, 24]
-        );
+        assert_eq!(fixture.editors().iter().map(|(row, _, _)| *row).collect::<Vec<_>>(), [11, 24]);
         let editors = fixture.editors();
         for (index, expected) in [false, true].into_iter().enumerate() {
             assert_eq!(
@@ -462,9 +389,7 @@ fn listview_confirmed_empty_order_retires_bool_editors() {
         }
     }
 
-    state
-        .borrow_mut()
-        .replace(vec![(RowId::from_raw(11), false)], Extent::Exact(1));
+    state.borrow_mut().replace(vec![(RowId::from_raw(11), false)], Extent::Exact(1));
     state.borrow_mut().remove_on_commit = true;
     fixture.invalidate();
     fixture.frame();
@@ -487,14 +412,7 @@ fn listview_transient_empty_window_preserves_bool_editor_capture() {
     fixture.button(point, true);
     fixture.measure_empty();
     assert_eq!(fixture.editors(), old);
-    assert_eq!(
-        fixture
-            .domains
-            .primary_state()
-            .pointer_capture_manager
-            .current_capture(PointerId::MOUSE),
-        Some(old[0].2)
-    );
+    assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(old[0].2));
     fixture.invalidate();
     fixture.frame();
     fixture.button(point, false);
@@ -505,11 +423,7 @@ fn listview_transient_empty_window_preserves_bool_editor_capture() {
     state.borrow_mut().replace(rows, Extent::Exact(2));
     fixture.invalidate();
     fixture.frame();
-    assert_eq!(
-        fixture.editors(),
-        old,
-        "non-Ready window retired eligible owners"
-    );
+    assert_eq!(fixture.editors(), old, "non-Ready window retired eligible owners");
 
     for extent in [
         Extent::LowerBound(0),
@@ -521,25 +435,15 @@ fn listview_transient_empty_window_preserves_bool_editor_capture() {
         state.borrow_mut().replace(rows, extent);
         fixture.invalidate();
         fixture.frame();
-        assert_eq!(
-            fixture.editors(),
-            old,
-            "unproven zero retired eligible owners"
-        );
+        assert_eq!(fixture.editors(), old, "unproven zero retired eligible owners");
     }
 
     state.borrow_mut().ready = true;
-    state
-        .borrow_mut()
-        .replace(vec![(RowId::from_raw(24), true)], Extent::Exact(1));
+    state.borrow_mut().replace(vec![(RowId::from_raw(24), true)], Extent::Exact(1));
     fixture.invalidate();
     fixture.frame();
     let current = fixture.editors();
-    assert_eq!(
-        current,
-        vec![old[1]],
-        "subset did not reuse the still-eligible editor"
-    );
+    assert_eq!(current, vec![old[1]], "subset did not reuse the still-eligible editor");
     assert!(fixture.tree.find_by_id(old[0].2).is_none());
 }
 
@@ -553,14 +457,7 @@ fn property_editor_confirmed_empty_topology_retires_bool_editors() {
     fixture.button(point, true);
     fixture.measure_empty();
     assert_eq!(fixture.editors(), old);
-    assert_eq!(
-        fixture
-            .domains
-            .primary_state()
-            .pointer_capture_manager
-            .current_capture(PointerId::MOUSE),
-        Some(old[0].2)
-    );
+    assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(old[0].2));
     fixture.invalidate();
     fixture.frame();
     fixture.button(point, false);
@@ -573,9 +470,7 @@ fn property_editor_confirmed_empty_topology_retires_bool_editors() {
     fixture.invalidate();
     fixture.frame();
     fixture.assert_retired(&old, point);
-    state
-        .borrow_mut()
-        .replace(vec![(RowId::from_raw(24), false)], Extent::Exact(1));
+    state.borrow_mut().replace(vec![(RowId::from_raw(24), false)], Extent::Exact(1));
     fixture.invalidate();
     fixture.frame();
     let current = fixture.editors();

@@ -10,17 +10,22 @@
 //! - Rounded clip coverage on image quads
 //! - unregister_image() behavior (INV-IMG-005: debug panic / release skip)
 
-use halcyon::compositor::{Compositor, SceneKey};
-use halcyon::core::math::RectF;
-use halcyon::core::scene::{Color, RoundedCorners, SceneBuilder};
-use halcyon::renderer::DrawPlanBuilder;
-use halcyon::renderer::wgpu_renderer::WgpuRenderer;
-use halcyon::winit;
+use halcyon::{
+    compositor::{Compositor, SceneKey},
+    core::{
+        math::RectF,
+        scene::{Color, RoundedCorners, SceneBuilder},
+    },
+    renderer::{DrawPlanBuilder, wgpu_renderer::WgpuRenderer},
+    winit,
+};
 use std::sync::Arc;
-use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::{
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, EventLoop},
+    window::{Window, WindowAttributes, WindowId},
+};
 
 const WIDTH: u32 = 600;
 const HEIGHT: u32 = 400;
@@ -44,11 +49,11 @@ struct ImageDemoApp {
 }
 
 struct DemoState {
-    window: Arc<Window>,
-    renderer: WgpuRenderer,
+    window:            Arc<Window>,
+    renderer:          WgpuRenderer,
     draw_plan_builder: DrawPlanBuilder,
-    compositor: Compositor,
-    surface_id: halcyon::compositor::SurfaceId,
+    compositor:        Compositor,
+    surface_id:        halcyon::compositor::SurfaceId,
 }
 
 /// Generate a 64x64 RGBA8 checkerboard pattern.
@@ -92,12 +97,7 @@ impl ApplicationHandler for ImageDemoApp {
         let mut compositor = Compositor::new(viewport);
         let surface_id = compositor.create_surface(0, viewport, SceneKey::BASE);
         renderer
-            .register_render_target(
-                surface_id,
-                wgpu_surface,
-                (WIDTH, HEIGHT),
-                window.scale_factor() as f32,
-            )
+            .register_render_target(surface_id, wgpu_surface, (WIDTH, HEIGHT), window.scale_factor() as f32)
             .expect("register_render_target failed");
 
         let draw_plan_builder = DrawPlanBuilder::new();
@@ -120,9 +120,7 @@ impl ApplicationHandler for ImageDemoApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.physical_key
-                    == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
-                {
+                if event.physical_key == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape) {
                     event_loop.exit();
                 }
             }
@@ -130,35 +128,16 @@ impl ApplicationHandler for ImageDemoApp {
                 // Build scene
                 let mut builder = SceneBuilder::new();
                 let bg_color = Color::from_srgb(0.12, 0.12, 0.14, 1.0);
-                builder.push_rect(
-                    RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
-                    bg_color,
-                    0,
-                    None,
-                );
+                builder.push_rect(RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32), bg_color, 0, None);
 
                 // Left: Image under rounded clip
                 let clip_rect = RectF::new(40.0, 60.0, 200.0, 200.0);
                 builder.begin_clip(clip_rect, Some(RoundedCorners::uniform(16.0)));
-                builder.push_image(
-                    RectF::new(40.0, 60.0, 200.0, 200.0),
-                    TEX_ID,
-                    RectF::new(0.0, 0.0, 1.0, 1.0),
-                    Color::WHITE,
-                    1,
-                    None,
-                );
+                builder.push_image(RectF::new(40.0, 60.0, 200.0, 200.0), TEX_ID, RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 1, None);
                 builder.end_clip();
 
                 // Right: Image without clip
-                builder.push_image(
-                    RectF::new(320.0, 60.0, 200.0, 200.0),
-                    TEX_ID,
-                    RectF::new(0.0, 0.0, 1.0, 1.0),
-                    Color::WHITE,
-                    1,
-                    None,
-                );
+                builder.push_image(RectF::new(320.0, 60.0, 200.0, 200.0), TEX_ID, RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 1, None);
 
                 let scene = builder.build();
 
@@ -170,13 +149,7 @@ impl ApplicationHandler for ImageDemoApp {
                 let surface_scale_factor = state.renderer.scale_factor(state.surface_id);
                 let draw_plan = state
                     .draw_plan_builder
-                    .build_multi(
-                        &surface_scenes,
-                        surface_stack,
-                        state.renderer.mesh_cache(),
-                        |_| surface_scale_factor,
-                        fc,
-                    )
+                    .build_multi(&surface_scenes, surface_stack, state.renderer.mesh_cache(), |_| surface_scale_factor, fc)
                     .expect("scene must satisfy DrawPlan Build admission");
 
                 match state.renderer.compile_multi(&draw_plan) {
@@ -189,10 +162,7 @@ impl ApplicationHandler for ImageDemoApp {
                     }
                     Ok(halcyon::renderer::RendererCompileOutcome::NoTargets) => {}
                     Ok(halcyon::renderer::RendererCompileOutcome::Pending(identity)) => {
-                        tracing::warn!(
-                            ?identity,
-                            "Compile pending; no frame encoded by this native single-frame driver"
-                        );
+                        tracing::warn!(?identity, "Compile pending; no frame encoded by this native single-frame driver");
                     }
                     Err(e) => eprintln!("compile_multi error: {:?}", e),
                 }

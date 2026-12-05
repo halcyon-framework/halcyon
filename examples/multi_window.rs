@@ -32,18 +32,19 @@
 //! cargo run --release --example multi_window
 //! ```
 
-use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
-use halcyon::core::math::RectF;
-use halcyon::core::resize_settling::ResizeSettlingManager;
-use halcyon::platform::window::Window;
-use halcyon::renderer::DrawPlanBuilder;
-use halcyon::renderer::wgpu_renderer::WgpuRenderer;
-use halcyon::winit;
-use std::collections::HashMap;
-use std::sync::Arc;
-use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
-use winit::event_loop::{ControlFlow, EventLoop};
-use winit::window::WindowId as WinitWindowId;
+use halcyon::{
+    compositor::{Compositor, MultiSurfaceContract, SceneKey},
+    core::{math::RectF, resize_settling::ResizeSettlingManager},
+    platform::window::Window,
+    renderer::{DrawPlanBuilder, wgpu_renderer::WgpuRenderer},
+    winit,
+};
+use std::{collections::HashMap, sync::Arc};
+use winit::{
+    event::{Event as WinitEvent, WindowEvent as WinitWindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    window::WindowId as WinitWindowId,
+};
 
 fn main() {
     println!("=== SPEC-HAL-081B: Multi-Window End-to-End Demo ===");
@@ -82,11 +83,7 @@ fn main() {
     let winit_id2 = window2.id();
 
     // Create renderer (primary surface created here but unused for multi-window)
-    let mut renderer = pollster::block_on(WgpuRenderer::new(
-        window1.clone(),
-        physical_size1.width,
-        physical_size1.height,
-    ));
+    let mut renderer = pollster::block_on(WgpuRenderer::new(window1.clone(), physical_size1.width, physical_size1.height));
 
     // Create wgpu surfaces for BOTH windows via create_surface_for_window
     // Note: Window 1 gets a second surface (the one from new() is unused)
@@ -94,42 +91,22 @@ fn main() {
     let surface2 = renderer.create_surface_for_window(window2.clone());
 
     // Create compositor
-    let viewport1 = RectF::new(
-        0.0,
-        0.0,
-        physical_size1.width as f32 / scale_factor1,
-        physical_size1.height as f32 / scale_factor1,
-    );
+    let viewport1 = RectF::new(0.0, 0.0, physical_size1.width as f32 / scale_factor1, physical_size1.height as f32 / scale_factor1);
     let mut compositor = Compositor::new(viewport1);
 
     // Create compositor surface for Window 1 (SceneKey = 1)
     let surface_id1 = compositor.create_surface(0, viewport1, SceneKey::new(1));
 
     // Create compositor surface for Window 2 (SceneKey = 2)
-    let viewport2 = RectF::new(
-        0.0,
-        0.0,
-        physical_size2.width as f32 / scale_factor2,
-        physical_size2.height as f32 / scale_factor2,
-    );
+    let viewport2 = RectF::new(0.0, 0.0, physical_size2.width as f32 / scale_factor2, physical_size2.height as f32 / scale_factor2);
     let surface_id2 = compositor.create_surface(1, viewport2, SceneKey::new(2));
 
     // Register BOTH windows in multi_targets registry
     renderer
-        .register_render_target(
-            surface_id1,
-            surface1,
-            (physical_size1.width, physical_size1.height),
-            scale_factor1,
-        )
+        .register_render_target(surface_id1, surface1, (physical_size1.width, physical_size1.height), scale_factor1)
         .expect("SPEC-HAL-081B: Failed to register surface 1");
     renderer
-        .register_render_target(
-            surface_id2,
-            surface2,
-            (physical_size2.width, physical_size2.height),
-            scale_factor2,
-        )
+        .register_render_target(surface_id2, surface2, (physical_size2.width, physical_size2.height), scale_factor2)
         .expect("SPEC-HAL-081B: Failed to register surface 2");
 
     // Resize settling manager — coalesces resize events per surface
@@ -138,8 +115,7 @@ fn main() {
     resize_manager.register(surface_id2, (physical_size2.width, physical_size2.height));
 
     // Map winit window ID to surface ID for resize routing
-    let mut winit_to_surface: HashMap<WinitWindowId, halcyon::compositor::SurfaceId> =
-        HashMap::new();
+    let mut winit_to_surface: HashMap<WinitWindowId, halcyon::compositor::SurfaceId> = HashMap::new();
     winit_to_surface.insert(winit_id1, surface_id1);
     winit_to_surface.insert(winit_id2, surface_id2);
 
@@ -194,29 +170,18 @@ fn main() {
                             if size.width > 0 && size.height > 0 {
                                 // Route resize to appropriate surface via resize settling manager
                                 if let Some(&surface_id) = winit_to_surface.get(&window_id) {
-                                    let immediate = resize_manager
-                                        .record_pending(surface_id, (size.width, size.height));
+                                    let immediate = resize_manager.record_pending(surface_id, (size.width, size.height));
 
                                     // If threshold exceeded, apply immediately
                                     if immediate {
-                                        apply_resize(
-                                            surface_id,
-                                            (size.width, size.height),
-                                            &mut renderer,
-                                            &mut compositor,
-                                            &mut resize_manager,
-                                        );
+                                        apply_resize(surface_id, (size.width, size.height), &mut renderer, &mut compositor, &mut resize_manager);
                                     }
                                 }
                             }
                         }
 
                         WinitWindowEvent::KeyboardInput { event, .. } => {
-                            if event.physical_key
-                                == winit::keyboard::PhysicalKey::Code(
-                                    winit::keyboard::KeyCode::Escape,
-                                )
-                            {
+                            if event.physical_key == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape) {
                                 println!("Escape pressed. Exiting.");
                                 elwt.exit();
                             }
@@ -237,24 +202,15 @@ fn main() {
                             // To render UI: create WidgetTree + run_single_frame() per window.
                             let scene = halcyon::core::scene::SceneGraph::new();
                             // SPEC-HAL-163: Create per-surface scene map
-                            let surface_scenes: HashMap<_, _> =
-                                snapshot.iter().map(|s| (s.id, scene.clone())).collect();
+                            let surface_scenes: HashMap<_, _> = snapshot.iter().map(|s| (s.id, scene.clone())).collect();
                             let fc = renderer.frame_counter();
-                            let surface_scale_factors: HashMap<_, _> = snapshot
-                                .iter()
-                                .map(|surface| (surface.id, renderer.scale_factor(surface.id)))
-                                .collect();
+                            let surface_scale_factors: HashMap<_, _> = snapshot.iter().map(|surface| (surface.id, renderer.scale_factor(surface.id))).collect();
                             let draw_plan = draw_plan_builder
                                 .build_multi(
                                     &surface_scenes,
                                     snapshot,
                                     renderer.mesh_cache(),
-                                    |surface_id| {
-                                        surface_scale_factors
-                                            .get(&surface_id)
-                                            .copied()
-                                            .unwrap_or(1.0)
-                                    },
+                                    |surface_id| surface_scale_factors.get(&surface_id).copied().unwrap_or(1.0),
                                     fc,
                                 )
                                 .expect("scene must satisfy DrawPlan Build admission");
@@ -284,8 +240,7 @@ fn main() {
                             // 2. Throttle resizing surface (skip N-1 of N frames)
                             if resize_manager.any_in_progress() {
                                 resize_redraw_counter = resize_redraw_counter.wrapping_add(1);
-                                let should_redraw =
-                                    resize_redraw_counter % RESIZE_REDRAW_DIVISOR == 0;
+                                let should_redraw = resize_redraw_counter % RESIZE_REDRAW_DIVISOR == 0;
                                 if should_redraw {
                                     if window1_open && resize_manager.in_progress(surface_id1) {
                                         window1.request_redraw();
@@ -312,13 +267,7 @@ fn main() {
                 WinitEvent::AboutToWait => {
                     // Apply any pending resizes (settling point)
                     for (surface_id, size) in resize_manager.drain_pending() {
-                        apply_resize(
-                            surface_id,
-                            size,
-                            &mut renderer,
-                            &mut compositor,
-                            &mut resize_manager,
-                        );
+                        apply_resize(surface_id, size, &mut renderer, &mut compositor, &mut resize_manager);
                     }
 
                     // Redraw policy during resize:

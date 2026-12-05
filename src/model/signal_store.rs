@@ -4,8 +4,10 @@
 //! only widgets that subscribed (via `watch()`) are marked dirty. No propagation
 //! graphs, no async, no re-entrancy.
 
-use std::any::Any;
-use std::collections::{HashMap, HashSet};
+use std::{
+    any::Any,
+    collections::{HashMap, HashSet},
+};
 
 use crate::core::widget_tree::NodeId;
 
@@ -17,7 +19,7 @@ pub struct SignalId(u32);
 /// The type parameter ensures type-safe access.
 #[derive(Debug)]
 pub struct SignalHandle<T> {
-    id: SignalId,
+    id:      SignalId,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -31,15 +33,15 @@ impl<T> Copy for SignalHandle<T> {}
 /// Type-erased signal slot.
 struct SignalSlot {
     /// Current value (type-erased)
-    value: Box<dyn Any>,
+    value:       Box<dyn Any>,
     /// Widget nodes subscribed to this signal
     subscribers: HashSet<NodeId>,
 }
 
 /// Reactive signal store. Owns all signals, tracks subscriptions, accumulates dirty nodes.
 pub struct SignalStore {
-    slots: HashMap<SignalId, SignalSlot>,
-    next_id: u32,
+    slots:         HashMap<SignalId, SignalSlot>,
+    next_id:       u32,
     /// Accumulated dirty node IDs from set() calls, to be applied to widget tree.
     pending_dirty: Vec<NodeId>,
 }
@@ -47,8 +49,8 @@ pub struct SignalStore {
 impl SignalStore {
     pub fn new() -> Self {
         Self {
-            slots: HashMap::new(),
-            next_id: 0,
+            slots:         HashMap::new(),
+            next_id:       0,
             pending_dirty: Vec::new(),
         }
     }
@@ -60,7 +62,7 @@ impl SignalStore {
         self.slots.insert(
             id,
             SignalSlot {
-                value: Box::new(initial),
+                value:       Box::new(initial),
                 subscribers: HashSet::new(),
             },
         );
@@ -82,10 +84,7 @@ impl SignalStore {
     /// Set a signal value. If changed (via PartialEq), marks all subscribers dirty.
     pub fn set<T: 'static + Clone + PartialEq>(&mut self, handle: SignalHandle<T>, value: T) {
         let slot = self.slots.get_mut(&handle.id).expect("Signal missing");
-        let current = slot
-            .value
-            .downcast_ref::<T>()
-            .expect("Signal type mismatch");
+        let current = slot.value.downcast_ref::<T>().expect("Signal type mismatch");
         if *current == value {
             return; // No change, no notifications
         }
@@ -100,10 +99,7 @@ impl SignalStore {
     pub fn watch<T: 'static + Clone>(&mut self, handle: SignalHandle<T>, node_id: NodeId) -> T {
         let slot = self.slots.get_mut(&handle.id).expect("Signal missing");
         slot.subscribers.insert(node_id);
-        slot.value
-            .downcast_ref::<T>()
-            .cloned()
-            .expect("Signal type mismatch")
+        slot.value.downcast_ref::<T>().cloned().expect("Signal type mismatch")
     }
 
     /// Take all pending dirty node IDs (clears the list).

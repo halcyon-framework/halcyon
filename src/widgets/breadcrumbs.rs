@@ -24,23 +24,28 @@
 // INV-H2: No per-frame allocation.
 // INV-H3: Invariant supremacy.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners};
-use crate::core::paragraph::TextStyle;
-use crate::core::theme::InsetSurfaceRecipe;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::breadcrumbs::BreadcrumbsSink;
-use crate::model::dropdown_menu::DropdownMenuHandle;
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::platform::font_manager::FontWeight;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::menu_surface::MenuSurfaceOverlay;
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners},
+        paragraph::TextStyle,
+        theme::InsetSurfaceRecipe,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::{
+        breadcrumbs::BreadcrumbsSink,
+        dropdown_menu::DropdownMenuHandle,
+        menu_item::{MenuItem, MenuItemId},
+    },
+    platform::font_manager::FontWeight,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::menu_surface::MenuSurfaceOverlay,
+};
 
 fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurfaceRecipe) {
     let scale = cx.scale_factor;
@@ -56,16 +61,17 @@ fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurface
     }
 
     let radius = 4.0_f32.min(extent * 0.5);
-    cx.scene.push_rounded_rect(
-        RectF::new(left, top, width, height), recipe.edge,
-        RoundedCorners::uniform(radius), LAYER_CONTENT, None,
-    );
+    cx.scene
+        .push_rounded_rect(RectF::new(left, top, width, height), recipe.edge, RoundedCorners::uniform(radius), LAYER_CONTENT, None);
     for (i, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
         let inset = cx.one_px() * (i as f32 + 1.0);
         if extent > 2.0 * inset {
             cx.scene.push_gradient_rect(
                 RectF::new(left + inset, top + inset, width - 2.0 * inset, height - 2.0 * inset),
-                (radius - inset).max(0.0), gradient, LAYER_CONTENT + i as u32 + 1, None,
+                (radius - inset).max(0.0),
+                gradient,
+                LAYER_CONTENT + i as u32 + 1,
+                None,
             );
         }
     }
@@ -79,48 +85,62 @@ pub struct CrumbId(pub u32);
 const SEPARATOR: &str = "\u{203A}"; // › (single right-pointing angle quotation mark)
 
 pub struct Breadcrumbs {
-    id: WidgetInternalId,
+    id:                  WidgetInternalId,
     /// External navigation intent sink. Written on activation, read by caller.
     /// Widget retains zero knowledge of emitted values.
-    sink: BreadcrumbsSink,
+    sink:                BreadcrumbsSink,
     /// Crumb definitions: (id, label, enabled). Owned snapshot, replace-only.
-    crumbs: Vec<(CrumbId, String, bool)>,
+    crumbs:              Vec<(CrumbId, String, bool)>,
     /// Externally provided current crumb. Breadcrumbs do NOT own this.
-    current_crumb: Option<CrumbId>,
+    current_crumb:       Option<CrumbId>,
     /// Keyboard focus index within the crumb list (roving focus).
-    focus_index: usize,
+    focus_index:         usize,
     /// Widget focus state.
-    focused: bool,
+    focused:             bool,
     /// Global disabled state. When true, all input is rejected.
-    disabled: bool,
+    disabled:            bool,
     /// Cached crumb rects from layout (relative to widget origin).
     /// Recomputed only on layout, not per-frame.
-    crumb_rects: Vec<RectF>,
+    crumb_rects:         Vec<RectF>,
     // --- Optional dropdown on current crumb (INV-C3) ---
     /// Dropdown controller (if configured). Persists in caller's state.
     dropdown_controller: Option<DropdownMenuHandle>,
     /// Dropdown selection sink (if configured). Widget bridges selections to BreadcrumbsSink.
-    dropdown_sink: Option<Rc<Cell<Option<MenuItemId>>>>,
+    dropdown_sink:       Option<Rc<Cell<Option<MenuItemId>>>>,
     /// Dropdown items (explicitly provided, never inferred — INV-D2).
-    dropdown_items: Vec<MenuItem>,
+    dropdown_items:      Vec<MenuItem>,
     /// Overlay renderer for dropdown popup (INV-D1: follows SPEC-HAL-218).
-    overlay: MenuSurfaceOverlay,
+    overlay:             MenuSurfaceOverlay,
     /// Cached rect of the current crumb (absolute coords) for anchoring dropdown.
     cached_current_rect: Cell<RectF>,
 }
 
 impl Breadcrumbs {
-    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
-        let Some(controller) = &self.dropdown_controller else { return false; };
-        let index = self.crumbs.iter().position(|(id, _, _)| Some(*id) == self.current_crumb)
+    pub(crate) fn prepare_menu_surface(
+        &self,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+        theme: &crate::core::theme::Theme,
+        owner: RectF,
+        viewport: RectF,
+    ) -> bool {
+        let Some(controller) = &self.dropdown_controller else {
+            return false;
+        };
+        let index = self
+            .crumbs
+            .iter()
+            .position(|(id, _, _)| Some(*id) == self.current_crumb)
             .or_else(|| self.crumbs.len().checked_sub(1));
         let cell = index.and_then(|index| self.crumb_rects.get(index));
         let current = cell.map_or(owner, |cell| RectF::new(owner.x + cell.x, owner.y + cell.y, cell.width, cell.height));
-        self.overlay.prepare(text, theme, controller.borrow().surface(),
-            (current.x, current.bottom()), current.width.max(120.0), owner, viewport)
+        self.overlay
+            .prepare(text, theme, controller.borrow().surface(), (current.x, current.bottom()), current.width.max(120.0), owner, viewport)
     }
-    pub(crate) fn window_menu_open(&self) -> bool { self.dropdown_controller.as_ref().is_some_and(|controller|
-        self.overlay.window_popup_open(controller.borrow().surface())) }
+    pub(crate) fn window_menu_open(&self) -> bool {
+        self.dropdown_controller
+            .as_ref()
+            .is_some_and(|controller| self.overlay.window_popup_open(controller.borrow().surface()))
+    }
 
     pub fn new(sink: BreadcrumbsSink) -> Self {
         Self {
@@ -164,12 +184,7 @@ impl Breadcrumbs {
     /// Enable optional dropdown on current crumb (INV-C3).
     /// Caller creates handle + sink via dropdown_menu_handle().
     /// Breadcrumbs bridges dropdown selections to its own BreadcrumbsSink.
-    pub fn enable_dropdown(
-        &mut self,
-        controller: DropdownMenuHandle,
-        sink: Rc<Cell<Option<MenuItemId>>>,
-        items: Vec<MenuItem>,
-    ) {
+    pub fn enable_dropdown(&mut self, controller: DropdownMenuHandle, sink: Rc<Cell<Option<MenuItemId>>>, items: Vec<MenuItem>) {
         self.dropdown_controller = Some(controller);
         self.dropdown_sink = Some(sink);
         self.dropdown_items = items;
@@ -260,9 +275,7 @@ impl Breadcrumbs {
 
     /// Is the dropdown currently open?
     fn is_dropdown_open(&self) -> bool {
-        self.dropdown_controller
-            .as_ref()
-            .is_some_and(|c| c.borrow().is_open())
+        self.dropdown_controller.as_ref().is_some_and(|c| c.borrow().is_open())
     }
 }
 
@@ -276,16 +289,15 @@ impl WidgetDowncast for Breadcrumbs {
 }
 
 impl Widget for Breadcrumbs {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
-        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let medium = TextStyle {
+            font_size,
+            weight: FontWeight::Medium,
+            ..TextStyle::default()
+        };
         let mechanical = cx.theme.ordinary_breadcrumbs();
 
         self.crumb_rects.clear();
@@ -302,23 +314,19 @@ impl Widget for Breadcrumbs {
 
             let run = cx.text_engine.shape(label, font_size);
             let width = if mechanical {
-                cx.text_engine.shape_styled(label, Some(&medium), font_size)
+                cx.text_engine
+                    .shape_styled(label, Some(&medium), font_size)
                     .map_or(run.width, |medium_run| run.width.max(medium_run.width))
             } else {
                 run.width
             };
             let crumb_width = width + padding_x * 2.0;
-            self.crumb_rects
-                .push(RectF::new(cursor_x, 0.0, crumb_width, height));
+            self.crumb_rects.push(RectF::new(cursor_x, 0.0, crumb_width, height));
             cursor_x += crumb_width;
         }
 
         // INV-E3: Geometry is self-contained.
-        let width = if constraints.max_width.is_finite() {
-            cursor_x.min(constraints.max_width)
-        } else {
-            cursor_x
-        };
+        let width = if constraints.max_width.is_finite() { cursor_x.min(constraints.max_width) } else { cursor_x };
 
         LayoutResult::fit(Size::new(width, height))
     }
@@ -332,22 +340,19 @@ impl Widget for Breadcrumbs {
         let controls = &cx.theme.colors.controls;
         let recipe = cx.theme.breadcrumb_current_recipe();
         let mechanical = recipe.is_some();
-        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let medium = TextStyle {
+            font_size,
+            weight: FontWeight::Medium,
+            ..TextStyle::default()
+        };
 
         // INV-E3: Clip to widget bounds (overflow = clip).
         cx.scene.begin_clip(rect, None);
 
         let separator_run = cx.text_engine.shape(SEPARATOR, font_size);
 
-        for (i, ((id, label, enabled), crumb_rect)) in
-            self.crumbs.iter().zip(self.crumb_rects.iter()).enumerate()
-        {
-            let abs_rect = RectF::new(
-                rect.x + crumb_rect.x,
-                rect.y + crumb_rect.y,
-                crumb_rect.width,
-                crumb_rect.height,
-            );
+        for (i, ((id, label, enabled), crumb_rect)) in self.crumbs.iter().zip(self.crumb_rects.iter()).enumerate() {
+            let abs_rect = RectF::new(rect.x + crumb_rect.x, rect.y + crumb_rect.y, crumb_rect.width, crumb_rect.height);
 
             // Separator between crumbs (painted in the gap before this crumb)
             if i > 0 {
@@ -356,15 +361,8 @@ impl Widget for Breadcrumbs {
                 let gap_end = abs_rect.x;
                 let sep_x = gap_start + (gap_end - gap_start - separator_run.width) / 2.0;
                 let sep_y = abs_rect.y + (abs_rect.height - separator_run.height) / 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &separator_run,
-                    sep_x,
-                    sep_y,
-                    cx.theme.colors.typography.muted,
-                    vec![],
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene
+                    .push_text_with_backgrounds(&separator_run, sep_x, sep_y, cx.theme.colors.typography.muted, vec![], LAYER_CONTENT + 1, None);
             }
 
             let is_current = self.is_current(*id);
@@ -397,15 +395,8 @@ impl Widget for Breadcrumbs {
                 }
             }
             let text_x = abs_rect.x + (abs_rect.width - run.width) * 0.5;
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                text_x,
-                text_y,
-                text_color,
-                vec![],
-                LAYER_CONTENT + if mechanical { 3 } else { 1 },
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], LAYER_CONTENT + if mechanical { 3 } else { 1 }, None);
 
             let focus_target = if mechanical {
                 !self.disabled && *enabled && (!is_current || self.has_dropdown())
@@ -413,13 +404,8 @@ impl Widget for Breadcrumbs {
                 !is_current
             };
             if self.focused && i == self.focus_index && focus_target {
-                cx.scene.push_border_rect(
-                    abs_rect,
-                    cx.theme.colors.borders.strong.with_alpha(0.35),
-                    cx.one_px(),
-                    LAYER_FOCUS + u32::from(mechanical),
-                    None,
-                );
+                cx.scene
+                    .push_border_rect(abs_rect, cx.theme.colors.borders.strong.with_alpha(0.35), cx.one_px(), LAYER_FOCUS + u32::from(mechanical), None);
             }
         }
 
@@ -436,15 +422,8 @@ impl Widget for Breadcrumbs {
             // Anchor dropdown below current crumb
             let current_rect = self.cached_current_rect.get();
             let min_width = current_rect.width.max(120.0);
-            self.overlay.paint(
-                cx,
-                ctrl.surface(),
-                (current_rect.x, current_rect.y + current_rect.height),
-                min_width,
-                tree_widget_id,
-                Some(rect),
-                rect,
-            );
+            self.overlay
+                .paint(cx, ctrl.surface(), (current_rect.x, current_rect.y + current_rect.height), min_width, tree_widget_id, Some(rect), rect);
         }
     }
 
@@ -465,7 +444,9 @@ impl Widget for Breadcrumbs {
                 let mut ctrl = controller.borrow_mut();
                 let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, true);
                 if let Some(consumed) = reply {
-                    if changed { cx.invalidate_paint(); }
+                    if changed {
+                        cx.invalidate_paint();
+                    }
                     drop(ctrl);
                     // Bridge dropdown selection to BreadcrumbsSink (INV-D3: no breadcrumb state mutation)
                     self.bridge_dropdown_selection();
@@ -479,11 +460,7 @@ impl Widget for Breadcrumbs {
                 if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
                     let (lx, ly) = pe.local_pos;
                     for (i, crumb_rect) in self.crumb_rects.iter().enumerate() {
-                        if lx >= crumb_rect.x
-                            && lx < crumb_rect.x + crumb_rect.width
-                            && ly >= crumb_rect.y
-                            && ly < crumb_rect.y + crumb_rect.height
-                        {
+                        if lx >= crumb_rect.x && lx < crumb_rect.x + crumb_rect.width && ly >= crumb_rect.y && ly < crumb_rect.y + crumb_rect.height {
                             self.focus_index = i;
                             self.activate_crumb(i);
                             cx.request_continuous_frames();

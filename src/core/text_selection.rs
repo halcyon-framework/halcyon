@@ -13,9 +13,11 @@
 // FORBID-315-1: No text mutation.
 // FORBID-315-2: No cursor rendering.
 
-use crate::core::editing::Selection;
-use crate::core::paint::{Color, TextBackgroundSpan};
-use crate::core::text_engine::GlyphRun;
+use crate::core::{
+    editing::Selection,
+    paint::{Color, TextBackgroundSpan},
+    text_engine::GlyphRun,
+};
 
 // =============================================================================
 // Policy
@@ -62,10 +64,7 @@ enum SelectionDrag {
     /// Word-level drag (double-click + drag).
     /// Stores the anchor word boundaries so drag expansion
     /// always includes the original double-clicked word.
-    Word {
-        anchor_start: usize,
-        anchor_end: usize,
-    },
+    Word { anchor_start: usize, anchor_end: usize },
     /// Line-level drag (triple-click + drag). Selects all text.
     Line,
 }
@@ -147,14 +146,7 @@ impl ReadOnlyTextSelection {
     /// `modifier_held`: true if the modifier key for OnModifier policy is held.
     ///
     /// Returns true if the gesture was accepted.
-    pub fn pointer_down(
-        &mut self,
-        byte_offset: usize,
-        click_count: u32,
-        shift: bool,
-        in_capture: bool,
-        modifier_held: bool,
-    ) -> bool {
+    pub fn pointer_down(&mut self, byte_offset: usize, click_count: u32, shift: bool, in_capture: bool, modifier_held: bool) -> bool {
         if !self.is_allowed(in_capture, modifier_held) {
             return false;
         }
@@ -179,7 +171,7 @@ impl ReadOnlyTextSelection {
                 self.selection.head = we;
                 self.drag = SelectionDrag::Word {
                     anchor_start: ws,
-                    anchor_end: we,
+                    anchor_end:   we,
                 };
             }
             _ => {
@@ -203,10 +195,7 @@ impl ReadOnlyTextSelection {
             SelectionDrag::Character => {
                 self.selection.extend_to(offset);
             }
-            SelectionDrag::Word {
-                anchor_start,
-                anchor_end,
-            } => {
+            SelectionDrag::Word { anchor_start, anchor_end } => {
                 // Word-level drag: always include the anchor word.
                 let (ws, we) = find_word_boundaries(&self.text, offset);
                 if offset < anchor_start {
@@ -247,12 +236,7 @@ impl ReadOnlyTextSelection {
 
     /// HAL390 §16: the deferred owner restores an exact logical interval,
     /// without gestures, clamping, geometry or capture authority.
-    pub(crate) fn restore_markdown_read_handoff(
-        &mut self,
-        text: &str,
-        anchor: usize,
-        head: usize,
-    ) -> bool {
+    pub(crate) fn restore_markdown_read_handoff(&mut self, text: &str, anchor: usize, head: usize) -> bool {
         if self.text != text || !text.is_char_boundary(anchor) || !text.is_char_boundary(head) {
             return false;
         }
@@ -296,11 +280,7 @@ impl ReadOnlyTextSelection {
     /// Copy selected text to clipboard. Returns the selected string
     /// or None if selection is empty.
     pub fn copy_to_clipboard(&self) -> Option<String> {
-        if self.selection.is_empty() {
-            None
-        } else {
-            Some(self.selected_text().to_string())
-        }
+        if self.selection.is_empty() { None } else { Some(self.selected_text().to_string()) }
     }
 
     // =========================================================================
@@ -335,18 +315,13 @@ pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
     if !run.clusters.is_empty() {
         let mut best = (f32::INFINITY, 0);
         for cluster in &run.clusters {
-            let (leading, trailing) =
-                if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
-                    (cluster.source.start, cluster.source.end)
-                } else {
-                    (cluster.source.end, cluster.source.start)
-                };
+            let (leading, trailing) = if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
+                (cluster.source.start, cluster.source.end)
+            } else {
+                (cluster.source.end, cluster.source.start)
+            };
             if target_x >= cluster.x_start && target_x <= cluster.x_end {
-                return if target_x < (cluster.x_start + cluster.x_end) * 0.5 {
-                    leading
-                } else {
-                    trailing
-                };
+                return if target_x < (cluster.x_start + cluster.x_end) * 0.5 { leading } else { trailing };
             }
             for (x, offset) in [(cluster.x_start, leading), (cluster.x_end, trailing)] {
                 let distance = (target_x - x).abs();
@@ -364,10 +339,7 @@ pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
     for (glyph_idx, glyph) in run.glyphs.iter().enumerate() {
         let mid = x + glyph.advance / 2.0;
         if target_x < mid {
-            return char_byte_offsets
-                .get(glyph_idx)
-                .copied()
-                .unwrap_or(text.len());
+            return char_byte_offsets.get(glyph_idx).copied().unwrap_or(text.len());
         }
         x += glyph.advance;
     }
@@ -396,11 +368,7 @@ pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
                 cluster.x_end
             };
         }
-        if let Some(cluster) = run
-            .clusters
-            .iter()
-            .find(|cluster| cluster.source.end == offset)
-        {
+        if let Some(cluster) = run.clusters.iter().find(|cluster| cluster.source.end == offset) {
             return if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
                 cluster.x_end
             } else {
@@ -438,37 +406,19 @@ pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
 /// `line_height`: height of the highlight rect.
 /// `y_offset`: vertical offset from the text origin (0.0 for single-line).
 /// `color`: highlight background color.
-pub fn selection_spans(
-    run: &GlyphRun,
-    start: usize,
-    end: usize,
-    line_height: f32,
-    y_offset: f32,
-    color: Color,
-) -> Vec<TextBackgroundSpan> {
+pub fn selection_spans(run: &GlyphRun, start: usize, end: usize, line_height: f32, y_offset: f32, color: Color) -> Vec<TextBackgroundSpan> {
     if start >= end {
         return Vec::new();
     }
     if !run.clusters.is_empty() {
         let mut spans: Vec<TextBackgroundSpan> = Vec::new();
-        for cluster in run
-            .clusters
-            .iter()
-            .filter(|cluster| cluster.source.start < end && start < cluster.source.end)
-        {
+        for cluster in run.clusters.iter().filter(|cluster| cluster.source.start < end && start < cluster.source.end) {
             if cluster.x_end <= cluster.x_start {
                 continue;
             }
             if let Some(span) = spans.last_mut() {
                 let previous_end = span.x_offset + span.width;
-                if cluster.x_start
-                    <= previous_end
-                        + run
-                            .binding
-                            .as_ref()
-                            .map_or(0.0, |binding| binding.cluster_gap().value())
-                        + 0.001
-                {
+                if cluster.x_start <= previous_end + run.binding.as_ref().map_or(0.0, |binding| binding.cluster_gap().value()) + 0.001 {
                     span.width = cluster.x_end - span.x_offset;
                     continue;
                 }
@@ -521,10 +471,7 @@ pub fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
         return (0, 0);
     }
 
-    let char_idx = chars
-        .iter()
-        .rposition(|&(i, _)| i <= byte_offset)
-        .unwrap_or(0);
+    let char_idx = chars.iter().rposition(|&(i, _)| i <= byte_offset).unwrap_or(0);
 
     let classify = |ch: char| -> u8 {
         if ch.is_whitespace() {
@@ -549,11 +496,7 @@ pub fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
     }
 
     let start = chars[left].0;
-    let end = if right + 1 < chars.len() {
-        chars[right + 1].0
-    } else {
-        text.len()
-    };
+    let end = if right + 1 < chars.len() { chars[right + 1].0 } else { text.len() };
 
     (start, end)
 }
@@ -572,46 +515,18 @@ mod tests {
         use crate::core::text_engine::TextEngine;
         let mut fonts = crate::platform::font_manager::FontManager::new();
         let font_id = fonts
-            .load_font_memory(
-                std::sync::Arc::new(
-                    std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf").unwrap(),
-                ),
-                None,
-            )
+            .load_font_memory(std::sync::Arc::new(std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf").unwrap()), None)
             .unwrap();
-        let mut engine =
-            crate::platform::font_manager_text_engine::FontManagerTextEngine::with_face_catalog(
-                fonts.face_catalog(),
-                font_id,
-            )
-            .unwrap();
-        let style = crate::core::paragraph::TextStyle::default()
-            .with_size(24.0)
-            .with_cluster_gap(4.0)
-            .unwrap();
+        let mut engine = crate::platform::font_manager_text_engine::FontManagerTextEngine::with_face_catalog(fonts.face_catalog(), font_id).unwrap();
+        let style = crate::core::paragraph::TextStyle::default().with_size(24.0).with_cluster_gap(4.0).unwrap();
         for text in ["ffi e\u{301} Привет", "office", "e\u{301}x"] {
             let run = engine.shape_styled(text, Some(&style), 13.0).unwrap();
-            assert!(
-                run.clusters
-                    .iter()
-                    .any(|cluster| text[cluster.source.clone()].chars().count() > 1)
-            );
+            assert!(run.clusters.iter().any(|cluster| text[cluster.source.clone()].chars().count() > 1));
             for cluster in &run.clusters {
                 let middle = (cluster.x_start + cluster.x_end) * 0.5;
-                assert_eq!(
-                    hit_test_run(&run, middle),
-                    cluster.source.end,
-                    "midpoint chooses visual trailing edge"
-                );
+                assert_eq!(hit_test_run(&run, middle), cluster.source.end, "midpoint chooses visual trailing edge");
                 assert_eq!(hit_test_run(&run, cluster.x_start), cluster.source.start);
-                let spans = selection_spans(
-                    &run,
-                    cluster.source.start,
-                    cluster.source.start + 1,
-                    run.height,
-                    0.0,
-                    Color::WHITE,
-                );
+                let spans = selection_spans(&run, cluster.source.start, cluster.source.start + 1, run.height, 0.0, Color::WHITE);
                 assert_eq!(spans.len(), 1);
                 assert!((spans[0].x_offset - cluster.x_start).abs() < 0.001);
                 assert!((spans[0].width - (cluster.x_end - cluster.x_start)).abs() < 0.001);
@@ -619,8 +534,7 @@ mod tests {
             let all = selection_spans(&run, 0, text.len(), run.height, 0.0, Color::WHITE);
             assert_eq!(all.len(), 1);
             assert!((all[0].width - run.width).abs() < 0.001);
-            let mut selection =
-                ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, text.into());
+            let mut selection = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, text.into());
             selection.select_all();
             assert_eq!(selection.selected_text(), text);
         }
@@ -630,16 +544,14 @@ mod tests {
 
     #[test]
     fn disabled_rejects_all_gestures() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Disabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Disabled, "hello world".into());
         assert!(!sel.pointer_down(3, 1, false, false, false));
         assert!(!sel.has_selection());
     }
 
     #[test]
     fn enabled_accepts_gestures() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         assert!(sel.pointer_down(0, 1, false, false, false));
         sel.pointer_move(5);
         sel.pointer_up();
@@ -649,8 +561,7 @@ mod tests {
 
     #[test]
     fn on_capture_requires_capture() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::OnCapture, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::OnCapture, "hello world".into());
         // Not in capture — rejected.
         assert!(!sel.pointer_down(0, 1, false, false, false));
         // In capture — accepted.
@@ -659,8 +570,7 @@ mod tests {
 
     #[test]
     fn on_modifier_requires_modifier() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::OnModifier, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::OnModifier, "hello world".into());
         // No modifier — rejected.
         assert!(!sel.pointer_down(0, 1, false, false, false));
         // Modifier held — accepted.
@@ -671,8 +581,7 @@ mod tests {
 
     #[test]
     fn click_clears_previous_selection() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         sel.pointer_down(0, 1, false, false, false);
         sel.pointer_move(5);
         sel.pointer_up();
@@ -686,8 +595,7 @@ mod tests {
 
     #[test]
     fn shift_click_extends() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         sel.pointer_down(0, 1, false, false, false);
         sel.pointer_up();
         // Shift+click at 5 — extends from anchor 0.
@@ -698,16 +606,14 @@ mod tests {
 
     #[test]
     fn select_all() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         sel.select_all();
         assert_eq!(sel.selected_text(), "hello world");
     }
 
     #[test]
     fn readonly_selection_replacement_preserves_utf8_boundaries() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "aβ long".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "aβ long".into());
         assert!(sel.pointer_down(1, 1, false, false, false));
         sel.pointer_move(usize::MAX);
         assert_eq!(sel.selected_text(), "β long");
@@ -740,8 +646,7 @@ mod tests {
 
     #[test]
     fn copy_to_clipboard_with_selection() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         sel.pointer_down(0, 1, false, false, false);
         sel.pointer_move(5);
         sel.pointer_up();
@@ -786,8 +691,7 @@ mod tests {
 
     #[test]
     fn double_click_selects_word() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         sel.pointer_down(2, 2, false, false, false);
         sel.pointer_up();
         assert_eq!(sel.selected_text(), "hello");
@@ -797,8 +701,7 @@ mod tests {
 
     #[test]
     fn triple_click_selects_all() {
-        let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
+        let mut sel = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
         sel.pointer_down(2, 3, false, false, false);
         sel.pointer_up();
         assert_eq!(sel.selected_text(), "hello world");

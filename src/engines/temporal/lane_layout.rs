@@ -42,9 +42,9 @@ pub enum LanePolicy {
 #[derive(Debug, Default)]
 pub struct LaneLayoutEngine {
     /// Lane per interval, parallel to the input (canonical snapshot order).
-    lanes: Vec<u8>,
+    lanes:             Vec<u8>,
     /// Lane count per row id. Absent rows resolve to 1.
-    row_lane_counts: HashMap<u64, u8>,
+    row_lane_counts:   HashMap<u64, u8>,
     /// Per-row first-fit state: last occupied end per lane. Reused.
     scratch_lane_ends: Vec<i64>,
 }
@@ -60,10 +60,7 @@ impl LaneLayoutEngine {
         fn key(d: &IntervalDescriptor) -> (IntervalLayer, u64, Timestamp, IntervalId) {
             (d.layer, d.row, d.range.start, d.id)
         }
-        debug_assert!(
-            intervals.windows(2).all(|w| key(&w[0]) <= key(&w[1])),
-            "LaneLayoutEngine requires the canonical snapshot order"
-        );
+        debug_assert!(intervals.windows(2).all(|w| key(&w[0]) <= key(&w[1])), "LaneLayoutEngine requires the canonical snapshot order");
 
         self.lanes.clear();
         self.row_lane_counts.clear();

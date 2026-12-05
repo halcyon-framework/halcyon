@@ -3,16 +3,15 @@
 
 use std::collections::HashMap;
 
-use halcyon::core::event::KeyboardAuthorityMode;
-use halcyon::core::math::RectF;
-use halcyon::core::scene::SceneBuilder;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::PaintContext;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::TreeWidgetId;
-use halcyon::widgets::radio_button::RadioButton;
-use halcyon::widgets::radio_group::{RadioGroupState, RadioId};
+use halcyon::{
+    core::{event::KeyboardAuthorityMode, math::RectF, scene::SceneBuilder, theme::Theme, widget::PaintContext, widget_tree::WidgetTree},
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::TreeWidgetId,
+    widgets::{
+        radio_button::RadioButton,
+        radio_group::{RadioGroupState, RadioId},
+    },
+};
 
 // ============================================================================
 // Test 1: Projection correctness — selected / unselected
@@ -24,8 +23,8 @@ fn projection_selected() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: false,
-        focused: None,
-        active: None,
+        focused:  None,
+        active:   None,
     };
 
     let state = button.project(&group);
@@ -42,16 +41,13 @@ fn projection_unselected() {
     let group = RadioGroupState {
         selected: Some(RadioId(2)), // Different member selected
         disabled: false,
-        focused: None,
-        active: None,
+        focused:  None,
+        active:   None,
     };
 
     let state = button.project(&group);
 
-    assert!(
-        !state.checked,
-        "Member should not be checked when another is selected"
-    );
+    assert!(!state.checked, "Member should not be checked when another is selected");
 }
 
 #[test]
@@ -60,16 +56,13 @@ fn projection_none_selected() {
     let group = RadioGroupState {
         selected: None,
         disabled: false,
-        focused: None,
-        active: None,
+        focused:  None,
+        active:   None,
     };
 
     let state = button.project(&group);
 
-    assert!(
-        !state.checked,
-        "Member should not be checked when none selected"
-    );
+    assert!(!state.checked, "Member should not be checked when none selected");
 }
 
 // ============================================================================
@@ -82,16 +75,13 @@ fn projection_focused() {
     let group = RadioGroupState {
         selected: None,
         disabled: false,
-        focused: Some(RadioId(1)),
-        active: None,
+        focused:  Some(RadioId(1)),
+        active:   None,
     };
 
     let state = button.project(&group);
 
-    assert!(
-        state.focused,
-        "Member should be focused when group.focused matches"
-    );
+    assert!(state.focused, "Member should be focused when group.focused matches");
     assert!(!state.checked, "Focused does not imply checked");
 }
 
@@ -101,16 +91,13 @@ fn projection_unfocused() {
     let group = RadioGroupState {
         selected: None,
         disabled: false,
-        focused: Some(RadioId(2)), // Different member focused
-        active: None,
+        focused:  Some(RadioId(2)), // Different member focused
+        active:   None,
     };
 
     let state = button.project(&group);
 
-    assert!(
-        !state.focused,
-        "Member should not be focused when another is focused"
-    );
+    assert!(!state.focused, "Member should not be focused when another is focused");
 }
 
 // ============================================================================
@@ -123,16 +110,13 @@ fn projection_active() {
     let group = RadioGroupState {
         selected: None,
         disabled: false,
-        focused: None,
-        active: Some(RadioId(1)),
+        focused:  None,
+        active:   Some(RadioId(1)),
     };
 
     let state = button.project(&group);
 
-    assert!(
-        state.active,
-        "Member should be active when group.active matches"
-    );
+    assert!(state.active, "Member should be active when group.active matches");
     assert!(!state.checked, "Active does not imply checked");
 }
 
@@ -142,16 +126,13 @@ fn projection_inactive() {
     let group = RadioGroupState {
         selected: None,
         disabled: false,
-        focused: None,
-        active: Some(RadioId(2)), // Different member active
+        focused:  None,
+        active:   Some(RadioId(2)), // Different member active
     };
 
     let state = button.project(&group);
 
-    assert!(
-        !state.active,
-        "Member should not be active when another is active"
-    );
+    assert!(!state.active, "Member should not be active when another is active");
 }
 
 // ============================================================================
@@ -164,16 +145,13 @@ fn projection_disabled() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: true,
-        focused: None,
-        active: None,
+        focused:  None,
+        active:   None,
     };
 
     let state = button.project(&group);
 
-    assert!(
-        state.disabled,
-        "Member should be disabled when group is disabled"
-    );
+    assert!(state.disabled, "Member should be disabled when group is disabled");
     assert!(state.checked, "Selection is preserved when disabled");
 }
 
@@ -183,16 +161,13 @@ fn projection_enabled() {
     let group = RadioGroupState {
         selected: None,
         disabled: false,
-        focused: None,
-        active: None,
+        focused:  None,
+        active:   None,
     };
 
     let state = button.project(&group);
 
-    assert!(
-        !state.disabled,
-        "Member should be enabled when group is enabled"
-    );
+    assert!(!state.disabled, "Member should be enabled when group is enabled");
 }
 
 // ============================================================================
@@ -208,8 +183,8 @@ fn different_members_project_differently() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: false,
-        focused: Some(RadioId(2)),
-        active: Some(RadioId(3)),
+        focused:  Some(RadioId(2)),
+        active:   Some(RadioId(3)),
     };
 
     let state1 = button1.project(&group);
@@ -245,8 +220,8 @@ fn different_members_all_disabled() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: true,
-        focused: None,
-        active: None,
+        focused:  None,
+        active:   None,
     };
 
     let state1 = button1.project(&group);
@@ -278,8 +253,8 @@ fn paint_does_not_mutate_button() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: false,
-        focused: Some(RadioId(1)),
-        active: None,
+        focused:  Some(RadioId(1)),
+        active:   None,
     };
 
     let timeline = halcyon::core::animation::Timeline::new();
@@ -307,11 +282,7 @@ fn paint_does_not_mutate_button() {
     button.paint_with_group(&mut cx, rect, &group);
 
     // Verify button unchanged
-    assert_eq!(
-        button.radio_id(),
-        radio_id_before,
-        "Paint should not mutate button"
-    );
+    assert_eq!(button.radio_id(), radio_id_before, "Paint should not mutate button");
 }
 
 #[test]
@@ -326,8 +297,8 @@ fn paint_does_not_mutate_group_state() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: false,
-        focused: Some(RadioId(1)),
-        active: Some(RadioId(1)),
+        focused:  Some(RadioId(1)),
+        active:   Some(RadioId(1)),
     };
     let group_snapshot = group.clone();
 
@@ -397,8 +368,8 @@ fn projection_combined_states() {
     let group = RadioGroupState {
         selected: Some(RadioId(1)),
         disabled: false, // Note: disabled=true would prevent focus/active in real use, but projection is pure
-        focused: Some(RadioId(1)),
-        active: Some(RadioId(1)),
+        focused:  Some(RadioId(1)),
+        active:   Some(RadioId(1)),
     };
 
     let state = button.project(&group);
@@ -417,8 +388,8 @@ fn projection_all_false() {
     let group = RadioGroupState {
         selected: Some(RadioId(99)),
         disabled: false,
-        focused: Some(RadioId(99)),
-        active: Some(RadioId(99)),
+        focused:  Some(RadioId(99)),
+        active:   Some(RadioId(99)),
     };
 
     let state = button.project(&group);

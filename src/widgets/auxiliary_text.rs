@@ -2,19 +2,23 @@
 // Compact muted supporting copy for descriptions, hints, and secondary UI text.
 // Read-only selection only; no mutation, navigation, or semantic ownership.
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::RectF;
-use crate::core::text_selection::TextSelectionPolicy;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::text_block::TextBlock;
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::RectF,
+        text_selection::TextSelectionPolicy,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::text_block::TextBlock,
+};
 
 /// Compact muted text for auxiliary descriptions and supporting copy.
 pub struct AuxiliaryText {
-    text: String,
-    size: Option<f32>,
+    text:  String,
+    size:  Option<f32>,
     block: TextBlock,
 }
 
@@ -35,8 +39,7 @@ impl AuxiliaryText {
 
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
-        let mut block =
-            TextBlock::new(self.text.clone()).with_selection_policy(TextSelectionPolicy::Enabled);
+        let mut block = TextBlock::new(self.text.clone()).with_selection_policy(TextSelectionPolicy::Enabled);
         if let Some(size) = self.size {
             block = block.with_size(size);
         }
@@ -52,11 +55,9 @@ impl AuxiliaryText {
     }
 
     fn sync_block_style(&mut self, cx: &LayoutContext<'_>) {
-        self.block
-            .set_font_size(self.resolved_font_size(cx.theme.typography.font_size));
+        self.block.set_font_size(self.resolved_font_size(cx.theme.typography.font_size));
         self.block.set_color(Some(cx.theme.colors.typography.muted));
-        self.block
-            .set_selection_policy(TextSelectionPolicy::Enabled);
+        self.block.set_selection_policy(TextSelectionPolicy::Enabled);
     }
 }
 
@@ -71,12 +72,7 @@ impl WidgetDowncast for AuxiliaryText {
 }
 
 impl Widget for AuxiliaryText {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         self.sync_block_style(cx);
         self.block.layout(cx, constraints, children)
     }

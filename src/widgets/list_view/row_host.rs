@@ -23,11 +23,11 @@ pub use crate::widgets::tabular_view::dirty::{DirtyFlags, DirtyOutcome, UpdatePh
 #[derive(Debug)]
 pub struct RowWidgetState {
     /// The RowId this widget represents.
-    row_id: RowId,
+    row_id:  RowId,
     /// Version counter for rebind tracking.
     version: u64,
     /// Dirty flags per SPEC-HAL-189.
-    dirty: DirtyFlags,
+    dirty:   DirtyFlags,
 }
 
 impl RowWidgetState {
@@ -253,9 +253,7 @@ pub struct RowHost {
 impl RowHost {
     /// Create a new RowHost.
     pub fn new() -> Self {
-        Self {
-            widgets: HashMap::new(),
-        }
+        Self { widgets: HashMap::new() }
     }
 
     /// Get or create a widget for the given RowId.
@@ -265,9 +263,7 @@ impl RowHost {
     ///
     /// SPEC-HAL-189 INV-189-ROW-REUSE: Existing widgets are reused.
     pub fn get_or_create(&mut self, row_id: RowId) -> &mut RowWidgetState {
-        self.widgets
-            .entry(row_id)
-            .or_insert_with(|| RowWidgetState::new(row_id))
+        self.widgets.entry(row_id).or_insert_with(|| RowWidgetState::new(row_id))
     }
 
     /// Get a widget by RowId (if it exists).
@@ -456,10 +452,7 @@ mod tests {
         assert!(widget.needs_rebind()); // Legacy compatibility
 
         // Clear binding via consume_dirty.
-        let outcome = host
-            .get_mut(row_id)
-            .unwrap()
-            .consume_dirty(UpdatePhase::Bind);
+        let outcome = host.get_mut(row_id).unwrap().consume_dirty(UpdatePhase::Bind);
         assert!(outcome.was_consumed());
         assert!(host.get(row_id).unwrap().is_clean());
     }
@@ -488,12 +481,7 @@ mod tests {
         // Mark for rebind (legacy API).
         host.mark_rebind(row_id);
         assert!(host.get(row_id).unwrap().needs_rebind());
-        assert!(
-            host.get(row_id)
-                .unwrap()
-                .dirty()
-                .contains(DirtyFlags::BINDING)
-        );
+        assert!(host.get(row_id).unwrap().dirty().contains(DirtyFlags::BINDING));
 
         // Complete rebind (legacy API).
         host.get_mut(row_id).unwrap().rebind_complete();
@@ -583,9 +571,7 @@ mod tests {
         host.mark_binding_dirty(row_id);
         assert!(!host.get(row_id).unwrap().is_clean());
 
-        host.get_mut(row_id)
-            .unwrap()
-            .consume_dirty(UpdatePhase::Bind);
+        host.get_mut(row_id).unwrap().consume_dirty(UpdatePhase::Bind);
         assert!(host.get(row_id).unwrap().is_clean());
     }
 
@@ -605,10 +591,7 @@ mod tests {
         assert_eq!(state.version(), original_version);
 
         let prerequisites = DirtyFlags::GEOMETRY | DirtyFlags::POLICY;
-        for (first, second, remaining) in [
-            (Layout, Policy, DirtyFlags::POLICY),
-            (Policy, Layout, DirtyFlags::GEOMETRY),
-        ] {
+        for (first, second, remaining) in [(Layout, Policy, DirtyFlags::POLICY), (Policy, Layout, DirtyFlags::GEOMETRY)] {
             let version = state.version();
             state.mark_geometry_dirty();
             state.mark_policy_dirty();

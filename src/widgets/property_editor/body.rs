@@ -32,29 +32,34 @@
 // for layout, paint, child reconciliation, and pointer events land in
 // B2–B7.
 
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::{OrderedIndex, OrderedSelectionAction};
-use crate::core::scene::{LAYER_CONTENT, LAYER_FOCUS};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, WidgetKey};
-use crate::engines::cell_source::PropertyValue;
-use crate::engines::hierarchical::VisibleRow;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::disclosure_toggle::DisclosureToggle;
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::header::shape_stock_data_caption;
+use crate::{
+    core::{
+        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        ordered_selection::{OrderedIndex, OrderedSelectionAction},
+        scene::{LAYER_CONTENT, LAYER_FOCUS},
+        text_engine::compute_control_text_baseline_y,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetKey},
+    },
+    engines::{cell_source::PropertyValue, hierarchical::VisibleRow},
+    utils::id::WidgetInternalId,
+    widgets::{
+        disclosure_toggle::DisclosureToggle,
+        tabular_view::{column::ColumnId, header::shape_stock_data_caption},
+    },
+};
 
 use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
-use crate::engines::cell_mechanics::EditOutcome;
-use crate::engines::cell_source::Cell;
+use crate::engines::{cell_mechanics::EditOutcome, cell_source::Cell};
 
 use super::types::{ColumnKind, PropertyNodeKind};
 use crate::engines::cell_source::EditExitReason;
@@ -75,7 +80,7 @@ const TREE_CONTROL_WIDTH: f32 = 16.0;
 /// `Rc<RefCell<...>>`. Owns layout, paint, body pointer events; does NOT
 /// own keyboard handling, focus scope, or capture coordination.
 pub struct PropertyEditorBody {
-    id: WidgetInternalId,
+    id:   WidgetInternalId,
     core: Rc<RefCell<PropertyEditorCore>>,
 
     // ------------------------------------------------------------------------
@@ -83,19 +88,19 @@ pub struct PropertyEditorBody {
     // reconciliation. Populated in B2.
     // ------------------------------------------------------------------------
     /// Visible rows snapshot from the last layout pass.
-    visible_rows: Vec<VisibleRow>,
+    visible_rows:    Vec<VisibleRow>,
     /// Index of the first visible row in the sorted enumeration, computed
     /// during layout from `scroll_offset / row_height`. Read by paint and
     /// hit-test (B3 / B7) — never recomputed from scroll offset.
-    first_sorted: usize,
+    first_sorted:    usize,
     /// Viewport height from the last layout pass.
     viewport_height: f32,
     /// Content height (total scrollable extent) from the last layout pass.
-    content_height: f32,
+    content_height:  f32,
     /// Tree-column clip rect in widget-local coordinates. Used by
     /// `clip_bounds()` to constrain disclosure-toggle children to the tree
     /// column boundary. Populated in B2.
-    tree_col_clip: Option<RectF>,
+    tree_col_clip:   Option<RectF>,
 
     // ------------------------------------------------------------------------
     // Child pools (SPEC §6.1). Reconciled every layout pass in B4 / B5.
@@ -130,12 +135,7 @@ impl PropertyEditorBody {
     /// its owned HTS.
     fn hit_test_row(&self, local_y: f32) -> Option<usize> {
         let core = self.core.borrow();
-        core.cms.hit_test_row(
-            local_y,
-            self.viewport_height,
-            self.first_sorted,
-            self.visible_rows.len(),
-        )
+        core.cms.hit_test_row(local_y, self.viewport_height, self.first_sorted, self.visible_rows.len())
     }
 
     /// Hit-test: viewport-local (X, Y) → (node_id, column_id).
@@ -145,18 +145,9 @@ impl PropertyEditorBody {
     /// Returns `None` over band rows and outside every column slot.
     fn hit_test_cell(&self, local_x: f32, local_y: f32) -> Option<(u64, ColumnId)> {
         let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
-        core.cms.hit_test_cell(
-            local_x,
-            local_y,
-            self.viewport_height,
-            self.first_sorted,
-            &self.visible_rows,
-            scroll_x,
-        )
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
+        core.cms
+            .hit_test_cell(local_x, local_y, self.viewport_height, self.first_sorted, &self.visible_rows, scroll_x)
     }
 
     /// Check whether viewport-local X falls on a column separator.
@@ -166,21 +157,13 @@ impl PropertyEditorBody {
     /// outer/header for resize-arming (INV-RESIZE-ARM-FORWARDING).
     fn is_on_separator(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         core.cms.is_on_separator(local_x, scroll_x)
     }
 }
 
 impl Widget for PropertyEditorBody {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
@@ -232,21 +215,14 @@ impl Widget for PropertyEditorBody {
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
         self.content_height = content_height;
-        self.first_sorted = if row_height > 0.0 {
-            (scroll_offset / row_height).floor() as usize
-        } else {
-            0
-        };
+        self.first_sorted = if row_height > 0.0 { (scroll_offset / row_height).floor() as usize } else { 0 };
 
         // SPEC-PM-016-R1: realize per-cell content for the current visible
         // window. Layout owns realization; paint reads only the CMS cache.
         // Pre-PM-016 PE paint called `cell()` per visible cell per paint
         // pass (body.rs pre-this-task line ~1096); the cache eliminates
         // that source traffic on the paint path.
-        self.core
-            .borrow_mut()
-            .cms
-            .realize_cell_values(&self.visible_rows);
+        self.core.borrow_mut().cms.realize_cell_values(&self.visible_rows);
 
         // SPEC §14.2 step 4: disclosure-toggle child reconciliation.
         // Mirrors TreeViewBody's pattern (tree_view/body.rs:268-369).
@@ -259,9 +235,7 @@ impl Widget for PropertyEditorBody {
         // B7), but wiring `on_toggle` on the widget keeps a direct click
         // on the indicator zone working — matches TreeView pattern. The
         // preset is a hint, not a hard click block.
-        let self_node_id = cx
-            .current_node()
-            .expect("PropertyEditorBody must have current_node during layout");
+        let self_node_id = cx.current_node().expect("PropertyEditorBody must have current_node during layout");
 
         if let Some((tree_slot_x, tree_slot_width)) = tree_slot_geom {
             // Eligibility: row has children AND the toggle's right edge
@@ -284,20 +258,14 @@ impl Widget for PropertyEditorBody {
 
             // Remove stale toggles (INV-CHILD-BOUNDED: pool stays bounded
             // by eligibility, not by historical mount state).
-            let stale: Vec<u64> = self
-                .disclosure_toggles
-                .keys()
-                .filter(|id| !eligible_ids.contains(id))
-                .copied()
-                .collect();
+            let stale: Vec<u64> = self.disclosure_toggles.keys().filter(|id| !eligible_ids.contains(id)).copied().collect();
             for id in stale {
                 if let Some(child_node) = self.disclosure_toggles.remove(&id) {
                     cx.tree.remove_node(child_node);
                 }
             }
 
-            let disclosure_constraints =
-                Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
+            let disclosure_constraints = Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
 
             for (i, vr) in self.visible_rows.iter().enumerate() {
                 if !eligible_ids.contains(&vr.node_id) {
@@ -328,9 +296,7 @@ impl Widget for PropertyEditorBody {
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
                         let row_index_opt = core_rc.borrow().cms.hts().index_of(node_id);
                         if let Some(row_index) = row_index_opt {
-                            core_rc.borrow_mut().dispatch_intent(PEIntent::Tree(
-                                TreeIntent::ToggleExpand { row_index },
-                            ));
+                            core_rc.borrow_mut().dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand { row_index }));
                         }
                     });
                     // Key encoding: disclosure tag = bit 0 = 0
@@ -361,10 +327,7 @@ impl Widget for PropertyEditorBody {
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
                 let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
                 let by = (self.first_sorted + i) as f32 * row_height;
-                cx.set_child_rect(
-                    child_node,
-                    RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height),
-                );
+                cx.set_child_rect(child_node, RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
             }
         } else {
             // Tree column not registered in body_slots yet (partial
@@ -381,25 +344,20 @@ impl Widget for PropertyEditorBody {
         // `dispatch_intent` (INV-PE-INTENT-FUNNEL). The intent funnel
         // itself moves into CMS in a later extraction step.
         if self.visible_rows.is_empty() && total_count == 0 {
+            self.core.borrow_mut().cms.retire_always_mounted_editors(cx.tree);
+        } else {
+            let core_rc = self.core.clone();
             self.core
                 .borrow_mut()
                 .cms
-                .retire_always_mounted_editors(cx.tree);
-        } else {
-            let core_rc = self.core.clone();
-            self.core.borrow_mut().cms.reconcile_always_mounted_editors(
-                cx,
-                self_node_id,
-                &self.visible_rows,
-                move |node_id, col_id, new_val| {
+                .reconcile_always_mounted_editors(cx, self_node_id, &self.visible_rows, move |node_id, col_id, new_val| {
                     let intent = PEIntent::Edit(EditIntent::Commit {
-                        row_id: node_id,
+                        row_id:    node_id,
                         column_id: col_id,
                         new_value: PropertyValue::Bool(new_val),
                     });
                     core_rc.borrow_mut().dispatch_intent(intent);
-                },
-            );
+                });
         }
 
         // SPEC §14.2 step 6: edit-session editor reconciliation. The
@@ -407,11 +365,7 @@ impl Widget for PropertyEditorBody {
         // editor from its registered factory; editor exits land on the
         // substrate's outcome queue, drained at the top of this layout pass
         // and routed through `dispatch_intent` (INV-PE-INTENT-FUNNEL).
-        self.core.borrow_mut().cms.reconcile_edit_session_owned(
-            cx,
-            self_node_id,
-            &self.visible_rows,
-        );
+        self.core.borrow_mut().cms.reconcile_edit_session_owned(cx, self_node_id, &self.visible_rows);
 
         // SPEC §14.2 step 7: tree_col_clip in widget-local coordinates.
         // Height = content_height (not viewport) because the clip lives
@@ -447,12 +401,7 @@ impl Widget for PropertyEditorBody {
         // extent (or viewport, whichever is larger) so empty space below
         // visible rows still gets the body's neutral background.
         cx.scene.push_rect(
-            RectF::new(
-                rect.x,
-                rect.y,
-                row_bg_width,
-                self.content_height.max(rect.height),
-            ),
+            RectF::new(rect.x, rect.y, row_bg_width, self.content_height.max(rect.height)),
             theme.colors.list.row_background,
             LAYER_CONTENT - 1 - u32::from(bands.is_some()),
             None,
@@ -480,10 +429,7 @@ impl Widget for PropertyEditorBody {
                 // color?" choice from `kind`. Default to Data when the
                 // row is absent from property_nodes (data not yet
                 // loaded or stale id).
-                let kind = core
-                    .property_nodes
-                    .get(&vr.node_id)
-                    .map_or(PropertyNodeKind::Data, |n| n.kind);
+                let kind = core.property_nodes.get(&vr.node_id).map_or(PropertyNodeKind::Data, |n| n.kind);
                 let is_selected = core.selection.is_selected(vr.node_id);
                 let is_focused = core.selection.is_focused(vr.node_id);
                 (kind, is_selected, is_focused)
@@ -507,10 +453,7 @@ impl Widget for PropertyEditorBody {
 
         let list_colors = &theme.colors.list;
         let band_title_style = theme.data_view_title_style();
-        let tree_slot = slots
-            .iter()
-            .find(|s| Some(s.column_id) == tree_col_id)
-            .copied();
+        let tree_slot = slots.iter().find(|s| Some(s.column_id) == tree_col_id).copied();
 
         // SPEC-HAL-260A §14.3 pass 2: per-row archetype paint. The only
         // structural row-level fork in the paint pipeline
@@ -550,20 +493,12 @@ impl Widget for PropertyEditorBody {
             match kind {
                 PropertyNodeKind::Section | PropertyNodeKind::SubSection => {
                     let is_section = kind == PropertyNodeKind::Section;
-                    let hover = (hovered_row == Some(row_id))
-                        .then_some(list_colors.band_hover_overlay);
-                    let focus = (is_focused_row && focused)
-                        .then_some(list_colors.band_focused_overlay);
+                    let hover = (hovered_row == Some(row_id)).then_some(list_colors.band_hover_overlay);
+                    let focus = (is_focused_row && focused).then_some(list_colors.band_focused_overlay);
                     if let Some(recipe) = &bands {
-                        let gradient = if is_section {
-                            &recipe.section
-                        } else {
-                            &recipe.subsection
-                        };
+                        let gradient = if is_section { &recipe.section } else { &recipe.subsection };
                         if hover.is_none() && focus.is_none() {
-                            cx.scene.push_gradient_rect(
-                                row_rect, 0.0, gradient, LAYER_CONTENT - 1, None,
-                            );
+                            cx.scene.push_gradient_rect(row_rect, 0.0, gradient, LAYER_CONTENT - 1, None);
                         } else {
                             // Composite the existing hover then focus over the opaque stops.
                             let mut gradient = gradient.clone();
@@ -572,16 +507,10 @@ impl Widget for PropertyEditorBody {
                                     stop.color = stop.color.lerp(overlay.with_alpha(1.0), overlay.a);
                                 }
                             }
-                            cx.scene.push_gradient_rect(
-                                row_rect, 0.0, &gradient, LAYER_CONTENT - 1, None,
-                            );
+                            cx.scene.push_gradient_rect(row_rect, 0.0, &gradient, LAYER_CONTENT - 1, None);
                         }
                     } else {
-                        let background = if is_section {
-                            list_colors.header_background
-                        } else {
-                            list_colors.subheader_background
-                        };
+                        let background = if is_section { list_colors.header_background } else { list_colors.subheader_background };
                         cx.scene.push_rect(row_rect, background, LAYER_CONTENT - 1, None);
                         for overlay in [hover, focus].into_iter().flatten() {
                             cx.scene.push_rect(row_rect, overlay, LAYER_CONTENT - 1, None);
@@ -595,51 +524,25 @@ impl Widget for PropertyEditorBody {
                         let label_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
                         cx.scene.begin_clip(label_rect, None);
                         let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                        let text_x =
-                            tree_col_x + indent + TREE_CONTROL_WIDTH + theme.list_geom.padding_x;
-                        let max_w =
-                            label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
+                        let text_x = tree_col_x + indent + TREE_CONTROL_WIDTH + theme.list_geom.padding_x;
+                        let max_w = label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
                         if max_w > 0.0 && !vr.label.is_empty() {
-                            let run = shape_stock_data_caption(
-                                cx.text_engine,
-                                &vr.label,
-                                band_title_style.as_ref(),
-                            )
-                            .unwrap_or_else(|| cx.text_engine.shape(&vr.label, font_size));
+                            let run = shape_stock_data_caption(cx.text_engine, &vr.label, band_title_style.as_ref())
+                                .unwrap_or_else(|| cx.text_engine.shape(&vr.label, font_size));
                             let metrics = cx.text_engine.font_metrics(font_size);
-                            let baseline_y = row_y
-                                + compute_control_text_baseline_y(
-                                    row_height,
-                                    metrics.ascent,
-                                    metrics.descent,
-                                    theme.typography.baseline_offset,
-                                );
-                            let ascent = if band_title_style.is_some() {
-                                run.ascent
-                            } else {
-                                metrics.ascent
-                            };
-                            cx.text_engine.draw(
-                                &run,
-                                text_x,
-                                baseline_y - ascent,
-                                list_colors.text,
-                                LAYER_CONTENT,
-                                cx.scene,
-                            );
+                            let baseline_y =
+                                row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
+                            let ascent = if band_title_style.is_some() { run.ascent } else { metrics.ascent };
+                            cx.text_engine
+                                .draw(&run, text_x, baseline_y - ascent, list_colors.text, LAYER_CONTENT, cx.scene);
                         }
                         cx.scene.end_clip();
                     }
                 }
                 PropertyNodeKind::Data => {
                     if is_selected {
-                        let sel_color = if focused {
-                            list_colors.row_selected
-                        } else {
-                            list_colors.row_selected_inactive
-                        };
-                        cx.scene
-                            .push_rect(row_rect, sel_color, LAYER_CONTENT - 1, None);
+                        let sel_color = if focused { list_colors.row_selected } else { list_colors.row_selected_inactive };
+                        cx.scene.push_rect(row_rect, sel_color, LAYER_CONTENT - 1, None);
                     }
                     // Data-row focus overlay — whole-row signal for
                     // keyboard-navigation orientation. Painted only when
@@ -652,16 +555,10 @@ impl Widget for PropertyEditorBody {
                     // is the row-axis signal, the cell border is the
                     // column-axis signal.
                     if is_focused_row && focused {
-                        cx.scene.push_rect(
-                            row_rect,
-                            list_colors.row_focused_overlay,
-                            LAYER_CONTENT - 1,
-                            None,
-                        );
+                        cx.scene.push_rect(row_rect, list_colors.row_focused_overlay, LAYER_CONTENT - 1, None);
                     }
                 }
             }
-
         }
 
         // ====================================================================
@@ -742,8 +639,7 @@ impl Widget for PropertyEditorBody {
                 // tree-col cell sets `core.hovered_cell` to the tree
                 // (row, col_id) pair, and this branch paints the overlay.
                 if hovered_cell == Some((row_id, slot.column_id)) {
-                    cx.scene
-                        .push_rect(cell_rect, list_colors.row_hover, LAYER_CONTENT, None);
+                    cx.scene.push_rect(cell_rect, list_colors.row_hover, LAYER_CONTENT, None);
                 }
 
                 // Per-slot editor / Bool predicates. Hoisted from 4b's
@@ -771,10 +667,8 @@ impl Widget for PropertyEditorBody {
                 // realized-cell cache populated by layout; never
                 // re-queried from the source during paint.
                 let cell_opt: Option<&Cell> = core.cms.realized_cell_value(row_id, slot.column_id);
-                let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
-                    || cms_current_edit_cell == Some((row_id, slot.column_id));
-                let is_bool_cell =
-                    matches!(cell_opt.map(|c| &c.value), Some(PropertyValue::Bool(_)));
+                let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id)) || cms_current_edit_cell == Some((row_id, slot.column_id));
+                let is_bool_cell = matches!(cell_opt.map(|c| &c.value), Some(PropertyValue::Bool(_)));
 
                 // 4b — cell content, dispatched on the column's
                 // registered `ColumnKind`. The kind-dispatch seam.
@@ -792,33 +686,17 @@ impl Widget for PropertyEditorBody {
                         // vertically with editor children mounted in
                         // adjacent Data cells.
                         cx.scene.begin_clip(cell_rect, None);
-                        let text_color = if is_selected {
-                            list_colors.text_selected
-                        } else {
-                            list_colors.text
-                        };
+                        let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
                         let indent = vr.depth as f32 * TREE_INDENT_STEP;
                         let text_x = cell_x + indent + TREE_CONTROL_WIDTH + tree_text_padding;
                         let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - tree_text_padding;
                         if max_w > 0.0 && !vr.label.is_empty() {
                             let run = cx.text_engine.shape(&vr.label, font_size);
                             let metrics = cx.text_engine.font_metrics(font_size);
-                            let baseline_y = row_y
-                                + compute_control_text_baseline_y(
-                                    row_height,
-                                    metrics.ascent,
-                                    metrics.descent,
-                                    theme.typography.baseline_offset,
-                                );
+                            let baseline_y =
+                                row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                             let text_y = baseline_y - metrics.ascent;
-                            cx.text_engine.draw(
-                                &run,
-                                text_x,
-                                text_y,
-                                text_color,
-                                LAYER_CONTENT,
-                                cx.scene,
-                            );
+                            cx.text_engine.draw(&run, text_x, text_y, text_color, LAYER_CONTENT, cx.scene);
                         }
                         cx.scene.end_clip();
                     }
@@ -862,22 +740,16 @@ impl Widget for PropertyEditorBody {
                 let integrated = cx.has_cell_editor_edge(row_id, slot.column_id);
                 if integrated {
                     let right = snap_to_physical(base_x + slot.x + slot.width, sf);
-                    integrated_edges.push((row_id, slot.column_id,
-                        RectF::new(cell_x, row_y, right - cell_x, row_height), is_selected,
-                        hovered_cell == Some((row_id, slot.column_id))));
+                    integrated_edges.push((
+                        row_id,
+                        slot.column_id,
+                        RectF::new(cell_x, row_y, right - cell_x, row_height),
+                        is_selected,
+                        hovered_cell == Some((row_id, slot.column_id)),
+                    ));
                 }
-                if !integrated && Some(slot.column_id) == focused_column
-                    && Some(row_id) == focus_key
-                    && !is_edit_cell
-                    && !is_bool_cell
-                {
-                    cx.scene.push_border_rect(
-                        cell_rect,
-                        theme.colors.borders.focus,
-                        1.0,
-                        LAYER_FOCUS,
-                        None,
-                    );
+                if !integrated && Some(slot.column_id) == focused_column && Some(row_id) == focus_key && !is_edit_cell && !is_bool_cell {
+                    cx.scene.push_border_rect(cell_rect, theme.colors.borders.focus, 1.0, LAYER_FOCUS, None);
                 }
             }
         }
@@ -929,12 +801,7 @@ impl Widget for PropertyEditorBody {
                 .visible_rows
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| {
-                    matches!(
-                        row_meta[*i].0,
-                        PropertyNodeKind::Section | PropertyNodeKind::SubSection
-                    )
-                })
+                .filter(|(i, _)| matches!(row_meta[*i].0, PropertyNodeKind::Section | PropertyNodeKind::SubSection))
                 .map(|(i, _)| {
                     let y = row_y_abs(i);
                     (y, y + row_height)
@@ -986,18 +853,9 @@ impl Widget for PropertyEditorBody {
                     continue;
                 }
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                let (sep_w, sep_color) = if is_active {
-                    (2.0, theme.colors.borders.focus)
-                } else {
-                    (2.0, theme.colors.borders.default)
-                };
+                let (sep_w, sep_color) = if is_active { (2.0, theme.colors.borders.focus) } else { (2.0, theme.colors.borders.default) };
                 for (seg_y, seg_end) in &sep_segments {
-                    cx.paint_cell_grid_separator(
-                        RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y),
-                        sep_color,
-                        LAYER_CONTENT + 2,
-                        &integrated_edges,
-                    );
+                    cx.paint_cell_grid_separator(RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y), sep_color, LAYER_CONTENT + 2, &integrated_edges);
                 }
             }
         }
@@ -1049,16 +907,9 @@ impl Widget for PropertyEditorBody {
                     // snapshot under a short borrow so the cross-cell
                     // Cancel below can take a fresh borrow_mut without
                     // aliasing.
-                    let edit_session_snapshot = self
-                        .core
-                        .borrow()
-                        .cms
-                        .edit_session()
-                        .map(|s| (s.row_id, s.column_id));
+                    let edit_session_snapshot = self.core.borrow().cms.edit_session().map(|s| (s.row_id, s.column_id));
                     if let Some((sess_row, sess_col)) = edit_session_snapshot {
-                        let same_cell = cell_hit
-                            .map(|(r, c)| r == sess_row && c == sess_col)
-                            .unwrap_or(false);
+                        let same_cell = cell_hit.map(|(r, c)| r == sess_row && c == sess_col).unwrap_or(false);
                         if same_cell {
                             // INV-331-7: editor owns clicks on its own
                             // bounds. The event was already delivered to
@@ -1073,12 +924,10 @@ impl Widget for PropertyEditorBody {
                         // §11 click_elsewhere_disposition is hardcoded to
                         // Cancel here pending force_commit infrastructure
                         // (SPEC-HAL-331 followup task).
-                        self.core.borrow_mut().dispatch_intent(PEIntent::Edit(
-                            EditIntent::Cancel {
-                                row_id: sess_row,
-                                column_id: sess_col,
-                            },
-                        ));
+                        self.core.borrow_mut().dispatch_intent(PEIntent::Edit(EditIntent::Cancel {
+                            row_id:    sess_row,
+                            column_id: sess_col,
+                        }));
                     }
 
                     if pe.modifiers.shift {
@@ -1093,9 +942,7 @@ impl Widget for PropertyEditorBody {
                         core.selection_drag_anchor = Some(node_id);
                         core.selection_drag_active = true;
                         core.selection_drag_last = Some(node_id);
-                        core.dispatch_intent(PEIntent::Selection(
-                            OrderedSelectionAction::ExtendTo { key: node_id },
-                        ));
+                        core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::ExtendTo { key: node_id }));
                         drop(core);
                         cx.capture_pointer(PointerButton::Primary);
                         cx.invalidate_layout();
@@ -1170,9 +1017,7 @@ impl Widget for PropertyEditorBody {
                             if self.core.borrow().selection_drag_last != Some(current_id) {
                                 let mut core = self.core.borrow_mut();
                                 core.selection_drag_last = Some(current_id);
-                                core.dispatch_intent(PEIntent::Selection(
-                                    OrderedSelectionAction::ExtendTo { key: current_id },
-                                ));
+                                core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::ExtendTo { key: current_id }));
                                 drop(core);
                                 cx.invalidate_layout();
                             }
@@ -1199,20 +1044,14 @@ impl Widget for PropertyEditorBody {
                             } else if let Some(vi) = self.hit_test_row(local_y) {
                                 let node_id = self.visible_rows[vi].node_id;
                                 let is_band = self.core.borrow().is_section_row(node_id);
-                                if is_band {
-                                    (None, Some(node_id))
-                                } else {
-                                    (None, None)
-                                }
+                                if is_band { (None, Some(node_id)) } else { (None, None) }
                             } else {
                                 (None, None)
                             }
                         };
 
                         let mut core = self.core.borrow_mut();
-                        if core.hovered_cell != new_hovered_cell
-                            || core.hovered_row != new_hovered_row
-                        {
+                        if core.hovered_cell != new_hovered_cell || core.hovered_row != new_hovered_row {
                             core.hovered_cell = new_hovered_cell;
                             core.hovered_row = new_hovered_row;
                             drop(core);
@@ -1287,9 +1126,7 @@ impl Widget for PropertyEditorBody {
                         }
                         let row_index_opt = self.core.borrow().cms.hts().index_of(node_id_row);
                         if let Some(row_index) = row_index_opt {
-                            self.core.borrow_mut().dispatch_intent(PEIntent::Tree(
-                                TreeIntent::ToggleExpand { row_index },
-                            ));
+                            self.core.borrow_mut().dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand { row_index }));
                         }
                         cx.invalidate_layout();
                         return true;
@@ -1317,22 +1154,15 @@ impl Widget for PropertyEditorBody {
                     // the Cancel: emit Cancel again so INV-PE-SINGLE-EDIT
                     // is not violated by the subsequent Begin dispatch
                     // below.
-                    let edit_session_snapshot = self
-                        .core
-                        .borrow()
-                        .cms
-                        .edit_session()
-                        .map(|s| (s.row_id, s.column_id));
+                    let edit_session_snapshot = self.core.borrow().cms.edit_session().map(|s| (s.row_id, s.column_id));
                     if let Some((sess_row, sess_col)) = edit_session_snapshot {
                         if sess_row == node_id && sess_col == col_id {
                             return false;
                         }
-                        self.core.borrow_mut().dispatch_intent(PEIntent::Edit(
-                            EditIntent::Cancel {
-                                row_id: sess_row,
-                                column_id: sess_col,
-                            },
-                        ));
+                        self.core.borrow_mut().dispatch_intent(PEIntent::Edit(EditIntent::Cancel {
+                            row_id:    sess_row,
+                            column_id: sess_col,
+                        }));
                     }
 
                     let has_children = self
@@ -1356,9 +1186,7 @@ impl Widget for PropertyEditorBody {
                             // hit-test result) the dispatch is skipped.
                             let row_index_opt = self.core.borrow().cms.hts().index_of(node_id);
                             if let Some(row_index) = row_index_opt {
-                                self.core.borrow_mut().dispatch_intent(PEIntent::Tree(
-                                    TreeIntent::ToggleExpand { row_index },
-                                ));
+                                self.core.borrow_mut().dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand { row_index }));
                             }
                             cx.invalidate_layout();
                             true
@@ -1376,26 +1204,19 @@ impl Widget for PropertyEditorBody {
                                 drop(core);
                                 ds.as_ref()
                                     .and_then(|ds| {
-                                        ds.borrow().cell(node_id, col_id).map(|c| {
-                                            c.editable
-                                                && !matches!(
-                                                    c.value,
-                                                    PropertyValue::Bool(_)
-                                                        | PropertyValue::ReadOnly(_)
-                                                )
-                                        })
+                                        ds.borrow()
+                                            .cell(node_id, col_id)
+                                            .map(|c| c.editable && !matches!(c.value, PropertyValue::Bool(_) | PropertyValue::ReadOnly(_)))
                                     })
                                     .unwrap_or(false)
                             };
                             if !editable_non_bool {
                                 return false;
                             }
-                            self.core.borrow_mut().dispatch_intent(PEIntent::Edit(
-                                EditIntent::Begin {
-                                    row_id: node_id,
-                                    column_id: col_id,
-                                },
-                            ));
+                            self.core.borrow_mut().dispatch_intent(PEIntent::Edit(EditIntent::Begin {
+                                row_id:    node_id,
+                                column_id: col_id,
+                            }));
                             cx.invalidate_layout();
                             true
                         }
@@ -1505,32 +1326,23 @@ impl WidgetDowncast for PropertyEditorBody {
 /// Cancel and ForcedCancel discard. A Commit / CommitAndAdvance with no
 /// value, or any other combination, yields no intent.
 fn pe_intent_from_edit_outcome(outcome: EditOutcome) -> Option<PEIntent> {
-    let EditOutcome {
-        row,
-        col,
-        reason,
-        value,
-    } = outcome;
+    let EditOutcome { row, col, reason, value } = outcome;
     match (reason, value) {
         (EditExitReason::Commit, Some(v)) => Some(PEIntent::Edit(EditIntent::Commit {
-            row_id: row,
+            row_id:    row,
             column_id: col,
             new_value: v,
         })),
-        (EditExitReason::Cancel | EditExitReason::ForcedCancel, _) => {
-            Some(PEIntent::Edit(EditIntent::Cancel {
-                row_id: row,
-                column_id: col,
-            }))
-        }
-        (EditExitReason::CommitAndAdvance { direction }, Some(v)) => {
-            Some(PEIntent::Edit(EditIntent::CommitAndAdvance {
-                row_id: row,
-                column_id: col,
-                new_value: v,
-                direction,
-            }))
-        }
+        (EditExitReason::Cancel | EditExitReason::ForcedCancel, _) => Some(PEIntent::Edit(EditIntent::Cancel {
+            row_id:    row,
+            column_id: col,
+        })),
+        (EditExitReason::CommitAndAdvance { direction }, Some(v)) => Some(PEIntent::Edit(EditIntent::CommitAndAdvance {
+            row_id: row,
+            column_id: col,
+            new_value: v,
+            direction,
+        })),
         _ => None,
     }
 }
@@ -1538,16 +1350,22 @@ fn pe_intent_from_edit_outcome(outcome: EditOutcome) -> Option<PEIntent> {
 #[cfg(test)]
 mod text_z_order_tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::icon::IconRegistry;
-    use crate::core::paint::Color;
-    use crate::core::scene::{GradientRectNode, SceneNode, TextNode};
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::engines::cell_source::{CellSource, PropertyValue};
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::widgets::property_editor::{PropertyDataSource, PropertyEditor, PropertyNode};
-    use crate::widgets::scroll_area::ScrollArea;
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            icon::IconRegistry,
+            paint::Color,
+            scene::{GradientRectNode, SceneNode, TextNode},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        engines::cell_source::{CellSource, PropertyValue},
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{
+            property_editor::{PropertyDataSource, PropertyEditor, PropertyNode},
+            scroll_area::ScrollArea,
+        },
+    };
 
     struct SectionSource;
 
@@ -1556,12 +1374,7 @@ mod text_z_order_tests {
             None
         }
 
-        fn commit_cell(
-            &mut self,
-            _row_id: u64,
-            _column_id: ColumnId,
-            _new_value: PropertyValue,
-        ) -> bool {
+        fn commit_cell(&mut self, _row_id: u64, _column_id: ColumnId, _new_value: PropertyValue) -> bool {
             false
         }
 
@@ -1574,26 +1387,22 @@ mod text_z_order_tests {
         fn nodes(&self) -> Vec<PropertyNode> {
             vec![
                 PropertyNode {
-                    node_id: 1,
-                    label: "Section".into(),
+                    node_id:   1,
+                    label:     "Section".into(),
                     parent_id: None,
-                    kind: PropertyNodeKind::Section,
+                    kind:      PropertyNodeKind::Section,
                 },
                 PropertyNode {
-                    node_id: 2,
-                    label: "SubSection".into(),
+                    node_id:   2,
+                    label:     "SubSection".into(),
                     parent_id: Some(1),
-                    kind: PropertyNodeKind::SubSection,
+                    kind:      PropertyNodeKind::SubSection,
                 },
             ]
         }
     }
 
-    fn collect<'a>(
-        nodes: &'a [SceneNode],
-        texts: &mut Vec<&'a TextNode>,
-        bands: &mut Vec<&'a GradientRectNode>,
-    ) {
+    fn collect<'a>(nodes: &'a [SceneNode], texts: &mut Vec<&'a TextNode>, bands: &mut Vec<&'a GradientRectNode>) {
         for node in nodes {
             match node {
                 SceneNode::Text(text) => texts.push(text),
@@ -1617,12 +1426,7 @@ mod text_z_order_tests {
 
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(editor), None, 0);
-        let scroll_area = tree.add_child(
-            root,
-            Box::new(ScrollArea::new_unwired().with_scrollbars(false)),
-            None,
-            0,
-        );
+        let scroll_area = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_scrollbars(false)), None, 0);
         let body = tree.add_child(scroll_area, Box::new(body), None, 0);
         tree.node_mut(scroll_area)
             .unwrap()
@@ -1639,33 +1443,26 @@ mod text_z_order_tests {
             (Theme::dark(), [(0x383b3d, 0x292c2e), (0x34373b, 0x292c30), (0x2b2e32, 0x24272a)]),
         ] {
             tree.mark_subtree_dirty(root);
-            let frame = harness.frame(
-                &mut tree,
-                root,
-                Constraints::tight(Size::new(360.0, 160.0)),
-                &theme,
-                &mut text_engine,
-                &IconRegistry::new(&[]),
-            );
+            let frame = harness.frame(&mut tree, root, Constraints::tight(Size::new(360.0, 160.0)), &theme, &mut text_engine, &IconRegistry::new(&[]));
 
             let mut texts = Vec::new();
             let mut bands = Vec::new();
             collect(&frame.scene_root, &mut texts, &mut bands);
-            for ((caption, layer), (top, bottom)) in [
-                ("Property", LAYER_CONTENT),
-                ("Section", LAYER_CONTENT - 1),
-                ("SubSection", LAYER_CONTENT - 1),
-            ].into_iter().zip(colors) {
+            for ((caption, layer), (top, bottom)) in [("Property", LAYER_CONTENT), ("Section", LAYER_CONTENT - 1), ("SubSection", LAYER_CONTENT - 1)]
+                .into_iter()
+                .zip(colors)
+            {
                 let text = texts.iter().find(|text| text.text == caption).unwrap();
                 let binding = text.binding.as_ref().unwrap().face();
                 let face = ttf_parser::Face::parse(binding.data(), 0).unwrap();
                 assert_eq!(face.weight().to_number(), 475);
                 assert!(!face.is_variable() && !face.is_italic());
-                let band = bands.iter().find(|band| {
-                    band.z_index == layer
-                        && band.gradient.stops[0].color == Color::from_hex(top)
-                        && band.gradient.stops[1].color == Color::from_hex(bottom)
-                }).unwrap();
+                let band = bands
+                    .iter()
+                    .find(|band| {
+                        band.z_index == layer && band.gradient.stops[0].color == Color::from_hex(top) && band.gradient.stops[1].color == Color::from_hex(bottom)
+                    })
+                    .unwrap();
                 assert_eq!(band.rect.width, 360.0);
                 assert_eq!(band.radius, 0.0);
                 assert!(band.z_index < text.z_index);

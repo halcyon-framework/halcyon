@@ -20,12 +20,12 @@ use super::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 /// Used for persistence (save/load) and reset-to-default workflows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColumnConfigurationState {
-    pub column_order: Vec<ColumnId>,
+    pub column_order:     Vec<ColumnId>,
     #[serde(default)]
     pub preferred_widths: HashMap<ColumnId, f32>,
-    pub hidden: HashSet<ColumnId>,
-    pub pinned_left: HashSet<ColumnId>,
-    pub pinned_right: HashSet<ColumnId>,
+    pub hidden:           HashSet<ColumnId>,
+    pub pinned_left:      HashSet<ColumnId>,
+    pub pinned_right:     HashSet<ColumnId>,
 }
 
 impl ColumnConfigurationState {
@@ -95,9 +95,9 @@ impl ColumnConfigurationState {
 /// Snapshot of a single column's metadata for overlay display.
 #[derive(Debug, Clone)]
 pub struct ColumnMetaSnapshot {
-    pub id: ColumnId,
-    pub title: String,
-    pub visible: bool,
-    pub domain: ColumnScrollDomain,
+    pub id:          ColumnId,
+    pub title:       String,
+    pub visible:     bool,
+    pub domain:      ColumnScrollDomain,
     pub order_index: usize,
 }

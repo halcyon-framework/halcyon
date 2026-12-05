@@ -35,13 +35,17 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::core::layout::{Constraints, LayoutResult};
-    use crate::core::math::{Point, RectF, Size};
-    use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan};
-    use crate::core::scene_identity::SceneNodeKey;
-    use crate::core::text_engine::GlyphRun;
-    use crate::core::widget_tree::NodeId;
-    use crate::utils::id::WidgetInternalId;
+    use crate::{
+        core::{
+            layout::{Constraints, LayoutResult},
+            math::{Point, RectF, Size},
+            paint::{Color, RoundedCorners, TextBackgroundSpan},
+            scene_identity::SceneNodeKey,
+            text_engine::GlyphRun,
+            widget_tree::NodeId,
+        },
+        utils::id::WidgetInternalId,
+    };
 
     // ========================================================================
     // NoForbiddenWidget Trait and Implementations

@@ -75,27 +75,28 @@
 // for every event. The demo does NOT consume Escape. The framework owns
 // Escape for capture release and focus reset.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::model::tabular::column::ColumnId;
-use halcyon::runtime::actions::{ActionId, Shortcut};
-use halcyon::runtime::binding_registry::{
-    Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        layout::FlexParams,
+        paint::Color,
+        widget::Widget,
+    },
+    model::tabular::column::ColumnId,
+    runtime::{
+        actions::{ActionId, Shortcut},
+        binding_registry::{Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern},
+    },
+    widgets::{
+        flex::Flex,
+        label::Label,
+        property_editor::{Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
+        scroll_area::ScrollArea,
+    },
 };
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::property_editor::{
-    Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
-    PropertyValue, RowArchetype,
-};
-use halcyon::widgets::scroll_area::ScrollArea;
 
 const WINDOW_WIDTH: f32 = 720.0;
 const WINDOW_HEIGHT: f32 = 720.0;
@@ -113,21 +114,21 @@ const WINDOW_HEIGHT: f32 = 720.0;
 // `runtime/actions.rs:31`.
 
 struct ActionRow {
-    label: &'static str,
+    label:     &'static str,
     action_id: ActionId,
-    tag: &'static str,
+    tag:       &'static str,
 }
 
 const ACTION_ROWS: &[ActionRow] = &[
     ActionRow {
-        label: "Save",
+        label:     "Save",
         action_id: ActionId(1000),
-        tag: "demo_pe_action_save",
+        tag:       "demo_pe_action_save",
     },
     ActionRow {
-        label: "Quit",
+        label:     "Quit",
         action_id: ActionId(1001),
-        tag: "demo_pe_action_quit",
+        tag:       "demo_pe_action_quit",
     },
 ];
 
@@ -141,30 +142,30 @@ fn action_row_by_label(label: &str) -> Option<&'static ActionRow> {
 
 struct DemoSource {
     /// Tree topology in pre-order traversal (SPEC-HAL-259 INV-HTS-PREORDER).
-    nodes: Vec<PropertyNode>,
+    nodes:          Vec<PropertyNode>,
     /// 2D cell store keyed by `(row_id, column_id)`.
-    cells: HashMap<(u64, ColumnId), Cell>,
+    cells:          HashMap<(u64, ColumnId), Cell>,
     /// Monotonic revision; bumped on every successful `commit_cell`.
-    revision: u64,
+    revision:       u64,
     /// Next available node identifier.
-    next_id: u64,
+    next_id:        u64,
     /// ColumnId for the primary Value column (Data, editable; PropertyValue
     /// type varies per row).
-    value_col_id: ColumnId,
+    value_col_id:   ColumnId,
     /// ColumnId for the Default column (Data, editable; same PropertyValue
     /// type as Value on a given row).
     default_col_id: ColumnId,
     /// ColumnId for the Notes column (Data, editable; always PropertyValue::String
     /// on editable rows, wrapped in ReadOnly on rows where the primary
     /// Value is itself ReadOnly).
-    notes_col_id: ColumnId,
+    notes_col_id:   ColumnId,
     /// SPEC-HAL-020C: source of truth for binding state. KeyBinding cells
     /// are a VIEW; this is the MODEL. Conflict detection consults this
     /// registry; updates write through it (remove_by_tag + add per row).
-    registry: Rc<RefCell<BindingRegistry>>,
+    registry:       Rc<RefCell<BindingRegistry>>,
     /// row_id → (action_id, tag) for KeyBinding rows. Populated alongside
     /// the cell when the row is added via `add_keybind_property`.
-    row_action: HashMap<u64, (ActionId, &'static str)>,
+    row_action:     HashMap<u64, (ActionId, &'static str)>,
 }
 
 impl DemoSource {
@@ -193,22 +194,15 @@ impl DemoSource {
     fn add_section(&mut self, label: &str) -> u64 {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
-            node_id: id,
-            label: label.into(),
+            node_id:   id,
+            label:     label.into(),
             parent_id: None,
-            kind: PropertyNodeKind::Section,
+            kind:      PropertyNodeKind::Section,
         });
         id
     }
 
-    fn add_property(
-        &mut self,
-        label: &str,
-        parent_id: Option<u64>,
-        value: PropertyValue,
-        default_value: PropertyValue,
-        notes: &str,
-    ) -> u64 {
+    fn add_property(&mut self, label: &str, parent_id: Option<u64>, value: PropertyValue, default_value: PropertyValue, notes: &str) -> u64 {
         let id = self.alloc_id();
         let value_editable = value.is_editable();
         let default_editable = default_value.is_editable();
@@ -230,16 +224,9 @@ impl DemoSource {
             parent_id,
             kind: PropertyNodeKind::Data,
         });
-        self.cells
-            .insert((id, self.value_col_id), Cell::new(value, value_editable));
-        self.cells.insert(
-            (id, self.default_col_id),
-            Cell::new(default_value, default_editable),
-        );
-        self.cells.insert(
-            (id, self.notes_col_id),
-            Cell::new(notes_value, notes_editable),
-        );
+        self.cells.insert((id, self.value_col_id), Cell::new(value, value_editable));
+        self.cells.insert((id, self.default_col_id), Cell::new(default_value, default_editable));
+        self.cells.insert((id, self.notes_col_id), Cell::new(notes_value, notes_editable));
         id
     }
 
@@ -274,32 +261,19 @@ impl DemoSource {
     /// SPEC-HAL-020C: add a KeyBinding row AND register its initial binding
     /// in the BindingRegistry. The row's static tag identifies its single
     /// entry in the registry so future updates can remove + re-add cleanly.
-    fn add_keybind_property(
-        &mut self,
-        action: &'static ActionRow,
-        parent_id: Option<u64>,
-        shortcut: Shortcut,
-        default_shortcut: Shortcut,
-        notes: &str,
-    ) -> u64 {
+    fn add_keybind_property(&mut self, action: &'static ActionRow, parent_id: Option<u64>, shortcut: Shortcut, default_shortcut: Shortcut, notes: &str) -> u64 {
         // Initial values are always bound — KeyBinding(Some(shortcut)).
         // The unbound variant arises only via the steal flow in
         // commit_cell, where the stolen-from cell is set to None.
-        let row_id = self.add_property(
-            action.label,
-            parent_id,
-            PropertyValue::KeyBinding(Some(shortcut)),
-            PropertyValue::KeyBinding(Some(default_shortcut)),
-            notes,
-        );
-        self.row_action
-            .insert(row_id, (action.action_id, action.tag));
+        let row_id =
+            self.add_property(action.label, parent_id, PropertyValue::KeyBinding(Some(shortcut)), PropertyValue::KeyBinding(Some(default_shortcut)), notes);
+        self.row_action.insert(row_id, (action.action_id, action.tag));
         self.registry.borrow_mut().add(Binding {
-            pattern: InputPattern::from(&shortcut),
+            pattern:   InputPattern::from(&shortcut),
             action_id: action.action_id,
-            layer: BindingLayer::User,
-            priority: BindingPriority::Normal,
-            tag: Some(action.tag),
+            layer:     BindingLayer::User,
+            priority:  BindingPriority::Normal,
+            tag:       Some(action.tag),
         });
         row_id
     }
@@ -314,20 +288,8 @@ impl DemoSource {
             PropertyValue::String("MyApp".into()),
             "Display name shown in window title bar",
         );
-        self.add_property(
-            "Auto-save",
-            Some(general),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(false),
-            "Enable periodic background backups",
-        );
-        self.add_property(
-            "Save Interval (s)",
-            Some(general),
-            PropertyValue::Integer(300),
-            PropertyValue::Integer(60),
-            "Auto-save period in seconds",
-        );
+        self.add_property("Auto-save", Some(general), PropertyValue::Bool(true), PropertyValue::Bool(false), "Enable periodic background backups");
+        self.add_property("Save Interval (s)", Some(general), PropertyValue::Integer(300), PropertyValue::Integer(60), "Auto-save period in seconds");
 
         // ---- Section: Appearance ---------------------------------------------
         let appearance = self.add_section("Appearance");
@@ -336,11 +298,11 @@ impl DemoSource {
             Some(appearance),
             PropertyValue::Choice {
                 selected: 1,
-                options: vec!["Light".into(), "Dark".into(), "System".into()],
+                options:  vec!["Light".into(), "Dark".into(), "System".into()],
             },
             PropertyValue::Choice {
                 selected: 2,
-                options: vec!["Light".into(), "Dark".into(), "System".into()],
+                options:  vec!["Light".into(), "Dark".into(), "System".into()],
             },
             "UI color scheme preference",
         );
@@ -388,20 +350,8 @@ impl DemoSource {
         // per SPEC-HAL-260A §3 Data-Layer Sovereignty.
         let layout = self.add_section("Layout");
         let margins = self.add_subsection("Margins", Some(layout));
-        self.add_property(
-            "Left",
-            Some(margins),
-            PropertyValue::Integer(8),
-            PropertyValue::Integer(0),
-            "Pixel offset from left edge",
-        );
-        self.add_property(
-            "Right",
-            Some(margins),
-            PropertyValue::Integer(8),
-            PropertyValue::Integer(0),
-            "Pixel offset from right edge",
-        );
+        self.add_property("Left", Some(margins), PropertyValue::Integer(8), PropertyValue::Integer(0), "Pixel offset from left edge");
+        self.add_property("Right", Some(margins), PropertyValue::Integer(8), PropertyValue::Integer(0), "Pixel offset from right edge");
 
         // ---- Section: Mixed Types (per-cell type independence proof) ---------
         // Rows here deliberately carry DIFFERENT PropertyValue variants in
@@ -412,13 +362,7 @@ impl DemoSource {
         // mounts a different pair of editor widgets on the Value and
         // Default cells side-by-side.
         let mixed = self.add_section("Mixed Types");
-        self.add_property(
-            "Integer / Bool",
-            Some(mixed),
-            PropertyValue::Integer(42),
-            PropertyValue::Bool(true),
-            "Value=SpinBox, Default=Checkbox",
-        );
+        self.add_property("Integer / Bool", Some(mixed), PropertyValue::Integer(42), PropertyValue::Bool(true), "Value=SpinBox, Default=Checkbox");
         self.add_property(
             "Color / Float",
             Some(mixed),
@@ -431,7 +375,7 @@ impl DemoSource {
             Some(mixed),
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["Manual".into(), "Auto".into(), "Disabled".into()],
+                options:  vec!["Manual".into(), "Auto".into(), "Disabled".into()],
             },
             PropertyValue::String("custom".into()),
             "Value=ComboBox, Default=TextField",
@@ -440,13 +384,7 @@ impl DemoSource {
             "Bool / KeyBinding",
             Some(mixed),
             PropertyValue::Bool(false),
-            PropertyValue::KeyBinding(Some(Shortcut::new(
-                KeyCode::Character('f'),
-                true,
-                false,
-                false,
-                false,
-            ))),
+            PropertyValue::KeyBinding(Some(Shortcut::new(KeyCode::Character('f'), true, false, false, false))),
             "Value=Checkbox, Default=KeybindEditor",
         );
 
@@ -487,22 +425,14 @@ impl CellSource for DemoSource {
     /// project to Band; Data projects to Data. Unknown row ids project
     /// to Data per the `CellSource::row_archetype` default.
     fn row_archetype(&self, row_id: u64) -> RowArchetype {
-        self.nodes
-            .iter()
-            .find(|n| n.node_id == row_id)
-            .map_or(RowArchetype::Data, |n| match n.kind {
-                PropertyNodeKind::Data => RowArchetype::Data,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
-            })
+        self.nodes.iter().find(|n| n.node_id == row_id).map_or(RowArchetype::Data, |n| match n.kind {
+            PropertyNodeKind::Data => RowArchetype::Data,
+            PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+        })
     }
 
     fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
-        eprintln!(
-            "[DemoSource] commit_cell row_id={} column_id={:?} value={}",
-            row_id,
-            column_id,
-            new_value.display_text(),
-        );
+        eprintln!("[DemoSource] commit_cell row_id={} column_id={:?} value={}", row_id, column_id, new_value.display_text(),);
 
         // JC directive 2026-05-21 (steal-binding):
         //   KeyBinding(Some(s)):
@@ -523,10 +453,7 @@ impl CellSource for DemoSource {
             let Some(&(this_action_id, this_tag)) = self.row_action.get(&row_id) else {
                 // KeyBinding cell outside ACTION_ROWS — programmer error.
                 // Reject defensively rather than corrupt the registry.
-                eprintln!(
-                    "[DemoSource] commit_cell REJECTED — KeyBinding row {} has no action mapping",
-                    row_id
-                );
+                eprintln!("[DemoSource] commit_cell REJECTED — KeyBinding row {} has no action mapping", row_id);
                 return false;
             };
 
@@ -539,9 +466,10 @@ impl CellSource for DemoSource {
                     // shortcut, clear that cell + that registry entry.
                     if let Some(other_action_id) = prior_owner {
                         if other_action_id != this_action_id {
-                            let other_row = self.row_action.iter().find_map(|(rid, (aid, tag))| {
-                                (*aid == other_action_id).then_some((*rid, *tag))
-                            });
+                            let other_row = self
+                                .row_action
+                                .iter()
+                                .find_map(|(rid, (aid, tag))| (*aid == other_action_id).then_some((*rid, *tag)));
                             if let Some((other_row_id, other_tag)) = other_row {
                                 eprintln!(
                                     "[DemoSource] commit_cell STEAL — shortcut {} taken from row {} (tag {})",
@@ -550,10 +478,8 @@ impl CellSource for DemoSource {
                                     other_tag,
                                 );
                                 self.registry.borrow_mut().remove_by_tag(other_tag);
-                                self.cells.insert(
-                                    (other_row_id, self.value_col_id),
-                                    Cell::new(PropertyValue::KeyBinding(None), true),
-                                );
+                                self.cells
+                                    .insert((other_row_id, self.value_col_id), Cell::new(PropertyValue::KeyBinding(None), true));
                             }
                         }
                     }
@@ -578,8 +504,7 @@ impl CellSource for DemoSource {
         }
 
         let editable = new_value.is_editable();
-        self.cells
-            .insert((row_id, column_id), Cell::new(new_value, editable));
+        self.cells.insert((row_id, column_id), Cell::new(new_value, editable));
         self.revision += 1;
         true
     }
@@ -594,10 +519,10 @@ impl PropertyDataSource for DemoSource {
         self.nodes
             .iter()
             .map(|n| PropertyNode {
-                node_id: n.node_id,
-                label: n.label.clone(),
+                node_id:   n.node_id,
+                label:     n.label.clone(),
                 parent_id: n.parent_id,
-                kind: n.kind,
+                kind:      n.kind,
             })
             .collect()
     }
@@ -615,14 +540,14 @@ struct PEv2DemoScreen {
     /// Guards against re-mounting the tree on every frame. PE holds internal
     /// state through `Rc<RefCell<PropertyEditorCore>>`; rebuilding every
     /// frame would discard that state.
-    built: bool,
+    built:       bool,
 }
 
 impl PEv2DemoScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -650,11 +575,7 @@ impl Screen for PEv2DemoScreen {
         // Build the synthetic data source with the allocated column IDs,
         // then register it with PE. PE's `set_data_source` performs the
         // initial-load `rebuild_hts_data` pipeline.
-        let source = Rc::new(RefCell::new(DemoSource::new(
-            value_col_id,
-            default_col_id,
-            notes_col_id,
-        )));
+        let source = Rc::new(RefCell::new(DemoSource::new(value_col_id, default_col_id, notes_col_id)));
         editor.set_data_source(source);
 
         // Extract the body widget before moving the editor into the tree.
@@ -673,9 +594,7 @@ impl Screen for PEv2DemoScreen {
         let scroll_area = ScrollArea::new_unwired().enable_horizontal_scrollbar(true);
         let scroll_area_id = cx.tree.add_child(editor_id, Box::new(scroll_area), None, 0);
 
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
@@ -720,9 +639,7 @@ impl Screen for PEv2DemoScreen {
 // =============================================================================
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== PropertyEditor v2 Demo (SPEC-HAL-260A) ===");
     println!("Columns: Property (tree) | Value | Default | Notes");
@@ -745,7 +662,6 @@ fn main() {
     println!("===============================================");
     println!();
 
-    let app =
-        App::new(AppConfig::new("PropertyEditor v2 Demo").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
+    let app = App::new(AppConfig::new("PropertyEditor v2 Demo").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(PEv2DemoScreen::new());
 }

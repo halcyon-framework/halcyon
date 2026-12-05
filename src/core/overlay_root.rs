@@ -244,8 +244,7 @@
 //
 // ============================================================================
 
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::TreeWidgetId;
+use crate::{core::widget_tree::NodeId, utils::id::TreeWidgetId};
 
 // ============================================================================
 // OverlayId — Stable Identifier
@@ -300,7 +299,7 @@ pub struct DismissPolicy {
     /// Dismiss on click outside the overlay bounds.
     pub on_outside_click: bool,
     /// Dismiss on Escape key.
-    pub on_escape: bool,
+    pub on_escape:        bool,
 }
 
 impl DismissPolicy {
@@ -308,7 +307,7 @@ impl DismissPolicy {
     pub fn modal_default() -> Self {
         Self {
             on_outside_click: false,
-            on_escape: true,
+            on_escape:        true,
         }
     }
 
@@ -316,7 +315,7 @@ impl DismissPolicy {
     pub fn popup_default() -> Self {
         Self {
             on_outside_click: true,
-            on_escape: true,
+            on_escape:        true,
         }
     }
 }
@@ -367,11 +366,7 @@ impl OverlayEntry {
     /// Create a new modal overlay entry.
     ///
     /// S4.INV1: DismissPolicy is provided at creation time, not decided by the modal.
-    fn new_modal(
-        id: OverlayId,
-        mounted_node: Option<NodeId>,
-        dismiss_policy: DismissPolicy,
-    ) -> Self {
+    fn new_modal(id: OverlayId, mounted_node: Option<NodeId>, dismiss_policy: DismissPolicy) -> Self {
         Self {
             id,
             kind: OverlayKind::Modal,
@@ -414,7 +409,7 @@ impl OverlayRoot {
     /// Create a new empty overlay root.
     pub fn new() -> Self {
         Self {
-            stack: Vec::new(),
+            stack:   Vec::new(),
             next_id: 1,
         }
     }
@@ -454,15 +449,10 @@ impl OverlayRoot {
     ///
     /// **S1.INV4:** Appends to the stack (LIFO).
     /// **S4.INV1:** DismissPolicy is set at push time, not by the modal.
-    pub fn push_modal(
-        &mut self,
-        mounted_node: Option<NodeId>,
-        dismiss_policy: DismissPolicy,
-    ) -> OverlayId {
+    pub fn push_modal(&mut self, mounted_node: Option<NodeId>, dismiss_policy: DismissPolicy) -> OverlayId {
         let id = OverlayId(self.next_id);
         self.next_id += 1;
-        self.stack
-            .push(OverlayEntry::new_modal(id, mounted_node, dismiss_policy));
+        self.stack.push(OverlayEntry::new_modal(id, mounted_node, dismiss_policy));
         id
     }
 
@@ -744,10 +734,7 @@ mod tests {
         assert!(root.is_empty(), "S3.INV2: empty means no shielding");
 
         root.push_modal(None, DismissPolicy::modal_default());
-        assert!(
-            !root.is_empty(),
-            "S3.INV2: non-empty means shielding applies"
-        );
+        assert!(!root.is_empty(), "S3.INV2: non-empty means shielding applies");
 
         root.pop_top_modal();
         assert!(root.is_empty(), "S3.INV2: back to empty, no shielding");
@@ -830,16 +817,10 @@ mod tests {
         root.push_modal(None, DismissPolicy::popup_default());
 
         // Routing code can check dismiss policy
-        let should_dismiss_on_outside = root
-            .top()
-            .map(|e| e.dismiss_policy.on_outside_click)
-            .unwrap_or(false);
+        let should_dismiss_on_outside = root.top().map(|e| e.dismiss_policy.on_outside_click).unwrap_or(false);
         assert!(should_dismiss_on_outside);
 
-        let should_dismiss_on_escape = root
-            .top()
-            .map(|e| e.dismiss_policy.on_escape)
-            .unwrap_or(false);
+        let should_dismiss_on_escape = root.top().map(|e| e.dismiss_policy.on_escape).unwrap_or(false);
         assert!(should_dismiss_on_escape);
     }
 }

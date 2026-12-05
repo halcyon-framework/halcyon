@@ -1,20 +1,19 @@
 //! Native Selective Bloom comparison. Use Replay to run the finite crossing again.
 
-use halcyon::core::{
-    animation::{Animation, AnimationSample, Easing, TransitionHandle},
-    app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-    appearance::ButtonMaterialPolicy,
-    layout::{Constraints, LayoutResult},
-    math::{Point, RectF, Size},
-    paint::{
-        AnalyticSurfaceLight, Color, ColorStop, GlassSurfaceOptics, GlassSurfaceOpticsParameters,
-        GradientDef, GradientKind, RoundedCorners, SmokedGlassParameters, SurfaceAnalytic,
-        SurfaceBloom, SurfaceGradient,
-    },
-    widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-    widget_tree::{NodeId, WidgetTree},
-};
 use halcyon::{
+    core::{
+        animation::{Animation, AnimationSample, Easing, TransitionHandle},
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        paint::{
+            AnalyticSurfaceLight, Color, ColorStop, GlassSurfaceOptics, GlassSurfaceOpticsParameters, GradientDef, GradientKind, RoundedCorners,
+            SmokedGlassParameters, SurfaceAnalytic, SurfaceBloom, SurfaceGradient,
+        },
+        widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
     model::form_binder::FormBinder,
     prelude::{Button, Label},
     utils::id::{TreeWidgetId, WidgetInternalId},
@@ -29,37 +28,25 @@ const MARGIN: f32 = 54.0;
 fn smoked_body() -> SurfaceAnalytic {
     let neutral = Color::from_linear(0.08, 0.08, 0.08, 1.0);
     let body = SurfaceGradient::new(GradientDef {
-        kind: GradientKind::Linear,
-        p0: (0.0, 0.0),
-        p1: (1.0, 0.0),
-        stops: [0.0, 0.30, 1.0]
-            .map(|offset| ColorStop {
-                offset,
-                color: neutral,
-            })
-            .into(),
+        kind:  GradientKind::Linear,
+        p0:    (0.0, 0.0),
+        p1:    (1.0, 0.0),
+        stops: [0.0, 0.30, 1.0].map(|offset| ColorStop { offset, color: neutral }).into(),
     })
     .expect("neutral glass body");
-    let unlit = AnalyticSurfaceLight::try_new(
-        [0.0, 0.0, 1.0],
-        Color::WHITE,
-        0.0,
-        Point::new(0.50, 0.50),
-        Point::new(0.20, 0.25),
-        Point::new(1.0, 0.0),
-    )
-    .expect("unlit glass source");
+    let unlit = AnalyticSurfaceLight::try_new([0.0, 0.0, 1.0], Color::WHITE, 0.0, Point::new(0.50, 0.50), Point::new(0.20, 0.25), Point::new(1.0, 0.0))
+        .expect("unlit glass source");
     SurfaceAnalytic::try_smoked_glass(
         body,
         [unlit; 2],
         SmokedGlassParameters {
-            opacity: 1.0,
-            bevel_width: 2.0,
-            bevel_slope: 0.5,
-            roughness: 0.28,
-            ambient_strength: 0.0,
-            diffuse_strength: 0.0,
-            specular_strength: 0.0,
+            opacity:             1.0,
+            bevel_width:         2.0,
+            bevel_slope:         0.5,
+            roughness:           0.28,
+            ambient_strength:    0.0,
+            diffuse_strength:    0.0,
+            specular_strength:   0.0,
             max_interior_uplift: 0.0,
         },
         None,
@@ -69,25 +56,17 @@ fn smoked_body() -> SurfaceAnalytic {
 
 fn materials(body: &SurfaceAnalytic, centers: [Point; 2]) -> Result<[SurfaceAnalytic; 2], String> {
     let light = |center, color| {
-        AnalyticSurfaceLight::try_new(
-            [0.0, 0.0, 1.0],
-            color,
-            0.40,
-            center,
-            Point::new(0.20, 0.25),
-            Point::new(1.0, 0.0),
-        )
-        .map_err(|error| error.to_string())
+        AnalyticSurfaceLight::try_new([0.0, 0.0, 1.0], color, 0.40, center, Point::new(0.20, 0.25), Point::new(1.0, 0.0)).map_err(|error| error.to_string())
     };
     let optics = GlassSurfaceOptics::try_new(
         GlassSurfaceOpticsParameters {
-            bevel_width: 1.75,
-            bevel_slope: 0.94,
-            roughness: 0.28,
-            normal_reflectance: 0.50,
+            bevel_width:         1.75,
+            bevel_slope:         0.94,
+            roughness:           0.28,
+            normal_reflectance:  0.50,
             reflection_strength: 1.0,
-            rim_strength: 0.0,
-            rim_falloff: 1.5,
+            rim_strength:        0.0,
+            rim_falloff:         1.5,
         },
         [
             light(centers[0], Color::from_linear(1.0, 0.25, 0.10, 1.0))?,
@@ -99,9 +78,7 @@ fn materials(body: &SurfaceAnalytic, centers: [Point; 2]) -> Result<[SurfaceAnal
     .map_err(|error| error.to_string())?;
     let material = body.clone().with_glass_optics(Some(optics));
     let bloom = SurfaceBloom::try_new(8.0, 16.0, 1.0).map_err(|error| error.to_string())?;
-    let blooming = material
-        .clone()
-        .with_glass_optics(Some(optics.with_bloom(Some(bloom))));
+    let blooming = material.clone().with_glass_optics(Some(optics.with_bloom(Some(bloom))));
     Ok([material, blooming])
 }
 
@@ -123,13 +100,13 @@ fn start_crossing(cx: &mut UpdateContext) -> Result<[TransitionHandle; 2], Strin
 }
 
 struct Comparison {
-    id: WidgetInternalId,
-    body: SurfaceAnalytic,
-    faces: [SurfaceAnalytic; 2],
+    id:      WidgetInternalId,
+    body:    SurfaceAnalytic,
+    faces:   [SurfaceAnalytic; 2],
     centers: [Point; 2],
     handles: Option<[TransitionHandle; 2]>,
-    replay: bool,
-    failed: bool,
+    replay:  bool,
+    failed:  bool,
 }
 
 impl Comparison {
@@ -200,12 +177,8 @@ impl Widget for Comparison {
         }
         let Some(handles) = self.handles else { return };
         let (centers, finished) = match handles.map(|handle| cx.sample_animation::<Point>(handle)) {
-            [Some(AnimationSample::Active(warm)), Some(AnimationSample::Active(cool))] => {
-                ([warm, cool], false)
-            }
-            [Some(AnimationSample::Completed(warm)), Some(AnimationSample::Completed(cool))] => {
-                ([warm, cool], true)
-            }
+            [Some(AnimationSample::Active(warm)), Some(AnimationSample::Active(cool))] => ([warm, cool], false),
+            [Some(AnimationSample::Completed(warm)), Some(AnimationSample::Completed(cool))] => ([warm, cool], true),
             samples => {
                 self.fail(cx, format_args!("incomplete light pair {samples:?}"));
                 return;
@@ -230,49 +203,24 @@ impl Widget for Comparison {
         }
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let size = constraints.constrain(Size::new(WINDOW_SIZE.0, WINDOW_SIZE.1));
         let button = Size::new(132.0, 42.0);
         for &child in children {
             cx.layout_child(child, Constraints::tight(button));
-            cx.set_child_rect(
-                child,
-                RectF::new(
-                    (size.width - MARGIN - button.width).max(0.0),
-                    66.0,
-                    button.width,
-                    button.height,
-                ),
-            );
+            cx.set_child_rect(child, RectF::new((size.width - MARGIN - button.width).max(0.0), 66.0, button.width, button.height));
         }
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        cx.scene.push_rounded_rect(
-            rect,
-            Color::from_hex(0x161b21),
-            RoundedCorners::uniform(0.0),
-            0,
-            None,
-        );
+        cx.scene
+            .push_rounded_rect(rect, Color::from_hex(0x161b21), RoundedCorners::uniform(0.0), 0, None);
         let left = rect.x + MARGIN;
         let bright = Color::from_hex(0xf1f3f5);
         let muted = Color::from_hex(0xb5c0cb);
         text(cx, "Selective Bloom", left, rect.y + 59.0, 39.0, bright);
-        text(
-            cx,
-            "The reflections produce a halo where they overlap.",
-            left,
-            rect.y + 119.0,
-            18.0,
-            muted,
-        );
+        text(cx, "The reflections produce a halo where they overlap.", left, rect.y + 119.0, 18.0, muted);
         let gap = 56.0;
         let width = (rect.width - 2.0 * MARGIN - gap) * 0.5;
         let height = (rect.height * 0.36).clamp(120.0, 274.0);
@@ -284,33 +232,21 @@ impl Widget for Comparison {
             let face = RectF::new(left + index as f32 * (width + gap), top, width, height);
             // Matched scene forms beneath both specimens are real lower-Z content.
             cx.scene.push_rounded_rect(
-                RectF::new(
-                    face.x - 14.0,
-                    top + height * 0.64,
-                    width + 28.0,
-                    height * 0.27,
-                ),
+                RectF::new(face.x - 14.0, top + height * 0.64, width + 28.0, height * 0.27),
                 Color::from_hex(0x29323b),
                 RoundedCorners::uniform(20.0),
                 2,
                 None,
             );
-            if let Err(error) = cx.scene.push_analytic_surface(
-                face,
-                RoundedCorners::uniform(12.0),
-                &self.faces[index],
-                40 + index as u32,
-                None,
-            ) {
+            if let Err(error) = cx
+                .scene
+                .push_analytic_surface(face, RoundedCorners::uniform(12.0), &self.faces[index], 40 + index as u32, None)
+            {
                 eprintln!("Selective Bloom surface refused: {error}");
             }
             text(cx, label, face.x, top - 38.0, 19.0, bright);
         }
-        let footer = if self.failed {
-            "Reflection playback unavailable"
-        } else {
-            "Internal HDR / SDR presentation"
-        };
+        let footer = if self.failed { "Reflection playback unavailable" } else { "Internal HDR / SDR presentation" };
         text(cx, footer, left, top + height + 45.0, 16.0, muted);
     }
 }
@@ -321,10 +257,10 @@ fn text(cx: &mut PaintContext, value: &str, x: f32, y: f32, size: f32, color: Co
 }
 
 struct Demo {
-    binder: FormBinder,
+    binder:      FormBinder,
     placeholder: Label,
-    comparison: Option<TreeWidgetId>,
-    replay: bool,
+    comparison:  Option<TreeWidgetId>,
+    replay:      bool,
 }
 
 impl Screen for Demo {
@@ -350,10 +286,7 @@ impl Screen for Demo {
         if !std::mem::take(&mut self.replay) {
             return;
         }
-        let Some(node) = self
-            .comparison
-            .and_then(|id| tree.find_node_by_widget_id(id))
-        else {
+        let Some(node) = self.comparison.and_then(|id| tree.find_node_by_widget_id(id)) else {
             return;
         };
         let comparison = tree
@@ -368,16 +301,14 @@ impl Screen for Demo {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::WARN).init();
     let mut config = AppConfig::new("Selective Bloom").with_size(WINDOW_SIZE.0, WINDOW_SIZE.1);
     config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     App::new(config).run(Demo {
-        binder: FormBinder::new(),
+        binder:      FormBinder::new(),
         placeholder: Label::new(""),
-        comparison: None,
-        replay: false,
+        comparison:  None,
+        replay:      false,
     });
 }
 
@@ -396,9 +327,6 @@ mod tests {
         assert_eq!(left.bloom(), None);
         assert_eq!(left.thin_film(), None);
         assert_eq!(right.thin_film(), None);
-        assert_eq!(
-            right.bloom(),
-            Some(SurfaceBloom::try_new(8.0, 16.0, 1.0).unwrap())
-        );
+        assert_eq!(right.bloom(), Some(SurfaceBloom::try_new(8.0, 16.0, 1.0).unwrap()));
     }
 }

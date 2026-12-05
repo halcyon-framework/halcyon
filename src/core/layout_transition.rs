@@ -39,11 +39,15 @@
 //
 // ============================================================================
 
-use crate::core::animation::{Animation, AnimationSample, AnimationStartError, Easing, TimelineIssuerToken, TransitionHandle};
-use crate::core::math::RectF;
-use crate::core::transition::TransitionLayer;
-use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
-use crate::utils::id::TreeWidgetId;
+use crate::{
+    core::{
+        animation::{Animation, AnimationSample, AnimationStartError, Easing, TimelineIssuerToken, TransitionHandle},
+        math::RectF,
+        transition::TransitionLayer,
+        widget_tree::{NodeId, WidgetMountToken, WidgetTree},
+    },
+    utils::id::TreeWidgetId,
+};
 
 #[cfg(debug_assertions)]
 use std::cell::Cell;
@@ -142,7 +146,7 @@ pub struct AuthorizationDenialRecord {
     /// Widget that was denied
     pub widget_id: TreeWidgetId,
     /// The denial reason
-    pub reason: DenialReason,
+    pub reason:    DenialReason,
 }
 
 /// SPEC-HAL-078A: Context for authorization checks.
@@ -151,13 +155,13 @@ pub struct AuthorizationDenialRecord {
 /// Does not own any data - references are borrowed for the authorization pass.
 pub struct AuthorizationContext<'a> {
     /// Layout transition store for geometry snapshot verification.
-    pub store: &'a LayoutTransitionStore,
+    pub store:           &'a LayoutTransitionStore,
     /// Set of widget IDs that have been reparented this frame.
     /// Empty if reparenting detection is not available.
-    pub reparented_ids: &'a HashSet<TreeWidgetId>,
+    pub reparented_ids:  &'a HashSet<TreeWidgetId>,
     /// Set of widget IDs with active input capture.
     /// Empty if input capture detection is not available.
-    pub captured_ids: &'a HashSet<TreeWidgetId>,
+    pub captured_ids:    &'a HashSet<TreeWidgetId>,
     /// Set of widget IDs that are virtualized.
     /// Empty if virtualization detection is not available.
     pub virtualized_ids: &'a HashSet<TreeWidgetId>,
@@ -169,8 +173,7 @@ impl<'a> AuthorizationContext<'a> {
     /// For testing or when reparenting/capture detection is not available.
     pub fn minimal(store: &'a LayoutTransitionStore) -> Self {
         // We use a 'static empty set to avoid lifetime issues
-        static EMPTY_SET: std::sync::LazyLock<HashSet<TreeWidgetId>> =
-            std::sync::LazyLock::new(HashSet::new);
+        static EMPTY_SET: std::sync::LazyLock<HashSet<TreeWidgetId>> = std::sync::LazyLock::new(HashSet::new);
         Self {
             store,
             reparented_ids: &EMPTY_SET,
@@ -197,10 +200,7 @@ impl<'a> AuthorizationContext<'a> {
 /// AUTH-INV-2: Pure function with no side effects.
 /// AUTH-INV-4: Same input → same output.
 #[inline]
-pub fn authorize_candidate(
-    candidate: &LayoutTransitionCandidate,
-    ctx: &AuthorizationContext,
-) -> AuthorizationDecision {
+pub fn authorize_candidate(candidate: &LayoutTransitionCandidate, ctx: &AuthorizationContext) -> AuthorizationDecision {
     // ========================================================================
     // LAW 1: Authority legality
     // Transition creation must occur OUTSIDE LayoutAuthority.
@@ -321,16 +321,8 @@ pub(crate) fn authorize_candidates(
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(test)]
 #[cfg(not(debug_assertions))]
-pub(crate) fn authorize_candidates(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    ctx: &AuthorizationContext,
-) {
-    candidates.retain(|candidate| {
-        matches!(
-            authorize_candidate(candidate, ctx),
-            AuthorizationDecision::Allowed
-        )
-    });
+pub(crate) fn authorize_candidates(candidates: &mut Vec<LayoutTransitionCandidate>, ctx: &AuthorizationContext) {
+    candidates.retain(|candidate| matches!(authorize_candidate(candidate, ctx), AuthorizationDecision::Allowed));
 }
 
 // ============================================================================
@@ -395,9 +387,9 @@ pub enum TransitionConflictResult {
 #[cfg(debug_assertions)]
 pub struct ConflictDenialRecord {
     /// Widget that was denied
-    pub widget_id: TreeWidgetId,
+    pub widget_id:       TreeWidgetId,
     /// The conflict rule that caused denial
-    pub rule: ConflictRuleId,
+    pub rule:            ConflictRuleId,
     /// The dominant system that took precedence
     pub dominant_system: &'static str,
 }
@@ -423,10 +415,10 @@ pub struct ConflictFlags {
     pub inside_scroll_container: bool,
     /// True if widget is realized through virtualization projection.
     /// Used for CONFLICT-2 detection.
-    pub is_virtualized: bool,
+    pub is_virtualized:          bool,
     /// True if widget participates in overlay rendering.
     /// Used for CONFLICT-3 detection.
-    pub is_overlay_participant: bool,
+    pub is_overlay_participant:  bool,
     /// True if widget is affected by scroll anchor compensation.
     /// Used for CONFLICT-4 detection.
     pub has_anchor_compensation: bool,
@@ -444,10 +436,7 @@ pub struct ConflictFlags {
 /// PRINCIPLE-4: Conflicts resolve by denial, not blending.
 /// Order of checks follows precedence table (Section 8).
 #[inline]
-pub fn check_candidate_conflicts(
-    _candidate: &LayoutTransitionCandidate,
-    flags: Option<&ConflictFlags>,
-) -> TransitionConflictResult {
+pub fn check_candidate_conflicts(_candidate: &LayoutTransitionCandidate, flags: Option<&ConflictFlags>) -> TransitionConflictResult {
     // If no flags found, the widget is unknown - deny by default (don't guess)
     let Some(flags) = flags else {
         // SPEC-HAL-078B: "If data is missing, deny, do not guess"
@@ -542,16 +531,10 @@ pub(crate) fn resolve_conflicts(
 /// Same as debug version but without denial recording for zero overhead.
 #[cfg(test)]
 #[cfg(not(debug_assertions))]
-pub(crate) fn resolve_conflicts(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    conflict_flags: &HashMap<TreeWidgetId, ConflictFlags>,
-) {
+pub(crate) fn resolve_conflicts(candidates: &mut Vec<LayoutTransitionCandidate>, conflict_flags: &HashMap<TreeWidgetId, ConflictFlags>) {
     candidates.retain(|candidate| {
         let flags = conflict_flags.get(&candidate.id);
-        matches!(
-            check_candidate_conflicts(candidate, flags),
-            TransitionConflictResult::Allowed
-        )
+        matches!(check_candidate_conflicts(candidate, flags), TransitionConflictResult::Allowed)
     });
 }
 
@@ -637,11 +620,8 @@ pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeI
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 #[cfg(test)]
 #[cfg(debug_assertions)]
-pub(crate) fn resolve_nested_conflicts<F>(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    is_ancestor_fn: F,
-    denial_records: &mut Vec<ConflictDenialRecord>,
-) where
+pub(crate) fn resolve_nested_conflicts<F>(candidates: &mut Vec<LayoutTransitionCandidate>, is_ancestor_fn: F, denial_records: &mut Vec<ConflictDenialRecord>)
+where
     F: Fn(TreeWidgetId, TreeWidgetId) -> Option<bool>,
 {
     // LT-INV-NESTED-BOUND: Guard against pathological O(n²) growth.
@@ -693,8 +673,8 @@ pub(crate) fn resolve_nested_conflicts<F>(
     candidates.retain(|candidate| {
         if denied_ids.contains(&candidate.id) {
             denial_records.push(ConflictDenialRecord {
-                widget_id: candidate.id,
-                rule: ConflictRuleId::NestedTransitionScrollContext,
+                widget_id:       candidate.id,
+                rule:            ConflictRuleId::NestedTransitionScrollContext,
                 dominant_system: "nested_scroll",
             });
             false
@@ -710,10 +690,8 @@ pub(crate) fn resolve_nested_conflicts<F>(
 /// Same invariants as debug version (LT-INV-NESTED-BOUND applies).
 #[cfg(test)]
 #[cfg(not(debug_assertions))]
-pub(crate) fn resolve_nested_conflicts<F>(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    is_ancestor_fn: F,
-) where
+pub(crate) fn resolve_nested_conflicts<F>(candidates: &mut Vec<LayoutTransitionCandidate>, is_ancestor_fn: F)
+where
     F: Fn(TreeWidgetId, TreeWidgetId) -> Option<bool>,
 {
     // LT-INV-NESTED-BOUND: In release, we trust basic filtering has bounded candidates.
@@ -816,9 +794,7 @@ impl ConflictDenialReason {
             ConflictRuleId::OverlayParticipation => ConflictDenialReason::OverlayParticipant,
             ConflictRuleId::ViewportAnchoring => ConflictDenialReason::ViewportAnchoring,
             ConflictRuleId::RenderTimeRectMutation => ConflictDenialReason::InsideScrollContainer,
-            ConflictRuleId::NestedTransitionScrollContext => {
-                ConflictDenialReason::ScrollContainerTransitioning
-            }
+            ConflictRuleId::NestedTransitionScrollContext => ConflictDenialReason::ScrollContainerTransitioning,
         }
     }
 }
@@ -832,7 +808,7 @@ pub struct Stage1ConflictDenialRecord {
     /// Widget that was denied
     pub widget_id: TreeWidgetId,
     /// The conflict law that caused denial
-    pub reason: ConflictDenialReason,
+    pub reason:    ConflictDenialReason,
 }
 
 // ============================================================================
@@ -888,7 +864,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
             // Duplicate - record denial (we can only record widget_id, not which specific instance)
             denial_records.push(Stage1ConflictDenialRecord {
                 widget_id: candidate_id,
-                reason: ConflictDenialReason::DuplicateWidget,
+                reason:    ConflictDenialReason::DuplicateWidget,
             });
         } else {
             // New ID - keep it
@@ -921,11 +897,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
         .filter_map(|c| {
             let node_id = tree.find_by_id(c.id)?;
             let node = tree.node(node_id)?;
-            if node.layout_scroll_offset.is_some() {
-                Some(c.id)
-            } else {
-                None
-            }
+            if node.layout_scroll_offset.is_some() { Some(c.id) } else { None }
         })
         .collect();
 
@@ -950,7 +922,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
                 denied_ids.insert(candidate.id);
                 denial_records.push(Stage1ConflictDenialRecord {
                     widget_id: candidate.id,
-                    reason: ConflictDenialReason::ScrollContainerTransitioning,
+                    reason:    ConflictDenialReason::ScrollContainerTransitioning,
                 });
                 break; // Already denied, no need to check other scroll containers
             }
@@ -998,7 +970,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
                 denied_ids.insert(candidate.id);
                 denial_records.push(Stage1ConflictDenialRecord {
                     widget_id: candidate.id,
-                    reason: ConflictDenialReason::ParentTransitioning,
+                    reason:    ConflictDenialReason::ParentTransitioning,
                 });
                 break; // No need to check other ancestors
             }
@@ -1017,10 +989,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(test)]
 #[cfg(not(debug_assertions))]
-pub(crate) fn resolve_transition_conflicts_stage1(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    tree: &WidgetTree,
-) {
+pub(crate) fn resolve_transition_conflicts_stage1(candidates: &mut Vec<LayoutTransitionCandidate>, tree: &WidgetTree) {
     // LAW-B1: Single-Winner per Widget
     // Sort by ID, scan with last_id, keep first occurrence
     candidates.sort_by_key(|c| c.id.raw());
@@ -1050,11 +1019,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
         .filter_map(|c| {
             let node_id = tree.find_by_id(c.id)?;
             let node = tree.node(node_id)?;
-            if node.layout_scroll_offset.is_some() {
-                Some(c.id)
-            } else {
-                None
-            }
+            if node.layout_scroll_offset.is_some() { Some(c.id) } else { None }
         })
         .collect();
 
@@ -1152,10 +1117,7 @@ pub(crate) fn resolve_transition_conflicts(
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(test)]
 #[cfg(not(debug_assertions))]
-pub(crate) fn resolve_transition_conflicts(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    tree: &WidgetTree,
-) {
+pub(crate) fn resolve_transition_conflicts(candidates: &mut Vec<LayoutTransitionCandidate>, tree: &WidgetTree) {
     resolve_transition_conflicts_stage1(candidates, tree);
 }
 
@@ -1190,15 +1152,9 @@ pub(crate) fn resolve_transition_conflicts(
 #[cfg(debug_assertions)]
 pub enum UnifiedDenialRecord {
     /// Denied by SPEC-HAL-078A authorization gate.
-    Authorization {
-        widget_id: TreeWidgetId,
-        reason: DenialReason,
-    },
+    Authorization { widget_id: TreeWidgetId, reason: DenialReason },
     /// Denied by SPEC-HAL-078B conflict law (Stage 1 or Stage 2).
-    Conflict {
-        widget_id: TreeWidgetId,
-        reason: ConflictDenialReason,
-    },
+    Conflict { widget_id: TreeWidgetId, reason: ConflictDenialReason },
 }
 
 /// SPEC-HAL-078A+078B: Unified resolver result.
@@ -1208,7 +1164,7 @@ pub enum UnifiedDenialRecord {
 pub struct ResolvedTransitionCandidates {
     /// The surviving candidates after authorization and conflict resolution.
     /// Immutable - no further modification allowed.
-    candidates: Vec<LayoutTransitionCandidate>,
+    candidates:     Vec<LayoutTransitionCandidate>,
     /// Debug-only: all denial records from authorization and conflict resolution.
     denial_records: Vec<UnifiedDenialRecord>,
 }
@@ -1297,7 +1253,7 @@ pub fn resolve_layout_transition_candidates(
     for record in auth_denial_records {
         denial_records.push(UnifiedDenialRecord::Authorization {
             widget_id: record.widget_id,
-            reason: record.reason,
+            reason:    record.reason,
         });
     }
 
@@ -1315,7 +1271,7 @@ pub fn resolve_layout_transition_candidates(
                     denied_ids.push(candidate.id);
                     denial_records.push(UnifiedDenialRecord::Conflict {
                         widget_id: candidate.id,
-                        reason: ConflictDenialReason::from_rule(rule),
+                        reason:    ConflictDenialReason::from_rule(rule),
                     });
                 }
             }
@@ -1328,27 +1284,19 @@ pub fn resolve_layout_transition_candidates(
     // Stage 1.75: SPEC-HAL-078B Hierarchy Conflict Resolution
     // ========================================================================
     let mut conflict_denial_records = Vec::new();
-    resolve_transition_conflicts_stage1_internal(
-        &mut candidates,
-        tree,
-        &mut conflict_denial_records,
-    );
+    resolve_transition_conflicts_stage1_internal(&mut candidates, tree, &mut conflict_denial_records);
 
     // Convert conflict denials to unified format
     for record in conflict_denial_records {
         denial_records.push(UnifiedDenialRecord::Conflict {
             widget_id: record.widget_id,
-            reason: record.reason,
+            reason:    record.reason,
         });
     }
 
     // Log denials via tracing (debug builds only)
     if !denial_records.is_empty() {
-        tracing::debug!(
-            "SPEC-HAL-078A+078B: {} candidates denied, {} survived",
-            denial_records.len(),
-            candidates.len()
-        );
+        tracing::debug!("SPEC-HAL-078A+078B: {} candidates denied, {} survived", denial_records.len(), candidates.len());
     }
 
     // Invoke telemetry hook if registered (debug builds only)
@@ -1358,10 +1306,7 @@ pub fn resolve_layout_transition_candidates(
         }
     }
 
-    ResolvedTransitionCandidates {
-        candidates,
-        denial_records,
-    }
+    ResolvedTransitionCandidates { candidates, denial_records }
 }
 
 /// SPEC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT (release build).
@@ -1383,9 +1328,7 @@ pub fn resolve_layout_transition_candidates(
         let mut denied_ids = Vec::new();
         for candidate in candidates.iter() {
             if let Some(flags) = conflict_flags.get(&candidate.id) {
-                if let TransitionConflictResult::Denied { .. } =
-                    check_candidate_conflicts(candidate, Some(flags))
-                {
+                if let TransitionConflictResult::Denied { .. } = check_candidate_conflicts(candidate, Some(flags)) {
                     denied_ids.push(candidate.id);
                 }
             }
@@ -1519,16 +1462,8 @@ fn authorize_candidates_internal(
 }
 
 #[cfg(not(debug_assertions))]
-fn authorize_candidates_internal(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    ctx: &AuthorizationContext,
-) {
-    candidates.retain(|candidate| {
-        matches!(
-            authorize_candidate(candidate, ctx),
-            AuthorizationDecision::Allowed
-        )
-    });
+fn authorize_candidates_internal(candidates: &mut Vec<LayoutTransitionCandidate>, ctx: &AuthorizationContext) {
+    candidates.retain(|candidate| matches!(authorize_candidate(candidate, ctx), AuthorizationDecision::Allowed));
 }
 
 /// Internal: SPEC-HAL-078B Stage 1 conflict resolution (called by unified resolver only).
@@ -1553,7 +1488,7 @@ fn resolve_transition_conflicts_stage1_internal(
         if Some(candidate_id) == last_id {
             denial_records.push(Stage1ConflictDenialRecord {
                 widget_id: candidate_id,
-                reason: ConflictDenialReason::DuplicateWidget,
+                reason:    ConflictDenialReason::DuplicateWidget,
             });
         } else {
             if write_idx != read_idx {
@@ -1574,11 +1509,7 @@ fn resolve_transition_conflicts_stage1_internal(
         .filter_map(|c| {
             let node_id = tree.find_by_id(c.id)?;
             let node = tree.node(node_id)?;
-            if node.layout_scroll_offset.is_some() {
-                Some(c.id)
-            } else {
-                None
-            }
+            if node.layout_scroll_offset.is_some() { Some(c.id) } else { None }
         })
         .collect();
 
@@ -1600,7 +1531,7 @@ fn resolve_transition_conflicts_stage1_internal(
                 denied_ids.insert(candidate.id);
                 denial_records.push(Stage1ConflictDenialRecord {
                     widget_id: candidate.id,
-                    reason: ConflictDenialReason::ScrollContainerTransitioning,
+                    reason:    ConflictDenialReason::ScrollContainerTransitioning,
                 });
                 break;
             }
@@ -1633,7 +1564,7 @@ fn resolve_transition_conflicts_stage1_internal(
                 denied_ids.insert(candidate.id);
                 denial_records.push(Stage1ConflictDenialRecord {
                     widget_id: candidate.id,
-                    reason: ConflictDenialReason::ParentTransitioning,
+                    reason:    ConflictDenialReason::ParentTransitioning,
                 });
                 break;
             }
@@ -1644,10 +1575,7 @@ fn resolve_transition_conflicts_stage1_internal(
 }
 
 #[cfg(not(debug_assertions))]
-fn resolve_transition_conflicts_stage1_internal(
-    candidates: &mut Vec<LayoutTransitionCandidate>,
-    tree: &WidgetTree,
-) {
+fn resolve_transition_conflicts_stage1_internal(candidates: &mut Vec<LayoutTransitionCandidate>, tree: &WidgetTree) {
     candidates.sort_by_key(|c| c.id.raw());
 
     let mut last_id: Option<TreeWidgetId> = None;
@@ -1674,11 +1602,7 @@ fn resolve_transition_conflicts_stage1_internal(
         .filter_map(|c| {
             let node_id = tree.find_by_id(c.id)?;
             let node = tree.node(node_id)?;
-            if node.layout_scroll_offset.is_some() {
-                Some(c.id)
-            } else {
-                None
-            }
+            if node.layout_scroll_offset.is_some() { Some(c.id) } else { None }
         })
         .collect();
 
@@ -1743,11 +1667,11 @@ fn resolve_transition_conflicts_stage1_internal(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutTransitionCandidate {
     /// Widget identity (strict, no heuristics per LT-INV-5)
-    pub id: TreeWidgetId,
+    pub id:   TreeWidgetId,
     /// Previous frame's authoritative rect
     pub from: RectF,
     /// Current frame's authoritative rect
-    pub to: RectF,
+    pub to:   RectF,
 }
 
 /// SPEC-HAL-078: Engine-owned persistent storage for last-frame geometry.
@@ -1761,24 +1685,24 @@ pub struct LayoutTransitionCandidate {
 /// Stage 1: Also tracks duplicate IDs within a frame for deterministic exclusion.
 pub struct LayoutTransitionStore {
     /// Current frame's geometry (being captured)
-    current: HashMap<TreeWidgetId, RectF>,
+    current:              HashMap<TreeWidgetId, RectF>,
     /// Previous frame's geometry (for comparison in Stage 1+)
-    previous: HashMap<TreeWidgetId, RectF>,
+    previous:             HashMap<TreeWidgetId, RectF>,
     /// Stage 1: IDs recorded more than once this frame (excluded from eligibility)
-    duplicate_current: HashSet<TreeWidgetId>,
+    duplicate_current:    HashSet<TreeWidgetId>,
     // Evidence, never another geometry history or a nonempty-map heuristic.
-    coverage: Option<(WidgetMountToken, Option<Vec<WidgetMountToken>>, u64)>,
-    current_complete: Option<CompletedLayout>,
-    previous_complete: Option<CompletedLayout>,
+    coverage:             Option<(WidgetMountToken, Option<Vec<WidgetMountToken>>, u64)>,
+    current_complete:     Option<CompletedLayout>,
+    previous_complete:    Option<CompletedLayout>,
     completed_generation: u64,
 }
 
 #[derive(Clone)]
 struct CompletedLayout {
-    root: WidgetMountToken,
+    root:        WidgetMountToken,
     allocations: Option<Vec<WidgetMountToken>>,
-    structure: u64,
-    generation: u64,
+    structure:   u64,
+    generation:  u64,
 }
 
 impl Default for LayoutTransitionStore {
@@ -1790,12 +1714,12 @@ impl Default for LayoutTransitionStore {
 impl LayoutTransitionStore {
     pub fn new() -> Self {
         Self {
-            current: HashMap::new(),
-            previous: HashMap::new(),
-            duplicate_current: HashSet::new(),
-            coverage: None,
-            current_complete: None,
-            previous_complete: None,
+            current:              HashMap::new(),
+            previous:             HashMap::new(),
+            duplicate_current:    HashSet::new(),
+            coverage:             None,
+            current_complete:     None,
+            previous_complete:    None,
             completed_generation: 0,
         }
     }
@@ -1859,16 +1783,16 @@ impl LayoutTransitionStore {
         self.coverage = Some((root, None, structure));
     }
 
-    pub(crate) fn record_complete_allocations(&mut self, root: WidgetMountToken,
-        allocations: Vec<WidgetMountToken>, structure: u64) {
+    pub(crate) fn record_complete_allocations(&mut self, root: WidgetMountToken, allocations: Vec<WidgetMountToken>, structure: u64) {
         self.coverage = Some((root, Some(allocations), structure));
     }
 
-    pub(crate) fn has_reusable_allocations(&self, root: &WidgetMountToken,
-        allocations: &[WidgetMountToken], structure: u64) -> bool {
-        self.current_complete.as_ref().into_iter().chain(self.previous_complete.as_ref())
-            .any(|completed| completed.root == *root && completed.structure == structure
-                && completed.allocations.as_deref() == Some(allocations))
+    pub(crate) fn has_reusable_allocations(&self, root: &WidgetMountToken, allocations: &[WidgetMountToken], structure: u64) -> bool {
+        self.current_complete
+            .as_ref()
+            .into_iter()
+            .chain(self.previous_complete.as_ref())
+            .any(|completed| completed.root == *root && completed.structure == structure && completed.allocations.as_deref() == Some(allocations))
     }
 
     pub(crate) fn invalidate_layout_completion(&mut self) {
@@ -1880,17 +1804,21 @@ impl LayoutTransitionStore {
         self.complete_layout_scope(root, None, structure)
     }
 
-    pub(crate) fn complete_layout_allocations(&mut self, root: WidgetMountToken,
-        allocations: Vec<WidgetMountToken>, structure: u64) -> bool {
+    pub(crate) fn complete_layout_allocations(&mut self, root: WidgetMountToken, allocations: Vec<WidgetMountToken>, structure: u64) -> bool {
         self.complete_layout_scope(root, Some(allocations), structure)
     }
 
-    fn complete_layout_scope(&mut self, root: WidgetMountToken,
-        allocations: Option<Vec<WidgetMountToken>>, structure: u64) -> bool {
-        let traversed = self.coverage.as_ref().is_some_and(|(r, a, s)| *r == root && *a == allocations && *s == structure);
+    fn complete_layout_scope(&mut self, root: WidgetMountToken, allocations: Option<Vec<WidgetMountToken>>, structure: u64) -> bool {
+        let traversed = self
+            .coverage
+            .as_ref()
+            .is_some_and(|(r, a, s)| *r == root && *a == allocations && *s == structure);
         if !traversed {
-            let reusable = self.current.is_empty() && self.previous_complete.as_ref()
-                .is_some_and(|p| p.root == root && p.allocations == allocations && p.structure == structure);
+            let reusable = self.current.is_empty()
+                && self
+                    .previous_complete
+                    .as_ref()
+                    .is_some_and(|p| p.root == root && p.allocations == allocations && p.structure == structure);
             if !reusable {
                 return false;
             }
@@ -1899,10 +1827,12 @@ impl LayoutTransitionStore {
             std::mem::swap(&mut self.current, &mut self.previous);
             self.previous_complete = None;
         }
-        self.completed_generation = self.completed_generation.checked_add(1)
-            .expect("HAL078 completed layout generation exhausted");
+        self.completed_generation = self.completed_generation.checked_add(1).expect("HAL078 completed layout generation exhausted");
         self.current_complete = Some(CompletedLayout {
-            root, allocations, structure, generation: self.completed_generation,
+            root,
+            allocations,
+            structure,
+            generation: self.completed_generation,
         });
         true
     }
@@ -2013,13 +1943,13 @@ pub fn lerp_rect(from: RectF, to: RectF, t: f32) -> RectF {
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutTransitionState {
     /// Widget identity (strict per LT-INV-24)
-    pub id: TreeWidgetId,
+    pub id:     TreeWidgetId,
     /// Handle to the animation in TransitionLayer
     pub handle: TransitionHandle,
     /// Previous frame's authoritative rect (for interpolation in Stage 3+)
-    pub from: RectF,
+    pub from:   RectF,
     /// Current frame's authoritative rect (for interpolation in Stage 3+)
-    pub to: RectF,
+    pub to:     RectF,
 }
 
 /// SPEC-HAL-078 Stage 2: Engine-owned storage for active layout transitions.
@@ -2036,24 +1966,28 @@ pub struct ActiveLayoutTransitions {
 }
 
 struct MountedTransitionOrigin {
-    mount: WidgetMountToken,
-    root: WidgetMountToken,
+    mount:  WidgetMountToken,
+    root:   WidgetMountToken,
     issuer: TimelineIssuerToken,
 }
 
 struct ActiveLayoutTransition {
-    state: LayoutTransitionState,
+    state:  LayoutTransitionState,
     origin: Option<MountedTransitionOrigin>,
 }
 
 impl std::ops::Deref for ActiveLayoutTransition {
     type Target = LayoutTransitionState;
-    fn deref(&self) -> &Self::Target { &self.state }
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
 }
 
 #[cfg(test)]
 impl std::ops::DerefMut for ActiveLayoutTransition {
-    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.state }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.state
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2087,9 +2021,7 @@ impl Default for ActiveLayoutTransitions {
 
 impl ActiveLayoutTransitions {
     pub fn new() -> Self {
-        Self {
-            active: HashMap::new(),
-        }
+        Self { active: HashMap::new() }
     }
 
     /// SPEC-HAL-078 Stage 2: Bind transition candidates to TransitionLayer.
@@ -2104,15 +2036,8 @@ impl ActiveLayoutTransitions {
     /// LT-INV-21: Must be called outside layout/paint phases.
     /// LT-INV-22: Timeline is the only time authority.
     /// LT-INV-23: No visual output change (paint doesn't read this yet).
-    pub fn bind_candidates(
-        &mut self,
-        candidates: &[LayoutTransitionCandidate],
-        transition_layer: &mut TransitionLayer,
-    ) -> Result<(), AnimationStartError> {
-        debug_assert!(
-            !candidates.is_empty() || self.active.is_empty() || true,
-            "LT-INV-21: bind_candidates called"
-        );
+    pub fn bind_candidates(&mut self, candidates: &[LayoutTransitionCandidate], transition_layer: &mut TransitionLayer) -> Result<(), AnimationStartError> {
+        debug_assert!(!candidates.is_empty() || self.active.is_empty() || true, "LT-INV-21: bind_candidates called");
 
         let mut first_error = None;
         for candidate in candidates {
@@ -2126,8 +2051,7 @@ impl ActiveLayoutTransitions {
             }
 
             // Create new transition animation (progress from 0.0 to 1.0)
-            let animation =
-                Animation::new(0.0f32, 1.0f32, LAYOUT_TRANSITION_DURATION, Easing::EaseOut);
+            let animation = Animation::new(0.0f32, 1.0f32, LAYOUT_TRANSITION_DURATION, Easing::EaseOut);
             let handle = match {
                 let mut ctx = transition_layer.animation_context();
                 ctx.start(animation)
@@ -2164,17 +2088,24 @@ impl ActiveLayoutTransitions {
         transition_layer: &mut TransitionLayer,
         tree: &WidgetTree,
     ) -> Result<(), MountedTransitionBindError> {
-        if candidates.is_empty() { return Ok(()); }
-        let completed = tree.layout_transition_store().current_complete.as_ref()
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let completed = tree
+            .layout_transition_store()
+            .current_complete
+            .as_ref()
             .ok_or(MountedTransitionBindError::Provenance(MountedTransitionRefusal::IncompleteLayout))?;
         if completed.structure != tree.structure_generation() {
             return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::IncompleteLayout));
         }
         let issuer = transition_layer.timeline().issuer();
-        let root = tree.find_by_id(completed.root.owner())
+        let root = tree
+            .find_by_id(completed.root.owner())
             .ok_or(MountedTransitionBindError::Provenance(MountedTransitionRefusal::MissingMount))?;
         for candidate in candidates {
-            let mount = tree.concrete_mount(candidate.id)
+            let mount = tree
+                .concrete_mount(candidate.id)
                 .ok_or(MountedTransitionBindError::Provenance(MountedTransitionRefusal::MissingMount))?;
             if !tree.owns_mount_tree(&completed.root) || !completed.root.is_live() {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
@@ -2182,33 +2113,41 @@ impl ActiveLayoutTransitions {
             if !tree.find_by_id(candidate.id).is_some_and(|node| tree.is_descendant_or_same(node, root)) {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
             }
-            if completed.allocations.as_ref().is_some_and(|allocations| !allocations.iter().any(|host|
-                tree.find_by_id(host.owner()).zip(tree.find_by_id(candidate.id))
-                    .is_some_and(|(root, node)| host.is_live() && tree.is_descendant_or_same(node, root)))) {
+            if completed.allocations.as_ref().is_some_and(|allocations| {
+                !allocations.iter().any(|host| {
+                    tree.find_by_id(host.owner())
+                        .zip(tree.find_by_id(candidate.id))
+                        .is_some_and(|(root, node)| host.is_live() && tree.is_descendant_or_same(node, root))
+                })
+            }) {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
             }
-            if self.active.get(&candidate.id).and_then(|e| e.origin.as_ref())
+            if self
+                .active
+                .get(&candidate.id)
+                .and_then(|e| e.origin.as_ref())
                 .is_some_and(|o| o.issuer != issuer)
             {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignIssuer));
             }
-            if !finite_rect(candidate.from) || !finite_rect(candidate.to)
-            {
+            if !finite_rect(candidate.from) || !finite_rect(candidate.to) {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::NonFiniteEndpoint));
             }
             if tree.layout_transition_store().get_current(candidate.id) != Some(candidate.to)
                 || tree.layout_transition_store().get_previous(candidate.id) != Some(candidate.from)
-                || !tree.find_by_id(candidate.id).is_some_and(|id| {
-                    tree.node(id).is_some_and(|node| !node.dirty_layout)
-                        && tree.get_absolute_paint_rect(id) == Some(candidate.to)
-                })
+                || !tree
+                    .find_by_id(candidate.id)
+                    .is_some_and(|id| tree.node(id).is_some_and(|node| !node.dirty_layout) && tree.get_absolute_paint_rect(id) == Some(candidate.to))
             {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::EndpointMismatch));
             }
             self.bind_candidates(std::slice::from_ref(candidate), transition_layer)
                 .map_err(MountedTransitionBindError::Start)?;
-            self.active.get_mut(&candidate.id).expect("successful HAL078 birth").origin =
-                Some(MountedTransitionOrigin { mount, root: completed.root.clone(), issuer: issuer.clone() });
+            self.active.get_mut(&candidate.id).expect("successful HAL078 birth").origin = Some(MountedTransitionOrigin {
+                mount,
+                root: completed.root.clone(),
+                issuer: issuer.clone(),
+            });
         }
         Ok(())
     }
@@ -2222,12 +2161,17 @@ impl ActiveLayoutTransitions {
         transition_layer: &mut TransitionLayer,
     ) -> Result<usize, MountedTransitionRefusal> {
         crate::core::rect_authority::assert_update_mutation_authorized("HAL078 mounted retirement");
-        if self.active.is_empty() { return Ok(0); }
-        if self.active.values().all(|entry| entry.origin.is_none()) { return Ok(0); }
+        if self.active.is_empty() {
+            return Ok(0);
+        }
+        if self.active.values().all(|entry| entry.origin.is_none()) {
+            return Ok(0);
+        }
         let store = tree.layout_transition_store();
-        let previous = store.previous_complete.as_ref()
-            .ok_or(MountedTransitionRefusal::IncompleteLayout)?;
-        let current_root = tree.node(root).and_then(|n| tree.concrete_mount(n.id))
+        let previous = store.previous_complete.as_ref().ok_or(MountedTransitionRefusal::IncompleteLayout)?;
+        let current_root = tree
+            .node(root)
+            .and_then(|n| tree.concrete_mount(n.id))
             .ok_or(MountedTransitionRefusal::MissingMount)?;
         if previous.root != current_root || !current_root.is_live() || !tree.owns_mount_tree(&previous.root) {
             return Err(MountedTransitionRefusal::ForeignTree);
@@ -2243,13 +2187,17 @@ impl ActiveLayoutTransitions {
                 Some(MountedTransitionRefusal::ForeignTree)
             } else if !finite_rect(entry.to) || store.get_previous(*id).is_some_and(|r| !finite_rect(r)) {
                 Some(MountedTransitionRefusal::NonFiniteEndpoint)
-            } else { None };
+            } else {
+                None
+            };
             if let Some(error) = refusal {
                 first_error.get_or_insert(error);
                 return true;
             }
             let mount_matches = origin.mount.is_live() && tree.concrete_mount(*id).as_ref() == Some(&origin.mount);
-            if mount_matches && store.get_previous(*id) == Some(entry.to) { return true; }
+            if mount_matches && store.get_previous(*id) == Some(entry.to) {
+                return true;
+            }
             let disposition = match transition_layer.timeline().sample::<f32>(entry.handle) {
                 AnimationSample::Active(value) if value.is_finite() => {
                     transition_layer.cancel_animation(entry.handle);
@@ -2283,10 +2231,7 @@ impl ActiveLayoutTransitions {
     pub fn cleanup_completed(&mut self, transition_layer: &TransitionLayer) {
         let timeline = transition_layer.timeline();
         self.active
-            .retain(|_id, state| {
-                state.origin.as_ref().is_some_and(|o| o.issuer != timeline.issuer())
-                    || timeline.is_active(state.handle)
-            });
+            .retain(|_id, state| state.origin.as_ref().is_some_and(|o| o.issuer != timeline.issuer()) || timeline.is_active(state.handle));
     }
 
     /// Check if there are any active layout transitions.
@@ -2300,11 +2245,7 @@ impl ActiveLayoutTransitions {
         self.active.len()
     }
 
-    pub(crate) fn yield_to_presentation(
-        &mut self,
-        owners: &std::collections::HashSet<TreeWidgetId>,
-        transition_layer: &mut TransitionLayer,
-    ) {
+    pub(crate) fn yield_to_presentation(&mut self, owners: &std::collections::HashSet<TreeWidgetId>, transition_layer: &mut TransitionLayer) {
         crate::core::rect_authority::assert_update_mutation_authorized("presentation arbitration");
         self.active.retain(|id, transition| {
             if owners.contains(id) {
@@ -2367,15 +2308,10 @@ pub type InterpolatedVisualRects = HashMap<TreeWidgetId, RectF>;
 /// 3. Passing the result to paint_tree
 ///
 /// INV-TRANSITION-INTERPOLATE-ONLY: Only performs lerp, no rect mutation.
-pub fn compute_interpolated_visual_rects(
-    active_transitions: &ActiveLayoutTransitions,
-    timeline: &crate::core::animation::Timeline,
-) -> InterpolatedVisualRects {
+pub fn compute_interpolated_visual_rects(active_transitions: &ActiveLayoutTransitions, timeline: &crate::core::animation::Timeline) -> InterpolatedVisualRects {
     // SPEC-HAL-145: Assert we're under transition authority
     #[cfg(debug_assertions)]
-    crate::core::rect_authority::assert_rect_interpolation_authorized(
-        "compute_interpolated_visual_rects",
-    );
+    crate::core::rect_authority::assert_rect_interpolation_authorized("compute_interpolated_visual_rects");
 
     let mut result = HashMap::new();
 
@@ -2405,27 +2341,32 @@ pub(crate) fn compute_current_layout_interpolated_visual_rects(
     tree: &WidgetTree,
 ) -> InterpolatedVisualRects {
     #[cfg(debug_assertions)]
-    crate::core::rect_authority::assert_rect_interpolation_authorized(
-        "compute_current_layout_interpolated_visual_rects",
-    );
-    let finite = |rect: RectF| {
-        [rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite())
-    };
+    crate::core::rect_authority::assert_rect_interpolation_authorized("compute_current_layout_interpolated_visual_rects");
+    let finite = |rect: RectF| [rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite());
     let mut result = HashMap::new();
     for (owner, entry) in &active.active {
         if entry.origin.as_ref().is_some_and(|origin| {
-            origin.issuer != timeline.issuer() || !origin.mount.is_live() || !origin.root.is_live()
+            origin.issuer != timeline.issuer()
+                || !origin.mount.is_live()
+                || !origin.root.is_live()
                 || tree.concrete_mount(*owner).as_ref() != Some(&origin.mount)
         }) {
             continue;
         }
         let state = &entry.state;
         let Some(node_id) = tree.find_by_id(*owner) else { continue };
-        let Some(node) = tree.node(node_id).filter(|node| !node.dirty_layout) else { continue };
+        let Some(node) = tree.node(node_id).filter(|node| !node.dirty_layout) else {
+            continue;
+        };
         let Some(current) = tree.get_absolute_paint_rect(node_id) else { continue };
-        if node.id != *owner || current != state.to || !finite(current)
-            || !finite(state.from) || !finite(state.to)
-            || tree.layout_transition_store().get_current(*owner)
+        if node.id != *owner
+            || current != state.to
+            || !finite(current)
+            || !finite(state.from)
+            || !finite(state.to)
+            || tree
+                .layout_transition_store()
+                .get_current(*owner)
                 .is_some_and(|recorded| recorded != current || !finite(recorded))
         {
             continue;
@@ -2445,27 +2386,35 @@ mod tests {
     use super::*;
 
     struct MountedRetirementFixture {
-        tree: WidgetTree,
-        root: NodeId,
-        child: NodeId,
-        owner: TreeWidgetId,
-        layer: TransitionLayer,
+        tree:   WidgetTree,
+        root:   NodeId,
+        child:  NodeId,
+        owner:  TreeWidgetId,
+        layer:  TransitionLayer,
         active: ActiveLayoutTransitions,
-        text: crate::platform::font_manager_text_engine::FontManagerTextEngine,
+        text:   crate::platform::font_manager_text_engine::FontManagerTextEngine,
     }
 
     impl MountedRetirementFixture {
         fn new() -> Self {
-            use crate::core::layout::FlexParams;
-            use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex};
+            use crate::{
+                core::layout::FlexParams,
+                widgets::{fixed_spacer::FixedSpacer, flex::Flex},
+            };
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::row()), None, 0);
             let child = tree.add_child(root, Box::new(FixedSpacer::new(20.0, 32.0)), None, 0);
             tree.set_flex(child, FlexParams::fixed(20.0));
             let owner = tree.node(child).unwrap().id;
-            let mut f = Self { tree, root, child, owner, layer: TransitionLayer::new(),
+            let mut f = Self {
+                tree,
+                root,
+                child,
+                owner,
+                layer: TransitionLayer::new(),
                 active: ActiveLayoutTransitions::new(),
-                text: crate::platform::font_manager_text_engine::FontManagerTextEngine::new() };
+                text: crate::platform::font_manager_text_engine::FontManagerTextEngine::new(),
+            };
             f.begin(0.0);
             f.layout();
             let from = f.tree.get_absolute_paint_rect(child).unwrap();
@@ -2474,7 +2423,9 @@ mod tests {
             f.layout();
             let to = f.tree.get_absolute_paint_rect(child).unwrap();
             assert_ne!(from, to);
-            f.active.bind_candidates_mounted(&[LayoutTransitionCandidate { id: owner, from, to }], &mut f.layer, &f.tree).unwrap();
+            f.active
+                .bind_candidates_mounted(&[LayoutTransitionCandidate { id: owner, from, to }], &mut f.layer, &f.tree)
+                .unwrap();
             f
         }
 
@@ -2487,9 +2438,14 @@ mod tests {
         fn layout(&mut self) {
             {
                 let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
-                crate::core::app::layout_tree(&mut self.tree, self.root,
+                crate::core::app::layout_tree(
+                    &mut self.tree,
+                    self.root,
                     crate::core::layout::Constraints::tight(crate::core::math::Size::new(100.0, 80.0)),
-                    &crate::core::theme::Theme::default(), &mut self.text, None);
+                    &crate::core::theme::Theme::default(),
+                    &mut self.text,
+                    None,
+                );
             }
             assert!(self.tree.complete_layout_transition_layout(self.root));
         }
@@ -2499,7 +2455,9 @@ mod tests {
             self.active.retire_stale_mounted(&self.tree, self.root, &mut self.layer)
         }
 
-        fn handle(&self) -> TransitionHandle { self.active.get(self.owner).unwrap().handle }
+        fn handle(&self) -> TransitionHandle {
+            self.active.get(self.owner).unwrap().handle
+        }
 
         fn changed(&mut self) {
             self.begin(0.02);
@@ -2605,8 +2563,11 @@ mod tests {
             }
             if terminal == "TypeMismatch" {
                 let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
-                let point = f.layer.animation_context().start(Animation::new(
-                    crate::core::math::Point::zero(), crate::core::math::Point::new(1.0, 1.0), 0.3, Easing::EaseOut)).unwrap();
+                let point = f
+                    .layer
+                    .animation_context()
+                    .start(Animation::new(crate::core::math::Point::zero(), crate::core::math::Point::new(1.0, 1.0), 0.3, Easing::EaseOut))
+                    .unwrap();
                 drop(_update);
                 // Corrupt private evidence only for the negative; public state is a copy.
                 f.active.active.get_mut(&f.owner).unwrap().state.handle = point;
@@ -2618,11 +2579,14 @@ mod tests {
             let before = f.layer.timeline().sample::<f32>(handle);
             assert_eq!(f.retire(), Ok(1));
             assert_eq!(f.layer.timeline().sample::<f32>(handle), before);
-            assert_eq!(before, match terminal {
-                "Completed" => AnimationSample::Completed(1.0),
-                "Cancelled" => AnimationSample::Cancelled,
-                _ => AnimationSample::Missing,
-            });
+            assert_eq!(
+                before,
+                match terminal {
+                    "Completed" => AnimationSample::Completed(1.0),
+                    "Cancelled" => AnimationSample::Cancelled,
+                    _ => AnimationSample::Missing,
+                }
+            );
             f.layer.advance(0.5);
             assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Missing);
         }
@@ -2646,8 +2610,7 @@ mod tests {
         let mut foreign = MountedRetirementFixture::new();
         foreign.begin(0.05);
         let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
-        assert_eq!(f.active.retire_stale_mounted(&foreign.tree, foreign.root, &mut f.layer),
-            Err(MountedTransitionRefusal::ForeignTree));
+        assert_eq!(f.active.retire_stale_mounted(&foreign.tree, foreign.root, &mut f.layer), Err(MountedTransitionRefusal::ForeignTree));
         assert!(matches!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
     }
 
@@ -2659,12 +2622,15 @@ mod tests {
             let mount = f.tree.concrete_mount(f.owner).unwrap();
             let child = if recycle {
                 f.tree.remove_node(f.child);
-                let next = f.tree.add_child(f.root, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(40.0, 32.0)), None, 0);
+                let next = f
+                    .tree
+                    .add_child(f.root, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(40.0, 32.0)), None, 0);
                 assert_eq!(next, f.child);
                 assert_ne!(f.tree.node(next).unwrap().id, f.owner);
                 next
             } else {
-                f.tree.replace_widget_only(f.child, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(40.0, 32.0)));
+                f.tree
+                    .replace_widget_only(f.child, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(40.0, 32.0)));
                 assert_eq!(f.tree.node(f.child).unwrap().id, f.owner);
                 assert!(f.tree.concrete_mount(f.owner).as_ref() != Some(&mount));
                 f.child
@@ -2716,8 +2682,11 @@ mod tests {
             assert!(matches!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
         }
         let mut legacy = ActiveLayoutTransitions::new();
-        let candidate = LayoutTransitionCandidate { id: f.owner,
-            from: RectF::new(0.0, 0.0, 20.0, 32.0), to: RectF::new(0.0, 0.0, 40.0, 32.0) };
+        let candidate = LayoutTransitionCandidate {
+            id:   f.owner,
+            from: RectF::new(0.0, 0.0, 20.0, 32.0),
+            to:   RectF::new(0.0, 0.0, 40.0, 32.0),
+        };
         legacy.bind_candidates(&[candidate], &mut f.layer).unwrap();
         let legacy_handle = legacy.get(f.owner).unwrap().handle;
         let mut public_copy = *legacy.get(f.owner).unwrap();
@@ -2733,23 +2702,23 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     fn disabled_oem_reflow_visual_rect_characterization() {
-        use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-        use crate::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams};
-        use crate::core::math::Size;
-        use crate::core::rect_authority::TransitionAuthorityGuard;
-        use crate::core::theme::Theme;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-        use crate::widgets::{button::Button, flex::Flex};
+        use crate::{
+            core::{
+                app::{layout_tree, test_begin_frame_layout_tracking},
+                layout::{Alignment, Constraints, EdgeInsets, FlexParams},
+                math::Size,
+                rect_authority::TransitionAuthorityGuard,
+                theme::Theme,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::{button::Button, flex::Flex},
+        };
 
         // Source characterization, not native output or visual-quality acceptance.
         // The cold compact -> wide step is the existing Inspector Update pattern;
         // all subsequent canonical widths use the admitted three-pane formula.
         for sizes in [
-            vec![
-                Size::new(1600.0, 900.0),
-                Size::new(1504.0, 864.0),
-                Size::new(1600.0, 900.0),
-            ],
+            vec![Size::new(1600.0, 900.0), Size::new(1504.0, 864.0), Size::new(1600.0, 900.0)],
             vec![
                 Size::new(1600.0, 900.0),
                 Size::new(1024.0, 680.0),
@@ -2780,37 +2749,16 @@ mod tests {
                 let filters = tree.add_child(panes, Box::new(stretch_column()), None, 0);
                 let results = tree.add_child(panes, Box::new(stretch_column()), None, 0);
                 tree.set_flex(results, FlexParams::flexible(1.0));
-                let inspector = tree.add_child(
-                    panes,
-                    Box::new(stretch_column().with_padding(EdgeInsets::all(1.0))),
-                    None,
-                    0,
-                );
-                let inner = tree.add_child(
-                    inspector,
-                    Box::new(
-                        stretch_column()
-                            .with_padding(EdgeInsets::all(7.0))
-                            .with_spacing(4.0),
-                    ),
-                    None,
-                    0,
-                );
+                let inspector = tree.add_child(panes, Box::new(stretch_column().with_padding(EdgeInsets::all(1.0))), None, 0);
+                let inner = tree.add_child(inspector, Box::new(stretch_column().with_padding(EdgeInsets::all(7.0)).with_spacing(4.0)), None, 0);
                 tree.set_flex(inner, FlexParams::flexible(1.0));
                 for height in [48.0, 24.0] {
                     let band = tree.add_child(inner, Box::new(Flex::row()), None, 0);
                     tree.set_flex(band, FlexParams::fixed(height));
                 }
                 let grid = tree.add_child(inner, Box::new(stretch_column()), None, 0);
-                let rows: Vec<_> = (0..9)
-                    .map(|_| tree.add_child(grid, Box::new(Flex::row()), None, 0))
-                    .collect();
-                let button = tree.add_child(
-                    inner,
-                    Box::new(Button::with_text("OEM").with_enabled(false)),
-                    None,
-                    0,
-                );
+                let rows: Vec<_> = (0..9).map(|_| tree.add_child(grid, Box::new(Flex::row()), None, 0)).collect();
+                let button = tree.add_child(inner, Box::new(Button::with_text("OEM").with_enabled(false)), None, 0);
                 tree.set_flex(button, FlexParams::fixed(32.0));
                 let button_id = tree.node(button).unwrap().id;
                 let inspector_id = tree.node(inspector).unwrap().id;
@@ -2830,23 +2778,11 @@ mod tests {
                     test_begin_frame_layout_tracking();
                     {
                         let _layout = LayoutAuthorityGuard::enter();
-                        layout_tree(
-                            tree,
-                            root,
-                            Constraints::tight(size),
-                            &Theme::default(),
-                            &mut text,
-                            None,
-                        );
+                        layout_tree(tree, root, Constraints::tight(size), &Theme::default(), &mut text, None);
                     }
                     assert!(tree.complete_layout_transition_layout(root));
                     let frame = tree.get_absolute_paint_rect(inspector).unwrap();
-                    let content = RectF::new(
-                        frame.x + 8.0,
-                        frame.y + 8.0,
-                        frame.width - 16.0,
-                        frame.height - 16.0,
-                    );
+                    let content = RectF::new(frame.x + 8.0, frame.y + 8.0, frame.width - 16.0, frame.height - 16.0);
                     let canonical = tree.get_absolute_paint_rect(button).unwrap();
                     assert!((canonical.x - content.x).abs() < 0.002);
                     assert!((canonical.width - content.width).abs() < 0.002);
@@ -2856,16 +2792,7 @@ mod tests {
                     assert_eq!(tree.node(button).unwrap().id, button_id);
                     assert!(tree.node(inspector).unwrap().widget.clip_bounds().is_none());
                     assert!(tree.node(inner).unwrap().widget.clip_bounds().is_none());
-                    assert!(
-                        !tree
-                            .node(button)
-                            .unwrap()
-                            .widget
-                            .as_any()
-                            .downcast_ref::<Button>()
-                            .unwrap()
-                            .is_enabled()
-                    );
+                    assert!(!tree.node(button).unwrap().widget.as_any().downcast_ref::<Button>().unwrap().is_enabled());
                     (frame, content, canonical)
                 };
                 let resolve = |tree: &WidgetTree| {
@@ -2880,21 +2807,14 @@ mod tests {
                     assert!(!button_flags.is_overlay_participant);
                     assert!(!button_flags.has_anchor_compensation);
                     for candidate in &candidates {
-                        assert_eq!(
-                            authorize_candidate(candidate, &ctx),
-                            AuthorizationDecision::Allowed
-                        );
+                        assert_eq!(authorize_candidate(candidate, &ctx), AuthorizationDecision::Allowed);
                     }
                     resolve_layout_transition_candidates(candidates, &ctx, tree, &flags, 1)
                 };
 
                 layer.advance(0.0);
                 tree.begin_layout_transition_frame();
-                layout(
-                    &mut tree,
-                    sizes[0],
-                    if prime_button_handle { 16.0 } else { 24.0 },
-                );
+                layout(&mut tree, sizes[0], if prime_button_handle { 16.0 } else { 24.0 });
                 assert!(resolve(&tree).candidates().is_empty());
                 if prime_button_handle {
                     layer.advance(0.001);
@@ -2945,12 +2865,7 @@ mod tests {
                         .candidates()
                         .iter()
                         .copied()
-                        .filter(|c| {
-                            !tree
-                                .node(tree.find_by_id(c.id).unwrap())
-                                .unwrap()
-                                .dirty_layout
-                        })
+                        .filter(|c| !tree.node(tree.find_by_id(c.id).unwrap()).unwrap().dirty_layout)
                         .collect();
                     if mounted {
                         active.bind_candidates_mounted(&safe, &mut layer, &tree).unwrap();
@@ -2970,12 +2885,8 @@ mod tests {
                     }
                     let parent_visual = visual.get(&inspector_id).copied().unwrap_or(frame);
                     assert_eq!(parent_visual, frame);
-                    assert_eq!(
-                        active.get(button_id).map(|s| s.handle),
-                        original_button_handle.filter(|_| !mounted || step == 1)
-                    );
-                    let right_escape =
-                        button_visual.x + button_visual.width - (frame.x + frame.width);
+                    assert_eq!(active.get(button_id).map(|s| s.handle), original_button_handle.filter(|_| !mounted || step == 1));
+                    let right_escape = button_visual.x + button_visual.width - (frame.x + frame.width);
                     let left_escape = frame.x - button_visual.x;
                     let escaped = left_escape > 0.002 || right_escape > 0.002;
                     assert!(!escaped);
@@ -3008,14 +2919,7 @@ mod tests {
                          handle={original_button_handle:?} right_escape={right_escape}"
                     );
                 }
-                assert_eq!(
-                    legacy_escaped_frames,
-                    if prime_button_handle {
-                        if mounted { 1 } else { sizes.len() - 2 }
-                    } else {
-                        0
-                    }
-                );
+                assert_eq!(legacy_escaped_frames, if prime_button_handle { if mounted { 1 } else { sizes.len() - 2 } } else { 0 });
                 assert_eq!(escaped_frames, 0);
                 layer.advance(1.0);
                 active.cleanup_completed(&layer);
@@ -3026,13 +2930,17 @@ mod tests {
 
     #[test]
     fn current_projection_preserves_clean_reuse_and_refuses_invalid_endpoints() {
-        use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-        use crate::core::layout::Constraints;
-        use crate::core::math::Size;
-        use crate::core::rect_authority::{LayoutAuthorityGuard, TransitionAuthorityGuard};
-        use crate::core::theme::Theme;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-        use crate::widgets::fixed_spacer::FixedSpacer;
+        use crate::{
+            core::{
+                app::{layout_tree, test_begin_frame_layout_tracking},
+                layout::Constraints,
+                math::Size,
+                rect_authority::{LayoutAuthorityGuard, TransitionAuthorityGuard},
+                theme::Theme,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::fixed_spacer::FixedSpacer,
+        };
 
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(FixedSpacer::new(20.0, 32.0)), None, 0);
@@ -3052,7 +2960,9 @@ mod tests {
         let mut layer = TransitionLayer::new();
         layer.advance(0.0);
         let mut active = ActiveLayoutTransitions::new();
-        active.bind_candidates(&[LayoutTransitionCandidate { id: owner, from, to }], &mut layer).unwrap();
+        active
+            .bind_candidates(&[LayoutTransitionCandidate { id: owner, from, to }], &mut layer)
+            .unwrap();
         let handle = active.get(owner).unwrap().handle;
         layer.advance(0.1);
         let project = |tree: &WidgetTree, active: &ActiveLayoutTransitions| {
@@ -3081,20 +2991,26 @@ mod tests {
         assert_eq!(project(&tree, &active), stable);
         tree.remove_node(root);
         assert!(project(&tree, &active).is_empty());
-        assert!(matches!(layer.timeline().sample::<f32>(handle), crate::core::animation::AnimationSample::Active(_)),
-            "pure exclusion must not cancel or mutate Timeline");
+        assert!(
+            matches!(layer.timeline().sample::<f32>(handle), crate::core::animation::AnimationSample::Active(_)),
+            "pure exclusion must not cancel or mutate Timeline"
+        );
     }
 
     #[test]
     fn retirement_provenance_mount_and_numeric_sample_do_not_identify_timeline() {
-        use crate::core::animation::{AnimationSample, Timeline};
-        use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-        use crate::core::layout::Constraints;
-        use crate::core::math::Size;
-        use crate::core::rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard};
-        use crate::core::theme::Theme;
-        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-        use crate::widgets::fixed_spacer::FixedSpacer;
+        use crate::{
+            core::{
+                animation::{AnimationSample, Timeline},
+                app::{layout_tree, test_begin_frame_layout_tracking},
+                layout::Constraints,
+                math::Size,
+                rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard},
+                theme::Theme,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::fixed_spacer::FixedSpacer,
+        };
 
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(FixedSpacer::new(20.0, 32.0)), None, 0);
@@ -3104,14 +3020,7 @@ mod tests {
             tree.begin_layout_transition_frame();
             test_begin_frame_layout_tracking();
             let _layout = LayoutAuthorityGuard::enter();
-            layout_tree(
-                tree,
-                root,
-                Constraints::loose(Size::new(100.0, 100.0)),
-                &Theme::default(),
-                &mut text,
-                None,
-            );
+            layout_tree(tree, root, Constraints::loose(Size::new(100.0, 100.0)), &Theme::default(), &mut text, None);
         };
         layout(&mut tree);
         let from = tree.get_absolute_paint_rect(root).unwrap();
@@ -3126,22 +3035,12 @@ mod tests {
         foreign.advance(0.0);
         let mut original_registry = ActiveLayoutTransitions::new();
         let mut foreign_registry = ActiveLayoutTransitions::new();
-        original_registry
-            .bind_candidates(&candidates, &mut original)
-            .unwrap();
-        foreign_registry
-            .bind_candidates(&candidates, &mut foreign)
-            .unwrap();
+        original_registry.bind_candidates(&candidates, &mut original).unwrap();
+        foreign_registry.bind_candidates(&candidates, &mut foreign).unwrap();
         let handle = original_registry.get(owner).unwrap().handle;
         assert_eq!(handle, foreign_registry.get(owner).unwrap().handle);
-        assert_eq!(
-            original.timeline().sample::<f32>(handle),
-            AnimationSample::Active(0.0)
-        );
-        assert_eq!(
-            foreign.timeline().sample::<f32>(handle),
-            AnimationSample::Active(0.0)
-        );
+        assert_eq!(original.timeline().sample::<f32>(handle), AnimationSample::Active(0.0));
+        assert_eq!(foreign.timeline().sample::<f32>(handle), AnimationSample::Active(0.0));
         assert!(mount.is_live());
         assert_eq!(tree.concrete_mount(owner), Some(mount.clone()));
 
@@ -3156,15 +3055,11 @@ mod tests {
         }
         // Negative evidence only: the raw primitive cancelled the FOREIGN entry.
         // This is not a successful implementation of mounted B retirement.
-        assert_eq!(
-            original.timeline().sample::<f32>(handle),
-            AnimationSample::Cancelled
+        assert_eq!(original.timeline().sample::<f32>(handle), AnimationSample::Cancelled);
+        assert_eq!(original_custodian.timeline().sample::<f32>(handle), AnimationSample::Active(0.0));
+        eprintln!(
+            "B_ORIGIN_GAP owner={owner:?} handle={handle:?}: unchanged live mount and identical numeric/sample evidence; same-address replacement cancelled foreign entry, original remains Active"
         );
-        assert_eq!(
-            original_custodian.timeline().sample::<f32>(handle),
-            AnimationSample::Active(0.0)
-        );
-        eprintln!("B_ORIGIN_GAP owner={owner:?} handle={handle:?}: unchanged live mount and identical numeric/sample evidence; same-address replacement cancelled foreign entry, original remains Active");
     }
 
     #[test]
@@ -3242,10 +3137,7 @@ mod tests {
         // Should produce no candidates - duplicate ID excluded
         let mut candidates = Vec::new();
         store.collect_rect_change_candidates(&mut candidates);
-        assert!(
-            candidates.is_empty(),
-            "Duplicate ID should be excluded from candidates"
-        );
+        assert!(candidates.is_empty(), "Duplicate ID should be excluded from candidates");
     }
 
     #[test]
@@ -3296,21 +3188,19 @@ mod tests {
         // Create some candidates
         let candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1),
+                id:   TreeWidgetId(1),
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2),
+                id:   TreeWidgetId(2),
                 from: RectF::new(50.0, 50.0, 200.0, 100.0),
-                to: RectF::new(60.0, 60.0, 200.0, 100.0),
+                to:   RectF::new(60.0, 60.0, 200.0, 100.0),
             },
         ];
 
         // Bind candidates
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         // Should have 2 active transitions
         assert!(active.has_active());
@@ -3321,15 +3211,11 @@ mod tests {
         assert_eq!(transition_layer.timeline().active_count(), 2);
 
         // Can retrieve each transition by ID
-        let t1 = active
-            .get(TreeWidgetId(1))
-            .expect("Should have transition for ID 1");
+        let t1 = active.get(TreeWidgetId(1)).expect("Should have transition for ID 1");
         assert_eq!(t1.from, RectF::new(0.0, 0.0, 100.0, 50.0));
         assert_eq!(t1.to, RectF::new(10.0, 10.0, 100.0, 50.0));
 
-        let t2 = active
-            .get(TreeWidgetId(2))
-            .expect("Should have transition for ID 2");
+        let t2 = active.get(TreeWidgetId(2)).expect("Should have transition for ID 2");
         assert_eq!(t2.from, RectF::new(50.0, 50.0, 200.0, 100.0));
         assert_eq!(t2.to, RectF::new(60.0, 60.0, 200.0, 100.0));
     }
@@ -3347,9 +3233,7 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active
-            .bind_candidates(&candidates1, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates1, &mut transition_layer).unwrap();
 
         let handle1 = active.get(id).unwrap().handle;
 
@@ -3359,9 +3243,7 @@ mod tests {
             from: RectF::new(10.0, 10.0, 100.0, 50.0),
             to: RectF::new(20.0, 20.0, 100.0, 50.0),
         }];
-        active
-            .bind_candidates(&candidates2, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates2, &mut transition_layer).unwrap();
 
         // Still only one active transition for that ID
         assert_eq!(active.active_count(), 1);
@@ -3371,16 +3253,10 @@ mod tests {
         assert_ne!(handle1, handle2, "Should have new handle after replacement");
 
         // Old animation should have been cancelled
-        assert!(
-            !transition_layer.timeline().is_active(handle1),
-            "Old animation should be cancelled"
-        );
+        assert!(!transition_layer.timeline().is_active(handle1), "Old animation should be cancelled");
 
         // New animation should be active
-        assert!(
-            transition_layer.timeline().is_active(handle2),
-            "New animation should be active"
-        );
+        assert!(transition_layer.timeline().is_active(handle2), "New animation should be active");
     }
 
     #[test]
@@ -3393,9 +3269,7 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         };
-        active
-            .bind_candidates(&[first], &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&[first], &mut transition_layer).unwrap();
         let first_handle = active.get(id).unwrap().handle;
 
         let remaining = transition_layer
@@ -3406,9 +3280,7 @@ mod tests {
         {
             let mut context = transition_layer.animation_context();
             for _ in 0..remaining {
-                context
-                    .start(Animation::new(0.0_f32, 1.0, 1.0, Easing::Linear))
-                    .unwrap();
+                context.start(Animation::new(0.0_f32, 1.0, 1.0, Easing::Linear)).unwrap();
             }
         }
 
@@ -3417,9 +3289,7 @@ mod tests {
             from: first.to,
             to: RectF::new(20.0, 20.0, 100.0, 50.0),
         };
-        let error = active
-            .bind_candidates(&[replacement], &mut transition_layer)
-            .unwrap_err();
+        let error = active.bind_candidates(&[replacement], &mut transition_layer).unwrap_err();
 
         assert!(matches!(
             error,
@@ -3440,9 +3310,18 @@ mod tests {
                 context.start(Animation::new(0.0f32, 1.0, 1.0, Easing::Linear)).unwrap();
             }
         }
-        let error = mounted.active.bind_candidates_mounted(&[LayoutTransitionCandidate {
-            id: before.id, from: before.from, to: before.to,
-        }], &mut mounted.layer, &mounted.tree).unwrap_err();
+        let error = mounted
+            .active
+            .bind_candidates_mounted(
+                &[LayoutTransitionCandidate {
+                    id:   before.id,
+                    from: before.from,
+                    to:   before.to,
+                }],
+                &mut mounted.layer,
+                &mounted.tree,
+            )
+            .unwrap_err();
         assert!(matches!(error, MountedTransitionBindError::Start(AnimationStartError::CapacityExhausted { capacity: n }) if n == capacity));
         assert!(!mounted.active.has_active());
         assert_eq!(mounted.layer.timeline().retained_entry_count(), capacity);
@@ -3456,13 +3335,11 @@ mod tests {
 
         // Create a candidate
         let candidates = vec![LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         assert_eq!(active.active_count(), 1);
 
@@ -3494,9 +3371,7 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         // LT-INV-24: One transition per TreeWidgetId
         assert_eq!(active.active_count(), 1);
@@ -3545,26 +3420,10 @@ mod tests {
         let result = lerp_rect(from, to, 0.5);
 
         // At t=0.5, result should be midpoint of each component
-        assert!(
-            (result.x - 5.0).abs() < 0.001,
-            "x should be 5.0, got {}",
-            result.x
-        );
-        assert!(
-            (result.y - 10.0).abs() < 0.001,
-            "y should be 10.0, got {}",
-            result.y
-        );
-        assert!(
-            (result.width - 150.0).abs() < 0.001,
-            "width should be 150.0, got {}",
-            result.width
-        );
-        assert!(
-            (result.height - 75.0).abs() < 0.001,
-            "height should be 75.0, got {}",
-            result.height
-        );
+        assert!((result.x - 5.0).abs() < 0.001, "x should be 5.0, got {}", result.x);
+        assert!((result.y - 10.0).abs() < 0.001, "y should be 10.0, got {}", result.y);
+        assert!((result.width - 150.0).abs() < 0.001, "width should be 150.0, got {}", result.width);
+        assert!((result.height - 75.0).abs() < 0.001, "height should be 75.0, got {}", result.height);
     }
 
     #[test]
@@ -3608,14 +3467,14 @@ mod tests {
     fn conflict_allowed_when_no_conflicts() {
         // Widget with no conflict flags should be allowed
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
         let flags = ConflictFlags {
             inside_scroll_container: false,
-            is_virtualized: false,
-            is_overlay_participant: false,
+            is_virtualized:          false,
+            is_overlay_participant:  false,
             has_anchor_compensation: false,
         };
 
@@ -3627,14 +3486,14 @@ mod tests {
     fn conflict_denied_when_inside_scroll_container() {
         // CONFLICT-1: Widget inside scroll container should be denied
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
         let flags = ConflictFlags {
             inside_scroll_container: true,
-            is_virtualized: false,
-            is_overlay_participant: false,
+            is_virtualized:          false,
+            is_overlay_participant:  false,
             has_anchor_compensation: false,
         };
 
@@ -3642,7 +3501,7 @@ mod tests {
         assert_eq!(
             result,
             TransitionConflictResult::Denied {
-                rule: ConflictRuleId::ScrollTransform
+                rule: ConflictRuleId::ScrollTransform,
             }
         );
     }
@@ -3651,14 +3510,14 @@ mod tests {
     fn conflict_denied_when_virtualized() {
         // CONFLICT-2: Widget from virtualization projection should be denied
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
         let flags = ConflictFlags {
             inside_scroll_container: false,
-            is_virtualized: true,
-            is_overlay_participant: false,
+            is_virtualized:          true,
+            is_overlay_participant:  false,
             has_anchor_compensation: false,
         };
 
@@ -3666,7 +3525,7 @@ mod tests {
         assert_eq!(
             result,
             TransitionConflictResult::Denied {
-                rule: ConflictRuleId::VirtualizationProjection
+                rule: ConflictRuleId::VirtualizationProjection,
             }
         );
     }
@@ -3675,14 +3534,14 @@ mod tests {
     fn conflict_denied_when_overlay_participant() {
         // CONFLICT-3: Widget in overlay layer should be denied
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
         let flags = ConflictFlags {
             inside_scroll_container: false,
-            is_virtualized: false,
-            is_overlay_participant: true,
+            is_virtualized:          false,
+            is_overlay_participant:  true,
             has_anchor_compensation: false,
         };
 
@@ -3690,7 +3549,7 @@ mod tests {
         assert_eq!(
             result,
             TransitionConflictResult::Denied {
-                rule: ConflictRuleId::OverlayParticipation
+                rule: ConflictRuleId::OverlayParticipation,
             }
         );
     }
@@ -3699,14 +3558,14 @@ mod tests {
     fn conflict_denied_when_anchor_compensated() {
         // CONFLICT-4: Widget with anchor compensation should be denied
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
         let flags = ConflictFlags {
             inside_scroll_container: false,
-            is_virtualized: false,
-            is_overlay_participant: false,
+            is_virtualized:          false,
+            is_overlay_participant:  false,
             has_anchor_compensation: true,
         };
 
@@ -3714,7 +3573,7 @@ mod tests {
         assert_eq!(
             result,
             TransitionConflictResult::Denied {
-                rule: ConflictRuleId::ViewportAnchoring
+                rule: ConflictRuleId::ViewportAnchoring,
             }
         );
     }
@@ -3723,9 +3582,9 @@ mod tests {
     fn conflict_denied_when_flags_missing() {
         // If flags are missing, deny by default (don't guess)
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
 
         let result = check_candidate_conflicts(&candidate, None);
@@ -3736,14 +3595,14 @@ mod tests {
     fn conflict_precedence_scroll_before_virtualization() {
         // CONFLICT-1 (scroll) should take precedence over CONFLICT-2 (virtualization)
         let candidate = LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         };
         let flags = ConflictFlags {
             inside_scroll_container: true,
-            is_virtualized: true,
-            is_overlay_participant: true,
+            is_virtualized:          true,
+            is_overlay_participant:  true,
             has_anchor_compensation: true,
         };
 
@@ -3751,7 +3610,7 @@ mod tests {
         assert_eq!(
             result,
             TransitionConflictResult::Denied {
-                rule: ConflictRuleId::ScrollTransform
+                rule: ConflictRuleId::ScrollTransform,
             }
         );
     }
@@ -3761,19 +3620,19 @@ mod tests {
         // Test that resolve_conflicts properly filters out denied candidates
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1),
+                id:   TreeWidgetId(1),
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2),
+                id:   TreeWidgetId(2),
                 from: RectF::new(50.0, 50.0, 100.0, 50.0),
-                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+                to:   RectF::new(60.0, 60.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(3),
+                id:   TreeWidgetId(3),
                 from: RectF::new(100.0, 100.0, 100.0, 50.0),
-                to: RectF::new(110.0, 110.0, 100.0, 50.0),
+                to:   RectF::new(110.0, 110.0, 100.0, 50.0),
             },
         ];
 
@@ -3783,8 +3642,8 @@ mod tests {
             TreeWidgetId(1),
             ConflictFlags {
                 inside_scroll_container: false,
-                is_virtualized: false,
-                is_overlay_participant: false,
+                is_virtualized:          false,
+                is_overlay_participant:  false,
                 has_anchor_compensation: false,
             },
         );
@@ -3793,8 +3652,8 @@ mod tests {
             TreeWidgetId(2),
             ConflictFlags {
                 inside_scroll_container: true,
-                is_virtualized: false,
-                is_overlay_participant: false,
+                is_virtualized:          false,
+                is_overlay_participant:  false,
                 has_anchor_compensation: false,
             },
         );
@@ -3803,8 +3662,8 @@ mod tests {
             TreeWidgetId(3),
             ConflictFlags {
                 inside_scroll_container: false,
-                is_virtualized: false,
-                is_overlay_participant: false,
+                is_virtualized:          false,
+                is_overlay_participant:  false,
                 has_anchor_compensation: false,
             },
         );
@@ -3845,14 +3704,14 @@ mod tests {
         // CONFLICT-COND-1: Nested transitions are allowed if they don't share scroll context
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1), // ancestor
+                id:   TreeWidgetId(1), // ancestor
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2), // descendant
+                id:   TreeWidgetId(2), // descendant
                 from: RectF::new(50.0, 50.0, 100.0, 50.0),
-                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+                to:   RectF::new(60.0, 60.0, 100.0, 50.0),
             },
         ];
 
@@ -3887,14 +3746,14 @@ mod tests {
         // CONFLICT-COND-1: Child transitions denied when sharing scroll context with ancestor
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1), // ancestor
+                id:   TreeWidgetId(1), // ancestor
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2), // descendant
+                id:   TreeWidgetId(2), // descendant
                 from: RectF::new(50.0, 50.0, 100.0, 50.0),
-                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+                to:   RectF::new(60.0, 60.0, 100.0, 50.0),
             },
         ];
 
@@ -3919,10 +3778,7 @@ mod tests {
             // Should have denial record for child
             assert_eq!(denial_records.len(), 1);
             assert_eq!(denial_records[0].widget_id, TreeWidgetId(2));
-            assert_eq!(
-                denial_records[0].rule,
-                ConflictRuleId::NestedTransitionScrollContext
-            );
+            assert_eq!(denial_records[0].rule, ConflictRuleId::NestedTransitionScrollContext);
         }
 
         #[cfg(not(debug_assertions))]
@@ -3939,14 +3795,14 @@ mod tests {
         // Test with reversed order of candidates
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2), // descendant listed first
+                id:   TreeWidgetId(2), // descendant listed first
                 from: RectF::new(50.0, 50.0, 100.0, 50.0),
-                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+                to:   RectF::new(60.0, 60.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1), // ancestor listed second
+                id:   TreeWidgetId(1), // ancestor listed second
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
         ];
 
@@ -3982,25 +3838,24 @@ mod tests {
         // CONFLICT-COND-1: Unrelated widgets (neither ancestor nor descendant) are unaffected
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1),
+                id:   TreeWidgetId(1),
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2),
+                id:   TreeWidgetId(2),
                 from: RectF::new(50.0, 50.0, 100.0, 50.0),
-                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+                to:   RectF::new(60.0, 60.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(3),
+                id:   TreeWidgetId(3),
                 from: RectF::new(100.0, 100.0, 100.0, 50.0),
-                to: RectF::new(110.0, 110.0, 100.0, 50.0),
+                to:   RectF::new(110.0, 110.0, 100.0, 50.0),
             },
         ];
 
         // No ancestor relationships between any of them
-        let is_ancestor_fn =
-            |_ancestor: TreeWidgetId, _descendant: TreeWidgetId| -> Option<bool> { Some(false) };
+        let is_ancestor_fn = |_ancestor: TreeWidgetId, _descendant: TreeWidgetId| -> Option<bool> { Some(false) };
 
         #[cfg(debug_assertions)]
         {
@@ -4033,19 +3888,17 @@ mod tests {
         // Create some candidates and bind them
         let candidates = vec![
             LayoutTransitionCandidate {
-                id: TreeWidgetId(1),
+                id:   TreeWidgetId(1),
                 from: RectF::new(0.0, 0.0, 100.0, 50.0),
-                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+                to:   RectF::new(10.0, 10.0, 100.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: TreeWidgetId(2),
+                id:   TreeWidgetId(2),
                 from: RectF::new(50.0, 50.0, 200.0, 100.0),
-                to: RectF::new(100.0, 100.0, 200.0, 100.0),
+                to:   RectF::new(100.0, 100.0, 200.0, 100.0),
             },
         ];
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         // Advance timeline a bit to get partial progress
         transition_layer.advance(0.0);
@@ -4061,27 +3914,15 @@ mod tests {
         assert_eq!(interpolated.len(), 2, "Should have 2 interpolated rects");
 
         // Both widgets should have entries (animation still in progress)
-        assert!(
-            interpolated.contains_key(&TreeWidgetId(1)),
-            "Widget 1 should have interpolated rect"
-        );
-        assert!(
-            interpolated.contains_key(&TreeWidgetId(2)),
-            "Widget 2 should have interpolated rect"
-        );
+        assert!(interpolated.contains_key(&TreeWidgetId(1)), "Widget 1 should have interpolated rect");
+        assert!(interpolated.contains_key(&TreeWidgetId(2)), "Widget 2 should have interpolated rect");
 
         // Interpolated rects should be somewhere between from and to
         let rect1 = interpolated.get(&TreeWidgetId(1)).unwrap();
-        assert!(
-            rect1.x > 0.0 && rect1.x < 10.0,
-            "Interpolated x should be between from and to"
-        );
+        assert!(rect1.x > 0.0 && rect1.x < 10.0, "Interpolated x should be between from and to");
 
         let rect2 = interpolated.get(&TreeWidgetId(2)).unwrap();
-        assert!(
-            rect2.x > 50.0 && rect2.x < 100.0,
-            "Interpolated x should be between from and to"
-        );
+        assert!(rect2.x > 50.0 && rect2.x < 100.0, "Interpolated x should be between from and to");
     }
 
     #[test]
@@ -4093,13 +3934,11 @@ mod tests {
 
         // Create a candidate
         let candidates = vec![LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         // Advance timeline past animation duration (0.3s)
         transition_layer.advance(0.0);
@@ -4115,10 +3954,7 @@ mod tests {
         };
 
         // Should be empty - animation completed and cleaned up
-        assert!(
-            interpolated.is_empty(),
-            "Completed animations should not produce interpolated rects"
-        );
+        assert!(interpolated.is_empty(), "Completed animations should not produce interpolated rects");
     }
 
     #[test]
@@ -4135,13 +3971,11 @@ mod tests {
 
         // Create a candidate
         let candidates = vec![LayoutTransitionCandidate {
-            id: TreeWidgetId(1),
+            id:   TreeWidgetId(1),
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
-            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to:   RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         // Advance timeline
         transition_layer.advance(0.0);
@@ -4162,14 +3996,8 @@ mod tests {
 
         // The original transition state is unchanged (from/to are immutable)
         let transition = active.get(TreeWidgetId(1)).unwrap();
-        assert_eq!(
-            transition.from.x, 0.0,
-            "Original from rect should be unchanged"
-        );
-        assert_eq!(
-            transition.to.x, 10.0,
-            "Original to rect should be unchanged"
-        );
+        assert_eq!(transition.from.x, 0.0, "Original from rect should be unchanged");
+        assert_eq!(transition.to.x, 10.0, "Original to rect should be unchanged");
     }
 
     // ========================================================================
@@ -4192,20 +4020,12 @@ mod tests {
         store.record(id, rect2);
 
         // Create candidate matching store geometry
-        let candidate = LayoutTransitionCandidate {
-            id,
-            from: rect1,
-            to: rect2,
-        };
+        let candidate = LayoutTransitionCandidate { id, from: rect1, to: rect2 };
 
         let ctx = AuthorizationContext::minimal(&store);
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Allowed,
-            "Valid candidate should be authorized"
-        );
+        assert_eq!(decision, AuthorizationDecision::Allowed, "Valid candidate should be authorized");
     }
 
     #[test]
@@ -4230,11 +4050,7 @@ mod tests {
         let ctx = AuthorizationContext::minimal(&store);
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::IdentityNotInPrevious),
-            "Widget not in previous frame should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::IdentityNotInPrevious), "Widget not in previous frame should be denied");
     }
 
     #[test]
@@ -4261,11 +4077,7 @@ mod tests {
         let ctx = AuthorizationContext::minimal(&store);
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::IdentityNotInCurrent),
-            "Widget not in current frame should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::IdentityNotInCurrent), "Widget not in current frame should be denied");
     }
 
     #[cfg(debug_assertions)]
@@ -4287,11 +4099,7 @@ mod tests {
         store.record(id, rect2);
 
         // Create valid candidate
-        let candidate = LayoutTransitionCandidate {
-            id,
-            from: rect1,
-            to: rect2,
-        };
+        let candidate = LayoutTransitionCandidate { id, from: rect1, to: rect2 };
 
         // Enter layout authority - transition authorization should be denied
         let _guard = LayoutAuthorityGuard::enter();
@@ -4299,11 +4107,7 @@ mod tests {
         let ctx = AuthorizationContext::minimal(&store);
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::LayoutAuthorityActive),
-            "Authorization under LayoutAuthority should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::LayoutAuthorityActive), "Authorization under LayoutAuthority should be denied");
     }
 
     #[test]
@@ -4331,11 +4135,7 @@ mod tests {
         let ctx = AuthorizationContext::minimal(&store);
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::FromRectInvalid),
-            "Mismatched from rect should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::FromRectInvalid), "Mismatched from rect should be denied");
     }
 
     #[test]
@@ -4363,11 +4163,7 @@ mod tests {
         let ctx = AuthorizationContext::minimal(&store);
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::ToRectInvalid),
-            "Mismatched to rect should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::ToRectInvalid), "Mismatched to rect should be denied");
     }
 
     #[test]
@@ -4383,30 +4179,22 @@ mod tests {
         let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
         store.record(id, rect2);
 
-        let candidate = LayoutTransitionCandidate {
-            id,
-            from: rect1,
-            to: rect2,
-        };
+        let candidate = LayoutTransitionCandidate { id, from: rect1, to: rect2 };
 
         // Mark widget as reparented
         let mut reparented = HashSet::new();
         reparented.insert(id);
 
         let ctx = AuthorizationContext {
-            store: &store,
-            reparented_ids: &reparented,
-            captured_ids: &HashSet::new(),
+            store:           &store,
+            reparented_ids:  &reparented,
+            captured_ids:    &HashSet::new(),
             virtualized_ids: &HashSet::new(),
         };
 
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::ReparentedWidget),
-            "Reparented widget should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::ReparentedWidget), "Reparented widget should be denied");
     }
 
     #[test]
@@ -4422,30 +4210,22 @@ mod tests {
         let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
         store.record(id, rect2);
 
-        let candidate = LayoutTransitionCandidate {
-            id,
-            from: rect1,
-            to: rect2,
-        };
+        let candidate = LayoutTransitionCandidate { id, from: rect1, to: rect2 };
 
         // Mark widget as having active input capture
         let mut captured = HashSet::new();
         captured.insert(id);
 
         let ctx = AuthorizationContext {
-            store: &store,
-            reparented_ids: &HashSet::new(),
-            captured_ids: &captured,
+            store:           &store,
+            reparented_ids:  &HashSet::new(),
+            captured_ids:    &captured,
             virtualized_ids: &HashSet::new(),
         };
 
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::ActiveInputCapture),
-            "Widget with active input capture should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::ActiveInputCapture), "Widget with active input capture should be denied");
     }
 
     #[test]
@@ -4461,30 +4241,22 @@ mod tests {
         let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
         store.record(id, rect2);
 
-        let candidate = LayoutTransitionCandidate {
-            id,
-            from: rect1,
-            to: rect2,
-        };
+        let candidate = LayoutTransitionCandidate { id, from: rect1, to: rect2 };
 
         // Mark widget as virtualized
         let mut virtualized = HashSet::new();
         virtualized.insert(id);
 
         let ctx = AuthorizationContext {
-            store: &store,
-            reparented_ids: &HashSet::new(),
-            captured_ids: &HashSet::new(),
+            store:           &store,
+            reparented_ids:  &HashSet::new(),
+            captured_ids:    &HashSet::new(),
             virtualized_ids: &virtualized,
         };
 
         let decision = authorize_candidate(&candidate, &ctx);
 
-        assert_eq!(
-            decision,
-            AuthorizationDecision::Denied(DenialReason::VirtualizedNode),
-            "Virtualized node should be denied"
-        );
+        assert_eq!(decision, AuthorizationDecision::Denied(DenialReason::VirtualizedNode), "Virtualized node should be denied");
     }
 
     #[test]
@@ -4516,19 +4288,19 @@ mod tests {
 
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: id1,
+                id:   id1,
                 from: rect1a,
-                to: rect1b,
+                to:   rect1b,
             },
             LayoutTransitionCandidate {
-                id: id2,
+                id:   id2,
                 from: rect2a,
-                to: rect2b,
+                to:   rect2b,
             },
             LayoutTransitionCandidate {
-                id: id3,
+                id:   id3,
                 from: rect3a,
-                to: rect3b,
+                to:   rect3b,
             },
         ];
 
@@ -4537,9 +4309,9 @@ mod tests {
         reparented.insert(id2);
 
         let ctx = AuthorizationContext {
-            store: &store,
-            reparented_ids: &reparented,
-            captured_ids: &HashSet::new(),
+            store:           &store,
+            reparented_ids:  &reparented,
+            captured_ids:    &HashSet::new(),
             virtualized_ids: &HashSet::new(),
         };
 
@@ -4608,9 +4380,7 @@ mod tests {
         // Now try to bind - should have nothing to bind
         let mut transition_layer = TransitionLayer::new();
         let mut active = ActiveLayoutTransitions::new();
-        active
-            .bind_candidates(&candidates, &mut transition_layer)
-            .unwrap();
+        active.bind_candidates(&candidates, &mut transition_layer).unwrap();
 
         assert!(!active.has_active(), "No transitions should be bound");
 
@@ -4620,10 +4390,7 @@ mod tests {
             compute_interpolated_visual_rects(&active, transition_layer.timeline())
         };
 
-        assert!(
-            interpolated.is_empty(),
-            "Denied transition should never reach interpolation"
-        );
+        assert!(interpolated.is_empty(), "Denied transition should never reach interpolation");
     }
 
     // ========================================================================
@@ -4634,9 +4401,13 @@ mod tests {
     // No fake ancestry closures - tests verify behavior against real tree.
     // ========================================================================
 
-    use crate::core::rect_authority::LayoutAuthorityGuard;
-    use crate::core::widget::{Widget, WidgetDowncast};
-    use crate::utils::id::WidgetInternalId;
+    use crate::{
+        core::{
+            rect_authority::LayoutAuthorityGuard,
+            widget::{Widget, WidgetDowncast},
+        },
+        utils::id::WidgetInternalId,
+    };
     use std::any::Any;
 
     /// Minimal test widget for conflict resolution tests
@@ -4671,13 +4442,7 @@ mod tests {
             crate::core::layout::LayoutResult::fit(crate::core::math::Size::new(100.0, 50.0))
         }
 
-        fn paint(
-            &self,
-            _cx: &mut crate::core::widget::PaintContext,
-            _rect: RectF,
-            _children: &[crate::core::widget_tree::NodeId],
-        ) {
-        }
+        fn paint(&self, _cx: &mut crate::core::widget::PaintContext, _rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {}
 
         fn id(&self) -> WidgetInternalId {
             self.internal_id
@@ -4685,17 +4450,14 @@ mod tests {
     }
 
     /// Helper to create a test candidate from a tree node
-    fn candidate_from_node(
-        tree: &WidgetTree,
-        node: crate::core::widget_tree::NodeId,
-    ) -> LayoutTransitionCandidate {
+    fn candidate_from_node(tree: &WidgetTree, node: crate::core::widget_tree::NodeId) -> LayoutTransitionCandidate {
         let widget_id = tree.node(node).unwrap().id;
         let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
         let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
         LayoutTransitionCandidate {
-            id: widget_id,
+            id:   widget_id,
             from: rect_a,
-            to: rect_b,
+            to:   rect_b,
         }
     }
 
@@ -4719,19 +4481,19 @@ mod tests {
         // Three candidates for the SAME widget ID (duplicates - simulates upstream bug)
         let mut candidates = vec![
             LayoutTransitionCandidate {
-                id: widget_id,
+                id:   widget_id,
                 from: rect_a,
-                to: rect_b,
+                to:   rect_b,
             },
             LayoutTransitionCandidate {
-                id: widget_id,
+                id:   widget_id,
                 from: rect_b,
-                to: rect_c,
+                to:   rect_c,
             },
             LayoutTransitionCandidate {
-                id: widget_id,
+                id:   widget_id,
                 from: rect_a,
-                to: rect_c,
+                to:   rect_c,
             },
         ];
 
@@ -4739,11 +4501,7 @@ mod tests {
         {
             let mut denial_records = Vec::new();
             resolve_transition_conflicts_stage1(&mut candidates, &tree, &mut denial_records);
-            assert_eq!(
-                candidates.len(),
-                1,
-                "LAW-B1: Only one survivor for duplicate IDs"
-            );
+            assert_eq!(candidates.len(), 1, "LAW-B1: Only one survivor for duplicate IDs");
             assert_eq!(denial_records.len(), 2, "LAW-B1: Two duplicates denied");
             for record in &denial_records {
                 assert_eq!(record.reason, ConflictDenialReason::DuplicateWidget);
@@ -4753,11 +4511,7 @@ mod tests {
         #[cfg(not(debug_assertions))]
         {
             resolve_transition_conflicts_stage1(&mut candidates, &tree);
-            assert_eq!(
-                candidates.len(),
-                1,
-                "LAW-B1: Only one survivor for duplicate IDs"
-            );
+            assert_eq!(candidates.len(), 1, "LAW-B1: Only one survivor for duplicate IDs");
         }
     }
 
@@ -4779,36 +4533,24 @@ mod tests {
         let _child_widget_id = tree.node(child).unwrap().id;
 
         // Both parent and child transitioning
-        let mut candidates = vec![
-            candidate_from_node(&tree, parent),
-            candidate_from_node(&tree, child),
-        ];
+        let mut candidates = vec![candidate_from_node(&tree, parent), candidate_from_node(&tree, child)];
 
         #[cfg(debug_assertions)]
         {
             let mut denial_records = Vec::new();
             resolve_transition_conflicts_stage1(&mut candidates, &tree, &mut denial_records);
             assert_eq!(candidates.len(), 1, "LAW-B2: Only parent survives");
-            assert_eq!(
-                candidates[0].id, parent_widget_id,
-                "LAW-B2: Parent wins, not child"
-            );
+            assert_eq!(candidates[0].id, parent_widget_id, "LAW-B2: Parent wins, not child");
             assert_eq!(denial_records.len(), 1);
             assert_eq!(denial_records[0].widget_id, _child_widget_id);
-            assert_eq!(
-                denial_records[0].reason,
-                ConflictDenialReason::ParentTransitioning
-            );
+            assert_eq!(denial_records[0].reason, ConflictDenialReason::ParentTransitioning);
         }
 
         #[cfg(not(debug_assertions))]
         {
             resolve_transition_conflicts_stage1(&mut candidates, &tree);
             assert_eq!(candidates.len(), 1, "LAW-B2: Only parent survives");
-            assert_eq!(
-                candidates[0].id, parent_widget_id,
-                "LAW-B2: Parent wins, not child"
-            );
+            assert_eq!(candidates[0].id, parent_widget_id, "LAW-B2: Parent wins, not child");
         }
     }
 
@@ -4831,45 +4573,25 @@ mod tests {
         let _child_widget_id = tree.node(child).unwrap().id;
 
         // Both scroll container and child transitioning
-        let mut candidates = vec![
-            candidate_from_node(&tree, scroll),
-            candidate_from_node(&tree, child),
-        ];
+        let mut candidates = vec![candidate_from_node(&tree, scroll), candidate_from_node(&tree, child)];
 
         #[cfg(debug_assertions)]
         {
             let mut denial_records = Vec::new();
             resolve_transition_conflicts_stage1(&mut candidates, &tree, &mut denial_records);
-            assert_eq!(
-                candidates.len(),
-                1,
-                "LAW-B3: Only scroll container survives"
-            );
-            assert_eq!(
-                candidates[0].id, scroll_widget_id,
-                "LAW-B3: Scroll container wins"
-            );
+            assert_eq!(candidates.len(), 1, "LAW-B3: Only scroll container survives");
+            assert_eq!(candidates[0].id, scroll_widget_id, "LAW-B3: Scroll container wins");
             assert_eq!(denial_records.len(), 1);
             assert_eq!(denial_records[0].widget_id, _child_widget_id);
             // LAW-B3 runs before LAW-B2, so reason should be ScrollContainerTransitioning
-            assert_eq!(
-                denial_records[0].reason,
-                ConflictDenialReason::ScrollContainerTransitioning
-            );
+            assert_eq!(denial_records[0].reason, ConflictDenialReason::ScrollContainerTransitioning);
         }
 
         #[cfg(not(debug_assertions))]
         {
             resolve_transition_conflicts_stage1(&mut candidates, &tree);
-            assert_eq!(
-                candidates.len(),
-                1,
-                "LAW-B3: Only scroll container survives"
-            );
-            assert_eq!(
-                candidates[0].id, scroll_widget_id,
-                "LAW-B3: Scroll container wins"
-            );
+            assert_eq!(candidates.len(), 1, "LAW-B3: Only scroll container survives");
+            assert_eq!(candidates[0].id, scroll_widget_id, "LAW-B3: Scroll container wins");
         }
     }
 
@@ -4887,45 +4609,21 @@ mod tests {
         let _parent_widget_id = tree.node(parent).unwrap().id;
 
         // Test with parent first
-        let mut candidates_order1 = vec![
-            candidate_from_node(&tree, parent),
-            candidate_from_node(&tree, child),
-        ];
+        let mut candidates_order1 = vec![candidate_from_node(&tree, parent), candidate_from_node(&tree, child)];
 
         // Test with child first
-        let mut candidates_order2 = vec![
-            candidate_from_node(&tree, child),
-            candidate_from_node(&tree, parent),
-        ];
+        let mut candidates_order2 = vec![candidate_from_node(&tree, child), candidate_from_node(&tree, parent)];
 
         #[cfg(debug_assertions)]
         {
             let mut denial_records1 = Vec::new();
             let mut denial_records2 = Vec::new();
-            resolve_transition_conflicts_stage1(
-                &mut candidates_order1,
-                &tree,
-                &mut denial_records1,
-            );
-            resolve_transition_conflicts_stage1(
-                &mut candidates_order2,
-                &tree,
-                &mut denial_records2,
-            );
+            resolve_transition_conflicts_stage1(&mut candidates_order1, &tree, &mut denial_records1);
+            resolve_transition_conflicts_stage1(&mut candidates_order2, &tree, &mut denial_records2);
 
-            assert_eq!(
-                candidates_order1.len(),
-                candidates_order2.len(),
-                "Order independence: same count"
-            );
-            assert_eq!(
-                candidates_order1[0].id, candidates_order2[0].id,
-                "Order independence: same survivor"
-            );
-            assert_eq!(
-                candidates_order1[0].id, _parent_widget_id,
-                "Order independence: parent wins"
-            );
+            assert_eq!(candidates_order1.len(), candidates_order2.len(), "Order independence: same count");
+            assert_eq!(candidates_order1[0].id, candidates_order2[0].id, "Order independence: same survivor");
+            assert_eq!(candidates_order1[0].id, _parent_widget_id, "Order independence: parent wins");
         }
 
         #[cfg(not(debug_assertions))]
@@ -4933,15 +4631,8 @@ mod tests {
             resolve_transition_conflicts_stage1(&mut candidates_order1, &tree);
             resolve_transition_conflicts_stage1(&mut candidates_order2, &tree);
 
-            assert_eq!(
-                candidates_order1.len(),
-                candidates_order2.len(),
-                "Order independence: same count"
-            );
-            assert_eq!(
-                candidates_order1[0].id, candidates_order2[0].id,
-                "Order independence: same survivor"
-            );
+            assert_eq!(candidates_order1.len(), candidates_order2.len(), "Order independence: same count");
+            assert_eq!(candidates_order1[0].id, candidates_order2[0].id, "Order independence: same survivor");
         }
     }
 
@@ -4969,10 +4660,7 @@ mod tests {
             let mut denial_records = Vec::new();
             resolve_transition_conflicts_stage1(&mut candidates, &tree, &mut denial_records);
             assert_eq!(candidates.len(), 3, "Independent widgets all survive");
-            assert!(
-                denial_records.is_empty(),
-                "No denials for independent widgets"
-            );
+            assert!(denial_records.is_empty(), "No denials for independent widgets");
         }
 
         #[cfg(not(debug_assertions))]
@@ -5006,30 +4694,16 @@ mod tests {
         {
             let mut denial_records = Vec::new();
             resolve_transition_conflicts_stage1(&mut candidates, &tree, &mut denial_records);
-            assert_eq!(
-                candidates.len(),
-                1,
-                "Deep hierarchy: only grandparent survives"
-            );
-            assert_eq!(
-                candidates[0].id, grandparent_widget_id,
-                "Deep hierarchy: grandparent wins"
-            );
+            assert_eq!(candidates.len(), 1, "Deep hierarchy: only grandparent survives");
+            assert_eq!(candidates[0].id, grandparent_widget_id, "Deep hierarchy: grandparent wins");
             assert_eq!(denial_records.len(), 2, "Two denials (parent and child)");
         }
 
         #[cfg(not(debug_assertions))]
         {
             resolve_transition_conflicts_stage1(&mut candidates, &tree);
-            assert_eq!(
-                candidates.len(),
-                1,
-                "Deep hierarchy: only grandparent survives"
-            );
-            assert_eq!(
-                candidates[0].id, grandparent_widget_id,
-                "Deep hierarchy: grandparent wins"
-            );
+            assert_eq!(candidates.len(), 1, "Deep hierarchy: only grandparent survives");
+            assert_eq!(candidates[0].id, grandparent_widget_id, "Deep hierarchy: grandparent wins");
         }
     }
 
@@ -5042,18 +4716,9 @@ mod tests {
     // ========================================================================
 
     /// Helper to create a candidate with specific rects
-    fn candidate_with_rects(
-        tree: &WidgetTree,
-        node: crate::core::widget_tree::NodeId,
-        from: RectF,
-        to: RectF,
-    ) -> LayoutTransitionCandidate {
+    fn candidate_with_rects(tree: &WidgetTree, node: crate::core::widget_tree::NodeId, from: RectF, to: RectF) -> LayoutTransitionCandidate {
         let widget_id = tree.node(node).unwrap().id;
-        LayoutTransitionCandidate {
-            id: widget_id,
-            from,
-            to,
-        }
+        LayoutTransitionCandidate { id: widget_id, from, to }
     }
 
     /// Hierarchy denial still applies when an independent sibling overlaps.
@@ -5075,24 +4740,9 @@ mod tests {
         // Stage 1 should eliminate child (parent-child law)
         // The independent sibling retains its own transition.
         let mut candidates = vec![
-            candidate_with_rects(
-                &tree,
-                parent,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                RectF::new(50.0, 0.0, 100.0, 100.0),
-            ),
-            candidate_with_rects(
-                &tree,
-                child,
-                RectF::new(20.0, 20.0, 50.0, 50.0),
-                RectF::new(60.0, 20.0, 50.0, 50.0),
-            ),
-            candidate_with_rects(
-                &tree,
-                sibling,
-                RectF::new(100.0, 0.0, 100.0, 100.0),
-                RectF::new(50.0, 0.0, 100.0, 100.0),
-            ),
+            candidate_with_rects(&tree, parent, RectF::new(0.0, 0.0, 100.0, 100.0), RectF::new(50.0, 0.0, 100.0, 100.0)),
+            candidate_with_rects(&tree, child, RectF::new(20.0, 20.0, 50.0, 50.0), RectF::new(60.0, 20.0, 50.0, 50.0)),
+            candidate_with_rects(&tree, sibling, RectF::new(100.0, 0.0, 100.0, 100.0), RectF::new(50.0, 0.0, 100.0, 100.0)),
         ];
 
         #[cfg(debug_assertions)]
@@ -5102,21 +4752,12 @@ mod tests {
 
             assert_eq!(candidates.len(), 2);
             assert!(candidates.iter().any(|candidate| candidate.id == parent_id));
-            assert!(
-                candidates
-                    .iter()
-                    .any(|candidate| candidate.id == sibling_id)
-            );
+            assert!(candidates.iter().any(|candidate| candidate.id == sibling_id));
             assert_eq!(denial_records.len(), 1);
 
             // Check that child was denied by Stage 1 (ParentTransitioning)
-            let child_denial = denial_records
-                .iter()
-                .find(|r| r.reason == ConflictDenialReason::ParentTransitioning);
-            assert!(
-                child_denial.is_some(),
-                "Child denied by Stage 1 parent-child law"
-            );
+            let child_denial = denial_records.iter().find(|r| r.reason == ConflictDenialReason::ParentTransitioning);
+            assert!(child_denial.is_some(), "Child denied by Stage 1 parent-child law");
         }
 
         #[cfg(not(debug_assertions))]
@@ -5124,11 +4765,7 @@ mod tests {
             resolve_transition_conflicts(&mut candidates, &tree);
             assert_eq!(candidates.len(), 2);
             assert!(candidates.iter().any(|candidate| candidate.id == parent_id));
-            assert!(
-                candidates
-                    .iter()
-                    .any(|candidate| candidate.id == sibling_id)
-            );
+            assert!(candidates.iter().any(|candidate| candidate.id == sibling_id));
         }
     }
 
@@ -5153,24 +4790,9 @@ mod tests {
 
         // All overlapping
         let mut candidates = vec![
-            candidate_with_rects(
-                &tree,
-                scroll,
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                RectF::new(50.0, 0.0, 100.0, 100.0),
-            ),
-            candidate_with_rects(
-                &tree,
-                child,
-                RectF::new(10.0, 10.0, 50.0, 50.0),
-                RectF::new(60.0, 10.0, 50.0, 50.0),
-            ),
-            candidate_with_rects(
-                &tree,
-                sibling,
-                RectF::new(100.0, 0.0, 100.0, 100.0),
-                RectF::new(50.0, 0.0, 100.0, 100.0),
-            ),
+            candidate_with_rects(&tree, scroll, RectF::new(0.0, 0.0, 100.0, 100.0), RectF::new(50.0, 0.0, 100.0, 100.0)),
+            candidate_with_rects(&tree, child, RectF::new(10.0, 10.0, 50.0, 50.0), RectF::new(60.0, 10.0, 50.0, 50.0)),
+            candidate_with_rects(&tree, sibling, RectF::new(100.0, 0.0, 100.0, 100.0), RectF::new(50.0, 0.0, 100.0, 100.0)),
         ];
 
         #[cfg(debug_assertions)]
@@ -5182,20 +4804,11 @@ mod tests {
             assert_eq!(denial_records.len(), 1);
 
             // Check scroll container law was applied
-            let scroll_denial = denial_records
-                .iter()
-                .find(|r| r.reason == ConflictDenialReason::ScrollContainerTransitioning);
-            assert!(
-                scroll_denial.is_some(),
-                "Child denied by scroll container supremacy"
-            );
+            let scroll_denial = denial_records.iter().find(|r| r.reason == ConflictDenialReason::ScrollContainerTransitioning);
+            assert!(scroll_denial.is_some(), "Child denied by scroll container supremacy");
 
             assert!(candidates.iter().any(|candidate| candidate.id == scroll_id));
-            assert!(
-                candidates
-                    .iter()
-                    .any(|candidate| candidate.id == sibling_id)
-            );
+            assert!(candidates.iter().any(|candidate| candidate.id == sibling_id));
         }
 
         #[cfg(not(debug_assertions))]
@@ -5203,11 +4816,7 @@ mod tests {
             resolve_transition_conflicts(&mut candidates, &tree);
             assert_eq!(candidates.len(), 2);
             assert!(candidates.iter().any(|candidate| candidate.id == scroll_id));
-            assert!(
-                candidates
-                    .iter()
-                    .any(|candidate| candidate.id == sibling_id)
-            );
+            assert!(candidates.iter().any(|candidate| candidate.id == sibling_id));
         }
     }
 
@@ -5224,12 +4833,7 @@ mod tests {
         let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
         let candidates = [(846.0, 630.0), (908.0, 850.0), (971.0, 705.0)].map(|(y, width)| {
             let node = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
-            candidate_with_rects(
-                &tree,
-                node,
-                RectF::new(28.0, y, width, 24.0),
-                RectF::new(28.0, y + 72.0, width, 24.0),
-            )
+            candidate_with_rects(&tree, node, RectF::new(28.0, y, width, 24.0), RectF::new(28.0, y + 72.0, width, 24.0))
         });
         tree.begin_layout_transition_frame();
         for candidate in &candidates {
@@ -5245,30 +4849,19 @@ mod tests {
         // The widest middle candidate must not lose its transition because of its area.
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
         let conflict_flags = HashMap::new();
-        for order in [
-            [0, 1, 2],
-            [0, 2, 1],
-            [1, 0, 2],
-            [1, 2, 0],
-            [2, 0, 1],
-            [2, 1, 0],
-        ] {
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
             let ordered = order.map(|index| candidates[index]).to_vec();
             #[cfg(debug_assertions)]
-            let resolved =
-                resolve_layout_transition_candidates(ordered, &auth_ctx, &tree, &conflict_flags, 0);
+            let resolved = resolve_layout_transition_candidates(ordered, &auth_ctx, &tree, &conflict_flags, 0);
             #[cfg(not(debug_assertions))]
-            let resolved =
-                resolve_layout_transition_candidates(ordered, &auth_ctx, &tree, &conflict_flags);
+            let resolved = resolve_layout_transition_candidates(ordered, &auth_ctx, &tree, &conflict_flags);
             assert_eq!(resolved.candidates().len(), 3, "candidate order: {order:?}");
             #[cfg(debug_assertions)]
             assert!(resolved.denial_records().is_empty());
 
             let mut transition_layer = TransitionLayer::new();
             let mut active = ActiveLayoutTransitions::new();
-            active
-                .bind_candidates(resolved.candidates(), &mut transition_layer)
-                .unwrap();
+            active.bind_candidates(resolved.candidates(), &mut transition_layer).unwrap();
             transition_layer.advance(0.0);
             for time in [0.025, 0.1, 0.2] {
                 transition_layer.advance(time);
@@ -5283,10 +4876,7 @@ mod tests {
                     let rect = visual[&candidate.id];
                     assert!((rect.y - candidate.from.y - displacement).abs() < 0.001);
                     assert_eq!(rect.width, candidate.to.width);
-                    assert_eq!(
-                        tree.layout_transition_store().get_current(candidate.id),
-                        Some(candidate.to)
-                    );
+                    assert_eq!(tree.layout_transition_store().get_current(candidate.id), Some(candidate.to));
                 }
                 for pair in candidates.windows(2) {
                     assert!(!visual[&pair[0].id].intersects(&visual[&pair[1].id]));
@@ -5329,19 +4919,19 @@ mod tests {
         // Create candidates
         let candidates = vec![
             LayoutTransitionCandidate {
-                id: scroll_id,
+                id:   scroll_id,
                 from: RectF::new(0.0, 0.0, 100.0, 100.0),
-                to: RectF::new(10.0, 0.0, 100.0, 100.0),
+                to:   RectF::new(10.0, 0.0, 100.0, 100.0),
             },
             LayoutTransitionCandidate {
-                id: child_id,
+                id:   child_id,
                 from: RectF::new(0.0, 0.0, 50.0, 50.0),
-                to: RectF::new(10.0, 0.0, 50.0, 50.0),
+                to:   RectF::new(10.0, 0.0, 50.0, 50.0),
             },
             LayoutTransitionCandidate {
-                id: sibling_id,
+                id:   sibling_id,
                 from: RectF::new(50.0, 0.0, 100.0, 100.0),
-                to: RectF::new(60.0, 0.0, 100.0, 100.0),
+                to:   RectF::new(60.0, 0.0, 100.0, 100.0),
             },
         ];
 
@@ -5355,27 +4945,17 @@ mod tests {
 
         // Call unified resolver (frame_epoch required in debug builds only)
         #[cfg(debug_assertions)]
-        let resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
         #[cfg(not(debug_assertions))]
-        let resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
 
         // Should have exactly 2 survivors: scroll and sibling (child denied by Stage 1)
-        assert_eq!(
-            resolved.candidates().len(),
-            2,
-            "Expected 2 survivors (scroll + sibling), got {}",
-            resolved.candidates().len()
-        );
+        assert_eq!(resolved.candidates().len(), 2, "Expected 2 survivors (scroll + sibling), got {}", resolved.candidates().len());
 
         let survivor_ids: Vec<_> = resolved.candidates().iter().map(|c| c.id).collect();
         assert!(survivor_ids.contains(&scroll_id), "Scroll should survive");
         assert!(survivor_ids.contains(&sibling_id), "Sibling should survive");
-        assert!(
-            !survivor_ids.contains(&child_id),
-            "Child should be denied by scroll container law"
-        );
+        assert!(!survivor_ids.contains(&child_id), "Child should be denied by scroll container law");
     }
 
     /// Test that unified resolver applies authorization before conflict resolution.
@@ -5395,9 +4975,9 @@ mod tests {
         tree.record_layout_transition(widget_id, RectF::new(10.0, 0.0, 100.0, 100.0));
 
         let candidates = vec![LayoutTransitionCandidate {
-            id: widget_id,
+            id:   widget_id,
             from: RectF::new(0.0, 0.0, 100.0, 100.0), // Doesn't match store
-            to: RectF::new(10.0, 0.0, 100.0, 100.0),
+            to:   RectF::new(10.0, 0.0, 100.0, 100.0),
         }];
 
         drop(_guard);
@@ -5405,18 +4985,12 @@ mod tests {
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
         let conflict_flags = std::collections::HashMap::new();
         #[cfg(debug_assertions)]
-        let resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
         #[cfg(not(debug_assertions))]
-        let resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
 
         // Should be denied by authorization (identity not in previous)
-        assert_eq!(
-            resolved.candidates().len(),
-            0,
-            "Candidate should be denied by authorization"
-        );
+        assert_eq!(resolved.candidates().len(), 0, "Candidate should be denied by authorization");
 
         #[cfg(debug_assertions)]
         {
@@ -5426,10 +5000,7 @@ mod tests {
                 .iter()
                 .filter(|r| matches!(r, UnifiedDenialRecord::Authorization { .. }))
                 .collect();
-            assert!(
-                !auth_denials.is_empty(),
-                "Should have authorization denial record"
-            );
+            assert!(!auth_denials.is_empty(), "Should have authorization denial record");
         }
     }
 
@@ -5450,9 +5021,9 @@ mod tests {
         tree.record_layout_transition(widget_id, RectF::new(10.0, 0.0, 100.0, 100.0));
 
         let candidates = vec![LayoutTransitionCandidate {
-            id: widget_id,
+            id:   widget_id,
             from: RectF::new(0.0, 0.0, 100.0, 100.0),
-            to: RectF::new(10.0, 0.0, 100.0, 100.0),
+            to:   RectF::new(10.0, 0.0, 100.0, 100.0),
         }];
 
         drop(_guard);
@@ -5460,11 +5031,9 @@ mod tests {
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
         let conflict_flags = std::collections::HashMap::new();
         #[cfg(debug_assertions)]
-        let resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
         #[cfg(not(debug_assertions))]
-        let resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
 
         // Candidates are returned as immutable slice
         let slice = resolved.candidates();
@@ -5513,37 +5082,25 @@ mod tests {
         tree.record_layout_transition(widget_id, RectF::new(10.0, 0.0, 100.0, 100.0));
 
         let candidates = vec![LayoutTransitionCandidate {
-            id: widget_id,
+            id:   widget_id,
             from: RectF::new(0.0, 0.0, 100.0, 100.0),
-            to: RectF::new(10.0, 0.0, 100.0, 100.0),
+            to:   RectF::new(10.0, 0.0, 100.0, 100.0),
         }];
 
         drop(_guard);
 
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
         let conflict_flags = std::collections::HashMap::new();
-        let _resolved =
-            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 42);
+        let _resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 42);
 
         // Verify hook was invoked with correct frame epoch
-        assert_eq!(
-            HOOK_FRAME_EPOCH.with(|e| e.load(Ordering::SeqCst)),
-            42,
-            "Hook should receive frame_epoch = 42"
-        );
+        assert_eq!(HOOK_FRAME_EPOCH.with(|e| e.load(Ordering::SeqCst)), 42, "Hook should receive frame_epoch = 42");
 
         // Verify hook received denial count
-        assert_eq!(
-            HOOK_DENIAL_COUNT.with(|c| c.load(Ordering::SeqCst)),
-            1,
-            "Hook should receive 1 denial"
-        );
+        assert_eq!(HOOK_DENIAL_COUNT.with(|c| c.load(Ordering::SeqCst)), 1, "Hook should receive 1 denial");
 
         // Cleanup
         set_denial_telemetry_hook(None);
-        assert!(
-            get_denial_telemetry_hook().is_none(),
-            "Hook should be cleared"
-        );
+        assert!(get_denial_telemetry_hook().is_none(), "Hook should be cleared");
     }
 }

@@ -4,17 +4,18 @@
 //! an operation is admitted. No OS, Widget or renderer resource lives in a handle.
 
 use super::*;
-use crate::core::event::InteractionDomainId;
-use crate::core::event::Modifiers;
-use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::fmt;
-use std::hash::{Hash, Hasher};
+use crate::core::event::{InteractionDomainId, Modifiers};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    fmt,
+    hash::{Hash, Hasher},
+};
 
 /// Initial native client size in OS-logical units (HAL-024).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowOptions {
-    pub(super) title: String,
-    pub(super) width: u32,
+    pub(super) title:  String,
+    pub(super) width:  u32,
     pub(super) height: u32,
 }
 
@@ -43,9 +44,9 @@ pub enum WindowOpenErrorKind {
 /// An immediate refusal preserves the supplied Screen, including a boxed
 /// Screen's exact object identity. Formatting does not require `S: Debug`.
 pub struct WindowOpenError<S> {
-    kind: WindowOpenErrorKind,
+    kind:    WindowOpenErrorKind,
     options: WindowOptions,
-    screen: S,
+    screen:  S,
 }
 
 impl<S> WindowOpenError<S> {
@@ -109,7 +110,7 @@ pub enum WindowViewStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Typed asynchronous failure and its concrete owner diagnostic.
 pub struct WindowViewFailure {
-    pub kind: WindowViewFailureKind,
+    pub kind:    WindowViewFailureKind,
     pub message: String,
 }
 
@@ -135,8 +136,8 @@ pub enum WindowCloseDecision {
 /// value does not close a window; status is not presentation evidence.
 #[derive(Clone)]
 pub struct WindowViewHandle {
-    app: Rc<()>,
-    id: WindowId,
+    app:     Rc<()>,
+    id:      WindowId,
     receipt: Rc<RefCell<WindowViewStatus>>,
 }
 
@@ -176,8 +177,8 @@ impl Hash for WindowViewHandle {
 #[derive(Clone)]
 pub(super) struct WindowContextBinding {
     handle: WindowViewHandle,
-    entry: crate::runtime::actions::ActionLifetime,
-    modal: bool,
+    entry:  crate::runtime::actions::ActionLifetime,
+    modal:  bool,
 }
 
 impl WindowContextBinding {
@@ -194,10 +195,10 @@ impl WindowContextBinding {
 }
 
 pub(super) struct WindowOpenRequest {
-    pub handle: WindowViewHandle,
+    pub handle:  WindowViewHandle,
     pub options: WindowOptions,
-    pub screen: Box<dyn Screen>,
-    pub origin: WindowContextBinding,
+    pub screen:  Box<dyn Screen>,
+    pub origin:  WindowContextBinding,
 }
 
 pub(super) enum WindowLocalCommand {
@@ -208,29 +209,27 @@ pub(super) enum WindowLocalCommand {
 /// Request storage is App-local. The lifecycle cell below is the same registry
 /// used by native delivery and retirement, not a second validity table.
 pub(super) struct WindowViews {
-    app: Rc<()>,
-    pub native: bool,
+    app:           Rc<()>,
+    pub native:    bool,
     pub lifecycle: Rc<RefCell<crate::core::lifecycle::LifecycleRegistry>>,
-    receipts: BTreeMap<u64, WindowViewHandle>,
-    pub opens: VecDeque<WindowOpenRequest>,
-    pub closes: HashSet<WindowId>,
-    pub commands: VecDeque<WindowLocalCommand>,
-    pub revision: u64,
+    receipts:      BTreeMap<u64, WindowViewHandle>,
+    pub opens:     VecDeque<WindowOpenRequest>,
+    pub closes:    HashSet<WindowId>,
+    pub commands:  VecDeque<WindowLocalCommand>,
+    pub revision:  u64,
 }
 
 impl WindowViews {
     pub fn new() -> Self {
         Self {
-            app: Rc::new(()),
-            native: false,
-            lifecycle: Rc::new(RefCell::new(
-                crate::core::lifecycle::LifecycleRegistry::new(),
-            )),
-            receipts: BTreeMap::new(),
-            opens: VecDeque::new(),
-            closes: HashSet::new(),
-            commands: VecDeque::new(),
-            revision: 0,
+            app:       Rc::new(()),
+            native:    false,
+            lifecycle: Rc::new(RefCell::new(crate::core::lifecycle::LifecycleRegistry::new())),
+            receipts:  BTreeMap::new(),
+            opens:     VecDeque::new(),
+            closes:    HashSet::new(),
+            commands:  VecDeque::new(),
+            revision:  0,
         }
     }
 
@@ -244,10 +243,7 @@ impl WindowViews {
             id,
             receipt: Rc::new(RefCell::new(status)),
         };
-        assert!(
-            self.receipts.insert(id.0, handle.clone()).is_none(),
-            "INV-411-ID: reused WindowId"
-        );
+        assert!(self.receipts.insert(id.0, handle.clone()).is_none(), "INV-411-ID: reused WindowId");
         handle
     }
 
@@ -271,10 +267,7 @@ impl WindowViews {
             return false;
         }
         *handle.receipt.borrow_mut() = status;
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .expect("window receipt revision exhausted");
+        self.revision = self.revision.checked_add(1).expect("window receipt revision exhausted");
         true
     }
 }
@@ -282,19 +275,11 @@ impl WindowViews {
 impl ScreenContext<'_> {
     /// Queue a retained native Screen. Refusal returns the original value;
     /// success acknowledges a request, not OS creation or presentation.
-    pub fn open_window<S: Screen + 'static>(
-        &mut self,
-        options: WindowOptions,
-        screen: S,
-    ) -> Result<WindowViewHandle, WindowOpenError<S>> {
+    pub fn open_window<S: Screen + 'static>(&mut self, options: WindowOptions, screen: S) -> Result<WindowViewHandle, WindowOpenError<S>> {
         let id = match self.validate_window_request(&options) {
             Ok(id) => id,
             Err(kind) => {
-                return Err(WindowOpenError {
-                    kind,
-                    options,
-                    screen,
-                });
+                return Err(WindowOpenError { kind, options, screen });
             }
         };
         Ok(self.enqueue_window(id, options, Box::new(screen)))
@@ -327,64 +312,36 @@ impl ScreenContext<'_> {
     /// }
     /// # fn main() {}
     /// ```
-    pub fn open_boxed_window(
-        &mut self,
-        options: WindowOptions,
-        screen: Box<dyn Screen>,
-    ) -> Result<WindowViewHandle, WindowOpenError<Box<dyn Screen>>> {
+    pub fn open_boxed_window(&mut self, options: WindowOptions, screen: Box<dyn Screen>) -> Result<WindowViewHandle, WindowOpenError<Box<dyn Screen>>> {
         let id = match self.validate_window_request(&options) {
             Ok(id) => id,
             Err(kind) => {
-                return Err(WindowOpenError {
-                    kind,
-                    options,
-                    screen,
-                });
+                return Err(WindowOpenError { kind, options, screen });
             }
         };
         Ok(self.enqueue_window(id, options, screen))
     }
 
-    fn validate_window_request(
-        &mut self,
-        options: &WindowOptions,
-    ) -> Result<WindowId, WindowOpenErrorKind> {
+    fn validate_window_request(&mut self, options: &WindowOptions) -> Result<WindowId, WindowOpenErrorKind> {
         let views = &self.app.window_views;
         if !views.native {
             return Err(WindowOpenErrorKind::UnsupportedRuntime);
         }
-        let binding = self
-            .window_binding
-            .as_ref()
-            .ok_or(WindowOpenErrorKind::UnboundContext)?;
-        if !Rc::ptr_eq(&binding.handle.app, &views.app)
-            || !views.lifecycle.borrow().is_window_alive(binding.handle.id)
-        {
+        let binding = self.window_binding.as_ref().ok_or(WindowOpenErrorKind::UnboundContext)?;
+        if !Rc::ptr_eq(&binding.handle.app, &views.app) || !views.lifecycle.borrow().is_window_alive(binding.handle.id) {
             return Err(WindowOpenErrorKind::ParentUnavailable);
         }
         if options.width == 0 || options.height == 0 {
             return Err(WindowOpenErrorKind::InvalidSize);
         }
-        let next = self
-            .app
-            .next_runtime_window_id
-            .checked_add(1)
-            .ok_or(WindowOpenErrorKind::IdentityExhausted)?;
+        let next = self.app.next_runtime_window_id.checked_add(1).ok_or(WindowOpenErrorKind::IdentityExhausted)?;
         let id = WindowId(self.app.next_runtime_window_id);
         self.app.next_runtime_window_id = next;
         Ok(id)
     }
 
-    fn enqueue_window(
-        &mut self,
-        id: WindowId,
-        options: WindowOptions,
-        screen: Box<dyn Screen>,
-    ) -> WindowViewHandle {
-        let origin = self
-            .window_binding
-            .clone()
-            .expect("validated window origin");
+    fn enqueue_window(&mut self, id: WindowId, options: WindowOptions, screen: Box<dyn Screen>) -> WindowViewHandle {
+        let origin = self.window_binding.clone().expect("validated window origin");
         let handle = self.app.window_views.receipt(id, WindowViewStatus::Queued);
         self.app.window_views.opens.push_back(WindowOpenRequest {
             handle: handle.clone(),
@@ -398,17 +355,12 @@ impl ScreenContext<'_> {
 
     /// The explicitly bound runtime attachment; never inferred from OS focus.
     pub fn window(&self) -> Option<WindowViewHandle> {
-        self.window_binding
-            .as_ref()
-            .map(|binding| binding.handle.clone())
+        self.window_binding.as_ref().map(|binding| binding.handle.clone())
     }
 
     /// Request a secondary's own close policy and ordered retirement. Repeats
     /// coalesce; this does not synchronously close or bypass a dirty-draft veto.
-    pub fn request_window_close(
-        &mut self,
-        window: &WindowViewHandle,
-    ) -> Result<(), WindowAccessError> {
+    pub fn request_window_close(&mut self, window: &WindowViewHandle) -> Result<(), WindowAccessError> {
         let views = &mut self.app.window_views;
         if !Rc::ptr_eq(&window.app, &views.app) {
             return Err(WindowAccessError::WrongApp);
@@ -420,9 +372,7 @@ impl ScreenContext<'_> {
         if state == Some(crate::core::lifecycle::LifecycleState::Closing) {
             return Ok(());
         }
-        if !matches!(state, Some(crate::core::lifecycle::LifecycleState::Alive))
-            && !views.opens.iter().any(|request| request.handle == *window)
-        {
+        if !matches!(state, Some(crate::core::lifecycle::LifecycleState::Alive)) && !views.opens.iter().any(|request| request.handle == *window) {
             return Err(WindowAccessError::Retired);
         }
         if views.closes.insert(window.id) {
@@ -441,18 +391,9 @@ impl ScreenContext<'_> {
 
     pub(super) fn queue_window_command(&mut self, command: WindowLocalCommand) {
         let binding = match &command {
-            WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => {
-                binding
-            }
+            WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
         };
-        if Rc::ptr_eq(&binding.handle.app, &self.app.window_views.app)
-            && self
-                .app
-                .window_views
-                .lifecycle
-                .borrow()
-                .is_window_alive(binding.handle.id)
-        {
+        if Rc::ptr_eq(&binding.handle.app, &self.app.window_views.app) && self.app.window_views.lifecycle.borrow().is_window_alive(binding.handle.id) {
             self.app.window_views.commands.push_back(command);
         }
         // A cleanup callback still runs, but cannot publish fresh owned work
@@ -478,64 +419,62 @@ impl AppContext {
 /// Existing Screen/modal/action composition payload for one actual attachment.
 /// AppContext, ActionRegistry and WidgetTree remain singular.
 pub(super) struct WindowComposition {
-    pub host: crate::core::widget_tree::WidgetMountToken,
-    pub domain: InteractionDomainId,
-    screens: ScreenStack,
-    modals: ModalStack,
-    shortcuts: GlobalShortcuts,
-    overlays: OverlayRoot,
-    root: NodeId,
-    base: Option<NodeId>,
-    teardowns: Vec<NodeId>,
+    pub host:        crate::core::widget_tree::WidgetMountToken,
+    pub domain:      InteractionDomainId,
+    screens:         ScreenStack,
+    modals:          ModalStack,
+    shortcuts:       GlobalShortcuts,
+    overlays:        OverlayRoot,
+    root:            NodeId,
+    base:            Option<NodeId>,
+    teardowns:       Vec<NodeId>,
     dismiss_pointer: bool,
     dismiss_touches: HashSet<(WindowId, crate::core::event::PointerId)>,
-    toast: Option<NodeId>,
-    menu_host: Option<Box<dyn crate::platform::menu_host::MenuHost>>,
-    menu_bar: Option<NodeId>,
-    menu: Option<crate::model::menu_model::MenuModel>,
-    menu_installed: bool,
-    actions: semantic_actions::SemanticActions,
-    palette: Vec<crate::runtime::actions::ActionProjection>,
+    toast:           Option<NodeId>,
+    menu_host:       Option<Box<dyn crate::platform::menu_host::MenuHost>>,
+    menu_bar:        Option<NodeId>,
+    menu:            Option<crate::model::menu_model::MenuModel>,
+    menu_installed:  bool,
+    actions:         semantic_actions::SemanticActions,
+    palette:         Vec<crate::runtime::actions::ActionProjection>,
 }
 
 pub(super) struct RuntimeChildWindow {
-    pub window: Arc<winit::window::Window>,
-    pub window_id: WindowId,
-    pub parent_window_id: WindowId,
-    pub surface_id: crate::compositor::SurfaceId,
-    pub title: String,
-    pub platform_density: f32,
-    pub scale_factor: f32,
-    pub physical_size: winit::dpi::PhysicalSize<u32>,
-    pub edit_buffer: String,
-    pub action_regions: Vec<ChildWindowActionRegion>,
-    pub last_cursor_pos: Point,
+    pub window:              Arc<winit::window::Window>,
+    pub window_id:           WindowId,
+    pub parent_window_id:    WindowId,
+    pub surface_id:          crate::compositor::SurfaceId,
+    pub title:               String,
+    pub platform_density:    f32,
+    pub scale_factor:        f32,
+    pub physical_size:       winit::dpi::PhysicalSize<u32>,
+    pub edit_buffer:         String,
+    pub action_regions:      Vec<ChildWindowActionRegion>,
+    pub last_cursor_pos:     Point,
     pub physical_cursor_pos: Option<(f64, f64)>,
-    pub hovered_action: Option<ChildWindowAction>,
-    pub armed_action: Option<ChildWindowAction>,
-    pub retained: Option<NativeWindowView>,
+    pub hovered_action:      Option<ChildWindowAction>,
+    pub armed_action:        Option<ChildWindowAction>,
+    pub retained:            Option<NativeWindowView>,
 }
 
 /// Own the primary native resource until the ordinary event-loop closure is
 /// dropped. Its terminal receipt follows the actual last window release.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct NativePrimaryWindow {
-    window: Option<Arc<winit::window::Window>>,
-    handle: WindowViewHandle,
+    window:    Option<Arc<winit::window::Window>>,
+    handle:    WindowViewHandle,
     lifecycle: Rc<RefCell<crate::core::lifecycle::LifecycleRegistry>>,
-    terminal: RefCell<Option<WindowViewStatus>>,
+    terminal:  RefCell<Option<WindowViewStatus>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl NativePrimaryWindow {
     pub fn new(window: Arc<winit::window::Window>, views: &WindowViews) -> Self {
         Self {
-            window: Some(window),
-            handle: views
-                .handle(WindowId::PRIMARY)
-                .expect("bound primary receipt"),
+            window:    Some(window),
+            handle:    views.handle(WindowId::PRIMARY).expect("bound primary receipt"),
             lifecycle: views.lifecycle.clone(),
-            terminal: RefCell::new(None),
+            terminal:  RefCell::new(None),
         }
     }
     fn finish_when_released(&self, status: WindowViewStatus) {
@@ -560,11 +499,8 @@ impl Drop for NativePrimaryWindow {
             if remaining > 1 {
                 *self.handle.receipt.borrow_mut() = WindowViewStatus::Closing {
                     failure: Some(WindowViewFailure {
-                        kind: WindowViewFailureKind::Teardown,
-                        message: format!(
-                            "primary physical resource still has {} other owners at App exit",
-                            remaining - 1
-                        ),
+                        kind:    WindowViewFailureKind::Teardown,
+                        message: format!("primary physical resource still has {} other owners at App exit", remaining - 1),
                     }),
                 };
                 return;
@@ -578,68 +514,61 @@ impl Drop for NativePrimaryWindow {
 }
 
 pub(super) struct NativeWindowView {
-    pub router: EventRouter,
-    pub cache: RetainedSceneCache,
-    pub recycled_scene: Option<RecycledSceneStorage>,
-    pub tooltip: crate::model::tooltip::TooltipManager,
-    pub deferred_input: VecDeque<DeferredAppInput>,
-    pub geometry_pending: bool,
-    pub startup_complete: bool,
-    pub modifiers: Modifiers,
-    pub modifier_keys: crate::platform::window::ModifierKeyTracker,
-    pub closing: Option<WindowCloseProgress>,
-    pub acquired_domain: Option<InteractionDomainId>,
-    pub acquired_host: Option<NodeId>,
-    pub acquired_target: bool,
-    pub acquired_overlay_domain: bool,
+    pub router:                     EventRouter,
+    pub cache:                      RetainedSceneCache,
+    pub recycled_scene:             Option<RecycledSceneStorage>,
+    pub tooltip:                    crate::model::tooltip::TooltipManager,
+    pub deferred_input:             VecDeque<DeferredAppInput>,
+    pub geometry_pending:           bool,
+    pub startup_complete:           bool,
+    pub modifiers:                  Modifiers,
+    pub modifier_keys:              crate::platform::window::ModifierKeyTracker,
+    pub closing:                    Option<WindowCloseProgress>,
+    pub acquired_domain:            Option<InteractionDomainId>,
+    pub acquired_host:              Option<NodeId>,
+    pub acquired_target:            bool,
+    pub acquired_overlay_domain:    bool,
     pub acquired_navigation_domain: bool,
-    pub os_focused: bool,
+    pub os_focused:                 bool,
     #[cfg(target_os = "macos")]
-    pub startup_presentation:
-        Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
+    pub startup_presentation:       Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
 }
 
 impl NativeWindowView {
     pub fn new(theme: &Theme) -> Self {
         Self {
-            router: EventRouter::new(),
-            cache: RetainedSceneCache::default(),
-            recycled_scene: None,
-            tooltip: crate::model::tooltip::TooltipManager::new(
-                crate::model::tooltip::TooltipTiming {
-                    show_delay_ms: theme.tooltip.show_delay_ms,
-                    hide_delay_ms: theme.tooltip.hide_delay_ms,
-                    reshow_window_ms: theme.tooltip.reshow_window_ms,
-                },
-            ),
-            deferred_input: VecDeque::new(),
-            geometry_pending: true,
-            startup_complete: false,
-            modifiers: Modifiers::default(),
-            modifier_keys: crate::platform::window::ModifierKeyTracker::default(),
-            closing: None,
-            acquired_domain: None,
-            acquired_host: None,
-            acquired_target: false,
-            acquired_overlay_domain: false,
-            acquired_navigation_domain: false,
-            os_focused: false,
+            router:                                           EventRouter::new(),
+            cache:                                            RetainedSceneCache::default(),
+            recycled_scene:                                   None,
+            tooltip:                                          crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
+                show_delay_ms:    theme.tooltip.show_delay_ms,
+                hide_delay_ms:    theme.tooltip.hide_delay_ms,
+                reshow_window_ms: theme.tooltip.reshow_window_ms,
+            }),
+            deferred_input:                                   VecDeque::new(),
+            geometry_pending:                                 true,
+            startup_complete:                                 false,
+            modifiers:                                        Modifiers::default(),
+            modifier_keys:                                    crate::platform::window::ModifierKeyTracker::default(),
+            closing:                                          None,
+            acquired_domain:                                  None,
+            acquired_host:                                    None,
+            acquired_target:                                  false,
+            acquired_overlay_domain:                          false,
+            acquired_navigation_domain:                       false,
+            os_focused:                                       false,
             #[cfg(target_os = "macos")]
-            startup_presentation: None,
+            startup_presentation:                             None,
         }
     }
 }
 
 pub(super) struct WindowCloseProgress {
-    pub stage: WindowRetirementStage,
+    pub stage:   WindowRetirementStage,
     pub failure: Option<WindowViewFailure>,
 }
 
-pub(super) fn with_attachment_text_scale<R>(
-    renderer: &mut WgpuRenderer,
-    scale: f32,
-    apply: impl FnOnce(&mut WgpuRenderer) -> R,
-) -> R {
+pub(super) fn with_attachment_text_scale<R>(renderer: &mut WgpuRenderer, scale: f32, apply: impl FnOnce(&mut WgpuRenderer) -> R) -> R {
     let previous = renderer.text_engine_mut().scale();
     renderer.text_engine_mut().set_scale(scale);
     let result = apply(renderer);
@@ -668,53 +597,28 @@ impl WindowComposition {
         swap(&mut self.root, &mut root.root_node);
         swap(&mut self.base, &mut root.base_screen_node);
         swap(&mut self.teardowns, &mut root.pending_widget_teardowns);
-        swap(
-            &mut self.dismiss_pointer,
-            &mut root.modal_dismiss_pointer_sequence_active,
-        );
-        swap(
-            &mut self.dismiss_touches,
-            &mut root.modal_dismiss_touch_sequences,
-        );
+        swap(&mut self.dismiss_pointer, &mut root.modal_dismiss_pointer_sequence_active);
+        swap(&mut self.dismiss_touches, &mut root.modal_dismiss_touch_sequences);
         swap(&mut self.toast, &mut root.toast_widget_node);
         swap(&mut self.menu_host, &mut root.menu_host);
         swap(&mut self.menu_bar, &mut root.menu_bar_node);
         swap(&mut self.menu, &mut root.context.menu_model);
-        swap(
-            &mut self.menu_installed,
-            &mut root.context.menu_model_installed,
-        );
+        swap(&mut self.menu_installed, &mut root.context.menu_model_installed);
         swap(&mut self.actions, &mut root.context.semantic_actions);
-        swap(
-            &mut self.palette,
-            &mut root.context.action_palette_projection,
-        );
+        swap(&mut self.palette, &mut root.context.action_palette_projection);
     }
 }
 
 impl AppRoot {
     pub(super) fn window_origin_is_live(&self, origin: &WindowContextBinding) -> bool {
-        if !Rc::ptr_eq(&origin.handle.app, &self.context.window_views.app)
-            || !self
-                .context
-                .window_views
-                .lifecycle
-                .borrow()
-                .is_window_alive(origin.handle.id)
-        {
+        if !Rc::ptr_eq(&origin.handle.app, &self.context.window_views.app) || !self.context.window_views.lifecycle.borrow().is_window_alive(origin.handle.id) {
             return false;
         }
         let matches = |screens: &ScreenStack, modals: &ModalStack| {
             if origin.modal {
-                modals
-                    .stack
-                    .iter()
-                    .any(|entry| entry.action_lifetime == origin.entry)
+                modals.stack.iter().any(|entry| entry.action_lifetime == origin.entry)
             } else {
-                screens
-                    .stack
-                    .iter()
-                    .any(|entry| entry.action_lifetime == origin.entry)
+                screens.stack.iter().any(|entry| entry.action_lifetime == origin.entry)
             }
         };
         if origin.handle.id == WindowId::PRIMARY {
@@ -731,36 +635,24 @@ impl AppRoot {
         window: WindowId,
         compositor: &crate::compositor::Compositor,
         tree: &'a mut WidgetTree,
-    ) -> Option<crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess<'a>>
-    {
+    ) -> Option<crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess<'a>> {
         use crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess;
         let (host, domain) = if window == WindowId::PRIMARY {
-            let host = tree
-                .node(self.root_node)
-                .and_then(|node| tree.concrete_mount(node.id))?;
+            let host = tree.node(self.root_node).and_then(|node| tree.concrete_mount(node.id))?;
             (host, InteractionDomainId::PRIMARY)
         } else {
             let composition = self.window_compositions.get(&window.0)?;
             (composition.host.clone(), composition.domain)
         };
-        Some(FrameProjectionWindowAccess::for_retained_host(
-            window, domain, compositor, tree, host,
-        ))
+        Some(FrameProjectionWindowAccess::for_retained_host(window, domain, compositor, tree, host))
     }
 
-    pub(super) fn window_context_binding(
-        &self,
-        entry: &crate::runtime::actions::ActionLifetime,
-        modal: bool,
-    ) -> Option<WindowContextBinding> {
-        self.context
-            .window_views
-            .handle(self.composition_window)
-            .map(|handle| WindowContextBinding {
-                handle,
-                entry: entry.clone(),
-                modal,
-            })
+    pub(super) fn window_context_binding(&self, entry: &crate::runtime::actions::ActionLifetime, modal: bool) -> Option<WindowContextBinding> {
+        self.context.window_views.handle(self.composition_window).map(|handle| WindowContextBinding {
+            handle,
+            entry: entry.clone(),
+            modal,
+        })
     }
 
     /// All borrows end before changing the explicit attachment scope. The
@@ -771,11 +663,7 @@ impl AppRoot {
         tree: &mut WidgetTree,
         apply: impl FnOnce(&mut Self, &mut WidgetTree) -> R,
     ) -> Option<R> {
-        assert_eq!(
-            self.composition_window,
-            WindowId::PRIMARY,
-            "INV-411-COMPOSITION-NESTING"
-        );
+        assert_eq!(self.composition_window, WindowId::PRIMARY, "INV-411-COMPOSITION-NESTING");
         if window == WindowId::PRIMARY {
             return Some(apply(self, tree));
         }
@@ -793,13 +681,7 @@ impl AppRoot {
         Some(result)
     }
 
-    pub(super) fn add_window_composition(
-        &mut self,
-        window: WindowId,
-        domain: InteractionDomainId,
-        host: NodeId,
-        tree: &WidgetTree,
-    ) {
+    pub(super) fn add_window_composition(&mut self, window: WindowId, domain: InteractionDomainId, host: NodeId, tree: &WidgetTree) {
         assert_ne!(window, WindowId::PRIMARY);
         let host_mount = tree
             .node(host)
@@ -839,25 +721,13 @@ impl AppRoot {
         if binding.handle.id != self.composition_window {
             return false;
         }
-        if !self
-            .context
-            .window_views
-            .lifecycle
-            .borrow()
-            .is_window_alive(self.composition_window)
-        {
+        if !self.context.window_views.lifecycle.borrow().is_window_alive(self.composition_window) {
             return false;
         }
         if binding.modal {
-            self.modals
-                .stack
-                .last()
-                .is_some_and(|entry| entry.action_lifetime == binding.entry)
+            self.modals.stack.last().is_some_and(|entry| entry.action_lifetime == binding.entry)
         } else {
-            self.screens
-                .stack
-                .last()
-                .is_some_and(|entry| entry.action_lifetime == binding.entry)
+            self.screens.stack.last().is_some_and(|entry| entry.action_lifetime == binding.entry)
         }
     }
 
@@ -866,16 +736,9 @@ impl AppRoot {
         let pending = std::mem::take(&mut self.context.window_views.commands);
         for command in pending {
             let binding = match &command {
-                WindowLocalCommand::Navigate(binding, _)
-                | WindowLocalCommand::Rebuild(binding, _) => binding,
+                WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
             };
-            if !self
-                .context
-                .window_views
-                .lifecycle
-                .borrow()
-                .is_window_alive(binding.handle.id)
-            {
+            if !self.context.window_views.lifecycle.borrow().is_window_alive(binding.handle.id) {
                 continue;
             }
             if binding.handle.id != self.composition_window {
@@ -887,14 +750,9 @@ impl AppRoot {
         commands
     }
 
-    pub(super) fn settle_local_command(
-        &mut self,
-        command: WindowLocalCommand,
-    ) -> Option<NavCommand> {
+    pub(super) fn settle_local_command(&mut self, command: WindowLocalCommand) -> Option<NavCommand> {
         let binding = match &command {
-            WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => {
-                binding
-            }
+            WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
         };
         // Earlier commands in this very batch may have retired the entry.
         if !self.binding_is_current(binding) {
@@ -903,11 +761,7 @@ impl AppRoot {
         match command {
             WindowLocalCommand::Navigate(_, nav) => Some(nav),
             WindowLocalCommand::Rebuild(binding, modal) => {
-                let entry = if modal {
-                    self.modals.stack.last_mut()
-                } else {
-                    self.screens.stack.last_mut()
-                };
+                let entry = if modal { self.modals.stack.last_mut() } else { self.screens.stack.last_mut() };
                 if let Some(entry) = entry.filter(|entry| entry.action_lifetime == binding.entry) {
                     entry.needs_rebuild = true;
                     entry.screen.mark_rebuild();
@@ -924,14 +778,13 @@ pub(super) fn take_window_open_request(root: &mut AppRoot) -> Option<WindowOpenR
         let window = request.handle.id;
         if root.context.window_views.closes.remove(&window) {
             drop(request);
-            root.context
-                .publish_window_status(window, WindowViewStatus::Closed);
+            root.context.publish_window_status(window, WindowViewStatus::Closed);
         } else if !root.window_origin_is_live(&request.origin) {
             drop(request);
             root.context.publish_window_status(
                 window,
                 WindowViewStatus::Failed(WindowViewFailure {
-                    kind: WindowViewFailureKind::ParentRetired,
+                    kind:    WindowViewFailureKind::ParentRetired,
                     message: "origin Screen attachment retired before admission".into(),
                 }),
             );
@@ -958,97 +811,59 @@ pub(super) fn admit_retained_windows(
     children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
     image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
 ) {
-    use crate::core::frame_projection_binding_registry::{
-        FrameProjectionAuthorityAccess, FrameProjectionBinding, ScreenHostProjectionKey,
-    };
+    use crate::core::frame_projection_binding_registry::{FrameProjectionAuthorityAccess, FrameProjectionBinding, ScreenHostProjectionKey};
     while let Some(request) = take_window_open_request(root) {
         let window_id = request.handle.id;
         let fail = |root: &mut AppRoot, kind, message: String| {
-            root.context.publish_window_status(
-                window_id,
-                WindowViewStatus::Failed(WindowViewFailure { kind, message }),
-            );
+            root.context
+                .publish_window_status(window_id, WindowViewStatus::Failed(WindowViewFailure { kind, message }));
         };
         let attrs = winit::window::Window::default_attributes()
             .with_title(request.options.title.clone())
-            .with_inner_size(winit::dpi::LogicalSize::new(
-                request.options.width as f64,
-                request.options.height as f64,
-            ))
+            .with_inner_size(winit::dpi::LogicalSize::new(request.options.width as f64, request.options.height as f64))
             .with_resizable(true)
             .with_visible(false);
         let window = match elwt.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(error) => {
                 drop(request);
-                fail(
-                    root,
-                    WindowViewFailureKind::PlatformCreation,
-                    format!("{error:?}"),
-                );
+                fail(root, WindowViewFailureKind::PlatformCreation, format!("{error:?}"));
                 continue;
             }
         };
         let density = window.scale_factor() as f32;
-        let scale = match crate::utils::coords::effective_scale_factor(
-            density,
-            root.context.ui_scale.admitted().get(),
-        ) {
+        let scale = match crate::utils::coords::effective_scale_factor(density, root.context.ui_scale.admitted().get()) {
             Ok(scale) => scale,
             Err(error) => {
                 drop(window);
                 drop(request);
-                fail(
-                    root,
-                    WindowViewFailureKind::RenderTargetCreation,
-                    format!("target metrics: {error:?}"),
-                );
+                fail(root, WindowViewFailureKind::RenderTargetCreation, format!("target metrics: {error:?}"));
                 continue;
             }
         };
         let size = window.inner_size();
-        let viewport = RectF::new(
-            0.0,
-            0.0,
-            size.width as f32 / scale,
-            size.height as f32 / scale,
-        );
+        let viewport = RectF::new(0.0, 0.0, size.width as f32 / scale, size.height as f32 / scale);
         let surface = match renderer.try_create_surface_for_window(window.clone()) {
             Ok(surface) => surface,
             Err(error) => {
                 drop(window);
                 drop(request);
-                fail(
-                    root,
-                    WindowViewFailureKind::RenderTargetCreation,
-                    format!("{error:?}"),
-                );
+                fail(root, WindowViewFailureKind::RenderTargetCreation, format!("{error:?}"));
                 continue;
             }
         };
         let surface_id = compositor.create_surface(1, viewport, allocator.allocate_key());
-        if let Err(error) =
-            renderer.register_render_target(surface_id, surface, (size.width, size.height), scale)
-        {
+        if let Err(error) = renderer.register_render_target(surface_id, surface, (size.width, size.height), scale) {
             compositor.destroy_surface(surface_id);
             drop(window);
             drop(request);
-            fail(
-                root,
-                WindowViewFailureKind::RenderTargetCreation,
-                format!("{error:?}"),
-            );
+            fail(root, WindowViewFailureKind::RenderTargetCreation, format!("{error:?}"));
             continue;
         }
         let mut state = NativeWindowView::new(&root.context.theme);
         #[cfg(target_os = "macos")]
         {
-            state.startup_presentation = Some(
-                crate::platform::native_startup_macos::NativeStartupPresentation::install(
-                    &window,
-                    &root.context.theme,
-                ),
-            );
+            state.startup_presentation = Some(crate::platform::native_startup_macos::NativeStartupPresentation::install(&window, &root.context.theme));
             window.set_visible(true);
         }
         state.acquired_target = true;
@@ -1057,35 +872,16 @@ pub(super) fn admit_retained_windows(
         state.acquired_domain = Some(domain);
         {
             let mut life = root.context.window_views.lifecycle.borrow_mut();
-            assert!(
-                life.register_window(window_id),
-                "INV-411-ID: duplicate window lifecycle"
-            );
-            assert!(
-                life.register_domain(domain),
-                "INV-411-ID: duplicate domain lifecycle"
-            );
+            assert!(life.register_window(window_id), "INV-411-ID: duplicate window lifecycle");
+            assert!(life.register_domain(domain), "INV-411-ID: duplicate domain lifecycle");
         }
-        let host = tree.add_child(
-            topology,
-            Box::new(crate::widgets::screen_host::ScreenHost::new()),
-            None,
-            0,
-        );
+        let host = tree.add_child(topology, Box::new(crate::widgets::screen_host::ScreenHost::new()), None, 0);
         state.acquired_host = Some(host);
-        tree.observe_host_allocation(
-            host,
-            Constraints::loose(Size::new(viewport.width, viewport.height)),
-            scale,
-        );
+        tree.observe_host_allocation(host, Constraints::loose(Size::new(viewport.width, viewport.height)), scale);
         root.add_window_composition(window_id, domain, host, tree);
-        root.context.ui_scale.set_target(
-            surface_id,
-            density,
-            (size.width, size.height),
-            scale,
-            UiScaleTargetOutput::Pending,
-        );
+        root.context
+            .ui_scale
+            .set_target(surface_id, density, (size.width, size.height), scale, UiScaleTargetOutput::Pending);
         let admission = (|| -> Result<(), String> {
             coordinator
                 .overlay_domains()
@@ -1103,11 +899,7 @@ pub(super) fn admit_retained_windows(
                 .map_err(|error| format!("{error:?}"))?;
             bindings
                 .install_or_replace(
-                    FrameProjectionAuthorityAccess::new(
-                        domains,
-                        coordinator.overlay_domains(),
-                        &crate::core::focus_authority::FocusResolver::new(),
-                    ),
+                    FrameProjectionAuthorityAccess::new(domains, coordinator.overlay_domains(), &crate::core::focus_authority::FocusResolver::new()),
                     root.projection_window_access(window_id, compositor, tree)
                         .ok_or("attachment host unavailable")?,
                     ScreenHostProjectionKey::new(window_id, host),
@@ -1131,16 +923,9 @@ pub(super) fn admit_retained_windows(
             }
             #[cfg(target_os = "macos")]
             if let Some(domain_state) = domains.state_mut(domain) {
-                let platform =
-                    crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(
-                        window_id,
-                        window.clone(),
-                    );
-                domain_state.relative_pointer_authority = Some(Box::new(
-                    crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
-                        window_id, domain, platform,
-                    ),
-                ));
+                let platform = crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(window_id, window.clone());
+                domain_state.relative_pointer_authority =
+                    Some(Box::new(crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(window_id, domain, platform)));
             }
             root.with_window_composition(window_id, tree, |root, tree| {
                 root.attach_ordinary_menu_host(tree);
@@ -1149,8 +934,7 @@ pub(super) fn admit_retained_windows(
                 root.index_screen_actions();
             })
             .expect("admitted attachment composition");
-            root.context
-                .publish_window_status(window_id, WindowViewStatus::Mounted);
+            root.context.publish_window_status(window_id, WindowViewStatus::Mounted);
         }
         children.insert(
             window.id(),
@@ -1208,27 +992,17 @@ pub(super) fn settle_retained_window_commands(
             // The same ordinary post-route reducer cutoff as Primary. Owned
             // form values must settle before this Screen's retained update,
             // even when no semantic command was emitted by the field edit.
-            root.flush_pending_actions_with_composite_editors(
-                tree,
-                &mut view.router,
-                state,
-                renderer.text_engine_mut(),
-            );
-            root.process_nav_queue_with_actions(
-                tree,
-                &mut view.router,
-                state,
-                renderer.text_engine_mut(),
-            );
+            root.flush_pending_actions_with_composite_editors(tree, &mut view.router, state, renderer.text_engine_mut());
+            root.process_nav_queue_with_actions(tree, &mut view.router, state, renderer.text_engine_mut());
             if root.context.window_views.closes.remove(&window) {
                 // The active base, not an incidental top modal, owns veto.
                 let decision = if let Some(mut entry) = root.screens.pop_entry() {
                     let mut cx = ScreenContext {
-                        window_binding: root.window_context_binding(&entry.action_lifetime, false),
-                        app: &mut root.context,
-                        screens: &mut root.screens,
-                        modals: &mut root.modals,
-                        tree: Some(tree),
+                        window_binding:    root.window_context_binding(&entry.action_lifetime, false),
+                        app:               &mut root.context,
+                        screens:           &mut root.screens,
+                        modals:            &mut root.modals,
+                        tree:              Some(tree),
                         composite_editors: None,
                     };
                     let decision = entry.screen.window_close_requested(&mut cx);
@@ -1240,12 +1014,7 @@ pub(super) fn settle_retained_window_commands(
                 if decision == WindowCloseDecision::Close {
                     begin_window_retirement(&mut root.context, window, view, None);
                 } else {
-                    root.process_nav_queue_with_actions(
-                        tree,
-                        &mut view.router,
-                        state,
-                        renderer.text_engine_mut(),
-                    );
+                    root.process_nav_queue_with_actions(tree, &mut view.router, state, renderer.text_engine_mut());
                 }
             }
         });
@@ -1266,9 +1035,7 @@ fn retire_window_projections(
 ) -> Result<(), String> {
     use crate::core::frame_projection_binding_registry::FrameProjectionAuthorityAccess;
     let overlay = coordinator.overlay_domains();
-    let guard = overlay
-        .begin_domain_transition(domain)
-        .map_err(|error| format!("{error:?}"))?;
+    let guard = overlay.begin_domain_transition(domain).map_err(|error| format!("{error:?}"))?;
     let mut keys: Vec<_> = bindings
         .domain_consumers(&guard, domain)
         .map_err(|error| format!("{error:?}"))?
@@ -1281,25 +1048,14 @@ fn retire_window_projections(
         let window = root
             .projection_window_access(key.window_id, compositor, tree)
             .ok_or("projection host retired")?;
-        let (_, epoch) = bindings
-            .guard_identity(key)
-            .ok_or("projection binding retired")?;
+        let (_, epoch) = bindings.guard_identity(key).ok_or("projection binding retired")?;
         let mutation = bindings
-            .prepare_remove_or_replace_guarded(
-                FrameProjectionAuthorityAccess::new(domains, overlay, &resolver),
-                &window,
-                key,
-                epoch,
-                None,
-                &guard,
-            )
+            .prepare_remove_or_replace_guarded(FrameProjectionAuthorityAccess::new(domains, overlay, &resolver), &window, key, epoch, None, &guard)
             .map_err(|error| format!("{error:?}"))?;
         prepared.push((key.window_id, mutation));
     }
     for (id, mutation) in prepared {
-        let mut window = root
-            .projection_window_access(id, compositor, tree)
-            .expect("prepared host stays live");
+        let mut window = root.projection_window_access(id, compositor, tree).expect("prepared host stays live");
         bindings.commit_remove_or_replace_guarded(&mut window, &guard, mutation);
     }
     Ok(())
@@ -1328,37 +1084,24 @@ pub(super) fn retire_attachment_owners(
         match stage {
             WindowRetirementStage::Projection => {
                 if let Some(domain) = domain.filter(|_| view.acquired_overlay_domain) {
-                    retire_window_projections(
-                        root,
-                        tree,
-                        compositor,
-                        domains,
-                        coordinator,
-                        bindings,
-                        domain,
-                    )?;
+                    retire_window_projections(root, tree, compositor, domains, coordinator, bindings, domain)?;
                 }
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::Input;
             }
             WindowRetirementStage::Input => {
                 if let Some(state) = domain.and_then(|domain| domains.state_mut(domain)) {
-                    view.router.cancel_all_pointer_sessions_with_tree(
-                        tree,
-                        crate::core::event::CancellationReason::SystemCancel,
-                        state,
-                    );
+                    view.router
+                        .cancel_all_pointer_sessions_with_tree(tree, crate::core::event::CancellationReason::SystemCancel, state);
                     view.router.interrupt_physical_keyboard_capture(
                         tree,
                         state,
                         crate::core::event::KeyboardCaptureInterruption {
-                            reason:
-                                crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
-                            key: None,
+                            reason: crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
+                            key:    None,
                         },
                         &mut *text_engine,
                     );
-                    view.router
-                        .clear_focus_with_text_engine(tree, state, Some(&mut *text_engine));
+                    view.router.clear_focus_with_text_engine(tree, state, Some(&mut *text_engine));
                 }
                 view.deferred_input.clear();
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::Overlay;
@@ -1380,9 +1123,7 @@ pub(super) fn retire_attachment_owners(
                 if let Some(composition) = root.window_compositions.get(&window.0) {
                     let removed = tree.drain_pending_removals_for_host(&composition.host, false);
                     for owner in &removed {
-                        transitions.cancel_animation_owner(
-                            crate::core::animation::AnimationOwnerId::new(owner.0),
-                        );
+                        transitions.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(owner.0));
                     }
                     if let Some(state) = domain.and_then(|domain| domains.state_mut(domain)) {
                         view.router.on_widgets_destroyed(&removed, state);
@@ -1394,42 +1135,26 @@ pub(super) fn retire_attachment_owners(
                 if let Some(domain) = domain {
                     if view.acquired_navigation_domain {
                         coordinator
-                            .prepare_domain_retirement(
-                                domains,
-                                registry,
-                                compositor,
-                                bindings,
-                                Vec::new(),
-                                domain,
-                            )
+                            .prepare_domain_retirement(domains, registry, compositor, bindings, Vec::new(), domain)
                             .map_err(|error| format!("{error:?}"))?
                             .commit();
                     } else {
                         if view.acquired_overlay_domain {
                             let overlay = coordinator.overlay_domains();
-                            let guard = overlay
-                                .begin_domain_transition(domain)
-                                .map_err(|error| format!("{error:?}"))?;
+                            let guard = overlay.begin_domain_transition(domain).map_err(|error| format!("{error:?}"))?;
                             let prepared = overlay
-                                .prepare_domain_unregistration_after_owner_reservations(
-                                    &guard,
-                                    &[],
-                                    None,
-                                )
+                                .prepare_domain_unregistration_after_owner_reservations(&guard, &[], None)
                                 .map_err(|error| format!("{error:?}"))?;
                             overlay.commit_domain_unregistration(&guard, prepared);
                         }
-                        let prepared = domains
-                            .prepare_domain_unregistration(domain)
-                            .ok_or("partial domain retirement refused")?;
+                        let prepared = domains.prepare_domain_unregistration(domain).ok_or("partial domain retirement refused")?;
                         domains.commit_domain_unregistration(prepared);
                     }
                 }
                 root.window_compositions.remove(&window.0);
                 root.context.window_views.commands.retain(|command| {
                     let binding = match command {
-                        WindowLocalCommand::Navigate(binding, _)
-                        | WindowLocalCommand::Rebuild(binding, _) => binding,
+                        WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
                     };
                     binding.handle.id != window
                 });
@@ -1459,12 +1184,7 @@ pub(super) fn retire_native_windows(
 ) {
     let mut order: Vec<_> = children
         .iter()
-        .filter(|(_, child)| {
-            child
-                .retained
-                .as_ref()
-                .is_some_and(|view| view.closing.is_some())
-        })
+        .filter(|(_, child)| child.retained.as_ref().is_some_and(|view| view.closing.is_some()))
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
@@ -1492,9 +1212,7 @@ pub(super) fn retire_native_windows(
                     drop(std::mem::take(&mut view.cache));
                     staging.retire_at_native_exit(renderer);
                 }
-                renderer
-                    .unregister_render_target(child.surface_id)
-                    .map_err(|error| format!("{error:?}"))?;
+                renderer.unregister_render_target(child.surface_id).map_err(|error| format!("{error:?}"))?;
                 compositor.destroy_surface(child.surface_id);
                 root.context.ui_scale.remove_target(child.surface_id);
                 view.acquired_target = false;
@@ -1519,10 +1237,8 @@ pub(super) fn retire_native_windows(
                 }
                 life.finalize_window_teardown(window);
                 drop(life);
-                root.context.publish_window_status(
-                    window,
-                    failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed),
-                );
+                root.context
+                    .publish_window_status(window, failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed));
             }
             Ok(false) => {}
             Err(message) => {
@@ -1555,11 +1271,11 @@ fn leave_composition_entries(root: &mut AppRoot, tree: &mut WidgetTree) {
     for (modal, mut entry) in entries {
         if entry.entered {
             let mut cx = ScreenContext {
-                window_binding: root.window_context_binding(&entry.action_lifetime, modal),
-                app: &mut root.context,
-                screens: &mut root.screens,
-                modals: &mut root.modals,
-                tree: Some(tree),
+                window_binding:    root.window_context_binding(&entry.action_lifetime, modal),
+                app:               &mut root.context,
+                screens:           &mut root.screens,
+                modals:            &mut root.modals,
+                tree:              Some(tree),
                 composite_editors: None,
             };
             entry.screen.on_leave(&mut cx);
@@ -1579,25 +1295,13 @@ fn quiesce_window_overlay(
     domain: InteractionDomainId,
 ) -> Result<(), String> {
     let overlay = coordinator.overlay_domains();
-    let guard = overlay
-        .begin_domain_transition(domain)
-        .map_err(|error| format!("{error:?}"))?;
-    if let Some(active) = overlay
-        .active_binding_guarded(&guard)
-        .map_err(|error| format!("{error:?}"))?
-    {
-        if overlay
-            .owner_admission_guarded(&guard, active.owner_id)
-            .map_err(|error| format!("{error:?}"))?
+    let guard = overlay.begin_domain_transition(domain).map_err(|error| format!("{error:?}"))?;
+    if let Some(active) = overlay.active_binding_guarded(&guard).map_err(|error| format!("{error:?}"))? {
+        if overlay.owner_admission_guarded(&guard, active.owner_id).map_err(|error| format!("{error:?}"))?
             == crate::core::overlay_domain_coordinator::OverlayActivationAdmission::DomainLocal
         {
             let prepared = overlay
-                .prepare_deactivation(
-                    &guard,
-                    domains,
-                    active.owner_id,
-                    crate::core::overlay_domain_coordinator::OverlayDisposition::Dismiss,
-                )
+                .prepare_deactivation(&guard, domains, active.owner_id, crate::core::overlay_domain_coordinator::OverlayDisposition::Dismiss)
                 .map_err(|error| format!("{error:?}"))?;
             overlay.commit_deactivation(&guard, prepared);
         }
@@ -1624,9 +1328,7 @@ pub(super) fn shutdown_native_window_views(
     primary_router: &mut EventRouter,
     primary_mount: &crate::core::widget_tree::WidgetMountToken,
     primary_surface: crate::compositor::SurfaceId,
-    primary_source: &mut Option<
-        crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator,
-    >,
+    primary_source: &mut Option<crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator>,
     progress: &mut Option<WindowCloseProgress>,
     physical_primary: &NativePrimaryWindow,
 ) -> bool {
@@ -1637,19 +1339,16 @@ pub(super) fn shutdown_native_window_views(
             life.begin_domain_teardown(InteractionDomainId::PRIMARY);
         }
         *progress = Some(WindowCloseProgress {
-            stage: WindowRetirementStage::Projection,
+            stage:   WindowRetirementStage::Projection,
             failure: None,
         });
-        root.context.publish_window_status(
-            WindowId::PRIMARY,
-            WindowViewStatus::Closing { failure: None },
-        );
+        root.context
+            .publish_window_status(WindowId::PRIMARY, WindowViewStatus::Closing { failure: None });
     }
     while let Some(request) = root.context.window_views.opens.pop_front() {
         let window = request.handle.id;
         drop(request);
-        root.context
-            .publish_window_status(window, WindowViewStatus::Closed);
+        root.context.publish_window_status(window, WindowViewStatus::Closed);
     }
     let mut scene_only = Vec::new();
     for (key, child) in children.iter_mut() {
@@ -1673,18 +1372,7 @@ pub(super) fn shutdown_native_window_views(
             life.borrow_mut().finalize_window_teardown(child.window_id);
         }
     }
-    retire_native_windows(
-        root,
-        tree,
-        children,
-        domains,
-        renderer,
-        compositor,
-        coordinator,
-        registry,
-        bindings,
-        transitions,
-    );
+    retire_native_windows(root, tree, children, domains, renderer, compositor, coordinator, registry, bindings, transitions);
     if !children.is_empty() {
         return false;
     }
@@ -1692,39 +1380,22 @@ pub(super) fn shutdown_native_window_views(
         loop {
             match progress.as_ref().unwrap().stage {
                 WindowRetirementStage::Projection => {
-                    retire_window_projections(
-                        root,
-                        tree,
-                        compositor,
-                        domains,
-                        coordinator,
-                        bindings,
-                        InteractionDomainId::PRIMARY,
-                    )?;
+                    retire_window_projections(root, tree, compositor, domains, coordinator, bindings, InteractionDomainId::PRIMARY)?;
                     progress.as_mut().unwrap().stage = WindowRetirementStage::Input;
                 }
                 WindowRetirementStage::Input => {
                     let state = domains.primary_state_mut();
-                    primary_router.cancel_all_pointer_sessions_with_tree(
-                        tree,
-                        crate::core::event::CancellationReason::SystemCancel,
-                        state,
-                    );
+                    primary_router.cancel_all_pointer_sessions_with_tree(tree, crate::core::event::CancellationReason::SystemCancel, state);
                     primary_router.interrupt_physical_keyboard_capture(
                         tree,
                         state,
                         crate::core::event::KeyboardCaptureInterruption {
-                            reason:
-                                crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
-                            key: None,
+                            reason: crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
+                            key:    None,
                         },
                         renderer.text_engine_mut(),
                     );
-                    primary_router.clear_focus_with_text_engine(
-                        tree,
-                        state,
-                        Some(renderer.text_engine_mut()),
-                    );
+                    primary_router.clear_focus_with_text_engine(tree, state, Some(renderer.text_engine_mut()));
                     progress.as_mut().unwrap().stage = WindowRetirementStage::Overlay;
                 }
                 WindowRetirementStage::Overlay => {
@@ -1739,9 +1410,7 @@ pub(super) fn shutdown_native_window_views(
                 WindowRetirementStage::RemovedOwners => {
                     let removed = tree.drain_pending_removals_for_host(primary_mount, true);
                     for owner in &removed {
-                        transitions.cancel_animation_owner(
-                            crate::core::animation::AnimationOwnerId::new(owner.0),
-                        );
+                        transitions.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(owner.0));
                     }
                     primary_router.on_widgets_destroyed(&removed, domains.primary_state_mut());
                     let nodes = tree.drain_pending_node_removals();
@@ -1752,14 +1421,7 @@ pub(super) fn shutdown_native_window_views(
                     crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator::retire_standalone(primary_source, compositor)
                         .map_err(|error| format!("{error:?}"))?;
                     coordinator
-                        .prepare_domain_retirement(
-                            domains,
-                            registry,
-                            compositor,
-                            bindings,
-                            Vec::new(),
-                            InteractionDomainId::PRIMARY,
-                        )
+                        .prepare_domain_retirement(domains, registry, compositor, bindings, Vec::new(), InteractionDomainId::PRIMARY)
                         .map_err(|error| format!("{error:?}"))?
                         .commit();
                     root.screens.stack.clear();
@@ -1767,16 +1429,12 @@ pub(super) fn shutdown_native_window_views(
                     progress.as_mut().unwrap().stage = WindowRetirementStage::Physical;
                 }
                 WindowRetirementStage::Physical => {
-                    renderer
-                        .unregister_render_target(primary_surface)
-                        .map_err(|error| format!("{error:?}"))?;
+                    renderer.unregister_render_target(primary_surface).map_err(|error| format!("{error:?}"))?;
                     // The standalone source has retired its actual navigation
                     // surface. It is not destroyed again as a physical target.
                     root.context.ui_scale.remove_target(primary_surface);
                     let failure = progress.as_ref().unwrap().failure.clone();
-                    physical_primary.finish_when_released(
-                        failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed),
-                    );
+                    physical_primary.finish_when_released(failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed));
                     return Ok(());
                 }
             }
@@ -1803,12 +1461,7 @@ pub(super) fn shutdown_native_window_views(
     }
 }
 
-pub(super) fn begin_window_retirement(
-    app: &mut AppContext,
-    window: WindowId,
-    view: &mut NativeWindowView,
-    failure: Option<WindowViewFailure>,
-) {
+pub(super) fn begin_window_retirement(app: &mut AppContext, window: WindowId, view: &mut NativeWindowView, failure: Option<WindowViewFailure>) {
     if view.closing.is_some() {
         return;
     }
@@ -1820,7 +1473,7 @@ pub(super) fn begin_window_retirement(
         }
     }
     view.closing = Some(WindowCloseProgress {
-        stage: WindowRetirementStage::Projection,
+        stage:   WindowRetirementStage::Projection,
         failure: failure.clone(),
     });
     app.publish_window_status(window, WindowViewStatus::Closing { failure });
@@ -1850,12 +1503,7 @@ impl crate::core::widget::Widget for WindowTopologyRoot {
     fn hit_testable(&self) -> bool {
         false
     }
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> crate::core::layout::LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> crate::core::layout::LayoutResult {
         panic!("INV-411-ALLOCATION: topology requires the common target allocation dispatch")
     }
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
@@ -1866,12 +1514,12 @@ impl crate::core::widget::Widget for WindowTopologyRoot {
 
 #[derive(Clone)]
 pub(super) struct WindowAllocation {
-    pub window: WindowId,
-    pub host: crate::core::widget_tree::WidgetMountToken,
-    pub root: NodeId,
+    pub window:      WindowId,
+    pub host:        crate::core::widget_tree::WidgetMountToken,
+    pub root:        NodeId,
     pub constraints: Constraints,
-    pub scale: f32,
-    pub target: Option<CustomRenderTargetSnapshot>,
+    pub scale:       f32,
+    pub target:      Option<CustomRenderTargetSnapshot>,
 }
 
 /// One global Layout entry; each host uses the existing LayoutContext child
@@ -1884,13 +1532,8 @@ pub(super) fn layout_window_topology(
     renderer: &mut WgpuRenderer,
     signals: &mut SignalStore,
 ) {
-    let roots: Vec<_> = allocations
-        .iter()
-        .map(|allocation| allocation.root)
-        .collect();
-    if tree.node(topology).is_some_and(|node| !node.dirty_layout)
-        && tree.reusable_layout_transition_allocations(topology, &roots)
-    {
+    let roots: Vec<_> = allocations.iter().map(|allocation| allocation.root).collect();
+    if tree.node(topology).is_some_and(|node| !node.dirty_layout) && tree.reusable_layout_transition_allocations(topology, &roots) {
         return;
     }
     let count = layout_tree_call_enter();
@@ -1899,26 +1542,18 @@ pub(super) fn layout_window_topology(
     #[cfg(any(debug_assertions, test))]
     increment_layout_epoch();
     for allocation in allocations {
-        assert_eq!(
-            tree.concrete_mount(allocation.host.owner()).as_ref(),
-            Some(&allocation.host),
-            "INV-411-ALLOCATION-MOUNT"
-        );
-        let dirty = tree.node(allocation.root).is_some_and(|node| {
-            node.dirty_layout || node.last_constraints != Some(allocation.constraints)
-        });
+        assert_eq!(tree.concrete_mount(allocation.host.owner()).as_ref(), Some(&allocation.host), "INV-411-ALLOCATION-MOUNT");
+        let dirty = tree
+            .node(allocation.root)
+            .is_some_and(|node| node.dirty_layout || node.last_constraints != Some(allocation.constraints));
         if !dirty {
             continue;
         }
         renderer.text_engine_mut().set_scale(allocation.scale);
         {
-            let mut cx =
-                LayoutContext::new_with_signals(tree, renderer.text_engine_mut(), theme, signals);
+            let mut cx = LayoutContext::new_with_signals(tree, renderer.text_engine_mut(), theme, signals);
             let size = cx.layout_child(allocation.root, allocation.constraints);
-            cx.set_child_rect(
-                allocation.root,
-                RectF::new(0.0, 0.0, size.width, size.height),
-            );
+            cx.set_child_rect(allocation.root, RectF::new(0.0, 0.0, size.width, size.height));
         }
     }
     let zero = Constraints::tight(Size::zero());
@@ -1941,21 +1576,18 @@ pub(super) fn layout_window_topology(
     for allocation in allocations {
         tree.compute_viewports(allocation.root);
     }
-    if let Some(primary) = allocations
-        .iter()
-        .find(|allocation| allocation.window == WindowId::PRIMARY)
-    {
+    if let Some(primary) = allocations.iter().find(|allocation| allocation.window == WindowId::PRIMARY) {
         renderer.text_engine_mut().set_scale(primary.scale);
     }
 }
 
 pub(super) struct WindowFrameTarget<'a> {
-    pub allocation: WindowAllocation,
-    pub cache: &'a mut RetainedSceneCache,
-    pub router: &'a mut EventRouter,
+    pub allocation:           WindowAllocation,
+    pub cache:                &'a mut RetainedSceneCache,
+    pub router:               &'a mut EventRouter,
     pub pending_focus_reveal: Option<TreeWidgetId>,
-    pub content_ready: bool,
-    pub requires_output: bool,
+    pub content_ready:        bool,
+    pub requires_output:      bool,
 }
 
 /// Native target preparation shares one timed Update/G1/Layout boundary. Each
@@ -1989,18 +1621,10 @@ pub(super) fn build_native_window_scenes(
     primary_cache: &mut RetainedSceneCache,
     children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
     attempt: crate::core::frame_realization::AppFrameAttemptId,
-) -> (
-    SceneBuildOutcome,
-    HashMap<crate::compositor::SurfaceId, SceneBuildOutcome>,
-) {
+) -> (SceneBuildOutcome, HashMap<crate::compositor::SurfaceId, SceneBuildOutcome>) {
     let mut order: Vec<_> = children
         .iter()
-        .filter(|(_, child)| {
-            child
-                .retained
-                .as_ref()
-                .is_some_and(|view| view.closing.is_none())
-        })
+        .filter(|(_, child)| child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
@@ -2010,8 +1634,7 @@ pub(super) fn build_native_window_scenes(
         let content_ready = if view.startup_complete {
             Ok(true)
         } else {
-            root.with_window_composition(*window, tree, |root, _| root.startup_ready())
-                .unwrap_or(Ok(false))
+            root.with_window_composition(*window, tree, |root, _| root.startup_ready()).unwrap_or(Ok(false))
         };
         match content_ready {
             Ok(value) => {
@@ -2028,23 +1651,15 @@ pub(super) fn build_native_window_scenes(
             ),
         }
     }
-    let primary_mount = tree
-        .node(primary)
-        .and_then(|node| tree.concrete_mount(node.id))
-        .expect("live primary host");
+    let primary_mount = tree.node(primary).and_then(|node| tree.concrete_mount(node.id)).expect("live primary host");
     let mut secondary: Vec<_> = children
         .values_mut()
-        .filter(|child| {
-            child
-                .retained
-                .as_ref()
-                .is_some_and(|view| view.closing.is_none())
-        })
+        .filter(|child| child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
         .collect();
     secondary.sort_by_key(|child| child.window_id.0);
     let mut targets = Vec::with_capacity(1 + secondary.len());
     targets.push(WindowFrameTarget {
-        allocation: WindowAllocation {
+        allocation:           WindowAllocation {
             window: WindowId::PRIMARY,
             host: primary_mount,
             root: primary,
@@ -2052,11 +1667,11 @@ pub(super) fn build_native_window_scenes(
             scale: primary_scale,
             target: primary_target,
         },
-        cache: primary_cache,
-        router: primary_router,
+        cache:                primary_cache,
+        router:               primary_router,
         pending_focus_reveal: primary_focus,
-        content_ready: true,
-        requires_output: root
+        content_ready:        true,
+        requires_output:      root
             .context
             .ui_scale
             .status(Some(primary_surface))
@@ -2064,19 +1679,14 @@ pub(super) fn build_native_window_scenes(
             .is_some_and(|target| target.output != UiScaleTargetOutput::Submitted),
     });
     for child in &mut secondary {
-        let composition = root
-            .window_compositions
-            .get(&child.window_id.0)
-            .expect("admitted attachment");
+        let composition = root.window_compositions.get(&child.window_id.0).expect("admitted attachment");
         let view = child.retained.as_mut().unwrap();
-        let target = renderer
-            .target_has_active_extent(child.surface_id)
-            .then(|| {
-                renderer
-                    .custom_render_target_snapshot(child.surface_id)
-                    .expect("registered retained target")
-                    .with_app_frame_attempt(attempt)
-            });
+        let target = renderer.target_has_active_extent(child.surface_id).then(|| {
+            renderer
+                .custom_render_target_snapshot(child.surface_id)
+                .expect("registered retained target")
+                .with_app_frame_attempt(attempt)
+        });
         let allocation = WindowAllocation {
             window: child.window_id,
             host: composition.host.clone(),
@@ -2117,15 +1727,9 @@ pub(super) fn build_native_window_scenes(
         fusion,
         &mut root.context.signals,
         bindings,
-        root.context
-            .flat_viewport3d_transfers
-            .as_deref_mut()
-            .map(|owner| (owner, Some(attempt))),
+        root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt))),
     );
-    let geometry: Vec<_> = targets
-        .iter()
-        .map(|target| target.allocation.clone())
-        .collect();
+    let geometry: Vec<_> = targets.iter().map(|target| target.allocation.clone()).collect();
     drop(targets);
     let mut continuations = continuations.into_iter();
     renderer.text_engine_mut().set_scale(primary_scale);
@@ -2143,35 +1747,17 @@ pub(super) fn build_native_window_scenes(
         Some(prepare_canonical_sdf_materials),
     );
     let mut output = HashMap::new();
-    for ((child, continuation), allocation) in secondary
-        .into_iter()
-        .zip(continuations)
-        .zip(geometry.into_iter().skip(1))
-    {
+    for ((child, continuation), allocation) in secondary.into_iter().zip(continuations).zip(geometry.into_iter().skip(1)) {
         let view = child.retained.as_mut().unwrap();
         let suppressed = domains
             .domain_for_window(child.window_id)
             .and_then(|domain| domains.state(domain))
-            .is_none_or(|state| {
-                state.pointer_capture_manager.is_any_captured()
-                    || state.keyboard_mode == KeyboardAuthorityMode::Capture
-            });
-        let visible = advance_tooltip_manager(
-            &mut view.tooltip,
-            child.last_cursor_pos,
-            dt,
-            time,
-            suppressed,
-        );
+            .is_none_or(|state| state.pointer_capture_manager.is_any_captured() || state.keyboard_mode == KeyboardAuthorityMode::Capture);
+        let visible = advance_tooltip_manager(&mut view.tooltip, child.last_cursor_pos, dt, time, suppressed);
         let tooltip = TooltipSceneInput::Managed {
             visible_target: visible.as_ref(),
-            pointer: child.last_cursor_pos,
-            viewport: RectF::new(
-                0.0,
-                0.0,
-                child.physical_size.width as f32 / child.scale_factor,
-                child.physical_size.height as f32 / child.scale_factor,
-            ),
+            pointer:        child.last_cursor_pos,
+            viewport:       RectF::new(0.0, 0.0, child.physical_size.width as f32 / child.scale_factor, child.physical_size.height as f32 / child.scale_factor),
         };
         renderer.text_engine_mut().set_scale(child.scale_factor);
         let mut triggers = Vec::new();
@@ -2195,12 +1781,7 @@ pub(super) fn build_native_window_scenes(
             if outcome.material_pending || outcome.needs_next_frame {
                 UiScaleTargetOutput::Pending
             } else {
-                root.context
-                    .ui_scale
-                    .status(Some(child.surface_id))
-                    .target
-                    .unwrap()
-                    .output
+                root.context.ui_scale.status(Some(child.surface_id)).target.unwrap().output
             },
         );
         output.insert(child.surface_id, outcome);
@@ -2215,10 +1796,7 @@ pub(super) fn build_native_window_scenes(
 }
 
 fn composition_root(root: &AppRoot, window: WindowId) -> NodeId {
-    root.window_compositions
-        .get(&window.0)
-        .expect("live native composition")
-        .root
+    root.window_compositions.get(&window.0).expect("live native composition").root
 }
 
 /// Existing attachment/lifecycle owners supply the admission set at each
@@ -2230,9 +1808,7 @@ pub(super) fn admitted_window_roots(root: &AppRoot, tree: &WidgetTree) -> Vec<No
         roots.push(root.root_node);
     }
     for (window, composition) in &root.window_compositions {
-        if life.is_window_alive(WindowId(*window))
-            && tree.concrete_mount(composition.host.owner()).as_ref() == Some(&composition.host)
-        {
+        if life.is_window_alive(WindowId(*window)) && tree.concrete_mount(composition.host.owner()).as_ref() == Some(&composition.host) {
             roots.push(composition.root);
         }
     }
@@ -2242,16 +1818,12 @@ pub(super) fn admitted_window_roots(root: &AppRoot, tree: &WidgetTree) -> Vec<No
 pub(super) fn attachment_geometry_ready(tree: &WidgetTree, allocation: &WindowAllocation) -> bool {
     tree.concrete_mount(allocation.host.owner()).as_ref() == Some(&allocation.host)
         && tree.geometry_scale_for(allocation.root) == Some(allocation.scale)
-        && tree.node(allocation.root).is_some_and(|node| {
-            !node.dirty_layout && node.last_constraints == Some(allocation.constraints)
-        })
+        && tree
+            .node(allocation.root)
+            .is_some_and(|node| !node.dirty_layout && node.last_constraints == Some(allocation.constraints))
         && tree
             .get_absolute_paint_rect(allocation.root)
-            .is_some_and(|rect| {
-                [rect.x, rect.y, rect.width, rect.height]
-                    .iter()
-                    .all(|value| value.is_finite())
-            })
+            .is_some_and(|rect| [rect.x, rect.y, rect.width, rect.height].iter().all(|value| value.is_finite()))
         && !tree.has_pending_widget_availability_in_root(allocation.root)
 }
 
@@ -2272,13 +1844,7 @@ pub(super) fn settle_retained_window_geometry(
     // independently of GPU availability, startup pixels or frame scheduling.
     view.geometry_pending = false;
     with_attachment_text_scale(renderer, allocation.scale, |renderer| {
-        apply_deferred_focus_requests_in_root(
-            tree,
-            &mut view.router,
-            state,
-            renderer.text_engine_mut(),
-            allocation.root,
-        );
+        apply_deferred_focus_requests_in_root(tree, &mut view.router, state, renderer.text_engine_mut(), allocation.root);
     });
     true
 }
@@ -2294,12 +1860,7 @@ pub(super) fn rebuild_retained_window_views(
 ) {
     let mut order: Vec<_> = children
         .iter()
-        .filter(|(_, child)| {
-            child
-                .retained
-                .as_ref()
-                .is_some_and(|view| view.closing.is_none())
-        })
+        .filter(|(_, child)| child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
@@ -2313,12 +1874,7 @@ pub(super) fn rebuild_retained_window_views(
             root.with_window_composition(window, tree, |root, tree| {
                 // Signal callbacks may have enqueued local navigation. Reconcile
                 // before this attachment's one retained Screen update.
-                root.process_nav_queue_with_actions(
-                    tree,
-                    &mut view.router,
-                    state,
-                    renderer.text_engine_mut(),
-                );
+                root.process_nav_queue_with_actions(tree, &mut view.router, state, renderer.text_engine_mut());
                 root.rebuild_active_view(tree);
                 let mount = tree
                     .node(root.root_node)
@@ -2327,28 +1883,13 @@ pub(super) fn rebuild_retained_window_views(
                 let removed = tree.drain_pending_removals_for_host(&mount, false);
                 if !removed.is_empty() {
                     for owner in &removed {
-                        transitions.cancel_animation_owner(
-                            crate::core::animation::AnimationOwnerId::new(owner.0),
-                        );
+                        transitions.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(owner.0));
                     }
                     view.router.on_widgets_destroyed(&removed, state);
-                    if state
-                        .focus_manager
-                        .focused()
-                        .is_some_and(|owner| removed.contains(&owner))
-                    {
-                        let old_index = state
-                            .focus_manager
-                            .focused()
-                            .and_then(|owner| state.focus_manager.focus_chain_index(owner));
-                        view.router.clear_focus_with_text_engine(
-                            tree,
-                            state,
-                            Some(renderer.text_engine_mut()),
-                        );
-                        state
-                            .focus_manager
-                            .rebuild_focus_chain(tree, root.root_node);
+                    if state.focus_manager.focused().is_some_and(|owner| removed.contains(&owner)) {
+                        let old_index = state.focus_manager.focused().and_then(|owner| state.focus_manager.focus_chain_index(owner));
+                        view.router.clear_focus_with_text_engine(tree, state, Some(renderer.text_engine_mut()));
+                        state.focus_manager.rebuild_focus_chain(tree, root.root_node);
                         if let Some(owner) = old_index
                             .and_then(|index| state.focus_manager.focus_chain_at(index))
                             .or_else(|| state.focus_manager.focus_chain_at(0))
@@ -2357,17 +1898,11 @@ pub(super) fn rebuild_retained_window_views(
                         }
                     }
                 }
-                view.router
-                    .sync_focus_scopes(tree, &root.modal_mounted_nodes(), state);
+                view.router.sync_focus_scopes(tree, &root.modal_mounted_nodes(), state);
                 view.router.ensure_focus_within_active_scope(tree, state);
             });
         });
-        apply_window_cursor(
-            child.window.as_ref(),
-            &mut view.router,
-            false,
-            EventRouter::relative_ingress_gate(state).is_some(),
-        );
+        apply_window_cursor(child.window.as_ref(), &mut view.router, false, EventRouter::relative_ingress_gate(state).is_some());
     }
     let removed = tree.drain_pending_node_removals();
     if !removed.is_empty() {
@@ -2387,12 +1922,7 @@ pub(super) fn settle_retained_window_roles(
     let active = domains.active_window();
     let mut order: Vec<_> = children
         .iter()
-        .filter(|(_, child)| {
-            child
-                .retained
-                .as_ref()
-                .is_some_and(|view| view.closing.is_none())
-        })
+        .filter(|(_, child)| child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
@@ -2405,13 +1935,7 @@ pub(super) fn settle_retained_window_roles(
         with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
             root.with_window_composition(window, tree, |root, tree| {
                 let frame_time = view.router.frame_time_ms();
-                tree.process_composite_choice_work_in_root(
-                    &mut view.router,
-                    state,
-                    renderer.text_engine_mut(),
-                    frame_time,
-                    Some(root.root_node),
-                );
+                tree.process_composite_choice_work_in_root(&mut view.router, state, renderer.text_engine_mut(), frame_time, Some(root.root_node));
                 root.observe_action_window(active);
                 root.observe_action_route(tree, state);
                 root.publish_action_exposures(tree);
@@ -2451,101 +1975,46 @@ pub(super) fn prepare_window_frames(
     bindings: &mut CustomRenderPresentationBindings,
     transfers: FlatViewport3DFrameTransfer<'_>,
 ) -> Vec<SceneBuildContinuation> {
-    assert!(
-        targets
-            .windows(2)
-            .all(|pair| pair[0].allocation.window.0 < pair[1].allocation.window.0),
-        "INV-411-ALLOCATION-ORDER"
-    );
+    assert!(targets.windows(2).all(|pair| pair[0].allocation.window.0 < pair[1].allocation.window.0), "INV-411-ALLOCATION-ORDER");
     for target in targets.iter_mut() {
         let allocation = &target.allocation;
         renderer.text_engine_mut().set_scale(allocation.scale);
-        tree.process_text_field_handoffs_in_root(
-            renderer.text_engine_mut(),
-            theme,
-            Some(allocation.root),
-        );
+        tree.process_text_field_handoffs_in_root(renderer.text_engine_mut(), theme, Some(allocation.root));
         tree.observe_host_allocation(allocation.root, allocation.constraints, allocation.scale);
         if let Some(state) = domains.resolve_window_mut(allocation.window) {
-            geometry_effect_checkpoint(
-                tree,
-                target.router,
-                state,
-                Some((&*transitions, &*transition_layer)),
-                target.pending_focus_reveal,
-            );
+            geometry_effect_checkpoint(tree, target.router, state, Some((&*transitions, &*transition_layer)), target.pending_focus_reveal);
         }
     }
     let mut appearances: Vec<_> = targets
         .iter()
         .map(|target| {
             let allocation = &target.allocation;
-            (
-                allocation.root,
-                FrameworkAppearanceSnapshot::capture_for_root(
-                    domains,
-                    allocation.window,
-                    tree,
-                    allocation.root,
-                ),
-                allocation.scale,
-            )
+            (allocation.root, FrameworkAppearanceSnapshot::capture_for_root(domains, allocation.window, tree, allocation.root), allocation.scale)
         })
         .collect();
     for (target, (_, appearance, _)) in targets.iter_mut().zip(&appearances) {
         publish_framework_appearance(tree, target.cache, appearance.as_ref());
     }
-    let admitted_roots: Vec<_> = targets
-        .iter()
-        .map(|target| target.allocation.root)
-        .collect();
+    let admitted_roots: Vec<_> = targets.iter().map(|target| target.allocation.root).collect();
     pre_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
     {
         let _update = UpdateAuthorityGuard::enter();
         if let Err(error) = transitions.retire_stale_mounted(tree, topology, transition_layer) {
-            tracing::debug!(
-                ?error,
-                "HAL078 mounted retirement refused unqualified evidence"
-            );
+            tracing::debug!(?error, "HAL078 mounted retirement refused unqualified evidence");
         }
-        pre_layout_update_widgets_for_allocations(
-            tree,
-            topology,
-            frame_dt,
-            transition_layer,
-            theme,
-            None,
-            transfers,
-            Some(transitions),
-            1.0,
-            &appearances,
-        );
+        pre_layout_update_widgets_for_allocations(tree, topology, frame_dt, transition_layer, theme, None, transfers, Some(transitions), 1.0, &appearances);
         for (target, (_, appearance, _)) in targets.iter_mut().zip(&mut appearances) {
             let allocation = &target.allocation;
             if let Some(state) = domains.resolve_window_mut(allocation.window) {
-                geometry_effect_checkpoint(
-                    tree,
-                    target.router,
-                    state,
-                    Some((&*transitions, &*transition_layer)),
-                    target.pending_focus_reveal,
-                );
+                geometry_effect_checkpoint(tree, target.router, state, Some((&*transitions, &*transition_layer)), target.pending_focus_reveal);
             }
-            *appearance = FrameworkAppearanceSnapshot::capture_for_root(
-                domains,
-                allocation.window,
-                tree,
-                allocation.root,
-            );
+            *appearance = FrameworkAppearanceSnapshot::capture_for_root(domains, allocation.window, tree, allocation.root);
             for owner in target.router.take_geometry_capture_changes(tree) {
-                if let (Some(snapshot), Some(node)) = (appearance.as_ref(), tree.find_by_id(owner))
-                {
+                if let (Some(snapshot), Some(node)) = (appearance.as_ref(), tree.find_by_id(owner)) {
                     if tree.is_descendant_or_same(node, allocation.root) {
                         if let Some(node) = tree.node_mut(node) {
                             if node.widget.absolute_drag_geometry_dependency().is_some() {
-                                node.widget.settle_absolute_drag_geometry_appearance(
-                                    snapshot.for_owner(owner),
-                                );
+                                node.widget.settle_absolute_drag_geometry_appearance(snapshot.for_owner(owner));
                             }
                         }
                         tree.mark_paint_dirty(node);
@@ -2585,10 +2054,7 @@ pub(super) fn prepare_window_frames(
     crate::core::animation::debug_mark_layout_started();
     {
         let _layout = LayoutAuthorityGuard::enter();
-        let allocations: Vec<_> = targets
-            .iter()
-            .map(|target| target.allocation.clone())
-            .collect();
+        let allocations: Vec<_> = targets.iter().map(|target| target.allocation.clone()).collect();
         layout_window_topology(tree, topology, &allocations, theme, renderer, signals);
         tree.complete_geometry_allocation();
         tree.sync_linked_horizontal_scroll_projections_in_roots(Some(&admitted_roots));
@@ -2610,78 +2076,50 @@ pub(super) fn prepare_window_frames(
         .iter()
         .filter(|target| {
             domains
-                .state(
-                    domains
-                        .domain_for_window(target.allocation.window)
-                        .expect("admitted frame domain"),
-                )
+                .state(domains.domain_for_window(target.allocation.window).expect("admitted frame domain"))
                 .is_some_and(|state| state.pointer_capture_manager.is_any_captured())
         })
         .map(|target| target.allocation.root)
         .collect();
-    let presentation = targets
-        .iter()
-        .find_map(|target| target.cache.presentation.as_deref());
-    let interpolated = prepare_layout_transition_projection_scoped(
-        tree,
-        topology,
-        transitions,
-        transition_layer,
-        false,
-        presentation,
-        &captured,
-        Some(&admitted_roots),
-    );
+    let presentation = targets.iter().find_map(|target| target.cache.presentation.as_deref());
+    let interpolated =
+        prepare_layout_transition_projection_scoped(tree, topology, transitions, transition_layer, false, presentation, &captured, Some(&admitted_roots));
     let mut output = Vec::with_capacity(targets.len());
     for (target, (_, appearance, _)) in targets.iter_mut().zip(appearances) {
         let allocation = &target.allocation;
         if allocation.target.is_none() || !target.content_ready {
             output.push(SceneBuildContinuation::Deferred(SceneBuildOutcome {
-                scene: None,
-                visual_changed: false,
+                scene:            None,
+                visual_changed:   false,
                 needs_next_frame: false,
                 material_pending: false,
-                plot_evidence: Vec::new(),
+                plot_evidence:    Vec::new(),
             }));
             continue;
         }
-        if tree.has_pending_widget_availability_in_root(allocation.root)
-            || tree
-                .node(allocation.root)
-                .is_some_and(|node| node.dirty_layout)
-        {
+        if tree.has_pending_widget_availability_in_root(allocation.root) || tree.node(allocation.root).is_some_and(|node| node.dirty_layout) {
             output.push(SceneBuildContinuation::Deferred(SceneBuildOutcome {
-                scene: None,
-                visual_changed: false,
+                scene:            None,
+                visual_changed:   false,
                 needs_next_frame: true,
                 material_pending: false,
-                plot_evidence: Vec::new(),
+                plot_evidence:    Vec::new(),
             }));
             continue;
         }
         let scoped_rects = interpolated
             .iter()
-            .filter(|(owner, _)| {
-                tree.find_by_id(**owner)
-                    .is_some_and(|node| tree.is_descendant_or_same(node, allocation.root))
-            })
+            .filter(|(owner, _)| tree.find_by_id(**owner).is_some_and(|node| tree.is_descendant_or_same(node, allocation.root)))
             .map(|(owner, rect)| (*owner, *rect))
             .collect();
         let state = domains
-            .state(
-                domains
-                    .domain_for_window(allocation.window)
-                    .expect("admitted frame domain"),
-            )
+            .state(domains.domain_for_window(allocation.window).expect("admitted frame domain"))
             .expect("admitted frame domain state");
         let active_drag = state.drag_drop.session().map(RetainedDragState::capture);
-        let focus = appearance
+        let focus = appearance.as_ref().and_then(FrameworkAppearanceSnapshot::active_focused_owner);
+        let keyboard = appearance
             .as_ref()
-            .and_then(FrameworkAppearanceSnapshot::active_focused_owner);
-        let keyboard = appearance.as_ref().map_or(
-            KeyboardAuthorityMode::Navigation,
-            FrameworkAppearanceSnapshot::keyboard_mode,
-        );
+            .map_or(KeyboardAuthorityMode::Navigation, FrameworkAppearanceSnapshot::keyboard_mode);
         renderer.text_engine_mut().set_scale(allocation.scale);
         output.push(finish_scene_preparation(
             tree,
@@ -2704,13 +2142,8 @@ pub(super) fn prepare_window_frames(
             target.requires_output,
         ));
     }
-    if let Some(primary) = targets
-        .first()
-        .filter(|target| target.allocation.window == WindowId::PRIMARY)
-    {
-        renderer
-            .text_engine_mut()
-            .set_scale(primary.allocation.scale);
+    if let Some(primary) = targets.first().filter(|target| target.allocation.window == WindowId::PRIMARY) {
+        renderer.text_engine_mut().set_scale(primary.allocation.scale);
     }
     // The global ingress capability is reconciled only after all domain work.
     let gate = domains
@@ -2742,19 +2175,14 @@ pub(super) fn drain_native_window_input(
     fused: &mut Vec<SessionQualifiedInput>,
     default_cursor: &mut bool,
     #[cfg(target_os = "ios")] ios_choice: &mut crate::platform::native_choice_ios::NativeChoiceHost,
-    #[cfg(all(target_os = "macos", debug_assertions))] recorder: Option<
-        &crate::platform::relative_pointer_macos_conformance::EngineRecorder,
-    >,
+    #[cfg(all(target_os = "macos", debug_assertions))] recorder: Option<&crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
 ) {
     let mut pending = std::mem::take(fused).into_iter().peekable();
     let mut blocked = HashSet::new();
     while let Some(first) = pending.next() {
         let window = first.event().window_id();
         let mut group = vec![first];
-        while pending
-            .peek()
-            .is_some_and(|input| input.event().window_id() == window)
-        {
+        while pending.peek().is_some_and(|input| input.event().window_id() == window) {
             group.push(pending.next().expect("peeked input"));
         }
         if blocked.contains(&window) {
@@ -2786,22 +2214,11 @@ pub(super) fn drain_native_window_input(
                 engine_conformance: recorder,
             }
             .drain_ready(&mut group, default_cursor)
-        } else if let Some(child) = children
-            .values_mut()
-            .find(|child| child.window_id == window)
-        {
-            if let Some(view) = child
-                .retained
-                .as_mut()
-                .filter(|view| view.closing.is_none())
-            {
+        } else if let Some(child) = children.values_mut().find(|child| child.window_id == window) {
+            if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
                 renderer.text_engine_mut().set_scale(child.scale_factor);
-                let viewport = RectF::new(
-                    0.0,
-                    0.0,
-                    child.physical_size.width as f32 / child.scale_factor,
-                    child.physical_size.height as f32 / child.scale_factor,
-                );
+                let viewport =
+                    RectF::new(0.0, 0.0, child.physical_size.width as f32 / child.scale_factor, child.physical_size.height as f32 / child.scale_factor);
                 let mut cursor = false;
                 root.with_window_composition(window, tree, |root, tree| {
                     AppInputDelivery {
@@ -2883,7 +2300,7 @@ pub(super) fn receive_retained_window_event(
             child.window_id,
             view,
             Some(WindowViewFailure {
-                kind: WindowViewFailureKind::Teardown,
+                kind:    WindowViewFailureKind::Teardown,
                 message: "native window destroyed before retained retirement".into(),
             }),
         );
@@ -2894,10 +2311,9 @@ pub(super) fn receive_retained_window_event(
         view.modifier_keys.observe_snapshot(view.modifiers);
     }
     if let WindowEvent::KeyboardInput { event, .. } = event {
-        view.modifiers = view.modifier_keys.update_key(
-            crate::platform::window::convert_physical_key(event.physical_key),
-            event.state == winit::event::ElementState::Pressed,
-        );
+        view.modifiers = view
+            .modifier_keys
+            .update_key(crate::platform::window::convert_physical_key(event.physical_key), event.state == winit::event::ElementState::Pressed);
     }
     if matches!(event, WindowEvent::Focused(false)) {
         view.modifier_keys.clear();
@@ -2909,18 +2325,12 @@ pub(super) fn receive_retained_window_event(
     if let WindowEvent::CursorMoved { position, .. } = event {
         child.physical_cursor_pos = Some((position.x, position.y));
     }
-    if matches!(
-        event,
-        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
-    ) {
+    if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
         let density = match event {
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => *scale_factor as f32,
             _ => child.platform_density,
         };
-        let scale = match crate::utils::coords::effective_scale_factor(
-            density,
-            root.context.ui_scale.admitted().get(),
-        ) {
+        let scale = match crate::utils::coords::effective_scale_factor(density, root.context.ui_scale.admitted().get()) {
             Ok(scale) => scale,
             Err(error) => {
                 begin_window_retirement(
@@ -2928,7 +2338,7 @@ pub(super) fn receive_retained_window_event(
                     child.window_id,
                     view,
                     Some(WindowViewFailure {
-                        kind: WindowViewFailureKind::RenderTargetCreation,
+                        kind:    WindowViewFailureKind::RenderTargetCreation,
                         message: format!("target metrics: {error:?}"),
                     }),
                 );
@@ -2944,26 +2354,19 @@ pub(super) fn receive_retained_window_event(
         child.physical_size = size;
         view.geometry_pending = true;
         renderer.set_target_scale_factor(child.surface_id, scale, false);
-        if let Err(error) =
-            renderer.resize_render_target(child.surface_id, (size.width, size.height))
-        {
+        if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
             begin_window_retirement(
                 &mut root.context,
                 child.window_id,
                 view,
                 Some(WindowViewFailure {
-                    kind: WindowViewFailureKind::RenderTargetCreation,
+                    kind:    WindowViewFailureKind::RenderTargetCreation,
                     message: format!("{error:?}"),
                 }),
             );
             return;
         }
-        let bounds = RectF::new(
-            0.0,
-            0.0,
-            size.width as f32 / scale,
-            size.height as f32 / scale,
-        );
+        let bounds = RectF::new(0.0, 0.0, size.width as f32 / scale, size.height as f32 / scale);
         compositor.set_surface_bounds(child.surface_id, bounds);
         root.context.ui_scale.set_target(
             child.surface_id,
@@ -3011,42 +2414,24 @@ pub(super) fn receive_retained_window_event(
             } = &mut raw
             {
                 if let Some(observed) =
-                    crate::core::event::KeyboardKeyReservation::from_observed_key(
-                        *key_code,
-                        *modifiers,
-                        *state == crate::core::event::KeyState::Down,
-                        *repeat,
-                    )
+                    crate::core::event::KeyboardKeyReservation::from_observed_key(*key_code, *modifiers, *state == crate::core::event::KeyState::Down, *repeat)
                 {
                     *reservation = Some(observed);
                 }
             }
             if view.geometry_pending
-                && !matches!(
-                    &raw,
-                    RawInputEvent::FocusChanged { .. }
-                        | RawInputEvent::Resize { .. }
-                        | RawInputEvent::ScaleFactorChanged { .. }
-                )
+                && !matches!(&raw, RawInputEvent::FocusChanged { .. } | RawInputEvent::Resize { .. } | RawInputEvent::ScaleFactorChanged { .. })
             {
                 view.deferred_input.push_back(DeferredAppInput::Raw(raw));
                 continue;
             }
             if let Some(state) = domains.state_mut(domain_id) {
                 let gate = EventRouter::relative_ingress_gate(state);
-                fusion.process_raw_with_gesture_sessions(
-                    raw,
-                    domain_id,
-                    &mut state.gesture_registry,
-                    tree,
-                    gate.as_ref(),
-                    fused,
-                );
+                fusion.process_raw_with_gesture_sessions(raw, domain_id, &mut state.gesture_registry, tree, gate.as_ref(), fused);
             }
         }
     }
     if let Some((x, y)) = child.physical_cursor_pos {
-        child.last_cursor_pos =
-            crate::utils::coords::physical_xy_to_logical_point(x, y, child.scale_factor.into());
+        child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, child.scale_factor.into());
     }
 }

@@ -108,7 +108,7 @@ pub enum SignalPayload {
     /// No dynamic downcasting. Interpretation is caller's responsibility.
     Custom {
         /// Application-defined message type ID.
-        id: u32,
+        id:   u32,
         /// Byte payload (stable, inspectable).
         data: Vec<u8>,
     },
@@ -124,64 +124,34 @@ pub enum SignalPayload {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalEnvelope {
     /// Who sent this signal.
-    pub source: SignalSource,
+    pub source:  SignalSource,
     /// Who should receive this signal.
-    pub target: SignalTarget,
+    pub target:  SignalTarget,
     /// Request/response/notification kind.
-    pub kind: SignalKind,
+    pub kind:    SignalKind,
     /// Typed payload.
     pub payload: SignalPayload,
 }
 
 impl SignalEnvelope {
     /// Create a new signal envelope.
-    pub fn new(
-        source: SignalSource,
-        target: SignalTarget,
-        kind: SignalKind,
-        payload: SignalPayload,
-    ) -> Self {
-        Self {
-            source,
-            target,
-            kind,
-            payload,
-        }
+    pub fn new(source: SignalSource, target: SignalTarget, kind: SignalKind, payload: SignalPayload) -> Self {
+        Self { source, target, kind, payload }
     }
 
     /// Create a notification from system to a specific window.
     pub fn system_to_window(window: WindowId, payload: SignalPayload) -> Self {
-        Self::new(
-            SignalSource::System,
-            SignalTarget::Window(window),
-            SignalKind::Notification,
-            payload,
-        )
+        Self::new(SignalSource::System, SignalTarget::Window(window), SignalKind::Notification, payload)
     }
 
     /// Create a notification from one window to another.
-    pub fn window_to_window(
-        from: WindowId,
-        to: WindowId,
-        kind: SignalKind,
-        payload: SignalPayload,
-    ) -> Self {
-        Self::new(
-            SignalSource::Window(from),
-            SignalTarget::Window(to),
-            kind,
-            payload,
-        )
+    pub fn window_to_window(from: WindowId, to: WindowId, kind: SignalKind, payload: SignalPayload) -> Self {
+        Self::new(SignalSource::Window(from), SignalTarget::Window(to), kind, payload)
     }
 
     /// Create a broadcast notification from system to all windows.
     pub fn system_broadcast_windows(payload: SignalPayload) -> Self {
-        Self::new(
-            SignalSource::System,
-            SignalTarget::BroadcastWindows,
-            SignalKind::Notification,
-            payload,
-        )
+        Self::new(SignalSource::System, SignalTarget::BroadcastWindows, SignalKind::Notification, payload)
     }
 }
 
@@ -209,13 +179,13 @@ impl SignalEnvelope {
 #[derive(Debug)]
 pub struct SignalBus {
     /// Pending signals awaiting delivery (FIFO queue).
-    queue: VecDeque<SignalEnvelope>,
+    queue:         VecDeque<SignalEnvelope>,
     /// Maximum queue capacity (INV-XWIN-008).
-    capacity: usize,
+    capacity:      usize,
     /// Count of signals dropped due to capacity overflow.
     dropped_count: u64,
     /// Phase guard: set to true during delivery to detect re-entrancy.
-    delivering: bool,
+    delivering:    bool,
 }
 
 impl SignalBus {
@@ -270,10 +240,7 @@ impl SignalBus {
     /// Debug builds will panic if called while already delivering.
     pub fn drain_pending(&mut self) -> Vec<SignalEnvelope> {
         // INV-XWIN-004: Re-entrancy guard
-        debug_assert!(
-            !self.delivering,
-            "INV-XWIN-004 VIOLATION: SignalBus::drain_pending() called during delivery (re-entrancy)"
-        );
+        debug_assert!(!self.delivering, "INV-XWIN-004 VIOLATION: SignalBus::drain_pending() called during delivery (re-entrancy)");
 
         self.delivering = true;
         let signals: Vec<_> = self.queue.drain(..).collect();
@@ -391,12 +358,7 @@ mod tests {
         let window_a = WindowId(1);
         let window_b = WindowId(2);
 
-        let envelope = SignalEnvelope::new(
-            SignalSource::System,
-            SignalTarget::Window(window_a),
-            SignalKind::Notification,
-            SignalPayload::Empty,
-        );
+        let envelope = SignalEnvelope::new(SignalSource::System, SignalTarget::Window(window_a), SignalKind::Notification, SignalPayload::Empty);
 
         // Target is explicitly window_a
         assert_eq!(envelope.target, SignalTarget::Window(window_a));
@@ -420,10 +382,7 @@ mod tests {
                 SignalSource::System,
                 SignalTarget::Window(WindowId(i)),
                 SignalKind::Notification,
-                SignalPayload::Custom {
-                    id: i as u32,
-                    data: vec![],
-                },
+                SignalPayload::Custom { id: i as u32, data: vec![] },
             ));
         }
 
@@ -451,21 +410,12 @@ mod tests {
                     SignalSource::System,
                     SignalTarget::BroadcastWindows,
                     SignalKind::Notification,
-                    SignalPayload::Custom {
-                        id: i,
-                        data: vec![],
-                    },
+                    SignalPayload::Custom { id: i, data: vec![] },
                 ));
             }
             bus.drain_pending()
                 .into_iter()
-                .filter_map(|s| {
-                    if let SignalPayload::Custom { id, .. } = s.payload {
-                        Some(id)
-                    } else {
-                        None
-                    }
-                })
+                .filter_map(|s| if let SignalPayload::Custom { id, .. } = s.payload { Some(id) } else { None })
                 .collect()
         }
 
@@ -487,10 +437,7 @@ mod tests {
                 SignalSource::System,
                 SignalTarget::BroadcastWindows,
                 SignalKind::Notification,
-                SignalPayload::Custom {
-                    id: i,
-                    data: vec![],
-                },
+                SignalPayload::Custom { id: i, data: vec![] },
             ));
             assert!(ok, "Should succeed when under capacity");
         }
@@ -503,10 +450,7 @@ mod tests {
             SignalSource::System,
             SignalTarget::BroadcastWindows,
             SignalKind::Notification,
-            SignalPayload::Custom {
-                id: 3,
-                data: vec![],
-            },
+            SignalPayload::Custom { id: 3, data: vec![] },
         ));
         assert!(!ok, "Should return false when dropping oldest");
         assert_eq!(bus.pending_count(), 3);
@@ -516,13 +460,7 @@ mod tests {
         let signals = bus.drain_pending();
         let ids: Vec<u32> = signals
             .into_iter()
-            .filter_map(|s| {
-                if let SignalPayload::Custom { id, .. } = s.payload {
-                    Some(id)
-                } else {
-                    None
-                }
-            })
+            .filter_map(|s| if let SignalPayload::Custom { id, .. } = s.payload { Some(id) } else { None })
             .collect();
 
         assert_eq!(ids, vec![1, 2, 3], "Oldest (id=0) should be dropped");
@@ -544,17 +482,12 @@ mod tests {
         // All payload variants are statically typed and inspectable
         let payloads = vec![
             SignalPayload::Empty,
-            SignalPayload::DialogConfirm {
-                value: Some("ok".into()),
-            },
+            SignalPayload::DialogConfirm { value: Some("ok".into()) },
             SignalPayload::DialogCancel,
             SignalPayload::SettingsChanged,
             SignalPayload::WindowClosing,
             SignalPayload::WindowClosed,
-            SignalPayload::Custom {
-                id: 42,
-                data: vec![1, 2, 3],
-            },
+            SignalPayload::Custom { id: 42, data: vec![1, 2, 3] },
         ];
 
         for payload in payloads {
@@ -593,9 +526,7 @@ mod tests {
     #[test]
     fn bus_empty_after_drain() {
         let mut bus = SignalBus::new();
-        bus.enqueue(SignalEnvelope::system_broadcast_windows(
-            SignalPayload::Empty,
-        ));
+        bus.enqueue(SignalEnvelope::system_broadcast_windows(SignalPayload::Empty));
 
         assert!(!bus.is_empty());
 
@@ -619,12 +550,8 @@ mod tests {
         let mut bus = SignalBus::new();
 
         // Enqueue is always safe
-        bus.enqueue(SignalEnvelope::system_broadcast_windows(
-            SignalPayload::Empty,
-        ));
-        bus.enqueue(SignalEnvelope::system_broadcast_windows(
-            SignalPayload::SettingsChanged,
-        ));
+        bus.enqueue(SignalEnvelope::system_broadcast_windows(SignalPayload::Empty));
+        bus.enqueue(SignalEnvelope::system_broadcast_windows(SignalPayload::SettingsChanged));
 
         // Drain returns signals without side effects
         let signals = bus.drain_pending();
@@ -660,10 +587,7 @@ mod tests {
             SignalPayload::SettingsChanged,
             SignalPayload::WindowClosing,
             SignalPayload::WindowClosed,
-            SignalPayload::Custom {
-                id: 0,
-                data: vec![],
-            },
+            SignalPayload::Custom { id: 0, data: vec![] },
         ];
 
         for payload in payloads {
@@ -768,19 +692,13 @@ mod tests {
             assert_eq!(envelope.kind, SignalKind::Response);
 
             // Handle DialogConfirm — mutate application state
-            if let SignalPayload::DialogConfirm {
-                value: Some(new_name),
-            } = envelope.payload
-            {
+            if let SignalPayload::DialogConfirm { value: Some(new_name) } = envelope.payload {
                 record_name = new_name;
             }
         }
 
         // Phase 4: Verify state mutation occurred
-        assert_eq!(
-            record_name, "Updated Value",
-            "Record should be updated by signal"
-        );
+        assert_eq!(record_name, "Updated Value", "Record should be updated by signal");
         assert!(bus.is_empty(), "Bus should be empty after delivery");
     }
 
@@ -800,7 +718,7 @@ mod tests {
             window_b,
             SignalKind::Request,
             SignalPayload::Custom {
-                id: 1,
+                id:   1,
                 data: b"get_status".to_vec(),
             },
         ));
@@ -817,7 +735,7 @@ mod tests {
                     window_a,
                     SignalKind::Response,
                     SignalPayload::Custom {
-                        id: 1,
+                        id:   1,
                         data: b"status_ok".to_vec(),
                     },
                 ));
@@ -853,12 +771,7 @@ mod tests {
         let mut bus = SignalBus::new();
 
         // Dialog sends cancel
-        bus.enqueue(SignalEnvelope::window_to_window(
-            dialog,
-            parent,
-            SignalKind::Response,
-            SignalPayload::DialogCancel,
-        ));
+        bus.enqueue(SignalEnvelope::window_to_window(dialog, parent, SignalKind::Response, SignalPayload::DialogCancel));
 
         // Deliver
         for envelope in bus.drain_pending() {

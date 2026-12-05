@@ -2,16 +2,18 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{
-    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+use crate::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        event::{CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind},
+        layout::{Axis, Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        style::{DecorationStack, DecorationState, FocusStyle},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use crate::core::layout::{Axis, Constraints, LayoutResult};
-use crate::core::math::{snap_to_physical, RectF, Size};
-use crate::core::style::{DecorationStack, DecorationState, FocusStyle};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 /// Layout gap between panels.
 const HANDLE_THICKNESS: f32 = 3.0;
@@ -45,44 +47,44 @@ pub struct SplitPaneInteractionPolicy {
 /// Horizontal = side-by-side panels, Vertical = stacked panels.
 /// The handle is an internal interactive affordance — not a child widget.
 pub struct SplitPane {
-    id: WidgetInternalId,
+    id:                   WidgetInternalId,
     /// First child (left or top)
-    pub leading: NodeId,
+    pub leading:          NodeId,
     /// Second child (right or bottom)
-    pub trailing: NodeId,
+    pub trailing:         NodeId,
     /// Horizontal = side-by-side, Vertical = stacked
-    orientation: Axis,
-    interaction_policy: SplitPaneInteractionPolicy,
-    compact_gutter: bool,
+    orientation:          Axis,
+    interaction_policy:   SplitPaneInteractionPolicy,
+    compact_gutter:       bool,
     /// Current split ratio [0.0, 1.0] — fraction of available space to leading panel
-    split_ratio: f32,
+    split_ratio:          f32,
     /// Ratio to restore on double-click reset
-    initial_ratio: f32,
+    initial_ratio:        f32,
     /// Min size for leading panel (logical px along split axis)
-    leading_min: f32,
+    leading_min:          f32,
     /// Min size for trailing panel (logical px along split axis)
-    trailing_min: f32,
+    trailing_min:         f32,
     /// Drag state: Some during active drag, None otherwise
-    drag_state: Option<DragState>,
+    drag_state:           Option<DragState>,
     /// Whether the handle currently has keyboard focus
-    focused: bool,
+    focused:              bool,
     /// Whether the pointer is currently hovering the handle hit zone
-    handle_hovered: bool,
+    handle_hovered:       bool,
     /// Cached layout bounds (set during layout, read during paint/event)
-    layout_bounds: Size,
+    layout_bounds:        Size,
     /// Callback fired when split_ratio changes. Advisory — SplitPane owns the ratio.
     pub on_ratio_changed: Option<Box<dyn FnMut(f32)>>,
-    focus_t: Cell<f32>,
-    focus_anim: Cell<Option<TransitionHandle>>,
+    focus_t:              Cell<f32>,
+    focus_anim:           Cell<Option<TransitionHandle>>,
 }
 
 struct DragState {
     /// Split ratio at drag start (for cancel/restore)
     start_ratio: f32,
     /// Pointer position along split axis at drag start
-    start_pos: f32,
+    start_pos:   f32,
     /// Available space at drag start (for delta→ratio conversion)
-    available: f32,
+    available:   f32,
 }
 
 impl SplitPane {
@@ -183,11 +185,7 @@ impl SplitPane {
     }
 
     fn gutter_thickness(&self) -> f32 {
-        if self.compact_gutter {
-            0.0
-        } else {
-            HANDLE_THICKNESS
-        }
+        if self.compact_gutter { 0.0 } else { HANDLE_THICKNESS }
     }
 
     /// Available space for panels (total minus gutter thickness).
@@ -214,9 +212,7 @@ impl SplitPane {
 
         if combined_min > 0.0 {
             let leading_share = f64::from(leading_min) / combined_min;
-            let leading_size = (f64::from(available) * leading_share)
-                .round()
-                .clamp(0.0, f64::from(available)) as f32;
+            let leading_size = (f64::from(available) * leading_share).round().clamp(0.0, f64::from(available)) as f32;
             return (leading_size, leading_size);
         }
 
@@ -240,11 +236,7 @@ impl SplitPane {
             return 0.0;
         }
 
-        let ratio = if ratio.is_finite() {
-            ratio.max(0.0).min(1.0)
-        } else {
-            self.split_ratio.max(0.0).min(1.0)
-        };
+        let ratio = if ratio.is_finite() { ratio.max(0.0).min(1.0) } else { self.split_ratio.max(0.0).min(1.0) };
         let raw = (available * ratio).round();
         let (min_size, max_size) = self.leading_size_bounds_for_available(available);
         raw.max(min_size).min(max_size)
@@ -291,11 +283,7 @@ impl SplitPane {
     fn clamp_ratio(&self, ratio: f32) -> f32 {
         let available = self.available();
         let (min_ratio, max_ratio) = self.ratio_bounds_for_available(available);
-        let ratio = if ratio.is_finite() {
-            ratio
-        } else {
-            self.split_ratio
-        };
+        let ratio = if ratio.is_finite() { ratio } else { self.split_ratio };
         ratio.max(min_ratio).min(max_ratio)
     }
 
@@ -337,9 +325,7 @@ impl SplitPane {
                 cx.invalidate_layout();
                 true
             }
-            PointerEventKind::Up
-                if self.drag_state.is_some() && pe.button == Some(PointerButton::Primary) =>
-            {
+            PointerEventKind::Up if self.drag_state.is_some() && pe.button == Some(PointerButton::Primary) => {
                 self.drag_state = None;
                 cx.invalidate_layout();
                 true
@@ -443,18 +429,8 @@ impl SplitPane {
             ((self.gutter_thickness() - HANDLE_VISUAL_THICKNESS) / 2.0).floor()
         };
         let handle_rect = match self.orientation {
-            Axis::Horizontal => RectF::new(
-                rect.x + leading + visual_offset,
-                rect.y,
-                HANDLE_VISUAL_THICKNESS,
-                rect.height,
-            ),
-            Axis::Vertical => RectF::new(
-                rect.x,
-                rect.y + leading + visual_offset,
-                rect.width,
-                HANDLE_VISUAL_THICKNESS,
-            ),
+            Axis::Horizontal => RectF::new(rect.x + leading + visual_offset, rect.y, HANDLE_VISUAL_THICKNESS, rect.height),
+            Axis::Vertical => RectF::new(rect.x, rect.y + leading + visual_offset, rect.width, HANDLE_VISUAL_THICKNESS),
         };
 
         let handle_rect = if self.compact_gutter {
@@ -481,11 +457,8 @@ impl SplitPane {
         }
 
         let focus_val = self.focus_t.get();
-        let active_or_discoverable =
-            self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
-        if self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::OnInteraction
-            && !active_or_discoverable
-        {
+        let active_or_discoverable = self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
+        if self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::OnInteraction && !active_or_discoverable {
             return;
         }
 
@@ -502,18 +475,13 @@ impl SplitPane {
         let mut stack = DecorationStack::background(color, 0.0);
         if focus_val > 0.001 {
             let fr = &cx.theme.focus_ring;
-            stack = stack.with_focus(FocusStyle::shadow_ring(
-                fr.spread,
-                fr.softness,
-                cx.theme.colors.borders.focus.with_alpha(fr.alpha),
-                0.0,
-            ));
+            stack = stack.with_focus(FocusStyle::shadow_ring(fr.spread, fr.softness, cx.theme.colors.borders.focus.with_alpha(fr.alpha), 0.0));
         }
 
         let state = DecorationState {
-            focused: false,
-            focus_t: focus_val,
-            hover_t: 0.0,
+            focused:    false,
+            focus_t:    focus_val,
+            hover_t:    0.0,
             draw_hover: false,
         };
         if self.compact_gutter {
@@ -536,12 +504,7 @@ impl WidgetDowncast for SplitPane {
 }
 
 impl Widget for SplitPane {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // INV-SPLITPANE-UNBOUNDED-MAIN: SplitPane cannot perform a ratio split
         // when the main axis is unbounded (inf × ratio has no allocation
         // semantics). The prior fall-through to `constraints.min_*` produced
@@ -582,20 +545,12 @@ impl Widget for SplitPane {
             };
 
             let leading_result = cx.layout_child(self.leading, child_c);
-            cx.set_child_rect(
-                self.leading,
-                RectF::new(0.0, 0.0, leading_result.width, leading_result.height),
-            );
+            cx.set_child_rect(self.leading, RectF::new(0.0, 0.0, leading_result.width, leading_result.height));
             let trailing_result = cx.layout_child(self.trailing, child_c);
-            cx.set_child_rect(
-                self.trailing,
-                RectF::new(0.0, 0.0, trailing_result.width, trailing_result.height),
-            );
+            cx.set_child_rect(self.trailing, RectF::new(0.0, 0.0, trailing_result.width, trailing_result.height));
 
             // Preferred main = minimum viable total split.
-            let preferred_main = Self::normalized_min_size(self.leading_min)
-                + self.gutter_thickness()
-                + Self::normalized_min_size(self.trailing_min);
+            let preferred_main = Self::normalized_min_size(self.leading_min) + self.gutter_thickness() + Self::normalized_min_size(self.trailing_min);
 
             // Cross extent: if the parent bounded cross, use that; otherwise
             // synthesize from children's reported cross sizes (mirrors the
@@ -627,10 +582,7 @@ impl Widget for SplitPane {
             Axis::Horizontal => constraints.max_width,
             Axis::Vertical => constraints.max_height,
         };
-        debug_assert!(
-            total.is_finite(),
-            "INV-SPLITPANE-UNBOUNDED-MAIN: bounded path entered with non-finite total"
-        );
+        debug_assert!(total.is_finite(), "INV-SPLITPANE-UNBOUNDED-MAIN: bounded path entered with non-finite total");
 
         let cross_max = match self.orientation {
             Axis::Horizontal => constraints.max_height,
@@ -648,43 +600,23 @@ impl Widget for SplitPane {
 
         // Build child constraints
         let (leading_c, trailing_c) = match self.orientation {
-            Axis::Horizontal => (
-                Constraints::new(leading_size, leading_size, cross_min, cross_max),
-                Constraints::new(trailing_size, trailing_size, cross_min, cross_max),
-            ),
-            Axis::Vertical => (
-                Constraints::new(cross_min, cross_max, leading_size, leading_size),
-                Constraints::new(cross_min, cross_max, trailing_size, trailing_size),
-            ),
+            Axis::Horizontal => {
+                (Constraints::new(leading_size, leading_size, cross_min, cross_max), Constraints::new(trailing_size, trailing_size, cross_min, cross_max))
+            }
+            Axis::Vertical => {
+                (Constraints::new(cross_min, cross_max, leading_size, leading_size), Constraints::new(cross_min, cross_max, trailing_size, trailing_size))
+            }
         };
 
         // Layout leading child
         let leading_result_size = cx.layout_child(self.leading, leading_c);
-        cx.set_child_rect(
-            self.leading,
-            RectF::new(
-                0.0,
-                0.0,
-                leading_result_size.width,
-                leading_result_size.height,
-            ),
-        );
+        cx.set_child_rect(self.leading, RectF::new(0.0, 0.0, leading_result_size.width, leading_result_size.height));
 
         // Layout trailing child
         let trailing_result_size = cx.layout_child(self.trailing, trailing_c);
         let trailing_rect = match self.orientation {
-            Axis::Horizontal => RectF::new(
-                leading_size + gutter,
-                0.0,
-                trailing_result_size.width,
-                trailing_result_size.height,
-            ),
-            Axis::Vertical => RectF::new(
-                0.0,
-                leading_size + gutter,
-                trailing_result_size.width,
-                trailing_result_size.height,
-            ),
+            Axis::Horizontal => RectF::new(leading_size + gutter, 0.0, trailing_result_size.width, trailing_result_size.height),
+            Axis::Vertical => RectF::new(0.0, leading_size + gutter, trailing_result_size.width, trailing_result_size.height),
         };
         cx.set_child_rect(self.trailing, trailing_rect);
 
@@ -726,9 +658,7 @@ impl Widget for SplitPane {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         match event {
-            Event::Pointer(pe) if phase == EventPhase::Capture || phase == EventPhase::Target => {
-                self.handle_pointer(cx, pe)
-            }
+            Event::Pointer(pe) if phase == EventPhase::Capture || phase == EventPhase::Target => self.handle_pointer(cx, pe),
             Event::Key(ke) if phase == EventPhase::Target => self.handle_key(cx, ke),
             _ => false,
         }
@@ -747,12 +677,7 @@ impl Widget for SplitPane {
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
-        Some(RectF::new(
-            0.0,
-            0.0,
-            self.layout_bounds.width,
-            self.layout_bounds.height,
-        ))
+        Some(RectF::new(0.0, 0.0, self.layout_bounds.width, self.layout_bounds.height))
     }
 
     /// SPEC-PM-005 §7 / SPEC-HAL-267: returns `false`.
@@ -795,10 +720,10 @@ impl Widget for SplitPane {
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
         let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
+            from:     self.focus_t.get(),
+            to:       1.0,
             duration: 0.08,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
@@ -811,10 +736,10 @@ impl Widget for SplitPane {
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
+            from:     self.focus_t.get(),
+            to:       0.0,
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));

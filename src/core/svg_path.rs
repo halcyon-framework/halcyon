@@ -47,9 +47,7 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                 b'M' => b'L',
                 b'm' => b'l',
                 b'Z' | b'z' => {
-                    return Err(SvgPathError::InvalidNumber(format!(
-                        "unexpected number after closepath at position {pos}"
-                    )));
+                    return Err(SvgPathError::InvalidNumber(format!("unexpected number after closepath at position {pos}")));
                 }
                 other => other,
             }
@@ -130,11 +128,7 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                     Some((lx, ly)) => (2.0 * cx - lx, 2.0 * cy - ly),
                     None => (cx, cy),
                 };
-                let (ac2x, ac2y, ax, ay) = if rel {
-                    (cx + c2x, cy + c2y, cx + x, cy + y)
-                } else {
-                    (c2x, c2y, x, y)
-                };
+                let (ac2x, ac2y, ax, ay) = if rel { (cx + c2x, cy + c2y, cx + x, cy + y) } else { (c2x, c2y, x, y) };
                 path.cubic_to(rc1x, rc1y, ac2x, ac2y, ax, ay);
                 last_cubic_cp2 = Some((ac2x, ac2y));
                 last_quad_cp = None;
@@ -147,11 +141,7 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                 let qy = next_number(bytes, &mut pos)?;
                 let x = next_number(bytes, &mut pos)?;
                 let y = next_number(bytes, &mut pos)?;
-                let (aqx, aqy, ax, ay) = if rel {
-                    (cx + qx, cy + qy, cx + x, cy + y)
-                } else {
-                    (qx, qy, x, y)
-                };
+                let (aqx, aqy, ax, ay) = if rel { (cx + qx, cy + qy, cx + x, cy + y) } else { (qx, qy, x, y) };
                 let cp1x = cx + 2.0 / 3.0 * (aqx - cx);
                 let cp1y = cy + 2.0 / 3.0 * (aqy - cy);
                 let cp2x = ax + 2.0 / 3.0 * (aqx - ax);
@@ -238,9 +228,7 @@ fn next_number(bytes: &[u8], pos: &mut usize) -> Result<f32, SvgPathError> {
 
     if !has_digit {
         let end = (*pos).max(start + 1).min(bytes.len());
-        let s = std::str::from_utf8(&bytes[start..end])
-            .unwrap_or("")
-            .to_string();
+        let s = std::str::from_utf8(&bytes[start..end]).unwrap_or("").to_string();
         return Err(SvgPathError::InvalidNumber(s));
     }
 
@@ -255,14 +243,11 @@ fn next_number(bytes: &[u8], pos: &mut usize) -> Result<f32, SvgPathError> {
             *pos += 1;
         }
         if *pos == exp_start {
-            let s = std::str::from_utf8(&bytes[start..*pos])
-                .unwrap_or("")
-                .to_string();
+            let s = std::str::from_utf8(&bytes[start..*pos]).unwrap_or("").to_string();
             return Err(SvgPathError::InvalidNumber(s));
         }
     }
 
     let s = std::str::from_utf8(&bytes[start..*pos]).unwrap_or("");
-    s.parse::<f32>()
-        .map_err(|_| SvgPathError::InvalidNumber(s.to_string()))
+    s.parse::<f32>().map_err(|_| SvgPathError::InvalidNumber(s.to_string()))
 }

@@ -103,21 +103,21 @@ pub enum SurfaceVisibility {
 #[derive(Debug, Clone)]
 pub struct SurfaceDescriptor<R: SurfaceRole = BaseSurfaceTag> {
     /// Unique surface identifier.
-    pub id: SurfaceId,
+    pub id:           SurfaceId,
     /// Z-order index (higher = on top).
-    pub z_index: i32,
+    pub z_index:      i32,
     /// Surface bounds in logical coordinates.
-    pub bounds: RectF,
+    pub bounds:       RectF,
     /// Optional clip rectangle (in logical coordinates).
     /// If None, the surface is not clipped.
-    pub clip: Option<RectF>,
+    pub clip:         Option<RectF>,
     /// Surface visibility.
-    pub visibility: SurfaceVisibility,
+    pub visibility:   SurfaceVisibility,
     /// Surface opacity (0.0 = transparent, 1.0 = opaque).
-    pub opacity: f32,
+    pub opacity:      f32,
     /// Opaque key identifying the scene content for this surface.
     /// The compositor does NOT own the scene; this is just an identifier.
-    pub scene_key: u64,
+    pub scene_key:    u64,
     /// Role marker (zero-size, compile-time only).
     /// pub(crate) to allow ABI guard exhaustive destructuring.
     pub(crate) _role: PhantomData<R>,
@@ -147,10 +147,7 @@ impl<R: SurfaceRole> SurfaceDescriptor<R> {
         // If there's a clip, it must cover the entire bounds
         if let Some(clip) = self.clip {
             // Check if clip fully contains bounds
-            clip.left() <= self.bounds.left()
-                && clip.right() >= self.bounds.right()
-                && clip.top() <= self.bounds.top()
-                && clip.bottom() >= self.bounds.bottom()
+            clip.left() <= self.bounds.left() && clip.right() >= self.bounds.right() && clip.top() <= self.bounds.top() && clip.bottom() >= self.bounds.bottom()
         } else {
             true
         }
@@ -173,13 +170,13 @@ impl<R: SurfaceRole> SurfaceDescriptor<R> {
 /// Note: SurfaceState is compositor-internal, not part of frozen SurfaceDescriptor ABI.
 #[derive(Debug, Clone)]
 pub(super) struct SurfaceState {
-    pub id: SurfaceId,
-    pub z_index: i32,
-    pub bounds: RectF,
-    pub clip: Option<RectF>,
-    pub visibility: SurfaceVisibility,
-    pub opacity: f32,
-    pub scene_key: u64,
+    pub id:             SurfaceId,
+    pub z_index:        i32,
+    pub bounds:         RectF,
+    pub clip:           Option<RectF>,
+    pub visibility:     SurfaceVisibility,
+    pub opacity:        f32,
+    pub scene_key:      u64,
     /// SPEC-HAL-081C: Parent surface for overlays. None for base surfaces.
     /// Overlay-ness is structurally inferred: Some(_) = overlay, None = base.
     pub parent_surface: Option<SurfaceId>,
@@ -192,10 +189,7 @@ impl SurfaceState {
     ///
     /// `scene_key` must be non-zero. Use `SceneKey::get()` to obtain the raw value.
     pub fn new(id: SurfaceId, z_index: i32, bounds: RectF, scene_key: u64) -> Self {
-        debug_assert!(
-            scene_key != 0,
-            "SurfaceState scene_key must be non-zero. Use SceneKey type to enforce this."
-        );
+        debug_assert!(scene_key != 0, "SurfaceState scene_key must be non-zero. Use SceneKey type to enforce this.");
         Self {
             id,
             z_index,
@@ -220,17 +214,8 @@ impl SurfaceState {
     ///
     /// - INV-SURF-ROLE-03: Overlay surfaces MUST have parent
     /// - INV-PROV-02: Parent surface MUST be a Base surface (enforced by caller)
-    pub(super) fn new_overlay(
-        id: SurfaceId,
-        z_index: i32,
-        bounds: RectF,
-        scene_key: u64,
-        parent_surface: SurfaceId,
-    ) -> Self {
-        debug_assert!(
-            scene_key != 0,
-            "SurfaceState scene_key must be non-zero. Use SceneKey type to enforce this."
-        );
+    pub(super) fn new_overlay(id: SurfaceId, z_index: i32, bounds: RectF, scene_key: u64, parent_surface: SurfaceId) -> Self {
+        debug_assert!(scene_key != 0, "SurfaceState scene_key must be non-zero. Use SceneKey type to enforce this.");
         Self {
             id,
             z_index,
@@ -265,19 +250,16 @@ impl SurfaceState {
     ///
     /// Panics if called on an overlay surface. Use `to_overlay_descriptor()` instead.
     pub fn to_descriptor(&self) -> SurfaceDescriptor<BaseSurfaceTag> {
-        debug_assert!(
-            self.is_base(),
-            "to_descriptor() called on overlay surface. Use to_overlay_descriptor() instead."
-        );
+        debug_assert!(self.is_base(), "to_descriptor() called on overlay surface. Use to_overlay_descriptor() instead.");
         SurfaceDescriptor {
-            id: self.id,
-            z_index: self.z_index,
-            bounds: self.bounds,
-            clip: self.clip,
+            id:         self.id,
+            z_index:    self.z_index,
+            bounds:     self.bounds,
+            clip:       self.clip,
             visibility: self.visibility,
-            opacity: self.opacity,
-            scene_key: self.scene_key,
-            _role: PhantomData,
+            opacity:    self.opacity,
+            scene_key:  self.scene_key,
+            _role:      PhantomData,
         }
     }
 
@@ -289,24 +271,18 @@ impl SurfaceState {
     /// # Panics (debug builds)
     ///
     /// Panics if called on a base surface. Use `to_descriptor()` instead.
-    #[allow(
-        dead_code,
-        reason = "Retained role-typed compositor-only overlay projection; HAL-081C"
-    )]
+    #[allow(dead_code, reason = "Retained role-typed compositor-only overlay projection; HAL-081C")]
     pub(super) fn to_overlay_descriptor(&self) -> SurfaceDescriptor<OverlaySurfaceTag> {
-        debug_assert!(
-            self.is_overlay(),
-            "to_overlay_descriptor() called on base surface. Use to_descriptor() instead."
-        );
+        debug_assert!(self.is_overlay(), "to_overlay_descriptor() called on base surface. Use to_descriptor() instead.");
         SurfaceDescriptor {
-            id: self.id,
-            z_index: self.z_index,
-            bounds: self.bounds,
-            clip: self.clip,
+            id:         self.id,
+            z_index:    self.z_index,
+            bounds:     self.bounds,
+            clip:       self.clip,
             visibility: self.visibility,
-            opacity: self.opacity,
-            scene_key: self.scene_key,
-            _role: PhantomData,
+            opacity:    self.opacity,
+            scene_key:  self.scene_key,
+            _role:      PhantomData,
         }
     }
 }

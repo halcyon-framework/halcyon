@@ -3,7 +3,7 @@ use crate::core::math::{RectF, Size};
 /// Integer target extent in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhysicalExtent {
-    pub width: u32,
+    pub width:  u32,
     pub height: u32,
 }
 
@@ -20,20 +20,15 @@ impl PhysicalExtent {
 /// Half-open target-pixel rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhysicalRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
+    pub x:      u32,
+    pub y:      u32,
+    pub width:  u32,
     pub height: u32,
 }
 
 impl PhysicalRect {
     pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     pub const fn size(&self) -> (u32, u32) {
@@ -78,22 +73,14 @@ impl std::error::Error for PixelCoverageError {}
 /// Immutable value inputs for the renderer's sole logical-to-target-pixel conversion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PhysicalTargetMetrics {
-    logical_extent: Size,
+    logical_extent:  Size,
     physical_extent: PhysicalExtent,
-    scale_factor: f32,
+    scale_factor:    f32,
 }
 
 impl PhysicalTargetMetrics {
-    pub(crate) fn new(
-        logical_extent: Size,
-        physical_extent: PhysicalExtent,
-        scale_factor: f32,
-    ) -> Result<Self, PixelCoverageError> {
-        if !logical_extent.width.is_finite()
-            || !logical_extent.height.is_finite()
-            || logical_extent.width <= 0.0
-            || logical_extent.height <= 0.0
-        {
+    pub(crate) fn new(logical_extent: Size, physical_extent: PhysicalExtent, scale_factor: f32) -> Result<Self, PixelCoverageError> {
+        if !logical_extent.width.is_finite() || !logical_extent.height.is_finite() || logical_extent.width <= 0.0 || logical_extent.height <= 0.0 {
             return Err(PixelCoverageError::InvalidLogicalTargetExtent);
         }
         if physical_extent.is_empty() {
@@ -123,13 +110,7 @@ impl PhysicalTargetMetrics {
 }
 
 fn validate_rect(rect: RectF) -> Result<(), PixelCoverageError> {
-    if rect.x.is_finite()
-        && rect.y.is_finite()
-        && rect.width.is_finite()
-        && rect.height.is_finite()
-        && rect.right().is_finite()
-        && rect.bottom().is_finite()
-    {
+    if rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite() && rect.right().is_finite() && rect.bottom().is_finite() {
         Ok(())
     } else {
         Err(PixelCoverageError::InvalidLogicalRect)
@@ -137,10 +118,7 @@ fn validate_rect(rect: RectF) -> Result<(), PixelCoverageError> {
 }
 
 /// Derive a target-density offscreen extent from a logical size.
-pub(crate) fn physical_render_extent(
-    logical_size: Size,
-    target: PhysicalTargetMetrics,
-) -> Result<Option<PhysicalExtent>, PixelCoverageError> {
+pub(crate) fn physical_render_extent(logical_size: Size, target: PhysicalTargetMetrics) -> Result<Option<PhysicalExtent>, PixelCoverageError> {
     if !logical_size.width.is_finite() || !logical_size.height.is_finite() {
         return Err(PixelCoverageError::InvalidLogicalRect);
     }
@@ -153,11 +131,7 @@ pub(crate) fn physical_render_extent(
     // separately from absolute edges by physical_composition_coverage().
     let width = (logical_size.width * target.scale_factor()).round();
     let height = (logical_size.height * target.scale_factor()).round();
-    if !width.is_finite()
-        || !height.is_finite()
-        || width > u32::MAX as f32
-        || height > u32::MAX as f32
-    {
+    if !width.is_finite() || !height.is_finite() || width > u32::MAX as f32 || height > u32::MAX as f32 {
         return Err(PixelCoverageError::PhysicalExtentOverflow);
     }
     let extent = PhysicalExtent::new(width as u32, height as u32);
@@ -176,42 +150,25 @@ fn raster_edge_index(edge: f32, scale_factor: f32) -> Result<i64, PixelCoverageE
 
 /// Convert a logical rect to the exact half-open target-pixel region covered by
 /// an axis-aligned production primitive under the target projection.
-pub(crate) fn physical_composition_coverage(
-    rect: RectF,
-    target: PhysicalTargetMetrics,
-) -> Result<Option<PhysicalRect>, PixelCoverageError> {
+pub(crate) fn physical_composition_coverage(rect: RectF, target: PhysicalTargetMetrics) -> Result<Option<PhysicalRect>, PixelCoverageError> {
     validate_rect(rect)?;
     if rect.width <= 0.0 || rect.height <= 0.0 {
         return Ok(None);
     }
 
-    let target_bounds = RectF::new(
-        0.0,
-        0.0,
-        target.logical_extent().width,
-        target.logical_extent().height,
-    );
+    let target_bounds = RectF::new(0.0, 0.0, target.logical_extent().width, target.logical_extent().height);
     let Some(clipped) = rect.intersection(&target_bounds) else {
         return Ok(None);
     };
 
     let physical = target.physical_extent();
-    let x0 = raster_edge_index(clipped.left(), target.scale_factor())?
-        .clamp(0, i64::from(physical.width));
-    let y0 = raster_edge_index(clipped.top(), target.scale_factor())?
-        .clamp(0, i64::from(physical.height));
-    let x1 = raster_edge_index(clipped.right(), target.scale_factor())?
-        .clamp(0, i64::from(physical.width));
-    let y1 = raster_edge_index(clipped.bottom(), target.scale_factor())?
-        .clamp(0, i64::from(physical.height));
+    let x0 = raster_edge_index(clipped.left(), target.scale_factor())?.clamp(0, i64::from(physical.width));
+    let y0 = raster_edge_index(clipped.top(), target.scale_factor())?.clamp(0, i64::from(physical.height));
+    let x1 = raster_edge_index(clipped.right(), target.scale_factor())?.clamp(0, i64::from(physical.width));
+    let y1 = raster_edge_index(clipped.bottom(), target.scale_factor())?.clamp(0, i64::from(physical.height));
 
     if x1 <= x0 || y1 <= y0 {
         return Ok(None);
     }
-    Ok(Some(PhysicalRect::new(
-        x0 as u32,
-        y0 as u32,
-        (x1 - x0) as u32,
-        (y1 - y0) as u32,
-    )))
+    Ok(Some(PhysicalRect::new(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)))
 }

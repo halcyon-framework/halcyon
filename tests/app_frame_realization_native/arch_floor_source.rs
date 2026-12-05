@@ -14,18 +14,18 @@ const SHADOW_FAR: f32 = 50.0;
 const VERTICAL_FOV: f32 = 55.0_f32.to_radians();
 
 pub(super) struct FloorSource {
-    pub(super) snapshot: PbrSnapshot3D,
-    pub(super) placements: Vec<ModelPlacement3>,
-    pub(super) geometry_generation: (u32, u64),
+    pub(super) snapshot:             PbrSnapshot3D,
+    pub(super) placements:           Vec<ModelPlacement3>,
+    pub(super) geometry_generation:  (u32, u64),
     pub(super) material_generations: [(u32, u64); 4],
 }
 
 fn box_geometry(context: &Context3D) -> PbrSourceResult3D<PbrGeometry3D> {
     let identity = PbrOriginalIdentity3D {
-        source: HDR_ID,
-        revision: 1,
-        node: 0,
-        mesh: 0,
+        source:    HDR_ID,
+        revision:  1,
+        node:      0,
+        mesh:      0,
         primitive: 0,
     };
     let mut vertices = Vec::with_capacity(24);
@@ -61,7 +61,7 @@ fn box_geometry(context: &Context3D) -> PbrSourceResult3D<PbrGeometry3D> {
                 certificate_revision: 1,
                 frame: PbrFrameCertificate3D::NormalOnly {
                     separator: n.to_array().map(f64::from),
-                    lower: [0.5; 3],
+                    lower:     [0.5; 3],
                 },
             });
         }
@@ -70,31 +70,28 @@ fn box_geometry(context: &Context3D) -> PbrSourceResult3D<PbrGeometry3D> {
         .iter()
         .map(|vertex| PbrOriginalVertex3D {
             position: vertex.position,
-            normal: vertex.normal,
-            uv0: Some(vertex.uv0),
-            color: Some(vertex.color),
+            normal:   vertex.normal,
+            uv0:      Some(vertex.uv0),
+            color:    Some(vertex.color),
         })
         .collect();
-    let signed_tangents = indices
-        .iter()
-        .map(|&index| vertices[usize::from(index)].tangent)
-        .collect();
+    let signed_tangents = indices.iter().map(|&index| vertices[usize::from(index)].tangent).collect();
     let indices = GeometryIndices::U16(indices.into());
     context.admit_pbr_geometry(
         PbrGeometryDescriptor3D {
-            original: PbrOriginalGeometry3D {
+            original:                   PbrOriginalGeometry3D {
                 identity,
                 vertices: original_vertices,
                 indices: indices.clone(),
                 signed_tangents,
                 tangent_provenance: PbrTangentProvenance3D::Authored,
             },
-            render_vertex_sources: (0..vertices.len() as u32).collect(),
-            render: vertices.into(),
-            render_indices: indices,
-            triangles: triangles.into(),
-            mapped: false,
-            maximum_certificate_bytes: 65_536,
+            render_vertex_sources:      (0..vertices.len() as u32).collect(),
+            render:                     vertices.into(),
+            render_indices:             indices,
+            triangles:                  triangles.into(),
+            mapped:                     false,
+            maximum_certificate_bytes:  65_536,
             maximum_verification_items: 1_000,
         },
         None,
@@ -106,12 +103,8 @@ fn placement(center: [f64; 3], dimensions: [f32; 3]) -> ModelPlacement3 {
     let scale = Vec3::from_array(dimensions) / Vec3::from_array(BOX_SIZE);
     // R024 §7.1: one anisotropic source box keeps every actual TRS ratio <= 64.
     assert!(scale.max_element() / scale.min_element() <= 64.0);
-    ModelPlacement3::try_new(
-        WorldPoint3::try_new(x, y, z).unwrap(),
-        Orientation3::identity(),
-        PositiveScale3::try_new(scale.x, scale.y, scale.z).unwrap(),
-    )
-    .unwrap()
+    ModelPlacement3::try_new(WorldPoint3::try_new(x, y, z).unwrap(), Orientation3::identity(), PositiveScale3::try_new(scale.x, scale.y, scale.z).unwrap())
+        .unwrap()
 }
 
 impl FloorSource {
@@ -127,8 +120,7 @@ impl FloorSource {
         .into_iter()
         .enumerate()
         {
-            let mut source =
-                PbrMaterialDescriptor3D::new(HDR_ID + index as u64, 1, PbrSamplingFamily3D::V1);
+            let mut source = PbrMaterialDescriptor3D::new(HDR_ID + index as u64, 1, PbrSamplingFamily3D::V1);
             source.base_rgba = base_rgba;
             source.metallic = metallic;
             source.roughness = roughness;
@@ -138,9 +130,9 @@ impl FloorSource {
         let mut packets = Vec::with_capacity(OCCURRENCES);
         let mut push = |role: usize, center, dimensions| {
             packets.push(PbrDrawPacket3D {
-                geometry: geometry.clone(),
-                material: materials[role].clone(),
-                raster: RasterMode::SingleSided,
+                geometry:       geometry.clone(),
+                material:       materials[role].clone(),
+                raster:         RasterMode::SingleSided,
                 stable_ordinal: placements.len() as u64,
             });
             placements.push(placement(center, dimensions));
@@ -176,17 +168,8 @@ impl FloorSource {
         })
     }
 
-    pub(super) fn scene(
-        &self,
-        context: &Context3D,
-        samples: SampleCount3D,
-        revision: u64,
-    ) -> PbrSourceResult3D<PbrScene3D> {
-        let model = context.admit_pbr_model(
-            &self.snapshot,
-            ModelRevision::new(revision),
-            self.placements.clone(),
-        )?;
+    pub(super) fn scene(&self, context: &Context3D, samples: SampleCount3D, revision: u64) -> PbrSourceResult3D<PbrScene3D> {
+        let model = context.admit_pbr_model(&self.snapshot, ModelRevision::new(revision), self.placements.clone())?;
         let direct = PbrDirectSource3D::capture(
             PbrDirectDescriptor3D {
                 identity: HDR_ID,
@@ -194,8 +177,8 @@ impl FloorSource {
                 meters_per_scene_unit: 1.0,
                 directional: Some(PbrDirectionalLight3D {
                     surface_to_source: sun_direction().to_array(),
-                    irradiance: [3.0; 3],
-                    shadow_far_m: f64::from(SHADOW_FAR),
+                    irradiance:        [3.0; 3],
+                    shadow_far_m:      f64::from(SHADOW_FAR),
                 }),
                 points: Arc::from([]),
                 spots: Arc::from([]),
@@ -222,12 +205,8 @@ impl FloorSource {
     pub(super) fn move_fixture(&mut self) {
         let original = self.placements[MOVED_SLOT];
         let p = original.translation();
-        self.placements[MOVED_SLOT] = ModelPlacement3::try_new(
-            WorldPoint3::try_new(p.x() + 0.8, p.y(), p.z()).unwrap(),
-            original.orientation(),
-            original.scale(),
-        )
-        .unwrap();
+        self.placements[MOVED_SLOT] =
+            ModelPlacement3::try_new(WorldPoint3::try_new(p.x() + 0.8, p.y(), p.z()).unwrap(), original.orientation(), original.scale()).unwrap();
     }
 }
 
@@ -236,25 +215,14 @@ pub(super) fn sun_direction() -> DVec3 {
 }
 
 pub(super) fn camera(second: bool) -> ViewDescriptor3 {
-    let [x, y, z] = if second {
-        [8.0, 3.0, -15.0]
-    } else {
-        [0.0, 2.0, -19.0]
-    };
+    let [x, y, z] = if second { [8.0, 3.0, -15.0] } else { [0.0, 2.0, -19.0] };
     let eye = DVec3::new(x, y, z);
     let target = DVec3::new(0.0, 1.7, 12.0);
-    let (_, rotation, _) = DMat4::look_at_rh(eye, target, DVec3::Y)
-        .inverse()
-        .to_scale_rotation_translation();
+    let (_, rotation, _) = DMat4::look_at_rh(eye, target, DVec3::Y).inverse().to_scale_rotation_translation();
     let [qx, qy, qz, qw] = rotation.to_array().map(|v| v as f32);
     ViewDescriptor3::new(
-        RigidPose3::new(
-            WorldPoint3::try_new(x, y, z).unwrap(),
-            Orientation3::try_from_xyzw(qx, qy, qz, qw).unwrap(),
-        ),
-        PerspectiveProjection::try_finite(VERTICAL_FOV, NEAR, SHADOW_FAR)
-            .unwrap()
-            .into(),
+        RigidPose3::new(WorldPoint3::try_new(x, y, z).unwrap(), Orientation3::try_from_xyzw(qx, qy, qz, qw).unwrap()),
+        PerspectiveProjection::try_finite(VERTICAL_FOV, NEAR, SHADOW_FAR).unwrap().into(),
     )
 }
 
@@ -262,7 +230,6 @@ pub(super) fn bounds(placement: ModelPlacement3) -> (DVec3, DVec3) {
     let point = placement.translation();
     let center = DVec3::new(point.x(), point.y(), point.z());
     let scale = placement.scale();
-    let half =
-        (Vec3::new(scale.x(), scale.y(), scale.z()) * Vec3::from_array(BOX_SIZE)).as_dvec3() * 0.5;
+    let half = (Vec3::new(scale.x(), scale.y(), scale.z()) * Vec3::from_array(BOX_SIZE)).as_dvec3() * 0.5;
     (center - half, center + half)
 }

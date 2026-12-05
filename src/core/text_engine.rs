@@ -1,35 +1,30 @@
-use crate::core::math::{Point, RectF};
-use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
-use crate::core::text_shaper::{SpacedShape, TextShaper};
+use crate::core::{
+    math::{Point, RectF},
+    paint::{Color, PaintSink, TextBackgroundSpan, ZIndex},
+    text_shaper::{SpacedShape, TextShaper},
+};
 use std::sync::Arc;
 
 pub(crate) mod source_ink;
-pub use source_ink::TextRangeEffectError as SourceInkError;
-pub use source_ink::{
-    QualifiedTextClusterRange, SourceInkEffect, SourceInkGeometry, TextRangeEffectError,
-    TextSourceClusterInk, TextSourceRangeEffect,
-};
 pub use crate::core::text_shaper::{ClusterGap, SourceCluster, TextInputError};
+pub use source_ink::{
+    QualifiedTextClusterRange, SourceInkEffect, SourceInkGeometry, TextRangeEffectError as SourceInkError, TextRangeEffectError, TextSourceClusterInk,
+    TextSourceRangeEffect,
+};
 
 /// An admitted immutable face, without native handles or shaped text.
 #[derive(Debug, Clone)]
 pub struct FontFaceBinding {
-    font_id: u64,
-    data: Arc<Vec<u8>>,
-    digest: [u8; 32],
+    font_id:     u64,
+    data:        Arc<Vec<u8>>,
+    digest:      [u8; 32],
     family_name: String,
-    weight: crate::platform::font_manager::FontWeight,
-    italic: bool,
+    weight:      crate::platform::font_manager::FontWeight,
+    italic:      bool,
 }
 
 impl FontFaceBinding {
-    pub(crate) fn new(
-        font_id: u64,
-        data: Arc<Vec<u8>>,
-        family_name: String,
-        weight: crate::platform::font_manager::FontWeight,
-        italic: bool,
-    ) -> Self {
+    pub(crate) fn new(font_id: u64, data: Arc<Vec<u8>>, family_name: String, weight: crate::platform::font_manager::FontWeight, italic: bool) -> Self {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(data.as_slice()).into();
         Self {
@@ -81,10 +76,10 @@ impl std::hash::Hash for FontFaceBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextBinding {
-    face: FontFaceBinding,
-    gap: ClusterGap,
+    face:       FontFaceBinding,
+    gap:        ClusterGap,
     // HAL049 §15: inherited paragraph direction, opaque outside the text owner.
-    rtl: Option<bool>,
+    rtl:        Option<bool>,
     // Immutable foreground values for the logical scene run. Shaping ignores them.
     source_ink: Option<Arc<source_ink::SourceInkPaint>>,
 }
@@ -98,10 +93,7 @@ impl TextBinding {
             source_ink: None,
         }
     }
-    pub(crate) fn with_direction(
-        mut self,
-        direction: crate::core::text_shaper::TextDirection,
-    ) -> Self {
+    pub(crate) fn with_direction(mut self, direction: crate::core::text_shaper::TextDirection) -> Self {
         self.rtl = Some(direction == crate::core::text_shaper::TextDirection::RightToLeft);
         self
     }
@@ -137,7 +129,7 @@ impl TextBinding {
 /// The actual face is independent of the product's family/weight request.
 #[derive(Debug, Clone)]
 pub struct ResolvedTextStyle {
-    pub binding: TextBinding,
+    pub binding:   TextBinding,
     pub font_size: f32,
 }
 
@@ -148,13 +140,7 @@ pub(crate) fn bound_glyph_run(
     metrics: TextMetrics,
     scale: f32,
 ) -> Result<GlyphRun, TextInputError> {
-    let shaped = shaper.shape_with_gap_direction(
-        text,
-        style.font_size,
-        scale,
-        style.binding.cluster_gap(),
-        style.binding.direction_for(text),
-    )?;
+    let shaped = shaper.shape_with_gap_direction(text, style.font_size, scale, style.binding.cluster_gap(), style.binding.direction_for(text))?;
     bound_glyph_run_from_shape(text, style, shaped, metrics, scale)
 }
 
@@ -165,14 +151,9 @@ pub(crate) fn bound_glyph_run_from_shape(
     metrics: TextMetrics,
     scale: f32,
 ) -> Result<GlyphRun, TextInputError> {
-    if ![
-        metrics.ascent,
-        metrics.descent,
-        metrics.line_gap,
-        metrics.line_height,
-    ]
-    .iter()
-    .all(|value| value.is_finite())
+    if ![metrics.ascent, metrics.descent, metrics.line_gap, metrics.line_height]
+        .iter()
+        .all(|value| value.is_finite())
     {
         return Err(TextInputError::PositionOverflow);
     }
@@ -182,9 +163,9 @@ pub(crate) fn bound_glyph_run_from_shape(
         .iter()
         .map(|glyph| {
             let result = Glyph {
-                id: glyph.glyph_id,
-                x: (pen + glyph.x_offset_phys) / scale,
-                y: glyph.y_offset_phys / scale,
+                id:      glyph.glyph_id,
+                x:       (pen + glyph.x_offset_phys) / scale,
+                y:       glyph.y_offset_phys / scale,
                 advance: glyph.advance_phys / scale,
             };
             pen += glyph.advance_phys;
@@ -206,40 +187,23 @@ pub(crate) fn bound_glyph_run_from_shape(
 
 /// Qualify ephemeral glyph/source attribution against the exact complete run.
 /// This never changes shaping input or retains glyphs beyond the caller's phase.
-pub(crate) fn glyph_source_ranges(
-    run: &GlyphRun,
-    shaper: Option<&TextShaper>,
-    scale: f32,
-) -> Option<Vec<std::ops::Range<usize>>> {
+pub(crate) fn glyph_source_ranges(run: &GlyphRun, shaper: Option<&TextShaper>, scale: f32) -> Option<Vec<std::ops::Range<usize>>> {
     verify_run_source_ranges(run, shaper?, scale)
 }
 
 /// Internal whole-run verifier shared by the existing and scoped range owners.
-fn verify_run_source_ranges(
-    run: &GlyphRun,
-    shaper: &TextShaper,
-    scale: f32,
-) -> Option<Vec<std::ops::Range<usize>>> {
+fn verify_run_source_ranges(run: &GlyphRun, shaper: &TextShaper, scale: f32) -> Option<Vec<std::ops::Range<usize>>> {
     let binding = run.binding.as_ref()?;
-    if ![
-        run.font_size,
-        run.width,
-        run.height,
-        run.ascent,
-        run.descent,
-        scale,
-    ]
-    .iter()
-    .all(|value| value.is_finite())
+    if ![run.font_size, run.width, run.height, run.ascent, run.descent, scale]
+        .iter()
+        .all(|value| value.is_finite())
         || run.font_size <= 0.0
         || scale <= 0.0
     {
         return None;
     }
     let data = shaper.font_data();
-    if !Arc::ptr_eq(&data, binding.face().data())
-        && data.as_slice() != binding.face().data().as_slice()
-    {
+    if !Arc::ptr_eq(&data, binding.face().data()) && data.as_slice() != binding.face().data().as_slice() {
         return None;
     }
     let face = ttf_parser::Face::parse(binding.face().data(), 0).ok()?;
@@ -247,18 +211,9 @@ fn verify_run_source_ranges(
         return None;
     }
     let shaped = shaper
-        .shape_with_gap_direction(
-            &run.text,
-            run.font_size,
-            scale,
-            binding.cluster_gap(),
-            binding.direction_for(&run.text),
-        )
+        .shape_with_gap_direction(&run.text, run.font_size, scale, binding.cluster_gap(), binding.direction_for(&run.text))
         .ok()?;
-    if shaped.glyphs.len() != run.glyphs.len()
-        || shaped.width != run.width
-        || shaped.clusters != run.clusters
-    {
+    if shaped.glyphs.len() != run.glyphs.len() || shaped.width != run.width || shaped.clusters != run.clusters {
         return None;
     }
     let mut sources = std::collections::BTreeMap::new();
@@ -294,9 +249,7 @@ fn verify_run_source_ranges(
         let x = (pen + raw.x_offset_phys) / scale;
         let y = raw.y_offset_phys / scale;
         let advance = raw.advance_phys / scale;
-        if ![x, y, advance, glyph.x, glyph.y, glyph.advance]
-            .iter()
-            .all(|value| value.is_finite())
+        if ![x, y, advance, glyph.x, glyph.y, glyph.advance].iter().all(|value| value.is_finite())
             || glyph.id != raw.glyph_id
             || glyph.x != x
             || glyph.y != y
@@ -315,7 +268,7 @@ fn verify_run_source_ranges(
 #[derive(Debug, Clone)]
 pub struct TextGenerationLease {
     font_id: u64,
-    data: Arc<Vec<u8>>,
+    data:    Arc<Vec<u8>>,
 }
 
 impl TextGenerationLease {
@@ -336,11 +289,11 @@ impl TextGenerationLease {
 #[derive(Debug, Clone)]
 pub struct Glyph {
     /// Glyph ID from the font
-    pub id: u32,
+    pub id:      u32,
     /// X position relative to text origin
-    pub x: f32,
+    pub x:       f32,
     /// Y position relative to text origin
-    pub y: f32,
+    pub y:       f32,
     /// Horizontal advance to next glyph
     pub advance: f32,
 }
@@ -349,23 +302,23 @@ pub struct Glyph {
 #[derive(Debug, Clone)]
 pub struct GlyphRun {
     /// Logical immutable input for renderer re-shaping, never glyph storage.
-    pub binding: Option<TextBinding>,
+    pub binding:   Option<TextBinding>,
     /// Ephemeral visual cluster mapping for selection; never emitted to SceneGraph.
-    pub clusters: Vec<SourceCluster>,
+    pub clusters:  Vec<SourceCluster>,
     /// Ephemeral shaped glyphs in visual order, using logical coordinates.
-    pub glyphs: Vec<Glyph>,
+    pub glyphs:    Vec<Glyph>,
     /// Total width of the text run
-    pub width: f32,
+    pub width:     f32,
     /// Total height of the text run
-    pub height: f32,
+    pub height:    f32,
     /// Original text (needed for rendering)
-    pub text: String,
+    pub text:      String,
     /// Font size used for shaping
     pub font_size: f32,
     /// Ascent from baseline (positive, upward)
-    pub ascent: f32,
+    pub ascent:    f32,
     /// Descent from baseline (positive, downward)
-    pub descent: f32,
+    pub descent:   f32,
 }
 
 // =============================================================================
@@ -466,11 +419,7 @@ pub fn text_top_y_centered(container_y: f32, container_height: f32, text_height:
             line_height centering causes glyph-to-edge clipping. \
             This function is retained for layout spacing calculations only."
 )]
-pub fn compute_control_text_top_y(
-    control_height: f32,
-    line_height: f32,
-    baseline_correction: f32,
-) -> f32 {
+pub fn compute_control_text_top_y(control_height: f32, line_height: f32, baseline_correction: f32) -> f32 {
     (control_height - line_height) / 2.0 + baseline_correction
 }
 
@@ -517,12 +466,7 @@ pub fn compute_control_text_top_y(
 /// No widget should compute control text placement manually.
 /// Using line_height for control placement is architecturally invalid.
 #[inline]
-pub fn compute_control_text_baseline_y(
-    control_height: f32,
-    ascent: f32,
-    descent: f32,
-    baseline_offset: f32,
-) -> f32 {
+pub fn compute_control_text_baseline_y(control_height: f32, ascent: f32, descent: f32, baseline_offset: f32) -> f32 {
     // Center actual glyph box (ascent + descent), not line_height
     let glyph_height = ascent + descent;
     let top = (control_height - glyph_height) * 0.5;
@@ -531,11 +475,7 @@ pub fn compute_control_text_baseline_y(
 }
 
 /// Minimum content row that contains the font under the existing optical baseline.
-pub(crate) fn compute_control_line_height(
-    configured: f32,
-    metrics: &TextMetrics,
-    baseline_offset: f32,
-) -> f32 {
+pub(crate) fn compute_control_line_height(configured: f32, metrics: &TextMetrics, baseline_offset: f32) -> f32 {
     configured
         .max(metrics.line_height)
         .max(metrics.ascent + metrics.descent + 2.0 * baseline_offset.abs())
@@ -552,11 +492,11 @@ pub(crate) fn compute_control_line_height(
 #[derive(Debug, Clone, Copy)]
 pub struct TextMetrics {
     /// Distance from baseline to top of tallest glyph (logical px, positive)
-    pub ascent: f32,
+    pub ascent:      f32,
     /// Distance from baseline to bottom of lowest descender (logical px, positive)
-    pub descent: f32,
+    pub descent:     f32,
     /// Additional spacing between lines (logical px)
-    pub line_gap: f32,
+    pub line_gap:    f32,
     /// Total line height: ascent + descent + line_gap (logical px)
     pub line_height: f32,
 }
@@ -578,12 +518,7 @@ pub trait TextEngine {
         None
     }
 
-    fn shape_bound_text(
-        &mut self,
-        _text: &str,
-        _font_size: f32,
-        _binding: &TextBinding,
-    ) -> Result<GlyphRun, TextInputError> {
+    fn shape_bound_text(&mut self, _text: &str, _font_size: f32, _binding: &TextBinding) -> Result<GlyphRun, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
@@ -597,38 +532,22 @@ pub trait TextEngine {
         Err(TextInputError::UnsupportedTypography)
     }
 
-    fn metrics_bound_text(
-        &mut self,
-        _font_size: f32,
-        _binding: &TextBinding,
-    ) -> Result<TextMetrics, TextInputError> {
+    fn metrics_bound_text(&mut self, _font_size: f32, _binding: &TextBinding) -> Result<TextMetrics, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
-    fn resolve_text_style(
-        &self,
-        _style: &crate::core::paragraph::TextStyle,
-    ) -> Result<ResolvedTextStyle, TextInputError> {
+    fn resolve_text_style(&self, _style: &crate::core::paragraph::TextStyle) -> Result<ResolvedTextStyle, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
-    fn shape_styled(
-        &mut self,
-        text: &str,
-        style: Option<&crate::core::paragraph::TextStyle>,
-        default_size: f32,
-    ) -> Result<GlyphRun, TextInputError> {
+    fn shape_styled(&mut self, text: &str, style: Option<&crate::core::paragraph::TextStyle>, default_size: f32) -> Result<GlyphRun, TextInputError> {
         match style {
             None => Ok(self.shape(text, default_size)),
             Some(_) => Err(TextInputError::UnsupportedTypography),
         }
     }
 
-    fn metrics_styled(
-        &mut self,
-        style: Option<&crate::core::paragraph::TextStyle>,
-        default_size: f32,
-    ) -> Result<TextMetrics, TextInputError> {
+    fn metrics_styled(&mut self, style: Option<&crate::core::paragraph::TextStyle>, default_size: f32) -> Result<TextMetrics, TextInputError> {
         match style {
             None => Ok(self.font_metrics(default_size)),
             Some(_) => Err(TextInputError::UnsupportedTypography),
@@ -665,23 +584,11 @@ pub trait TextEngine {
     /// x, y specify the top-left origin position (not baseline).
     /// `z_index` is required producer authority and is forwarded unchanged.
     /// Baseline-origin semantics will be introduced in the typography overhaul.
-    fn draw(
-        &mut self,
-        run: &GlyphRun,
-        x: f32,
-        y: f32,
-        color: Color,
-        z_index: ZIndex,
-        sink: &mut dyn PaintSink,
-    );
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, z_index: ZIndex, sink: &mut dyn PaintSink);
 
     /// Qualify a UTF-8 range against the complete current bound run. Each
     /// returned cluster has its original source range and optional unscaled ink.
-    fn qualify_source_range(
-        &mut self,
-        _run: &GlyphRun,
-        _utf8: std::ops::Range<usize>,
-    ) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
+    fn qualify_source_range(&mut self, _run: &GlyphRun, _utf8: std::ops::Range<usize>) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
         Err(TextRangeEffectError::UnsupportedEngine)
     }
 
@@ -706,11 +613,7 @@ pub trait TextEngine {
 
     /// Qualify whole source clusters in a current, already shaped non-editable run.
     /// Boxes are local to the same top-left text origin accepted by `draw`.
-    fn source_ink_geometry<'run>(
-        &mut self,
-        _run: &'run GlyphRun,
-        _range: std::ops::Range<usize>,
-    ) -> Result<SourceInkGeometry<'run>, SourceInkError> {
+    fn source_ink_geometry<'run>(&mut self, _run: &'run GlyphRun, _range: std::ops::Range<usize>) -> Result<SourceInkGeometry<'run>, SourceInkError> {
         Err(SourceInkError::UnsupportedEngine)
     }
 
@@ -732,13 +635,8 @@ pub trait TextEngine {
         if !origin.x.is_finite() || !origin.y.is_finite() {
             return Err(SourceInkError::InvalidGeometry);
         }
-        let catalog = self
-            .font_face_catalog()
-            .ok_or(SourceInkError::UnsupportedEngine)?;
-        let effects = effects
-            .iter()
-            .map(|effect| effect.for_run(run, &catalog))
-            .collect::<Result<Vec<_>, _>>()?;
+        let catalog = self.font_face_catalog().ok_or(SourceInkError::UnsupportedEngine)?;
+        let effects = effects.iter().map(|effect| effect.for_run(run, &catalog)).collect::<Result<Vec<_>, _>>()?;
         self.draw_with_source_range_effects(run, origin, color, z_index, &effects, sink)
     }
 
@@ -787,11 +685,7 @@ pub trait TextEngine {
 pub fn text_debug_enabled() -> bool {
     use std::sync::OnceLock;
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("HALCYON_TEXT_DEBUG")
-            .map(|v| v == "1")
-            .unwrap_or(false)
-    })
+    *ENABLED.get_or_init(|| std::env::var("HALCYON_TEXT_DEBUG").map(|v| v == "1").unwrap_or(false))
 }
 
 /// Draw text placement debug overlay.
@@ -805,14 +699,7 @@ pub fn text_debug_enabled() -> bool {
 /// * `baseline_y` - The computed baseline Y
 /// * `metrics` - Font metrics used for placement (ascent, descent)
 /// * `layer` - Z-layer for overlay (should be above text)
-pub fn draw_text_debug_overlay(
-    sink: &mut dyn PaintSink,
-    control_rect: RectF,
-    text_top_y: f32,
-    baseline_y: f32,
-    metrics: &TextMetrics,
-    layer: u32,
-) {
+pub fn draw_text_debug_overlay(sink: &mut dyn PaintSink, control_rect: RectF, text_top_y: f32, baseline_y: f32, metrics: &TextMetrics, layer: u32) {
     if !text_debug_enabled() {
         return;
     }
@@ -824,66 +711,21 @@ pub fn draw_text_debug_overlay(
     // Control rect bounds (cyan border) - draw as 4 edge rects
     let bw = 1.0; // border width
     // Top edge
-    sink.push_rect(
-        RectF::new(control_rect.x, control_rect.y, control_rect.width, bw),
-        cyan,
-        layer,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x, control_rect.y, control_rect.width, bw), cyan, layer, None);
     // Bottom edge
-    sink.push_rect(
-        RectF::new(
-            control_rect.x,
-            control_rect.y + control_rect.height - bw,
-            control_rect.width,
-            bw,
-        ),
-        cyan,
-        layer,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x, control_rect.y + control_rect.height - bw, control_rect.width, bw), cyan, layer, None);
     // Left edge
-    sink.push_rect(
-        RectF::new(control_rect.x, control_rect.y, bw, control_rect.height),
-        cyan,
-        layer,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x, control_rect.y, bw, control_rect.height), cyan, layer, None);
     // Right edge
-    sink.push_rect(
-        RectF::new(
-            control_rect.x + control_rect.width - bw,
-            control_rect.y,
-            bw,
-            control_rect.height,
-        ),
-        cyan,
-        layer,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x + control_rect.width - bw, control_rect.y, bw, control_rect.height), cyan, layer, None);
 
     // Baseline (green line)
-    sink.push_rect(
-        RectF::new(control_rect.x, baseline_y, control_rect.width, 1.0),
-        green,
-        layer + 1,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x, baseline_y, control_rect.width, 1.0), green, layer + 1, None);
 
     // Glyph box top (magenta line) - derived from text_top_y
-    sink.push_rect(
-        RectF::new(control_rect.x, text_top_y, control_rect.width, 1.0),
-        magenta,
-        layer,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x, text_top_y, control_rect.width, 1.0), magenta, layer, None);
 
     // Glyph box bottom (magenta line) - baseline + descent
     let glyph_bottom_y = baseline_y + metrics.descent;
-    sink.push_rect(
-        RectF::new(control_rect.x, glyph_bottom_y, control_rect.width, 1.0),
-        magenta,
-        layer,
-        None,
-    );
+    sink.push_rect(RectF::new(control_rect.x, glyph_bottom_y, control_rect.width, 1.0), magenta, layer, None);
 }

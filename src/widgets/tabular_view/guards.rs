@@ -41,9 +41,9 @@ pub enum FramePhase {
 #[derive(Debug)]
 pub struct EvaluationPhaseGuard {
     /// Current evaluation phase.
-    phase: Cell<FramePhase>,
+    phase:             Cell<FramePhase>,
     /// Current evaluation epoch.
-    evaluation_epoch: Cell<u64>,
+    evaluation_epoch:  Cell<u64>,
     /// Whether geometry has been resolved this evaluation.
     geometry_resolved: Cell<bool>,
 }
@@ -52,8 +52,8 @@ impl EvaluationPhaseGuard {
     /// Create a new guard in PreLayout phase.
     pub fn new() -> Self {
         Self {
-            phase: Cell::new(FramePhase::PreLayout),
-            evaluation_epoch: Cell::new(0),
+            phase:             Cell::new(FramePhase::PreLayout),
+            evaluation_epoch:  Cell::new(0),
             geometry_resolved: Cell::new(false),
         }
     }
@@ -86,11 +86,7 @@ impl EvaluationPhaseGuard {
     ///
     /// SPEC-HAL-168 INVARIANT-1: Only TabularSubstrate layout phase may resolve geometry.
     pub fn enter_layout(&self) {
-        debug_assert_eq!(
-            self.phase.get(),
-            FramePhase::PreLayout,
-            "SPEC-HAL-168: Layout phase must be entered from PreLayout"
-        );
+        debug_assert_eq!(self.phase.get(), FramePhase::PreLayout, "SPEC-HAL-168: Layout phase must be entered from PreLayout");
         self.phase.set(FramePhase::Layout);
     }
 

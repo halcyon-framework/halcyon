@@ -139,12 +139,7 @@ mod tests {
 
     #[test]
     fn dirty_flags_are_exactly_the_four_independent_flags() {
-        let flags = [
-            DirtyFlags::BINDING,
-            DirtyFlags::POLICY,
-            DirtyFlags::GEOMETRY,
-            DirtyFlags::PRESENTATION,
-        ];
+        let flags = [DirtyFlags::BINDING, DirtyFlags::POLICY, DirtyFlags::GEOMETRY, DirtyFlags::PRESENTATION];
         let mut union = DirtyFlags::empty();
         for flag in flags {
             assert!(flag.bits().is_power_of_two());

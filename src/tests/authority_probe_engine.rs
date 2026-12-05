@@ -15,28 +15,24 @@
 
 #![cfg(test)]
 
-use std::any::TypeId;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{any::TypeId, collections::HashMap, sync::Arc};
 
-use crate::core::authority::AuthorityOwner;
-use crate::core::event::{
-    Event, EventPhase, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
-};
-use crate::core::layout::Constraints;
-use crate::core::math::RectF;
-use crate::core::paint::{
-    Color, LuminousContourAppearance, LuminousContourError, LuminousContourFronts, PaintSink,
-    RoundedCorners, TextBackgroundSpan, ZIndex,
-};
-use crate::core::scene_identity::SceneNodeKey;
-use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
-use crate::core::theme::Theme;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
-use crate::core::widget_tree::WidgetTree;
-use crate::tests::_support::authority_probe_demo::{
-    AuthorityProbeComposite, BodyProbe, FooterProbe, HeaderProbe, IncrementCounterIntent,
-    ProbeAuthority, SetCounterIntent,
+use crate::{
+    core::{
+        authority::AuthorityOwner,
+        event::{Event, EventPhase, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType},
+        layout::Constraints,
+        math::RectF,
+        paint::{Color, LuminousContourAppearance, LuminousContourError, LuminousContourFronts, PaintSink, RoundedCorners, TextBackgroundSpan, ZIndex},
+        scene_identity::SceneNodeKey,
+        text_engine::{GlyphRun, TextEngine, TextMetrics},
+        theme::Theme,
+        widget::{EventContext, LayoutContext, PaintContext, Widget},
+        widget_tree::WidgetTree,
+    },
+    tests::_support::authority_probe_demo::{
+        AuthorityProbeComposite, BodyProbe, FooterProbe, HeaderProbe, IncrementCounterIntent, ProbeAuthority, SetCounterIntent,
+    },
 };
 
 /// Helper to create test theme
@@ -54,37 +50,28 @@ impl TextEngine for NullTextEngine {
 
     fn metrics(&mut self, _text: &str, _font_size: f32) -> TextMetrics {
         TextMetrics {
-            ascent: 0.0,
-            descent: 0.0,
-            line_gap: 0.0,
+            ascent:      0.0,
+            descent:     0.0,
+            line_gap:    0.0,
             line_height: 0.0,
         }
     }
 
     fn shape(&mut self, _text: &str, _font_size: f32) -> GlyphRun {
         GlyphRun {
-            binding: None,
-            clusters: Vec::new(),
-            glyphs: Vec::new(),
-            width: 0.0,
-            height: 0.0,
-            text: String::new(),
+            binding:   None,
+            clusters:  Vec::new(),
+            glyphs:    Vec::new(),
+            width:     0.0,
+            height:    0.0,
+            text:      String::new(),
             font_size: 0.0,
-            ascent: 0.0,
-            descent: 0.0,
+            ascent:    0.0,
+            descent:   0.0,
         }
     }
 
-    fn draw(
-        &mut self,
-        _run: &GlyphRun,
-        _x: f32,
-        _y: f32,
-        _color: Color,
-        _z_index: crate::core::paint::ZIndex,
-        _sink: &mut dyn PaintSink,
-    ) {
-    }
+    fn draw(&mut self, _run: &GlyphRun, _x: f32, _y: f32, _color: Color, _z_index: crate::core::paint::ZIndex, _sink: &mut dyn PaintSink) {}
 
     fn draw_with_backgrounds(
         &mut self,
@@ -100,9 +87,9 @@ impl TextEngine for NullTextEngine {
 
     fn font_metrics(&mut self, _font_size: f32) -> TextMetrics {
         TextMetrics {
-            ascent: 0.0,
-            descent: 0.0,
-            line_gap: 0.0,
+            ascent:      0.0,
+            descent:     0.0,
+            line_gap:    0.0,
             line_height: 0.0,
         }
     }
@@ -121,34 +108,11 @@ impl PaintSink for VoidPaintSink {
     fn begin_scroll(&mut self, _offset: (f32, f32)) {}
     fn end_scroll(&mut self) {}
 
-    fn push_rect(
-        &mut self,
-        _rect: RectF,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_rect(&mut self, _rect: RectF, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_border_rect(
-        &mut self,
-        _rect: RectF,
-        _color: Color,
-        _border_width: f32,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_border_rect(&mut self, _rect: RectF, _color: Color, _border_width: f32, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_rounded_rect(
-        &mut self,
-        _rect: RectF,
-        _color: Color,
-        _corners: RoundedCorners,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_rounded_rect(&mut self, _rect: RectF, _color: Color, _corners: RoundedCorners, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_border_rounded_rect(
         &mut self,
@@ -175,25 +139,9 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
-    fn push_gradient_rect(
-        &mut self,
-        _rect: RectF,
-        _radius: f32,
-        _gradient: &crate::core::paint::GradientDef,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_gradient_rect(&mut self, _rect: RectF, _radius: f32, _gradient: &crate::core::paint::GradientDef, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_color_picker_sv(
-        &mut self,
-        _rect: RectF,
-        _hue: f32,
-        _radius: f32,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_color_picker_sv(&mut self, _rect: RectF, _hue: f32, _radius: f32, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_radial_gauge(
         &mut self,
@@ -220,15 +168,7 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
-    fn push_circle(
-        &mut self,
-        _center: crate::core::math::Point,
-        _radius: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_circle(&mut self, _center: crate::core::math::Point, _radius: f32, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_ellipse(
         &mut self,
@@ -252,36 +192,11 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
-    fn push_path(
-        &mut self,
-        _path: crate::renderer::path::Path,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_path(&mut self, _path: crate::renderer::path::Path, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
-    fn push_icon(
-        &mut self,
-        _definition: &crate::core::icon::IconDefinition,
-        _x: f32,
-        _y: f32,
-        _size: f32,
-        _color: Color,
-        _z_index: ZIndex,
-    ) {
-    }
+    fn push_icon(&mut self, _definition: &crate::core::icon::IconDefinition, _x: f32, _y: f32, _size: f32, _color: Color, _z_index: ZIndex) {}
 
-    fn push_image(
-        &mut self,
-        _rect: RectF,
-        _texture_id: u64,
-        _uv_rect: RectF,
-        _tint: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_image(&mut self, _rect: RectF, _texture_id: u64, _uv_rect: RectF, _tint: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_target_bound_image(
         &mut self,
@@ -305,15 +220,7 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
-    fn push_polyline(
-        &mut self,
-        _points: Vec<crate::core::math::Point>,
-        _width: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_polyline(&mut self, _points: Vec<crate::core::math::Point>, _width: f32, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 
     fn push_luminous_contour(
         &mut self,
@@ -332,16 +239,7 @@ impl PaintSink for VoidPaintSink {
     fn clear_current_painting_widget(&mut self) {}
 
     #[cfg(debug_assertions)]
-    fn push_text_probe(
-        &mut self,
-        _position: (f32, f32),
-        _text: &str,
-        _font_size: f32,
-        _color: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
+    fn push_text_probe(&mut self, _position: (f32, f32), _text: &str, _font_size: f32, _color: Color, _z_index: ZIndex, _key: Option<SceneNodeKey>) {}
 }
 
 // ============================================================================
@@ -366,10 +264,7 @@ fn test_authority_registration_and_lookup() {
     // Verify authority is registered by doing a lookup
     // If authority wasn't registered, lookup_authority would return None
     let projection = tree.lookup_authority::<ProbeAuthority>(root);
-    assert!(
-        projection.is_some(),
-        "Authority should be registered and accessible"
-    );
+    assert!(projection.is_some(), "Authority should be registered and accessible");
     assert_eq!(projection.unwrap().get().counter, 100);
 }
 
@@ -409,23 +304,11 @@ fn test_authority_lookup_in_layout() {
     tree.restore_widget(header_id, widget, RectF::new(0.0, 0.0, 100.0, 30.0));
 
     // Verify HeaderProbe read the authority
-    let header_widget = tree
-        .node(header_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<HeaderProbe>()
-        .unwrap();
+    let header_widget = tree.node(header_id).unwrap().widget.as_any().downcast_ref::<HeaderProbe>().unwrap();
     assert_eq!(header_widget.last_layout_counter.get(), 42);
 
     // Verify authority tracked the layout read
-    let composite_widget = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
+    let composite_widget = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
     assert_eq!(composite_widget.authority().layout_reads.get(), 1);
 }
 
@@ -466,31 +349,23 @@ fn test_intent_emission_in_event() {
 
     // Create pointer down event
     let event = Event::Pointer(PointerEvent {
-        id: PointerId::MOUSE,
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        local_pos: (25.0, 25.0),
-        global_pos: (25.0, 25.0),
-        modifiers: Default::default(),
+        id:           PointerId::MOUSE,
+        kind:         PointerEventKind::Down,
+        button:       Some(PointerButton::Primary),
+        local_pos:    (25.0, 25.0),
+        global_pos:   (25.0, 25.0),
+        modifiers:    Default::default(),
         pointer_type: PointerType::Mouse,
     });
 
     // Handle event on BodyProbe
     let node = tree.node_mut(body_id).unwrap();
-    let handled = node
-        .widget
-        .handle_event(&mut cx, &event, EventPhase::Target);
+    let handled = node.widget.handle_event(&mut cx, &event, EventPhase::Target);
 
     assert!(handled, "BodyProbe should handle pointer down");
 
     // Verify intent was emitted
-    let body_widget = tree
-        .node(body_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<BodyProbe>()
-        .unwrap();
+    let body_widget = tree.node(body_id).unwrap().widget.as_any().downcast_ref::<BodyProbe>().unwrap();
     assert_eq!(body_widget.intents_emitted.get(), 1);
 
     // Verify intent is in the buffer (not processed yet)
@@ -536,43 +411,28 @@ fn test_deferred_mutation() {
         );
 
         let event = Event::Pointer(PointerEvent {
-            id: PointerId::MOUSE,
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            local_pos: (25.0, 25.0),
-            global_pos: (25.0, 25.0),
-            modifiers: Default::default(),
+            id:           PointerId::MOUSE,
+            kind:         PointerEventKind::Down,
+            button:       Some(PointerButton::Primary),
+            local_pos:    (25.0, 25.0),
+            global_pos:   (25.0, 25.0),
+            modifiers:    Default::default(),
             pointer_type: PointerType::Mouse,
         });
 
         let node = tree.node_mut(body_id).unwrap();
-        node.widget
-            .handle_event(&mut cx, &event, EventPhase::Target);
+        node.widget.handle_event(&mut cx, &event, EventPhase::Target);
     }
 
     // Verify counter is still 10 (not yet mutated)
     {
-        let composite = tree
-            .node(root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<AuthorityProbeComposite>()
-            .unwrap();
-        assert_eq!(
-            composite.authority().counter,
-            10,
-            "Counter should not change during event phase"
-        );
+        let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+        assert_eq!(composite.authority().counter, 10, "Counter should not change during event phase");
     }
 
     // Run deferred mutation phase (drain and process intents)
     let pending_intents = tree.drain_intent_buffers();
-    assert_eq!(
-        pending_intents.len(),
-        1,
-        "Should have one owner with intents"
-    );
+    assert_eq!(pending_intents.len(), 1, "Should have one owner with intents");
 
     for (owner_id, intents) in pending_intents {
         if let Some(node_id) = tree.find_by_id(owner_id) {
@@ -586,18 +446,8 @@ fn test_deferred_mutation() {
 
     // Verify counter is now 17 (10 + 7)
     {
-        let composite = tree
-            .node(root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<AuthorityProbeComposite>()
-            .unwrap();
-        assert_eq!(
-            composite.authority().counter,
-            17,
-            "Counter should be updated after deferred mutation"
-        );
+        let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+        assert_eq!(composite.authority().counter, 17, "Counter should be updated after deferred mutation");
         assert_eq!(composite.process_intents_calls.get(), 1);
         assert_eq!(composite.authority().mutation_count.get(), 1);
     }
@@ -654,23 +504,11 @@ fn test_authority_lookup_in_paint() {
     node.widget.paint(&mut cx, rect, &[]);
 
     // Verify FooterProbe read the authority
-    let footer_widget = tree
-        .node(footer_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<FooterProbe>()
-        .unwrap();
+    let footer_widget = tree.node(footer_id).unwrap().widget.as_any().downcast_ref::<FooterProbe>().unwrap();
     assert_eq!(footer_widget.last_paint_counter.get(), 77);
 
     // Verify authority tracked the paint read
-    let composite_widget = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
+    let composite_widget = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
     assert_eq!(composite_widget.authority().paint_reads.get(), 1);
 }
 
@@ -721,36 +559,24 @@ fn test_full_phase_sequence() {
         );
 
         let event = Event::Pointer(PointerEvent {
-            id: PointerId::MOUSE,
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            local_pos: (25.0, 25.0),
-            global_pos: (25.0, 55.0),
-            modifiers: Default::default(),
+            id:           PointerId::MOUSE,
+            kind:         PointerEventKind::Down,
+            button:       Some(PointerButton::Primary),
+            local_pos:    (25.0, 25.0),
+            global_pos:   (25.0, 55.0),
+            modifiers:    Default::default(),
             pointer_type: PointerType::Mouse,
         });
 
         let node = tree.node_mut(body_id).unwrap();
-        let handled = node
-            .widget
-            .handle_event(&mut cx, &event, EventPhase::Target);
+        let handled = node.widget.handle_event(&mut cx, &event, EventPhase::Target);
         assert!(handled);
     }
 
     // Verify counter unchanged during event
     {
-        let composite = tree
-            .node(root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<AuthorityProbeComposite>()
-            .unwrap();
-        assert_eq!(
-            composite.authority().counter,
-            0,
-            "Counter should be 0 during event phase"
-        );
+        let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+        assert_eq!(composite.authority().counter, 0, "Counter should be 0 during event phase");
     }
 
     // ========================================================================
@@ -769,18 +595,8 @@ fn test_full_phase_sequence() {
 
     // Verify counter is now 10
     {
-        let composite = tree
-            .node(root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<AuthorityProbeComposite>()
-            .unwrap();
-        assert_eq!(
-            composite.authority().counter,
-            10,
-            "Counter should be 10 after deferred mutation"
-        );
+        let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+        assert_eq!(composite.authority().counter, 10, "Counter should be 10 after deferred mutation");
     }
 
     // ========================================================================
@@ -797,18 +613,8 @@ fn test_full_phase_sequence() {
 
     // Verify HeaderProbe observed the updated counter
     {
-        let header = tree
-            .node(header_id)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<HeaderProbe>()
-            .unwrap();
-        assert_eq!(
-            header.last_layout_counter.get(),
-            10,
-            "HeaderProbe should see counter=10 in layout"
-        );
+        let header = tree.node(header_id).unwrap().widget.as_any().downcast_ref::<HeaderProbe>().unwrap();
+        assert_eq!(header.last_layout_counter.get(), 10, "HeaderProbe should see counter=10 in layout");
     }
 
     // ========================================================================
@@ -845,31 +651,15 @@ fn test_full_phase_sequence() {
 
     // Verify FooterProbe observed the updated counter
     {
-        let footer = tree
-            .node(footer_id)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<FooterProbe>()
-            .unwrap();
-        assert_eq!(
-            footer.last_paint_counter.get(),
-            10,
-            "FooterProbe should see counter=10 in paint"
-        );
+        let footer = tree.node(footer_id).unwrap().widget.as_any().downcast_ref::<FooterProbe>().unwrap();
+        assert_eq!(footer.last_paint_counter.get(), 10, "FooterProbe should see counter=10 in paint");
     }
 
     // ========================================================================
     // VERIFICATION: Phase tracking
     // ========================================================================
     {
-        let composite = tree
-            .node(root)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<AuthorityProbeComposite>()
-            .unwrap();
+        let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
         let auth = composite.authority();
 
         // One layout read (HeaderProbe)
@@ -925,18 +715,17 @@ fn test_multiple_intents_in_frame() {
         );
 
         let event = Event::Pointer(PointerEvent {
-            id: PointerId::MOUSE,
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            local_pos: (25.0, 25.0),
-            global_pos: (25.0, 25.0),
-            modifiers: Default::default(),
+            id:           PointerId::MOUSE,
+            kind:         PointerEventKind::Down,
+            button:       Some(PointerButton::Primary),
+            local_pos:    (25.0, 25.0),
+            global_pos:   (25.0, 25.0),
+            modifiers:    Default::default(),
             pointer_type: PointerType::Mouse,
         });
 
         let node = tree.node_mut(body_id).unwrap();
-        node.widget
-            .handle_event(&mut cx, &event, EventPhase::Target);
+        node.widget.handle_event(&mut cx, &event, EventPhase::Target);
     }
 
     // Process all intents
@@ -952,24 +741,10 @@ fn test_multiple_intents_in_frame() {
     }
 
     // Verify counter is 12 (5 + 7)
-    let composite = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
+    let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
     assert_eq!(composite.authority().counter, 12);
-    assert_eq!(
-        composite.process_intents_calls.get(),
-        1,
-        "process_intents called once per frame"
-    );
-    assert_eq!(
-        composite.authority().mutation_count.get(),
-        2,
-        "Two mutations from two intents"
-    );
+    assert_eq!(composite.process_intents_calls.get(), 1, "process_intents called once per frame");
+    assert_eq!(composite.authority().mutation_count.get(), 2, "Two mutations from two intents");
 }
 
 // ============================================================================
@@ -1007,18 +782,17 @@ fn test_intent_best_effort_owner_removed() {
         );
 
         let event = Event::Pointer(PointerEvent {
-            id: PointerId::MOUSE,
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            local_pos: (25.0, 25.0),
-            global_pos: (25.0, 25.0),
-            modifiers: Default::default(),
+            id:           PointerId::MOUSE,
+            kind:         PointerEventKind::Down,
+            button:       Some(PointerButton::Primary),
+            local_pos:    (25.0, 25.0),
+            global_pos:   (25.0, 25.0),
+            modifiers:    Default::default(),
             pointer_type: PointerType::Mouse,
         });
 
         let node = tree.node_mut(body_id).unwrap();
-        node.widget
-            .handle_event(&mut cx, &event, EventPhase::Target);
+        node.widget.handle_event(&mut cx, &event, EventPhase::Target);
     }
 
     // Drain intents
@@ -1042,18 +816,8 @@ fn test_intent_best_effort_owner_removed() {
     }
 
     // Verify nothing bad happened - counter still 0
-    let composite = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
-    assert_eq!(
-        composite.authority().counter,
-        0,
-        "Counter unchanged when owner not found"
-    );
+    let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+    assert_eq!(composite.authority().counter, 0, "Counter unchanged when owner not found");
 }
 
 // ============================================================================
@@ -1097,18 +861,8 @@ fn test_authority_ancestor_only_no_sibling_access() {
     }
 
     // Verify HeaderProbe saw composite1's authority (111), NOT composite2's (222)
-    let header = tree
-        .node(header_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<HeaderProbe>()
-        .unwrap();
-    assert_eq!(
-        header.last_layout_counter.get(),
-        111,
-        "Header should see ancestor authority, not sibling"
-    );
+    let header = tree.node(header_id).unwrap().widget.as_any().downcast_ref::<HeaderProbe>().unwrap();
+    assert_eq!(header.last_layout_counter.get(), 111, "Header should see ancestor authority, not sibling");
 
     // Verify composite1 had layout read, composite2 did not
     let composite1 = tree
@@ -1127,11 +881,7 @@ fn test_authority_ancestor_only_no_sibling_access() {
         .as_any()
         .downcast_ref::<AuthorityProbeComposite>()
         .unwrap();
-    assert_eq!(
-        composite2.authority().layout_reads.get(),
-        0,
-        "Sibling authority should not be accessed"
-    );
+    assert_eq!(composite2.authority().layout_reads.get(), 0, "Sibling authority should not be accessed");
 }
 
 // ============================================================================
@@ -1174,45 +924,15 @@ fn test_nearest_ancestor_wins() {
     }
 
     // Verify leaf saw nearest ancestor (mid_owner with counter=2)
-    let leaf = tree
-        .node(leaf_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<HeaderProbe>()
-        .unwrap();
-    assert_eq!(
-        leaf.last_layout_counter.get(),
-        2,
-        "Leaf should see nearest ancestor's authority (mid=2), not root (1)"
-    );
+    let leaf = tree.node(leaf_id).unwrap().widget.as_any().downcast_ref::<HeaderProbe>().unwrap();
+    assert_eq!(leaf.last_layout_counter.get(), 2, "Leaf should see nearest ancestor's authority (mid=2), not root (1)");
 
     // Verify mid_owner was read, root_owner was not
-    let mid = tree
-        .node(mid_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
-    assert_eq!(
-        mid.authority().layout_reads.get(),
-        1,
-        "Mid owner should have been read"
-    );
+    let mid = tree.node(mid_id).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+    assert_eq!(mid.authority().layout_reads.get(), 1, "Mid owner should have been read");
 
-    let root = tree
-        .node(root_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
-    assert_eq!(
-        root.authority().layout_reads.get(),
-        0,
-        "Root owner should NOT have been read (nearest wins)"
-    );
+    let root = tree.node(root_id).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+    assert_eq!(root.authority().layout_reads.get(), 0, "Root owner should NOT have been read (nearest wins)");
 }
 
 // ============================================================================
@@ -1246,28 +966,10 @@ fn test_empty_buffer_no_process_intents_call() {
     }
 
     // Verify process_intents was NOT called
-    let composite = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
-    assert_eq!(
-        composite.process_intents_calls.get(),
-        0,
-        "process_intents should NOT be called when buffer is empty"
-    );
-    assert_eq!(
-        composite.authority().mutation_count.get(),
-        0,
-        "No mutations should have occurred"
-    );
-    assert_eq!(
-        composite.authority().counter,
-        50,
-        "Counter should remain unchanged"
-    );
+    let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+    assert_eq!(composite.process_intents_calls.get(), 0, "process_intents should NOT be called when buffer is empty");
+    assert_eq!(composite.authority().mutation_count.get(), 0, "No mutations should have occurred");
+    assert_eq!(composite.authority().counter, 50, "Counter should remain unchanged");
 }
 
 // ============================================================================
@@ -1310,18 +1012,8 @@ fn test_intent_ordering_preserved() {
     }
 
     // Verify order was preserved: Set(100) then Inc(5) = 105
-    let composite = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
-    assert_eq!(
-        composite.authority().counter,
-        105,
-        "Intent order must be preserved: Set(100) then Inc(5) = 105"
-    );
+    let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+    assert_eq!(composite.authority().counter, 105, "Intent order must be preserved: Set(100) then Inc(5) = 105");
 }
 
 #[test]
@@ -1359,18 +1051,8 @@ fn test_intent_ordering_reversed_gives_different_result() {
     }
 
     // Verify reversed order gives different result: Inc(5) then Set(100) = 100
-    let composite = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<AuthorityProbeComposite>()
-        .unwrap();
-    assert_eq!(
-        composite.authority().counter,
-        100,
-        "Reversed order: Inc(5) then Set(100) = 100 (proves order matters)"
-    );
+    let composite = tree.node(root).unwrap().widget.as_any().downcast_ref::<AuthorityProbeComposite>().unwrap();
+    assert_eq!(composite.authority().counter, 100, "Reversed order: Inc(5) then Set(100) = 100 (proves order matters)");
 }
 
 // ============================================================================
@@ -1407,38 +1089,23 @@ fn test_emit_intent_returns_false_when_no_authority() {
     );
 
     let event = Event::Pointer(PointerEvent {
-        id: PointerId::MOUSE,
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        local_pos: (25.0, 25.0),
-        global_pos: (25.0, 25.0),
-        modifiers: Default::default(),
+        id:           PointerId::MOUSE,
+        kind:         PointerEventKind::Down,
+        button:       Some(PointerButton::Primary),
+        local_pos:    (25.0, 25.0),
+        global_pos:   (25.0, 25.0),
+        modifiers:    Default::default(),
         pointer_type: PointerType::Mouse,
     });
 
     // Handle event - BodyProbe will try to emit intent
     let node = tree.node_mut(body_id).unwrap();
-    let _handled = node
-        .widget
-        .handle_event(&mut cx, &event, EventPhase::Target);
+    let _handled = node.widget.handle_event(&mut cx, &event, EventPhase::Target);
 
     // Verify emit_intent returned false (BodyProbe tracks successful emissions)
-    let body_widget = tree
-        .node(body_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<BodyProbe>()
-        .unwrap();
-    assert_eq!(
-        body_widget.intents_emitted.get(),
-        0,
-        "emit_intent should return false when no authority owner exists"
-    );
+    let body_widget = tree.node(body_id).unwrap().widget.as_any().downcast_ref::<BodyProbe>().unwrap();
+    assert_eq!(body_widget.intents_emitted.get(), 0, "emit_intent should return false when no authority owner exists");
 
     // Verify intent buffers are empty
-    assert!(
-        tree.intent_buffers_mut().all_empty(),
-        "No intents should be buffered when authority not found"
-    );
+    assert!(tree.intent_buffers_mut().all_empty(), "No intents should be buffered when authority not found");
 }

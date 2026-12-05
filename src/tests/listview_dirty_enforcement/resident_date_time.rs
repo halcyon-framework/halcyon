@@ -1,11 +1,17 @@
 use super::*;
-use crate::core::appearance::CellEditorPresentation;
-use crate::engines::cell_mechanics::{ResidentCellFamily, ResidentCellTarget};
-use crate::engines::cell_source::{DateTimeCellPresentation, Severity};
-use crate::model::date_time::{DateTimeSelection, DateTimeValue};
-use crate::model::date_value::DateValue;
-use crate::model::time_value::TimeValue;
-use crate::widgets::DateTimePicker;
+use crate::{
+    core::appearance::CellEditorPresentation,
+    engines::{
+        cell_mechanics::{ResidentCellFamily, ResidentCellTarget},
+        cell_source::{DateTimeCellPresentation, Severity},
+    },
+    model::{
+        date_time::{DateTimeSelection, DateTimeValue},
+        date_value::DateValue,
+        time_value::TimeValue,
+    },
+    widgets::DateTimePicker,
+};
 
 fn date(day: u8) -> DateValue {
     DateValue::new(2026, 11, day).unwrap()
@@ -18,20 +24,13 @@ fn mounted(value: DateTimeSelection) -> (MountedList, ColumnId) {
     mounted_with_policy(value, None)
 }
 
-fn mounted_with_policy(
-    value: DateTimeSelection,
-    policy: Option<CellCapabilities>,
-) -> (MountedList, ColumnId) {
+fn mounted_with_policy(value: DateTimeSelection, policy: Option<CellCapabilities>) -> (MountedList, ColumnId) {
     let mut mounted = MountedList::new();
     let column = add_date_column(&mut mounted, value, policy);
     (mounted, column)
 }
 
-fn add_date_column(
-    mounted: &mut MountedList,
-    value: DateTimeSelection,
-    policy: Option<CellCapabilities>,
-) -> ColumnId {
+fn add_date_column(mounted: &mut MountedList, value: DateTimeSelection, policy: Option<CellCapabilities>) -> ColumnId {
     let column;
     {
         let list = mounted
@@ -49,9 +48,9 @@ fn add_date_column(
         source.date_value = ValueState::Ready(CellValue::DateTime(value));
         source.date_capabilities = policy;
         source.date_caption = Some(DateTimeCellPresentation {
-            caption: "Prepared due date".into(),
+            caption:  "Prepared due date".into(),
             severity: Severity::Warning,
-            subdued: false,
+            subdued:  false,
         });
     }
     mounted.tree.mark_layout_dirty(mounted.root);
@@ -63,28 +62,15 @@ fn add_date_column(
 fn target(mounted: &MountedList, column: ColumnId, row: RowId) -> (NodeId, TreeWidgetId) {
     let core = mounted.list().test_core_weak().upgrade().unwrap();
     let targets = core.borrow().cms.mounted_composite_choice_targets();
-    let (_, target) = targets
-        .into_iter()
-        .find(|(key, _)| key.row_id == row.raw() && key.column_id == column)
-        .unwrap();
-    assert!(
-        matches!(target, ResidentCellTarget::DateTime(_)),
-        "single-widget token, no fake composite child"
-    );
+    let (_, target) = targets.into_iter().find(|(key, _)| key.row_id == row.raw() && key.column_id == column).unwrap();
+    assert!(matches!(target, ResidentCellTarget::DateTime(_)), "single-widget token, no fake composite child");
     assert!(target.valid(&mounted.tree));
     let owner = target.owner();
     (mounted.tree.find_by_id(owner).unwrap(), owner)
 }
 
 fn picker(mounted: &MountedList, node: NodeId) -> &DateTimePicker {
-    mounted
-        .tree
-        .node(node)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref()
-        .unwrap()
+    mounted.tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
 }
 
 fn presentation_reads(mounted: &MountedList) -> usize {
@@ -94,9 +80,7 @@ fn presentation_reads(mounted: &MountedList) -> usize {
 }
 
 fn input_ready(mounted: &MountedList, node: NodeId) -> bool {
-    mounted
-        .tree
-        .composite_choice_input_ready(mounted.tree.node(node).unwrap())
+    mounted.tree.composite_choice_input_ready(mounted.tree.node(node).unwrap())
 }
 
 fn key(mounted: &mut MountedList, key: KeyCode, physical: PhysicalKeyCode) {
@@ -127,10 +111,7 @@ fn open(mounted: &mut MountedList, node: NodeId) {
     mounted.pointer_up(point);
     mounted.frame();
     assert!(picker(mounted, node).window_popup_open());
-    assert_eq!(
-        mounted.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Capture
-    );
+    assert_eq!(mounted.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
 }
 
 #[test]
@@ -144,7 +125,7 @@ fn listview_resident_date_time_all_five_modes_are_real_full_cell_mounts() {
         DateTimeSelection::DateTime(start),
         DateTimeSelection::DateRange {
             start: date(20),
-            end: date(21),
+            end:   date(21),
         },
         DateTimeSelection::DateTimeRange { start, end },
     ] {
@@ -153,27 +134,17 @@ fn listview_resident_date_time_all_five_modes_are_real_full_cell_mounts() {
         let (node, owner) = target(&mounted, column, row);
         assert_eq!(picker(&mounted, node).value(), value);
         assert_eq!(mounted.tree.children(node).len(), 0);
-        assert_eq!(
-            mounted.tree.node(node).unwrap().cell_editor_presentation,
-            CellEditorPresentation::CellIntegrated
-        );
+        assert_eq!(mounted.tree.node(node).unwrap().cell_editor_presentation, CellEditorPresentation::CellIntegrated);
         let rect = mounted.tree.get_rect(node).unwrap();
         assert_eq!(rect.width, 120.0);
         assert_eq!(rect.height, ROW_HEIGHT);
         assert_eq!(mounted.tree.node(node).unwrap().parent, Some(mounted.body));
         let count = presentation_reads(&mounted);
         let frame = mounted.compose();
-        assert_eq!(
-            presentation_reads(&mounted),
-            count,
-            "Paint must not query the source"
-        );
+        assert_eq!(presentation_reads(&mounted), count, "Paint must not query the source");
         assert!(scene_has_text(&frame, "Prepared due date"));
         assert!(
-            !scene_has_text(
-                &frame,
-                &crate::widgets::tabular_view::data_adapter::date_time_cell_text(value)
-            ),
+            !scene_has_text(&frame, &crate::widgets::tabular_view::data_adapter::date_time_cell_text(value)),
             "ready picker must not have a duplicate CMS caption"
         );
         mounted.frame();
@@ -195,21 +166,13 @@ fn listview_resident_date_time_equal_sync_retains_working_capture_and_explicit_c
     let working = picker(&mounted, node).working();
     assert_ne!(working, value());
     assert!(mounted.writes().is_empty());
-    mounted.change_provider(|source| {
-        source.date_caption.as_mut().unwrap().caption = "Changed presentation".into()
-    });
+    mounted.change_provider(|source| source.date_caption.as_mut().unwrap().caption = "Changed presentation".into());
     mounted.frame();
     mounted.frame();
     assert_eq!(picker(&mounted, node).working(), working);
     assert_eq!(picker(&mounted, node).value(), value());
-    assert_eq!(
-        mounted.domains.primary_state().focus_manager.focused(),
-        Some(owner)
-    );
-    assert_eq!(
-        mounted.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Capture
-    );
+    assert_eq!(mounted.domains.primary_state().focus_manager.focused(), Some(owner));
+    assert_eq!(mounted.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
     // This owner harness routes fused widget input, not App/session semantic
     // intake. Use the existing engine Capture-release action here; the actual
     // App Escape path is exercised by its session tests and product witness.
@@ -227,10 +190,7 @@ fn listview_resident_date_time_equal_sync_retains_working_capture_and_explicit_c
     open(&mut mounted, node);
     mounted.enter();
     mounted.frame();
-    assert_eq!(
-        mounted.writes(),
-        [(row, column, CellValue::DateTime(working))]
-    );
+    assert_eq!(mounted.writes(), [(row, column, CellValue::DateTime(working))]);
     assert_eq!(picker(&mounted, node).value(), working);
     mounted.frame();
     assert_eq!(mounted.writes().len(), 1);
@@ -248,43 +208,30 @@ fn listview_resident_date_time_refusal_modes_policy_and_retirement_stay_non_read
     mounted.enter();
     mounted.frame();
     assert!(mounted.writes().is_empty());
-    assert_eq!(
-        picker(&mounted, node).value(),
-        value(),
-        "provider refusal restores committed value"
-    );
-    mounted.change_provider(|source| {
-        source.date_value = ValueState::Ready(CellValue::DateTime(DateTimeSelection::Time(
-            TimeValue::new(12, 0, None),
-        )))
-    });
+    assert_eq!(picker(&mounted, node).value(), value(), "provider refusal restores committed value");
+    mounted.change_provider(|source| source.date_value = ValueState::Ready(CellValue::DateTime(DateTimeSelection::Time(TimeValue::new(12, 0, None)))));
     mounted.frame();
     let core = mounted.list().test_core_weak().upgrade().unwrap();
     let role = CompositeChoiceRoleKey {
-        row_id: row.raw(),
+        row_id:    row.raw(),
         column_id: column,
     };
-    assert!(!core.borrow().cms.resident_commit_is_current(
-        role,
-        ResidentCellFamily::DateTime,
-        OrderRevision(1)
-    ));
+    assert!(
+        !core
+            .borrow()
+            .cms
+            .resident_commit_is_current(role, ResidentCellFamily::DateTime, OrderRevision(1))
+    );
     assert!(!input_ready(&mounted, node));
     assert_eq!(target(&mounted, column, row), (node, owner));
     assert_eq!(picker(&mounted, node).value(), value());
-    mounted.change_provider(|source| {
-        source.date_value = ValueState::Ready(CellValue::DateTime(value()))
-    });
+    mounted.change_provider(|source| source.date_value = ValueState::Ready(CellValue::DateTime(value())));
     mounted.frame();
     assert!(input_ready(&mounted, node));
     mounted.change_provider(|source| source.denied = Some(row));
     let frame = mounted.frame();
-    assert!(
-        scene_has_text(&frame, "Prepared due date"),
-        "readable nonediting date retains its prepared caption"
-    );
-    core.borrow_mut()
-        .commit_resident_date(role, DateTimeSelection::Date(date(22)));
+    assert!(scene_has_text(&frame, "Prepared due date"), "readable nonediting date retains its prepared caption");
+    core.borrow_mut().commit_resident_date(role, DateTimeSelection::Date(date(22)));
     assert!(mounted.writes().is_empty());
     assert!(!input_ready(&mounted, node));
     mounted.change_provider(|source| {
@@ -295,8 +242,7 @@ fn listview_resident_date_time_refusal_modes_policy_and_retirement_stay_non_read
     });
     mounted.settle();
     assert!(mounted.tree.find_by_id(owner).is_none());
-    core.borrow_mut()
-        .commit_resident_date(role, DateTimeSelection::Date(date(23)));
+    core.borrow_mut().commit_resident_date(role, DateTimeSelection::Date(date(23)));
     assert!(mounted.writes().is_empty());
     mounted.change_provider(|source| {
         source.rows.push(row);
@@ -349,16 +295,14 @@ fn listview_resident_date_time_scrolled_editors_share_body_geometry_and_input() 
             (column, target(&mounted, column, row).1),
         ]
     });
-    let stationary = mounted
-        .assert_editor_allocation(rows[1], column, owners[1][2].1)
-        .unwrap();
+    let stationary = mounted.assert_editor_allocation(rows[1], column, owners[1][2].1).unwrap();
     mounted.route(FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: stationary,
-        delta: (0.0, 0.0),
-        device: PointerDevice::Mouse,
-        buttons: Default::default(),
+        time:      Instant::now(),
+        pos:       stationary,
+        delta:     (0.0, 0.0),
+        device:    PointerDevice::Mouse,
+        buttons:   Default::default(),
     });
 
     let check = |mounted: &MountedList| {
@@ -376,10 +320,7 @@ fn listview_resident_date_time_scrolled_editors_share_body_geometry_and_input() 
         assert_eq!(mounted.tree.cumulative_scroll_offset(mounted.body).1, offset);
         check(&mounted);
     }
-    assert!(
-        mounted.assert_editor_allocation(rows[0], column, owners[0][2].1).is_none(),
-        "the leading overscan row retains the correct offscreen allocation"
-    );
+    assert!(mounted.assert_editor_allocation(rows[0], column, owners[0][2].1).is_none(), "the leading overscan row retains the correct offscreen allocation");
 
     mounted.change_provider(|source| {
         source.rows.swap(2, 4);
@@ -402,19 +343,11 @@ fn listview_resident_date_time_scrolled_editors_share_body_geometry_and_input() 
     mounted.frame();
     assert_eq!(mounted.writes(), [(row, column, CellValue::DateTime(working))]);
 
-    let point = mounted
-        .assert_editor_allocation(row, bool_column, owners[0][1].1)
-        .unwrap();
+    let point = mounted.assert_editor_allocation(row, bool_column, owners[0][1].1).unwrap();
     mounted.pointer_down(point);
     mounted.pointer_up(point);
     mounted.frame();
-    assert_eq!(
-        mounted.writes(),
-        [
-            (row, column, CellValue::DateTime(working)),
-            (row, bool_column, CellValue::Bool(true)),
-        ]
-    );
+    assert_eq!(mounted.writes(), [(row, column, CellValue::DateTime(working)), (row, bool_column, CellValue::Bool(true)),]);
 
     mounted.scroll_to(0.0);
     check(&mounted);
@@ -430,9 +363,9 @@ fn listview_resident_date_time_invalid_and_pending_values_never_fabricate_editor
         ValueState::Missing,
         ValueState::Denied { reason: None },
         ValueState::Ready(CellValue::DateTime(DateTimeSelection::Date(DateValue {
-            year: 2026,
+            year:  2026,
             month: 2,
-            day: 30,
+            day:   30,
         }))),
     ] {
         mounted.change_provider(|source| source.date_value = next);
@@ -477,62 +410,40 @@ fn listview_readonly_date_policy_withdraws_popup_and_all_capture_before_paint() 
         if let SceneNode::Text(text) = node
             && text.text == "Apply"
         {
-            apply.set(Some(Point::new(
-                text.position.x + 5.0,
-                text.position.y + 5.0,
-            )));
+            apply.set(Some(Point::new(text.position.x + 5.0, text.position.y + 5.0)));
         }
         false
     });
     let apply = apply.get().expect("actual popup Apply text");
     mounted.pointer_down(apply);
-    assert_eq!(
-        mounted.mouse_capture(),
-        Some(owner),
-        "real Apply press owns capture"
-    );
+    assert_eq!(mounted.mouse_capture(), Some(owner), "real Apply press owns capture");
     mounted.change_provider(|source| {
         source.denied = Some(row);
         source.date_caption = Some(DateTimeCellPresentation {
-            caption: "Read-only due".into(),
+            caption:  "Read-only due".into(),
             severity: Severity::Neutral,
-            subdued: true,
+            subdued:  true,
         });
-        source
-            .events
-            .push(DataInvalidationEvent::PolicyInvalidated {
-                scope: PolicyInvalidationScope::Cells(vec![(row, column)]),
-            });
+        source.events.push(DataInvalidationEvent::PolicyInvalidated {
+            scope: PolicyInvalidationScope::Cells(vec![(row, column)]),
+        });
         source.events.push(DataInvalidationEvent::CellsInvalidated {
-            rows: vec![row],
+            rows:    vec![row],
             columns: ColumnInvalidationScope::Specific(vec![column]),
         });
     });
     let withdrawn = wide_frame(&mut mounted);
-    assert_eq!(
-        mounted.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(mounted.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
     assert_eq!(mounted.mouse_capture(), None);
     assert!(!picker(&mounted, node).window_popup_open());
     assert!(!input_ready(&mounted, node));
     assert!(!scene_has_text(&withdrawn, "Apply"));
     assert!(scene_has_text(&withdrawn, "Read-only due"));
-    assert_ne!(
-        mounted
-            .tree
-            .hit_test(apply.x, apply.y)
-            .map(|hit| hit.widget_id),
-        Some(owner)
-    );
+    assert_ne!(mounted.tree.hit_test(apply.x, apply.y).map(|hit| hit.widget_id), Some(owner));
     mounted.pointer_up(apply);
     assert!(mounted.writes().is_empty());
     assert_eq!(picker(&mounted, node).value(), value());
-    assert_eq!(
-        picker(&mounted, node).working(),
-        working,
-        "withdrawal is not implicit Cancel"
-    );
+    assert_eq!(picker(&mounted, node).working(), working, "withdrawal is not implicit Cancel");
     mounted.change_provider(|source| source.denied = None);
     wide_frame(&mut mounted);
     assert_eq!(target(&mounted, column, row), (node, owner));
@@ -542,8 +453,10 @@ fn listview_readonly_date_policy_withdraws_popup_and_all_capture_before_paint() 
 
 #[test]
 fn listview_resident_date_policy_masks_default_and_custom_realized_content() {
-    use crate::core::{text_engine::GlyphRun, widget::PaintContext};
-    use crate::widgets::list_view::{CellPainter, DefaultCellPainter};
+    use crate::{
+        core::{text_engine::GlyphRun, widget::PaintContext},
+        widgets::list_view::{CellPainter, DefaultCellPainter},
+    };
     struct Observe {
         column: ColumnId,
         values: std::rc::Rc<std::cell::RefCell<Vec<ValueState<CellValue>>>>,
@@ -564,9 +477,7 @@ fn listview_resident_date_policy_masks_default_and_custom_realized_content() {
             if column == self.column {
                 self.values.borrow_mut().push(value.clone());
             }
-            DefaultCellPainter.paint_cell(
-                cx, rect, row, column, value, shaped, selected, size, padding,
-            );
+            DefaultCellPainter.paint_cell(cx, rect, row, column, value, shaped, selected, size, padding);
         }
     }
     let base = CellCapabilities {
@@ -575,32 +486,15 @@ fn listview_resident_date_policy_masks_default_and_custom_realized_content() {
         ..Default::default()
     };
     for policy in [
-        CellCapabilities {
-            redacted: true,
-            ..base
-        },
-        CellCapabilities {
-            readable: false,
-            ..base
-        },
-        CellCapabilities {
-            visible: false,
-            ..base
-        },
+        CellCapabilities { redacted: true, ..base },
+        CellCapabilities { readable: false, ..base },
+        CellCapabilities { visible: false, ..base },
     ] {
         let (mut mounted, column) = mounted_with_policy(value(), Some(policy));
         let frame = wide_frame(&mut mounted);
         let core = mounted.list().test_core_weak().upgrade().unwrap();
-        let expected = if policy.visible {
-            ValueState::Denied { reason: None }
-        } else {
-            ValueState::Missing
-        };
-        assert_eq!(
-            core.borrow()
-                .realized_cell_value_state(mounted.rows[0].raw(), column),
-            expected
-        );
+        let expected = if policy.visible { ValueState::Denied { reason: None } } else { ValueState::Missing };
+        assert_eq!(core.borrow().realized_cell_value_state(mounted.rows[0].raw(), column), expected);
         assert!(
             core.borrow()
                 .cms
@@ -626,15 +520,10 @@ fn listview_resident_date_policy_masks_default_and_custom_realized_content() {
             }));
         mounted.tree.mark_paint_dirty(mounted.body);
         let custom = wide_frame(&mut mounted);
-        assert_eq!(observed.borrow().is_empty(), !policy.visible,
-            "visible masked content reaches the painter, invisible cells do not");
+        assert_eq!(observed.borrow().is_empty(), !policy.visible, "visible masked content reaches the painter, invisible cells do not");
         assert!(observed.borrow().iter().all(|value| *value == expected));
         assert!(!scene_has_text(&custom, "2026-11-20"));
-        assert_eq!(
-            presentation_reads(&mounted),
-            0,
-            "Paint never asks the provider for a masked caption"
-        );
+        assert_eq!(presentation_reads(&mounted), 0, "Paint never asks the provider for a masked caption");
     }
 }
 
@@ -653,27 +542,22 @@ fn listview_date_redaction_withdraws_active_popup_without_display_or_commit() {
             redacted: true,
             ..Default::default()
         });
-        source
-            .events
-            .push(DataInvalidationEvent::PolicyInvalidated {
-                scope: PolicyInvalidationScope::Cells(vec![(row, column)]),
-            });
+        source.events.push(DataInvalidationEvent::PolicyInvalidated {
+            scope: PolicyInvalidationScope::Cells(vec![(row, column)]),
+        });
     });
     let frame = wide_frame(&mut mounted);
     assert!(!input_ready(&mounted, node));
     assert!(!picker(&mounted, node).window_popup_open());
     assert_eq!(mounted.mouse_capture(), None);
-    assert_eq!(
-        mounted.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(mounted.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
     assert!(!scene_has_text(&frame, "Apply"));
     assert!(!scene_has_text(&frame, "Prepared due date"));
     assert!(!scene_has_text(&frame, "2026-11-20"));
     let core = mounted.list().test_core_weak().upgrade().unwrap();
     core.borrow_mut().commit_resident_date(
         CompositeChoiceRoleKey {
-            row_id: row.raw(),
+            row_id:    row.raw(),
             column_id: column,
         },
         DateTimeSelection::Date(date(23)),

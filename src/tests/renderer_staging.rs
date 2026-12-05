@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
-use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey, SurfaceId};
-use crate::core::math::RectF;
-use crate::core::paint::Color;
-use crate::core::scene::{SceneBuilder, SceneGraph};
-use crate::renderer::draw_plan::DrawPlan;
-use crate::renderer::draw_plan_builder::DrawPlanBuilder;
-use crate::renderer::mesh_cache::MeshCache;
-use crate::renderer::path::Path;
-use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::{
+    compositor::{Compositor, MultiSurfaceContract, SceneKey, SurfaceId},
+    core::{
+        math::RectF,
+        paint::Color,
+        scene::{SceneBuilder, SceneGraph},
+    },
+    renderer::{draw_plan::DrawPlan, draw_plan_builder::DrawPlanBuilder, mesh_cache::MeshCache, path::Path, wgpu_renderer::WgpuRenderer},
+};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 90;
@@ -36,13 +36,7 @@ fn draw_plan(renderer: &mut WgpuRenderer) -> DrawPlan<MultiSurfaceContract> {
     let mut scenes = HashMap::new();
     scenes.insert(surface_id, path_scene());
     DrawPlanBuilder::new()
-        .build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        )
+        .build_multi(&scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
         .expect("scene must satisfy DrawPlan Build admission")
 }
 
@@ -53,29 +47,15 @@ fn repeated_path_compile_reuses_renderer_staging_buffers() {
     };
     let plan = draw_plan(&mut renderer);
 
-    assert!(
-        renderer
-            .compile_multi(&plan)
-            .expect("first path compile")
-            .is_ready()
-    );
+    assert!(renderer.compile_multi(&plan).expect("first path compile").is_ready());
     renderer.wait_for_staging_recycles_for_test();
     let warm_bytes = renderer.staging_pool_total_bytes_for_test();
     assert!(warm_bytes > 0, "path compile must use renderer staging");
 
     for _ in 0..16 {
-        assert!(
-            renderer
-                .compile_multi(&plan)
-                .expect("repeated path compile")
-                .is_ready()
-        );
+        assert!(renderer.compile_multi(&plan).expect("repeated path compile").is_ready());
         renderer.wait_for_staging_recycles_for_test();
-        assert_eq!(
-            renderer.staging_pool_total_bytes_for_test(),
-            warm_bytes,
-            "an unchanged path frame must not allocate more staging capacity"
-        );
+        assert_eq!(renderer.staging_pool_total_bytes_for_test(), warm_bytes, "an unchanged path frame must not allocate more staging capacity");
     }
 }
 
@@ -87,12 +67,7 @@ fn repeated_path_compile_with_frame_advance_bounds_in_flight_staging() {
     let plan = draw_plan(&mut renderer);
 
     for _ in 0..128 {
-        assert!(
-            renderer
-                .compile_multi(&plan)
-                .expect("repeated path compile")
-                .is_ready()
-        );
+        assert!(renderer.compile_multi(&plan).expect("repeated path compile").is_ready());
         renderer.advance_frame();
     }
 
@@ -100,20 +75,11 @@ fn repeated_path_compile_with_frame_advance_bounds_in_flight_staging() {
     let warm_bytes = renderer.staging_pool_total_bytes_for_test();
 
     for _ in 0..128 {
-        assert!(
-            renderer
-                .compile_multi(&plan)
-                .expect("repeated path compile")
-                .is_ready()
-        );
+        assert!(renderer.compile_multi(&plan).expect("repeated path compile").is_ready());
         renderer.advance_frame();
     }
 
     renderer.wait_for_staging_recycles_for_test();
     assert_eq!(renderer.pending_staging_work_for_test(), (0, 0));
-    assert_eq!(
-        renderer.staging_pool_total_bytes_for_test(),
-        warm_bytes,
-        "the production frame-advance lifecycle must stabilize unchanged staging capacity"
-    );
+    assert_eq!(renderer.staging_pool_total_bytes_for_test(), warm_bytes, "the production frame-advance lifecycle must stabilize unchanged staging capacity");
 }

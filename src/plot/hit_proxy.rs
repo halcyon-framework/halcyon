@@ -5,15 +5,19 @@
 //
 // Data is cloned from Series at init time and never mutated.
 
-use crate::plot::series::SeriesInteraction;
-use crate::plot::series::area::AreaPoint;
-use crate::plot::series::bar::BarPoint;
-use crate::plot::series::candle::RenderCandle;
-use crate::plot::series::circle::Circle;
-use crate::plot::series::depth::{BookLevel, BookSideKind};
-use crate::plot::series::histogram::HistogramPoint;
-use crate::plot::series::line::LinePoint;
-use crate::plot::transform::Transform;
+use crate::plot::{
+    series::{
+        SeriesInteraction,
+        area::AreaPoint,
+        bar::BarPoint,
+        candle::RenderCandle,
+        circle::Circle,
+        depth::{BookLevel, BookSideKind},
+        histogram::HistogramPoint,
+        line::LinePoint,
+    },
+    transform::Transform,
+};
 
 /// Cloned series data for main-thread hit-testing.
 pub enum HitProxy {
@@ -33,48 +37,39 @@ pub enum HitProxy {
         points: Vec<HistogramPoint>,
     },
     Depth {
-        bids: Vec<BookLevel>,
-        asks: Vec<BookLevel>,
+        bids:         Vec<BookLevel>,
+        asks:         Vec<BookLevel>,
         tick_spacing: f64,
     },
     Circles {
-        circles: Vec<Circle>,
+        circles:        Vec<Circle>,
         default_radius: f32,
     },
 }
 
 /// Cached series metadata (interaction, z_order, auto-scale flag).
 pub struct SeriesMeta {
-    pub interaction: SeriesInteraction,
-    pub z_order: u32,
+    pub interaction:                SeriesInteraction,
+    pub z_order:                    u32,
     pub contributes_to_y_autoscale: bool,
 }
 
 /// One entry per series: proxy data + metadata.
 pub struct HitTestEntry {
     pub proxy: HitProxy,
-    pub meta: SeriesMeta,
+    pub meta:  SeriesMeta,
 }
 
 impl HitTestEntry {
     /// Hit-test a screen-space point against this series' data.
     /// Returns an opaque hit result (same semantics as Series::hit_test).
-    pub fn hit_test(
-        &self,
-        x: f32,
-        y: f32,
-        transform: &Transform,
-    ) -> Option<Box<dyn std::any::Any>> {
+    pub fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {
         match &self.proxy {
             HitProxy::Candle { candles } => {
                 let world_x = transform.px_to_x(x);
                 let world_y = transform.px_to_y(y);
                 for (i, c) in candles.iter().enumerate() {
-                    if world_x >= c.x_open
-                        && world_x <= c.x_close
-                        && world_y >= c.low
-                        && world_y <= c.high
-                    {
+                    if world_x >= c.x_open && world_x <= c.x_close && world_y >= c.low && world_y <= c.high {
                         return Some(Box::new(i));
                     }
                 }
@@ -96,17 +91,10 @@ impl HitTestEntry {
                         best_idx = i;
                     }
                 }
-                if best_dist <= threshold {
-                    Some(Box::new(best_idx))
-                } else {
-                    None
-                }
+                if best_dist <= threshold { Some(Box::new(best_idx)) } else { None }
             }
             HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
-            HitProxy::Circles {
-                circles,
-                default_radius,
-            } => {
+            HitProxy::Circles { circles, default_radius } => {
                 let threshold = 2.0_f32;
                 let mut best_effective = f32::INFINITY;
                 let mut best_idx = 0usize;
@@ -121,49 +109,26 @@ impl HitTestEntry {
                         best_idx = i;
                     }
                 }
-                if best_effective <= threshold {
-                    Some(Box::new(best_idx))
-                } else {
-                    None
-                }
+                if best_effective <= threshold { Some(Box::new(best_idx)) } else { None }
             }
-            HitProxy::Depth {
-                bids,
-                asks,
-                tick_spacing,
-            } => {
+            HitProxy::Depth { bids, asks, tick_spacing } => {
                 let world_y = transform.px_to_y(y);
                 let world_x = transform.px_to_x(x);
                 let threshold = tick_spacing * 0.6;
 
-                let (side, levels) = if world_x < 0.0 {
-                    (BookSideKind::Bid, bids)
-                } else {
-                    (BookSideKind::Ask, asks)
-                };
+                let (side, levels) = if world_x < 0.0 { (BookSideKind::Bid, bids) } else { (BookSideKind::Ask, asks) };
 
                 levels
                     .iter()
-                    .min_by(|a, b| {
-                        (a.price - world_y)
-                            .abs()
-                            .partial_cmp(&(b.price - world_y).abs())
-                            .unwrap()
-                    })
+                    .min_by(|a, b| (a.price - world_y).abs().partial_cmp(&(b.price - world_y).abs()).unwrap())
                     .filter(|l| (l.price - world_y).abs() <= threshold)
-                    .map(|l| -> Box<dyn std::any::Any> {
-                        Box::new((l.price, side, l.quantity, l.classification))
-                    })
+                    .map(|l| -> Box<dyn std::any::Any> { Box::new((l.price, side, l.quantity, l.classification)) })
             }
         }
     }
 
     /// Return the screen-space rect [x1, y1, x2, y2] of a selected object.
-    pub fn selection_rect(
-        &self,
-        hit: &dyn std::any::Any,
-        transform: &Transform,
-    ) -> Option<[f32; 4]> {
+    pub fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
         match &self.proxy {
             HitProxy::Candle { candles } => {
                 let idx = hit.downcast_ref::<usize>()?;
@@ -185,14 +150,8 @@ impl HitTestEntry {
                 let r = 8.0_f32;
                 Some([px - r, py - r, px + r, py + r])
             }
-            HitProxy::Bar { .. }
-            | HitProxy::Area { .. }
-            | HitProxy::Histogram { .. }
-            | HitProxy::Depth { .. } => None,
-            HitProxy::Circles {
-                circles,
-                default_radius,
-            } => {
+            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } | HitProxy::Depth { .. } => None,
+            HitProxy::Circles { circles, default_radius } => {
                 let idx = hit.downcast_ref::<usize>()?;
                 let p = circles.get(*idx)?;
                 let px = transform.x_to_px(p.x);
@@ -204,29 +163,19 @@ impl HitTestEntry {
     }
 
     /// Find all objects within a world-coordinate range.
-    pub fn objects_in_range(
-        &self,
-        x_min: f64,
-        x_max: f64,
-        y_min: f64,
-        y_max: f64,
-    ) -> Vec<Box<dyn std::any::Any>> {
+    pub fn objects_in_range(&self, x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Vec<Box<dyn std::any::Any>> {
         match &self.proxy {
             HitProxy::Candle { candles } => {
                 let mut results: Vec<Box<dyn std::any::Any>> = Vec::new();
                 for (i, c) in candles.iter().enumerate() {
-                    if c.x_close >= x_min && c.x_open <= x_max && c.high >= y_min && c.low <= y_max
-                    {
+                    if c.x_close >= x_min && c.x_open <= x_max && c.high >= y_min && c.low <= y_max {
                         results.push(Box::new(i));
                     }
                 }
                 results
             }
             HitProxy::Line { .. } => Vec::new(),
-            HitProxy::Bar { .. }
-            | HitProxy::Area { .. }
-            | HitProxy::Histogram { .. }
-            | HitProxy::Depth { .. } => Vec::new(),
+            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } | HitProxy::Depth { .. } => Vec::new(),
             HitProxy::Circles { .. } => Vec::new(),
         }
     }

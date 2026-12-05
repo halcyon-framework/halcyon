@@ -1,13 +1,17 @@
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::plot::{
-    AxisAuthority, BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig,
-    LineSeries, LineStyle, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+use halcyon::{
+    core::{
+        app::ScreenFrameContext,
+        layout::FlexParams,
+        paint::Color,
+        widget::Widget,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    plot::{
+        AxisAuthority, BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig, LineSeries, LineStyle, Plot, PlotRenderPool, Probe, RenderCandle,
+        ViewState,
+    },
+    prelude::*,
 };
-use halcyon::prelude::*;
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -41,10 +45,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 
         let (high, low) = if rand2 > 0.4 {
             let body_size = (body_top - body_bottom).abs().max(price * 0.0001);
-            (
-                body_top + body_size * rand3 * 3.0,
-                body_bottom - body_size * rand4 * 3.0,
-            )
+            (body_top + body_size * rand3 * 3.0, body_bottom - body_size * rand4 * 3.0)
         } else {
             (body_top, body_bottom)
         };
@@ -70,21 +71,9 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 fn view_state_from_candles(candles: &[RenderCandle]) -> ViewState {
     let x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
     let initial_count = candles.len().min(VISIBLE_COUNT);
-    let x_max = if initial_count > 0 {
-        candles[initial_count - 1].x_close
-    } else {
-        1.0
-    };
-    let y_min = candles
-        .iter()
-        .take(initial_count)
-        .map(|c| c.low)
-        .fold(f64::INFINITY, f64::min);
-    let y_max = candles
-        .iter()
-        .take(initial_count)
-        .map(|c| c.high)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let x_max = if initial_count > 0 { candles[initial_count - 1].x_close } else { 1.0 };
+    let y_min = candles.iter().take(initial_count).map(|c| c.low).fold(f64::INFINITY, f64::min);
+    let y_max = candles.iter().take(initial_count).map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
     let y_pad = (y_max - y_min) * 0.05;
     ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad)
 }
@@ -120,16 +109,12 @@ fn build_chart(
         .enumerate()
         .map(|(i, c)| {
             let idx = (i + seed_offset) as u64;
-            let mut z1 = idx
-                .wrapping_mul(0x9E3779B97F4A7C15)
-                .wrapping_add(0x6A09E667F3BCC908);
+            let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
             z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
             z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
             z1 = z1 ^ (z1 >> 31);
 
-            let mut z2 = idx
-                .wrapping_mul(0x517CC1B727220A95)
-                .wrapping_add(0x9E3779B97F4A7C15);
+            let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
             z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
             z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
             z2 = z2 ^ (z2 >> 31);
@@ -138,11 +123,7 @@ fn build_chart(
             let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
 
             let vol = 0.1 + rand_vol * 0.9;
-            let buy_ratio = if c.is_up {
-                0.4 + rand_ratio * 0.5
-            } else {
-                0.1 + rand_ratio * 0.5
-            };
+            let buy_ratio = if c.is_up { 0.4 + rand_ratio * 0.5 } else { 0.1 + rand_ratio * 0.5 };
 
             let (r, g, b) = if buy_ratio >= 0.5 {
                 let t = (buy_ratio - 0.5) * 2.0;
@@ -154,8 +135,8 @@ fn build_chart(
 
             let mid_x = (c.x_open + c.x_close) / 2.0;
             BarPoint {
-                x: mid_x,
-                y: vol,
+                x:     mid_x,
+                y:     vol,
                 color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.5)),
             }
         })
@@ -163,9 +144,9 @@ fn build_chart(
 
     let mut vol_bars = BarSeries::new()
         .with_style(BarStyle {
-            color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
-            width_fraction: 0.8,
-            baseline: 0.0,
+            color:             Color::from_srgb(0.3, 0.5, 1.0, 0.4),
+            width_fraction:    0.8,
+            baseline:          0.0,
             viewport_fraction: Some(0.12),
         })
         .with_z_order(50)
@@ -214,9 +195,7 @@ fn build_chart(
                 y: ema,
             });
         }
-        let mut line = LineSeries::new()
-            .with_style(LineStyle { color, width: 1.0 })
-            .with_z_order(10 + z_offset as u32);
+        let mut line = LineSeries::new().with_style(LineStyle { color, width: 1.0 }).with_z_order(10 + z_offset as u32);
         line.set_points(points);
         plot = plot.add_series(Box::new(line));
     }
@@ -231,11 +210,7 @@ fn build_chart(
             let total_mins = (val / 60.0) as i64;
             let hours = total_mins / 60;
             let mins = total_mins % 60;
-            if hours > 0 {
-                format!("{}h{:02}", hours, mins)
-            } else {
-                format!("{}m", mins)
-            }
+            if hours > 0 { format!("{}h{:02}", hours, mins) } else { format!("{}m", mins) }
         })),
         ..LabelConfig::default()
     };
@@ -246,20 +221,8 @@ fn build_chart(
 
 // Fixed Flex grid of `rows`×`cols` charts filling `parent`, all sharing one
 // X-axis and one crosshair probe.
-fn build_plot_grid(
-    cx: &mut ScreenFrameContext<'_>,
-    parent: NodeId,
-    rows: usize,
-    cols: usize,
-    font_size: f32,
-    y_tick_count: usize,
-    x_tick_count: usize,
-) {
-    let gpu = cx
-        .app
-        .gpu_resources()
-        .expect("GpuResources not available")
-        .clone();
+fn build_plot_grid(cx: &mut ScreenFrameContext<'_>, parent: NodeId, rows: usize, cols: usize, font_size: f32, y_tick_count: usize, x_tick_count: usize) {
+    let gpu = cx.app.gpu_resources().expect("GpuResources not available").clone();
     let render_pool = Arc::new(PlotRenderPool::new());
 
     // Shared X-axis + crosshair: every chart pans/zooms on one timeline and
@@ -268,18 +231,11 @@ fn build_plot_grid(
     let shared_x = Arc::new(Mutex::new(AxisAuthority::new(0.0, initial_x_span)));
     let shared_probe = Arc::new(Mutex::new(Probe::new()));
 
-    let col_stack = cx
-        .tree
-        .add_child(parent, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+    let col_stack = cx.tree.add_child(parent, Box::new(Flex::column().with_spacing(2.0)), None, 0);
     cx.tree.set_flex(col_stack, FlexParams::flexible(1.0));
 
     for r in 0..rows {
-        let row = cx.tree.add_child(
-            col_stack,
-            Box::new(Flex::row().with_spacing(2.0)),
-            None,
-            r as i16,
-        );
+        let row = cx.tree.add_child(col_stack, Box::new(Flex::row().with_spacing(2.0)), None, r as i16);
         cx.tree.set_flex(row, FlexParams::flexible(1.0));
 
         for c in 0..cols {

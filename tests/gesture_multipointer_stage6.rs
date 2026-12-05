@@ -8,10 +8,10 @@
 //
 // Stage 6 scope: Multi-pointer independence, isolation, and explicit cancellation.
 
-use halcyon::core::event::{
-    GestureAxis, GestureKind, GestureRegistry, PointerCaptureManager, PointerId, PointerType,
+use halcyon::{
+    core::event::{GestureAxis, GestureKind, GestureRegistry, PointerCaptureManager, PointerId, PointerType},
+    utils::id::TreeWidgetId,
 };
-use halcyon::utils::id::TreeWidgetId;
 
 // ============================================================================
 // Test: Independent Sessions (no cross-pollution)
@@ -42,40 +42,22 @@ fn independent_sessions_no_cross_pollution() {
 
     // Verify pointer A has only its candidate
     let candidates_a = registry.candidates(pointer_a);
-    assert_eq!(
-        candidates_a.len(),
-        1,
-        "Pointer A should have exactly 1 candidate"
-    );
+    assert_eq!(candidates_a.len(), 1, "Pointer A should have exactly 1 candidate");
     assert_eq!(candidates_a[0].widget_id, widget_x);
     assert_eq!(candidates_a[0].kind, GestureKind::Drag);
 
     // Verify pointer B has only its candidate
     let candidates_b = registry.candidates(pointer_b);
-    assert_eq!(
-        candidates_b.len(),
-        1,
-        "Pointer B should have exactly 1 candidate"
-    );
+    assert_eq!(candidates_b.len(), 1, "Pointer B should have exactly 1 candidate");
     assert_eq!(candidates_b[0].widget_id, widget_y);
     assert_eq!(candidates_b[0].kind, GestureKind::Scroll);
 
     // Clearing pointer A must NOT affect pointer B
     registry.clear_candidates(pointer_a);
 
-    assert!(
-        !registry.has_session(pointer_a),
-        "Pointer A session should be cleared"
-    );
-    assert!(
-        registry.has_session(pointer_b),
-        "Pointer B session should still exist"
-    );
-    assert_eq!(
-        registry.candidates(pointer_b).len(),
-        1,
-        "Pointer B candidates should be unaffected"
-    );
+    assert!(!registry.has_session(pointer_a), "Pointer A session should be cleared");
+    assert!(registry.has_session(pointer_b), "Pointer B session should still exist");
+    assert_eq!(registry.candidates(pointer_b).len(), 1, "Pointer B candidates should be unaffected");
 }
 
 // ============================================================================
@@ -100,10 +82,7 @@ fn independent_capture_per_pointer() {
 
     // Pointer B captures widget Y (different pointer, different widget)
     let result_b = capture_mgr.request_capture(pointer_b, widget_y);
-    assert!(
-        result_b.is_ok(),
-        "Pointer B should capture widget Y (independent)"
-    );
+    assert!(result_b.is_ok(), "Pointer B should capture widget Y (independent)");
 
     // Verify captures are correct per pointer
     assert_eq!(capture_mgr.current_capture(pointer_a), Some(widget_x));
@@ -116,14 +95,8 @@ fn independent_capture_per_pointer() {
     // Releasing pointer A must NOT affect pointer B
     capture_mgr.release_capture(pointer_a, widget_x);
 
-    assert!(
-        !capture_mgr.is_captured(pointer_a),
-        "Pointer A should be released"
-    );
-    assert!(
-        capture_mgr.is_captured(pointer_b),
-        "Pointer B should still be captured"
-    );
+    assert!(!capture_mgr.is_captured(pointer_a), "Pointer A should be released");
+    assert!(capture_mgr.is_captured(pointer_b), "Pointer B should still be captured");
     assert_eq!(capture_mgr.current_capture(pointer_b), Some(widget_y));
 }
 
@@ -142,17 +115,11 @@ fn capture_exclusivity_per_pointer_prevents_double_capture() {
 
     // Same pointer trying to capture different widget - should fail
     let result2 = capture_mgr.request_capture(pointer_a, widget_y);
-    assert!(
-        result2.is_err(),
-        "INV-PC2: Same pointer cannot capture two widgets"
-    );
+    assert!(result2.is_err(), "INV-PC2: Same pointer cannot capture two widgets");
 
     // Same widget re-capture by same pointer - should succeed (idempotent)
     let result3 = capture_mgr.request_capture(pointer_a, widget_x);
-    assert!(
-        result3.is_ok(),
-        "Re-capturing same widget by same pointer is idempotent"
-    );
+    assert!(result3.is_ok(), "Re-capturing same widget by same pointer is idempotent");
 }
 
 // ============================================================================
@@ -191,35 +158,19 @@ fn independent_commit_per_pointer() {
 
     // Manually mark committed (normally done by arbiter)
     // We use the internal marking for testing
-    assert!(
-        !registry.is_committed(pointer_a),
-        "Not committed before marking"
-    );
+    assert!(!registry.is_committed(pointer_a), "Not committed before marking");
 
     // Pointer B should be completely unaffected
-    assert!(
-        registry.has_session(pointer_b),
-        "Pointer B session should exist"
-    );
-    assert!(
-        !registry.is_committed(pointer_b),
-        "Pointer B should NOT be committed"
-    );
+    assert!(registry.has_session(pointer_b), "Pointer B session should exist");
+    assert!(!registry.is_committed(pointer_b), "Pointer B should NOT be committed");
 
     // Pointer B's pending commits should be empty
     let pending_b = registry.take_commit_requests(pointer_b);
-    assert!(
-        pending_b.is_empty(),
-        "Pointer B should have no pending commits"
-    );
+    assert!(pending_b.is_empty(), "Pointer B should have no pending commits");
 
     // Pointer B's candidates should be intact
     let candidates_b = registry.candidates(pointer_b);
-    assert_eq!(
-        candidates_b.len(),
-        1,
-        "Pointer B candidates should be unaffected"
-    );
+    assert_eq!(candidates_b.len(), 1, "Pointer B candidates should be unaffected");
 }
 
 // ============================================================================
@@ -261,28 +212,13 @@ fn selective_cancellation_widget_destruction() {
     capture_mgr.release_all_for_widget(widget_x);
 
     // Pointer A state should be cleared (widget X destroyed)
-    assert!(
-        !registry.has_candidate_for_widget(widget_x),
-        "Widget X candidates should be removed"
-    );
-    assert!(
-        !capture_mgr.is_captured(pointer_a),
-        "Pointer A capture should be released"
-    );
+    assert!(!registry.has_candidate_for_widget(widget_x), "Widget X candidates should be removed");
+    assert!(!capture_mgr.is_captured(pointer_a), "Pointer A capture should be released");
 
     // Pointer B state should be UNAFFECTED (widget Y survives)
-    assert!(
-        registry.has_candidate_for_widget(widget_y),
-        "Widget Y candidates should be unaffected"
-    );
-    assert!(
-        capture_mgr.is_captured_by(pointer_b, widget_y),
-        "Pointer B capture should be unaffected"
-    );
-    assert!(
-        registry.has_session(pointer_b),
-        "Pointer B session should survive"
-    );
+    assert!(registry.has_candidate_for_widget(widget_y), "Widget Y candidates should be unaffected");
+    assert!(capture_mgr.is_captured_by(pointer_b, widget_y), "Pointer B capture should be unaffected");
+    assert!(registry.has_session(pointer_b), "Pointer B session should survive");
 }
 
 // ============================================================================
@@ -329,16 +265,8 @@ fn global_cancellation_cancels_all_pointers() {
     let all_session_pointers = registry.active_pointers();
     let all_capture_pointers = capture_mgr.active_pointers();
 
-    assert_eq!(
-        all_session_pointers.len(),
-        3,
-        "Should have 3 session pointers"
-    );
-    assert_eq!(
-        all_capture_pointers.len(),
-        3,
-        "Should have 3 capture pointers"
-    );
+    assert_eq!(all_session_pointers.len(), 3, "Should have 3 session pointers");
+    assert_eq!(all_capture_pointers.len(), 3, "Should have 3 capture pointers");
 
     // Simulate global cancellation (as cancel_all_pointer_sessions would do)
     for pointer_id in all_session_pointers {
@@ -349,41 +277,17 @@ fn global_cancellation_cancels_all_pointers() {
     }
 
     // All sessions and captures should be cleared
-    assert!(
-        !registry.has_session(pointer_a),
-        "Pointer A session should be cleared"
-    );
-    assert!(
-        !registry.has_session(pointer_b),
-        "Pointer B session should be cleared"
-    );
-    assert!(
-        !registry.has_session(pointer_c),
-        "Pointer C session should be cleared"
-    );
+    assert!(!registry.has_session(pointer_a), "Pointer A session should be cleared");
+    assert!(!registry.has_session(pointer_b), "Pointer B session should be cleared");
+    assert!(!registry.has_session(pointer_c), "Pointer C session should be cleared");
 
-    assert!(
-        !capture_mgr.is_captured(pointer_a),
-        "Pointer A capture should be cleared"
-    );
-    assert!(
-        !capture_mgr.is_captured(pointer_b),
-        "Pointer B capture should be cleared"
-    );
-    assert!(
-        !capture_mgr.is_captured(pointer_c),
-        "Pointer C capture should be cleared"
-    );
+    assert!(!capture_mgr.is_captured(pointer_a), "Pointer A capture should be cleared");
+    assert!(!capture_mgr.is_captured(pointer_b), "Pointer B capture should be cleared");
+    assert!(!capture_mgr.is_captured(pointer_c), "Pointer C capture should be cleared");
 
     // active_pointers should return empty
-    assert!(
-        registry.active_pointers().is_empty(),
-        "No sessions should remain"
-    );
-    assert!(
-        capture_mgr.active_pointers().is_empty(),
-        "No captures should remain"
-    );
+    assert!(registry.active_pointers().is_empty(), "No sessions should remain");
+    assert!(capture_mgr.active_pointers().is_empty(), "No captures should remain");
 }
 
 // ============================================================================
@@ -405,9 +309,7 @@ fn active_pointers_returns_correct_set() {
 
     // Add pointer A
     registry.begin_session(pointer_a, PointerType::Mouse);
-    capture_mgr
-        .request_capture(pointer_a, TreeWidgetId(100))
-        .unwrap();
+    capture_mgr.request_capture(pointer_a, TreeWidgetId(100)).unwrap();
 
     let active_sessions = registry.active_pointers();
     let active_captures = capture_mgr.active_pointers();
@@ -419,9 +321,7 @@ fn active_pointers_returns_correct_set() {
 
     // Add pointer B
     registry.begin_session(pointer_b, PointerType::Mouse);
-    capture_mgr
-        .request_capture(pointer_b, TreeWidgetId(200))
-        .unwrap();
+    capture_mgr.request_capture(pointer_b, TreeWidgetId(200)).unwrap();
 
     let active_sessions = registry.active_pointers();
     let active_captures = capture_mgr.active_pointers();
@@ -466,27 +366,15 @@ fn multiple_candidates_per_pointer() {
     // Register multiple candidates from different widgets for same pointer
     registry.register_candidate_request(pointer_a, widget_x, GestureKind::Drag, None);
     registry.register_candidate_request(pointer_a, widget_y, GestureKind::Scroll, None);
-    registry.register_candidate_request(
-        pointer_a,
-        widget_z,
-        GestureKind::Resize,
-        Some(GestureAxis::Horizontal),
-    );
+    registry.register_candidate_request(pointer_a, widget_z, GestureKind::Resize, Some(GestureAxis::Horizontal));
 
     let candidates = registry.candidates(pointer_a);
-    assert_eq!(
-        candidates.len(),
-        3,
-        "Should have 3 candidates for pointer A"
-    );
+    assert_eq!(candidates.len(), 3, "Should have 3 candidates for pointer A");
 
     // All candidates should have same session ID but different local IDs
     let session_id = candidates[0].candidate_id.session;
     for c in candidates {
-        assert_eq!(
-            c.candidate_id.session, session_id,
-            "All candidates share session ID"
-        );
+        assert_eq!(c.candidate_id.session, session_id, "All candidates share session ID");
     }
 
     // Local IDs should be unique

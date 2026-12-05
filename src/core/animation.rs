@@ -5,14 +5,15 @@
 // terminal observations retire at the next frame boundary. Timeline owns no
 // gesture, layout, application, renderer, or scheduling authority.
 
-use std::any::{Any, type_name};
-use std::sync::Arc;
+use std::{
+    any::{Any, type_name},
+    sync::Arc,
+};
 
 #[cfg(debug_assertions)]
 use std::cell::Cell;
 
-use crate::core::math::Point;
-use crate::core::paint::Color;
+use crate::core::{math::Point, paint::Color};
 
 /// Default finite storage policy for one engine-owned Timeline.
 pub const DEFAULT_TIMELINE_CAPACITY: usize = 4096;
@@ -206,9 +207,7 @@ impl Easing {
     fn is_finite(self) -> bool {
         match self {
             Self::Linear | Self::EaseIn | Self::EaseOut | Self::EaseInOut => true,
-            Self::CubicBezier { p1, p2 } => {
-                p1.0.is_finite() && p1.1.is_finite() && p2.0.is_finite() && p2.1.is_finite()
-            }
+            Self::CubicBezier { p1, p2 } => p1.0.is_finite() && p1.1.is_finite() && p2.0.is_finite() && p2.1.is_finite(),
         }
     }
 }
@@ -268,12 +267,7 @@ impl Interpolatable for Color {
     #[inline]
     fn lerp(a: &Self, b: &Self, t: f32) -> Self {
         // Linear interpolation in linear color space
-        Color::from_linear(
-            a.r + (b.r - a.r) * t,
-            a.g + (b.g - a.g) * t,
-            a.b + (b.b - a.b) * t,
-            a.a + (b.a - a.a) * t,
-        )
+        Color::from_linear(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
     }
 }
 
@@ -288,31 +282,23 @@ impl Interpolatable for Color {
 #[derive(Debug, Clone)]
 pub struct Animation<T: Interpolatable> {
     /// Starting value
-    pub from: T,
+    pub from:     T,
     /// Ending value
-    pub to: T,
+    pub to:       T,
     /// Duration in seconds (must be > 0)
     pub duration: f32,
     /// Easing function
-    pub easing: Easing,
+    pub easing:   Easing,
 }
 
 impl<T: Interpolatable> Animation<T> {
     pub fn new(from: T, to: T, duration: f32, easing: Easing) -> Self {
-        Self {
-            from,
-            to,
-            duration,
-            easing,
-        }
+        Self { from, to, duration, easing }
     }
 
     /// Combine this interpolation leg with an explicit playback policy.
     pub fn with_playback(self, playback: Playback) -> AnimationDescriptor<T> {
-        AnimationDescriptor {
-            animation: self,
-            playback,
-        }
+        AnimationDescriptor { animation: self, playback }
     }
 }
 
@@ -320,15 +306,12 @@ impl<T: Interpolatable> Animation<T> {
 #[derive(Debug, Clone)]
 pub struct AnimationDescriptor<T: Interpolatable> {
     pub animation: Animation<T>,
-    pub playback: Playback,
+    pub playback:  Playback,
 }
 
 impl<T: Interpolatable> AnimationDescriptor<T> {
     pub fn new(animation: Animation<T>, playback: Playback) -> Self {
-        Self {
-            animation,
-            playback,
-        }
+        Self { animation, playback }
     }
 
     pub fn once(animation: Animation<T>) -> Self {
@@ -373,9 +356,7 @@ impl AnimationValue {
             (Self::F32(from), Self::F32(to)) => Self::F32(f32::lerp(from, to, progress)),
             (Self::F64(from), Self::F64(to)) => Self::F64(f64::lerp(from, to, progress)),
             (Self::Point(from), Self::Point(to)) => Self::Point(Point::lerp(from, to, progress)),
-            (Self::Color(from), Self::Color(to)) => {
-                Self::Color(<Color as Interpolatable>::lerp(from, to, progress))
-            }
+            (Self::Color(from), Self::Color(to)) => Self::Color(<Color as Interpolatable>::lerp(from, to, progress)),
             _ => unreachable!("Timeline admitted mismatched endpoint types"),
         }
     }
@@ -408,16 +389,16 @@ enum PlaybackPosition {
 }
 
 struct TimelineEntry {
-    id: AnimationId,
-    owner: Option<AnimationOwnerId>,
-    from: AnimationValue,
-    to: AnimationValue,
-    duration: f64,
-    easing: Easing,
-    playback: Playback,
+    id:         AnimationId,
+    owner:      Option<AnimationOwnerId>,
+    from:       AnimationValue,
+    to:         AnimationValue,
+    duration:   f64,
+    easing:     Easing,
+    playback:   Playback,
     start_time: f64,
-    current: AnimationValue,
-    state: EntryState,
+    current:    AnimationValue,
+    state:      EntryState,
 }
 
 impl TimelineEntry {
@@ -427,22 +408,11 @@ impl TimelineEntry {
         descriptor: AnimationDescriptor<T>,
         start_time: f64,
     ) -> Result<Self, AnimationStartError> {
-        let AnimationDescriptor {
-            animation,
-            playback,
-        } = descriptor;
+        let AnimationDescriptor { animation, playback } = descriptor;
         validate_descriptor(&animation, playback)?;
 
-        let from = AnimationValue::admit(&animation.from).ok_or(
-            AnimationStartError::UnsupportedPayload {
-                type_name: type_name::<T>(),
-            },
-        )?;
-        let to = AnimationValue::admit(&animation.to).ok_or(
-            AnimationStartError::UnsupportedPayload {
-                type_name: type_name::<T>(),
-            },
-        )?;
+        let from = AnimationValue::admit(&animation.from).ok_or(AnimationStartError::UnsupportedPayload { type_name: type_name::<T>() })?;
+        let to = AnimationValue::admit(&animation.to).ok_or(AnimationStartError::UnsupportedPayload { type_name: type_name::<T>() })?;
         let current = from.clone();
 
         Ok(Self {
@@ -464,13 +434,11 @@ impl TimelineEntry {
         match self.playback {
             Playback::Once => {
                 if elapsed >= self.duration {
-                    Ok(PlaybackPosition::Completed {
-                        terminal_is_to: true,
-                    })
+                    Ok(PlaybackPosition::Completed { terminal_is_to: true })
                 } else {
                     Ok(PlaybackPosition::Active {
                         progress: (elapsed / self.duration) as f32,
-                        reverse: false,
+                        reverse:  false,
                     })
                 }
             }
@@ -479,12 +447,7 @@ impl TimelineEntry {
         }
     }
 
-    fn repeating_position(
-        &self,
-        elapsed: f64,
-        count: RepeatCount,
-        alternate: bool,
-    ) -> Result<PlaybackPosition, TimelineAdvanceError> {
+    fn repeating_position(&self, elapsed: f64, count: RepeatCount, alternate: bool) -> Result<PlaybackPosition, TimelineAdvanceError> {
         if let RepeatCount::Finite(count) = count {
             let total_duration = self.duration * count as f64;
             if elapsed >= total_duration {
@@ -518,21 +481,14 @@ impl TimelineEntry {
                 };
             }
             PlaybackPosition::Completed { terminal_is_to } => {
-                self.current = if terminal_is_to {
-                    self.to.clone()
-                } else {
-                    self.from.clone()
-                };
+                self.current = if terminal_is_to { self.to.clone() } else { self.from.clone() };
                 self.state = EntryState::Completed;
             }
         }
     }
 }
 
-fn validate_descriptor<T: Interpolatable>(
-    animation: &Animation<T>,
-    playback: Playback,
-) -> Result<(), AnimationStartError> {
+fn validate_descriptor<T: Interpolatable>(animation: &Animation<T>, playback: Playback) -> Result<(), AnimationStartError> {
     if !animation.duration.is_finite() || animation.duration <= 0.0 {
         return Err(AnimationStartError::InvalidDuration);
     }
@@ -582,10 +538,10 @@ impl Eq for TimelineIssuerToken {}
 
 /// Engine-owned, bounded registry of frame-stable animation samples.
 pub struct Timeline {
-    issuer: TimelineIssuerToken,
-    next_id: Option<u64>,
-    entries: Vec<TimelineEntry>,
-    capacity: usize,
+    issuer:           TimelineIssuerToken,
+    next_id:          Option<u64>,
+    entries:          Vec<TimelineEntry>,
+    capacity:         usize,
     last_update_time: Option<f64>,
 }
 
@@ -620,18 +576,12 @@ impl Timeline {
     }
 
     /// Admit a single forward animation.
-    pub fn start<T: Interpolatable>(
-        &mut self,
-        animation: Animation<T>,
-    ) -> Result<TransitionHandle, AnimationStartError> {
+    pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.start_descriptor(AnimationDescriptor::once(animation))
     }
 
     /// Admit a complete descriptor with an explicit playback policy.
-    pub fn start_descriptor<T: Interpolatable>(
-        &mut self,
-        descriptor: AnimationDescriptor<T>,
-    ) -> Result<TransitionHandle, AnimationStartError> {
+    pub fn start_descriptor<T: Interpolatable>(&mut self, descriptor: AnimationDescriptor<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.start_descriptor_for_owner(None, descriptor)
     }
 
@@ -641,20 +591,14 @@ impl Timeline {
         descriptor: AnimationDescriptor<T>,
     ) -> Result<TransitionHandle, AnimationStartError> {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !is_layout_phase_active(),
-            "ANIM-INV-2: Cannot start animation after layout begins"
-        );
+        debug_assert!(!is_layout_phase_active(), "ANIM-INV-2: Cannot start animation after layout begins");
 
         if self.entries.len() >= self.capacity {
-            return Err(AnimationStartError::CapacityExhausted {
-                capacity: self.capacity,
-            });
+            return Err(AnimationStartError::CapacityExhausted { capacity: self.capacity });
         }
         let raw_id = self.next_id.ok_or(AnimationStartError::IdExhausted)?;
         let id = AnimationId(raw_id);
-        let entry =
-            TimelineEntry::new(id, owner, descriptor, self.last_update_time.unwrap_or(0.0))?;
+        let entry = TimelineEntry::new(id, owner, descriptor, self.last_update_time.unwrap_or(0.0))?;
 
         self.entries.push(entry);
         self.next_id = raw_id.checked_add(1);
@@ -664,10 +608,7 @@ impl Timeline {
     /// Mark a live handle cancelled for the remainder of the current frame.
     pub fn cancel(&mut self, handle: TransitionHandle) {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !is_layout_phase_active(),
-            "ANIM-INV-2: Cannot cancel animation after layout begins"
-        );
+        debug_assert!(!is_layout_phase_active(), "ANIM-INV-2: Cannot cancel animation after layout begins");
 
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == handle.id)
             && entry.state == EntryState::Active
@@ -679,10 +620,7 @@ impl Timeline {
     /// Cancel every live handle registered to one engine owner.
     pub(crate) fn cancel_owner(&mut self, owner: AnimationOwnerId) {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !is_layout_phase_active(),
-            "ANIM-INV-2: Cannot cancel animation after layout begins"
-        );
+        debug_assert!(!is_layout_phase_active(), "ANIM-INV-2: Cannot cancel animation after layout begins");
 
         for entry in &mut self.entries {
             if entry.owner.as_ref() == Some(&owner) && entry.state == EntryState::Active {
@@ -695,12 +633,7 @@ impl Timeline {
     /// This never cancels a successor sharing the predecessor's TreeWidgetId.
     pub(crate) fn cancel_retired_widget_owners(&mut self) {
         for entry in &mut self.entries {
-            if entry.state == EntryState::Active
-                && entry
-                    .owner
-                    .as_ref()
-                    .is_some_and(AnimationOwnerId::is_retired)
-            {
+            if entry.state == EntryState::Active && entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired) {
                 entry.state = EntryState::Cancelled;
             }
         }
@@ -712,10 +645,7 @@ impl Timeline {
     /// previous frame retire only after the incoming timestamp is validated.
     pub fn update(&mut self, now_secs: f64) -> Result<(), TimelineAdvanceError> {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            !is_layout_phase_active(),
-            "ANIM-INV-2: Cannot advance Timeline after layout begins"
-        );
+        debug_assert!(!is_layout_phase_active(), "ANIM-INV-2: Cannot advance Timeline after layout begins");
 
         if !now_secs.is_finite() {
             return Err(TimelineAdvanceError::NonFiniteTimestamp);
@@ -723,25 +653,16 @@ impl Timeline {
         if let Some(previous) = self.last_update_time
             && now_secs < previous
         {
-            return Err(TimelineAdvanceError::TimestampRegressed {
-                previous,
-                current: now_secs,
-            });
+            return Err(TimelineAdvanceError::TimestampRegressed { previous, current: now_secs });
         }
 
         for entry in &self.entries {
-            if entry.state == EntryState::Active
-                && !entry
-                    .owner
-                    .as_ref()
-                    .is_some_and(AnimationOwnerId::is_retired)
-            {
+            if entry.state == EntryState::Active && !entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired) {
                 entry.position(now_secs)?;
             }
         }
 
-        self.entries
-            .retain(|entry| entry.state == EntryState::Active);
+        self.entries.retain(|entry| entry.state == EntryState::Active);
         self.cancel_retired_widget_owners();
         for entry in &mut self.entries {
             if entry.state == EntryState::Active {
@@ -761,19 +682,8 @@ impl Timeline {
 
         match entry.state {
             EntryState::Cancelled => AnimationSample::Cancelled,
-            EntryState::Active
-                if entry
-                    .owner
-                    .as_ref()
-                    .is_some_and(AnimationOwnerId::is_retired) =>
-            {
-                AnimationSample::Cancelled
-            }
-            EntryState::Active => entry
-                .current
-                .get::<T>()
-                .map(AnimationSample::Active)
-                .unwrap_or(AnimationSample::TypeMismatch),
+            EntryState::Active if entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired) => AnimationSample::Cancelled,
+            EntryState::Active => entry.current.get::<T>().map(AnimationSample::Active).unwrap_or(AnimationSample::TypeMismatch),
             EntryState::Completed => entry
                 .current
                 .get::<T>()
@@ -791,36 +701,21 @@ impl Timeline {
     }
 
     pub fn is_active(&self, handle: TransitionHandle) -> bool {
-        self.entries.iter().any(|entry| {
-            entry.id == handle.id
-                && entry.state == EntryState::Active
-                && !entry
-                    .owner
-                    .as_ref()
-                    .is_some_and(AnimationOwnerId::is_retired)
-        })
+        self.entries
+            .iter()
+            .any(|entry| entry.id == handle.id && entry.state == EntryState::Active && !entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired))
     }
 
     pub fn has_active_animations(&self) -> bool {
-        self.entries.iter().any(|entry| {
-            entry.state == EntryState::Active
-                && !entry
-                    .owner
-                    .as_ref()
-                    .is_some_and(AnimationOwnerId::is_retired)
-        })
+        self.entries
+            .iter()
+            .any(|entry| entry.state == EntryState::Active && !entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired))
     }
 
     pub fn active_count(&self) -> usize {
         self.entries
             .iter()
-            .filter(|entry| {
-                entry.state == EntryState::Active
-                    && !entry
-                        .owner
-                        .as_ref()
-                        .is_some_and(AnimationOwnerId::is_retired)
-            })
+            .filter(|entry| entry.state == EntryState::Active && !entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired))
             .count()
     }
 
@@ -868,17 +763,11 @@ impl<'a> AnimationContext<'a> {
     }
 
     /// Start a `Once` animation with explicit admission failure.
-    pub fn start<T: Interpolatable>(
-        &mut self,
-        animation: Animation<T>,
-    ) -> Result<TransitionHandle, AnimationStartError> {
+    pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.timeline.start(animation)
     }
 
-    pub fn start_descriptor<T: Interpolatable>(
-        &mut self,
-        descriptor: AnimationDescriptor<T>,
-    ) -> Result<TransitionHandle, AnimationStartError> {
+    pub fn start_descriptor<T: Interpolatable>(&mut self, descriptor: AnimationDescriptor<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.timeline.start_descriptor(descriptor)
     }
 
@@ -887,8 +776,7 @@ impl<'a> AnimationContext<'a> {
         owner: AnimationOwnerId,
         descriptor: AnimationDescriptor<T>,
     ) -> Result<TransitionHandle, AnimationStartError> {
-        self.timeline
-            .start_descriptor_for_owner(Some(owner), descriptor)
+        self.timeline.start_descriptor_for_owner(Some(owner), descriptor)
     }
 
     pub(crate) fn start_for_owner<T: Interpolatable>(
@@ -916,9 +804,10 @@ impl<'a> AnimationContext<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::EngineTicker;
-    use crate::core::widget::UpdateContext;
-    use crate::utils::id::TreeWidgetId;
+    use crate::{
+        core::{app::EngineTicker, widget::UpdateContext},
+        utils::id::TreeWidgetId,
+    };
     use std::time::{Duration, Instant};
 
     #[test]
@@ -930,10 +819,7 @@ mod tests {
             let mut update = UpdateContext::new(Some(AnimationContext::new(&mut timeline)));
             update.begin_widget_update_for_owner(owner);
             update
-                .start_animation_descriptor(AnimationDescriptor::new(
-                    Animation::new(0.0f32, 1.0, 1.0, Easing::Linear),
-                    Playback::Loop(RepeatCount::Infinite),
-                ))
+                .start_animation_descriptor(AnimationDescriptor::new(Animation::new(0.0f32, 1.0, 1.0, Easing::Linear), Playback::Loop(RepeatCount::Infinite)))
                 .unwrap()
                 .unwrap()
         };
@@ -947,10 +833,10 @@ mod tests {
 
     #[test]
     fn timeline_contract_concrete_event_owner_replacement_isolated_from_successor() {
-        use crate::core::event::KeyboardAuthorityMode;
-        use crate::core::widget::EventContext;
-        use crate::core::widget_tree::WidgetTree;
-        use crate::widgets::label::Label;
+        use crate::{
+            core::{event::KeyboardAuthorityMode, widget::EventContext, widget_tree::WidgetTree},
+            widgets::label::Label,
+        };
 
         let mut timeline = Timeline::with_capacity(4);
         timeline.update(0.0).unwrap();
@@ -969,12 +855,9 @@ mod tests {
                 false,
                 KeyboardAuthorityMode::Navigation,
             );
-            cx.start_animation_descriptor(AnimationDescriptor::new(
-                Animation::new(0.0f32, 1.0, 1.0, Easing::Linear),
-                Playback::Loop(RepeatCount::Infinite),
-            ))
-            .unwrap()
-            .unwrap()
+            cx.start_animation_descriptor(AnimationDescriptor::new(Animation::new(0.0f32, 1.0, 1.0, Easing::Linear), Playback::Loop(RepeatCount::Infinite)))
+                .unwrap()
+                .unwrap()
         };
         let old = start(&mut tree, &mut timeline);
         tree.replace_widget_only(node, Box::new(Label::new("new")));
@@ -984,23 +867,14 @@ mod tests {
         timeline.cancel_owner(AnimationOwnerId::new(owner.0));
         timeline.cancel_retired_widget_owners();
         assert_eq!(timeline.sample::<f32>(old), AnimationSample::Cancelled);
-        assert_eq!(
-            timeline.sample::<f32>(successor),
-            AnimationSample::Active(0.0)
-        );
+        assert_eq!(timeline.sample::<f32>(successor), AnimationSample::Active(0.0));
         assert_eq!(timeline.active_count(), 1);
         timeline.update(0.25).unwrap();
         assert_eq!(timeline.sample::<f32>(old), AnimationSample::Missing);
-        assert_eq!(
-            timeline.sample::<f32>(successor),
-            AnimationSample::Active(0.25)
-        );
+        assert_eq!(timeline.sample::<f32>(successor), AnimationSample::Active(0.25));
         tree.remove_node(node);
         timeline.cancel_retired_widget_owners();
-        assert_eq!(
-            timeline.sample::<f32>(successor),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(timeline.sample::<f32>(successor), AnimationSample::Cancelled);
         assert!(!timeline.has_active_animations());
         timeline.update(0.5).unwrap();
         assert_eq!(timeline.sample::<f32>(successor), AnimationSample::Missing);
@@ -1020,19 +894,13 @@ mod tests {
 
         let mut timeline = Timeline::with_capacity(1);
         timeline.update(ticker.timeline_time_secs(epoch)).unwrap();
-        let handle = timeline
-            .start(Animation::new(0.0f64, 1.0, 1.0, Easing::Linear))
-            .unwrap();
-        timeline
-            .update(ticker.timeline_time_secs(first_instant))
-            .unwrap();
+        let handle = timeline.start(Animation::new(0.0f64, 1.0, 1.0, Easing::Linear)).unwrap();
+        timeline.update(ticker.timeline_time_secs(first_instant)).unwrap();
         let first_sample = match timeline.sample::<f64>(handle) {
             AnimationSample::Active(value) => value,
             sample => panic!("expected active first sample, got {sample:?}"),
         };
-        timeline
-            .update(ticker.timeline_time_secs(second_instant))
-            .unwrap();
+        timeline.update(ticker.timeline_time_secs(second_instant)).unwrap();
         let second_sample = match timeline.sample::<f64>(handle) {
             AnimationSample::Active(value) => value,
             sample => panic!("expected active second sample, got {sample:?}"),

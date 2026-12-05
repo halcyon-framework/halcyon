@@ -1,21 +1,15 @@
-use halcyon::compositor::Compositor;
-use halcyon::core::event::{InteractionDomainId, InteractionDomains};
-use halcyon::core::focus_authority::{FocusDomainAddition, FocusDomainId};
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_application::{
-    NavigationApplicationCoordinator, RoutedNavigationSnapshotResult,
-};
-use halcyon::core::navigation_domain_router::{
-    NavigationRootFocusBindingPortId, RoutedNavigationCandidate,
-};
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationRootId, NavigationRootRegistry,
-};
-use halcyon::core::overlay_domain_coordinator::{
-    OverlayDomainCoordinator, OverlayOwnerId, OverlayOwnerLifecyclePort,
-};
-use halcyon::model::navigation_host::{
-    NavigationAuthorizationResult, NavigationHost, NavigationIntent, NavigationNodeId,
+use halcyon::{
+    compositor::Compositor,
+    core::{
+        event::{InteractionDomainId, InteractionDomains},
+        focus_authority::{FocusDomainAddition, FocusDomainId},
+        math::RectF,
+        navigation_application::{NavigationApplicationCoordinator, RoutedNavigationSnapshotResult},
+        navigation_domain_router::{NavigationRootFocusBindingPortId, RoutedNavigationCandidate},
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationRootId, NavigationRootRegistry},
+        overlay_domain_coordinator::{OverlayDomainCoordinator, OverlayOwnerId, OverlayOwnerLifecyclePort},
+    },
+    model::navigation_host::{NavigationAuthorizationResult, NavigationHost, NavigationIntent, NavigationNodeId},
 };
 
 const ROOT: NavigationRootId = NavigationRootId(1);
@@ -30,17 +24,10 @@ fn viewport() -> RectF {
     RectF::new(0.0, 0.0, 800.0, 600.0)
 }
 
-fn setup() -> (
-    InteractionDomains,
-    NavigationApplicationCoordinator,
-    NavigationRootRegistry,
-    Compositor,
-) {
+fn setup() -> (InteractionDomains, NavigationApplicationCoordinator, NavigationRootRegistry, Compositor) {
     let mut interaction_domains = InteractionDomains::new();
     let overlay = OverlayDomainCoordinator::new().unwrap();
-    overlay
-        .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
-        .unwrap();
+    overlay.register_domain(&interaction_domains, InteractionDomainId::PRIMARY).unwrap();
     let application = NavigationApplicationCoordinator::new(overlay);
     application
         .navigation_domains()
@@ -74,22 +61,13 @@ fn setup() -> (
 fn snapshot_and_authorize(
     application: &NavigationApplicationCoordinator,
     registry: &NavigationRootRegistry,
-) -> (
-    halcyon::core::navigation_application::RoutedNavigationSnapshot,
-    halcyon::model::navigation_host::NavigationGuardAuthorization,
-) {
-    let snapshot =
-        match application.route_snapshot(registry, InteractionDomainId::PRIMARY, Some(ROOT)) {
-            RoutedNavigationSnapshotResult::Snapshot(snapshot) => snapshot,
-            result => panic!("expected routed graph snapshot, got {result:?}"),
-        };
-    let authorization = match application.authorize_routed_navigation(
-        registry,
-        &snapshot,
-        NavigationIntent::NavigateTo(NavigationNodeId(2).into()),
-        None,
-        None,
-    ) {
+) -> (halcyon::core::navigation_application::RoutedNavigationSnapshot, halcyon::model::navigation_host::NavigationGuardAuthorization) {
+    let snapshot = match application.route_snapshot(registry, InteractionDomainId::PRIMARY, Some(ROOT)) {
+        RoutedNavigationSnapshotResult::Snapshot(snapshot) => snapshot,
+        result => panic!("expected routed graph snapshot, got {result:?}"),
+    };
+    let authorization = match application.authorize_routed_navigation(registry, &snapshot, NavigationIntent::NavigateTo(NavigationNodeId(2).into()), None, None)
+    {
         NavigationAuthorizationResult::Authorized(authorization) => authorization,
         result => panic!("expected routed graph authorization, got {result:?}"),
     };
@@ -122,61 +100,28 @@ fn navigation_routed_focus_graph_swaps_complete_membership_with_surface_and_hist
 
     prepared.commit();
 
-    assert_eq!(
-        registry
-            .root(ROOT)
-            .unwrap()
-            .nav_host()
-            .current_entry()
-            .node_id(),
-        NavigationNodeId(2)
-    );
+    assert_eq!(registry.root(ROOT).unwrap().nav_host().current_entry().node_id(), NavigationNodeId(2));
     assert_eq!(compositor.surface_count(), 2);
     let focus = &interaction_domains.primary_state().focus_manager;
     assert_eq!(focus.focus_domain_count(), 2);
     assert_eq!(focus.active_focus_domain(), Some(NEW_PARENT));
-    let routed = match application
-        .navigation_domains()
-        .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT))
-    {
+    let routed = match application.navigation_domains().route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)) {
         RoutedNavigationCandidate::Snapshot(snapshot) => snapshot,
         result => panic!("expected post-graph route snapshot, got {result:?}"),
     };
     assert_eq!(routed.focus_binding.navigation_surface_id, next_surface);
     assert_eq!(routed.focus_binding.focus_domain_id, NEW_PARENT);
     assert_eq!(routed.focus_binding.owned_focus_domains.len(), 2);
-    assert!(
-        routed
-            .focus_binding
-            .owned_focus_domains
-            .contains(&NEW_PARENT)
-    );
-    assert!(
-        routed
-            .focus_binding
-            .owned_focus_domains
-            .contains(&NEW_CHILD)
-    );
-    assert!(
-        !routed
-            .focus_binding
-            .owned_focus_domains
-            .contains(&OLD_PARENT)
-    );
-    assert!(
-        !routed
-            .focus_binding
-            .owned_focus_domains
-            .contains(&OLD_CHILD)
-    );
+    assert!(routed.focus_binding.owned_focus_domains.contains(&NEW_PARENT));
+    assert!(routed.focus_binding.owned_focus_domains.contains(&NEW_CHILD));
+    assert!(!routed.focus_binding.owned_focus_domains.contains(&OLD_PARENT));
+    assert!(!routed.focus_binding.owned_focus_domains.contains(&OLD_CHILD));
 }
 
 #[test]
 fn navigation_routed_focus_graph_drop_restores_old_graph_claims_host_and_surface() {
     let (mut interaction_domains, application, mut registry, mut compositor) = setup();
-    let router_before = application
-        .navigation_domains()
-        .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT));
+    let router_before = application.navigation_domains().route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT));
     let (snapshot, authorization) = snapshot_and_authorize(&application, &registry);
     let prepared = application
         .prepare_routed_navigation_with_focus_graph(
@@ -201,28 +146,10 @@ fn navigation_routed_focus_graph_drop_restores_old_graph_claims_host_and_surface
 
     assert_eq!(compositor.surface_count(), 1);
     assert!(!compositor.has_surface(staged_surface));
-    assert_eq!(
-        registry
-            .root(ROOT)
-            .unwrap()
-            .nav_host()
-            .current_entry()
-            .node_id(),
-        NavigationNodeId(1)
-    );
+    assert_eq!(registry.root(ROOT).unwrap().nav_host().current_entry().node_id(), NavigationNodeId(1));
     let focus = &interaction_domains.primary_state().focus_manager;
     assert_eq!(focus.focus_domain_count(), 2);
     assert_eq!(focus.active_focus_domain(), Some(OLD_PARENT));
-    assert_eq!(
-        application
-            .navigation_domains()
-            .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)),
-        router_before
-    );
-    assert!(
-        application
-            .overlay_domains()
-            .begin_domain_transition(InteractionDomainId::PRIMARY)
-            .is_ok()
-    );
+    assert_eq!(application.navigation_domains().route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)), router_before);
+    assert!(application.overlay_domains().begin_domain_transition(InteractionDomainId::PRIMARY).is_ok());
 }

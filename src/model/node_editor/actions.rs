@@ -1,8 +1,9 @@
-use crate::model::canvas::CanvasEntityId;
-use crate::model::node_graph::{GraphEntityId, GraphRevision, NodeGraphDocument};
-use crate::runtime::actions::{
-    ActionAvailability, ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey,
-    ActionRefusal, ActionRequest, ActionSubject,
+use crate::{
+    model::{
+        canvas::CanvasEntityId,
+        node_graph::{GraphEntityId, GraphRevision, NodeGraphDocument},
+    },
+    runtime::actions::{ActionAvailability, ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionRefusal, ActionRequest, ActionSubject},
 };
 
 use super::{NodeEditorSession, NodeFlowConfig, WireDragOrigin};
@@ -40,18 +41,18 @@ pub(super) const DEFINITIONS: [ActionDefinition; 22] = [
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct OperationFacts {
-    document: u64,
-    history_revision: GraphRevision,
-    selection: Vec<GraphEntityId>,
-    clipboard: Vec<GraphEntityId>,
-    cancellation: Option<NodeFlowCancellation>,
-    editable: bool,
-    selection_live: bool,
+    document:          u64,
+    history_revision:  GraphRevision,
+    selection:         Vec<GraphEntityId>,
+    clipboard:         Vec<GraphEntityId>,
+    cancellation:      Option<NodeFlowCancellation>,
+    editable:          bool,
+    selection_live:    bool,
     movable_selection: bool,
-    pasteable: bool,
-    has_items: bool,
-    can_undo: bool,
-    can_redo: bool,
+    pasteable:         bool,
+    has_items:         bool,
+    can_undo:          bool,
+    can_redo:          bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,23 +88,15 @@ pub(super) fn cancellation(session: &NodeEditorSession) -> Option<NodeFlowCancel
 }
 
 impl OperationFacts {
-    fn from_owner(
-        config: &NodeFlowConfig,
-        document: &NodeGraphDocument,
-        session: &NodeEditorSession,
-    ) -> Self {
+    fn from_owner(config: &NodeFlowConfig, document: &NodeGraphDocument, session: &NodeEditorSession) -> Self {
         let selection = session.selection.graph_entities();
-        let clipboard = session.clipboard.as_ref().map_or_else(Vec::new, |clipboard| {
-            clipboard.entities.clone()
-        });
+        let clipboard = session.clipboard.as_ref().map_or_else(Vec::new, |clipboard| clipboard.entities.clone());
         let exists = |entity: &GraphEntityId| match *entity {
             GraphEntityId::Node(id) => document.node(id).is_some(),
             GraphEntityId::Frame(id) => document.frame(id).is_some(),
             GraphEntityId::Connection(id) => document.connection(id).is_some(),
         };
-        let can_move = |entity: &GraphEntityId| {
-            matches!(entity, GraphEntityId::Node(_) | GraphEntityId::Frame(_))
-        };
+        let can_move = |entity: &GraphEntityId| matches!(entity, GraphEntityId::Node(_) | GraphEntityId::Frame(_));
         Self {
             document: document.lifetime(),
             history_revision: document.revision(),
@@ -122,9 +115,7 @@ impl OperationFacts {
 
     fn availability(&self, id: ActionId) -> bool {
         match id {
-            Id::NODE_FLOW_DELETE_SELECTED | Id::NODE_FLOW_COPY_SELECTED | Id::NODE_FLOW_CUT_SELECTED => {
-                self.editable && self.selection_live
-            }
+            Id::NODE_FLOW_DELETE_SELECTED | Id::NODE_FLOW_COPY_SELECTED | Id::NODE_FLOW_CUT_SELECTED => self.editable && self.selection_live,
             Id::NODE_FLOW_DUPLICATE_SELECTED
             | Id::NODE_FLOW_NUDGE_LEFT
             | Id::NODE_FLOW_NUDGE_RIGHT
@@ -133,9 +124,7 @@ impl OperationFacts {
             | Id::NODE_FLOW_NUDGE_LEFT_FAST
             | Id::NODE_FLOW_NUDGE_RIGHT_FAST
             | Id::NODE_FLOW_NUDGE_UP_FAST
-            | Id::NODE_FLOW_NUDGE_DOWN_FAST => {
-                self.editable && self.selection_live && self.movable_selection
-            }
+            | Id::NODE_FLOW_NUDGE_DOWN_FAST => self.editable && self.selection_live && self.movable_selection,
             Id::NODE_FLOW_PASTE => self.editable && self.pasteable,
             Id::NODE_FLOW_UNDO => self.editable && self.can_undo,
             Id::NODE_FLOW_REDO => self.editable && self.can_redo,
@@ -167,9 +156,7 @@ impl OperationFacts {
             Id::NODE_FLOW_PASTE => self.clipboard == next.clipboard,
             Id::NODE_FLOW_UNDO | Id::NODE_FLOW_REDO => self.history_revision == next.history_revision,
             Id::NODE_FLOW_CANCEL => {
-                self.cancellation == next.cancellation
-                    && (self.cancellation != Some(NodeFlowCancellation::Selection)
-                        || self.selection == next.selection)
+                self.cancellation == next.cancellation && (self.cancellation != Some(NodeFlowCancellation::Selection) || self.selection == next.selection)
             }
             _ => true,
         }
@@ -178,8 +165,8 @@ impl OperationFacts {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NodeFlowSubject {
-    document: u64,
-    command: ActionId,
+    document:    u64,
+    command:     ActionId,
     publication: u64,
 }
 
@@ -190,19 +177,14 @@ struct NodeFlowSubject {
 /// the same selection or availability.
 #[derive(Clone, Debug, Default)]
 pub struct NodeFlowActionPublication {
-    facts: OperationFacts,
+    facts:    OperationFacts,
     subjects: [ActionSubject; DEFINITIONS.len()],
     revision: u64,
 }
 
 impl NodeFlowActionPublication {
     /// Publish at the same owner boundary as the document and session snapshot.
-    pub fn publish(
-        &mut self,
-        config: &NodeFlowConfig,
-        document: &NodeGraphDocument,
-        session: &NodeEditorSession,
-    ) -> bool {
+    pub fn publish(&mut self, config: &NodeFlowConfig, document: &NodeGraphDocument, session: &NodeEditorSession) -> bool {
         let next = OperationFacts::from_owner(config, document, session);
         if self.facts == next {
             return false;
@@ -212,8 +194,8 @@ impl NodeFlowActionPublication {
         for (index, definition) in DEFINITIONS.iter().enumerate() {
             if !self.facts.same_subject(&next, definition.id) {
                 self.subjects[index] = ActionSubject::new(NodeFlowSubject {
-                    document: next.document,
-                    command: definition.id,
+                    document:    next.document,
+                    command:     definition.id,
                     publication: revision,
                 });
                 changed = true;

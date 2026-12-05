@@ -1,16 +1,21 @@
-use crate::core::event::{
-    KeyCode as HalcyonKeyCode, KeyState, KeyboardKeyReservation, Modifiers, PhysicalKeyCode,
-    PointerButton, PointerDevice, RawButtonState, RawInputEvent, TouchPhase, WheelDelta,
-    WindowEvent, WindowId,
+use crate::{
+    core::{
+        event::{
+            KeyCode as HalcyonKeyCode, KeyState, KeyboardKeyReservation, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice, RawButtonState,
+            RawInputEvent, TouchPhase, WheelDelta, WindowEvent, WindowId,
+        },
+        math::Point,
+        signal_bus::SignalEndpoint,
+    },
+    utils::coords::physical_xy_to_logical_point,
 };
-use crate::core::math::Point;
-use crate::core::signal_bus::SignalEndpoint;
-use crate::utils::coords::physical_xy_to_logical_point;
 use web_time::Instant;
-use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
-use winit::event_loop::{ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
-use winit::window::{Fullscreen, Window as WinitWindow, WindowAttributes};
+use winit::{
+    event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
+    window::{Fullscreen, Window as WinitWindow, WindowAttributes},
+};
 
 /// Private ordinary-App transport; browser Paste retains its trusted source type.
 pub(crate) enum AppLoopEvent {
@@ -18,11 +23,11 @@ pub(crate) enum AppLoopEvent {
     #[cfg(target_arch = "wasm32")]
     BrowserNative {
         event: winit::event::Event<()>,
-        text: crate::platform::web::BrowserTextBridge,
+        text:  crate::platform::web::BrowserTextBridge,
     },
     #[cfg(target_arch = "wasm32")]
     BrowserText {
-        text: crate::platform::web::BrowserTextBridge,
+        text:  crate::platform::web::BrowserTextBridge,
         event: crate::platform::web::BrowserTextReport,
     },
     #[cfg(target_arch = "wasm32")]
@@ -31,13 +36,16 @@ pub(crate) enum AppLoopEvent {
     BrowserChoiceGeometry(winit::window::WindowId),
     #[cfg(target_arch = "wasm32")]
     ClipboardWrite {
-        window: winit::window::WindowId,
-        text: crate::platform::web::BrowserTextBridge,
+        window:     winit::window::WindowId,
+        text:       crate::platform::web::BrowserTextBridge,
         from_proxy: bool,
-        event: web_sys::ClipboardEvent,
+        event:      web_sys::ClipboardEvent,
     },
     #[cfg(target_arch = "wasm32")]
-    Paste { window: winit::window::WindowId, event: web_sys::ClipboardEvent },
+    Paste {
+        window: winit::window::WindowId,
+        event:  web_sys::ClipboardEvent,
+    },
 }
 
 /// Application window — OS transport binding only.
@@ -72,10 +80,10 @@ pub(crate) enum AppLoopEvent {
 pub struct Window {
     pub winit_window: WinitWindow,
     pub scale_factor: f32,
-    last_cursor_pos: (f32, f32),
+    last_cursor_pos:  (f32, f32),
     /// SPEC-HAL-161: Optional signal endpoint for cross-window communication.
     /// Pure data handle; does NOT grant authority (INV-XWIN-001).
-    signal_endpoint: Option<SignalEndpoint>,
+    signal_endpoint:  Option<SignalEndpoint>,
 }
 
 impl Window {
@@ -91,15 +99,15 @@ impl Window {
     /// * `endpoint` - Optional signal endpoint for cross-window communication.
     ///   If provided, this window can receive signals addressed to this endpoint.
     ///   The endpoint is a pure data handle (INV-XWIN-001: no authority).
-    pub fn with_endpoint(
-        event_loop: &EventLoop<()>,
-        title: &str,
-        width: u32,
-        height: u32,
-        endpoint: Option<SignalEndpoint>,
-    ) -> Self {
+    pub fn with_endpoint(event_loop: &EventLoop<()>, title: &str, width: u32, height: u32, endpoint: Option<SignalEndpoint>) -> Self {
         Self::with_endpoint_and_fullscreen(
-            event_loop, title, width, height, endpoint, false, true,
+            event_loop,
+            title,
+            width,
+            height,
+            endpoint,
+            false,
+            true,
             #[cfg(target_arch = "wasm32")]
             None,
             #[cfg(target_arch = "wasm32")]
@@ -118,8 +126,7 @@ impl Window {
         #[cfg(target_arch = "wasm32")] input_overlay: Option<web_sys::HtmlElement>,
         #[cfg(target_arch = "wasm32")] context_menu_enabled: Option<bool>,
     ) -> Self {
-        let window_attributes =
-            Self::creation_attributes(title, width, height, fullscreen, visible);
+        let window_attributes = Self::creation_attributes(title, width, height, fullscreen, visible);
         #[cfg(target_arch = "wasm32")]
         let window_attributes = {
             use winit::platform::web::WindowAttributesExtWebSys;
@@ -141,13 +148,8 @@ impl Window {
             // before returning control to the browser's event loop.
             let canvas = winit_window.canvas().expect("Halcyon window canvas");
             let style = canvas.style();
-            if !style
-                .get_property_value("touch-action")
-                .is_ok_and(|value| value == "none")
-            {
-                style
-                    .set_property("touch-action", "none")
-                    .expect("Halcyon canvas touch-action");
+            if !style.get_property_value("touch-action").is_ok_and(|value| value == "none") {
+                style.set_property("touch-action", "none").expect("Halcyon canvas touch-action");
             }
         }
 
@@ -155,13 +157,7 @@ impl Window {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn create_hidden_on_active_loop(
-        active: &winit::event_loop::ActiveEventLoop,
-        title: &str,
-        width: u32,
-        height: u32,
-        fullscreen: bool,
-    ) -> Self {
+    pub(crate) fn create_hidden_on_active_loop(active: &winit::event_loop::ActiveEventLoop, title: &str, width: u32, height: u32, fullscreen: bool) -> Self {
         let attributes = Self::creation_attributes(title, width, height, fullscreen, false);
         let winit_window = active.create_window(attributes).unwrap();
         Self::from_winit_window(winit_window, None)
@@ -177,13 +173,7 @@ impl Window {
         }
     }
 
-    fn creation_attributes(
-        title: &str,
-        width: u32,
-        height: u32,
-        fullscreen: bool,
-        visible: bool,
-    ) -> WindowAttributes {
+    fn creation_attributes(title: &str, width: u32, height: u32, fullscreen: bool, visible: bool) -> WindowAttributes {
         let attributes = WinitWindow::default_attributes()
             .with_title(title)
             .with_visible(visible)
@@ -210,10 +200,7 @@ impl Window {
 
     pub fn inner_size(&self) -> (f32, f32) {
         let size = self.winit_window.inner_size(); // PhysicalSize
-        (
-            size.width as f32 / self.scale_factor,
-            size.height as f32 / self.scale_factor,
-        )
+        (size.width as f32 / self.scale_factor, size.height as f32 / self.scale_factor)
     }
 
     pub fn update_cursor_pos(&mut self, x: f32, y: f32) {
@@ -278,19 +265,12 @@ mod startup_visibility_windows {
 
     #[link(name = "dwmapi")]
     unsafe extern "system" {
-        fn DwmSetWindowAttribute(
-            hwnd: *mut c_void,
-            attribute: u32,
-            value: *const c_void,
-            size: u32,
-        ) -> i32;
+        fn DwmSetWindowAttribute(hwnd: *mut c_void, attribute: u32, value: *const c_void, size: u32) -> i32;
         fn DwmFlush() -> i32;
     }
 
     fn set_transitions_disabled(window: &WinitWindow, disabled: bool) {
-        let handle = window
-            .window_handle()
-            .expect("SPEC-HAL-018 §16: startup window handle unavailable");
+        let handle = window.window_handle().expect("SPEC-HAL-018 §16: startup window handle unavailable");
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             panic!("SPEC-HAL-018 §16: startup window requires a Win32 handle");
         };
@@ -303,11 +283,7 @@ mod startup_visibility_windows {
                 std::mem::size_of::<i32>() as u32,
             )
         };
-        assert!(
-            result >= 0,
-            "SPEC-HAL-018 §16: startup DWM transition setting ({disabled}) failed: {:#010x}",
-            result as u32,
-        );
+        assert!(result >= 0, "SPEC-HAL-018 §16: startup DWM transition setting ({disabled}) failed: {:#010x}", result as u32,);
     }
 
     pub(super) fn prepare(window: &WinitWindow) {
@@ -316,11 +292,7 @@ mod startup_visibility_windows {
 
     pub(super) fn finish(window: &WinitWindow) {
         let result = unsafe { DwmFlush() };
-        assert!(
-            result >= 0,
-            "SPEC-HAL-018 §16: first composition flush failed: {:#010x}",
-            result as u32,
-        );
+        assert!(result >= 0, "SPEC-HAL-018 §16: first composition flush failed: {:#010x}", result as u32,);
         // Restore native transitions only after the first composition completes.
         set_transitions_disabled(window, false);
     }
@@ -333,28 +305,25 @@ mod startup_visibility_windows {
 /// Convert winit ModifiersState to Halcyon Modifiers
 pub fn convert_modifiers(modifiers: &winit::keyboard::ModifiersState) -> Modifiers {
     Modifiers {
-        ctrl: modifiers.control_key(),
-        alt: modifiers.alt_key(),
+        ctrl:  modifiers.control_key(),
+        alt:   modifiers.alt_key(),
         shift: modifiers.shift_key(),
-        meta: modifiers.super_key(),
+        meta:  modifiers.super_key(),
     }
 }
 
 /// Native modifier bookkeeping keeps left and right positions independent.
 #[derive(Debug, Default)]
 pub struct ModifierKeyTracker {
-    held: [bool; 8],
+    held:            [bool; 8],
     unobserved_held: [bool; 4],
-    snapshot: Modifiers,
+    snapshot:        Modifiers,
 }
 
 impl ModifierKeyTracker {
     pub fn observe_snapshot(&mut self, snapshot: Modifiers) {
         self.snapshot = snapshot;
-        for (pair, active) in [snapshot.shift, snapshot.ctrl, snapshot.alt, snapshot.meta]
-            .into_iter()
-            .enumerate()
-        {
+        for (pair, active) in [snapshot.shift, snapshot.ctrl, snapshot.alt, snapshot.meta].into_iter().enumerate() {
             if !active {
                 self.held[pair * 2] = false;
                 self.held[pair * 2 + 1] = false;
@@ -401,14 +370,8 @@ impl ModifierKeyTracker {
 /// current_modifiers is accurate.
 ///
 /// Returns true if the event was a modifier key (and modifiers were updated).
-pub fn update_modifiers_from_key_event(
-    event: &WinitWindowEvent,
-    current_modifiers: &mut Modifiers,
-) -> bool {
-    if let WinitWindowEvent::KeyboardInput {
-        event: key_event, ..
-    } = event
-    {
+pub fn update_modifiers_from_key_event(event: &WinitWindowEvent, current_modifiers: &mut Modifiers) -> bool {
+    if let WinitWindowEvent::KeyboardInput { event: key_event, .. } = event {
         let is_pressed = matches!(key_event.state, ElementState::Pressed);
 
         match key_event.physical_key {
@@ -473,14 +436,10 @@ pub(crate) fn convert_window_event_at(
         // Window lifecycle events -> HalcyonEvent::Window
         // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::Resized(size) => {
-            let logical = physical_xy_to_logical_point(
-                size.width as f64,
-                size.height as f64,
-                scale_factor as f64,
-            );
+            let logical = physical_xy_to_logical_point(size.width as f64, size.height as f64, scale_factor as f64);
 
             vec![HalcyonEvent::Window(WindowEvent::Resized {
-                width: logical.x.round() as u32,
+                width:  logical.x.round() as u32,
                 height: logical.y.round() as u32,
             })]
         }
@@ -496,14 +455,10 @@ pub(crate) fn convert_window_event_at(
         // Pointer events -> HalcyonEvent::RawInput
         // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::CursorMoved { position, .. } => {
-            let logical_pos =
-                physical_xy_to_logical_point(position.x, position.y, scale_factor as f64);
+            let logical_pos = physical_xy_to_logical_point(position.x, position.y, scale_factor as f64);
 
             // Compute delta from last position (both in logical space)
-            let delta = (
-                logical_pos.x - last_cursor_pos.0,
-                logical_pos.y - last_cursor_pos.1,
-            );
+            let delta = (logical_pos.x - last_cursor_pos.0, logical_pos.y - last_cursor_pos.1);
 
             vec![HalcyonEvent::RawInput(RawInputEvent::PointerMoved {
                 window_id,
@@ -521,11 +476,7 @@ pub(crate) fn convert_window_event_at(
                 winit::event::TouchPhase::Ended => TouchPhase::Ended,
                 winit::event::TouchPhase::Cancelled => TouchPhase::Cancelled,
             };
-            let pos = physical_xy_to_logical_point(
-                touch.location.x,
-                touch.location.y,
-                scale_factor as f64,
-            );
+            let pos = physical_xy_to_logical_point(touch.location.x, touch.location.y, scale_factor as f64);
             vec![HalcyonEvent::RawInput(RawInputEvent::Touch {
                 window_id,
                 time,
@@ -618,18 +569,10 @@ pub(crate) fn convert_window_event_at(
                 PhysicalKey::Code(WinitKeyCode::F10) => Some(HalcyonKeyCode::F10),
                 PhysicalKey::Code(WinitKeyCode::F11) => Some(HalcyonKeyCode::F11),
                 PhysicalKey::Code(WinitKeyCode::F12) => Some(HalcyonKeyCode::F12),
-                PhysicalKey::Code(WinitKeyCode::ShiftLeft | WinitKeyCode::ShiftRight) => {
-                    Some(HalcyonKeyCode::Shift)
-                }
-                PhysicalKey::Code(WinitKeyCode::ControlLeft | WinitKeyCode::ControlRight) => {
-                    Some(HalcyonKeyCode::Control)
-                }
-                PhysicalKey::Code(WinitKeyCode::AltLeft | WinitKeyCode::AltRight) => {
-                    Some(HalcyonKeyCode::Alt)
-                }
-                PhysicalKey::Code(WinitKeyCode::SuperLeft | WinitKeyCode::SuperRight) => {
-                    Some(HalcyonKeyCode::Meta)
-                }
+                PhysicalKey::Code(WinitKeyCode::ShiftLeft | WinitKeyCode::ShiftRight) => Some(HalcyonKeyCode::Shift),
+                PhysicalKey::Code(WinitKeyCode::ControlLeft | WinitKeyCode::ControlRight) => Some(HalcyonKeyCode::Control),
+                PhysicalKey::Code(WinitKeyCode::AltLeft | WinitKeyCode::AltRight) => Some(HalcyonKeyCode::Alt),
+                PhysicalKey::Code(WinitKeyCode::SuperLeft | WinitKeyCode::SuperRight) => Some(HalcyonKeyCode::Meta),
                 _ => None,
             };
 
@@ -640,9 +583,7 @@ pub(crate) fn convert_window_event_at(
                 // to physical_key mapping if logical_key is non-character
                 // (e.g., dead keys on some platforms).
                 let ch = match &event.logical_key {
-                    winit::keyboard::Key::Character(s) => {
-                        s.chars().next().map(|c| c.to_ascii_lowercase())
-                    }
+                    winit::keyboard::Key::Character(s) => s.chars().next().map(|c| c.to_ascii_lowercase()),
                     _ => None,
                 };
                 ch.filter(|c| c.is_ascii_alphanumeric() || "->=[]\\',./ ".contains(*c))
@@ -656,20 +597,13 @@ pub(crate) fn convert_window_event_at(
             // Step 2: Determine if this is a clipboard shortcut combo —
             // those emit TextInput only (existing carve-out, preserved
             // verbatim so TextField clipboard behavior is unchanged).
-            let is_clipboard_shortcut = if current_modifiers.ctrl
-                || current_modifiers.alt
-                || current_modifiers.meta
-            {
+            let is_clipboard_shortcut = if current_modifiers.ctrl || current_modifiers.alt || current_modifiers.meta {
                 let ch = match &event.logical_key {
                     winit::keyboard::Key::Character(s) => s.chars().next(),
                     _ => None,
                 };
                 let is_cmd = crate::core::text_edit_policy::is_primary_shortcut(current_modifiers);
-                is_cmd
-                    && matches!(
-                        ch,
-                        Some('a' | 'c' | 'v' | 'x' | 'z' | 'y' | 'A' | 'C' | 'V' | 'X' | 'Z' | 'Y')
-                    )
+                is_cmd && matches!(ch, Some('a' | 'c' | 'v' | 'x' | 'z' | 'y' | 'A' | 'C' | 'V' | 'X' | 'Z' | 'Y'))
             } else {
                 false
             };
@@ -967,9 +901,7 @@ pub fn set_control_flow(control_flow: &mut ControlFlow) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        EventLoop, Fullscreen, ModifierKeyTracker, SignalEndpoint, Window, convert_physical_key,
-    };
+    use super::{EventLoop, Fullscreen, ModifierKeyTracker, SignalEndpoint, Window, convert_physical_key};
     use crate::core::event::{Modifiers, PhysicalKeyCode, RawInputEvent, TouchPhase, WindowId};
     use winit::dpi::{LogicalSize, PhysicalPosition};
 
@@ -988,18 +920,12 @@ mod tests {
                 for (scale, expected_pos) in [(2.0, (90.0, 60.0)), (3.0, (60.0, 40.0))] {
                     let native = WindowEvent::Touch(Touch {
                         device_id: DeviceId::dummy(),
-                        phase: native_phase,
-                        location: PhysicalPosition::new(180.0, 120.0),
-                        force: None,
-                        id: contact_id,
+                        phase:     native_phase,
+                        location:  PhysicalPosition::new(180.0, 120.0),
+                        force:     None,
+                        id:        contact_id,
                     });
-                    let events = convert_window_event(
-                        &native,
-                        WindowId(17),
-                        scale,
-                        (999.0, -30.0),
-                        Modifiers::default(),
-                    );
+                    let events = convert_window_event(&native, WindowId(17), scale, (999.0, -30.0), Modifiers::default());
                     assert_eq!(events.len(), 1);
                     let HalcyonEvent::RawInput(RawInputEvent::Touch {
                         window_id,
@@ -1030,18 +956,36 @@ mod tests {
             (NativeTouchPhase::Started, TouchPhase::Started),
             (NativeTouchPhase::Moved, TouchPhase::Moved),
             (NativeTouchPhase::Ended, TouchPhase::Ended),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let time = start + std::time::Duration::from_millis(step as u64 * 20);
             let point = PhysicalPosition::new(402.75, 350.25 - 12.0 * step as f64);
             let raw = convert_window_event_at(
                 &WindowEvent::Touch(Touch {
-                    device_id: DeviceId::dummy(), id: 73, phase: native, force: None, location: point,
+                    device_id: DeviceId::dummy(),
+                    id:        73,
+                    phase:     native,
+                    force:     None,
+                    location:  point,
                 }),
-                WindowId(17), 3.0, (0.0, 0.0), Modifiers::default(), time,
+                WindowId(17),
+                3.0,
+                (0.0, 0.0),
+                Modifiers::default(),
+                time,
             );
-            let [HalcyonEvent::RawInput(RawInputEvent::Touch {
-                window_id, contact_id, phase: actual_phase, pos, time: actual_time,
-            })] = raw.as_slice() else {
+            let [
+                HalcyonEvent::RawInput(RawInputEvent::Touch {
+                    window_id,
+                    contact_id,
+                    phase: actual_phase,
+                    pos,
+                    time: actual_time,
+                }),
+            ] = raw.as_slice()
+            else {
                 panic!("A projected contact must produce exactly one original raw sample");
             };
             assert_eq!((*window_id, *contact_id, *actual_phase, *actual_time), (WindowId(17), 73, phase, time));
@@ -1052,39 +996,22 @@ mod tests {
     #[test]
     fn touch_scroll_platform_logical_coordinates() {
         use super::{HalcyonEvent, convert_window_event};
-        use crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD;
-        use crate::core::math::Point;
+        use crate::core::{input_fusion::DRAG_DISTANCE_THRESHOLD, math::Point};
         use winit::event::{DeviceId, Touch, TouchPhase as NativeTouchPhase, WindowEvent};
 
         for (css_width, dpr) in [(320.0, 2.0), (390.0, 3.0)] {
             let positions = [0.0, 3.0, 4.0].map(|displacement| {
                 let native = WindowEvent::Touch(Touch {
                     device_id: DeviceId::dummy(),
-                    phase: if displacement == 0.0 {
-                        NativeTouchPhase::Started
-                    } else {
-                        NativeTouchPhase::Moved
-                    },
-                    location: PhysicalPosition::new(
-                        css_width * dpr / 2.0,
-                        (80.0 - displacement) * dpr,
-                    ),
-                    force: None,
-                    id: 5,
+                    phase:     if displacement == 0.0 { NativeTouchPhase::Started } else { NativeTouchPhase::Moved },
+                    location:  PhysicalPosition::new(css_width * dpr / 2.0, (80.0 - displacement) * dpr),
+                    force:     None,
+                    id:        5,
                 });
-                let events = convert_window_event(
-                    &native,
-                    WindowId(17),
-                    dpr as f32,
-                    (999.0, 0.0),
-                    Modifiers::default(),
-                );
+                let events = convert_window_event(&native, WindowId(17), dpr as f32, (999.0, 0.0), Modifiers::default());
                 let [
                     HalcyonEvent::RawInput(RawInputEvent::Touch {
-                        window_id,
-                        contact_id,
-                        pos,
-                        ..
+                        window_id, contact_id, pos, ..
                     }),
                 ] = events.as_slice()
                 else {
@@ -1102,20 +1029,13 @@ mod tests {
     #[test]
     fn startup_fullscreen_legacy_creation_attributes_are_windowed() {
         let _: fn(&EventLoop<()>, &str, u32, u32) -> Window = Window::new;
-        let _: fn(&EventLoop<()>, &str, u32, u32, Option<SignalEndpoint>) -> Window =
-            Window::with_endpoint;
+        let _: fn(&EventLoop<()>, &str, u32, u32, Option<SignalEndpoint>) -> Window = Window::with_endpoint;
         let attributes = Window::creation_attributes("Home", 720, 480, false, true);
         assert_eq!(attributes.fullscreen, None);
         assert!(attributes.visible);
         assert_eq!(attributes.title, "Home");
-        assert_eq!(
-            attributes.inner_size,
-            Some(LogicalSize::new(720, 480).into())
-        );
-        assert_eq!(
-            attributes.min_inner_size,
-            Some(LogicalSize::new(64.0, 64.0).into()),
-        );
+        assert_eq!(attributes.inner_size, Some(LogicalSize::new(720, 480).into()));
+        assert_eq!(attributes.min_inner_size, Some(LogicalSize::new(64.0, 64.0).into()),);
         assert!(!attributes.maximized);
         assert!(attributes.decorations);
     }
@@ -1126,14 +1046,8 @@ mod tests {
         assert_eq!(attributes.fullscreen, Some(Fullscreen::Borderless(None)));
         assert!(attributes.visible);
         assert_eq!(attributes.title, "Home");
-        assert_eq!(
-            attributes.inner_size,
-            Some(LogicalSize::new(720, 480).into())
-        );
-        assert_eq!(
-            attributes.min_inner_size,
-            Some(LogicalSize::new(64.0, 64.0).into()),
-        );
+        assert_eq!(attributes.inner_size, Some(LogicalSize::new(720, 480).into()));
+        assert_eq!(attributes.min_inner_size, Some(LogicalSize::new(64.0, 64.0).into()),);
         assert!(!attributes.maximized);
         assert!(attributes.decorations);
     }
@@ -1143,18 +1057,9 @@ mod tests {
         for fullscreen in [false, true] {
             let attributes = Window::creation_attributes("Home", 720, 480, fullscreen, false);
             assert!(!attributes.visible);
-            assert_eq!(
-                attributes.fullscreen,
-                fullscreen.then_some(Fullscreen::Borderless(None)),
-            );
-            assert_eq!(
-                attributes.inner_size,
-                Some(LogicalSize::new(720, 480).into()),
-            );
-            assert_eq!(
-                attributes.min_inner_size,
-                Some(LogicalSize::new(64.0, 64.0).into()),
-            );
+            assert_eq!(attributes.fullscreen, fullscreen.then_some(Fullscreen::Borderless(None)),);
+            assert_eq!(attributes.inner_size, Some(LogicalSize::new(720, 480).into()),);
+            assert_eq!(attributes.min_inner_size, Some(LogicalSize::new(64.0, 64.0).into()),);
         }
     }
 
@@ -1173,10 +1078,7 @@ mod tests {
         ] {
             assert_eq!(convert_physical_key(PhysicalKey::Code(native)), expected);
         }
-        assert_eq!(
-            convert_physical_key(PhysicalKey::Unidentified(NativeKeyCode::Unidentified)),
-            PhysicalKeyCode::Unknown
-        );
+        assert_eq!(convert_physical_key(PhysicalKey::Unidentified(NativeKeyCode::Unidentified)), PhysicalKeyCode::Unknown);
         let mut tracker = ModifierKeyTracker::default();
         assert!(tracker.update_key(PhysicalKeyCode::ControlLeft, true).ctrl);
         assert!(tracker.update_key(PhysicalKeyCode::ControlRight, true).ctrl);
@@ -1194,9 +1096,6 @@ mod tests {
         // An aggregate pre-held modifier does not identify its physical side.
         assert!(tracker.update_key(PhysicalKeyCode::ShiftLeft, false).shift);
         tracker.observe_snapshot(Modifiers::default());
-        assert_eq!(
-            tracker.update_key(PhysicalKeyCode::KeyA, true),
-            Modifiers::default()
-        );
+        assert_eq!(tracker.update_key(PhysicalKeyCode::KeyA, true), Modifiers::default());
     }
 }

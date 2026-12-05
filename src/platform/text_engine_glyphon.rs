@@ -1,19 +1,24 @@
-use crate::core::math::Point;
-use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
-use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
-use crate::platform::font_loader::load_inter_font;
-use crate::renderer::glyph_atlas::GlyphMetrics;
-use glyphon::fontdb;
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
-use std::collections::{HashMap, VecDeque};
-use std::hash::{Hash, Hasher};
+use crate::{
+    core::{
+        math::Point,
+        paint::{Color, PaintSink, TextBackgroundSpan},
+        text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics},
+    },
+    platform::font_loader::load_inter_font,
+    renderer::glyph_atlas::GlyphMetrics,
+};
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, fontdb};
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::{Hash, Hasher},
+};
 
 const SHAPE_CACHE_CAPACITY: usize = 4096;
 
 /// Key for shape cache lookups
 #[derive(Clone)]
 struct ShapeKey {
-    text: String,
+    text:           String,
     font_size_bits: u32, // f32 bits for exact comparison
 }
 
@@ -35,7 +40,7 @@ impl Hash for ShapeKey {
 impl ShapeKey {
     fn new(text: &str, font_size: f32) -> Self {
         Self {
-            text: text.to_string(),
+            text:           text.to_string(),
             font_size_bits: font_size.to_bits(),
         }
     }
@@ -43,7 +48,7 @@ impl ShapeKey {
 
 /// Cached shaping result
 struct ShapeCacheEntry {
-    run: GlyphRun,
+    run:     GlyphRun,
     metrics: TextMetrics,
 }
 
@@ -52,14 +57,14 @@ struct ShapeCacheEntry {
 /// measure() and metrics() are derived from the same shaping pipeline.
 /// draw() uses top-left origin; baseline may be introduced in future SPEC.
 pub struct GlyphonTextEngine {
-    font_system: FontSystem,
-    swash_cache: SwashCache,
-    shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
-    shape_cache_order: VecDeque<ShapeKey>,
+    font_system:        FontSystem,
+    swash_cache:        SwashCache,
+    shape_cache:        HashMap<ShapeKey, ShapeCacheEntry>,
+    shape_cache_order:  VecDeque<ShapeKey>,
     /// Cached font metrics (ascent, descent, line_gap) per font_size
     font_metrics_cache: HashMap<u32, TextMetrics>,
     /// Cached raw font data for metric extraction
-    font_data: Option<Vec<u8>>,
+    font_data:          Option<Vec<u8>>,
 }
 
 impl GlyphonTextEngine {
@@ -173,27 +178,13 @@ impl GlyphonTextEngine {
     ///
     /// IMPORTANT: font_id must be the exact font ID from glyphon's shaping step
     /// to ensure we rasterize the same glyph that was shaped.
-    pub fn rasterize_glyph(
-        &mut self,
-        glyph_id: u32,
-        font_id: fontdb::ID,
-        font_size: f32,
-        scale_factor: f32,
-    ) -> Option<(Vec<u8>, GlyphMetrics)> {
+    pub fn rasterize_glyph(&mut self, glyph_id: u32, font_id: fontdb::ID, font_size: f32, scale_factor: f32) -> Option<(Vec<u8>, GlyphMetrics)> {
         // Build cache key for swash using the font_id from glyphon shaping
         let physical_size = font_size * scale_factor;
-        let (cache_key, _, _) = glyphon::CacheKey::new(
-            font_id,
-            glyph_id as u16,
-            physical_size,
-            (0.0, 0.0),
-            glyphon::cosmic_text::CacheKeyFlags::empty(),
-        );
+        let (cache_key, _, _) = glyphon::CacheKey::new(font_id, glyph_id as u16, physical_size, (0.0, 0.0), glyphon::cosmic_text::CacheKeyFlags::empty());
 
         // Rasterize using swash cache
-        let image = self
-            .swash_cache
-            .get_image_uncached(&mut self.font_system, cache_key)?;
+        let image = self.swash_cache.get_image_uncached(&mut self.font_system, cache_key)?;
 
         // Convert SwashContent to R8 format
         let (width, height) = (image.placement.width as u32, image.placement.height as u32);
@@ -238,9 +229,7 @@ impl GlyphonTextEngine {
                 let units_per_em = face.units_per_em() as f32;
                 let scale = physical_size / units_per_em;
                 let glyph = ttf_parser::GlyphId(glyph_id as u16);
-                face.glyph_hor_advance(glyph)
-                    .map(|a| a as f32 * scale)
-                    .unwrap_or(physical_size * 0.5)
+                face.glyph_hor_advance(glyph).map(|a| a as f32 * scale).unwrap_or(physical_size * 0.5)
             } else {
                 physical_size * 0.5
             }
@@ -258,18 +247,10 @@ impl GlyphonTextEngine {
                 let gap = face.line_gap() as f32 * scale;
                 (asc, desc, asc - desc + gap)
             } else {
-                (
-                    physical_size * 0.8,
-                    physical_size * -0.2,
-                    physical_size * 1.25,
-                )
+                (physical_size * 0.8, physical_size * -0.2, physical_size * 1.25)
             }
         } else {
-            (
-                physical_size * 0.8,
-                physical_size * -0.2,
-                physical_size * 1.25,
-            )
+            (physical_size * 0.8, physical_size * -0.2, physical_size * 1.25)
         };
 
         let metrics = GlyphMetrics {
@@ -315,9 +296,9 @@ impl GlyphonTextEngine {
 
             for glyph in run.glyphs.iter() {
                 glyphs.push(Glyph {
-                    id: glyph.glyph_id as u32,
-                    x: glyph.x,
-                    y: glyph.y,
+                    id:      glyph.glyph_id as u32,
+                    x:       glyph.x,
+                    y:       glyph.y,
                     advance: glyph.w,
                 });
             }
@@ -349,7 +330,7 @@ impl GlyphonTextEngine {
         };
 
         let entry = ShapeCacheEntry {
-            run: run.clone(),
+            run:     run.clone(),
             metrics: font_metrics,
         };
         self.insert_cache_entry(key, entry);
@@ -392,15 +373,7 @@ impl TextEngine for GlyphonTextEngine {
         run
     }
 
-    fn draw(
-        &mut self,
-        run: &GlyphRun,
-        x: f32,
-        y: f32,
-        color: Color,
-        z_index: crate::core::paint::ZIndex,
-        sink: &mut dyn PaintSink,
-    ) {
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, z_index: crate::core::paint::ZIndex, sink: &mut dyn PaintSink) {
         sink.push_text_with_backgrounds(run, x, y, color, Vec::new(), z_index, None);
     }
 
@@ -443,15 +416,7 @@ mod tests {
         assert_single_text_z(plain, 37);
 
         let mut with_backgrounds = SceneBuilder::new();
-        engine.draw_with_backgrounds(
-            &run,
-            0.0,
-            0.0,
-            Color::WHITE,
-            Vec::new(),
-            41,
-            &mut with_backgrounds,
-        );
+        engine.draw_with_backgrounds(&run, 0.0, 0.0, Color::WHITE, Vec::new(), 41, &mut with_backgrounds);
         assert_single_text_z(with_backgrounds, 41);
     }
 }

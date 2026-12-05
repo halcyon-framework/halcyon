@@ -5,9 +5,11 @@
 
 pub(crate) mod authority_probe_demo;
 
-use crate::core::paint::Color;
-use crate::core::scene::{SceneNode, TextBackgroundSpan};
-use crate::core::theme::Theme;
+use crate::core::{
+    paint::Color,
+    scene::{SceneNode, TextBackgroundSpan},
+    theme::Theme,
+};
 
 pub(crate) fn text_selection_palette_cases() -> [(Theme, Color); 6] {
     let mut muted = Theme::light();
@@ -51,14 +53,8 @@ pub(crate) fn assert_painted_text_backgrounds(nodes: &[SceneNode], text: &str, e
     collect(nodes, text, &mut backgrounds);
     let actual: Vec<_> = backgrounds.iter().map(|span| span.color).collect();
     let expected: Vec<_> = expected.iter().copied().map(crate::core::scene::Color::from).collect();
-    assert_eq!(
-        actual, expected,
-        "text background colors for {text:?}",
-    );
-    assert!(
-        backgrounds.iter().all(|span| span.width > 0.0 && span.height > 0.0),
-        "each background must cover part of the text run for {text:?}",
-    );
+    assert_eq!(actual, expected, "text background colors for {text:?}",);
+    assert!(backgrounds.iter().all(|span| span.width > 0.0 && span.height > 0.0), "each background must cover part of the text run for {text:?}",);
 }
 
 #[cfg(target_os = "macos")]
@@ -73,34 +69,12 @@ pub(crate) fn markdown_fonts() -> Vec<crate::platform::font_manager::FontAsset> 
         ("Arial Italic.ttf", "Arial", FontWeight::Regular, true),
         ("Arial Bold Italic.ttf", "Arial", FontWeight::Bold, true),
         ("Courier New.ttf", "Courier New", FontWeight::Regular, false),
-        (
-            "Courier New Bold.ttf",
-            "Courier New",
-            FontWeight::Bold,
-            false,
-        ),
-        (
-            "Courier New Italic.ttf",
-            "Courier New",
-            FontWeight::Regular,
-            true,
-        ),
-        (
-            "Courier New Bold Italic.ttf",
-            "Courier New",
-            FontWeight::Bold,
-            true,
-        ),
-        (
-            "Arial Unicode.ttf",
-            "Arial Unicode MS",
-            FontWeight::Regular,
-            false,
-        ),
+        ("Courier New Bold.ttf", "Courier New", FontWeight::Bold, false),
+        ("Courier New Italic.ttf", "Courier New", FontWeight::Regular, true),
+        ("Courier New Bold Italic.ttf", "Courier New", FontWeight::Bold, true),
+        ("Arial Unicode.ttf", "Arial Unicode MS", FontWeight::Regular, false),
     ] {
-        let id = manager
-            .load_font_file(&format!("/System/Library/Fonts/Supplemental/{file}"))
-            .unwrap();
+        let id = manager.load_font_file(&format!("/System/Library/Fonts/Supplemental/{file}")).unwrap();
         let face = manager.get_face(id).unwrap();
         let parsed = ttf_parser::Face::parse(&face.data, 0).unwrap();
         let actual_family = parsed
@@ -109,19 +83,12 @@ pub(crate) fn markdown_fonts() -> Vec<crate::platform::font_manager::FontAsset> 
             .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
             .find_map(|n| n.to_string())
             .expect("actual Unicode family metadata");
-        assert_eq!(
-            (
-                actual_family.as_str(),
-                FontWeight::from_value(parsed.weight().to_number()),
-                parsed.is_italic()
-            ),
-            (family, weight, italic)
-        );
+        assert_eq!((actual_family.as_str(), FontWeight::from_value(parsed.weight().to_number()), parsed.is_italic()), (family, weight, italic));
         assets.push(FontAsset {
             family_name: actual_family,
-            weight: face.weight,
-            italic: face.italic,
-            data: face.data.clone(),
+            weight:      face.weight,
+            italic:      face.italic,
+            data:        face.data.clone(),
         });
     }
     assets

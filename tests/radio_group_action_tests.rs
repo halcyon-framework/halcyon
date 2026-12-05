@@ -1,20 +1,25 @@
 // SPEC-HAL-130/131 Stage 4: RadioGroup Action Emission Tests
 // Tests for action emission on selection delta only.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use halcyon::core::event::KeyboardAuthorityMode;
-use halcyon::core::layout::Constraints;
-use halcyon::core::math::RectF;
-use halcyon::core::rect_authority::PaintAuthorityGuard;
-use halcyon::core::scene::SceneBuilder;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
-use halcyon::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
+use halcyon::{
+    core::{
+        event::KeyboardAuthorityMode,
+        layout::Constraints,
+        math::RectF,
+        rect_authority::PaintAuthorityGuard,
+        scene::SceneBuilder,
+        theme::Theme,
+        widget::{LayoutContext, PaintContext, Widget},
+        widget_tree::WidgetTree,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{
+        radio_group::{RadioGroupEvent, RadioId},
+        radio_group_widget::{RadioGroup, RadioGroupId},
+    },
+};
 
 // ============================================================================
 // Test Helpers
@@ -59,8 +64,8 @@ fn run_layout(group: &mut RadioGroup) {
     let mut text_engine = FontManagerTextEngine::new();
 
     let constraints = Constraints {
-        min_width: 0.0,
-        max_width: 100.0,
+        min_width:  0.0,
+        max_width:  100.0,
         min_height: 0.0,
         max_height: 200.0,
     };
@@ -120,11 +125,7 @@ fn reselect_same_member_emits_nothing() {
 
     // Re-select member 1 (no change)
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(1)));
-    assert_eq!(
-        capture.count(),
-        1,
-        "Re-selecting same member should not emit"
-    );
+    assert_eq!(capture.count(), 1, "Re-selecting same member should not emit");
 }
 
 #[test]
@@ -139,11 +140,7 @@ fn activate_same_member_emits_nothing() {
 
     // Activate member 1 (no change)
     group.on_semantic_event(RadioGroupEvent::Activate(RadioId(1)));
-    assert_eq!(
-        capture.count(),
-        1,
-        "Activating already-selected member should not emit"
-    );
+    assert_eq!(capture.count(), 1, "Activating already-selected member should not emit");
 }
 
 // ============================================================================
@@ -175,11 +172,7 @@ fn activate_different_member_emits_action() {
 
     // Activate member 3 (changes selection)
     group.on_semantic_event(RadioGroupEvent::Activate(RadioId(3)));
-    assert_eq!(
-        capture.count(),
-        2,
-        "Activating different member should emit"
-    );
+    assert_eq!(capture.count(), 2, "Activating different member should emit");
     assert_eq!(capture.last(), Some((RadioGroupId(1), Some(RadioId(3)))));
 }
 
@@ -252,16 +245,8 @@ fn disabled_group_emits_nothing_on_select() {
 
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(1)));
 
-    assert_eq!(
-        capture.count(),
-        0,
-        "Disabled group should not emit on Select"
-    );
-    assert_eq!(
-        group.selected(),
-        None,
-        "Selection should not change when disabled"
-    );
+    assert_eq!(capture.count(), 0, "Disabled group should not emit on Select");
+    assert_eq!(group.selected(), None, "Selection should not change when disabled");
 }
 
 #[test]
@@ -273,11 +258,7 @@ fn disabled_group_emits_nothing_on_activate() {
 
     group.on_semantic_event(RadioGroupEvent::Activate(RadioId(1)));
 
-    assert_eq!(
-        capture.count(),
-        0,
-        "Disabled group should not emit on Activate"
-    );
+    assert_eq!(capture.count(), 0, "Disabled group should not emit on Activate");
 }
 
 // ============================================================================
@@ -301,8 +282,7 @@ fn paint_emits_nothing() {
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
     let timeline = halcyon::core::animation::Timeline::new();
-    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
-        std::collections::HashMap::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> = std::collections::HashMap::new();
     let mut overlay_hit_regions = Vec::new();
     let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
@@ -340,11 +320,7 @@ fn group_id_passed_in_callback() {
 
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(1)));
 
-    assert_eq!(
-        capture.last().map(|(gid, _)| gid),
-        Some(RadioGroupId(999)),
-        "Group ID should be passed correctly"
-    );
+    assert_eq!(capture.last().map(|(gid, _)| gid), Some(RadioGroupId(999)), "Group ID should be passed correctly");
 }
 
 #[test]

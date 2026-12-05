@@ -1,13 +1,14 @@
-use crate::core::event::{
-    Event, EventPhase, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType},
+        layout::Constraints,
+        widget::{EventContext, LayoutContext, Widget},
+        widget_tree::WidgetTree,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::TreeWidgetId,
+    widgets::checkbox::Checkbox,
 };
-use crate::core::layout::Constraints;
-use crate::core::widget::{EventContext, LayoutContext, Widget};
-use crate::core::widget_tree::WidgetTree;
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::checkbox::Checkbox;
 
 fn pointer_event(kind: PointerEventKind) -> Event {
     Event::Pointer(PointerEvent {
@@ -28,8 +29,8 @@ fn layout_checkbox(checkbox: &mut Checkbox, tree: &mut WidgetTree) {
     checkbox.layout(
         &mut cx,
         Constraints {
-            min_width: 0.0,
-            max_width: 100.0,
+            min_width:  0.0,
+            max_width:  100.0,
             min_height: 0.0,
             max_height: 32.0,
         },
@@ -38,17 +39,7 @@ fn layout_checkbox(checkbox: &mut Checkbox, tree: &mut WidgetTree) {
 }
 
 fn event_context(tree: &mut WidgetTree) -> EventContext<'_> {
-    EventContext::new(
-        TreeWidgetId::from_raw(1),
-        tree as *mut WidgetTree,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    )
+    EventContext::new(TreeWidgetId::from_raw(1), tree as *mut WidgetTree, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation)
 }
 
 #[test]
@@ -58,12 +49,7 @@ fn checkbox_pointer_down_previews_unchecked_target_without_toggling_state() {
     layout_checkbox(&mut checkbox, &mut tree);
 
     let mut cx = event_context(&mut tree);
-    assert!(Widget::handle_event(
-        &mut checkbox,
-        &mut cx,
-        &pointer_event(PointerEventKind::Down),
-        EventPhase::Target,
-    ));
+    assert!(Widget::handle_event(&mut checkbox, &mut cx, &pointer_event(PointerEventKind::Down), EventPhase::Target,));
 
     assert!(!checkbox.is_checked());
     assert_eq!(checkbox.check_visual_progress_for_test(), 1.0);
@@ -76,12 +62,7 @@ fn checkbox_pointer_down_previews_checked_target_without_toggling_state() {
     layout_checkbox(&mut checkbox, &mut tree);
 
     let mut cx = event_context(&mut tree);
-    assert!(Widget::handle_event(
-        &mut checkbox,
-        &mut cx,
-        &pointer_event(PointerEventKind::Down),
-        EventPhase::Target,
-    ));
+    assert!(Widget::handle_event(&mut checkbox, &mut cx, &pointer_event(PointerEventKind::Down), EventPhase::Target,));
 
     assert!(checkbox.is_checked());
     assert_eq!(checkbox.check_visual_progress_for_test(), 0.0);
@@ -95,21 +76,11 @@ fn checkbox_pointer_up_updates_visual_after_real_toggle() {
 
     {
         let mut cx = event_context(&mut tree);
-        assert!(Widget::handle_event(
-            &mut checkbox,
-            &mut cx,
-            &pointer_event(PointerEventKind::Down),
-            EventPhase::Target,
-        ));
+        assert!(Widget::handle_event(&mut checkbox, &mut cx, &pointer_event(PointerEventKind::Down), EventPhase::Target,));
     }
 
     let mut cx = event_context(&mut tree);
-    assert!(Widget::handle_event(
-        &mut checkbox,
-        &mut cx,
-        &pointer_event(PointerEventKind::Up),
-        EventPhase::Target,
-    ));
+    assert!(Widget::handle_event(&mut checkbox, &mut cx, &pointer_event(PointerEventKind::Up), EventPhase::Target,));
 
     assert!(checkbox.is_checked());
     assert_eq!(checkbox.check_visual_progress_for_test(), 1.0);
@@ -129,12 +100,7 @@ fn checkbox_hover_visual_stays_pinned_during_active_press() {
 
     {
         let mut cx = event_context(&mut tree);
-        assert!(Widget::handle_event(
-            &mut checkbox,
-            &mut cx,
-            &pointer_event(PointerEventKind::Down),
-            EventPhase::Target,
-        ));
+        assert!(Widget::handle_event(&mut checkbox, &mut cx, &pointer_event(PointerEventKind::Down), EventPhase::Target,));
     }
 
     let mut cx = event_context(&mut tree);
@@ -153,12 +119,7 @@ fn checkbox_pointer_up_outside_restores_visual_preview_without_toggling_state() 
 
     {
         let mut cx = event_context(&mut tree);
-        assert!(Widget::handle_event(
-            &mut checkbox,
-            &mut cx,
-            &pointer_event(PointerEventKind::Down),
-            EventPhase::Target,
-        ));
+        assert!(Widget::handle_event(&mut checkbox, &mut cx, &pointer_event(PointerEventKind::Down), EventPhase::Target,));
     }
     assert_eq!(checkbox.check_visual_progress_for_test(), 1.0);
 
@@ -168,12 +129,7 @@ fn checkbox_pointer_up_outside_restores_visual_preview_without_toggling_state() 
     }
 
     let mut cx = event_context(&mut tree);
-    assert!(Widget::handle_event(
-        &mut checkbox,
-        &mut cx,
-        &up_outside,
-        EventPhase::Target,
-    ));
+    assert!(Widget::handle_event(&mut checkbox, &mut cx, &up_outside, EventPhase::Target,));
 
     assert!(!checkbox.is_checked());
     assert_eq!(checkbox.check_visual_progress_for_test(), 0.0);

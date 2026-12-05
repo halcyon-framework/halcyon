@@ -1,55 +1,49 @@
-use super::window_views::*;
-use super::*;
-use crate::core::composition::{flex, widget};
-use crate::core::event::{InteractionDomainId, InteractionDomains};
-use crate::core::frame_projection_binding_registry::{
-    FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry,
-    ScreenHostProjectionKey,
+use super::{window_views::*, *};
+use crate::{
+    core::{
+        composition::{flex, widget},
+        event::{InteractionDomainId, InteractionDomains},
+        frame_projection_binding_registry::{FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry, ScreenHostProjectionKey},
+        navigation_application::NavigationApplicationCoordinator,
+        navigation_orchestrator::NavigationRootRegistry,
+        overlay_domain_coordinator::OverlayDomainCoordinator,
+        widget_tree::WidgetHandle,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::actions::{
+        ActionClaim, ActionDefinition, ActionExposure, ActionFacts, ActionId, ActionKey, ActionOutcome, ActionRequest, ActionSubject, ActionTarget,
+    },
+    widgets::{button::Button, flex::Flex, label::Label},
 };
-use crate::core::navigation_application::NavigationApplicationCoordinator;
-use crate::core::navigation_orchestrator::NavigationRootRegistry;
-use crate::core::overlay_domain_coordinator::OverlayDomainCoordinator;
-use crate::core::widget_tree::WidgetHandle;
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::actions::{
-    ActionClaim, ActionDefinition, ActionExposure, ActionFacts, ActionId, ActionKey, ActionOutcome,
-    ActionRequest, ActionSubject, ActionTarget,
-};
-use crate::widgets::{button::Button, flex::Flex, label::Label};
 
 const COMMAND: ActionKey<()> = ActionKey::unit(ActionId(7991));
-const DEFINITIONS: &[ActionDefinition] = &[COMMAND.definition(
-    "window-test.command",
-    "Command",
-    "Owner-qualified command",
-    "Tests",
-)];
+const DEFINITIONS: &[ActionDefinition] = &[COMMAND.definition("window-test.command", "Command", "Owner-qualified command", "Tests")];
 
 #[derive(Default)]
 struct State {
-    entered: u32,
-    left: u32,
-    dropped: u32,
-    leave_command: Option<Box<dyn Screen>>,
-    updated: u32,
-    executed: u32,
-    window: Option<WindowViewHandle>,
-    label: Option<WidgetHandle<Label>>,
-    button: Option<WidgetHandle<Button>>,
-    request: Option<(WindowOptions, Box<dyn Screen>)>,
-    accepted: Option<WindowViewHandle>,
-    refusal: Option<WindowOpenErrorKind>,
-    returned: Option<(WindowOptions, Box<dyn Screen>)>,
-    operation: Option<ContextOperation>,
-    defer: bool,
-    continuation: Option<crate::runtime::actions::ActionContinuation>,
-    answer: Option<crate::runtime::actions::ActionContinuation>,
+    entered:         u32,
+    left:            u32,
+    dropped:         u32,
+    leave_command:   Option<Box<dyn Screen>>,
+    updated:         u32,
+    executed:        u32,
+    window:          Option<WindowViewHandle>,
+    label:           Option<WidgetHandle<Label>>,
+    button:          Option<WidgetHandle<Button>>,
+    request:         Option<(WindowOptions, Box<dyn Screen>)>,
+    accepted:        Option<WindowViewHandle>,
+    refusal:         Option<WindowOpenErrorKind>,
+    returned:        Option<(WindowOptions, Box<dyn Screen>)>,
+    operation:       Option<ContextOperation>,
+    defer:           bool,
+    continuation:    Option<crate::runtime::actions::ActionContinuation>,
+    answer:          Option<crate::runtime::actions::ActionContinuation>,
     accepted_answer: Option<bool>,
-    completed: u32,
+    completed:       u32,
     startup_failure: bool,
     startup_pending: bool,
     startup_signals: u32,
-    rebuild: bool,
+    rebuild:         bool,
 }
 
 enum ContextOperation {
@@ -62,7 +56,7 @@ enum ContextOperation {
 }
 
 struct Owner {
-    name: &'static str,
+    name:  &'static str,
     state: Rc<RefCell<State>>,
 }
 impl Drop for Owner {
@@ -73,13 +67,7 @@ impl Drop for Owner {
 impl Owner {
     fn new(name: &'static str) -> (Self, Rc<RefCell<State>>) {
         let state = Rc::new(RefCell::new(State::default()));
-        (
-            Self {
-                name,
-                state: state.clone(),
-            },
-            state,
-        )
+        (Self { name, state: state.clone() }, state)
     }
 }
 impl Screen for Owner {
@@ -90,15 +78,9 @@ impl Screen for Owner {
             Ok(!self.state.borrow().startup_pending)
         }
     }
-    fn handle_signal(
-        &mut self,
-        signal: &crate::core::signal_bus::SignalEnvelope,
-        _: &mut ScreenContext<'_>,
-    ) -> bool {
+    fn handle_signal(&mut self, signal: &crate::core::signal_bus::SignalEnvelope, _: &mut ScreenContext<'_>) -> bool {
         let mut state = self.state.borrow_mut();
-        if state.startup_pending
-            && signal.payload == crate::core::signal_bus::SignalPayload::SettingsChanged
-        {
+        if state.startup_pending && signal.payload == crate::core::signal_bus::SignalPayload::SettingsChanged {
             state.startup_pending = false;
             state.startup_signals += 1;
             true
@@ -123,20 +105,11 @@ impl Screen for Owner {
     }
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let (label, button) = cx
-            .mount(flex(
-                Flex::column(),
-                (
-                    widget(Label::new(self.name)).capture(),
-                    widget(Button::with_text("Command")).capture(),
-                ),
-            ))
+            .mount(flex(Flex::column(), (widget(Label::new(self.name)).capture(), widget(Button::with_text("Command")).capture())))
             .unwrap();
         let node = cx.tree.resolve_widget(&button).unwrap();
-        cx.bind_action_button(
-            node,
-            ActionExposure::new(COMMAND.request(()), ActionTarget::contextual()),
-        )
-        .unwrap();
+        cx.bind_action_button(node, ActionExposure::new(COMMAND.request(()), ActionTarget::contextual()))
+            .unwrap();
         let mut state = self.state.borrow_mut();
         state.label = Some(label);
         state.button = Some(button);
@@ -160,8 +133,7 @@ impl Screen for Owner {
         }
         let answer = self.state.borrow_mut().answer.take();
         if let Some(answer) = answer {
-            self.state.borrow_mut().accepted_answer =
-                Some(cx.settle_action_confirmation(answer, true));
+            self.state.borrow_mut().accepted_answer = Some(cx.settle_action_confirmation(answer, true));
         }
         let request = self.state.borrow_mut().request.take();
         if let Some((options, screen)) = request {
@@ -177,11 +149,7 @@ impl Screen for Owner {
     fn action_definitions(&self) -> &[ActionDefinition] {
         DEFINITIONS
     }
-    fn evaluate_action(
-        &self,
-        request: &ActionRequest,
-        subject: Option<&ActionSubject>,
-    ) -> ActionClaim {
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
         if COMMAND.arguments(request).is_none() {
             return ActionClaim::Absent;
         }
@@ -191,36 +159,20 @@ impl Screen for Owner {
         }
         ActionClaim::present(actual, ActionFacts::enabled())
     }
-    fn execute_action(
-        &mut self,
-        cx: &mut ScreenContext<'_>,
-        _: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionOutcome {
+    fn execute_action(&mut self, cx: &mut ScreenContext<'_>, _: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         assert_eq!(subject, &ActionSubject::new(self.name));
         if self.state.borrow().defer {
-            let token = cx
-                .defer_current_action()
-                .expect("actual admitted command can defer");
+            let token = cx.defer_current_action().expect("actual admitted command can defer");
             self.state.borrow_mut().continuation = Some(token);
             return ActionOutcome::Deferred(token);
         }
         self.state.borrow_mut().executed += 1;
         ActionOutcome::Handled
     }
-    fn evaluate_action_confirmation(
-        &self,
-        request: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionClaim {
+    fn evaluate_action_confirmation(&self, request: &ActionRequest, subject: &ActionSubject) -> ActionClaim {
         self.evaluate_action(request, Some(subject))
     }
-    fn complete_action(
-        &mut self,
-        _: &mut ScreenContext<'_>,
-        _: &ActionRequest,
-        _: &ActionSubject,
-    ) -> ActionOutcome {
+    fn complete_action(&mut self, _: &mut ScreenContext<'_>, _: &ActionRequest, _: &ActionSubject) -> ActionOutcome {
         self.state.borrow_mut().completed += 1;
         ActionOutcome::Handled
     }
@@ -235,16 +187,16 @@ impl Screen for Owner {
 /// Engine-owner fixture: actual topology, mounts, lifecycle, domains and
 /// projection registry. It does not create or claim an OS window/presentation.
 struct Owners {
-    root: AppRoot,
-    tree: WidgetTree,
-    topology: NodeId,
-    primary: NodeId,
-    domains: InteractionDomains,
+    root:        AppRoot,
+    tree:        WidgetTree,
+    topology:    NodeId,
+    primary:     NodeId,
+    domains:     InteractionDomains,
     coordinator: NavigationApplicationCoordinator,
-    registry: NavigationRootRegistry,
-    bindings: FrameProjectionBindingRegistry,
-    compositor: Compositor,
-    a: Rc<RefCell<State>>,
+    registry:    NavigationRootRegistry,
+    bindings:    FrameProjectionBindingRegistry,
+    compositor:  Compositor,
+    a:           Rc<RefCell<State>>,
 }
 impl Owners {
     fn new() -> Self {
@@ -263,9 +215,7 @@ impl Owners {
         root.index_screen_actions();
         let domains = InteractionDomains::new();
         let overlay = OverlayDomainCoordinator::new().unwrap();
-        overlay
-            .register_domain(&domains, InteractionDomainId::PRIMARY)
-            .unwrap();
+        overlay.register_domain(&domains, InteractionDomainId::PRIMARY).unwrap();
         let coordinator = NavigationApplicationCoordinator::new(overlay.clone());
         coordinator
             .navigation_domains()
@@ -299,36 +249,16 @@ impl Owners {
         let life = self.root.context.window_views.lifecycle.clone();
         assert!(life.borrow_mut().register_window(window));
         assert!(life.borrow_mut().register_domain(domain));
-        let host = self
-            .tree
-            .add_child(self.topology, Box::new(ScreenHost::new()), None, 0);
-        self.tree
-            .observe_host_allocation(host, Constraints::tight(Size::new(420.0, 230.0)), 2.0);
-        self.root
-            .add_window_composition(window, domain, host, &self.tree);
-        self.coordinator
-            .overlay_domains()
-            .register_domain(&self.domains, domain)
-            .unwrap();
-        self.coordinator
-            .navigation_domains()
-            .register_domain(&self.domains, domain)
-            .unwrap();
-        let guard = self
-            .coordinator
-            .overlay_domains()
-            .begin_domain_transition(domain)
-            .unwrap();
+        let host = self.tree.add_child(self.topology, Box::new(ScreenHost::new()), None, 0);
+        self.tree.observe_host_allocation(host, Constraints::tight(Size::new(420.0, 230.0)), 2.0);
+        self.root.add_window_composition(window, domain, host, &self.tree);
+        self.coordinator.overlay_domains().register_domain(&self.domains, domain).unwrap();
+        self.coordinator.navigation_domains().register_domain(&self.domains, domain).unwrap();
+        let guard = self.coordinator.overlay_domains().begin_domain_transition(domain).unwrap();
         self.bindings
             .install_or_replace(
-                FrameProjectionAuthorityAccess::new(
-                    &self.domains,
-                    self.coordinator.overlay_domains(),
-                    &crate::core::focus_authority::FocusResolver::new(),
-                ),
-                self.root
-                    .projection_window_access(window, &self.compositor, &mut self.tree)
-                    .unwrap(),
+                FrameProjectionAuthorityAccess::new(&self.domains, self.coordinator.overlay_domains(), &crate::core::focus_authority::FocusResolver::new()),
+                self.root.projection_window_access(window, &self.compositor, &mut self.tree).unwrap(),
                 ScreenHostProjectionKey::new(window, host),
                 FrameProjectionBinding::new(domain, Vec::new()),
                 &guard,
@@ -361,26 +291,13 @@ fn window_attachment_tests_native_context_boxed_queue_preserves_origin_and_no_ea
     assert_eq!(b.status(), WindowViewStatus::Queued);
     assert_eq!(state.borrow().entered, 0);
     assert!(state.borrow().label.is_none());
-    assert_eq!(
-        owners.a.borrow().window.as_ref().unwrap().window_id(),
-        WindowId::PRIMARY
-    );
+    assert_eq!(owners.a.borrow().window.as_ref().unwrap().window_id(), WindowId::PRIMARY);
     let (_, host, _) = owners.attach();
     assert_eq!(state.borrow().window.as_ref().unwrap(), &b);
     assert_eq!(state.borrow().entered, 1);
     assert_ne!(host, owners.primary);
     assert!(owners.tree.resolve_widget(&a_handle).is_ok());
-    assert_eq!(
-        owners
-            .root
-            .context
-            .window_views
-            .lifecycle
-            .borrow()
-            .alive_windows()
-            .count(),
-        2
-    );
+    assert_eq!(owners.root.context.window_views.lifecycle.borrow().alive_windows().count(), 2);
     assert_eq!(owners.tree.root, Some(owners.topology));
 }
 
@@ -391,55 +308,31 @@ fn window_attachment_tests_immediate_refusal_is_non_debug_owned_and_nonmutating(
     let (screen, state) = Owner::new("refused");
     owners.a.borrow_mut().request = Some((WindowOptions::new("invalid", 0, 230), Box::new(screen)));
     owners.root.flush_pending_actions_all(&mut owners.tree);
-    assert_eq!(
-        owners.a.borrow().refusal,
-        Some(WindowOpenErrorKind::InvalidSize)
-    );
+    assert_eq!(owners.a.borrow().refusal, Some(WindowOpenErrorKind::InvalidSize));
     assert!(owners.a.borrow().returned.is_some());
     assert_eq!(state.borrow().entered, 0);
     assert_eq!(owners.root.context.next_runtime_window_id, before);
     assert!(owners.root.context.window_views.opens.is_empty());
     owners.root.context.next_runtime_window_id = u64::MAX;
     let (screen, _) = Owner::new("exhausted");
-    owners.a.borrow_mut().request =
-        Some((WindowOptions::new("exhausted", 100, 100), Box::new(screen)));
+    owners.a.borrow_mut().request = Some((WindowOptions::new("exhausted", 100, 100), Box::new(screen)));
     owners.root.flush_pending_actions_all(&mut owners.tree);
-    assert_eq!(
-        owners.a.borrow().refusal,
-        Some(WindowOpenErrorKind::IdentityExhausted)
-    );
+    assert_eq!(owners.a.borrow().refusal, Some(WindowOpenErrorKind::IdentityExhausted));
     assert!(owners.root.context.window_views.opens.is_empty());
     let mut screens = ScreenStack::new();
     let mut modals = ModalStack::new();
     let mut cx = ScreenContext::new(&mut owners.root.context, &mut screens, &mut modals, None);
     let (screen, _) = Owner::new("unbound");
-    assert_eq!(
-        cx.open_window(WindowOptions::new("unbound", 100, 100), screen)
-            .unwrap_err()
-            .kind(),
-        WindowOpenErrorKind::UnboundContext
-    );
+    assert_eq!(cx.open_window(WindowOptions::new("unbound", 100, 100), screen).unwrap_err().kind(), WindowOpenErrorKind::UnboundContext);
 }
 
 #[test]
-fn window_attachment_tests_parent_entry_retirement_is_not_retargeted_and_handle_drop_does_not_cancel()
- {
+fn window_attachment_tests_parent_entry_retirement_is_not_retargeted_and_handle_drop_does_not_cancel() {
     let mut owners = Owners::new();
     let (handle, state) = owners.queue("B");
     let id = handle.window_id();
     drop(handle);
-    assert_eq!(
-        owners
-            .root
-            .context
-            .window_views
-            .opens
-            .front()
-            .unwrap()
-            .handle
-            .window_id(),
-        id
-    );
+    assert_eq!(owners.root.context.window_views.opens.front().unwrap().handle.window_id(), id);
     assert_eq!(state.borrow().entered, 0);
     let (replacement, _) = Owner::new("replacement");
     owners.root.replace_screen(Box::new(replacement));
@@ -447,19 +340,9 @@ fn window_attachment_tests_parent_entry_retirement_is_not_retargeted_and_handle_
     assert!(!owners.root.window_origin_is_live(&request.origin));
     assert_eq!(state.borrow().entered, 0);
     assert!(take_window_open_request(&mut owners.root).is_none());
-    assert_eq!(
-        state.borrow().dropped,
-        1,
-        "actual queued Screen payload retires before physical admission"
-    );
+    assert_eq!(state.borrow().dropped, 1, "actual queued Screen payload retires before physical admission");
     assert!(matches!(
-        owners
-            .root
-            .context
-            .window_views
-            .handle(id)
-            .unwrap()
-            .status(),
+        owners.root.context.window_views.handle(id).unwrap().status(),
         WindowViewStatus::Failed(WindowViewFailure {
             kind: WindowViewFailureKind::ParentRetired,
             ..
@@ -490,18 +373,13 @@ fn window_attachment_tests_selected_composition_actions_and_modals_do_not_steal_
         })
         .unwrap();
     assert_eq!(outcome, ActionOutcome::Handled);
-    assert_eq!(
-        (owners.a.borrow().executed, b_state.borrow().executed),
-        (0, 1)
-    );
+    assert_eq!((owners.a.borrow().executed, b_state.borrow().executed), (0, 1));
     let (modal, modal_state) = Owner::new("B modal");
-    owners
-        .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.open_modal(Box::new(modal));
-            root.rebuild_active_view(tree);
-            assert_eq!(root.modals.len(), 1);
-        });
+    owners.root.with_window_composition(window, &mut owners.tree, |root, tree| {
+        root.open_modal(Box::new(modal));
+        root.rebuild_active_view(tree);
+        assert_eq!(root.modals.len(), 1);
+    });
     assert!(owners.root.modals.is_empty());
     assert!(owners.tree.has_modal_composition_for(b_host));
     assert!(!owners.tree.has_modal_composition_for(owners.primary));
@@ -511,8 +389,7 @@ fn window_attachment_tests_selected_composition_actions_and_modals_do_not_steal_
 }
 
 #[test]
-fn window_attachment_tests_zero_root_retirement_is_ordered_resumable_and_suppresses_queued_signal()
-{
+fn window_attachment_tests_zero_root_retirement_is_ordered_resumable_and_suppresses_queued_signal() {
     for pending_before_closing in [false, true] {
         let mut owners = Owners::new();
         let (_, state) = owners.queue("B");
@@ -526,28 +403,19 @@ fn window_attachment_tests_zero_root_retirement_is_ordered_resumable_and_suppres
             // retirement trigger starts Closing before command settlement.
             let mut screens = ScreenStack::new();
             let mut modals = ModalStack::new();
-            let mut cx =
-                ScreenContext::new(&mut owners.root.context, &mut screens, &mut modals, None);
+            let mut cx = ScreenContext::new(&mut owners.root.context, &mut screens, &mut modals, None);
             cx.request_window_close(&handle).unwrap();
             assert!(cx.app.window_views.closes.contains(&window));
         }
-        owners.root.context.signal_bus.enqueue(
-            crate::core::signal_bus::SignalEnvelope::system_to_window(
-                window,
-                crate::core::signal_bus::SignalPayload::SettingsChanged,
-            ),
-        );
+        owners
+            .root
+            .context
+            .signal_bus
+            .enqueue(crate::core::signal_bus::SignalEnvelope::system_to_window(window, crate::core::signal_bus::SignalPayload::SettingsChanged));
         begin_window_retirement(&mut owners.root.context, window, &mut view, None);
         let mut delivered = Vec::new();
-        deliver_signals(
-            &mut owners.root.context.signal_bus,
-            &owners.root.context.window_views.lifecycle.borrow(),
-            |signal| delivered.push(signal),
-        );
-        assert!(
-            delivered.is_empty(),
-            "actual bus delivery rechecks Closing after an Alive enqueue"
-        );
+        deliver_signals(&mut owners.root.context.signal_bus, &owners.root.context.window_views.lifecycle.borrow(), |signal| delivered.push(signal));
+        assert!(delivered.is_empty(), "actual bus delivery rechecks Closing after an Alive enqueue");
         let overlay = owners.coordinator.overlay_domains().clone();
         let guard = overlay.begin_domain_transition(domain).unwrap();
         let mut text = FontManagerTextEngine::new_with_system_ui();
@@ -582,10 +450,7 @@ fn window_attachment_tests_zero_root_retirement_is_ordered_resumable_and_suppres
         if !pending_before_closing {
             assert!(owners.root.context.window_views.closes.is_empty());
         }
-        assert_eq!(
-            owners.root.context.window_views.revision, revision,
-            "Closing repeats neither enqueue nor wake receipt progress"
-        );
+        assert_eq!(owners.root.context.window_views.revision, revision, "Closing repeats neither enqueue nor wake receipt progress");
         drop(guard);
         retire_attachment_owners(
             &mut owners.root,
@@ -601,14 +466,8 @@ fn window_attachment_tests_zero_root_retirement_is_ordered_resumable_and_suppres
             &mut layer,
         )
         .unwrap();
-        assert_eq!(
-            view.closing.as_ref().unwrap().stage,
-            WindowRetirementStage::Physical
-        );
-        assert!(
-            owners.root.context.window_views.closes.is_empty(),
-            "actual retirement must also purge a token admitted while Alive"
-        );
+        assert_eq!(view.closing.as_ref().unwrap().stage, WindowRetirementStage::Physical);
+        assert!(owners.root.context.window_views.closes.is_empty(), "actual retirement must also purge a token admitted while Alive");
         assert_eq!(state.borrow().left, 1);
         assert!(owners.tree.resolve_widget(&old).is_err());
         assert!(owners.tree.resolve_widget(&a).is_ok());
@@ -628,25 +487,21 @@ fn window_attachment_tests_zero_root_retirement_is_ordered_resumable_and_suppres
             &mut layer,
         )
         .unwrap();
-        assert_eq!(
-            state.borrow().left,
-            1,
-            "completed owner stages never replay"
-        );
+        assert_eq!(state.borrow().left, 1, "completed owner stages never replay");
         assert!(owners.root.context.window_views.closes.is_empty());
     }
 }
 
 #[derive(Default)]
 struct FrameCounts {
-    update: u32,
-    layout: u32,
-    paint: u32,
+    update:  u32,
+    layout:  u32,
+    paint:   u32,
     intents: usize,
-    paused: bool,
+    paused:  bool,
 }
 struct TimedOwner {
-    id: crate::utils::id::WidgetInternalId,
+    id:     crate::utils::id::WidgetInternalId,
     counts: Rc<RefCell<FrameCounts>>,
 }
 impl crate::core::widget::WidgetDowncast for TimedOwner {
@@ -670,12 +525,7 @@ impl crate::core::widget::Widget for TimedOwner {
     fn update(&mut self, _: f32, _: &mut crate::core::widget::UpdateContext) {
         self.counts.borrow_mut().update += 1;
     }
-    fn layout(
-        &mut self,
-        _: &mut LayoutContext,
-        constraints: Constraints,
-        _: &[NodeId],
-    ) -> crate::core::layout::LayoutResult {
+    fn layout(&mut self, _: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> crate::core::layout::LayoutResult {
         self.counts.borrow_mut().layout += 1;
         crate::core::layout::LayoutResult::fit(constraints.constrain(Size::new(100.0, 40.0)))
     }
@@ -698,16 +548,16 @@ impl crate::core::authority::AuthorityOwner for TimedOwner {
 
 #[derive(Default)]
 struct ScrollFrameActivity {
-    updates: u32,
-    layouts: u32,
-    syncs: u32,
+    updates:     u32,
+    layouts:     u32,
+    syncs:       u32,
     projections: u32,
-    anchors: u32,
-    requested: Option<f32>,
-    intents: usize,
+    anchors:     u32,
+    requested:   Option<f32>,
+    intents:     usize,
 }
 struct ScrollFrameOwner {
-    id: crate::utils::id::WidgetInternalId,
+    id:       crate::utils::id::WidgetInternalId,
     activity: Rc<RefCell<ScrollFrameActivity>>,
 }
 impl crate::core::widget::WidgetDowncast for ScrollFrameOwner {
@@ -726,10 +576,7 @@ impl crate::core::input_projection::InputProjectionProvider for ScrollFrameOwner
     fn logical_item_bounds(&self, index: usize) -> Option<RectF> {
         (index == 0).then_some(RectF::new(0.0, 0.0, 100.0, 600.0))
     }
-    fn logical_item_id(
-        &self,
-        index: usize,
-    ) -> Option<crate::core::input_projection::LogicalItemId> {
+    fn logical_item_id(&self, index: usize) -> Option<crate::core::input_projection::LogicalItemId> {
         (index == 0).then_some(crate::core::input_projection::LogicalItemId(1))
     }
     fn realized_widget_for_item(&self, _: usize) -> Option<TreeWidgetId> {
@@ -755,12 +602,7 @@ impl crate::core::widget::Widget for ScrollFrameOwner {
     fn update(&mut self, _: f32, _: &mut crate::core::widget::UpdateContext) {
         self.activity.borrow_mut().updates += 1;
     }
-    fn layout(
-        &mut self,
-        _: &mut LayoutContext,
-        constraints: Constraints,
-        _: &[NodeId],
-    ) -> crate::core::layout::LayoutResult {
+    fn layout(&mut self, _: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> crate::core::layout::LayoutResult {
         self.activity.borrow_mut().layouts += 1;
         crate::core::layout::LayoutResult::fit(constraints.constrain(Size::new(100.0, 600.0)))
     }
@@ -773,9 +615,7 @@ impl crate::core::widget::Widget for ScrollFrameOwner {
         activity.anchors += 1;
         activity.requested.take()
     }
-    fn as_input_projection_provider(
-        &self,
-    ) -> Option<&dyn crate::core::input_projection::InputProjectionProvider> {
+    fn as_input_projection_provider(&self) -> Option<&dyn crate::core::input_projection::InputProjectionProvider> {
         Some(self)
     }
     fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
@@ -792,22 +632,11 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     let (_, b_state) = owners.queue("B");
     let (handle, b_host, mut view) = owners.attach();
     let window = handle.window_id();
-    let mut renderer =
-        pollster::block_on(WgpuRenderer::new_headless()).expect("actual Metal owner");
-    let a_surface =
-        owners
-            .compositor
-            .create_surface(0, RectF::new(0.0, 0.0, 300.0, 180.0), SceneKey::BASE);
-    let b_surface =
-        owners
-            .compositor
-            .create_surface(0, RectF::new(0.0, 0.0, 420.0, 230.0), SceneKey::BASE);
-    renderer
-        .register_headless_render_target(a_surface, (300, 180), 1.0)
-        .unwrap();
-    renderer
-        .register_headless_render_target(b_surface, (840, 460), 2.0)
-        .unwrap();
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("actual Metal owner");
+    let a_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 300.0, 180.0), SceneKey::BASE);
+    let b_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 420.0, 230.0), SceneKey::BASE);
+    renderer.register_headless_render_target(a_surface, (300, 180), 1.0).unwrap();
+    renderer.register_headless_render_target(b_surface, (840, 460), 2.0).unwrap();
     let a_counts = Rc::new(RefCell::new(FrameCounts::default()));
     let b_counts = Rc::new(RefCell::new(FrameCounts::default()));
     let mut add = |host, counts| {
@@ -827,27 +656,21 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     let b_owner = owners.tree.widget_id_for_node(b_probe).unwrap();
     let commits = Rc::new(RefCell::new(Vec::new()));
     let received = commits.clone();
-    let mut choice =
-        crate::widgets::combo_box::ComboBox::simple(vec!["Survey".into(), "Detailed".into()]);
+    let mut choice = crate::widgets::combo_box::ComboBox::simple(vec!["Survey".into(), "Detailed".into()]);
     choice.set_text_input_enabled(false);
     choice
-        .set_display_selection(
-            Some(crate::model::selection_resolver::OptionId::from_raw(0)),
-            "Survey".into(),
-        )
+        .set_display_selection(Some(crate::model::selection_resolver::OptionId::from_raw(0)), "Survey".into())
         .unwrap();
     choice.set_on_committed(move |value| received.borrow_mut().push(value.clone()));
     let content = owners.tree.children(b_host)[0];
     let combo = owners.tree.add_child(content, Box::new(choice), None, 2);
     let combo_owner = owners.tree.widget_id_for_node(combo).unwrap();
-    let scroll = owners
-        .tree
-        .add_child(content, Box::new(ScrollArea::new_unwired()), None, 3);
+    let scroll = owners.tree.add_child(content, Box::new(ScrollArea::new_unwired()), None, 3);
     let activity = Rc::new(RefCell::new(ScrollFrameActivity::default()));
     let scroll_content = owners.tree.add_child(
         scroll,
         Box::new(ScrollFrameOwner {
-            id: crate::utils::id::WidgetInternalId::new(),
+            id:       crate::utils::id::WidgetInternalId::new(),
             activity: activity.clone(),
         }),
         None,
@@ -862,17 +685,12 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
         .downcast_mut::<ScrollArea>()
         .unwrap()
         .wire_content(scroll_content);
-    owners
-        .tree
-        .set_flex(scroll, crate::core::layout::FlexParams::flexible(1.0));
-    let smooth_scroll =
-        owners
-            .tree
-            .add_child(content, Box::new(ScrollArea::new_unwired()), None, 4);
+    owners.tree.set_flex(scroll, crate::core::layout::FlexParams::flexible(1.0));
+    let smooth_scroll = owners.tree.add_child(content, Box::new(ScrollArea::new_unwired()), None, 4);
     let smooth_content = owners.tree.add_child(
         smooth_scroll,
         Box::new(ScrollFrameOwner {
-            id: crate::utils::id::WidgetInternalId::new(),
+            id:       crate::utils::id::WidgetInternalId::new(),
             activity: Rc::new(RefCell::new(ScrollFrameActivity::default())),
         }),
         None,
@@ -887,10 +705,7 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
         .downcast_mut::<ScrollArea>()
         .unwrap()
         .wire_content(smooth_content);
-    owners.tree.set_flex(
-        smooth_scroll,
-        crate::core::layout::FlexParams::flexible(1.0),
-    );
+    owners.tree.set_flex(smooth_scroll, crate::core::layout::FlexParams::flexible(1.0));
     let mut a_cache = RetainedSceneCache::default();
     let mut a_router = EventRouter::new();
     let mut a_recycled = None;
@@ -904,21 +719,13 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     let a_handle = owners.a.borrow().label.clone().unwrap();
     let mut seconds = 0.0;
     let mut previous_width = 420.0;
-    let mut frame = |owners: &mut Owners,
-                     width: f32,
-                     b_available: bool,
-                     b_requires_output: bool,
-                     events: Vec<FusedInputEvent>| {
+    let mut frame = |owners: &mut Owners, width: f32, b_available: bool, b_requires_output: bool, events: Vec<FusedInputEvent>| {
         seconds += 0.016;
         layer.advance(seconds);
         owners.tree.begin_layout_transition_frame();
         if width != previous_width {
-            renderer
-                .resize_render_target(b_surface, ((width * 2.0) as u32, 460))
-                .unwrap();
-            owners
-                .compositor
-                .set_surface_bounds(b_surface, RectF::new(0.0, 0.0, width, 230.0));
+            renderer.resize_render_target(b_surface, ((width * 2.0) as u32, 460)).unwrap();
+            owners.compositor.set_surface_bounds(b_surface, RectF::new(0.0, 0.0, width, 230.0));
             previous_width = width;
         }
         for event in events {
@@ -940,41 +747,34 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
             .unwrap();
         let mut targets = [
             WindowFrameTarget {
-                allocation: WindowAllocation {
-                    window: WindowId::PRIMARY,
-                    host: owners
-                        .tree
-                        .concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap())
-                        .unwrap(),
-                    root: owners.primary,
+                allocation:           WindowAllocation {
+                    window:      WindowId::PRIMARY,
+                    host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
+                    root:        owners.primary,
                     constraints: Constraints::tight(Size::new(300.0, 180.0)),
-                    scale: 1.0,
-                    target: Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
+                    scale:       1.0,
+                    target:      Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
                 },
-                cache: &mut a_cache,
-                router: &mut a_router,
+                cache:                &mut a_cache,
+                router:               &mut a_router,
                 pending_focus_reveal: None,
-                content_ready: true,
-                requires_output: false,
+                content_ready:        true,
+                requires_output:      false,
             },
             WindowFrameTarget {
-                allocation: WindowAllocation {
+                allocation:           WindowAllocation {
                     window,
-                    host: owners
-                        .tree
-                        .concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap())
-                        .unwrap(),
+                    host: owners.tree.concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap()).unwrap(),
                     root: b_host,
                     constraints: Constraints::tight(Size::new(width, 230.0)),
                     scale: 2.0,
-                    target: b_available
-                        .then(|| renderer.custom_render_target_snapshot(b_surface).unwrap()),
+                    target: b_available.then(|| renderer.custom_render_target_snapshot(b_surface).unwrap()),
                 },
-                cache: &mut view.cache,
-                router: &mut view.router,
+                cache:                &mut view.cache,
+                router:               &mut view.router,
                 pending_focus_reveal: None,
-                content_ready: b_content_ready,
-                requires_output: b_requires_output,
+                content_ready:        b_content_ready,
+                requires_output:      b_requires_output,
             },
         ];
         let prepared = prepare_window_frames(
@@ -1028,26 +828,19 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     let (a, b) = frame(&mut owners, 420.0, true, false, Vec::new());
     assert!(a.scene.is_some() && b.scene.is_none());
     assert_eq!((a_counts.borrow().update, b_counts.borrow().update), (1, 1));
-    owners.root.context.signal_bus.enqueue(
-        crate::core::signal_bus::SignalEnvelope::system_to_window(
-            window,
-            crate::core::signal_bus::SignalPayload::SettingsChanged,
-        ),
-    );
+    owners
+        .root
+        .context
+        .signal_bus
+        .enqueue(crate::core::signal_bus::SignalEnvelope::system_to_window(window, crate::core::signal_bus::SignalPayload::SettingsChanged));
     let mut delivered = Vec::new();
-    deliver_signals(
-        &mut owners.root.context.signal_bus,
-        &owners.root.context.window_views.lifecycle.borrow(),
-        |signal| delivered.push(signal),
-    );
+    deliver_signals(&mut owners.root.context.signal_bus, &owners.root.context.window_views.lifecycle.borrow(), |signal| delivered.push(signal));
     assert_eq!(delivered.len(), 1);
     for signal in delivered {
         assert!(
             owners
                 .root
-                .with_window_composition(window, &mut owners.tree, |root, tree| {
-                    root.deliver_signal_modal_first(&signal, tree)
-                })
+                .with_window_composition(window, &mut owners.tree, |root, tree| { root.deliver_signal_modal_first(&signal, tree) })
                 .unwrap()
         );
     }
@@ -1057,44 +850,19 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     let (a, b) = frame(&mut owners, 420.0, true, false, Vec::new());
     assert!(a.scene.is_some() && b.scene.is_some());
     assert_eq!((a_counts.borrow().update, b_counts.borrow().update), (2, 2));
-    assert_eq!(
-        owners.tree.get_rect(owners.primary).unwrap(),
-        RectF::new(0.0, 0.0, 300.0, 180.0)
-    );
-    assert_eq!(
-        owners.tree.get_rect(b_host).unwrap(),
-        RectF::new(0.0, 0.0, 420.0, 230.0)
-    );
+    assert_eq!(owners.tree.get_rect(owners.primary).unwrap(), RectF::new(0.0, 0.0, 300.0, 180.0));
+    assert_eq!(owners.tree.get_rect(b_host).unwrap(), RectF::new(0.0, 0.0, 420.0, 230.0));
     for (host, owner) in [(owners.primary, a_owner), (b_host, b_owner)] {
-        assert_eq!(
-            owners
-                .tree
-                .hit_test_for_routing_in_root(20.0, 20.0, Some(host))
-                .unwrap()
-                .0
-                .widget_id,
-            owner
-        );
+        assert_eq!(owners.tree.hit_test_for_routing_in_root(20.0, 20.0, Some(host)).unwrap().0.widget_id, owner);
     }
     owners.tree.rebuild_hit_test_grid(RectF::zero());
     for (host, owner) in [(owners.primary, a_owner), (b_host, b_owner)] {
-        assert_eq!(
-            owners
-                .tree
-                .hit_test_for_routing_in_root(20.0, 20.0, Some(host))
-                .unwrap()
-                .0
-                .widget_id,
-            owner
-        );
+        assert_eq!(owners.tree.hit_test_for_routing_in_root(20.0, 20.0, Some(host)).unwrap().0.widget_id, owner);
     }
     let a_paint = a_counts.borrow().paint;
     let a_layout = a_counts.borrow().layout;
     let (a, b) = frame(&mut owners, 340.0, true, false, Vec::new());
-    assert!(
-        !a.visual_changed && a.scene.is_none(),
-        "B resize must reuse A's actual prior publication"
-    );
+    assert!(!a.visual_changed && a.scene.is_none(), "B resize must reuse A's actual prior publication");
     assert!(b.visual_changed && b.scene.is_some());
     assert_eq!(a_counts.borrow().paint, a_paint);
     assert_eq!(a_counts.borrow().layout, a_layout);
@@ -1103,35 +871,29 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     assert_eq!(owners.tree.geometry_scale_for(b_probe), Some(2.0));
     let (a, b) = frame(&mut owners, 340.0, true, true, Vec::new());
     assert!(a.scene.is_none() && !a.visual_changed);
-    assert!(
-        b.scene.is_some(),
-        "an acquired scene without physical output must remain retryable for B only"
-    );
+    assert!(b.scene.is_some(), "an acquired scene without physical output must remain retryable for B only");
     assert_eq!(a_counts.borrow().paint, a_paint);
     owners.tree.mark_paint_dirty(a_probe);
     let (a, b) = frame(&mut owners, 340.0, false, false, Vec::new());
-    assert!(
-        a.scene.is_some(),
-        "unavailable B target cannot suppress ready A"
-    );
+    assert!(a.scene.is_some(), "unavailable B target cannot suppress ready A");
     assert!(b.scene.is_none() && !b.needs_next_frame);
     assert!(owners.tree.resolve_widget(&a_handle).is_ok());
     let press = |point| {
         vec![
             FusedInputEvent::PointerDown {
-                window_id: window,
-                time: Instant::now(),
-                pos: point,
-                device: crate::core::event::PointerDevice::Mouse,
-                button: crate::core::event::PointerButton::Primary,
+                window_id:   window,
+                time:        Instant::now(),
+                pos:         point,
+                device:      crate::core::event::PointerDevice::Mouse,
+                button:      crate::core::event::PointerButton::Primary,
                 click_count: 1,
             },
             FusedInputEvent::PointerUp {
                 window_id: window,
-                time: Instant::now(),
-                pos: point,
-                device: crate::core::event::PointerDevice::Mouse,
-                button: crate::core::event::PointerButton::Primary,
+                time:      Instant::now(),
+                pos:       point,
+                device:    crate::core::event::PointerDevice::Mouse,
+                button:    crate::core::event::PointerButton::Primary,
             },
         ]
     };
@@ -1158,49 +920,31 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
         if owners
             .tree
             .hit_test_for_routing_in_root(detailed.x, detailed.y, Some(b_host))
-            .is_some_and(|(hit, origin)| {
-                hit.widget_id == combo_owner
-                    && origin == crate::core::event::PointerRouteOrigin::Overlay
-            })
+            .is_some_and(|(hit, origin)| hit.widget_id == combo_owner && origin == crate::core::event::PointerRouteOrigin::Overlay)
         {
             break;
         }
-        assert!(
-            owners.tree.node(combo).unwrap().widget.needs_animation(),
-            "the incomplete popup must own its timed continuation"
-        );
+        assert!(owners.tree.node(combo).unwrap().widget.needs_animation(), "the incomplete popup must own its timed continuation");
         frame(&mut owners, 340.0, true, false, Vec::new());
     }
-    let hit = owners
-        .tree
-        .hit_test_for_routing_in_root(detailed.x, detailed.y, Some(b_host));
+    let hit = owners.tree.hit_test_for_routing_in_root(detailed.x, detailed.y, Some(b_host));
     assert!(
         hit.as_ref()
-            .is_some_and(|(hit, origin)| hit.widget_id == combo_owner
-                && *origin == crate::core::event::PointerRouteOrigin::Overlay),
+            .is_some_and(|(hit, origin)| hit.widget_id == combo_owner && *origin == crate::core::event::PointerRouteOrigin::Overlay),
         "actual row must route to B's popup: control={control:?}, popup={popup:?}, point={detailed:?}, hit={hit:?}"
     );
     frame(&mut owners, 340.0, true, false, press(detailed));
     assert_eq!(
         *commits.borrow(),
-        [
-            crate::model::selection_resolver::CommittedValue::ExistingOption(
-                crate::model::selection_resolver::OptionId::from_raw(1)
-            )
-        ]
+        [crate::model::selection_resolver::CommittedValue::ExistingOption(
+            crate::model::selection_resolver::OptionId::from_raw(1)
+        )]
     );
     let a_paint = a_counts.borrow().paint;
-    let foreign =
-        owners
-            .tree
-            .add_child(b_host, Box::new(Label::new("B structural change")), None, 1);
+    let foreign = owners.tree.add_child(b_host, Box::new(Label::new("B structural change")), None, 1);
     let (a, _) = frame(&mut owners, 340.0, true, false, Vec::new());
     assert!(a.scene.is_none() && !a.visual_changed);
-    assert_eq!(
-        a_counts.borrow().paint,
-        a_paint,
-        "a foreign structure revision preserves A fragments"
-    );
+    assert_eq!(a_counts.borrow().paint, a_paint, "a foreign structure revision preserves A fragments");
     owners.tree.remove_node(foreign);
     let (a, _) = frame(&mut owners, 340.0, true, false, Vec::new());
     assert!(a.scene.is_none() && !a.visual_changed);
@@ -1219,10 +963,7 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
         .unwrap()
         .scroll_to_y(120.0);
     let scroll_rect = owners.tree.get_absolute_paint_rect(scroll).unwrap();
-    let origin = Point::new(
-        scroll_rect.x + 20.0,
-        scroll_rect.y + scroll_rect.height - 8.0,
-    );
+    let origin = Point::new(scroll_rect.x + 20.0, scroll_rect.y + scroll_rect.height - 8.0);
     let start = Instant::now();
     let domain = view.acquired_domain.unwrap();
     for (phase, y, elapsed) in [
@@ -1259,57 +1000,27 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
             );
         }
     }
-    assert_eq!(
-        owners
-            .domains
-            .state(domain)
-            .unwrap()
-            .kinetic_scroll_mount()
-            .unwrap()
-            .owner(),
-        owners.tree.widget_id_for_node(scroll).unwrap()
-    );
+    assert_eq!(owners.domains.state(domain).unwrap().kinetic_scroll_mount().unwrap().owner(), owners.tree.widget_id_for_node(scroll).unwrap());
     let kinetic_frame = FrameTime {
-        now: start + std::time::Duration::from_millis(55),
-        dt: std::time::Duration::from_millis(16),
+        now:         start + std::time::Duration::from_millis(55),
+        dt:          std::time::Duration::from_millis(16),
         frame_index: 2,
-        reason: FrameReason::Animation,
+        reason:      FrameReason::Animation,
     };
     {
         let _update = UpdateAuthorityGuard::enter();
         let roots = admitted_window_roots(&owners.root, &owners.tree);
-        assert!(
-            owners
-                .tree
-                .advance_kinetic_scroll_in_roots(&kinetic_frame, Some(&roots)),
-            "Alive kinetic owner really advances"
-        );
+        assert!(owners.tree.advance_kinetic_scroll_in_roots(&kinetic_frame, Some(&roots)), "Alive kinetic owner really advances");
     }
-    let scroll_y = |tree: &WidgetTree, node| {
-        tree.node(node)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ScrollArea>()
-            .unwrap()
-            .visual_scroll_y()
-    };
+    let scroll_y = |tree: &WidgetTree, node| tree.node(node).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap().visual_scroll_y();
     let kinetic_before = scroll_y(&owners.tree, scroll);
     let smooth_before = scroll_y(&owners.tree, smooth_scroll);
     assert!(kinetic_before > 40.0);
     assert!(owners.tree.any_scroll_needs_animation());
     a_counts.borrow_mut().paused = true;
-    owners
-        .tree
-        .intent_buffers_mut()
-        .buffer_for(a_owner)
-        .push(Box::new(FrameIntent));
+    owners.tree.intent_buffers_mut().buffer_for(a_owner).push(Box::new(FrameIntent));
     let b_intent_owner = owners.tree.widget_id_for_node(scroll_content).unwrap();
-    owners
-        .tree
-        .intent_buffers_mut()
-        .buffer_for(b_intent_owner)
-        .push(Box::new(FrameIntent));
+    owners.tree.intent_buffers_mut().buffer_for(b_intent_owner).push(Box::new(FrameIntent));
 
     // Keep the real Closing host linked through a busy authority guard, then
     // advance only A. No ordinary frame helper may consume or write B's state.
@@ -1340,21 +1051,12 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     };
     let roots = admitted_window_roots(&owners.root, &owners.tree);
     assert_eq!(roots, [owners.primary]);
-    assert!(
-        owners.tree.any_widget_needs_update(),
-        "the retained B owner still has real demand"
-    );
+    assert!(owners.tree.any_widget_needs_update(), "the retained B owner still has real demand");
     assert!(!owners.tree.any_widget_needs_update_in_roots(Some(&roots)));
-    assert!(
-        !owners
-            .tree
-            .any_scroll_needs_animation_in_roots(Some(&roots))
-    );
+    assert!(!owners.tree.any_scroll_needs_animation_in_roots(Some(&roots)));
     {
         let _update = UpdateAuthorityGuard::enter();
-        owners
-            .tree
-            .update_scroll_animations_in_roots(0.1, Some(&roots));
+        owners.tree.update_scroll_animations_in_roots(0.1, Some(&roots));
         assert!(!owners.tree.advance_kinetic_scroll_in_roots(
             &FrameTime {
                 now: start + std::time::Duration::from_millis(155),
@@ -1376,37 +1078,28 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     {
         let _layout = LayoutAuthorityGuard::enter();
         let relative = owners.tree.get_rect(scroll_content).unwrap();
-        owners
-            .tree
-            .set_rect(scroll_content, relative.translate(13.0, 0.0));
+        owners.tree.set_rect(scroll_content, relative.translate(13.0, 0.0));
     }
     owners.tree.mark_layout_dirty(scroll_content);
     owners.tree.begin_layout_transition_frame();
     frame_begin_layout_tracking();
     layer.advance(seconds + 0.016);
-    renderer
-        .resize_render_target(a_surface, (380, 180))
-        .unwrap();
-    owners
-        .compositor
-        .set_surface_bounds(a_surface, RectF::new(0.0, 0.0, 380.0, 180.0));
+    renderer.resize_render_target(a_surface, (380, 180)).unwrap();
+    owners.compositor.set_surface_bounds(a_surface, RectF::new(0.0, 0.0, 380.0, 180.0));
     let mut targets = [WindowFrameTarget {
-        allocation: WindowAllocation {
-            window: WindowId::PRIMARY,
-            host: owners
-                .tree
-                .concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap())
-                .unwrap(),
-            root: owners.primary,
+        allocation:           WindowAllocation {
+            window:      WindowId::PRIMARY,
+            host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
+            root:        owners.primary,
             constraints: Constraints::tight(Size::new(380.0, 180.0)),
-            scale: 1.0,
-            target: Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
+            scale:       1.0,
+            target:      Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
         },
-        cache: &mut a_cache,
-        router: &mut a_router,
+        cache:                &mut a_cache,
+        router:               &mut a_router,
         pending_focus_reveal: None,
-        content_ready: true,
-        requires_output: false,
+        content_ready:        true,
+        requires_output:      false,
     }];
     let continuation = prepare_window_frames(
         &mut owners.tree,
@@ -1442,48 +1135,14 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     );
     assert!(a.scene.is_some());
     assert_eq!(LAYOUT_TREE_CALLS_THIS_FRAME.with(|count| count.get()), 1);
-    assert_eq!(
-        owners
-            .tree
-            .get_absolute_paint_rect(owners.primary)
-            .unwrap()
-            .width,
-        380.0
-    );
+    assert_eq!(owners.tree.get_absolute_paint_rect(owners.primary).unwrap().width, 380.0);
     let a_owner = owners.tree.widget_id_for_node(owners.primary).unwrap();
-    assert_eq!(
-        owners
-            .tree
-            .layout_transition_store()
-            .get_current(a_owner)
-            .unwrap()
-            .width,
-        380.0
-    );
-    assert_eq!(
-        owners.tree.layout_transition_store().get_current(b_owner),
-        None,
-        "no fresh Closing transition record"
-    );
-    assert_eq!(
-        owners.tree.get_absolute_paint_rect(scroll_content),
-        Some(absolute)
-    );
-    assert_eq!(
-        owners.tree.get_absolute_xy(scroll_content),
-        Some(absolute_xy)
-    );
+    assert_eq!(owners.tree.layout_transition_store().get_current(a_owner).unwrap().width, 380.0);
+    assert_eq!(owners.tree.layout_transition_store().get_current(b_owner), None, "no fresh Closing transition record");
+    assert_eq!(owners.tree.get_absolute_paint_rect(scroll_content), Some(absolute));
+    assert_eq!(owners.tree.get_absolute_xy(scroll_content), Some(absolute_xy));
     let current = activity.borrow();
-    assert_eq!(
-        (
-            current.updates,
-            current.layouts,
-            current.syncs,
-            current.projections,
-            current.anchors
-        ),
-        counts
-    );
+    assert_eq!((current.updates, current.layouts, current.syncs, current.projections, current.anchors), counts);
     assert_eq!(current.requested, Some(120.0));
     drop(current);
     assert_eq!(b_state.borrow().left, 0);
@@ -1511,44 +1170,25 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
 fn window_attachment_tests_runtime_and_close_admission_preserve_original_capabilities() {
     let mut owners = Owners::new();
     let (b, _) = owners.queue("B");
-    let primary = owners
-        .root
-        .context
-        .window_views
-        .handle(WindowId::PRIMARY)
-        .unwrap();
+    let primary = owners.root.context.window_views.handle(WindowId::PRIMARY).unwrap();
     let mut foreign = Owners::new();
     let mut screens = ScreenStack::new();
     let mut modals = ModalStack::new();
     let mut cx = ScreenContext::new(&mut foreign.root.context, &mut screens, &mut modals, None);
-    assert_eq!(
-        cx.request_window_close(&b),
-        Err(WindowAccessError::WrongApp)
-    );
+    assert_eq!(cx.request_window_close(&b), Err(WindowAccessError::WrongApp));
     let mut cx = ScreenContext::new(&mut owners.root.context, &mut screens, &mut modals, None);
-    assert_eq!(
-        cx.request_window_close(&primary),
-        Err(WindowAccessError::PrimaryWindow)
-    );
+    assert_eq!(cx.request_window_close(&primary), Err(WindowAccessError::PrimaryWindow));
     cx.request_window_close(&b).unwrap();
     cx.request_window_close(&b).unwrap();
-    assert_eq!(
-        cx.app.window_views.closes.len(),
-        1,
-        "same actual queued destination coalesces"
-    );
+    assert_eq!(cx.app.window_views.closes.len(), 1, "same actual queued destination coalesces");
     drop(cx);
     assert!(take_window_open_request(&mut owners.root).is_none());
     assert_eq!(b.status(), WindowViewStatus::Closed);
     let mut cx = ScreenContext::new(&mut owners.root.context, &mut screens, &mut modals, None);
     assert_eq!(cx.request_window_close(&b), Err(WindowAccessError::Retired));
     let revision = cx.app.window_views.revision;
-    cx.app
-        .publish_window_status(b.window_id(), WindowViewStatus::Closed);
-    assert_eq!(
-        cx.app.window_views.revision, revision,
-        "unchanged receipt has no work/wake revision"
-    );
+    cx.app.publish_window_status(b.window_id(), WindowViewStatus::Closed);
+    assert_eq!(cx.app.window_views.revision, revision, "unchanged receipt has no work/wake revision");
     let mut unsupported = AppContext::new(Theme::light());
     let mut cx = ScreenContext::new(&mut unsupported, &mut screens, &mut modals, None);
     let (screen, state) = Owner::new("unsupported");
@@ -1568,42 +1208,27 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
     let (handle, host, mut view) = owners.attach();
     let window = handle.window_id();
     let content = owners.tree.children(host)[0];
-    let field = owners.tree.add_child(
-        content,
-        Box::new(crate::widgets::text_field::TextField::new().with_text("retained")),
-        None,
-        2,
-    );
-    let field_owner = owners.tree.widget_id_for_node(field).unwrap();
-    let button = owners
+    let field = owners
         .tree
-        .resolve_widget(b.borrow().button.as_ref().unwrap())
-        .unwrap();
+        .add_child(content, Box::new(crate::widgets::text_field::TextField::new().with_text("retained")), None, 2);
+    let field_owner = owners.tree.widget_id_for_node(field).unwrap();
+    let button = owners.tree.resolve_widget(b.borrow().button.as_ref().unwrap()).unwrap();
     owners.tree.request_widget_enabled(button, false).unwrap();
     owners.tree.deferred_focus = Some(field);
     view.geometry_pending = true;
-    view.deferred_input
-        .push_back(DeferredAppInput::Raw(RawInputEvent::PointerMoved {
-            window_id: window,
-            time: Instant::now(),
-            device: crate::core::event::PointerDevice::Mouse,
-            position: Point::new(20.0, 20.0),
-            delta: (0.0, 0.0),
-        }));
+    view.deferred_input.push_back(DeferredAppInput::Raw(RawInputEvent::PointerMoved {
+        window_id: window,
+        time:      Instant::now(),
+        device:    crate::core::event::PointerDevice::Mouse,
+        position:  Point::new(20.0, 20.0),
+        delta:     (0.0, 0.0),
+    }));
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
-    let surface =
-        owners
-            .compositor
-            .create_surface(0, RectF::new(0.0, 0.0, 300.0, 180.0), SceneKey::BASE);
-    renderer
-        .register_headless_render_target(surface, (300, 180), 1.0)
-        .unwrap();
+    let surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 300.0, 180.0), SceneKey::BASE);
+    renderer.register_headless_render_target(surface, (300, 180), 1.0).unwrap();
     let allocation = WindowAllocation {
         window,
-        host: owners
-            .tree
-            .concrete_mount(owners.tree.widget_id_for_node(host).unwrap())
-            .unwrap(),
+        host: owners.tree.concrete_mount(owners.tree.widget_id_for_node(host).unwrap()).unwrap(),
         root: host,
         constraints: Constraints::tight(Size::new(420.0, 230.0)),
         scale: 2.0,
@@ -1617,40 +1242,34 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
     let mut fusion = InputFusion::new();
     let mut bindings = CustomRenderPresentationBindings::default();
     let mut tick = 0;
-    let mut prepare = |owners: &mut Owners,
-                       renderer: &mut WgpuRenderer,
-                       view: &mut NativeWindowView,
-                       fusion: &mut InputFusion| {
+    let mut prepare = |owners: &mut Owners, renderer: &mut WgpuRenderer, view: &mut NativeWindowView, fusion: &mut InputFusion| {
         tick += 1;
         layer.advance(tick as f64 * 0.016);
         owners.tree.begin_layout_transition_frame();
         frame_begin_layout_tracking();
         let mut targets = [
             WindowFrameTarget {
-                allocation: WindowAllocation {
-                    window: WindowId::PRIMARY,
-                    host: owners
-                        .tree
-                        .concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap())
-                        .unwrap(),
-                    root: owners.primary,
+                allocation:           WindowAllocation {
+                    window:      WindowId::PRIMARY,
+                    host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
+                    root:        owners.primary,
                     constraints: Constraints::tight(Size::new(300.0, 180.0)),
-                    scale: 1.0,
-                    target: Some(renderer.custom_render_target_snapshot(surface).unwrap()),
+                    scale:       1.0,
+                    target:      Some(renderer.custom_render_target_snapshot(surface).unwrap()),
                 },
-                cache: &mut a_cache,
-                router: &mut a_router,
+                cache:                &mut a_cache,
+                router:               &mut a_router,
                 pending_focus_reveal: None,
-                content_ready: true,
-                requires_output: false,
+                content_ready:        true,
+                requires_output:      false,
             },
             WindowFrameTarget {
-                allocation: allocation.clone(),
-                cache: &mut view.cache,
-                router: &mut view.router,
+                allocation:           allocation.clone(),
+                cache:                &mut view.cache,
+                router:               &mut view.router,
                 pending_focus_reveal: None,
-                content_ready: true,
-                requires_output: false,
+                content_ready:        true,
+                requires_output:      false,
             },
         ];
         prepare_window_frames(
@@ -1672,15 +1291,10 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
         .pop()
         .unwrap()
     };
-    let SceneBuildContinuation::Deferred(unavailable) =
-        prepare(&mut owners, &mut renderer, &mut view, &mut fusion)
-    else {
+    let SceneBuildContinuation::Deferred(unavailable) = prepare(&mut owners, &mut renderer, &mut view, &mut fusion) else {
         panic!("B has no target");
     };
-    assert!(
-        !unavailable.needs_next_frame,
-        "unavailable output must not spin"
-    );
+    assert!(!unavailable.needs_next_frame, "unavailable output must not spin");
     let label = b.borrow().label.clone().unwrap();
     owners
         .tree
@@ -1692,25 +1306,11 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
     assert!(owners.tree.node(host).unwrap().dirty_layout);
     assert!(owners.tree.has_pending_widget_availability_in_root(host));
     assert!(!attachment_geometry_ready(&owners.tree, &allocation));
-    assert!(!settle_retained_window_geometry(
-        &mut view,
-        &mut owners.tree,
-        &mut owners.domains,
-        &mut renderer,
-        &allocation
-    ));
+    assert!(!settle_retained_window_geometry(&mut view, &mut owners.tree, &mut owners.domains, &mut renderer, &allocation));
     assert!(view.geometry_pending);
     assert_eq!(view.deferred_input.len(), 1);
     assert_eq!(owners.tree.deferred_focus, Some(field));
-    assert_eq!(
-        owners
-            .domains
-            .resolve_window_mut(window)
-            .unwrap()
-            .focus_manager
-            .focused(),
-        None
-    );
+    assert_eq!(owners.domains.resolve_window_mut(window).unwrap().focus_manager.focused(), None);
 
     // The genuine existing role cutoff runs, then the common Layout publishes
     // the completed basis. The target deliberately stays unavailable.
@@ -1725,67 +1325,37 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
             false,
         );
     });
-    let SceneBuildContinuation::Deferred(unavailable) =
-        prepare(&mut owners, &mut renderer, &mut view, &mut fusion)
-    else {
+    let SceneBuildContinuation::Deferred(unavailable) = prepare(&mut owners, &mut renderer, &mut view, &mut fusion) else {
         panic!("target remains unavailable");
     };
     assert!(!unavailable.needs_next_frame);
     assert!(attachment_geometry_ready(&owners.tree, &allocation));
-    assert!(settle_retained_window_geometry(
-        &mut view,
-        &mut owners.tree,
-        &mut owners.domains,
-        &mut renderer,
-        &allocation
-    ));
+    assert!(settle_retained_window_geometry(&mut view, &mut owners.tree, &mut owners.domains, &mut renderer, &allocation));
     assert!(!view.geometry_pending);
     assert_eq!(owners.tree.deferred_focus, None);
-    assert_eq!(
-        owners
-            .domains
-            .resolve_window_mut(window)
-            .unwrap()
-            .focus_manager
-            .focused(),
-        Some(field_owner)
-    );
-    assert_eq!(
-        renderer.text_engine_mut().scale(),
-        1.0,
-        "focus callback restores Primary shaping basis"
-    );
+    assert_eq!(owners.domains.resolve_window_mut(window).unwrap().focus_manager.focused(), Some(field_owner));
+    assert_eq!(renderer.text_engine_mut().scale(), 1.0, "focus callback restores Primary shaping basis");
     let mut events = Vec::new();
-    fuse_deferred_raw_prefix(
-        &mut view.deferred_input,
-        &mut events,
-        &mut fusion,
-        &owners.tree,
-        &mut owners.domains,
-    );
+    fuse_deferred_raw_prefix(&mut view.deferred_input, &mut events, &mut fusion, &owners.tree, &mut owners.domains);
     fusion.flush_with_gesture_sessions(&mut events);
     assert!(view.deferred_input.is_empty());
     assert!(events.iter().any(|event| event.event().window_id() == window));
 }
 
 struct CaptureOwner {
-    id: crate::utils::id::WidgetInternalId,
-    name: &'static str,
-    domain: InteractionDomainId,
+    id:      crate::utils::id::WidgetInternalId,
+    name:    &'static str,
+    domain:  InteractionDomainId,
     overlay: OverlayDomainCoordinator,
-    log: Rc<RefCell<Vec<(&'static str, &'static str, bool)>>>,
-    scales: Rc<RefCell<Vec<(&'static str, Option<f32>)>>>,
+    log:     Rc<RefCell<Vec<(&'static str, &'static str, bool)>>>,
+    scales:  Rc<RefCell<Vec<(&'static str, Option<f32>)>>>,
 }
 impl CaptureOwner {
     fn note(&self, event: &'static str) {
         // Callback acquisition succeeding also proves the projection token was
         // released before invoking a real Widget lifecycle owner.
         let guard = self.overlay.begin_domain_transition(self.domain).unwrap();
-        let active = self
-            .overlay
-            .active_binding_guarded(&guard)
-            .unwrap()
-            .is_some();
+        let active = self.overlay.active_binding_guarded(&guard).unwrap().is_some();
         self.log.borrow_mut().push((self.name, event, active));
     }
 }
@@ -1807,12 +1377,7 @@ impl crate::core::widget::Widget for CaptureOwner {
     fn capture_eligible(&self) -> bool {
         true
     }
-    fn layout(
-        &mut self,
-        _: &mut LayoutContext,
-        c: Constraints,
-        _: &[NodeId],
-    ) -> crate::core::layout::LayoutResult {
+    fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> crate::core::layout::LayoutResult {
         crate::core::layout::LayoutResult::fit(c.constrain(Size::new(80.0, 30.0)))
     }
     fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
@@ -1820,19 +1385,15 @@ impl crate::core::widget::Widget for CaptureOwner {
         self.note("capture-enter");
     }
     fn on_capture_leave(&mut self, cx: &mut crate::core::widget::EventContext) {
-        self.scales.borrow_mut().push((
-            "capture-leave",
-            cx.try_text_engine()
-                .and_then(|text| text.current_shaping_scale().ok()),
-        ));
+        self.scales
+            .borrow_mut()
+            .push(("capture-leave", cx.try_text_engine().and_then(|text| text.current_shaping_scale().ok())));
         self.note("capture-leave");
     }
     fn on_blur(&mut self, cx: &mut crate::core::widget::EventContext) {
-        self.scales.borrow_mut().push((
-            "blur",
-            cx.try_text_engine()
-                .and_then(|text| text.current_shaping_scale().ok()),
-        ));
+        self.scales
+            .borrow_mut()
+            .push(("blur", cx.try_text_engine().and_then(|text| text.current_shaping_scale().ok())));
         self.note("blur");
     }
     fn on_unmount(&mut self) {
@@ -1842,12 +1403,12 @@ impl crate::core::widget::Widget for CaptureOwner {
 
 #[test]
 fn window_attachment_tests_capture_cancellation_precedes_local_overlay_restore_and_unmount() {
-    use crate::core::focus_authority::{
-        FocusDomainAddition, FocusDomainId, FocusResolver, FocusTargetRegistration,
-    };
-    use crate::core::overlay_domain_coordinator::{
-        OverlayActivationAdmission, OverlayFrameDescriptor, OverlayFrameId, OverlayOwnerId,
-        OverlayOwnerLifecyclePort, OverlayStackDescriptor, OverlayStackId,
+    use crate::core::{
+        focus_authority::{FocusDomainAddition, FocusDomainId, FocusResolver, FocusTargetRegistration},
+        overlay_domain_coordinator::{
+            OverlayActivationAdmission, OverlayFrameDescriptor, OverlayFrameId, OverlayOwnerId, OverlayOwnerLifecyclePort, OverlayStackDescriptor,
+            OverlayStackId,
+        },
     };
     let mut owners = Owners::new();
     owners.queue("B");
@@ -1884,10 +1445,7 @@ fn window_attachment_tests_capture_cancellation_precedes_local_overlay_restore_a
         .prepare_focus_domain_graph_mutation(
             guard.focus_capability(),
             manager,
-            &[
-                FocusDomainAddition::new(base_focus, None),
-                FocusDomainAddition::new(editor_focus, None),
-            ],
+            &[FocusDomainAddition::new(base_focus, None), FocusDomainAddition::new(editor_focus, None)],
             &[],
             vec![],
             None,
@@ -1911,11 +1469,8 @@ fn window_attachment_tests_capture_cancellation_precedes_local_overlay_restore_a
         .unwrap();
     FocusResolver::new().commit_focus_domain_activation(guard.focus_capability(), prepared);
     drop(guard);
-    view.router.request_focus_for_widget(
-        &mut owners.tree,
-        base_id,
-        owners.domains.state_mut(domain).unwrap(),
-    );
+    view.router
+        .request_focus_for_widget(&mut owners.tree, base_id, owners.domains.state_mut(domain).unwrap());
     let owner = OverlayOwnerId(603);
     let stack = OverlayStackId(604);
     let port = OverlayOwnerLifecyclePort::new(
@@ -1923,35 +1478,17 @@ fn window_attachment_tests_capture_cancellation_precedes_local_overlay_restore_a
         domain,
         vec![OverlayStackDescriptor::new(
             stack,
-            vec![OverlayFrameDescriptor::new(
-                OverlayFrameId(605),
-                editor_focus,
-                SurfaceId::test_id(606),
-            )],
+            vec![OverlayFrameDescriptor::new(OverlayFrameId(605), editor_focus, SurfaceId::test_id(606))],
         )],
     )
     .unwrap();
-    overlay
-        .register_owner(port, OverlayActivationAdmission::DomainLocal)
-        .unwrap();
-    overlay
-        .activate_owner(&mut owners.domains, owner, stack, None)
-        .unwrap();
-    view.router.request_focus_for_widget(
-        &mut owners.tree,
-        editor_id,
-        owners.domains.state_mut(domain).unwrap(),
-    );
-    view.router.enter_capture_for_widget(
-        &mut owners.tree,
-        editor_id,
-        editor,
-        owners.domains.state_mut(domain).unwrap(),
-    );
-    assert_eq!(
-        owners.domains.state(domain).unwrap().keyboard_mode,
-        KeyboardAuthorityMode::Capture
-    );
+    overlay.register_owner(port, OverlayActivationAdmission::DomainLocal).unwrap();
+    overlay.activate_owner(&mut owners.domains, owner, stack, None).unwrap();
+    view.router
+        .request_focus_for_widget(&mut owners.tree, editor_id, owners.domains.state_mut(domain).unwrap());
+    view.router
+        .enter_capture_for_widget(&mut owners.tree, editor_id, editor, owners.domains.state_mut(domain).unwrap());
+    assert_eq!(owners.domains.state(domain).unwrap().keyboard_mode, KeyboardAuthorityMode::Capture);
     log.borrow_mut().clear();
     scales.borrow_mut().clear();
     begin_window_retirement(&mut owners.root.context, window, &mut view, None);
@@ -1977,11 +1514,7 @@ fn window_attachment_tests_capture_cancellation_precedes_local_overlay_restore_a
         ))
         .is_err()
     );
-    assert_eq!(
-        renderer.text_engine_mut().scale(),
-        1.0,
-        "refused retirement restores the incoming basis"
-    );
+    assert_eq!(renderer.text_engine_mut().scale(), 1.0, "refused retirement restores the incoming basis");
     assert!(scales.borrow().is_empty());
     drop(busy);
     with_attachment_text_scale(&mut renderer, scale, |renderer| {
@@ -2001,39 +1534,13 @@ fn window_attachment_tests_capture_cancellation_precedes_local_overlay_restore_a
     })
     .unwrap();
     assert_eq!(renderer.text_engine_mut().scale(), 1.0);
-    assert_eq!(
-        *scales.borrow(),
-        [("capture-leave", Some(2.0)), ("blur", Some(2.0))]
-    );
+    assert_eq!(*scales.borrow(), [("capture-leave", Some(2.0)), ("blur", Some(2.0))]);
     let log = log.borrow();
-    assert_eq!(
-        &log[..2],
-        &[
-            ("overlay editor", "capture-leave", true),
-            ("overlay editor", "blur", true)
-        ]
-    );
-    assert_eq!(
-        log.iter()
-            .filter(|(_, event, _)| *event == "capture-leave")
-            .count(),
-        1
-    );
-    assert!(
-        !log.iter()
-            .any(|(name, event, _)| *name == "base" && matches!(*event, "capture-enter" | "blur"))
-    );
-    assert!(
-        log.iter()
-            .filter(|(_, event, _)| *event == "unmount")
-            .all(|(_, _, active)| !active)
-    );
-    assert_eq!(
-        log.iter()
-            .filter(|(_, event, _)| *event == "unmount")
-            .count(),
-        2
-    );
+    assert_eq!(&log[..2], &[("overlay editor", "capture-leave", true), ("overlay editor", "blur", true)]);
+    assert_eq!(log.iter().filter(|(_, event, _)| *event == "capture-leave").count(), 1);
+    assert!(!log.iter().any(|(name, event, _)| *name == "base" && matches!(*event, "capture-enter" | "blur")));
+    assert!(log.iter().filter(|(_, event, _)| *event == "unmount").all(|(_, _, active)| !active));
+    assert_eq!(log.iter().filter(|(_, event, _)| *event == "unmount").count(), 2);
     assert!(owners.domains.state(domain).is_none());
 }
 
@@ -2048,92 +1555,47 @@ fn window_attachment_tests_popped_context_commands_and_retired_continuation_rema
     let a = owners.a.borrow().label.clone().unwrap();
     let old_b = b.borrow().label.clone().unwrap();
     b.borrow_mut().operation = Some(ContextOperation::ModalRebuild);
-    owners
-        .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree);
-            root.process_nav_queue_with_actions(
-                tree,
-                &mut view.router,
-                owners.domains.state_mut(domain).unwrap(),
-                &mut text,
-            );
-            root.rebuild_active_view(tree);
-        });
-    assert!(
-        owners.tree.resolve_widget(&old_b).is_ok(),
-        "no-modal rebuild remains no-op"
-    );
+    owners.root.with_window_composition(window, &mut owners.tree, |root, tree| {
+        root.flush_pending_actions_all(tree);
+        root.process_nav_queue_with_actions(tree, &mut view.router, owners.domains.state_mut(domain).unwrap(), &mut text);
+        root.rebuild_active_view(tree);
+    });
+    assert!(owners.tree.resolve_widget(&old_b).is_ok(), "no-modal rebuild remains no-op");
     b.borrow_mut().operation = Some(ContextOperation::Invalidate);
-    owners
-        .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree);
-            root.process_nav_queue_with_actions(
-                tree,
-                &mut view.router,
-                owners.domains.state_mut(domain).unwrap(),
-                &mut text,
-            );
-            root.rebuild_active_view(tree);
-        });
+    owners.root.with_window_composition(window, &mut owners.tree, |root, tree| {
+        root.flush_pending_actions_all(tree);
+        root.process_nav_queue_with_actions(tree, &mut view.router, owners.domains.state_mut(domain).unwrap(), &mut text);
+        root.rebuild_active_view(tree);
+    });
     assert!(owners.tree.resolve_widget(&old_b).is_err());
     assert!(owners.tree.resolve_widget(&a).is_ok());
     let (pushed, pushed_state) = Owner::new("pushed");
     b.borrow_mut().operation = Some(ContextOperation::Push(Box::new(pushed)));
-    owners
-        .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree);
-            root.process_nav_queue_with_actions(
-                tree,
-                &mut view.router,
-                owners.domains.state_mut(domain).unwrap(),
-                &mut text,
-            );
-            root.rebuild_active_view(tree);
-        });
+    owners.root.with_window_composition(window, &mut owners.tree, |root, tree| {
+        root.flush_pending_actions_all(tree);
+        root.process_nav_queue_with_actions(tree, &mut view.router, owners.domains.state_mut(domain).unwrap(), &mut text);
+        root.rebuild_active_view(tree);
+    });
     assert_eq!(pushed_state.borrow().entered, 1);
     pushed_state.borrow_mut().operation = Some(ContextOperation::Pop);
-    owners
-        .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree);
-            root.process_nav_queue_with_actions(
-                tree,
-                &mut view.router,
-                owners.domains.state_mut(domain).unwrap(),
-                &mut text,
-            );
-            root.rebuild_active_view(tree);
-        });
+    owners.root.with_window_composition(window, &mut owners.tree, |root, tree| {
+        root.flush_pending_actions_all(tree);
+        root.process_nav_queue_with_actions(tree, &mut view.router, owners.domains.state_mut(domain).unwrap(), &mut text);
+        root.rebuild_active_view(tree);
+    });
     assert_eq!(pushed_state.borrow().left, 1);
     let (replaced, state) = Owner::new("B");
     let (stale_modal, stale) = Owner::new("obsolete modal");
-    b.borrow_mut().operation = Some(ContextOperation::ReplaceThenModal(
-        Box::new(replaced),
-        Box::new(stale_modal),
-    ));
-    owners
-        .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree);
-            root.process_nav_queue_with_actions(
-                tree,
-                &mut view.router,
-                owners.domains.state_mut(domain).unwrap(),
-                &mut text,
-            );
-            root.rebuild_active_view(tree);
-            root.index_screen_actions();
-        });
+    b.borrow_mut().operation = Some(ContextOperation::ReplaceThenModal(Box::new(replaced), Box::new(stale_modal)));
+    owners.root.with_window_composition(window, &mut owners.tree, |root, tree| {
+        root.flush_pending_actions_all(tree);
+        root.process_nav_queue_with_actions(tree, &mut view.router, owners.domains.state_mut(domain).unwrap(), &mut text);
+        root.rebuild_active_view(tree);
+        root.index_screen_actions();
+    });
     assert_eq!(state.borrow().entered, 1);
     assert_eq!(stale.borrow().entered, 0);
-    assert_eq!(
-        stale.borrow().dropped,
-        1,
-        "the second request is revalidated after its predecessor retires the origin"
-    );
+    assert_eq!(stale.borrow().dropped, 1, "the second request is revalidated after its predecessor retires the origin");
     state.borrow_mut().defer = true;
     owners.domains.set_active_window(Some(window));
     let outcome = owners
@@ -2157,9 +1619,7 @@ fn window_attachment_tests_popped_context_commands_and_retired_continuation_rema
     state.borrow_mut().leave_command = Some(Box::new(leave));
     owners
         .root
-        .with_window_composition(window, &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree)
-        });
+        .with_window_composition(window, &mut owners.tree, |root, tree| root.flush_pending_actions_all(tree));
     begin_window_retirement(&mut owners.root.context, window, &mut view, None);
     let mut layer = TransitionLayer::new();
     retire_attachment_owners(
@@ -2180,11 +1640,7 @@ fn window_attachment_tests_popped_context_commands_and_retired_continuation_rema
     assert!(owners.root.context.window_views.commands.is_empty());
     assert_eq!(queued_state.borrow().dropped, 1);
     assert_eq!(queued_state.borrow().entered, 0);
-    assert_eq!(
-        leave_state.borrow().dropped,
-        1,
-        "Closing on_leave refuses and drops its owned request immediately"
-    );
+    assert_eq!(leave_state.borrow().dropped, 1, "Closing on_leave refuses and drops its owned request immediately");
     assert_eq!(leave_state.borrow().entered, 0);
     assert_eq!(state.borrow().completed, 0);
     // This fixture acquired no OS/target resources: its physical subset is empty.
@@ -2197,19 +1653,11 @@ fn window_attachment_tests_popped_context_commands_and_retired_continuation_rema
     fresh.borrow_mut().answer = Some(token);
     owners
         .root
-        .with_window_composition(new_handle.window_id(), &mut owners.tree, |root, tree| {
-            root.flush_pending_actions_all(tree)
-        });
-    assert_eq!(
-        fresh.borrow().accepted_answer,
-        Some(false),
-        "old continuation refuses before the identical subject's reducer"
-    );
+        .with_window_composition(new_handle.window_id(), &mut owners.tree, |root, tree| root.flush_pending_actions_all(tree));
+    assert_eq!(fresh.borrow().accepted_answer, Some(false), "old continuation refuses before the identical subject's reducer");
     assert_eq!(fresh.borrow().completed, 0);
     assert!(owners.tree.resolve_widget(&a).is_ok());
-    owners
-        .domains
-        .set_active_window(Some(new_handle.window_id()));
+    owners.domains.set_active_window(Some(new_handle.window_id()));
     let outcome = owners
         .root
         .with_window_composition(new_handle.window_id(), &mut owners.tree, |root, tree| {
@@ -2227,15 +1675,11 @@ fn window_attachment_tests_popped_context_commands_and_retired_continuation_rema
 }
 
 struct TransferProducer {
-    id: crate::utils::id::WidgetInternalId,
-    link: Option<crate::three_d::FlatViewport3DLinkId>,
-    pending: Option<(
-        crate::three_d::RenderSnapshot,
-        crate::three_d::ModelState,
-        crate::three_d::ViewDescriptor3,
-    )>,
+    id:          crate::utils::id::WidgetInternalId,
+    link:        Option<crate::three_d::FlatViewport3DLinkId>,
+    pending:     Option<(crate::three_d::RenderSnapshot, crate::three_d::ModelState, crate::three_d::ViewDescriptor3)>,
     correlation: u64,
-    visits: Rc<RefCell<Vec<f32>>>,
+    visits:      Rc<RefCell<Vec<f32>>>,
 }
 impl crate::core::widget::WidgetDowncast for TransferProducer {
     fn as_any(&self) -> &dyn std::any::Any {
@@ -2272,12 +1716,7 @@ impl crate::core::widget::Widget for TransferProducer {
             );
         }
     }
-    fn layout(
-        &mut self,
-        _: &mut LayoutContext,
-        c: Constraints,
-        _: &[NodeId],
-    ) -> crate::core::layout::LayoutResult {
+    fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> crate::core::layout::LayoutResult {
         crate::core::layout::LayoutResult::fit(c.constrain(Size::new(10.0, 10.0)))
     }
     fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
@@ -2285,15 +1724,8 @@ impl crate::core::widget::Widget for TransferProducer {
 
 #[test]
 fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_target_preparation() {
-    use crate::three_d::{
-        FlatViewport3DTransferOutcome, FlatViewport3DTransferStage, SampleCount3D, Viewport3D,
-        Viewport3DViewRevision,
-    };
-    let context = AppContext::new_with_flat_viewport3d_transfer_capacity(
-        Theme::light(),
-        std::num::NonZeroUsize::new(2).unwrap(),
-    )
-    .unwrap();
+    use crate::three_d::{FlatViewport3DTransferOutcome, FlatViewport3DTransferStage, SampleCount3D, Viewport3D, Viewport3DViewRevision};
+    let context = AppContext::new_with_flat_viewport3d_transfer_capacity(Theme::light(), std::num::NonZeroUsize::new(2).unwrap()).unwrap();
     let mut owners = Owners::with_context(context);
     owners.queue("B");
     let (handle, b_host, mut b_view) = owners.attach();
@@ -2308,38 +1740,24 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
         let source = owners.tree.add_child(
             host,
             Box::new(TransferProducer {
-                id: crate::utils::id::WidgetInternalId::new(),
-                link: None,
-                pending: Some((snapshot.clone(), model.clone(), view)),
+                id:          crate::utils::id::WidgetInternalId::new(),
+                link:        None,
+                pending:     Some((snapshot.clone(), model.clone(), view)),
                 correlation: 100 + index as u64,
-                visits: visit.clone(),
+                visits:      visit.clone(),
             }),
             None,
             0,
         );
         let target = owners.tree.add_child(
             host,
-            Box::new(
-                Viewport3D::new(
-                    context.clone(),
-                    Viewport3DViewRevision::new(1),
-                    view,
-                    snapshot.clone(),
-                    model.clone(),
-                    SampleCount3D::ONE,
-                )
-                .unwrap(),
-            ),
+            Box::new(Viewport3D::new(context.clone(), Viewport3DViewRevision::new(1), view, snapshot.clone(), model.clone(), SampleCount3D::ONE).unwrap()),
             None,
             0,
         );
         let source_id = owners.tree.widget_id_for_node(source).unwrap();
         let target_id = owners.tree.widget_id_for_node(target).unwrap();
-        let link = owners
-            .root
-            .context
-            .admit_flat_viewport3d_link(&mut owners.tree, source_id, target_id)
-            .unwrap();
+        let link = owners.root.context.admit_flat_viewport3d_link(&mut owners.tree, source_id, target_id).unwrap();
         owners
             .tree
             .node_mut(source)
@@ -2352,16 +1770,9 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
         links.push(link);
         viewports.push(target);
         visits.push(visit);
-        let surface =
-            owners
-                .compositor
-                .create_surface(0, RectF::new(0.0, 0.0, 96.0, 72.0), SceneKey::BASE);
+        let surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 96.0, 72.0), SceneKey::BASE);
         renderer
-            .register_headless_render_target(
-                surface,
-                (96 << index, 72 << index),
-                (1 << index) as f32,
-            )
+            .register_headless_render_target(surface, (96 << index, 72 << index), (1 << index) as f32)
             .unwrap();
         surfaces.push(surface);
     }
@@ -2369,40 +1780,34 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
     let mut a_router = EventRouter::new();
     let mut targets = [
         WindowFrameTarget {
-            allocation: WindowAllocation {
-                window: WindowId::PRIMARY,
-                host: owners
-                    .tree
-                    .concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap())
-                    .unwrap(),
-                root: owners.primary,
+            allocation:           WindowAllocation {
+                window:      WindowId::PRIMARY,
+                host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
+                root:        owners.primary,
                 constraints: Constraints::tight(Size::new(96.0, 72.0)),
-                scale: 1.0,
-                target: Some(renderer.custom_render_target_snapshot(surfaces[0]).unwrap()),
+                scale:       1.0,
+                target:      Some(renderer.custom_render_target_snapshot(surfaces[0]).unwrap()),
             },
-            cache: &mut a_cache,
-            router: &mut a_router,
+            cache:                &mut a_cache,
+            router:               &mut a_router,
             pending_focus_reveal: None,
-            content_ready: true,
-            requires_output: false,
+            content_ready:        true,
+            requires_output:      false,
         },
         WindowFrameTarget {
-            allocation: WindowAllocation {
-                window: handle.window_id(),
-                host: owners
-                    .tree
-                    .concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap())
-                    .unwrap(),
-                root: b_host,
+            allocation:           WindowAllocation {
+                window:      handle.window_id(),
+                host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap()).unwrap(),
+                root:        b_host,
                 constraints: Constraints::tight(Size::new(96.0, 72.0)),
-                scale: 2.0,
-                target: Some(renderer.custom_render_target_snapshot(surfaces[1]).unwrap()),
+                scale:       2.0,
+                target:      Some(renderer.custom_render_target_snapshot(surfaces[1]).unwrap()),
             },
-            cache: &mut b_view.cache,
-            router: &mut b_view.router,
+            cache:                &mut b_view.cache,
+            router:               &mut b_view.router,
             pending_focus_reveal: None,
-            content_ready: true,
-            requires_output: false,
+            content_ready:        true,
+            requires_output:      false,
         },
     ];
     let attempt = crate::core::frame_realization::AppFrameAttempts::new().next();
@@ -2425,27 +1830,14 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
         &mut fusion,
         &mut owners.root.context.signals,
         &mut bindings,
-        owners
-            .root
-            .context
-            .flat_viewport3d_transfers
-            .as_deref_mut()
-            .map(|owner| (owner, Some(attempt))),
+        owners.root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt))),
     );
     assert_eq!(LAYOUT_TREE_CALLS_THIS_FRAME.with(|count| count.get()), 1);
     for index in 0..2 {
         assert_eq!(*visits[index].borrow(), [0.016]);
-        let result = owners
-            .root
-            .context
-            .flat_viewport3d_link_result(&links[index])
-            .unwrap()
-            .unwrap();
+        let result = owners.root.context.flat_viewport3d_link_result(&links[index]).unwrap().unwrap();
         assert_eq!(result.cutoff_frame, Some(attempt));
-        assert_eq!(
-            result.stage,
-            FlatViewport3DTransferStage::Settled(FlatViewport3DTransferOutcome::Transferred)
-        );
+        assert_eq!(result.stage, FlatViewport3DTransferStage::Settled(FlatViewport3DTransferOutcome::Transferred));
         let viewport = owners
             .tree
             .node(viewports[index])
@@ -2454,23 +1846,9 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
             .as_any()
             .downcast_ref::<Viewport3D>()
             .unwrap();
-        assert_eq!(
-            viewport.current_prepared_target().unwrap().surface_id(),
-            surfaces[index]
-        );
-        assert_eq!(
-            viewport
-                .status_for(surfaces[index])
-                .unwrap()
-                .committed()
-                .unwrap()
-                .view_revision(),
-            Viewport3DViewRevision::new(2)
-        );
-        assert!(
-            viewport.status_for(surfaces[1 - index]).is_none(),
-            "membership is checked before target preparation"
-        );
+        assert_eq!(viewport.current_prepared_target().unwrap().surface_id(), surfaces[index]);
+        assert_eq!(viewport.status_for(surfaces[index]).unwrap().committed().unwrap().view_revision(), Viewport3DViewRevision::new(2));
+        assert!(viewport.status_for(surfaces[1 - index]).is_none(), "membership is checked before target preparation");
     }
 }
 
@@ -2491,7 +1869,7 @@ fn window_attachment_tests_startup_and_partial_target_failure_retire_only_the_ac
         window,
         &mut view,
         Some(WindowViewFailure {
-            kind: WindowViewFailureKind::ContentStartup,
+            kind:    WindowViewFailureKind::ContentStartup,
             message: failure,
         }),
     );
@@ -2518,15 +1896,10 @@ fn window_attachment_tests_startup_and_partial_target_failure_retire_only_the_ac
             failure: Some(WindowViewFailure {
                 kind: WindowViewFailureKind::ContentStartup,
                 ..
-            })
+            }),
         }
     ));
-    assert!(
-        owners
-            .tree
-            .resolve_widget(owners.a.borrow().label.as_ref().unwrap())
-            .is_ok()
-    );
+    assert!(owners.tree.resolve_widget(owners.a.borrow().label.as_ref().unwrap()).is_ok());
 
     let (queued, never_entered) = owners.queue("partial");
     let request = owners.root.context.window_views.opens.pop_front().unwrap();
@@ -2537,16 +1910,9 @@ fn window_attachment_tests_startup_and_partial_target_failure_retire_only_the_ac
     assert!(life.borrow_mut().register_window(window));
     assert!(life.borrow_mut().register_domain(domain));
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
-    let surface =
-        owners
-            .compositor
-            .create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
-    renderer
-        .register_headless_render_target(surface, (100, 100), 1.0)
-        .unwrap();
-    let refusal = renderer
-        .register_headless_render_target(surface, (100, 100), 1.0)
-        .unwrap_err();
+    let surface = owners.compositor.create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+    renderer.register_headless_render_target(surface, (100, 100), 1.0).unwrap();
+    let refusal = renderer.register_headless_render_target(surface, (100, 100), 1.0).unwrap_err();
     let mut partial = NativeWindowView::new(&Theme::light());
     partial.acquired_domain = Some(domain);
     partial.acquired_target = true;
@@ -2555,7 +1921,7 @@ fn window_attachment_tests_startup_and_partial_target_failure_retire_only_the_ac
         window,
         &mut partial,
         Some(WindowViewFailure {
-            kind: WindowViewFailureKind::RenderTargetCreation,
+            kind:    WindowViewFailureKind::RenderTargetCreation,
             message: format!("{refusal:?}"),
         }),
     );
@@ -2576,19 +1942,13 @@ fn window_attachment_tests_startup_and_partial_target_failure_retire_only_the_ac
     assert_eq!(never_entered.borrow().entered, 0);
     assert_eq!(never_entered.borrow().left, 0);
     assert!(owners.domains.state(domain).is_none());
-    assert!(
-        renderer.target_has_active_extent(surface),
-        "authority teardown does not prematurely lose an acquired physical target"
-    );
+    assert!(renderer.target_has_active_extent(surface), "authority teardown does not prematurely lose an acquired physical target");
     renderer.unregister_render_target(surface).unwrap();
     assert!(owners.compositor.destroy_surface(surface));
     life.borrow_mut().finalize_domain_teardown(domain);
     life.borrow_mut().finalize_window_teardown(window);
     let failure = partial.closing.unwrap().failure.unwrap();
-    owners
-        .root
-        .context
-        .publish_window_status(window, WindowViewStatus::Failed(failure));
+    owners.root.context.publish_window_status(window, WindowViewStatus::Failed(failure));
     assert!(matches!(
         queued.status(),
         WindowViewStatus::Failed(WindowViewFailure {
@@ -2599,14 +1959,17 @@ fn window_attachment_tests_startup_and_partial_target_failure_retire_only_the_ac
 }
 
 #[test]
-fn window_attachment_tests_registered_navigation_sources_retire_after_full_live_host_projection_clear()
- {
-    use crate::core::focus_authority::{FocusDomainAddition, FocusDomainId, FocusResolver};
-    use crate::core::frame_projection_binding_registry::NavigationProjectionSource;
-    use crate::core::navigation_domain_router::NavigationRootFocusBindingPortId;
-    use crate::core::navigation_orchestrator::NavigationRootId;
-    use crate::core::overlay_domain_coordinator::{OverlayOwnerId, OverlayOwnerLifecyclePort};
-    use crate::model::navigation_host::{NavigationHost, NavigationNodeId};
+fn window_attachment_tests_registered_navigation_sources_retire_after_full_live_host_projection_clear() {
+    use crate::{
+        core::{
+            focus_authority::{FocusDomainAddition, FocusDomainId, FocusResolver},
+            frame_projection_binding_registry::NavigationProjectionSource,
+            navigation_domain_router::NavigationRootFocusBindingPortId,
+            navigation_orchestrator::NavigationRootId,
+            overlay_domain_coordinator::{OverlayOwnerId, OverlayOwnerLifecyclePort},
+        },
+        model::navigation_host::{NavigationHost, NavigationNodeId},
+    };
     let mut owners = Owners::new();
     owners.queue("B");
     let (handle, host, mut view) = owners.attach();
@@ -2614,10 +1977,7 @@ fn window_attachment_tests_registered_navigation_sources_retire_after_full_live_
     let domain = view.acquired_domain.unwrap();
     let keys = SharedSceneKeyAllocator::new(50_000);
     let mut surfaces = Vec::new();
-    for (index, domain) in [InteractionDomainId::PRIMARY, domain]
-        .into_iter()
-        .enumerate()
-    {
+    for (index, domain) in [InteractionDomainId::PRIMARY, domain].into_iter().enumerate() {
         let id = 901 + index as u32;
         owners
             .coordinator
@@ -2630,8 +1990,7 @@ fn window_attachment_tests_registered_navigation_sources_retire_after_full_live_
                 NavigationHost::new(NavigationNodeId(id)),
                 RectF::new(0.0, 0.0, 300.0, 180.0),
                 Box::new(keys.clone()),
-                OverlayOwnerLifecyclePort::new(OverlayOwnerId(u64::from(id)), domain, vec![])
-                    .unwrap(),
+                OverlayOwnerLifecyclePort::new(OverlayOwnerId(u64::from(id)), domain, vec![]).unwrap(),
                 NavigationRootFocusBindingPortId(u64::from(id)),
                 &[FocusDomainAddition::new(FocusDomainId(u64::from(id)), None)],
                 FocusDomainId(u64::from(id)),
@@ -2648,17 +2007,9 @@ fn window_attachment_tests_registered_navigation_sources_retire_after_full_live_
         .install_or_replace(
             FrameProjectionAuthorityAccess::new(&owners.domains, &overlay, &FocusResolver::new())
                 .with_registered_roots(&owners.registry, owners.coordinator.navigation_domains()),
-            owners
-                .root
-                .projection_window_access(window, &owners.compositor, &mut owners.tree)
-                .unwrap(),
+            owners.root.projection_window_access(window, &owners.compositor, &mut owners.tree).unwrap(),
             ScreenHostProjectionKey::new(window, host),
-            FrameProjectionBinding::new(
-                domain,
-                vec![NavigationProjectionSource::registered_root(
-                    NavigationRootId(902),
-                )],
-            ),
+            FrameProjectionBinding::new(domain, vec![NavigationProjectionSource::registered_root(NavigationRootId(902))]),
             &guard,
         )
         .unwrap();
@@ -2680,30 +2031,12 @@ fn window_attachment_tests_registered_navigation_sources_retire_after_full_live_
         &mut layer,
     )
     .unwrap();
-    assert!(
-        owners
-            .bindings
-            .guard_identity(ScreenHostProjectionKey::new(window, host))
-            .is_none()
-    );
+    assert!(owners.bindings.guard_identity(ScreenHostProjectionKey::new(window, host)).is_none());
     assert!(owners.registry.root(NavigationRootId(902)).is_none());
     assert!(owners.registry.root(NavigationRootId(901)).is_some());
-    let live: Vec<_> = owners
-        .compositor
-        .snapshot_multi()
-        .iter()
-        .map(|surface| surface.id)
-        .collect();
+    let live: Vec<_> = owners.compositor.snapshot_multi().iter().map(|surface| surface.id).collect();
     assert!(live.contains(&surfaces[0]));
     assert!(!live.contains(&surfaces[1]));
-    assert!(
-        !owners.compositor.destroy_surface(surfaces[1]),
-        "the domain transaction already owns this destruction"
-    );
-    assert!(
-        owners
-            .tree
-            .resolve_widget(owners.a.borrow().label.as_ref().unwrap())
-            .is_ok()
-    );
+    assert!(!owners.compositor.destroy_surface(surfaces[1]), "the domain transaction already owns this destruction");
+    assert!(owners.tree.resolve_widget(owners.a.borrow().label.as_ref().unwrap()).is_ok());
 }

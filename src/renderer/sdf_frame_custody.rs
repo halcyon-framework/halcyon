@@ -1,14 +1,15 @@
 //! Private per-surface custody beside the frozen public scene/plan/output types.
 //! A reference is issued only by an admitted resource owner before Image emission.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use super::compiled_draw_plan::{MultiTargetDrawPlan, MultiTargetRenderOutput};
-use super::draw_plan::DrawPlan;
-use super::image_binding::ImageBindingIdentity;
-use super::sdf_image_generation_custody::{SdfImageCpuUse, SdfImageCustodyError};
-use super::sdf_material_status::SdfMaterialKey;
+use super::{
+    compiled_draw_plan::{MultiTargetDrawPlan, MultiTargetRenderOutput},
+    draw_plan::DrawPlan,
+    image_binding::ImageBindingIdentity,
+    sdf_image_generation_custody::{SdfImageCpuUse, SdfImageCustodyError},
+    sdf_material_status::SdfMaterialKey,
+};
 use crate::compositor::{MultiSurfaceContract, SurfaceId};
 
 #[derive(Debug)]
@@ -65,25 +66,21 @@ impl SdfSceneCustody {
     pub(crate) fn retain_scene(&mut self, other: &Self) {
         if let Some(surfaces) = &other.surfaces {
             for references in surfaces.values() {
-                for reference in references { self.retain_reference(reference.clone()); }
+                for reference in references {
+                    self.retain_reference(reference.clone());
+                }
             }
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.surfaces
-            .as_ref()
-            .is_none_or(|surfaces| surfaces.is_empty())
+        self.surfaces.as_ref().is_none_or(|surfaces| surfaces.is_empty())
     }
 
     /// The engine must pair this resource-issued reference with the actual Image
     /// emission, and replace/remove it only after old retained E is removed.
     pub(crate) fn retain_reference(&mut self, reference: SdfImageReference) {
-        let references = self
-            .surfaces
-            .get_or_insert_with(Default::default)
-            .entry(reference.surface())
-            .or_default();
+        let references = self.surfaces.get_or_insert_with(Default::default).entry(reference.surface()).or_default();
         if !references
             .iter()
             .any(|old| old.0.key == reference.0.key && old.identity() == reference.identity())
@@ -94,17 +91,12 @@ impl SdfSceneCustody {
 
     /// Called by the retained owner only after its old Image/E is removed.
     /// Cloned scenes/plans keep their independent shared reference alive.
-    pub(crate) fn release_after_removal(
-        &mut self,
-        key: &SdfMaterialKey,
-        identity: ImageBindingIdentity,
-    ) {
+    pub(crate) fn release_after_removal(&mut self, key: &SdfMaterialKey, identity: ImageBindingIdentity) {
         let Some(surfaces) = self.surfaces.as_mut() else {
             return;
         };
         surfaces.retain(|_, references| {
-            references
-                .retain(|reference| &reference.0.key != key || reference.identity() != identity);
+            references.retain(|reference| &reference.0.key != key || reference.identity() != identity);
             !references.is_empty()
         });
         if surfaces.is_empty() {
@@ -112,20 +104,14 @@ impl SdfSceneCustody {
         }
     }
 
-    pub(crate) fn has_reference(
-        &self,
-        key: &SdfMaterialKey,
-        identity: ImageBindingIdentity,
-    ) -> bool {
+    pub(crate) fn has_reference(&self, key: &SdfMaterialKey, identity: ImageBindingIdentity) -> bool {
         self.surfaces
             .as_ref()
             .and_then(|surfaces| surfaces.get(&key.metrics().surface_id))
             .is_some_and(|references| {
-                references.iter().any(|reference| {
-                    &reference.0.key == key
-                        && reference.identity() == identity
-                        && reference.0.cpu.validate_retained_reference().is_ok()
-                })
+                references
+                    .iter()
+                    .any(|reference| &reference.0.key == key && reference.identity() == identity && reference.0.cpu.validate_retained_reference().is_ok())
             })
     }
 
@@ -139,15 +125,11 @@ impl SdfSceneCustody {
     }
 
     pub(super) fn contains(&self, surface: SurfaceId, identity: ImageBindingIdentity) -> bool {
-        self.surfaces
-            .as_ref()
-            .and_then(|surfaces| surfaces.get(&surface))
-            .is_some_and(|references| {
-                references.iter().any(|reference| {
-                    reference.identity() == identity
-                        && reference.0.cpu.validate_retained_reference().is_ok()
-                })
-            })
+        self.surfaces.as_ref().and_then(|surfaces| surfaces.get(&surface)).is_some_and(|references| {
+            references
+                .iter()
+                .any(|reference| reference.identity() == identity && reference.0.cpu.validate_retained_reference().is_ok())
+        })
     }
 
     pub(super) fn retain_compiled(&mut self, compiled: &MultiTargetDrawPlan) {
@@ -173,10 +155,7 @@ impl SdfSceneCustody {
         }
     }
 
-    pub(super) fn output_uses(
-        &self,
-        surface: SurfaceId,
-    ) -> Result<Vec<SdfImageCpuUse>, SdfImageCustodyError> {
+    pub(super) fn output_uses(&self, surface: SurfaceId) -> Result<Vec<SdfImageCpuUse>, SdfImageCustodyError> {
         self.surfaces
             .as_ref()
             .and_then(|surfaces| surfaces.get(&surface))
@@ -191,7 +170,7 @@ impl SdfSceneCustody {
 /// preserves the retained reference while each produced output gets its own use.
 #[derive(Clone)]
 pub(crate) struct SdfFramePlan {
-    pub(super) plan: DrawPlan<MultiSurfaceContract>,
+    pub(super) plan:    DrawPlan<MultiSurfaceContract>,
     pub(super) custody: SdfSceneCustody,
 }
 
@@ -202,8 +181,8 @@ impl SdfFramePlan {
 }
 
 pub(crate) struct SdfCompiledFrame {
-    pub(super) plan: MultiTargetDrawPlan,
-    pub(super) custody: SdfSceneCustody,
+    pub(super) plan:       MultiTargetDrawPlan,
+    pub(super) custody:    SdfSceneCustody,
     pub(super) companions: Option<super::wgpu_renderer::spatial_hud::CompiledHudFrame>,
 }
 
@@ -213,36 +192,18 @@ impl SdfCompiledFrame {
     }
 
     #[cfg(any(test, feature = "test-harness"))]
-    pub(crate) fn companion_work(
-        &self,
-    ) -> impl Iterator<
-        Item = (
-            SurfaceId,
-            &Arc<super::wgpu_renderer::spatial_hud::SpatialHudWork>,
-        ),
-    > {
-        self.companions
-            .iter()
-            .flat_map(|companions| companions.work())
+    pub(crate) fn companion_work(&self) -> impl Iterator<Item = (SurfaceId, &Arc<super::wgpu_renderer::spatial_hud::SpatialHudWork>)> {
+        self.companions.iter().flat_map(|companions| companions.work())
     }
 
     #[cfg(test)]
-    pub(crate) fn companion_refusals_for_test(
-        &self,
-    ) -> &[(SurfaceId, crate::three_d::PbrSourceError3D)] {
-        self.companions
-            .as_ref()
-            .map_or(&[], |companions| companions.refusals())
+    pub(crate) fn companion_refusals_for_test(&self) -> &[(SurfaceId, crate::three_d::PbrSourceError3D)] {
+        self.companions.as_ref().map_or(&[], |companions| companions.refusals())
     }
 
     #[cfg(test)]
-    pub(crate) fn companion_draw_order_for_test(
-        &self,
-        surface: SurfaceId,
-    ) -> &[(bool, crate::core::paint::EffectivePaintOrder)] {
-        self.companions
-            .as_ref()
-            .map_or(&[], |companions| companions.draw_order_for_test(surface))
+    pub(crate) fn companion_draw_order_for_test(&self, surface: SurfaceId) -> &[(bool, crate::core::paint::EffectivePaintOrder)] {
+        self.companions.as_ref().map_or(&[], |companions| companions.draw_order_for_test(surface))
     }
 
     #[cfg(test)]
@@ -267,11 +228,10 @@ impl SdfCompiledFrame {
 /// public SurfaceTexture output shape and all ordinary call sites stay valid.
 pub(crate) struct SdfRenderOutput {
     // Separate HAL381 custody, not SDF admission or a different frame owner.
-    pub(super) presence: Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
-    pub(super) companion:
-        Option<crate::renderer::wgpu_renderer::spatial_hud::PresentationCompanionUse>,
-    pub(super) output: MultiTargetRenderOutput,
-    pub(super) custody: Vec<SdfImageCpuUse>,
+    pub(super) presence:  Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
+    pub(super) companion: Option<crate::renderer::wgpu_renderer::spatial_hud::PresentationCompanionUse>,
+    pub(super) output:    MultiTargetRenderOutput,
+    pub(super) custody:   Vec<SdfImageCpuUse>,
 }
 
 impl SdfRenderOutput {

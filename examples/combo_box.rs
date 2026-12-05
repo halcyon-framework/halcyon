@@ -11,15 +11,21 @@
 //
 // No ListView, TreeView, TabularSubstrate, adapters, data mutation, or persistence.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::layout::FlexParams;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::default_selection_resolver::DefaultSelectionResolver;
-use halcyon::model::search_projection_harness::{DebouncedSearchHarness, MatchMode};
-use halcyon::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
-use halcyon::prelude::*;
-use halcyon::widgets::ComboBox;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        layout::FlexParams,
+        widget::Widget,
+        widget_tree::NodeId,
+    },
+    model::{
+        default_selection_resolver::DefaultSelectionResolver,
+        search_projection_harness::{DebouncedSearchHarness, MatchMode},
+        selection_resolver::{CommittedValue, OptionId, ResolverHandle},
+    },
+    prelude::*,
+    widgets::ComboBox,
+};
 use std::time::Duration;
 
 // Configurable debounce/delay for demo tuning.
@@ -29,9 +35,7 @@ const DEBOUNCE_MS: u64 = 100;
 const DELAY_MS: u64 = 80;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== ComboBox Demo (100k stress test, debounced search) ===");
     println!();
@@ -60,23 +64,23 @@ fn main() {
 }
 
 struct ComboBoxDemo {
-    placeholder: Label,
-    combo_node_id: Option<NodeId>,
-    built: bool,
+    placeholder:       Label,
+    combo_node_id:     Option<NodeId>,
+    built:             bool,
     // Debounced search harness (external to ComboBox — provider-side timing)
     debounced_harness: Option<DebouncedSearchHarness>,
     // Last query text seen — used to detect text changes in flush_pending_actions
-    last_query: String,
+    last_query:        String,
 }
 
 impl ComboBoxDemo {
     fn new() -> Self {
         Self {
-            placeholder: Label::new(""),
-            combo_node_id: None,
-            built: false,
+            placeholder:       Label::new(""),
+            combo_node_id:     None,
+            built:             false,
             debounced_harness: None,
-            last_query: String::new(),
+            last_query:        String::new(),
         }
     }
 }
@@ -90,11 +94,7 @@ impl Screen for ComboBoxDemo {
 
         // 100k items: "Item 000000" … "Item 099999", zero-padded for lexicographic sort.
         let labels: Vec<String> = (0..100_000).map(|i| format!("Item {:06}", i)).collect();
-        let options: Vec<(OptionId, &str)> = labels
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
-            .collect();
+        let options: Vec<(OptionId, &str)> = labels.iter().enumerate().map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str())).collect();
 
         let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
         let mut combo = ComboBox::new(resolver);
@@ -102,11 +102,7 @@ impl Screen for ComboBoxDemo {
         combo.set_close_on_text_click(true);
         // No sync harness attached — search is driven externally via debounced harness.
 
-        self.debounced_harness = Some(DebouncedSearchHarness::new(
-            &options,
-            Duration::from_millis(DEBOUNCE_MS),
-            Duration::from_millis(DELAY_MS),
-        ));
+        self.debounced_harness = Some(DebouncedSearchHarness::new(&options, Duration::from_millis(DEBOUNCE_MS), Duration::from_millis(DELAY_MS)));
 
         // Widget tree:
         // Root (Flex column)
@@ -119,36 +115,22 @@ impl Screen for ComboBoxDemo {
         //   └─ Spacer (bottom)
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
-        let top = cx
-            .tree
-            .add_child(root, Box::new(FlexSpacer::new()), None, 0);
+        let top = cx.tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(top, FlexParams::flexible(1.0));
 
-        let row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
-        cx.tree
-            .add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 0);
+        let row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
+        cx.tree.add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 0);
 
         let combo_id = cx.tree.add_child(row, Box::new(combo), None, 1);
         cx.tree.set_flex(combo_id, FlexParams::flexible(1.0));
         self.combo_node_id = Some(combo_id);
 
+        cx.tree.add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 2);
+
         cx.tree
-            .add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 2);
+            .add_child(root, Box::new(Label::new("Tab to focus | Enter to open | Escape to cancel")), None, 2);
 
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new(
-                "Tab to focus | Enter to open | Escape to cancel",
-            )),
-            None,
-            2,
-        );
-
-        let bottom = cx
-            .tree
-            .add_child(root, Box::new(FlexSpacer::new()), None, 3);
+        let bottom = cx.tree.add_child(root, Box::new(FlexSpacer::new()), None, 3);
         cx.tree.set_flex(bottom, FlexParams::flexible(1.0));
 
         &mut self.placeholder
@@ -170,10 +152,7 @@ impl Screen for ComboBoxDemo {
         if let Some(committed) = combo.take_committed() {
             match &committed {
                 CommittedValue::ExistingOption(id) => {
-                    println!(
-                        "[combo_box_demo] Commit: ExistingOption(OptionId({}))",
-                        id.raw()
-                    );
+                    println!("[combo_box_demo] Commit: ExistingOption(OptionId({}))", id.raw());
                 }
                 CommittedValue::CustomValue(text) => {
                     println!("[combo_box_demo] Commit: CustomValue(\"{}\")", text);

@@ -5,34 +5,31 @@
 
 use std::any::{Any, TypeId};
 
-use crate::core::math::{Point, Size};
-use crate::utils::id::TreeWidgetId;
+use crate::{
+    core::math::{Point, Size},
+    utils::id::TreeWidgetId,
+};
 
 /// Active drag session. One at a time per interaction domain.
 pub struct DragSession {
-    pub source_widget: TreeWidgetId,
-    pub payload: Box<dyn Any>,
-    pub payload_type: TypeId,
+    pub source_widget:  TreeWidgetId,
+    pub payload:        Box<dyn Any>,
+    pub payload_type:   TypeId,
     pub current_target: Option<TreeWidgetId>,
-    pub origin: Point,
-    pub current_pos: Point,
+    pub origin:         Point,
+    pub current_pos:    Point,
     /// Layout size of the source widget at drag start
-    pub source_size: Size,
+    pub source_size:    Size,
     /// Smoothed display position for ghost rendering (trails cursor)
-    pub display_pos: Point,
+    pub display_pos:    Point,
     /// Ghost alpha [0.0, 1.0] — fades in on start, fades out on end
-    pub ghost_alpha: f32,
+    pub ghost_alpha:    f32,
     /// Whether the session is in the fade-out phase
-    pub fading_out: bool,
+    pub fading_out:     bool,
 }
 
 impl DragSession {
-    pub fn new(
-        source: TreeWidgetId,
-        payload: Box<dyn Any>,
-        origin: Point,
-        source_size: Size,
-    ) -> Self {
+    pub fn new(source: TreeWidgetId, payload: Box<dyn Any>, origin: Point, source_size: Size) -> Self {
         let payload_type = (*payload).type_id();
         Self {
             source_widget: source,
@@ -85,10 +82,7 @@ impl DragDropState {
     }
 
     pub fn start(&mut self, session: DragSession) {
-        debug_assert!(
-            self.session.is_none(),
-            "Cannot start drag while another is active"
-        );
+        debug_assert!(self.session.is_none(), "Cannot start drag while another is active");
         self.session = Some(session);
     }
 
@@ -133,11 +127,7 @@ impl DragDropState {
     /// Check if fade-out is complete and remove session if so.
     /// Call from frame loop.
     pub fn cleanup_if_faded(&mut self) {
-        if self
-            .session
-            .as_ref()
-            .map_or(false, |s| s.is_fade_complete())
-        {
+        if self.session.as_ref().map_or(false, |s| s.is_fade_complete()) {
             self.session = None;
         }
     }

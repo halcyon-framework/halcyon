@@ -14,8 +14,7 @@
 // INV-227-D2: Stateless by default
 // INV-227-E1: Anchoring delegated to SPEC-226
 
-use crate::core::math::Point;
-use crate::model::tooltip::TooltipPayload;
+use crate::{core::math::Point, model::tooltip::TooltipPayload};
 
 /// Identifies a tutorial step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,9 +23,9 @@ pub struct TutorialStepId(pub u32);
 /// A single step in a tutorial sequence.
 /// Plain data — no callbacks, no behavior (INV-227-A2).
 pub struct TutorialStep {
-    pub id: TutorialStepId,
-    pub payload: TooltipPayload,
-    pub anchor: Point,
+    pub id:              TutorialStepId,
+    pub payload:         TooltipPayload,
+    pub anchor:          Point,
     /// Signal names that advance past this step (INV-227-C1).
     pub advance_signals: Vec<String>,
 }
@@ -48,7 +47,7 @@ impl TutorialDefinition {
 pub enum TutorialCommand {
     Show {
         step_id: TutorialStepId,
-        anchor: Point,
+        anchor:  Point,
         payload: TooltipPayload,
     },
     Hide,
@@ -57,7 +56,7 @@ pub enum TutorialCommand {
 /// Pure state machine for tutorial sequencing (INV-227-B2, B3).
 /// No IO, no timing, no widget references (INV-227-A1, A3, C2).
 pub struct TutorialController {
-    definition: TutorialDefinition,
+    definition:    TutorialDefinition,
     current_index: Option<usize>,
 }
 
@@ -123,7 +122,7 @@ impl TutorialController {
         let step = &self.definition.steps[self.current_index.unwrap()];
         TutorialCommand::Show {
             step_id: step.id,
-            anchor: step.anchor,
+            anchor:  step.anchor,
             payload: step.payload.clone(),
         }
     }

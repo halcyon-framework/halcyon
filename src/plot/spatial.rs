@@ -1,18 +1,18 @@
 use std::collections::HashMap;
 
-use crate::core::math::Point;
-use crate::model::canvas::{WorldPoint, WorldRect};
-use crate::model::spatial::{
-    SpatialAdapter, SpatialAxisOrientation, SpatialCoordinateMode, SpatialHitPriority,
-    SpatialHitRegion, SpatialIntent, SpatialItem, SpatialItemId, SpatialItemRole,
-    SpatialPointerFacts, SpatialPrimitive, SpatialProjection, SpatialProjectionError,
-    SpatialProjectionRevision, SpatialStrokeRole, SpatialViewportState, SpatialVisualPolicy,
+use crate::{
+    core::math::Point,
+    model::{
+        canvas::{WorldPoint, WorldRect},
+        spatial::{
+            SpatialAdapter, SpatialAxisOrientation, SpatialCoordinateMode, SpatialHitPriority, SpatialHitRegion, SpatialIntent, SpatialItem, SpatialItemId,
+            SpatialItemRole, SpatialPointerFacts, SpatialPrimitive, SpatialProjection, SpatialProjectionError, SpatialProjectionRevision, SpatialStrokeRole,
+            SpatialViewportState, SpatialVisualPolicy,
+        },
+    },
+    plot::{Plot, PlotBezier, PlotCircle, PlotLine, PlotPath, PlotRegion, PlotStyledPath, PlotTag, PriceLevel, TagAnchor, Transform},
+    renderer::path::Path,
 };
-use crate::plot::{
-    Plot, PlotBezier, PlotCircle, PlotLine, PlotPath, PlotRegion, PlotStyledPath, PlotTag,
-    PriceLevel, TagAnchor, Transform,
-};
-use crate::renderer::path::Path;
 
 const PRICE_LEVEL_KIND: u64 = 1;
 const REGION_KIND: u64 = 2;
@@ -53,16 +53,16 @@ pub enum PlotProjectionKey {
 /// Immutable Plot marker snapshot consumed by `PlotSpatialAdapter`.
 #[derive(Debug, Clone)]
 pub struct PlotSpatialSnapshot {
-    pub revision: SpatialProjectionRevision,
-    pub transform: Transform,
+    pub revision:     SpatialProjectionRevision,
+    pub transform:    Transform,
     pub price_levels: Vec<PriceLevel>,
-    pub regions: Vec<PlotRegion>,
-    pub tags: Vec<PlotTag>,
-    pub circles: Vec<PlotCircle>,
-    pub lines: Vec<PlotLine>,
-    pub beziers: Vec<PlotBezier>,
+    pub regions:      Vec<PlotRegion>,
+    pub tags:         Vec<PlotTag>,
+    pub circles:      Vec<PlotCircle>,
+    pub lines:        Vec<PlotLine>,
+    pub beziers:      Vec<PlotBezier>,
     pub styled_paths: Vec<PlotStyledPath>,
-    pub paths: Vec<PlotPath>,
+    pub paths:        Vec<PlotPath>,
 }
 
 /// Immutable Plot session facts used by the spatial adapter.
@@ -80,12 +80,12 @@ pub struct PlotProjectionContext {
 pub enum PlotProjectionIntent {
     HoverChanged {
         previous: Option<PlotProjectionKey>,
-        current: Option<PlotProjectionKey>,
+        current:  Option<PlotProjectionKey>,
     },
     Press {
-        key: Option<PlotProjectionKey>,
+        key:         Option<PlotProjectionKey>,
         surface_pos: WorldPoint,
-        screen_pos: Point,
+        screen_pos:  Point,
     },
 }
 
@@ -123,16 +123,16 @@ impl Plot {
         }
 
         Some(PlotSpatialSnapshot {
-            revision: SpatialProjectionRevision(self.render_generation),
-            transform: self.transform(w, h),
+            revision:     SpatialProjectionRevision(self.render_generation),
+            transform:    self.transform(w, h),
             price_levels: self.price_levels.clone(),
-            regions: self.regions.clone(),
-            tags: self.tags.clone(),
-            circles: self.circles.clone(),
-            lines: self.lines.clone(),
-            beziers: self.beziers.clone(),
+            regions:      self.regions.clone(),
+            tags:         self.tags.clone(),
+            circles:      self.circles.clone(),
+            lines:        self.lines.clone(),
+            beziers:      self.beziers.clone(),
             styled_paths: self.styled_paths.clone(),
-            paths: self.paths.clone(),
+            paths:        self.paths.clone(),
         })
     }
 
@@ -142,21 +142,12 @@ impl Plot {
     }
 
     /// Builds a read-only spatial projection over current Plot marker geometry.
-    pub fn spatial_projection_with_policy(
-        &self,
-        visual_policy: SpatialVisualPolicy,
-    ) -> Result<Option<SpatialProjection>, SpatialProjectionError> {
+    pub fn spatial_projection_with_policy(&self, visual_policy: SpatialVisualPolicy) -> Result<Option<SpatialProjection>, SpatialProjectionError> {
         let Some(snapshot) = self.spatial_snapshot() else {
             return Ok(None);
         };
         PlotSpatialAdapter
-            .build_projection(
-                &snapshot,
-                &PlotProjectionSession,
-                None,
-                None,
-                &visual_policy,
-            )
+            .build_projection(&snapshot, &PlotProjectionSession, None, None, &visual_policy)
             .map(Some)
     }
 }
@@ -202,38 +193,25 @@ impl SpatialAdapter for PlotSpatialAdapter {
         )
     }
 
-    fn translate_intent(
-        &self,
-        intent: &SpatialIntent,
-        context: &Self::Context,
-    ) -> Option<Self::DomainIntent> {
+    fn translate_intent(&self, intent: &SpatialIntent, context: &Self::Context) -> Option<Self::DomainIntent> {
         match intent {
-            SpatialIntent::HoverChanged { previous, current } => {
-                Some(PlotProjectionIntent::HoverChanged {
-                    previous: previous.and_then(|id| context.key_for(id)),
-                    current: current.and_then(|id| context.key_for(id)),
-                })
-            }
+            SpatialIntent::HoverChanged { previous, current } => Some(PlotProjectionIntent::HoverChanged {
+                previous: previous.and_then(|id| context.key_for(id)),
+                current:  current.and_then(|id| context.key_for(id)),
+            }),
             SpatialIntent::Press(SpatialPointerFacts {
-                item,
-                surface_pos,
-                screen_pos,
-                ..
+                item, surface_pos, screen_pos, ..
             }) => Some(PlotProjectionIntent::Press {
-                key: item.and_then(|id| context.key_for(id)),
+                key:         item.and_then(|id| context.key_for(id)),
                 surface_pos: *surface_pos,
-                screen_pos: *screen_pos,
+                screen_pos:  *screen_pos,
             }),
             _ => None,
         }
     }
 }
 
-fn push_price_levels(
-    snapshot: &PlotSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_price_levels(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     let w = snapshot.transform.width_px;
     if w <= 0.0 {
         return;
@@ -325,11 +303,7 @@ fn push_tags(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>) {
     }
 }
 
-fn push_circles(
-    snapshot: &PlotSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_circles(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for circle in &snapshot.circles {
         let Some((x, y)) = snapshot.transform.point_to_px_checked(circle.x, circle.y) else {
             continue;
@@ -356,11 +330,7 @@ fn push_circles(
     }
 }
 
-fn push_lines(
-    snapshot: &PlotSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_lines(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for line in &snapshot.lines {
         let Some((x1, y1)) = snapshot.transform.point_to_px_checked(line.x1, line.y1) else {
             continue;
@@ -393,25 +363,15 @@ fn push_lines(
     }
 }
 
-fn push_beziers(
-    snapshot: &PlotSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_beziers(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for bezier in &snapshot.beziers {
         let Some((x1, y1)) = snapshot.transform.point_to_px_checked(bezier.x1, bezier.y1) else {
             continue;
         };
-        let Some((cx1, cy1)) = snapshot
-            .transform
-            .point_to_px_checked(bezier.cx1, bezier.cy1)
-        else {
+        let Some((cx1, cy1)) = snapshot.transform.point_to_px_checked(bezier.cx1, bezier.cy1) else {
             continue;
         };
-        let Some((cx2, cy2)) = snapshot
-            .transform
-            .point_to_px_checked(bezier.cx2, bezier.cy2)
-        else {
+        let Some((cx2, cy2)) = snapshot.transform.point_to_px_checked(bezier.cx2, bezier.cy2) else {
             continue;
         };
         let Some((x2, y2)) = snapshot.transform.point_to_px_checked(bezier.x2, bezier.y2) else {
@@ -439,11 +399,7 @@ fn push_beziers(
     }
 }
 
-fn push_styled_paths(
-    snapshot: &PlotSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_styled_paths(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for styled_path in &snapshot.styled_paths {
         if styled_path.segments.len() < 2 {
             continue;
@@ -484,11 +440,7 @@ fn push_styled_paths(
     }
 }
 
-fn push_paths(
-    snapshot: &PlotSpatialSnapshot,
-    items: &mut Vec<SpatialItem>,
-    hit_regions: &mut Vec<SpatialHitRegion>,
-) {
+fn push_paths(snapshot: &PlotSpatialSnapshot, items: &mut Vec<SpatialItem>, hit_regions: &mut Vec<SpatialHitRegion>) {
     for plot_path in &snapshot.paths {
         if plot_path.points.len() < 2 {
             continue;
@@ -535,54 +487,14 @@ fn push_paths(
 
 fn plot_projection_keys(snapshot: &PlotSpatialSnapshot) -> Vec<PlotProjectionKey> {
     let mut keys = Vec::new();
-    keys.extend(
-        snapshot
-            .price_levels
-            .iter()
-            .map(|level| PlotProjectionKey::PriceLevel(level.id)),
-    );
-    keys.extend(
-        snapshot
-            .regions
-            .iter()
-            .map(|region| PlotProjectionKey::Region(region.id)),
-    );
-    keys.extend(
-        snapshot
-            .tags
-            .iter()
-            .map(|tag| PlotProjectionKey::Tag(tag.id)),
-    );
-    keys.extend(
-        snapshot
-            .circles
-            .iter()
-            .map(|circle| PlotProjectionKey::Circle(circle.id)),
-    );
-    keys.extend(
-        snapshot
-            .lines
-            .iter()
-            .map(|line| PlotProjectionKey::Line(line.id)),
-    );
-    keys.extend(
-        snapshot
-            .beziers
-            .iter()
-            .map(|bezier| PlotProjectionKey::Bezier(bezier.id)),
-    );
-    keys.extend(
-        snapshot
-            .styled_paths
-            .iter()
-            .map(|path| PlotProjectionKey::StyledPath(path.id)),
-    );
-    keys.extend(
-        snapshot
-            .paths
-            .iter()
-            .map(|path| PlotProjectionKey::Path(path.id)),
-    );
+    keys.extend(snapshot.price_levels.iter().map(|level| PlotProjectionKey::PriceLevel(level.id)));
+    keys.extend(snapshot.regions.iter().map(|region| PlotProjectionKey::Region(region.id)));
+    keys.extend(snapshot.tags.iter().map(|tag| PlotProjectionKey::Tag(tag.id)));
+    keys.extend(snapshot.circles.iter().map(|circle| PlotProjectionKey::Circle(circle.id)));
+    keys.extend(snapshot.lines.iter().map(|line| PlotProjectionKey::Line(line.id)));
+    keys.extend(snapshot.beziers.iter().map(|bezier| PlotProjectionKey::Bezier(bezier.id)));
+    keys.extend(snapshot.styled_paths.iter().map(|path| PlotProjectionKey::StyledPath(path.id)));
+    keys.extend(snapshot.paths.iter().map(|path| PlotProjectionKey::Path(path.id)));
     keys
 }
 
@@ -610,15 +522,11 @@ fn mix_plot_projection_id(kind: u64, id: u64) -> u64 {
 }
 
 fn optional_x(transform: &Transform, value: Option<f64>, fallback: f32) -> Option<f32> {
-    value
-        .map(|x| transform.x_to_px_checked(x))
-        .unwrap_or(Some(fallback))
+    value.map(|x| transform.x_to_px_checked(x)).unwrap_or(Some(fallback))
 }
 
 fn optional_y(transform: &Transform, value: Option<f64>, fallback: f32) -> Option<f32> {
-    value
-        .map(|y| transform.y_to_px_checked(y))
-        .unwrap_or(Some(fallback))
+    value.map(|y| transform.y_to_px_checked(y)).unwrap_or(Some(fallback))
 }
 
 fn tag_rect(anchor_x: f32, anchor_y: f32, anchor: TagAnchor, line_count: usize) -> WorldRect {
@@ -644,29 +552,14 @@ fn screen_rect(x1: f32, y1: f32, x2: f32, y2: f32) -> WorldRect {
     let right = x1.max(x2);
     let top = y1.min(y2);
     let bottom = y1.max(y2);
-    WorldRect::new(
-        left as f64,
-        top as f64,
-        (right - left) as f64,
-        (bottom - top) as f64,
-    )
+    WorldRect::new(left as f64, top as f64, (right - left) as f64, (bottom - top) as f64)
 }
 
 fn rect_around(center: WorldPoint, radius: f64) -> WorldRect {
-    WorldRect::new(
-        center.x - radius,
-        center.y - radius,
-        radius * 2.0,
-        radius * 2.0,
-    )
+    WorldRect::new(center.x - radius, center.y - radius, radius * 2.0, radius * 2.0)
 }
 
 fn path_bounds(path: &Path, margin: f64) -> WorldRect {
     let bounds = path.bounds();
-    WorldRect::new(
-        bounds.x as f64 - margin,
-        bounds.y as f64 - margin,
-        bounds.width as f64 + margin * 2.0,
-        bounds.height as f64 + margin * 2.0,
-    )
+    WorldRect::new(bounds.x as f64 - margin, bounds.y as f64 - margin, bounds.width as f64 + margin * 2.0, bounds.height as f64 + margin * 2.0)
 }

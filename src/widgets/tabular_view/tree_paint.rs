@@ -24,8 +24,10 @@
 // =============================================================================
 
 use super::row::RowProjection;
-use crate::core::math::{RectF, snap_to_physical};
-use crate::core::paint::Color;
+use crate::core::{
+    math::{RectF, snap_to_physical},
+    paint::Color,
+};
 
 /// Configuration for tree visual chrome (guide lines, disclosure toggles).
 ///
@@ -35,10 +37,10 @@ use crate::core::paint::Color;
 pub struct TreeChromeConfig {
     /// Render tree guide lines (vertical stems, horizontal connectors).
     /// Default: true.
-    pub show_guides: bool,
+    pub show_guides:              bool,
     /// Render disclosure triangles for expandable nodes.
     /// Default: true.
-    pub show_disclosure: bool,
+    pub show_disclosure:          bool,
     /// Enable single-click toggle on the disclosure zone.
     /// When false, only programmatic toggle (keyboard, double-click) works.
     /// Default: true. Only meaningful when show_disclosure is true.
@@ -48,8 +50,8 @@ pub struct TreeChromeConfig {
 impl Default for TreeChromeConfig {
     fn default() -> Self {
         Self {
-            show_guides: true,
-            show_disclosure: true,
+            show_guides:              true,
+            show_disclosure:          true,
             disclosure_click_enabled: true,
         }
     }
@@ -60,8 +62,8 @@ impl TreeChromeConfig {
     /// but single-click toggle disabled (double-click on row toggles instead).
     pub fn property_editor() -> Self {
         Self {
-            show_guides: false,
-            show_disclosure: true,
+            show_guides:              false,
+            show_disclosure:          true,
             disclosure_click_enabled: false,
         }
     }
@@ -69,8 +71,8 @@ impl TreeChromeConfig {
     /// Flat list preset: no guides, no disclosure, no toggle.
     pub fn flat() -> Self {
         Self {
-            show_guides: false,
-            show_disclosure: false,
+            show_guides:              false,
+            show_disclosure:          false,
             disclosure_click_enabled: false,
         }
     }
@@ -163,9 +165,9 @@ pub struct RowGuideTopology {
     /// Only indices `0..depth` are valid; remaining entries are Empty.
     /// Lanes 0..depth-2 are ancestor continuation lanes (Empty or Continuation).
     /// Lane depth-1 is the parent connector lane (Tee or Elbow).
-    pub lanes: [LaneState; 64],
+    pub lanes:     [LaneState; 64],
     /// Row depth (= number of active lanes).
-    pub depth: u32,
+    pub depth:     u32,
     /// Whether to draw stem-down at own depth level.
     /// True when node is expanded and has children.
     pub stem_down: bool,
@@ -200,11 +202,7 @@ impl RowGuideTopology {
             }
         }
 
-        Self {
-            lanes,
-            depth,
-            stem_down,
-        }
+        Self { lanes, depth, stem_down }
     }
 }
 
@@ -285,11 +283,7 @@ pub fn emit_tree_guide_segments<F>(
         let row_index = row.row_index;
 
         // Phase 1: Compute topology from engine data.
-        let topo = RowGuideTopology::from_row_data(
-            tree_data.guide_mask(row_index),
-            tree_data.depth(row_index),
-            tree_data.stem_down(row_index),
-        );
+        let topo = RowGuideTopology::from_row_data(tree_data.guide_mask(row_index), tree_data.depth(row_index), tree_data.stem_down(row_index));
 
         // Phase 2: Emit segments strictly from topology.
         let row_top = row.y_offset + viewport_y;
@@ -478,56 +472,36 @@ pub fn build_tree_guide_rects(
     content_phase_parity: i32,
 ) -> Vec<RectF> {
     let mut rects = Vec::new();
-    emit_tree_guide_segments(
-        realized_rows,
-        tree_data,
-        first_col_x,
-        indent_step,
-        line_width,
-        viewport_y,
-        |seg| {
-            let r = seg.rect;
-            // Dot pattern: 1px ON, 1px OFF (period 2). Windows 2000/7 style.
-            // Each dot is a single pixel rect, pixel-snapped on both axes.
-            match seg.kind {
-                TreeGuideKind::Continuation
-                | TreeGuideKind::ElbowVertical
-                | TreeGuideKind::StemDown => {
-                    // Vertical dots.
-                    // Phase anchored to content-local Y for scroll stability.
-                    let x = snap_to_physical(r.x, scale_factor);
-                    let phase_base = (r.y - viewport_y).floor() as i32 + content_phase_parity;
-                    let total = r.height.floor() as i32;
-                    for dy in 0..total {
-                        if (phase_base + dy).rem_euclid(2) == 0 {
-                            rects.push(RectF::new(
-                                x,
-                                snap_to_physical(r.y + dy as f32, scale_factor),
-                                line_width,
-                                1.0,
-                            ));
-                        }
-                    }
-                }
-                TreeGuideKind::ElbowHorizontal => {
-                    // Horizontal dots.
-                    let y = snap_to_physical(r.y, scale_factor);
-                    let phase_base = r.x.floor() as i32;
-                    let total = r.width.floor() as i32;
-                    for dx in 0..total {
-                        if (phase_base + dx).rem_euclid(2) == 0 {
-                            rects.push(RectF::new(
-                                snap_to_physical(r.x + dx as f32, scale_factor),
-                                y,
-                                1.0,
-                                line_width,
-                            ));
-                        }
+    emit_tree_guide_segments(realized_rows, tree_data, first_col_x, indent_step, line_width, viewport_y, |seg| {
+        let r = seg.rect;
+        // Dot pattern: 1px ON, 1px OFF (period 2). Windows 2000/7 style.
+        // Each dot is a single pixel rect, pixel-snapped on both axes.
+        match seg.kind {
+            TreeGuideKind::Continuation | TreeGuideKind::ElbowVertical | TreeGuideKind::StemDown => {
+                // Vertical dots.
+                // Phase anchored to content-local Y for scroll stability.
+                let x = snap_to_physical(r.x, scale_factor);
+                let phase_base = (r.y - viewport_y).floor() as i32 + content_phase_parity;
+                let total = r.height.floor() as i32;
+                for dy in 0..total {
+                    if (phase_base + dy).rem_euclid(2) == 0 {
+                        rects.push(RectF::new(x, snap_to_physical(r.y + dy as f32, scale_factor), line_width, 1.0));
                     }
                 }
             }
-        },
-    );
+            TreeGuideKind::ElbowHorizontal => {
+                // Horizontal dots.
+                let y = snap_to_physical(r.y, scale_factor);
+                let phase_base = r.x.floor() as i32;
+                let total = r.width.floor() as i32;
+                for dx in 0..total {
+                    if (phase_base + dx).rem_euclid(2) == 0 {
+                        rects.push(RectF::new(snap_to_physical(r.x + dx as f32, scale_factor), y, 1.0, line_width));
+                    }
+                }
+            }
+        }
+    });
     rects
 }
 

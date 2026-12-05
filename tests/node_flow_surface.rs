@@ -1,54 +1,52 @@
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use halcyon::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{
-    Event, EventPhase, InteractionDomains, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers,
-    PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType, WindowId,
+use halcyon::{
+    core::{
+        app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext},
+        event::{
+            Event, EventPhase, InteractionDomains, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+            PointerId, PointerType, WindowId,
+        },
+        event_router::EventRouter,
+        layout::FlexParams,
+        paint::Color,
+        theme::Theme,
+        widget::{EventContext, Widget},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    model::{
+        canvas::{CanvasEntityId, CanvasProjection},
+        node_editor::{NodeEditorIntent, NodeEditorSession, NodeFlowConfig, NodeFlowCoordinator, NodeFlowInputs, SelectionIntent, SessionIntent},
+        node_graph::{
+            GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType, NodeTypeCatalog, PortCardinality, PortDefinition,
+            PortDirection, PortTypeId, PortTypeInfo, PortTypeRegistry,
+        },
+        node_graph_projection::NodeGraphProjection,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::actions::{ActionClaim, ActionExposure, ActionId, ActionKey, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject, ActionTarget},
+    widgets::{NodeFlowSurface, NodeFlowSurfaceBinding, flex::Flex, label::Label, screen_host::ScreenHost},
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::{EventContext, Widget};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::model::canvas::{CanvasEntityId, CanvasProjection};
-use halcyon::model::node_editor::{
-    NodeEditorIntent, NodeEditorSession, NodeFlowConfig, NodeFlowCoordinator, NodeFlowInputs,
-    SelectionIntent, SessionIntent,
-};
-use halcyon::model::node_graph::{
-    GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType,
-    NodeTypeCatalog, PortCardinality, PortDefinition, PortDirection, PortTypeId, PortTypeInfo,
-    PortTypeRegistry,
-};
-use halcyon::model::node_graph_projection::NodeGraphProjection;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::runtime::actions::{
-    ActionClaim, ActionExposure, ActionId, ActionKey, ActionOutcome, ActionRefusal,
-    ActionRequest, ActionSubject, ActionTarget,
-};
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::screen_host::ScreenHost;
-use halcyon::widgets::{NodeFlowSurface, NodeFlowSurfaceBinding};
 
 struct OwnerState {
-    document: NodeGraphDocument,
-    session: NodeEditorSession,
-    catalog: NodeTypeCatalog,
-    registry: PortTypeRegistry,
+    document:  NodeGraphDocument,
+    session:   NodeEditorSession,
+    catalog:   NodeTypeCatalog,
+    registry:  PortTypeRegistry,
     source_id: u64,
-    sink_id: u64,
+    sink_id:   u64,
 }
 
 impl OwnerState {
     fn inputs(&self) -> NodeFlowInputs<'_> {
         NodeFlowInputs {
-            document: &self.document,
-            session: &self.session,
-            catalog: &self.catalog,
-            port_registry: &self.registry,
+            document:          &self.document,
+            session:           &self.session,
+            catalog:           &self.catalog,
+            port_registry:     &self.registry,
             execution_overlay: None,
         }
     }
@@ -61,9 +59,7 @@ impl OwnerState {
     }
 
     fn canvas_projection(&self) -> CanvasProjection {
-        NodeFlowCoordinator::new()
-            .build_projection(self.inputs())
-            .unwrap()
+        NodeFlowCoordinator::new().build_projection(self.inputs()).unwrap()
     }
 
     fn apply_session(&mut self, intent: SessionIntent) {
@@ -80,14 +76,9 @@ impl OwnerState {
             }
             SessionIntent::CancelRubberBand => self.session.cancel_rubber_band(),
             SessionIntent::BeginWireDrag { endpoint, cursor } => {
-                self.session
-                    .begin_wire_drag(&self.document, &self.catalog, endpoint, cursor)
-                    .unwrap();
+                self.session.begin_wire_drag(&self.document, &self.catalog, endpoint, cursor).unwrap();
             }
-            SessionIntent::UpdateWireDrag {
-                cursor,
-                snapped_port,
-            } => {
+            SessionIntent::UpdateWireDrag { cursor, snapped_port } => {
                 self.session.update_wire_drag(cursor, snapped_port).unwrap();
             }
             SessionIntent::CancelWireDrag => self.session.cancel_wire_drag(),
@@ -100,10 +91,7 @@ impl OwnerState {
     }
 }
 
-fn graph_context<'a>(
-    catalog: &'a NodeTypeCatalog,
-    registry: &'a PortTypeRegistry,
-) -> GraphTransactionContext<'a> {
+fn graph_context<'a>(catalog: &'a NodeTypeCatalog, registry: &'a PortTypeRegistry) -> GraphTransactionContext<'a> {
     GraphTransactionContext {
         catalog,
         port_registry: registry,
@@ -115,46 +103,46 @@ fn owner_state() -> OwnerState {
     let number = PortTypeId(1);
     let mut registry = PortTypeRegistry::new();
     registry.register(PortTypeInfo {
-        type_id: number,
-        name: "Number".to_string(),
-        color: Color::WHITE,
+        type_id:         number,
+        name:            "Number".to_string(),
+        color:           Color::WHITE,
         compatible_with: vec![number],
     });
 
     let mut catalog = NodeTypeCatalog::new();
     catalog.register(NodeType {
-        type_id: 10,
-        name: "Source".to_string(),
-        category: "Test".to_string(),
+        type_id:       10,
+        name:          "Source".to_string(),
+        category:      "Test".to_string(),
         default_title: "Source".to_string(),
         default_color: Color::from_srgb(0.2, 0.5, 0.9, 1.0),
-        input_ports: Vec::new(),
-        output_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "out".to_string(),
-            direction: PortDirection::Output,
-            type_id: number,
+        input_ports:   Vec::new(),
+        output_ports:  vec![PortDefinition {
+            port_id:         0,
+            label:           "out".to_string(),
+            direction:       PortDirection::Output,
+            type_id:         number,
             max_connections: PortCardinality::Multiple,
         }],
-        resizable: false,
-        collapsible: true,
+        resizable:     false,
+        collapsible:   true,
     });
     catalog.register(NodeType {
-        type_id: 20,
-        name: "Sink".to_string(),
-        category: "Test".to_string(),
+        type_id:       20,
+        name:          "Sink".to_string(),
+        category:      "Test".to_string(),
         default_title: "Sink".to_string(),
         default_color: Color::from_srgb(0.2, 0.7, 0.4, 1.0),
-        input_ports: vec![PortDefinition {
-            port_id: 0,
-            label: "in".to_string(),
-            direction: PortDirection::Input,
-            type_id: number,
+        input_ports:   vec![PortDefinition {
+            port_id:         0,
+            label:           "in".to_string(),
+            direction:       PortDirection::Input,
+            type_id:         number,
             max_connections: PortCardinality::Single,
         }],
-        output_ports: Vec::new(),
-        resizable: false,
-        collapsible: true,
+        output_ports:  Vec::new(),
+        resizable:     false,
+        collapsible:   true,
     });
 
     let mut document = NodeGraphDocument::new(1, "surface test");
@@ -170,13 +158,7 @@ fn owner_state() -> OwnerState {
     }
 }
 
-fn add_node(
-    document: &mut NodeGraphDocument,
-    catalog: &NodeTypeCatalog,
-    registry: &PortTypeRegistry,
-    type_id: u64,
-    position: (f64, f64),
-) -> u64 {
+fn add_node(document: &mut NodeGraphDocument, catalog: &NodeTypeCatalog, registry: &PortTypeRegistry, type_id: u64, position: (f64, f64)) -> u64 {
     let commit = document
         .apply(
             GraphTransaction::AddNode {
@@ -199,32 +181,12 @@ fn event_tree() -> (WidgetTree, NodeId) {
     (tree, root)
 }
 
-fn event_context(
-    tree: &mut WidgetTree,
-    node: NodeId,
-    captured_pointer: bool,
-    mode: KeyboardAuthorityMode,
-) -> EventContext<'_> {
+fn event_context(tree: &mut WidgetTree, node: NodeId, captured_pointer: bool, mode: KeyboardAuthorityMode) -> EventContext<'_> {
     let id = tree.node(node).unwrap().id();
-    EventContext::new(
-        id,
-        std::ptr::null_mut(),
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        captured_pointer,
-        false,
-        mode,
-    )
+    EventContext::new(id, std::ptr::null_mut(), 0, std::ptr::null_mut(), None, None, captured_pointer, false, mode)
 }
 
-fn pointer(
-    kind: PointerEventKind,
-    button: Option<PointerButton>,
-    local_pos: (f32, f32),
-    modifiers: Modifiers,
-) -> Event {
+fn pointer(kind: PointerEventKind, button: Option<PointerButton>, local_pos: (f32, f32), modifiers: Modifiers) -> Event {
     Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
         global_pos: local_pos,
@@ -257,15 +219,8 @@ fn node_flow_surface_node_move_emits_intents_without_mutating_owner() {
     let mut owner = owner_state();
     let config = NodeFlowConfig::default();
     let projection = owner.projection(config.clone());
-    let node = projection
-        .nodes()
-        .iter()
-        .find(|node| node.id == owner.source_id)
-        .unwrap();
-    let down_pos = (
-        (node.position.x + 24.0) as f32,
-        (node.position.y + 12.0) as f32,
-    );
+    let node = projection.nodes().iter().find(|node| node.id == owner.source_id).unwrap();
+    let down_pos = ((node.position.x + 24.0) as f32, (node.position.y + 12.0) as f32);
     let move_pos = (down_pos.0 + 42.0, down_pos.1 + 28.0);
     let binding = NodeFlowSurfaceBinding::new(config);
     publish(&binding, &owner);
@@ -273,16 +228,9 @@ fn node_flow_surface_node_move_emits_intents_without_mutating_owner() {
     let (mut tree, root) = event_tree();
 
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Down,
-            Some(PointerButton::Primary),
-            down_pos,
-            Modifiers::default(),
-        ),
-        EventPhase::Target,
-    ));
+    assert!(
+        surface.handle_event(&mut cx, &pointer(PointerEventKind::Down, Some(PointerButton::Primary), down_pos, Modifiers::default(),), EventPhase::Target,)
+    );
     assert!(owner.session.selection.entities.is_empty());
     assert!(owner.session.drag.is_none());
 
@@ -294,19 +242,12 @@ fn node_flow_surface_node_move_emits_intents_without_mutating_owner() {
         };
         owner.apply_session(intent);
     }
-    assert_eq!(
-        owner.session.selection.entities,
-        vec![CanvasEntityId::Node(owner.source_id)]
-    );
+    assert_eq!(owner.session.selection.entities, vec![CanvasEntityId::Node(owner.source_id)]);
     assert!(owner.session.drag.is_some());
     publish(&binding, &owner);
 
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(PointerEventKind::Move, None, move_pos, Modifiers::default(),),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Move, None, move_pos, Modifiers::default(),), EventPhase::Target,));
     let move_intents = binding.take_intents();
     assert_eq!(move_intents.len(), 1);
     let NodeEditorIntent::Session(move_intent) = move_intents.into_iter().next().unwrap() else {
@@ -316,30 +257,19 @@ fn node_flow_surface_node_move_emits_intents_without_mutating_owner() {
     publish(&binding, &owner);
 
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Up,
-            Some(PointerButton::Primary),
-            move_pos,
-            Modifiers::default(),
-        ),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Up, Some(PointerButton::Primary), move_pos, Modifiers::default(),), EventPhase::Target,));
     let up_intents = binding.take_intents();
     assert!(up_intents.iter().any(|intent| matches!(
         intent,
         NodeEditorIntent::Graph(GraphTransaction::MoveNodes { moves })
             if moves == &vec![(owner.source_id, (102.0, 98.0))]
     )));
-    assert!(up_intents.iter().any(|intent| matches!(
-        intent,
-        NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::CommitMove))
-    )));
-    assert_eq!(
-        owner.document.node(owner.source_id).unwrap().position,
-        (60.0, 70.0)
+    assert!(
+        up_intents
+            .iter()
+            .any(|intent| matches!(intent, NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::CommitMove))))
     );
+    assert_eq!(owner.document.node(owner.source_id).unwrap().position, (60.0, 70.0));
 }
 
 #[test]
@@ -347,45 +277,22 @@ fn node_flow_surface_drag_preserves_existing_multi_selection() {
     let mut owner = owner_state();
     let config = NodeFlowConfig::default();
     let projection = owner.projection(config.clone());
-    owner.session.apply_selection_intent(
-        SelectionIntent::Replace(CanvasEntityId::Node(owner.source_id)),
-        projection.canvas(),
-    );
-    owner.session.apply_selection_intent(
-        SelectionIntent::Toggle(CanvasEntityId::Node(owner.sink_id)),
-        projection.canvas(),
-    );
-    let source = projection
-        .nodes()
-        .iter()
-        .find(|node| node.id == owner.source_id)
-        .unwrap();
-    let point = (
-        (source.position.x + 24.0) as f32,
-        (source.position.y + 12.0) as f32,
-    );
+    owner
+        .session
+        .apply_selection_intent(SelectionIntent::Replace(CanvasEntityId::Node(owner.source_id)), projection.canvas());
+    owner
+        .session
+        .apply_selection_intent(SelectionIntent::Toggle(CanvasEntityId::Node(owner.sink_id)), projection.canvas());
+    let source = projection.nodes().iter().find(|node| node.id == owner.source_id).unwrap();
+    let point = ((source.position.x + 24.0) as f32, (source.position.y + 12.0) as f32);
     let binding = NodeFlowSurfaceBinding::new(config);
     publish(&binding, &owner);
     let mut surface = NodeFlowSurface::new(binding.clone());
     let (mut tree, root) = event_tree();
 
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Down,
-            Some(PointerButton::Primary),
-            point,
-            Modifiers::default(),
-        ),
-        EventPhase::Target,
-    ));
-    assert!(matches!(
-        binding.take_intents().as_slice(),
-        [NodeEditorIntent::Session(SessionIntent::Selection(
-            SelectionIntent::BeginMove { .. }
-        ))]
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Down, Some(PointerButton::Primary), point, Modifiers::default(),), EventPhase::Target,));
+    assert!(matches!(binding.take_intents().as_slice(), [NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::BeginMove { .. }))]));
     assert_eq!(owner.session.selection.entities.len(), 2);
 }
 
@@ -400,27 +307,13 @@ fn node_flow_surface_pan_and_control_scroll_emit_viewport_intents() {
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
     assert!(surface.handle_event(
         &mut cx,
-        &pointer(
-            PointerEventKind::Down,
-            Some(PointerButton::Auxiliary),
-            (20.0, 30.0),
-            Modifiers::default(),
-        ),
+        &pointer(PointerEventKind::Down, Some(PointerButton::Auxiliary), (20.0, 30.0), Modifiers::default(),),
         EventPhase::Target,
     ));
     assert!(binding.take_intents().is_empty());
 
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Move,
-            None,
-            (50.0, 70.0),
-            Modifiers::default(),
-        ),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Move, None, (50.0, 70.0), Modifiers::default(),), EventPhase::Target,));
     let pan = binding.take_intents();
     assert!(matches!(
         pan.as_slice(),
@@ -433,15 +326,7 @@ fn node_flow_surface_pan_and_control_scroll_emit_viewport_intents() {
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
     assert!(!surface.handle_event(
         &mut cx,
-        &pointer(
-            PointerEventKind::Scroll {
-                delta_x: 0.0,
-                delta_y: 1.0,
-            },
-            None,
-            (100.0, 100.0),
-            Modifiers::default(),
-        ),
+        &pointer(PointerEventKind::Scroll { delta_x: 0.0, delta_y: 1.0 }, None, (100.0, 100.0), Modifiers::default(),),
         EventPhase::Target,
     ));
     assert!(binding.take_intents().is_empty());
@@ -450,10 +335,7 @@ fn node_flow_surface_pan_and_control_scroll_emit_viewport_intents() {
     assert!(surface.handle_event(
         &mut cx,
         &pointer(
-            PointerEventKind::Scroll {
-                delta_x: 0.0,
-                delta_y: 1.0,
-            },
+            PointerEventKind::Scroll { delta_x: 0.0, delta_y: 1.0 },
             None,
             (100.0, 100.0),
             Modifiers {
@@ -478,16 +360,12 @@ fn node_flow_surface_wire_drag_emits_validated_graph_transaction() {
     let projection = owner.projection(config.clone());
     let source = projection
         .ports()
-        .find(|port| {
-            port.node_id == owner.source_id && port.definition.direction == PortDirection::Output
-        })
+        .find(|port| port.node_id == owner.source_id && port.definition.direction == PortDirection::Output)
         .unwrap()
         .world_pos;
     let target = projection
         .ports()
-        .find(|port| {
-            port.node_id == owner.sink_id && port.definition.direction == PortDirection::Input
-        })
+        .find(|port| port.node_id == owner.sink_id && port.definition.direction == PortDirection::Input)
         .unwrap()
         .world_pos;
     let binding = NodeFlowSurfaceBinding::new(config);
@@ -498,12 +376,7 @@ fn node_flow_surface_wire_drag_emits_validated_graph_transaction() {
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
     assert!(surface.handle_event(
         &mut cx,
-        &pointer(
-            PointerEventKind::Down,
-            Some(PointerButton::Primary),
-            (source.x as f32, source.y as f32),
-            Modifiers::default(),
-        ),
+        &pointer(PointerEventKind::Down, Some(PointerButton::Primary), (source.x as f32, source.y as f32), Modifiers::default(),),
         EventPhase::Target,
     ));
     let start = binding.take_intents();
@@ -517,12 +390,7 @@ fn node_flow_surface_wire_drag_emits_validated_graph_transaction() {
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
     assert!(surface.handle_event(
         &mut cx,
-        &pointer(
-            PointerEventKind::Move,
-            None,
-            (target.x as f32, target.y as f32),
-            Modifiers::default(),
-        ),
+        &pointer(PointerEventKind::Move, None, (target.x as f32, target.y as f32), Modifiers::default(),),
         EventPhase::Target,
     ));
     let update = binding.take_intents();
@@ -535,12 +403,7 @@ fn node_flow_surface_wire_drag_emits_validated_graph_transaction() {
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
     assert!(surface.handle_event(
         &mut cx,
-        &pointer(
-            PointerEventKind::Up,
-            Some(PointerButton::Primary),
-            (target.x as f32, target.y as f32),
-            Modifiers::default(),
-        ),
+        &pointer(PointerEventKind::Up, Some(PointerButton::Primary), (target.x as f32, target.y as f32), Modifiers::default(),),
         EventPhase::Target,
     ));
     let commit = binding.take_intents();
@@ -553,10 +416,11 @@ fn node_flow_surface_wire_drag_emits_validated_graph_transaction() {
             to_port: 0,
         }) if *from_node == owner.source_id && *to_node == owner.sink_id
     )));
-    assert!(commit.iter().any(|intent| matches!(
-        intent,
-        NodeEditorIntent::Session(SessionIntent::CancelWireDrag)
-    )));
+    assert!(
+        commit
+            .iter()
+            .any(|intent| matches!(intent, NodeEditorIntent::Session(SessionIntent::CancelWireDrag)))
+    );
     assert_eq!(owner.document.connections().count(), 0);
 }
 
@@ -573,16 +437,7 @@ fn node_flow_surface_rubber_band_stays_in_external_session() {
     };
 
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Down,
-            Some(PointerButton::Primary),
-            (20.0, 20.0),
-            shift,
-        ),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Down, Some(PointerButton::Primary), (20.0, 20.0), shift,), EventPhase::Target,));
     assert!(owner.session.rubber_band.is_none());
     let NodeEditorIntent::Session(begin) = binding.take_intents().pop().unwrap() else {
         panic!("rubber-band start must be a session intent");
@@ -591,11 +446,7 @@ fn node_flow_surface_rubber_band_stays_in_external_session() {
     publish(&binding, &owner);
 
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(PointerEventKind::Move, None, (300.0, 160.0), shift,),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Move, None, (300.0, 160.0), shift,), EventPhase::Target,));
     let NodeEditorIntent::Session(update) = binding.take_intents().pop().unwrap() else {
         panic!("rubber-band update must be a session intent");
     };
@@ -603,26 +454,14 @@ fn node_flow_surface_rubber_band_stays_in_external_session() {
     publish(&binding, &owner);
 
     let mut cx = event_context(&mut tree, root, true, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Up,
-            Some(PointerButton::Primary),
-            (300.0, 160.0),
-            shift,
-        ),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Up, Some(PointerButton::Primary), (300.0, 160.0), shift,), EventPhase::Target,));
     for intent in binding.take_intents() {
         let NodeEditorIntent::Session(intent) = intent else {
             panic!("rubber-band commit must only emit session intents");
         };
         owner.apply_session(intent);
     }
-    assert_eq!(
-        owner.session.selection.entities,
-        vec![CanvasEntityId::Node(owner.source_id)]
-    );
+    assert_eq!(owner.session.selection.entities, vec![CanvasEntityId::Node(owner.source_id)]);
     assert!(owner.session.rubber_band.is_none());
 }
 
@@ -632,42 +471,25 @@ fn node_flow_surface_read_only_allows_view_state_but_rejects_mutation() {
     let mut config = NodeFlowConfig::default();
     config.read_only = true;
     let projection = owner.projection(config.clone());
-    let node = projection
-        .nodes()
-        .iter()
-        .find(|node| node.id == owner.sink_id)
-        .unwrap();
-    let point = (
-        (node.position.x + 24.0) as f32,
-        (node.position.y + 12.0) as f32,
-    );
-    owner.session.apply_selection_intent(
-        SelectionIntent::Replace(CanvasEntityId::Node(owner.source_id)),
-        projection.canvas(),
-    );
+    let node = projection.nodes().iter().find(|node| node.id == owner.sink_id).unwrap();
+    let point = ((node.position.x + 24.0) as f32, (node.position.y + 12.0) as f32);
+    owner
+        .session
+        .apply_selection_intent(SelectionIntent::Replace(CanvasEntityId::Node(owner.source_id)), projection.canvas());
     let binding = NodeFlowSurfaceBinding::new(config);
     publish(&binding, &owner);
     let mut surface = NodeFlowSurface::new(binding.clone());
     let (mut tree, root) = event_tree();
 
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Navigation);
-    assert!(surface.handle_event(
-        &mut cx,
-        &pointer(
-            PointerEventKind::Down,
-            Some(PointerButton::Primary),
-            point,
-            Modifiers::default(),
-        ),
-        EventPhase::Target,
-    ));
+    assert!(surface.handle_event(&mut cx, &pointer(PointerEventKind::Down, Some(PointerButton::Primary), point, Modifiers::default(),), EventPhase::Target,));
     let click = binding.take_intents();
     assert_eq!(click.len(), 1);
     assert!(matches!(
         click.as_slice(),
-        [NodeEditorIntent::Session(SessionIntent::Selection(
-            SelectionIntent::Replace(CanvasEntityId::Node(_))
-        ))]
+        [NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::Replace(
+            CanvasEntityId::Node(_)
+        )))]
     ));
 
     let mut cx = event_context(&mut tree, root, false, KeyboardAuthorityMode::Capture);
@@ -678,10 +500,7 @@ fn node_flow_surface_read_only_allows_view_state_but_rejects_mutation() {
     assert!(surface.handle_event(
         &mut cx,
         &pointer(
-            PointerEventKind::Scroll {
-                delta_x: 0.0,
-                delta_y: -1.0,
-            },
+            PointerEventKind::Scroll { delta_x: 0.0, delta_y: -1.0 },
             None,
             point,
             Modifiers {
@@ -691,17 +510,14 @@ fn node_flow_surface_read_only_allows_view_state_but_rejects_mutation() {
         ),
         EventPhase::Target,
     ));
-    assert!(matches!(
-        binding.take_intents().as_slice(),
-        [NodeEditorIntent::Session(SessionIntent::SetViewport(_))]
-    ));
+    assert!(matches!(binding.take_intents().as_slice(), [NodeEditorIntent::Session(SessionIntent::SetViewport(_))]));
 }
 
 struct MountedGraphScreen {
-    host: ScreenHost,
-    owners: Rc<RefCell<[OwnerState; 2]>>,
+    host:     ScreenHost,
+    owners:   Rc<RefCell<[OwnerState; 2]>>,
     bindings: [NodeFlowSurfaceBinding; 2],
-    mounted: Rc<Cell<Option<[NodeId; 2]>>>,
+    mounted:  Rc<Cell<Option<[NodeId; 2]>>>,
 }
 
 impl Screen for MountedGraphScreen {
@@ -753,9 +569,7 @@ impl Screen for CommandBlockingScreen {
 }
 
 fn node_flow_subject(tree: &WidgetTree, node: NodeId, request: &ActionRequest) -> ActionSubject {
-    let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget()
-        .evaluate_action(request, None)
-    else {
+    let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget().evaluate_action(request, None) else {
         panic!("live NodeFlow command owner must publish its subject");
     };
     subject
@@ -771,7 +585,10 @@ fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
     })));
     let bindings = [
         NodeFlowSurfaceBinding::default(),
-        NodeFlowSurfaceBinding::new(NodeFlowConfig { read_only: true, ..Default::default() }),
+        NodeFlowSurfaceBinding::new(NodeFlowConfig {
+            read_only: true,
+            ..Default::default()
+        }),
     ];
     for (binding, owner) in bindings.iter().zip(owners.borrow().iter()) {
         publish(binding, owner);
@@ -782,8 +599,10 @@ fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
     let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
     let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
     app.push_screen(Box::new(MountedGraphScreen {
-        host: ScreenHost::new(), owners: owners.clone(), bindings: bindings.clone(),
-        mounted: mounted.clone(),
+        host:     ScreenHost::new(),
+        owners:   owners.clone(),
+        bindings: bindings.clone(),
+        mounted:  mounted.clone(),
     }));
     app.rebuild_active_view(&mut tree);
     let [left, right] = mounted.get().unwrap();
@@ -812,8 +631,13 @@ fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
     let restored_left = node_flow_subject(&tree, left, &delete);
     assert_ne!(old_left, restored_left, "retired eligibility must not revive the initial subject");
     assert_eq!(
-        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text,
-            ActionExposure::new(delete.clone(), ActionTarget::explicit(left_provider.clone(), old_left))),
+        app.invoke_action_in_domain(
+            &mut tree,
+            &mut router,
+            &mut domains,
+            &mut text,
+            ActionExposure::new(delete.clone(), ActionTarget::explicit(left_provider.clone(), old_left))
+        ),
         ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime),
     );
 
@@ -833,18 +657,12 @@ fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
         ActionOutcome::Rejected(ActionRefusal::Disabled(None)),
         "explicit target remains right while the left provider is focused",
     );
-    assert_eq!(
-        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, left_delete),
-        ActionOutcome::Handled,
-    );
+    assert_eq!(app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, left_delete), ActionOutcome::Handled,);
     app.flush_pending_actions_all(&mut tree);
     assert_eq!(owners.borrow().each_ref().map(|owner| owner.document.nodes().count()), [1, 2]);
 
     let right_reset = ActionExposure::new(reset.clone(), ActionTarget::explicit(right_provider.clone(), initial_right_reset.clone()));
-    assert_eq!(
-        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, right_reset.clone()),
-        ActionOutcome::Handled,
-    );
+    assert_eq!(app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, right_reset.clone()), ActionOutcome::Handled,);
     app.flush_pending_actions_all(&mut tree);
     assert_eq!(owners.borrow().each_ref().map(|owner| owner.session.viewport.transform.zoom), [2.0, 1.0]);
 
@@ -862,8 +680,13 @@ fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
     tree.invalidate_actions();
     let obsolete = ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
     assert_eq!(
-        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text,
-            ActionExposure::new(delete.clone(), ActionTarget::explicit(left_provider, restored_left))),
+        app.invoke_action_in_domain(
+            &mut tree,
+            &mut router,
+            &mut domains,
+            &mut text,
+            ActionExposure::new(delete.clone(), ActionTarget::explicit(left_provider, restored_left))
+        ),
         obsolete,
         "a prior selected set cannot be transferred to the newly selected node",
     );
@@ -885,17 +708,11 @@ fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
     app.open_modal(Box::new(CommandBlockingScreen(ScreenHost::new())));
     app.rebuild_active_view(&mut tree);
     assert_eq!(tree.action_provider(right), Some(right_provider.clone()));
-    assert_eq!(
-        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, explicit),
-        ActionOutcome::Rejected(ActionRefusal::BlockedContext),
-    );
+    assert_eq!(app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, explicit), ActionOutcome::Rejected(ActionRefusal::BlockedContext),);
     assert!(app.close_modal());
     app.rebuild_active_view(&mut tree);
 
-    let right_reset = ActionExposure::new(
-        reset.clone(),
-        ActionTarget::explicit(right_provider.clone(), node_flow_subject(&tree, right, &reset)),
-    );
+    let right_reset = ActionExposure::new(reset.clone(), ActionTarget::explicit(right_provider.clone(), node_flow_subject(&tree, right, &reset)));
     let old_widget = tree.widget_id_for_node(right).unwrap();
     tree.replace_widget_only(right, Box::new(NodeFlowSurface::new(bindings[1].clone())));
     assert_eq!(tree.widget_id_for_node(right), Some(old_widget));

@@ -1,8 +1,12 @@
-use crate::core::math::RectF;
-use crate::core::paint::{Color, PaintSink};
-use crate::core::scene::{SceneBuilder, SceneNode};
-use crate::core::scene_identity::SceneNodeKey;
-use crate::renderer::path::{Path, PathCommand, StrokeCap, StrokeJoin, StrokeParams};
+use crate::{
+    core::{
+        math::RectF,
+        paint::{Color, PaintSink},
+        scene::{SceneBuilder, SceneNode},
+        scene_identity::SceneNodeKey,
+    },
+    renderer::path::{Path, PathCommand, StrokeCap, StrokeJoin, StrokeParams},
+};
 
 #[test]
 fn dyn_paint_sink_preserves_closed_stroke_geometry_and_scene_context() {
@@ -21,20 +25,17 @@ fn dyn_paint_sink_preserves_closed_stroke_geometry_and_scene_context() {
     repeated_start_open.line_to(20.0, 0.0);
 
     let stroke = StrokeParams {
-        width: 4.0,
-        join: StrokeJoin::Miter,
-        cap: StrokeCap::Butt,
+        width:       4.0,
+        join:        StrokeJoin::Miter,
+        cap:         StrokeCap::Butt,
         miter_limit: 4.0,
     };
-    let expected_closed_mesh = closed
-        .build_stroke_mesh(stroke)
-        .expect("closed diamond must produce stroke geometry");
+    let expected_closed_mesh = closed.build_stroke_mesh(stroke).expect("closed diamond must produce stroke geometry");
     let repeated_start_open_mesh = repeated_start_open
         .build_stroke_mesh(stroke)
         .expect("repeated-start open diamond must produce stroke geometry");
     assert!(
-        expected_closed_mesh.vertices != repeated_start_open_mesh.vertices
-            || expected_closed_mesh.indices != repeated_start_open_mesh.indices,
+        expected_closed_mesh.vertices != repeated_start_open_mesh.vertices || expected_closed_mesh.indices != repeated_start_open_mesh.indices,
         "Path::close must produce a closing join rather than two endpoint caps"
     );
 
@@ -68,15 +69,9 @@ fn dyn_paint_sink_preserves_closed_stroke_geometry_and_scene_context() {
     assert!(path.is_stroke);
     assert_eq!(path.z_index, 37);
     assert_eq!(path.key, Some(key));
-    assert!(matches!(
-        path.path.commands.last(),
-        Some(PathCommand::Close)
-    ));
+    assert!(matches!(path.path.commands.last(), Some(PathCommand::Close)));
 
-    let mesh = path
-        .mesh
-        .as_ref()
-        .expect("stroked path must carry its mesh");
+    let mesh = path.mesh.as_ref().expect("stroked path must carry its mesh");
     assert_eq!(mesh.vertices, expected_closed_mesh.vertices);
     assert_eq!(mesh.indices, expected_closed_mesh.indices);
     assert_eq!(mesh.bounds, expected_closed_mesh.bounds);

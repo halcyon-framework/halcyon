@@ -5,17 +5,19 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
-use crate::core::widget::{
-    EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        paint::{Color, LAYER_CONTENT, RoundedCorners},
+        widget::{EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::disclosure_indicator::paint_disclosure_indicator,
 };
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
 
 // INV-351-GEOM-1: Section surfaces are dense readout chrome. Until dedicated
 // theme tokens exist, these metrics mirror the existing readout/header family:
@@ -57,14 +59,14 @@ enum DisclosureHeaderState {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SectionSurfaceTypography {
     label_size: f32,
-    meta_size: f32,
+    meta_size:  f32,
 }
 
 impl SectionSurfaceTypography {
     fn from_base_font_size(base: f32) -> Self {
         Self {
             label_size: (base - 2.0).max(10.0).round(),
-            meta_size: (base - 2.0).max(10.0).round(),
+            meta_size:  (base - 2.0).max(10.0).round(),
         }
     }
 }
@@ -76,20 +78,20 @@ impl Default for SectionSurfaceTypography {
 }
 
 pub struct SectionBandHeader {
-    id: WidgetInternalId,
-    label: String,
-    level: SectionBandLevel,
-    marker: SectionBandMarker,
+    id:         WidgetInternalId,
+    label:      String,
+    level:      SectionBandLevel,
+    marker:     SectionBandMarker,
     typography: SectionSurfaceTypography,
 }
 
 impl SectionBandHeader {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            label: label.into(),
-            level: SectionBandLevel::Section,
-            marker: SectionBandMarker::None,
+            id:         WidgetInternalId::new(),
+            label:      label.into(),
+            level:      SectionBandLevel::Section,
+            marker:     SectionBandMarker::None,
             typography: SectionSurfaceTypography::default(),
         }
     }
@@ -119,22 +121,22 @@ impl SectionBandHeader {
 }
 
 pub struct SectionMetaHeader {
-    id: WidgetInternalId,
-    label: String,
-    meta: String,
-    level: SectionBandLevel,
-    marker: SectionBandMarker,
+    id:         WidgetInternalId,
+    label:      String,
+    meta:       String,
+    level:      SectionBandLevel,
+    marker:     SectionBandMarker,
     typography: SectionSurfaceTypography,
 }
 
 impl SectionMetaHeader {
     pub fn new(label: impl Into<String>, meta: impl Into<String>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            label: label.into(),
-            meta: meta.into(),
-            level: SectionBandLevel::Section,
-            marker: SectionBandMarker::None,
+            id:         WidgetInternalId::new(),
+            label:      label.into(),
+            meta:       meta.into(),
+            level:      SectionBandLevel::Section,
+            marker:     SectionBandMarker::None,
             typography: SectionSurfaceTypography::default(),
         }
     }
@@ -163,18 +165,18 @@ impl SectionMetaHeader {
 }
 
 pub struct DisclosureSectionHeader {
-    id: WidgetInternalId,
-    label: String,
-    expanded: bool,
-    marker: SectionBandMarker,
-    on_toggle: Option<Box<dyn FnMut()>>,
-    typography: SectionSurfaceTypography,
-    state: DisclosureHeaderState,
-    layout_bounds: Size,
-    hover_t: Cell<f32>,
-    hover_anim: Cell<Option<TransitionHandle>>,
-    pressed_t: Cell<f32>,
-    pressed_anim: Cell<Option<TransitionHandle>>,
+    id:                    WidgetInternalId,
+    label:                 String,
+    expanded:              bool,
+    marker:                SectionBandMarker,
+    on_toggle:             Option<Box<dyn FnMut()>>,
+    typography:            SectionSurfaceTypography,
+    state:                 DisclosureHeaderState,
+    layout_bounds:         Size,
+    hover_t:               Cell<f32>,
+    hover_anim:            Cell<Option<TransitionHandle>>,
+    pressed_t:             Cell<f32>,
+    pressed_anim:          Cell<Option<TransitionHandle>>,
     keyboard_pulse_active: Cell<bool>,
 }
 
@@ -232,10 +234,7 @@ impl DisclosureSectionHeader {
 
     fn pointer_inside(&self, local_pos: (f32, f32)) -> bool {
         let (local_x, local_y) = local_pos;
-        local_x >= 0.0
-            && local_x <= self.layout_bounds.width
-            && local_y >= 0.0
-            && local_y <= self.layout_bounds.height
+        local_x >= 0.0 && local_x <= self.layout_bounds.width && local_y >= 0.0 && local_y <= self.layout_bounds.height
     }
 
     fn animate_hover_to(&self, cx: &mut EventContext, to: f32, duration: f32, easing: Easing) {
@@ -270,9 +269,7 @@ impl DisclosureSectionHeader {
 
     fn refresh_animation_cache(&self, cx: &mut PaintContext) {
         let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-        crate::core::rect_authority::assert_paint_mutation_authorized(
-            "DisclosureSectionHeader::paint: hover_t/pressed_t",
-        );
+        crate::core::rect_authority::assert_paint_mutation_authorized("DisclosureSectionHeader::paint: hover_t/pressed_t");
 
         if let Some(handle) = self.hover_anim.get() {
             if let Some(value) = cx.get_animation::<f32>(handle) {
@@ -312,22 +309,12 @@ fn label_text(label: &str) -> String {
 }
 
 fn constrained_size(constraints: Constraints, natural_width: f32, natural_height: f32) -> Size {
-    Size::new(
-        natural_width.clamp(constraints.min_width, constraints.max_width),
-        natural_height.clamp(constraints.min_height, constraints.max_height),
-    )
+    Size::new(natural_width.clamp(constraints.min_width, constraints.max_width), natural_height.clamp(constraints.min_height, constraints.max_height))
 }
 
-fn layout_band(
-    cx: &mut LayoutContext,
-    constraints: Constraints,
-    label: &str,
-    meta: Option<&str>,
-) -> (Size, SectionSurfaceTypography) {
+fn layout_band(cx: &mut LayoutContext, constraints: Constraints, label: &str, meta: Option<&str>) -> (Size, SectionSurfaceTypography) {
     let typography = SectionSurfaceTypography::from_base_font_size(cx.theme.typography.font_size);
-    let label_run = cx
-        .text_engine
-        .shape(&label_text(label), typography.label_size);
+    let label_run = cx.text_engine.shape(&label_text(label), typography.label_size);
     let meta_width = meta
         .map(|text| cx.text_engine.shape(text, typography.meta_size).width + META_GAP)
         .unwrap_or(0.0);
@@ -339,10 +326,8 @@ fn layout_band(
 fn paint_marker(cx: &mut PaintContext, rect: RectF, marker: SectionBandMarker) {
     if let Some(color) = marker_color(cx, marker) {
         let sf = cx.scene.scale_factor();
-        let marker_rect = RectF::new(rect.x, rect.y, (2.0 / sf).max(HAIRLINE), rect.height)
-            .snap_to_physical_pixels(sf);
-        cx.scene
-            .push_rect(marker_rect, color, LAYER_CONTENT + 2, None);
+        let marker_rect = RectF::new(rect.x, rect.y, (2.0 / sf).max(HAIRLINE), rect.height).snap_to_physical_pixels(sf);
+        cx.scene.push_rect(marker_rect, color, LAYER_CONTENT + 2, None);
     }
 }
 
@@ -350,57 +335,23 @@ fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
     let sf = cx.scene.scale_factor();
     let top_y = snap_to_physical(rect.y, sf);
     let y = snap_to_physical(rect.y + rect.height - HAIRLINE, sf);
-    cx.scene.push_rect(
-        RectF::new(rect.x, top_y, rect.width, HAIRLINE),
-        cx.theme.colors.borders.highlight,
-        LAYER_CONTENT + 1,
-        None,
-    );
-    cx.scene.push_rect(
-        RectF::new(rect.x, y, rect.width, HAIRLINE),
-        cx.theme.colors.borders.subtle,
-        LAYER_CONTENT + 1,
-        None,
-    );
+    cx.scene
+        .push_rect(RectF::new(rect.x, top_y, rect.width, HAIRLINE), cx.theme.colors.borders.highlight, LAYER_CONTENT + 1, None);
+    cx.scene
+        .push_rect(RectF::new(rect.x, y, rect.width, HAIRLINE), cx.theme.colors.borders.subtle, LAYER_CONTENT + 1, None);
 }
 
-fn paint_label(
-    cx: &mut PaintContext,
-    rect: RectF,
-    label: &str,
-    typography: SectionSurfaceTypography,
-) {
-    let run = cx
-        .text_engine
-        .shape(&label_text(label), typography.label_size);
-    cx.scene.push_text_with_backgrounds(
-        &run,
-        rect.x + H_PADDING,
-        rect.y + TEXT_TOP,
-        cx.theme.colors.typography.primary,
-        vec![],
-        LAYER_CONTENT + 2,
-        None,
-    );
+fn paint_label(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
+    let run = cx.text_engine.shape(&label_text(label), typography.label_size);
+    cx.scene
+        .push_text_with_backgrounds(&run, rect.x + H_PADDING, rect.y + TEXT_TOP, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
 }
 
-fn paint_meta(
-    cx: &mut PaintContext,
-    rect: RectF,
-    meta: &str,
-    typography: SectionSurfaceTypography,
-) {
+fn paint_meta(cx: &mut PaintContext, rect: RectF, meta: &str, typography: SectionSurfaceTypography) {
     let run = cx.text_engine.shape(meta, typography.meta_size);
     let x = (rect.x + rect.width - H_PADDING - run.width).max(rect.x + H_PADDING);
-    cx.scene.push_text_with_backgrounds(
-        &run,
-        x,
-        rect.y + TEXT_TOP,
-        cx.theme.colors.typography.secondary,
-        vec![],
-        LAYER_CONTENT + 2,
-        None,
-    );
+    cx.scene
+        .push_text_with_backgrounds(&run, x, rect.y + TEXT_TOP, cx.theme.colors.typography.secondary, vec![], LAYER_CONTENT + 2, None);
 }
 
 fn paint_band(
@@ -412,8 +363,7 @@ fn paint_band(
     marker: SectionBandMarker,
     typography: SectionSurfaceTypography,
 ) {
-    cx.scene
-        .push_rect(rect, band_background(cx, level), LAYER_CONTENT, None);
+    cx.scene.push_rect(rect, band_background(cx, level), LAYER_CONTENT, None);
     paint_hairline(cx, rect);
     paint_marker(cx, rect, marker);
     paint_label(cx, rect, label, typography);
@@ -429,12 +379,7 @@ fn disclosure_control_slot_rect(rect: RectF) -> RectF {
 
 fn disclosure_control_button_rect(slot_rect: RectF) -> RectF {
     let size = DISCLOSURE_BUTTON_SIZE.min(slot_rect.width.min(slot_rect.height));
-    RectF::new(
-        slot_rect.x + (slot_rect.width - size) * 0.5,
-        slot_rect.y + (slot_rect.height - size) * 0.5,
-        size,
-        size,
-    )
+    RectF::new(slot_rect.x + (slot_rect.width - size) * 0.5, slot_rect.y + (slot_rect.height - size) * 0.5, size, size)
 }
 
 fn paint_band_overlay(cx: &mut PaintContext, rect: RectF, hover_t: f32, pressed_t: f32) {
@@ -451,13 +396,7 @@ fn paint_band_overlay(cx: &mut PaintContext, rect: RectF, hover_t: f32, pressed_
     }
 }
 
-fn paint_disclosure_control(
-    cx: &mut PaintContext,
-    rect: RectF,
-    expanded: bool,
-    hover_t: f32,
-    pressed_t: f32,
-) {
+fn paint_disclosure_control(cx: &mut PaintContext, rect: RectF, expanded: bool, hover_t: f32, pressed_t: f32) {
     let sf = cx.scene.scale_factor();
     let raw_button = disclosure_control_button_rect(rect);
     let button_x = snap_to_physical(raw_button.x, sf);
@@ -475,43 +414,23 @@ fn paint_disclosure_control(
         .controls
         .background
         .lerp(cx.theme.colors.controls.background_hover, hover_t * 0.55)
-        .lerp(
-            cx.theme.colors.controls.background_pressed,
-            pressed_t * 0.75,
-        );
+        .lerp(cx.theme.colors.controls.background_pressed, pressed_t * 0.75);
     let corners = RoundedCorners::uniform(DISCLOSURE_CONTROL_RADIUS);
-    cx.scene
-        .push_rounded_rect(button_rect, button_fill, corners, LAYER_CONTENT + 2, None);
+    cx.scene.push_rounded_rect(button_rect, button_fill, corners, LAYER_CONTENT + 2, None);
 
     if active_t > 0.001 {
         let mut overlay = cx.theme.colors.list.band_hover_overlay;
         overlay.a *= active_t * 0.28;
-        cx.scene
-            .push_rounded_rect(button_rect, overlay, corners, LAYER_CONTENT + 3, None);
+        cx.scene.push_rounded_rect(button_rect, overlay, corners, LAYER_CONTENT + 3, None);
     }
 
-    let border = cx
-        .theme
-        .colors
-        .controls
-        .border
-        .lerp(cx.theme.colors.controls.border_hover, active_t);
-    cx.scene.push_border_rounded_rect(
-        button_rect,
-        border,
-        cx.one_px(),
-        corners,
-        LAYER_CONTENT + 4,
-        None,
-    );
+    let border = cx.theme.colors.controls.border.lerp(cx.theme.colors.controls.border_hover, active_t);
+    cx.scene
+        .push_border_rounded_rect(button_rect, border, cx.one_px(), corners, LAYER_CONTENT + 4, None);
 
     let icon_size = DISCLOSURE_ICON_BOX_SIZE.min(button_rect.width.min(button_rect.height));
-    let icon_rect = RectF::new(
-        button_rect.x + (button_rect.width - icon_size) * 0.5,
-        button_rect.y + (button_rect.height - icon_size) * 0.5,
-        icon_size,
-        icon_size,
-    );
+    let icon_rect =
+        RectF::new(button_rect.x + (button_rect.width - icon_size) * 0.5, button_rect.y + (button_rect.height - icon_size) * 0.5, icon_size, icon_size);
 
     paint_disclosure_indicator(cx, icon_rect, expanded, LAYER_CONTENT + 5);
 }
@@ -527,27 +446,14 @@ impl WidgetDowncast for SectionBandHeader {
 }
 
 impl Widget for SectionBandHeader {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let (size, typography) = layout_band(cx, constraints, &self.label, None);
         self.typography = typography;
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        paint_band(
-            cx,
-            rect,
-            &self.label,
-            None,
-            self.level,
-            self.marker,
-            self.typography,
-        );
+        paint_band(cx, rect, &self.label, None, self.level, self.marker, self.typography);
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -574,27 +480,14 @@ impl WidgetDowncast for SectionMetaHeader {
 }
 
 impl Widget for SectionMetaHeader {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let (size, typography) = layout_band(cx, constraints, &self.label, Some(&self.meta));
         self.typography = typography;
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        paint_band(
-            cx,
-            rect,
-            &self.label,
-            Some(&self.meta),
-            self.level,
-            self.marker,
-            self.typography,
-        );
+        paint_band(cx, rect, &self.label, Some(&self.meta), self.level, self.marker, self.typography);
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -621,19 +514,10 @@ impl WidgetDowncast for DisclosureSectionHeader {
 }
 
 impl Widget for DisclosureSectionHeader {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        self.typography =
-            SectionSurfaceTypography::from_base_font_size(cx.theme.typography.font_size);
-        let run = cx
-            .text_engine
-            .shape(&label_text(&self.label), self.typography.label_size);
-        let natural_width =
-            H_PADDING * 2.0 + DISCLOSURE_CONTROL_WIDTH + DISCLOSURE_CONTROL_GAP + run.width;
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        self.typography = SectionSurfaceTypography::from_base_font_size(cx.theme.typography.font_size);
+        let run = cx.text_engine.shape(&label_text(&self.label), self.typography.label_size);
+        let natural_width = H_PADDING * 2.0 + DISCLOSURE_CONTROL_WIDTH + DISCLOSURE_CONTROL_GAP + run.width;
         let size = constrained_size(constraints, natural_width, DISCLOSURE_HEIGHT);
         self.layout_bounds = size;
         LayoutResult::fit(size)
@@ -644,12 +528,7 @@ impl Widget for DisclosureSectionHeader {
         let hover_t = self.hover_t.get();
         let pressed_t = self.pressed_t.get();
 
-        cx.scene.push_rect(
-            rect,
-            cx.theme.colors.list.header_background,
-            LAYER_CONTENT,
-            None,
-        );
+        cx.scene.push_rect(rect, cx.theme.colors.list.header_background, LAYER_CONTENT, None);
         paint_band_overlay(cx, rect, hover_t, pressed_t);
         paint_hairline(cx, rect);
         paint_marker(cx, rect, self.marker);
@@ -660,8 +539,7 @@ impl Widget for DisclosureSectionHeader {
         let text_rect = RectF::new(
             rect.x + H_PADDING + DISCLOSURE_CONTROL_WIDTH + DISCLOSURE_CONTROL_GAP,
             rect.y,
-            (rect.width - H_PADDING * 2.0 - DISCLOSURE_CONTROL_WIDTH - DISCLOSURE_CONTROL_GAP)
-                .max(0.0),
+            (rect.width - H_PADDING * 2.0 - DISCLOSURE_CONTROL_WIDTH - DISCLOSURE_CONTROL_GAP).max(0.0),
             rect.height,
         );
         paint_label_at(cx, text_rect, &self.label, self.typography);
@@ -674,9 +552,7 @@ impl Widget for DisclosureSectionHeader {
 
         match event {
             Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Down
-                | PointerEventKind::DoubleClick
-                | PointerEventKind::TripleClick => {
+                PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
@@ -708,11 +584,7 @@ impl Widget for DisclosureSectionHeader {
                     if inside {
                         self.request_toggle(cx);
                     }
-                    self.state = if inside {
-                        DisclosureHeaderState::Hovered
-                    } else {
-                        DisclosureHeaderState::Idle
-                    };
+                    self.state = if inside { DisclosureHeaderState::Hovered } else { DisclosureHeaderState::Idle };
                     self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
                     true
                 }
@@ -720,10 +592,7 @@ impl Widget for DisclosureSectionHeader {
             },
             Event::Key(ke) if !ke.is_down => {
                 use crate::core::event::KeyCode;
-                let is_activation_key = matches!(
-                    ke.key_code,
-                    KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')
-                );
+                let is_activation_key = matches!(ke.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'));
                 if !is_activation_key || !self.keyboard_pulse_active.get() {
                     return false;
                 }
@@ -794,7 +663,7 @@ impl Widget for DisclosureSectionHeader {
 
     fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
         FocusIndicatorGeometry {
-            rect: disclosure_control_button_rect(disclosure_control_slot_rect(own_rect)),
+            rect:   disclosure_control_button_rect(disclosure_control_slot_rect(own_rect)),
             radius: DISCLOSURE_CONTROL_RADIUS,
         }
     }
@@ -808,22 +677,8 @@ impl Widget for DisclosureSectionHeader {
     }
 }
 
-fn paint_label_at(
-    cx: &mut PaintContext,
-    rect: RectF,
-    label: &str,
-    typography: SectionSurfaceTypography,
-) {
-    let run = cx
-        .text_engine
-        .shape(&label_text(label), typography.label_size);
-    cx.scene.push_text_with_backgrounds(
-        &run,
-        rect.x,
-        rect.y + TEXT_TOP,
-        cx.theme.colors.typography.primary,
-        vec![],
-        LAYER_CONTENT + 2,
-        None,
-    );
+fn paint_label_at(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
+    let run = cx.text_engine.shape(&label_text(label), typography.label_size);
+    cx.scene
+        .push_text_with_backgrounds(&run, rect.x, rect.y + TEXT_TOP, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
 }

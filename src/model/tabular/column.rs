@@ -73,15 +73,15 @@ pub const MIN_COL_WIDTH: f32 = 32.0;
 #[derive(Debug, Clone)]
 pub struct Column {
     /// Stable, opaque identifier.
-    pub id: ColumnId,
+    pub id:              ColumnId,
     /// Minimum width constraint.
-    pub min_width: f32,
+    pub min_width:       f32,
     /// Maximum width constraint.
-    pub max_width: f32,
+    pub max_width:       f32,
     /// Preferred width (used when space allows).
     pub preferred_width: f32,
     /// Optional flex weight for distributing remaining space.
-    pub flex: Option<f32>,
+    pub flex:            Option<f32>,
     /// Optional content-derived width floor for elastic columns.
     ///
     /// When set on a column that also has `flex.is_some()`, the resolver
@@ -99,22 +99,22 @@ pub struct Column {
     /// Populated by the consuming widget after measuring cell content
     /// against its own font / scale (visual-domain knowledge that does
     /// NOT belong to data sources — Constitution Pillar D).
-    pub content_width: Option<f32>,
+    pub content_width:   Option<f32>,
     /// Whether this column is visible.
-    pub visible: bool,
+    pub visible:         bool,
     /// Scroll domain (Scrollable or PinnedLeft).
-    pub scroll_domain: ColumnScrollDomain,
+    pub scroll_domain:   ColumnScrollDomain,
     /// Whether this column can be resized by the user.
     /// Default: true. When false, resize arming and resize intents
     /// are rejected for this column.
-    pub resizable: bool,
+    pub resizable:       bool,
     /// Whether this column can move during reordering. Defaults to true.
     /// When false, it cannot start a reorder drag and retains its logical
     /// index in every accepted permutation, even while hidden (HAL-182 §14).
-    pub reorderable: bool,
+    pub reorderable:     bool,
     /// Whether this view exposes user sorting for the column.
     /// Provider capability remains authoritative for whether a request is accepted.
-    pub sortable: bool,
+    pub sortable:        bool,
 }
 
 impl Column {
@@ -232,10 +232,7 @@ impl ColumnModel {
 
     /// Create a column model with initial columns.
     pub fn with_columns(columns: Vec<Column>) -> Self {
-        Self {
-            columns,
-            version: 0,
-        }
+        Self { columns, version: 0 }
     }
 
     /// Get the current version (incremented on any mutation).
@@ -462,17 +459,14 @@ impl ColumnModel {
 
     /// INV-COL-REORDER-LOCK-1: A complete reorder preserves every locked index.
     pub(crate) fn preserves_reorder_locks(&self, new_order: &[ColumnId]) -> bool {
-        self.columns.iter().enumerate().all(|(index, column)| {
-            column.reorderable || new_order.get(index) == Some(&column.id)
-        })
+        self.columns
+            .iter()
+            .enumerate()
+            .all(|(index, column)| column.reorderable || new_order.get(index) == Some(&column.id))
     }
 
     /// An adjacent exchange changes precisely these two positions.
-    pub(crate) fn adjacent_reorder_indices(
-        &self,
-        id: ColumnId,
-        step: isize,
-    ) -> Option<(usize, usize)> {
+    pub(crate) fn adjacent_reorder_indices(&self, id: ColumnId, step: isize) -> Option<(usize, usize)> {
         let from = self.index_of(id)?;
         let to = from.checked_add_signed(step)?;
         let neighbor = self.columns.get(to)?;
@@ -480,12 +474,7 @@ impl ColumnModel {
     }
 
     /// Project a drag within its existing scroll domain onto the complete order.
-    pub(crate) fn locked_drag_candidate(
-        &self,
-        dragged_id: ColumnId,
-        admitted: &[ColumnId],
-        proposed_index: usize,
-    ) -> Option<(Vec<ColumnId>, usize)> {
+    pub(crate) fn locked_drag_candidate(&self, dragged_id: ColumnId, admitted: &[ColumnId], proposed_index: usize) -> Option<(Vec<ColumnId>, usize)> {
         let dragged = self.get(dragged_id)?;
         if !dragged.reorderable {
             return None;
@@ -496,11 +485,7 @@ impl ColumnModel {
             .enumerate()
             .filter(|(_, column)| column.visible && column.scroll_domain == dragged.scroll_domain)
             .collect();
-        if !slots
-            .iter()
-            .map(|(_, column)| column.id)
-            .eq(admitted.iter().copied())
-        {
+        if !slots.iter().map(|(_, column)| column.id).eq(admitted.iter().copied()) {
             return None;
         }
         let original = admitted.iter().position(|id| *id == dragged_id)?;
@@ -556,11 +541,7 @@ impl ColumnModel {
         }
 
         // Check if already in given order.
-        let already_ordered = self
-            .columns
-            .iter()
-            .zip(new_order.iter())
-            .all(|(c, id)| c.id == *id);
+        let already_ordered = self.columns.iter().zip(new_order.iter()).all(|(c, id)| c.id == *id);
         if already_ordered {
             return false;
         }

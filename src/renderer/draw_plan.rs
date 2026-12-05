@@ -25,11 +25,14 @@
 //! - INV-RG-002: RenderGraph receives DrawPlan, never SceneGraph/SceneCache
 //! - INV-RG-007: No GPU handles — all data is CPU-only
 
-use crate::compositor::{BaseContract, Contract, SurfaceId, SurfaceStackSnapshot};
-use crate::core::math::RectF;
-use crate::core::scene::Color;
-use crate::renderer::batcher::{DrawBatch, FlatPrimitive, PipelineId};
-use crate::renderer::path::PathDraw;
+use crate::{
+    compositor::{BaseContract, Contract, SurfaceId, SurfaceStackSnapshot},
+    core::{math::RectF, scene::Color},
+    renderer::{
+        batcher::{DrawBatch, FlatPrimitive, PipelineId},
+        path::PathDraw,
+    },
+};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
@@ -47,7 +50,7 @@ pub struct RectVertex {
     /// Position in NDC (-1..1)
     pub position: [f32; 2],
     /// Color as packed RGBA (linear, not sRGB)
-    pub color: [f32; 4],
+    pub color:    [f32; 4],
 }
 
 impl RectVertex {
@@ -60,19 +63,19 @@ impl RectVertex {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<RectVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &[
                 // position: vec2<f32> @ location(0)
                 wgpu::VertexAttribute {
-                    offset: 0,
+                    offset:          0,
                     shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
                 // color: vec4<f32> @ location(1)
                 wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
+                    offset:          std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format:          wgpu::VertexFormat::Float32x4,
                 },
             ],
         }
@@ -85,9 +88,9 @@ impl RectVertex {
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ShadowVertex {
     /// Quad corner position (logical coordinates)
-    pub position: [f32; 2],
+    pub position:      [f32; 2],
     /// Shadow color (premultiplied RGBA)
-    pub color: [f32; 4],
+    pub color:         [f32; 4],
     /// Shadow offset applied to SDF evaluation point
     pub shadow_offset: [f32; 2],
 }
@@ -104,25 +107,25 @@ impl ShadowVertex {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ShadowVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &[
                 // position: vec2<f32> @ location(0)
                 wgpu::VertexAttribute {
-                    offset: 0,
+                    offset:          0,
                     shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
                 // color: vec4<f32> @ location(1)
                 wgpu::VertexAttribute {
-                    offset: 8,
+                    offset:          8,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format:          wgpu::VertexFormat::Float32x4,
                 },
                 // shadow_offset: vec2<f32> @ location(2)
                 wgpu::VertexAttribute {
-                    offset: 24,
+                    offset:          24,
                     shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
             ],
         }
@@ -146,13 +149,13 @@ impl GradientVertex {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GradientVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   &[
                 // position: vec2<f32> @ location(0)
                 wgpu::VertexAttribute {
-                    offset: 0,
+                    offset:          0,
                     shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format:          wgpu::VertexFormat::Float32x2,
                 },
             ],
         }
@@ -175,33 +178,31 @@ impl GradientVertex {
 /// - Surface-owned data never crosses into another surface's plan
 #[derive(Debug, Clone)]
 pub struct SurfaceSceneData {
-    pub(crate) bloom: Option<crate::renderer::bloom::BloomOccurrence>,
+    pub(crate) bloom:                Option<crate::renderer::bloom::BloomOccurrence>,
     /// Flattened primitives from this surface's scene.
-    pub(crate) primitives: Vec<FlatPrimitive>,
+    pub(crate) primitives:           Vec<FlatPrimitive>,
     /// Path draws for this surface.
-    pub(crate) path_draws: Vec<PathDraw>,
+    pub(crate) path_draws:           Vec<PathDraw>,
     /// Clip rectangles for path rendering (index 0 = fullscreen).
-    pub(crate) path_clips: Vec<RectF>,
+    pub(crate) path_clips:           Vec<RectF>,
     /// Draw batches with vertex/index ranges.
-    pub(crate) batches: Vec<DrawBatch>,
+    pub(crate) batches:              Vec<DrawBatch>,
     /// Total rect vertex count for this surface.
-    pub(crate) total_vertices: u32,
+    pub(crate) total_vertices:       u32,
     /// Total rect index count for this surface.
-    pub(crate) total_indices: u32,
+    pub(crate) total_indices:        u32,
     /// SPEC-HAL-263: Total image vertex count for this surface.
     pub(crate) total_image_vertices: u32,
     /// SPEC-HAL-263: Total image index count for this surface.
-    pub(crate) total_image_indices: u32,
+    pub(crate) total_image_indices:  u32,
     /// Clear color for this surface's background.
-    pub(crate) clear_color: Color,
+    pub(crate) clear_color:          Color,
 }
 
 impl SurfaceSceneData {
     /// Check if this surface has any rect batches.
     pub fn has_rect_batches(&self) -> bool {
-        self.batches
-            .iter()
-            .any(|b| b.key.pipeline == PipelineId::Rect)
+        self.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect)
     }
 
     /// Check if this surface has any path draws.
@@ -303,8 +304,6 @@ impl<P: Contract> DrawPlan<P> {
 
     /// INV-SCENE-005: Check if a surface is empty (valid state).
     pub fn is_surface_empty(&self, id: SurfaceId) -> bool {
-        self.surface_data
-            .get(&id)
-            .map_or(true, |s| !s.has_content())
+        self.surface_data.get(&id).map_or(true, |s| !s.has_content())
     }
 }

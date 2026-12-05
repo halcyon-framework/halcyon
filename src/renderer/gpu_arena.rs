@@ -45,14 +45,14 @@ pub enum GpuResourceKind {
 #[derive(Debug, Clone, Copy)]
 pub struct GpuResourceMeta {
     /// The type of GPU resource.
-    pub kind: GpuResourceKind,
+    pub kind:            GpuResourceKind,
     /// The frame epoch when this resource was created.
-    pub epoch_created: FrameEpoch,
+    pub epoch_created:   FrameEpoch,
     /// The frame epoch when this resource was last used.
     pub epoch_last_used: FrameEpoch,
     /// SPEC-HAL-040 Stage 3: Destruction scheduling.
     /// None = not scheduled; Some(e) = eligible for removal when current_epoch >= e.
-    pub destroy_after: Option<FrameEpoch>,
+    pub destroy_after:   Option<FrameEpoch>,
 }
 
 /// SPEC-HAL-040 Stage 2: Central registry for GPU resource metadata.
@@ -76,7 +76,7 @@ pub struct GpuResourceMeta {
 /// - Integration with actual GPU object creation
 pub struct GpuResourceArena {
     /// Next ID to assign (monotonically increasing).
-    next_id: u64,
+    next_id:   u64,
     /// Metadata for all registered resources.
     resources: HashMap<GpuResourceId, GpuResourceMeta>,
 }
@@ -85,7 +85,7 @@ impl GpuResourceArena {
     /// Create a new, empty arena.
     pub fn new() -> Self {
         Self {
-            next_id: 0,
+            next_id:   0,
             resources: HashMap::new(),
         }
     }
@@ -246,14 +246,8 @@ mod tests {
         arena.touch(id, use_epoch);
 
         let meta = arena.meta(id).expect("resource should exist");
-        assert_eq!(
-            meta.epoch_created, create_epoch,
-            "created epoch should not change"
-        );
-        assert_eq!(
-            meta.epoch_last_used, use_epoch,
-            "last_used epoch should be updated"
-        );
+        assert_eq!(meta.epoch_created, create_epoch, "created epoch should not change");
+        assert_eq!(meta.epoch_last_used, use_epoch, "last_used epoch should be updated");
     }
 
     #[test]

@@ -1,12 +1,8 @@
 use halcyon::model::navigation_host::{
-    GuardDecision, NavigationAuthorizationResult, NavigationDecision, NavigationEntry,
-    NavigationGuard, NavigationGuardContextGeneration, NavigationHost, NavigationIntent,
-    NavigationNodeId, NavigationOutcome, NavigationPreparationError, NavigationResolution,
-    NavigationState,
+    GuardDecision, NavigationAuthorizationResult, NavigationDecision, NavigationEntry, NavigationGuard, NavigationGuardContextGeneration, NavigationHost,
+    NavigationIntent, NavigationNodeId, NavigationOutcome, NavigationPreparationError, NavigationResolution, NavigationState,
 };
-use std::any::Any;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{any::Any, cell::Cell, rc::Rc};
 
 fn nid(id: u32) -> NavigationNodeId {
     NavigationNodeId(id)
@@ -222,14 +218,8 @@ fn unavailable_and_noop_skip_guard_and_leave_generation_unchanged() {
     }));
     let generation = host.snapshot().unwrap().generation();
 
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateUp, None, None),
-        Ok(NavigationOutcome::Unavailable)
-    );
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateTo(nid(1).into()), None, None),
-        Ok(NavigationOutcome::NoOp)
-    );
+    assert_eq!(host.execute(NavigationIntent::NavigateUp, None, None), Ok(NavigationOutcome::Unavailable));
+    assert_eq!(host.execute(NavigationIntent::NavigateTo(nid(1).into()), None, None), Ok(NavigationOutcome::NoOp));
     assert_eq!(evaluations.get(), 0);
     assert_eq!(host.snapshot().unwrap().generation(), generation);
     assert_eq!(host.path(), &[nid(1)]);
@@ -238,28 +228,16 @@ fn unavailable_and_noop_skip_guard_and_leave_generation_unchanged() {
 #[test]
 fn history_traversal_moves_cursor_and_new_navigation_truncates_forward_branch() {
     let host = NavigationHost::new(nid(1));
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateTo(nid(2).into()), None, None),
-        Ok(NavigationOutcome::Committed { redirected: false })
-    );
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateTo(nid(3).into()), None, None),
-        Ok(NavigationOutcome::Committed { redirected: false })
-    );
+    assert_eq!(host.execute(NavigationIntent::NavigateTo(nid(2).into()), None, None), Ok(NavigationOutcome::Committed { redirected: false }));
+    assert_eq!(host.execute(NavigationIntent::NavigateTo(nid(3).into()), None, None), Ok(NavigationOutcome::Committed { redirected: false }));
 
-    assert_eq!(
-        host.execute(NavigationIntent::HistoryBack, None, None),
-        Ok(NavigationOutcome::Committed { redirected: false })
-    );
+    assert_eq!(host.execute(NavigationIntent::HistoryBack, None, None), Ok(NavigationOutcome::Committed { redirected: false }));
     assert_eq!(host.current(), nid(2));
     let projection = host.control_projection();
     assert!(projection.can_history_back);
     assert!(projection.can_history_forward);
 
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateTo(nid(4).into()), None, None),
-        Ok(NavigationOutcome::Committed { redirected: false })
-    );
+    assert_eq!(host.execute(NavigationIntent::NavigateTo(nid(4).into()), None, None), Ok(NavigationOutcome::Committed { redirected: false }));
     assert_eq!(host.path(), &[nid(1), nid(2), nid(4)]);
     assert!(!host.control_projection().can_history_forward);
     assert_eq!(host.snapshot().unwrap().history_len(), 3);
@@ -273,41 +251,19 @@ fn navigate_path_uses_complete_entry_identity_and_rejects_foreign_or_duplicate_p
     let host = NavigationHost::new(root.clone());
 
     assert_eq!(
-        host.execute(
-            NavigationIntent::NavigatePath(vec![root.clone(), account_a.clone()]),
-            None,
-            None,
-        ),
+        host.execute(NavigationIntent::NavigatePath(vec![root.clone(), account_a.clone()]), None, None,),
         Ok(NavigationOutcome::Committed { redirected: false })
     );
     assert_eq!(host.current_entry(), account_a);
 
     assert_eq!(
-        host.execute(
-            NavigationIntent::NavigatePath(vec![root.clone(), account_b.clone()]),
-            None,
-            None,
-        ),
+        host.execute(NavigationIntent::NavigatePath(vec![root.clone(), account_b.clone()]), None, None,),
         Ok(NavigationOutcome::Committed { redirected: false })
     );
     assert_eq!(host.current_entry(), account_b);
 
-    assert_eq!(
-        host.execute(
-            NavigationIntent::NavigatePath(vec![NavigationEntry::new(nid(99))]),
-            None,
-            None,
-        ),
-        Ok(NavigationOutcome::Unavailable)
-    );
-    assert_eq!(
-        host.execute(
-            NavigationIntent::NavigatePath(vec![root.clone(), root]),
-            None,
-            None,
-        ),
-        Ok(NavigationOutcome::Unavailable)
-    );
+    assert_eq!(host.execute(NavigationIntent::NavigatePath(vec![NavigationEntry::new(nid(99))]), None, None,), Ok(NavigationOutcome::Unavailable));
+    assert_eq!(host.execute(NavigationIntent::NavigatePath(vec![root.clone(), root]), None, None,), Ok(NavigationOutcome::Unavailable));
 }
 
 struct RequestedIntentGuard {
@@ -324,9 +280,7 @@ impl NavigationGuard for RequestedIntentGuard {
         _context: Option<&dyn Any>,
     ) -> GuardDecision {
         match evaluated_intent {
-            NavigationIntent::NavigateTo(entry) if entry.node_id() == nid(5) => {
-                GuardDecision::ReplaceWith(NavigationIntent::NavigateTo(nid(10).into()))
-            }
+            NavigationIntent::NavigateTo(entry) if entry.node_id() == nid(5) => GuardDecision::ReplaceWith(NavigationIntent::NavigateTo(nid(10).into())),
             NavigationIntent::NavigateTo(entry) if entry.node_id() == nid(10) => {
                 self.requested_was_original.set(matches!(
                     requested_intent,
@@ -347,10 +301,7 @@ fn replacement_chain_preserves_requested_intent_and_commits_only_final_candidate
         requested_was_original: Rc::clone(&requested_was_original),
     }));
 
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateTo(nid(5).into()), None, None),
-        Ok(NavigationOutcome::Committed { redirected: true })
-    );
+    assert_eq!(host.execute(NavigationIntent::NavigateTo(nid(5).into()), None, None), Ok(NavigationOutcome::Committed { redirected: true }));
     assert!(requested_was_original.get());
     assert_eq!(host.path(), &[nid(1), nid(10)]);
 }
@@ -359,10 +310,7 @@ fn authorized_candidate(
     host: &NavigationHost,
     intent: NavigationIntent,
     guard_generation: Option<NavigationGuardContextGeneration>,
-) -> (
-    halcyon::model::navigation_host::NavigationMechanicsSnapshot,
-    halcyon::model::navigation_host::NavigationGuardAuthorization,
-) {
+) -> (halcyon::model::navigation_host::NavigationMechanicsSnapshot, halcyon::model::navigation_host::NavigationGuardAuthorization) {
     let snapshot = host.snapshot().unwrap();
     let authorization = match host.authorize(&snapshot, intent, None, guard_generation) {
         NavigationAuthorizationResult::Authorized(authorization) => authorization,
@@ -374,74 +322,37 @@ fn authorized_candidate(
 #[test]
 fn prepared_commit_exclusively_leases_generation_and_drop_is_mutation_free() {
     let host = NavigationHost::new(nid(1));
-    let (snapshot, authorization) =
-        authorized_candidate(&host, NavigationIntent::NavigateTo(nid(2).into()), None);
-    let prepared = host
-        .prepare_commit(authorization, snapshot.generation(), None)
-        .unwrap();
+    let (snapshot, authorization) = authorized_candidate(&host, NavigationIntent::NavigateTo(nid(2).into()), None);
+    let prepared = host.prepare_commit(authorization, snapshot.generation(), None).unwrap();
 
-    let (_, competing_authorization) =
-        authorized_candidate(&host, NavigationIntent::NavigateTo(nid(3).into()), None);
-    assert_eq!(
-        host.prepare_commit(competing_authorization, snapshot.generation(), None)
-            .unwrap_err(),
-        NavigationPreparationError::Busy
-    );
+    let (_, competing_authorization) = authorized_candidate(&host, NavigationIntent::NavigateTo(nid(3).into()), None);
+    assert_eq!(host.prepare_commit(competing_authorization, snapshot.generation(), None).unwrap_err(), NavigationPreparationError::Busy);
     assert_eq!(host.path(), &[nid(1)]);
     assert_eq!(host.snapshot().unwrap().generation(), snapshot.generation());
 
     drop(prepared);
-    let (replacement_snapshot, replacement_authorization) =
-        authorized_candidate(&host, NavigationIntent::NavigateTo(nid(3).into()), None);
-    let replacement = host
-        .prepare_commit(
-            replacement_authorization,
-            replacement_snapshot.generation(),
-            None,
-        )
-        .unwrap();
-    assert_eq!(
-        replacement.commit(),
-        NavigationOutcome::Committed { redirected: false }
-    );
+    let (replacement_snapshot, replacement_authorization) = authorized_candidate(&host, NavigationIntent::NavigateTo(nid(3).into()), None);
+    let replacement = host.prepare_commit(replacement_authorization, replacement_snapshot.generation(), None).unwrap();
+    assert_eq!(replacement.commit(), NavigationOutcome::Committed { redirected: false });
     assert_eq!(host.path(), &[nid(1), nid(3)]);
-    assert_eq!(
-        host.snapshot().unwrap().generation().get(),
-        snapshot.generation().get() + 1
-    );
+    assert_eq!(host.snapshot().unwrap().generation().get(), snapshot.generation().get() + 1);
 }
 
 #[test]
 fn stale_host_or_guard_context_revalidation_cannot_prepare() {
     let host = NavigationHost::new(nid(1));
     let guard_generation = NavigationGuardContextGeneration::new(7);
-    let (snapshot, authorization) = authorized_candidate(
-        &host,
-        NavigationIntent::NavigateTo(nid(2).into()),
-        Some(guard_generation),
-    );
+    let (snapshot, authorization) = authorized_candidate(&host, NavigationIntent::NavigateTo(nid(2).into()), Some(guard_generation));
     assert_eq!(
-        host.prepare_commit(
-            authorization,
-            snapshot.generation(),
-            Some(NavigationGuardContextGeneration::new(8)),
-        )
-        .unwrap_err(),
+        host.prepare_commit(authorization, snapshot.generation(), Some(NavigationGuardContextGeneration::new(8)),)
+            .unwrap_err(),
         NavigationPreparationError::StaleGuardContext
     );
     assert_eq!(host.path(), &[nid(1)]);
 
-    let (stale_snapshot, stale_authorization) =
-        authorized_candidate(&host, NavigationIntent::NavigateTo(nid(2).into()), None);
-    assert_eq!(
-        host.execute(NavigationIntent::NavigateTo(nid(3).into()), None, None),
-        Ok(NavigationOutcome::Committed { redirected: false })
-    );
-    assert_eq!(
-        host.prepare_commit(stale_authorization, stale_snapshot.generation(), None)
-            .unwrap_err(),
-        NavigationPreparationError::StaleGeneration
-    );
+    let (stale_snapshot, stale_authorization) = authorized_candidate(&host, NavigationIntent::NavigateTo(nid(2).into()), None);
+    assert_eq!(host.execute(NavigationIntent::NavigateTo(nid(3).into()), None, None), Ok(NavigationOutcome::Committed { redirected: false }));
+    assert_eq!(host.prepare_commit(stale_authorization, stale_snapshot.generation(), None).unwrap_err(), NavigationPreparationError::StaleGeneration);
     assert_eq!(host.path(), &[nid(1), nid(3)]);
 }
 
@@ -454,9 +365,6 @@ fn candidate_from_another_host_is_retry_and_cannot_authorize_here() {
         NavigationResolution::Candidate(candidate) => candidate,
         other => panic!("expected candidate, got {other:?}"),
     };
-    assert!(matches!(
-        second.authorize_candidate(&snapshot, candidate, None, None),
-        NavigationAuthorizationResult::Retry
-    ));
+    assert!(matches!(second.authorize_candidate(&snapshot, candidate, None, None), NavigationAuthorizationResult::Retry));
     assert_eq!(second.path(), &[nid(10)]);
 }

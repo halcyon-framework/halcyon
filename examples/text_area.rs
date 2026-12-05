@@ -3,16 +3,18 @@
 //! The console lists controls to try in the window. The mounted example test
 //! checks the document and scroll offset after routed input.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::text_area::TextArea;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::text_area::TextArea,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== TextArea Multi-Line Demo ===");
     println!("Try these controls in the native window.");
@@ -34,14 +36,14 @@ fn main() {
 
 struct TextAreaDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl TextAreaDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -52,30 +54,18 @@ impl Screen for TextAreaDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
 
         // Title
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("TextArea Demo - Multi-Line Plain Text Editor")),
-            None,
-            1,
-        );
+        cx.tree
+            .add_child(root, Box::new(Label::new("TextArea Demo - Multi-Line Plain Text Editor")), None, 1);
 
         // Main content row with margins
-        let content_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 2);
+        let content_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 2);
         cx.tree.set_flex(content_row, FlexParams::flexible(1.0));
 
         // Left margin
-        cx.tree.add_child(
-            content_row,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            0,
-        );
+        cx.tree.add_child(content_row, Box::new(FixedSpacer::horizontal(24.0)), None, 0);
 
         // TextArea with sample content (enough to require scrolling)
         let sample_text = "Welcome to TextArea!\n\
@@ -125,34 +115,20 @@ impl Screen for TextAreaDemoScreen {
             \n\
             === End of Sample Content ===";
 
-        let text_area_node = cx.tree.add_child(
-            content_row,
-            Box::new(
-                TextArea::new()
-                    .with_text(sample_text)
-                    .with_placeholder("Enter text..."),
-            ),
-            None,
-            1,
-        );
+        let text_area_node = cx
+            .tree
+            .add_child(content_row, Box::new(TextArea::new().with_text(sample_text).with_placeholder("Enter text...")), None, 1);
         cx.tree.set_flex(text_area_node, FlexParams::flexible(1.0));
 
         // Right margin
-        cx.tree.add_child(
-            content_row,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            2,
-        );
+        cx.tree.add_child(content_row, Box::new(FixedSpacer::horizontal(24.0)), None, 2);
 
         // Help text
         let help_text = "Up/Down to navigate lines | Cmd/Ctrl+Z to undo";
-        cx.tree
-            .add_child(root, Box::new(Label::new(help_text)), None, 3);
+        cx.tree.add_child(root, Box::new(Label::new(help_text)), None, 3);
 
         // Bottom padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
 
         &mut self.placeholder
     }
@@ -175,21 +151,15 @@ impl Screen for TextAreaDemoScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halcyon::core::event_router::EventRouter;
-    use halcyon::core::input_fusion::InputFusion;
-    use halcyon::core::rect_authority::LayoutAuthorityGuard;
-    use halcyon::runtime::actions::ActionId;
-    use halcyon::runtime::binding_registry::BindingRegistry;
-    use halcyon::widgets::screen_host::ScreenHost;
+    use halcyon::{
+        core::{event_router::EventRouter, input_fusion::InputFusion, rect_authority::LayoutAuthorityGuard},
+        runtime::{actions::ActionId, binding_registry::BindingRegistry},
+        widgets::screen_host::ScreenHost,
+    };
     use std::time::Instant;
 
     fn mounted_area(tree: &WidgetTree, node: NodeId) -> &TextArea {
-        tree.node(node)
-            .unwrap()
-            .widget()
-            .as_any()
-            .downcast_ref::<TextArea>()
-            .unwrap()
+        tree.node(node).unwrap().widget().as_any().downcast_ref::<TextArea>().unwrap()
     }
 
     #[test]
@@ -200,8 +170,8 @@ mod tests {
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let mut screen = TextAreaDemoScreen::new();
         screen.build(&mut ScreenFrameContext {
-            app: &mut app,
-            tree: &mut tree,
+            app:         &mut app,
+            tree:        &mut tree,
             parent_node: root,
         });
 
@@ -210,14 +180,7 @@ mod tests {
         ticker.begin_frame();
         {
             let _layout = LayoutAuthorityGuard::enter();
-            layout_tree(
-                &mut tree,
-                root,
-                Constraints::tight(Size::new(700.0, 500.0)),
-                &theme,
-                &mut text_engine,
-                None,
-            );
+            layout_tree(&mut tree, root, Constraints::tight(Size::new(700.0, 500.0)), &theme, &mut text_engine, None);
         }
         let column = tree.children(root)[0];
         let row = tree.children(column)[2];
@@ -229,14 +192,7 @@ mod tests {
         let mut domain = InteractionDomainState::new();
         let mut router = EventRouter::new();
         for action in [ActionId::FOCUS_NEXT, ActionId::ENTER_WIDGET] {
-            assert!(router.handle_engine_action(
-                &mut tree,
-                action,
-                Some(root),
-                &mut domain,
-                &mut text_engine,
-                None,
-            ));
+            assert!(router.handle_engine_action(&mut tree, action, Some(root), &mut domain, &mut text_engine, None,));
         }
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
@@ -245,25 +201,10 @@ mod tests {
         let mut fusion = InputFusion::new();
         let mut route = |tree: &mut WidgetTree, raw| {
             let mut events = Vec::new();
-            fusion.process_raw_with_gesture_sessions(
-                raw,
-                domain.focus_manager.interaction_domain_id(),
-                &mut domain.gesture_registry,
-                tree,
-                None,
-                &mut events,
-            );
+            fusion.process_raw_with_gesture_sessions(raw, domain.focus_manager.interaction_domain_id(), &mut domain.gesture_registry, tree, None, &mut events);
             fusion.flush_with_gesture_sessions(&mut events);
             for event in events {
-                router.route_session_input_event(
-                    tree,
-                    event,
-                    Some(root),
-                    &mut text_engine,
-                    None,
-                    &mut domain,
-                    &mut bindings,
-                );
+                router.route_session_input_event(tree, event, Some(root), &mut text_engine, None, &mut domain, &mut bindings);
             }
             (domain.focus_manager.focused(), domain.keyboard_mode)
         };
@@ -305,8 +246,8 @@ mod tests {
         };
         let text = |text: &str| RawInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            text: text.into(),
+            time:      Instant::now(),
+            text:      text.into(),
             modifiers: Modifiers::default(),
         };
         let ctrl = Modifiers {
@@ -392,12 +333,7 @@ mod tests {
         let captured = (Some(owner), KeyboardAuthorityMode::Capture);
         for (redo, document, caret, selection) in [
             (false, inserted.as_str(), selected_caret, (anchor, head)),
-            (
-                true,
-                expected.as_str(),
-                replacement_caret,
-                replacement_selection,
-            ),
+            (true, expected.as_str(), replacement_caret, replacement_selection),
             (false, inserted.as_str(), selected_caret, (anchor, head)),
         ] {
             for raw in history_shortcut(redo) {
@@ -418,10 +354,7 @@ mod tests {
         let area = mounted_area(&tree, area_node);
         assert_eq!(area.text(), new_edit);
         assert_eq!(area.cursor_byte_pos_for_test(), new_edit.len());
-        assert_eq!(
-            area.selection_range_for_test(),
-            (new_edit.len(), new_edit.len()),
-        );
+        assert_eq!(area.selection_range_for_test(), (new_edit.len(), new_edit.len()),);
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
     }

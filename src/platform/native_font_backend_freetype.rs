@@ -11,20 +11,20 @@
 //! Using a different font (e.g., system DejaVu vs embedded Inter) will corrupt
 //! all text because glyph ID mappings differ between fonts.
 
-use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
-use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
+use crate::{
+    core::text_engine::TextMetrics,
+    platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend},
+    renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
+};
 
-use freetype::bitmap::PixelMode;
-use freetype::face::LoadFlag;
-use freetype::{Face, Library};
+use freetype::{Face, Library, bitmap::PixelMode, face::LoadFlag};
 use std::sync::Arc;
 
 /// Linux/Unix FreeType implementation of `NativeFontBackend`.
 pub struct FreeTypeBackend {
-    _lib: Library,
-    face: Face,
-    font_id: u64,
+    _lib:       Library,
+    face:       Face,
+    font_id:    u64,
     /// Owned font data - must outlive the Face.
     /// FreeType Face references this memory.
     _font_data: Option<Arc<Vec<u8>>>,
@@ -32,9 +32,7 @@ pub struct FreeTypeBackend {
 
 impl std::fmt::Debug for FreeTypeBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FreeTypeBackend")
-            .field("font_id", &self.font_id)
-            .finish()
+        f.debug_struct("FreeTypeBackend").field("font_id", &self.font_id).finish()
     }
 }
 
@@ -66,14 +64,9 @@ impl NativeFontBackend for FreeTypeBackend {
         let physical_size = font_size * scale;
         let char_height_26_6 = (physical_size * 64.0).round() as isize;
 
-        self.face
-            .set_char_size(0, char_height_26_6, 72, 72)
-            .expect("FreeType: set_char_size failed");
+        self.face.set_char_size(0, char_height_26_6, 72, 72).expect("FreeType: set_char_size failed");
 
-        let m = self
-            .face
-            .size_metrics()
-            .expect("FreeType: missing size metrics");
+        let m = self.face.size_metrics().expect("FreeType: missing size metrics");
 
         let ascent_phys = m.ascender as f32 / 64.0;
         let descent_phys = -m.descender as f32 / 64.0; // descender is negative
@@ -82,9 +75,9 @@ impl NativeFontBackend for FreeTypeBackend {
 
         // Convert back to logical pixels
         TextMetrics {
-            ascent: ascent_phys / scale,
-            descent: descent_phys / scale,
-            line_gap: line_gap_phys / scale,
+            ascent:      ascent_phys / scale,
+            descent:     descent_phys / scale,
+            line_gap:    line_gap_phys / scale,
             line_height: line_height_phys / scale,
         }
     }
@@ -116,8 +109,8 @@ impl NativeFontBackend for FreeTypeBackend {
             let advance = gm.horiAdvance as f32 / 64.0;
 
             return Some(GlyphBitmap {
-                key: *key,
-                pixels: Vec::new(),
+                key:     *key,
+                pixels:  Vec::new(),
                 metrics: GlyphMetrics {
                     advance,
                     bearing_x: 0.0,
@@ -128,7 +121,7 @@ impl NativeFontBackend for FreeTypeBackend {
                     descender: 0.0,
                     line_height: 0.0,
                 },
-                format: GlyphFormat::Grayscale,
+                format:  GlyphFormat::Grayscale,
             });
         }
 
@@ -161,10 +154,7 @@ impl NativeFontBackend for FreeTypeBackend {
         }
 
         let gm = glyph.metrics();
-        let size = self
-            .face
-            .size_metrics()
-            .expect("FreeType: missing size metrics");
+        let size = self.face.size_metrics().expect("FreeType: missing size metrics");
 
         let advance = gm.horiAdvance as f32 / 64.0;
         let bearing_x = gm.horiBearingX as f32 / 64.0;

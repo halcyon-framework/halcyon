@@ -1,20 +1,17 @@
 use std::cell::RefCell;
 
-use crate::core::event::{
-    GestureCandidateId, GestureSessionId, InteractionDomainId, PointerButton, PointerId, WindowId,
+use crate::{
+    core::{
+        event::{GestureCandidateId, GestureSessionId, InteractionDomainId, PointerButton, PointerId, WindowId},
+        math::Point,
+        relative_pointer::{
+            CursorRestoreOutcome, CursorRestorePolicy, PointerMotionPolicy, RelativeLogicalDelta, RelativeLogicalDeltaError, RelativePointerAdmissionError,
+            RelativePointerBindingError, RelativePointerLeaseBinding, RelativePointerLeaseIdAllocator, RelativePointerNormalizationEpoch,
+        },
+    },
+    platform::relative_pointer::{RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformMediator, RelativePointerPlatformSupport},
+    utils::id::TreeWidgetId,
 };
-use crate::core::math::Point;
-use crate::core::relative_pointer::{
-    CursorRestoreOutcome, CursorRestorePolicy, PointerMotionPolicy, RelativeLogicalDelta,
-    RelativeLogicalDeltaError, RelativePointerAdmissionError, RelativePointerBindingError,
-    RelativePointerLeaseBinding, RelativePointerLeaseIdAllocator,
-    RelativePointerNormalizationEpoch,
-};
-use crate::platform::relative_pointer::{
-    RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformMediator,
-    RelativePointerPlatformSupport,
-};
-use crate::utils::id::TreeWidgetId;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Operation {
@@ -27,28 +24,28 @@ enum Operation {
 }
 
 struct FakeRelativePointerPlatform {
-    support: RelativePointerPlatformSupport,
+    support:       RelativePointerPlatformSupport,
     acquire_error: Option<RelativePointerPlatformError>,
-    hide_error: Option<RelativePointerPlatformError>,
+    hide_error:    Option<RelativePointerPlatformError>,
     restore_error: Option<RelativePointerPlatformError>,
     release_error: Option<RelativePointerPlatformError>,
-    show_error: Option<RelativePointerPlatformError>,
-    operations: RefCell<Vec<Operation>>,
+    show_error:    Option<RelativePointerPlatformError>,
+    operations:    RefCell<Vec<Operation>>,
 }
 
 impl FakeRelativePointerPlatform {
     fn supported(restore_down_anchor: bool) -> Self {
         Self {
-            support: RelativePointerPlatformSupport::Supported {
+            support:       RelativePointerPlatformSupport::Supported {
                 normalization_epoch: RelativePointerNormalizationEpoch::new(7).unwrap(),
                 restore_down_anchor,
             },
             acquire_error: None,
-            hide_error: None,
+            hide_error:    None,
             restore_error: None,
             release_error: None,
-            show_error: None,
-            operations: RefCell::new(Vec::new()),
+            show_error:    None,
+            operations:    RefCell::new(Vec::new()),
         }
     }
 
@@ -65,72 +62,42 @@ impl FakeRelativePointerPlatform {
 
 impl RelativePointerPlatform for FakeRelativePointerPlatform {
     fn support(&self, window_id: WindowId) -> RelativePointerPlatformSupport {
-        self.operations
-            .borrow_mut()
-            .push(Operation::Support(window_id));
+        self.operations.borrow_mut().push(Operation::Support(window_id));
         self.support
     }
 
     fn acquire(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(Operation::Acquire(window_id));
+        self.operations.borrow_mut().push(Operation::Acquire(window_id));
         self.acquire_error.map_or(Ok(()), Err)
     }
 
     fn release(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(Operation::Release(window_id));
+        self.operations.borrow_mut().push(Operation::Release(window_id));
         self.release_error.map_or(Ok(()), Err)
     }
 
     fn hide_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(Operation::Hide(window_id));
+        self.operations.borrow_mut().push(Operation::Hide(window_id));
         self.hide_error.map_or(Ok(()), Err)
     }
 
     fn show_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(Operation::Show(window_id));
+        self.operations.borrow_mut().push(Operation::Show(window_id));
         self.show_error.map_or(Ok(()), Err)
     }
 
-    fn restore_cursor(
-        &mut self,
-        window_id: WindowId,
-        anchor: Point,
-    ) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(Operation::Restore(window_id, anchor));
+    fn restore_cursor(&mut self, window_id: WindowId, anchor: Point) -> Result<(), RelativePointerPlatformError> {
+        self.operations.borrow_mut().push(Operation::Restore(window_id, anchor));
         self.restore_error.map_or(Ok(()), Err)
     }
 }
 
 #[test]
 fn canonical_types_reject_ambiguous_identity_and_non_finite_motion() {
-    assert_eq!(
-        PointerMotionPolicy::default(),
-        PointerMotionPolicy::Absolute
-    );
-    assert_eq!(
-        RelativeLogicalDelta::try_new(f32::NAN, 1.0),
-        Err(RelativeLogicalDeltaError::NonFiniteX)
-    );
-    assert_eq!(
-        RelativeLogicalDelta::try_new(1.0, f32::INFINITY),
-        Err(RelativeLogicalDeltaError::NonFiniteY)
-    );
-    assert_eq!(
-        RelativeLogicalDelta::try_new(3.0, -4.0)
-            .unwrap()
-            .components(),
-        (3.0, -4.0)
-    );
+    assert_eq!(PointerMotionPolicy::default(), PointerMotionPolicy::Absolute);
+    assert_eq!(RelativeLogicalDelta::try_new(f32::NAN, 1.0), Err(RelativeLogicalDeltaError::NonFiniteX));
+    assert_eq!(RelativeLogicalDelta::try_new(1.0, f32::INFINITY), Err(RelativeLogicalDeltaError::NonFiniteY));
+    assert_eq!(RelativeLogicalDelta::try_new(3.0, -4.0).unwrap().components(), (3.0, -4.0));
 
     let mut ids = RelativePointerLeaseIdAllocator::new();
     let first = ids.mint().unwrap();
@@ -169,7 +136,7 @@ fn canonical_types_reject_ambiguous_identity_and_non_finite_motion() {
             session,
             GestureCandidateId {
                 session: GestureSessionId(12),
-                local: 2,
+                local:   2,
             },
             TreeWidgetId(5),
             PointerButton::Primary,
@@ -201,38 +168,17 @@ fn canonical_types_reject_ambiguous_identity_and_non_finite_motion() {
 fn support_is_policy_specific_and_has_no_platform_side_effects() {
     let window = WindowId(41);
     for (support, expected) in [
-        (
-            RelativePointerPlatformSupport::Unsupported,
-            RelativePointerAdmissionError::CapabilityUnsupported,
-        ),
-        (
-            RelativePointerPlatformSupport::NormalizationUnavailable,
-            RelativePointerAdmissionError::NormalizationUnavailable,
-        ),
+        (RelativePointerPlatformSupport::Unsupported, RelativePointerAdmissionError::CapabilityUnsupported),
+        (RelativePointerPlatformSupport::NormalizationUnavailable, RelativePointerAdmissionError::NormalizationUnavailable),
     ] {
-        let mediator = RelativePointerPlatformMediator::new(
-            FakeRelativePointerPlatform::with_support(support),
-        );
-        assert_eq!(
-            mediator.support(window, CursorRestorePolicy::None),
-            Err(expected)
-        );
-        assert_eq!(
-            mediator.platform().operations(),
-            vec![Operation::Support(window)]
-        );
+        let mediator = RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::with_support(support));
+        assert_eq!(mediator.support(window, CursorRestorePolicy::None), Err(expected));
+        assert_eq!(mediator.platform().operations(), vec![Operation::Support(window)]);
     }
 
-    let mediator =
-        RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::supported(false));
-    assert_eq!(
-        mediator.support(window, CursorRestorePolicy::DownAnchor),
-        Err(RelativePointerAdmissionError::RestorationUnsupported)
-    );
-    assert_eq!(
-        mediator.platform().operations(),
-        vec![Operation::Support(window)]
-    );
+    let mediator = RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::supported(false));
+    assert_eq!(mediator.support(window, CursorRestorePolicy::DownAnchor), Err(RelativePointerAdmissionError::RestorationUnsupported));
+    assert_eq!(mediator.platform().operations(), vec![Operation::Support(window)]);
 }
 
 #[test]
@@ -241,12 +187,9 @@ fn successful_platform_lifecycle_is_acquire_hide_restore_release_show() {
     let anchor = Point::new(80.0, 60.0);
     let mut ids = RelativePointerLeaseIdAllocator::new();
     let lease_id = ids.mint().unwrap();
-    let mut mediator =
-        RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::supported(true));
+    let mut mediator = RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::supported(true));
 
-    let lock = mediator
-        .acquire(window, CursorRestorePolicy::DownAnchor)
-        .unwrap();
+    let lock = mediator.acquire(window, CursorRestorePolicy::DownAnchor).unwrap();
     assert_eq!(lock.normalization_epoch().get(), 7);
     let hidden = mediator.hide_cursor(lock, lease_id).unwrap();
     assert_eq!(hidden.lease_id(), lease_id);
@@ -273,14 +216,8 @@ fn lock_and_hide_failures_are_typed_and_fail_closed() {
     let mut denied = FakeRelativePointerPlatform::supported(false);
     denied.acquire_error = Some(RelativePointerPlatformError::SecurityDenied);
     let mut mediator = RelativePointerPlatformMediator::new(denied);
-    assert!(matches!(
-        mediator.acquire(window, CursorRestorePolicy::None),
-        Err(RelativePointerAdmissionError::SecurityDenied)
-    ));
-    assert_eq!(
-        mediator.platform().operations(),
-        vec![Operation::Support(window), Operation::Acquire(window)]
-    );
+    assert!(matches!(mediator.acquire(window, CursorRestorePolicy::None), Err(RelativePointerAdmissionError::SecurityDenied)));
+    assert_eq!(mediator.platform().operations(), vec![Operation::Support(window), Operation::Acquire(window)]);
 
     let mut hide_failure = FakeRelativePointerPlatform::supported(false);
     hide_failure.hide_error = Some(RelativePointerPlatformError::Denied);
@@ -290,14 +227,8 @@ fn lock_and_hide_failures_are_typed_and_fail_closed() {
     let mut ids = RelativePointerLeaseIdAllocator::new();
     let error = mediator.hide_cursor(lock, ids.mint().unwrap()).unwrap_err();
 
-    assert_eq!(
-        error.reason(),
-        RelativePointerAdmissionError::CursorHideDenied
-    );
-    assert_eq!(
-        error.show_result(),
-        &Err(RelativePointerPlatformError::FailedPlatformOperation)
-    );
+    assert_eq!(error.reason(), RelativePointerAdmissionError::CursorHideDenied);
+    assert_eq!(error.show_result(), &Err(RelativePointerPlatformError::FailedPlatformOperation));
     assert_eq!(error.release_result(), &Ok(()));
     assert_eq!(
         mediator.platform().operations(),
@@ -319,21 +250,13 @@ fn restore_failure_cannot_skip_release_or_visibility_restoration() {
     platform.restore_error = Some(RelativePointerPlatformError::FailedPlatformOperation);
     platform.release_error = Some(RelativePointerPlatformError::FailedPlatformOperation);
     let mut mediator = RelativePointerPlatformMediator::new(platform);
-    let lock = mediator
-        .acquire(window, CursorRestorePolicy::DownAnchor)
-        .unwrap();
+    let lock = mediator.acquire(window, CursorRestorePolicy::DownAnchor).unwrap();
     let mut ids = RelativePointerLeaseIdAllocator::new();
     let hidden = mediator.hide_cursor(lock, ids.mint().unwrap()).unwrap();
     let outcome = mediator.terminate(hidden, Some(anchor));
 
-    assert_eq!(
-        outcome.restore(),
-        CursorRestoreOutcome::FailedPlatformOperation
-    );
-    assert_eq!(
-        outcome.release_result(),
-        &Err(RelativePointerPlatformError::FailedPlatformOperation)
-    );
+    assert_eq!(outcome.restore(), CursorRestoreOutcome::FailedPlatformOperation);
+    assert_eq!(outcome.release_result(), &Err(RelativePointerPlatformError::FailedPlatformOperation));
     assert_eq!(outcome.show_result(), &Ok(()));
     assert_eq!(
         mediator.platform().operations(),
@@ -351,19 +274,13 @@ fn restore_failure_cannot_skip_release_or_visibility_restoration() {
 #[test]
 fn unsafe_restore_context_skips_warp_but_still_releases_and_shows() {
     let window = WindowId(45);
-    let mut mediator =
-        RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::supported(true));
-    let lock = mediator
-        .acquire(window, CursorRestorePolicy::DownAnchor)
-        .unwrap();
+    let mut mediator = RelativePointerPlatformMediator::new(FakeRelativePointerPlatform::supported(true));
+    let lock = mediator.acquire(window, CursorRestorePolicy::DownAnchor).unwrap();
     let mut ids = RelativePointerLeaseIdAllocator::new();
     let hidden = mediator.hide_cursor(lock, ids.mint().unwrap()).unwrap();
     let outcome = mediator.terminate(hidden, None);
 
-    assert_eq!(
-        outcome.restore(),
-        CursorRestoreOutcome::SkippedUnsafeContext
-    );
+    assert_eq!(outcome.restore(), CursorRestoreOutcome::SkippedUnsafeContext);
     assert_eq!(
         mediator.platform().operations(),
         vec![

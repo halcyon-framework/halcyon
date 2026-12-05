@@ -5,28 +5,23 @@ use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 
-use super::context::{
-    ControlledResourceError3D, ControlledResourceKey3D, ControlledResourceKind3D,
-    ControlledResourceLease3D, SamplerLease, TextureLease,
-};
 #[cfg(test)]
 pub(crate) use super::geometry::{
-    PbrCertifiedInput3D, PbrFrameCertificate3D, PbrOriginalGeometry3D, PbrOriginalIdentity3D,
-    PbrOriginalVertex3D, PbrSmoothSingularity3D, PbrTangentOrigin3D, PbrTriangleCertificate3D,
-    PbrVertex52,
+    PbrCertifiedInput3D, PbrFrameCertificate3D, PbrOriginalGeometry3D, PbrOriginalIdentity3D, PbrOriginalVertex3D, PbrSmoothSingularity3D, PbrTangentOrigin3D,
+    PbrTriangleCertificate3D, PbrVertex52,
 };
 #[cfg(test)]
 pub(crate) use super::geometry::{PbrGeometrySource3D, PbrUnitDirection3D, PbrVertexSource3D};
-use super::mip_sampling::{
-    MaterialSamplerLease3D, MaterialTextureLease3D, MipChainHandle3D, MipSamplerHandle3D,
-    SamplingFamily3D,
-};
 #[cfg(test)]
 pub(crate) use super::raster::material_brdf_probe_for_test;
 #[cfg(test)]
 pub(crate) use super::snapshot::MaterialPacketSource3D;
 pub(crate) use super::snapshot::{MaterialModelState3D, MaterialSnapshot3D};
-use super::{Context3D, Context3DError, SamplerHandle, TextureFormat3D, TextureHandle};
+use super::{
+    Context3D, Context3DError, SamplerHandle, TextureFormat3D, TextureHandle,
+    context::{ControlledResourceError3D, ControlledResourceKey3D, ControlledResourceKind3D, ControlledResourceLease3D, SamplerLease, TextureLease},
+    mip_sampling::{MaterialSamplerLease3D, MaterialTextureLease3D, MipChainHandle3D, MipSamplerHandle3D, SamplingFamily3D},
+};
 
 pub(crate) const MATERIAL_BYTES: u64 = 64;
 pub(crate) const VERTEX_BYTES: u64 = 52;
@@ -36,13 +31,13 @@ pub(crate) const VERTEX_BYTES: u64 = 52;
 /// captured generations; rendered pixels never become source authority.
 pub(crate) struct MaterialSceneSource3D {
     pub(crate) snapshot: Arc<MaterialSnapshot3D>,
-    pub(crate) model: Arc<MaterialModelState3D>,
-    pub(crate) hdr: super::hdr::HdrSource3D,
-    pub(crate) samples: u32,
-    pub(crate) direct: Option<Arc<super::direct_shadow::DirectSource3D>>,
+    pub(crate) model:    Arc<MaterialModelState3D>,
+    pub(crate) hdr:      super::hdr::HdrSource3D,
+    pub(crate) samples:  u32,
+    pub(crate) direct:   Option<Arc<super::direct_shadow::DirectSource3D>>,
     pub(crate) indirect: Option<Arc<super::indirect::IndirectSource3D>>,
     #[cfg(test)]
-    pub(crate) observe: bool,
+    pub(crate) observe:  bool,
 }
 
 impl std::fmt::Debug for MaterialSceneSource3D {
@@ -64,10 +59,7 @@ impl std::fmt::Debug for MaterialSceneSource3D {
 pub(crate) struct ValidatedMaterialSceneSource3D(Arc<MaterialSceneSource3D>);
 
 impl ValidatedMaterialSceneSource3D {
-    pub(crate) fn new(
-        context: &Context3D,
-        source: Arc<MaterialSceneSource3D>,
-    ) -> Result<Self, PbrError3D> {
+    pub(crate) fn new(context: &Context3D, source: Arc<MaterialSceneSource3D>) -> Result<Self, PbrError3D> {
         source.validate(context)?;
         Ok(Self(source))
     }
@@ -123,19 +115,15 @@ impl MaterialSceneSource3D {
     pub(crate) fn validate(&self, context: &Context3D) -> Result<(), PbrError3D> {
         #[cfg(test)]
         FULL_SCENE_VALIDATIONS.with(|count| count.set(count.get() + 1));
-        if !context.same_resource_family(&self.snapshot.context)
-            || !Arc::ptr_eq(&self.model.snapshot, &self.snapshot)
-        {
-            return Err(PbrError3D::Association(
-                "material scene context/model/snapshot mismatch",
-            ));
+        if !context.same_resource_family(&self.snapshot.context) || !Arc::ptr_eq(&self.model.snapshot, &self.snapshot) {
+            return Err(PbrError3D::Association("material scene context/model/snapshot mismatch"));
         }
         if !matches!(self.samples, 1 | 4) {
             return Err(PbrError3D::Association("source samples must be1 or4"));
         }
-        self.hdr.exposure().map_err(|_| {
-            PbrError3D::Association("missing/invalid producer radiance certificate or exposure")
-        })?;
+        self.hdr
+            .exposure()
+            .map_err(|_| PbrError3D::Association("missing/invalid producer radiance certificate or exposure"))?;
         if let Some(direct) = &self.direct {
             direct.validate(self)?;
         }
@@ -152,15 +140,11 @@ impl MaterialSceneSource3D {
                         bound[c] = bound[c].max(material.data.source.emissive_rgb[c]);
                     }
                 }
-                super::snapshot::CommittedMaterialPacket3D::LegacyAppearance { .. } => {
-                    bound = [1.0; 3]
-                }
+                super::snapshot::CommittedMaterialPacket3D::LegacyAppearance { .. } => bound = [1.0; 3],
             }
         }
         if (0..3).any(|c| self.hdr.maximum_rgb[c] < bound[c]) {
-            return Err(PbrError3D::Association(
-                "producer certificate does not bound all emission/legacy wrapper output",
-            ));
+            return Err(PbrError3D::Association("producer certificate does not bound all emission/legacy wrapper output"));
         }
         Ok(())
     }
@@ -177,32 +161,17 @@ impl MaterialSceneSource3D {
 
     pub(crate) fn validate_successor(current: &Self, next: &Self) -> Result<(), PbrError3D> {
         MaterialSnapshot3D::validate_successor(&current.snapshot, &next.snapshot)?;
-        if next.model.revision < current.model.revision
-            || (next.model.revision == current.model.revision
-                && !Arc::ptr_eq(&next.model, &current.model))
-        {
-            return Err(PbrError3D::Association(
-                "stale/reused complete immutable model identity",
-            ));
+        if next.model.revision < current.model.revision || (next.model.revision == current.model.revision && !Arc::ptr_eq(&next.model, &current.model)) {
+            return Err(PbrError3D::Association("stale/reused complete immutable model identity"));
         }
         if let (Some(old), Some(new)) = (&current.direct, &next.direct) {
-            if !Arc::ptr_eq(old, new)
-                && old.identity == new.identity
-                && new.revision <= old.revision
-            {
-                return Err(PbrError3D::Association(
-                    "stale/reused independent direct source generation",
-                ));
+            if !Arc::ptr_eq(old, new) && old.identity == new.identity && new.revision <= old.revision {
+                return Err(PbrError3D::Association("stale/reused independent direct source generation"));
             }
         }
         if let (Some(old), Some(new)) = (&current.indirect, &next.indirect) {
-            if !Arc::ptr_eq(old, new)
-                && old.identity == new.identity
-                && new.revision <= old.revision
-            {
-                return Err(PbrError3D::Association(
-                    "stale/reused independent indirect source generation",
-                ));
+            if !Arc::ptr_eq(old, new) && old.identity == new.identity && new.revision <= old.revision {
+                return Err(PbrError3D::Association("stale/reused independent indirect source generation"));
             }
         }
         Ok(())
@@ -213,27 +182,27 @@ impl MaterialSceneSource3D {
 /// as IEEE bits so cloning/equality never round, erase NaNs or invent a bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UvGradientFailure3D {
-    pub(crate) packet: usize,
-    pub(crate) ordinal: u64,
-    pub(crate) original: Option<super::geometry::PbrOriginalIdentity3D>,
-    pub(crate) triangle: Option<usize>,
-    pub(crate) render_triangle: Option<usize>,
-    pub(crate) shadow_face: Option<u32>,
-    pub(crate) operation: &'static str,
-    pub(crate) corner: Option<u8>,
-    pub(crate) axis: Option<u8>,
-    pub(crate) bounds_bits: Option<[u64; 2]>,
-    pub(crate) determinant_bits: Option<[u64; 2]>,
+    pub(crate) packet:            usize,
+    pub(crate) ordinal:           u64,
+    pub(crate) original:          Option<super::geometry::PbrOriginalIdentity3D>,
+    pub(crate) triangle:          Option<usize>,
+    pub(crate) render_triangle:   Option<usize>,
+    pub(crate) shadow_face:       Option<u32>,
+    pub(crate) operation:         &'static str,
+    pub(crate) corner:            Option<u8>,
+    pub(crate) axis:              Option<u8>,
+    pub(crate) bounds_bits:       Option<[u64; 2]>,
+    pub(crate) determinant_bits:  Option<[u64; 2]>,
     pub(crate) helper_q_min_bits: Option<[u64; 2]>,
-    pub(crate) extent: [u32; 2],
-    pub(crate) role_extent: [u32; 2],
-    pub(crate) object_bits: [[u32; 4]; 4],
-    pub(crate) projection_bits: [[u32; 4]; 4],
-    pub(crate) position_bits: [Option<[u32; 3]>; 3],
-    pub(crate) uv_bits: [Option<[u32; 2]>; 3],
-    pub(crate) clip_bits: [Option<[[u64; 2]; 4]>; 3],
-    pub(crate) q_plane_bits: Option<[[u64; 2]; 3]>,
-    pub(crate) uv_plane_bits: Option<[[u64; 2]; 3]>,
+    pub(crate) extent:            [u32; 2],
+    pub(crate) role_extent:       [u32; 2],
+    pub(crate) object_bits:       [[u32; 4]; 4],
+    pub(crate) projection_bits:   [[u32; 4]; 4],
+    pub(crate) position_bits:     [Option<[u32; 3]>; 3],
+    pub(crate) uv_bits:           [Option<[u32; 2]>; 3],
+    pub(crate) clip_bits:         [Option<[[u64; 2]; 4]>; 3],
+    pub(crate) q_plane_bits:      Option<[[u64; 2]; 3]>,
+    pub(crate) uv_plane_bits:     Option<[[u64; 2]; 3]>,
 }
 
 pub(super) fn uv_bound_text(bits: &Option<[u64; 2]>) -> String {
@@ -269,22 +238,16 @@ pub(crate) enum PbrError3D {
     #[error("{0}")]
     UvGradient(Box<UvGradientFailure3D>),
     #[error("R028 {field}: {cause}")]
-    Sampling {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Sampling { field: &'static str, cause: &'static str },
     #[error("R028 normal domain {levels:?} cell{cell:?} MAG{mag}: {cause}")]
     NormalCertificate {
         levels: [u32; 2],
-        cell: [u32; 4],
-        mag: bool,
-        cause: &'static str,
+        cell:   [u32; 4],
+        mag:    bool,
+        cause:  &'static str,
     },
     #[error("R026 {field}: {cause}")]
-    Indirect {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Indirect { field: &'static str, cause: &'static str },
     #[error(transparent)]
     Context(#[from] Context3DError),
     #[error(transparent)]
@@ -292,28 +255,19 @@ pub(crate) enum PbrError3D {
     #[error(transparent)]
     Resource(#[from] ControlledResourceError3D),
     #[error("R024 source {field}: {cause}")]
-    Source {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Source { field: &'static str, cause: &'static str },
     #[error("R024 required role {0:?} is missing")]
     RequiredRole(PbrRole3D),
     #[error("R024 role {role:?}: {cause}")]
-    Role {
-        role: PbrRole3D,
-        cause: &'static str,
-    },
+    Role { role: PbrRole3D, cause: &'static str },
     #[error("R024 geometry triangle {triangle}: {cause}")]
-    Geometry {
-        triangle: usize,
-        cause: &'static str,
-    },
+    Geometry { triangle: usize, cause: &'static str },
     #[error("R024 certified triangle {triangle}, N{normal_corner:?}/T{tangent_corner:?}: {cause}")]
     FrameCertificate {
-        triangle: usize,
-        normal_corner: Option<u8>,
+        triangle:       usize,
+        normal_corner:  Option<u8>,
         tangent_corner: Option<u8>,
-        cause: &'static str,
+        cause:          &'static str,
     },
     #[error("R024 source/model/view association: {0}")]
     Association(&'static str),
@@ -322,10 +276,7 @@ pub(crate) enum PbrError3D {
     #[error("R024 private owner lock unavailable: {0}")]
     Lock(&'static str),
     #[error("R025 source {field}: {cause}")]
-    Direct {
-        field: &'static str,
-        cause: &'static str,
-    },
+    Direct { field: &'static str, cause: &'static str },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,14 +299,8 @@ pub(crate) const ROLES: [PbrRole3D; 5] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PbrRoleBinding3D {
-    V1 {
-        texture: TextureHandle,
-        sampler: SamplerHandle,
-    },
-    V2 {
-        texture: MipChainHandle3D,
-        sampler: MipSamplerHandle3D,
-    },
+    V1 { texture: TextureHandle, sampler: SamplerHandle },
+    V2 { texture: MipChainHandle3D, sampler: MipSamplerHandle3D },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,20 +311,20 @@ pub(crate) enum PbrAlphaMode3D {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PbrMaterialSource3D {
-    pub(crate) identity: u64,
-    pub(crate) revision: u64,
-    pub(crate) base_rgba: [f32; 4],
-    pub(crate) emissive_rgb: [f32; 3],
-    pub(crate) normal_scale: f32,
-    pub(crate) metallic: f32,
-    pub(crate) roughness: f32,
+    pub(crate) identity:           u64,
+    pub(crate) revision:           u64,
+    pub(crate) base_rgba:          [f32; 4],
+    pub(crate) emissive_rgb:       [f32; 3],
+    pub(crate) normal_scale:       f32,
+    pub(crate) metallic:           f32,
+    pub(crate) roughness:          f32,
     pub(crate) occlusion_strength: f32,
-    pub(crate) cutoff: f32,
-    pub(crate) alpha_mode: PbrAlphaMode3D,
-    pub(crate) double_sided: bool,
-    pub(crate) roles: [Option<PbrRoleBinding3D>; 5],
-    pub(crate) required: [bool; 5],
-    pub(crate) sampling: SamplingFamily3D,
+    pub(crate) cutoff:             f32,
+    pub(crate) alpha_mode:         PbrAlphaMode3D,
+    pub(crate) double_sided:       bool,
+    pub(crate) roles:              [Option<PbrRoleBinding3D>; 5],
+    pub(crate) required:           [bool; 5],
+    pub(crate) sampling:           SamplingFamily3D,
 }
 
 impl PbrMaterialSource3D {
@@ -412,15 +357,9 @@ impl PbrMaterialSource3D {
         for (field, values) in [
             ("base RGBA", self.base_rgba.as_slice()),
             ("emissive RGB", self.emissive_rgb.as_slice()),
-            (
-                "metallic/roughness/AO strength",
-                &[self.metallic, self.roughness, self.occlusion_strength][..],
-            ),
+            ("metallic/roughness/AO strength", &[self.metallic, self.roughness, self.occlusion_strength][..]),
         ] {
-            if !values
-                .iter()
-                .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
-            {
+            if !values.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
                 return Err(PbrError3D::Source {
                     field,
                     cause: "must be finite in [0,1]",
@@ -446,12 +385,9 @@ impl PbrMaterialSource3D {
             if let Some(binding) = &self.roles[role as usize] {
                 if !matches!(
                     (self.sampling, binding),
-                    (SamplingFamily3D::V1, PbrRoleBinding3D::V1 { .. })
-                        | (SamplingFamily3D::V2, PbrRoleBinding3D::V2 { .. })
+                    (SamplingFamily3D::V1, PbrRoleBinding3D::V1 { .. }) | (SamplingFamily3D::V2, PbrRoleBinding3D::V2 { .. })
                 ) {
-                    return Err(PbrError3D::Association(
-                        "role handle family disagrees with explicit material sampling profile",
-                    ));
+                    return Err(PbrError3D::Association("role handle family disagrees with explicit material sampling profile"));
                 }
             }
         }
@@ -459,31 +395,12 @@ impl PbrMaterialSource3D {
     }
 
     pub(crate) fn block(&self) -> MaterialBlock64 {
-        let bits = self
-            .roles
-            .iter()
-            .enumerate()
-            .fold(0u32, |b, (i, r)| b | (u32::from(r.is_some()) << i));
+        let bits = self.roles.iter().enumerate().fold(0u32, |b, (i, r)| b | (u32::from(r.is_some()) << i));
         MaterialBlock64 {
-            base_rgba: self.base_rgba,
-            emissive_normal: [
-                self.emissive_rgb[0],
-                self.emissive_rgb[1],
-                self.emissive_rgb[2],
-                self.normal_scale,
-            ],
-            mr_ao_cutoff: [
-                self.metallic,
-                self.roughness,
-                self.occlusion_strength,
-                self.cutoff,
-            ],
-            role_mode: [
-                bits,
-                u32::from(self.alpha_mode == PbrAlphaMode3D::Mask),
-                0,
-                0,
-            ],
+            base_rgba:       self.base_rgba,
+            emissive_normal: [self.emissive_rgb[0], self.emissive_rgb[1], self.emissive_rgb[2], self.normal_scale],
+            mr_ao_cutoff:    [self.metallic, self.roughness, self.occlusion_strength, self.cutoff],
+            role_mode:       [bits, u32::from(self.alpha_mode == PbrAlphaMode3D::Mask), 0, 0],
         }
     }
 }
@@ -491,10 +408,10 @@ impl PbrMaterialSource3D {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct MaterialBlock64 {
-    pub(crate) base_rgba: [f32; 4],
+    pub(crate) base_rgba:       [f32; 4],
     pub(crate) emissive_normal: [f32; 4],
-    pub(crate) mr_ao_cutoff: [f32; 4],
-    pub(crate) role_mode: [u32; 4],
+    pub(crate) mr_ao_cutoff:    [f32; 4],
+    pub(crate) role_mode:       [u32; 4],
 }
 const _: [(); 64] = [(); std::mem::size_of::<MaterialBlock64>()];
 
@@ -502,16 +419,16 @@ const _: [(); 64] = [(); std::mem::size_of::<MaterialBlock64>()];
 pub(crate) struct PbrMaterialHandle3D(pub(super) ControlledResourceKey3D);
 
 pub(crate) struct PbrMaterialData3D {
-    pub(crate) source: PbrMaterialSource3D,
+    pub(crate) source:   PbrMaterialSource3D,
     pub(crate) textures: [MaterialTextureLease3D; 5],
     pub(crate) samplers: [MaterialSamplerLease3D; 5],
-    _family: Arc<PbrState3D>,
+    _family:             Arc<PbrState3D>,
 }
 
 #[derive(Clone)]
 pub(crate) struct PbrMaterialLease3D {
-    pub(crate) handle: PbrMaterialHandle3D,
-    pub(crate) data: Arc<PbrMaterialData3D>,
+    pub(crate) handle:    PbrMaterialHandle3D,
+    pub(crate) data:      Arc<PbrMaterialData3D>,
     pub(super) ownership: ControlledResourceLease3D,
 }
 
@@ -527,19 +444,14 @@ pub(super) struct PbrDefaults3D {
 }
 
 pub(super) struct PbrState3D {
-    defaults: PbrDefaults3D,
+    defaults:           PbrDefaults3D,
     pub(super) program: Mutex<Option<Arc<super::raster::PbrProgram3D>>>,
 }
 
 impl PbrState3D {
     pub(super) fn default_handles(&self) -> Vec<(TextureHandle, SamplerHandle)> {
         (0..5)
-            .map(|i| {
-                (
-                    self.defaults.textures[i].handle().clone(),
-                    self.defaults.samplers[i].handle().clone(),
-                )
-            })
+            .map(|i| (self.defaults.textures[i].handle().clone(), self.defaults.samplers[i].handle().clone()))
             .collect()
     }
     pub(super) fn new(context: &Context3D) -> Result<Self, PbrError3D> {
@@ -554,20 +466,12 @@ impl PbrState3D {
                     PbrRole3D::Occlusion => [255, 0, 0, 255],
                     _ => [255; 4],
                 };
-                let texture = super::Texture3D::try_new(
-                    1,
-                    1,
-                    if color {
-                        TextureFormat3D::Rgba8UnormSrgb
-                    } else {
-                        TextureFormat3D::Rgba8Unorm
-                    },
-                    texels.to_vec(),
-                )
-                .map_err(|_| PbrError3D::Source {
-                    field: "default texture",
-                    cause: "invalid constant",
-                })?;
+                let texture =
+                    super::Texture3D::try_new(1, 1, if color { TextureFormat3D::Rgba8UnormSrgb } else { TextureFormat3D::Rgba8Unorm }, texels.to_vec())
+                        .map_err(|_| PbrError3D::Source {
+                            field: "default texture",
+                            cause: "invalid constant",
+                        })?;
                 let texture = context.register_texture(texture)?;
                 textures.push(texture);
                 samplers.push(context.register_sampler(super::Sampler3D::default())?);
@@ -576,14 +480,10 @@ impl PbrState3D {
             let sampler_leases = samplers.clone();
             Ok(Self {
                 defaults: PbrDefaults3D {
-                    textures: texture_leases
-                        .try_into()
-                        .map_err(|_| PbrError3D::Association("five default textures"))?,
-                    samplers: sampler_leases
-                        .try_into()
-                        .map_err(|_| PbrError3D::Association("five default samplers"))?,
+                    textures: texture_leases.try_into().map_err(|_| PbrError3D::Association("five default textures"))?,
+                    samplers: sampler_leases.try_into().map_err(|_| PbrError3D::Association("five default samplers"))?,
                 },
-                program: Mutex::new(None),
+                program:  Mutex::new(None),
             })
         })();
         if result.is_err() {
@@ -599,11 +499,7 @@ impl PbrState3D {
 }
 
 impl Context3D {
-    pub(crate) fn register_pbr_material(
-        &self,
-        source: PbrMaterialSource3D,
-        previous: Option<&PbrMaterialHandle3D>,
-    ) -> Result<PbrMaterialHandle3D, PbrError3D> {
+    pub(crate) fn register_pbr_material(&self, source: PbrMaterialSource3D, previous: Option<&PbrMaterialHandle3D>) -> Result<PbrMaterialHandle3D, PbrError3D> {
         source.validate()?;
         // Validate every present role BEFORE allocating defaults, including a
         // provided role whose factor happens to be zero.
@@ -611,10 +507,9 @@ impl Context3D {
         for role in ROLES {
             let leases = if let Some(binding) = &source.roles[role as usize] {
                 let (texture, sampler) = match binding {
-                    PbrRoleBinding3D::V1 { texture, sampler } => (
-                        MaterialTextureLease3D::V1(self.lease_texture(texture)?),
-                        MaterialSamplerLease3D::V1(self.lease_sampler(sampler)?),
-                    ),
+                    PbrRoleBinding3D::V1 { texture, sampler } => {
+                        (MaterialTextureLease3D::V1(self.lease_texture(texture)?), MaterialSamplerLease3D::V1(self.lease_sampler(sampler)?))
+                    }
                     PbrRoleBinding3D::V2 { texture, sampler } => {
                         let texture = self.lease_mip_chain(texture)?;
                         let sampler = self.lease_mip_sampler(sampler)?;
@@ -628,10 +523,7 @@ impl Context3D {
                         if role == PbrRole3D::Normal {
                             texture.validate_normal_material(&sampler, source.normal_scale)?;
                         }
-                        (
-                            MaterialTextureLease3D::V2(texture),
-                            MaterialSamplerLease3D::V2(sampler),
-                        )
+                        (MaterialTextureLease3D::V2(texture), MaterialSamplerLease3D::V2(sampler))
                     }
                 };
                 let required_format = if matches!(role, PbrRole3D::Base | PbrRole3D::Emissive) {
@@ -647,11 +539,7 @@ impl Context3D {
                 }
                 if role == PbrRole3D::Normal
                     && matches!(texture, MaterialTextureLease3D::V1(_))
-                    && texture
-                        .descriptor()
-                        .texels()
-                        .chunks_exact(4)
-                        .any(|p| p[2] < 128)
+                    && texture.descriptor().texels().chunks_exact(4).any(|p| p[2] < 128)
                 {
                     return Err(PbrError3D::Role {
                         role,
@@ -666,26 +554,20 @@ impl Context3D {
         }
         if let Some(old) = previous {
             let old = self.lease_pbr_material(old)?;
-            if source.identity != old.data.source.identity
-                || source.revision <= old.data.source.revision
-            {
-                return Err(PbrError3D::Association(
-                    "material successor must retain source identity and advance revision",
-                ));
+            if source.identity != old.data.source.identity || source.revision <= old.data.source.revision {
+                return Err(PbrError3D::Association("material successor must retain source identity and advance revision"));
             }
         }
         let state = self.pbr_state()?;
         let textures = std::array::from_fn(|i| {
-            present[i].as_ref().map_or_else(
-                || MaterialTextureLease3D::V1(state.defaults.textures[i].clone()),
-                |p| p.0.clone(),
-            )
+            present[i]
+                .as_ref()
+                .map_or_else(|| MaterialTextureLease3D::V1(state.defaults.textures[i].clone()), |p| p.0.clone())
         });
         let samplers = std::array::from_fn(|i| {
-            present[i].as_ref().map_or_else(
-                || MaterialSamplerLease3D::V1(state.defaults.samplers[i].clone()),
-                |p| p.1.clone(),
-            )
+            present[i]
+                .as_ref()
+                .map_or_else(|| MaterialSamplerLease3D::V1(state.defaults.samplers[i].clone()), |p| p.1.clone())
         });
         let bytes = std::mem::size_of::<PbrMaterialData3D>() as u64;
         let data = Arc::new(PbrMaterialData3D {
@@ -694,20 +576,11 @@ impl Context3D {
             samplers,
             _family: state,
         });
-        Ok(PbrMaterialHandle3D(self.register_controlled_source(
-            ControlledResourceKind3D::PbrMaterial,
-            data,
-            bytes,
-            previous.map(|p| &p.0),
-        )?))
+        Ok(PbrMaterialHandle3D(self.register_controlled_source(ControlledResourceKind3D::PbrMaterial, data, bytes, previous.map(|p| &p.0))?))
     }
 
-    pub(crate) fn lease_pbr_material(
-        &self,
-        handle: &PbrMaterialHandle3D,
-    ) -> Result<PbrMaterialLease3D, PbrError3D> {
-        let ownership =
-            self.lease_controlled_source(&handle.0, ControlledResourceKind3D::PbrMaterial)?;
+    pub(crate) fn lease_pbr_material(&self, handle: &PbrMaterialHandle3D) -> Result<PbrMaterialLease3D, PbrError3D> {
+        let ownership = self.lease_controlled_source(&handle.0, ControlledResourceKind3D::PbrMaterial)?;
         let data = ownership.source()?;
         Ok(PbrMaterialLease3D {
             handle: handle.clone(),
@@ -716,10 +589,7 @@ impl Context3D {
         })
     }
 
-    pub(crate) fn retire_pbr_material(
-        &self,
-        handle: &PbrMaterialHandle3D,
-    ) -> Result<(), PbrError3D> {
+    pub(crate) fn retire_pbr_material(&self, handle: &PbrMaterialHandle3D) -> Result<(), PbrError3D> {
         self.retire_controlled_source(&handle.0, ControlledResourceKind3D::PbrMaterial)?;
         Ok(())
     }
@@ -729,15 +599,15 @@ impl Context3D {
 pub(crate) struct PbrGeometryHandle3D(pub(super) ControlledResourceKey3D);
 
 pub(crate) struct PbrGeometryData3D {
-    pub(crate) source: super::geometry::PbrGeometrySource3D,
-    pub(super) gpu: Mutex<Option<Arc<super::raster::PbrGeometryGpu3D>>>,
+    pub(crate) source:     super::geometry::PbrGeometrySource3D,
+    pub(super) gpu:        Mutex<Option<Arc<super::raster::PbrGeometryGpu3D>>>,
     pub(super) direct_gpu: Mutex<Option<std::sync::Weak<super::raster::PbrGeometryGpu3D>>>,
 }
 
 #[derive(Clone)]
 pub(crate) struct PbrGeometryLease3D {
-    pub(crate) handle: PbrGeometryHandle3D,
-    pub(crate) data: Arc<PbrGeometryData3D>,
+    pub(crate) handle:    PbrGeometryHandle3D,
+    pub(crate) data:      Arc<PbrGeometryData3D>,
     pub(super) ownership: ControlledResourceLease3D,
 }
 
@@ -747,12 +617,7 @@ impl PbrGeometryLease3D {
     }
 }
 
-pub(super) fn budget(
-    context: &Context3D,
-    kind: super::PolicyBudget3D,
-    bytes: u64,
-    maximum: u64,
-) -> Result<(), PbrError3D> {
+pub(super) fn budget(context: &Context3D, kind: super::PolicyBudget3D, bytes: u64, maximum: u64) -> Result<(), PbrError3D> {
     let _ = context;
     if bytes > maximum {
         return Err(Context3DError::PolicyBudgetExceeded {
@@ -789,14 +654,9 @@ impl Context3D {
         self.insert_pbr_geometry_source(source.into_source(), previous)
     }
 
-    pub(super) fn check_pbr_geometry_limits(
-        &self,
-        source: &super::geometry::PbrGeometrySource3D,
-    ) -> Result<u64, PbrError3D> {
-        let vertices = u64::try_from(source.vertices.len())
-            .map_err(|_| PbrError3D::Association("vertex count"))?;
-        let elements = u64::try_from(source.element_count())
-            .map_err(|_| PbrError3D::Association("element count"))?;
+    pub(super) fn check_pbr_geometry_limits(&self, source: &super::geometry::PbrGeometrySource3D) -> Result<u64, PbrError3D> {
+        let vertices = u64::try_from(source.vertices.len()).map_err(|_| PbrError3D::Association("vertex count"))?;
+        let elements = u64::try_from(source.element_count()).map_err(|_| PbrError3D::Association("element count"))?;
         let index_bytes = match &source.indices {
             super::GeometryIndices::Unindexed => Some(0),
             super::GeometryIndices::U16(v) => (v.len() as u64).checked_mul(2),
@@ -805,44 +665,21 @@ impl Context3D {
         .ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing PBR indices",
         })?;
-        let vertex_bytes =
-            vertices
-                .checked_mul(VERTEX_BYTES)
-                .ok_or(Context3DError::ArithmeticOverflow {
-                    operation: "sizing PBR vertices",
-                })?;
-        let total =
-            vertex_bytes
-                .checked_add(index_bytes)
-                .ok_or(Context3DError::ArithmeticOverflow {
-                    operation: "sizing PBR geometry",
-                })?;
+        let vertex_bytes = vertices.checked_mul(VERTEX_BYTES).ok_or(Context3DError::ArithmeticOverflow {
+            operation: "sizing PBR vertices",
+        })?;
+        let total = vertex_bytes.checked_add(index_bytes).ok_or(Context3DError::ArithmeticOverflow {
+            operation: "sizing PBR geometry",
+        })?;
         let p = self.limits().policy;
-        budget(
-            self,
-            super::PolicyBudget3D::MeshVertices,
-            vertices,
-            u64::from(p.max_vertices_per_mesh),
-        )?;
-        budget(
-            self,
-            super::PolicyBudget3D::MeshIndices,
-            elements,
-            u64::from(p.max_indices_per_mesh),
-        )?;
-        budget(
-            self,
-            super::PolicyBudget3D::MeshBytes,
-            total,
-            p.max_mesh_bytes,
-        )?;
-        if vertex_bytes > self.limits().hard.max_buffer_size
-            || index_bytes > self.limits().hard.max_buffer_size
-        {
+        budget(self, super::PolicyBudget3D::MeshVertices, vertices, u64::from(p.max_vertices_per_mesh))?;
+        budget(self, super::PolicyBudget3D::MeshIndices, elements, u64::from(p.max_indices_per_mesh))?;
+        budget(self, super::PolicyBudget3D::MeshBytes, total, p.max_mesh_bytes)?;
+        if vertex_bytes > self.limits().hard.max_buffer_size || index_bytes > self.limits().hard.max_buffer_size {
             return Err(Context3DError::HardDeviceLimitExceeded {
-                limit: super::HardLimit3D::BufferSize,
+                limit:     super::HardLimit3D::BufferSize,
                 requested: vertex_bytes.max(index_bytes),
-                maximum: self.limits().hard.max_buffer_size,
+                maximum:   self.limits().hard.max_buffer_size,
             }
             .into());
         }
@@ -868,20 +705,11 @@ impl Context3D {
             gpu: Mutex::new(None),
             direct_gpu: Mutex::new(None),
         });
-        Ok(PbrGeometryHandle3D(self.register_controlled_source(
-            ControlledResourceKind3D::PbrGeometry,
-            data,
-            metadata,
-            previous.map(|p| &p.0),
-        )?))
+        Ok(PbrGeometryHandle3D(self.register_controlled_source(ControlledResourceKind3D::PbrGeometry, data, metadata, previous.map(|p| &p.0))?))
     }
 
-    pub(crate) fn lease_pbr_geometry(
-        &self,
-        handle: &PbrGeometryHandle3D,
-    ) -> Result<PbrGeometryLease3D, PbrError3D> {
-        let ownership =
-            self.lease_controlled_source(&handle.0, ControlledResourceKind3D::PbrGeometry)?;
+    pub(crate) fn lease_pbr_geometry(&self, handle: &PbrGeometryHandle3D) -> Result<PbrGeometryLease3D, PbrError3D> {
+        let ownership = self.lease_controlled_source(&handle.0, ControlledResourceKind3D::PbrGeometry)?;
         let data = ownership.source()?;
         Ok(PbrGeometryLease3D {
             handle: handle.clone(),
@@ -890,10 +718,7 @@ impl Context3D {
         })
     }
 
-    pub(crate) fn retire_pbr_geometry(
-        &self,
-        handle: &PbrGeometryHandle3D,
-    ) -> Result<(), PbrError3D> {
+    pub(crate) fn retire_pbr_geometry(&self, handle: &PbrGeometryHandle3D) -> Result<(), PbrError3D> {
         self.retire_controlled_source(&handle.0, ControlledResourceKind3D::PbrGeometry)?;
         Ok(())
     }

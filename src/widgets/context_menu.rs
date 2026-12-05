@@ -2,41 +2,52 @@
 // Thin delegation to MenuSurface (SPEC-HAL-223).
 // Anchored to explicit position. No local hover state or dismissal ownership.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use crate::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::overlay_root::DismissPolicy;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::context_menu::ContextMenuHandle;
-use crate::model::menu_item::MenuItemId;
-use crate::runtime::actions::{ActionExposure, ActionProjection};
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::label::Label;
-use crate::widgets::menu_surface::MenuSurfaceOverlay;
+use crate::{
+    core::{
+        app::{Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent, KeyCode},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        overlay_root::DismissPolicy,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::{context_menu::ContextMenuHandle, menu_item::MenuItemId},
+    runtime::actions::{ActionExposure, ActionProjection},
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::{label::Label, menu_surface::MenuSurfaceOverlay},
+};
 
 const POPUP_MIN_WIDTH: f32 = 160.0;
 
 pub struct ContextMenu {
-    id: WidgetInternalId,
-    controller: ContextMenuHandle,
-    overlay: MenuSurfaceOverlay,
+    id:              WidgetInternalId,
+    controller:      ContextMenuHandle,
+    overlay:         MenuSurfaceOverlay,
     popup_rect_sink: Option<Rc<Cell<RectF>>>,
 }
 
 impl ContextMenu {
-    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+    pub(crate) fn prepare_menu_surface(
+        &self,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+        theme: &crate::core::theme::Theme,
+        owner: RectF,
+        viewport: RectF,
+    ) -> bool {
         let ctrl = self.controller.borrow();
         let anchor = ctrl.anchor().map_or((owner.x, owner.y), |anchor| anchor.origin());
         let changed = self.overlay.prepare(text, theme, ctrl.surface(), anchor, POPUP_MIN_WIDTH, owner, viewport);
-        if let Some(sink) = &self.popup_rect_sink { sink.set(self.overlay.chain_bounds()); }
+        if let Some(sink) = &self.popup_rect_sink {
+            sink.set(self.overlay.chain_bounds());
+        }
         changed
     }
-    pub(crate) fn window_menu_open(&self) -> bool { self.overlay.window_popup_open(self.controller.borrow().surface()) }
+    pub(crate) fn window_menu_open(&self) -> bool {
+        self.overlay.window_popup_open(self.controller.borrow().surface())
+    }
 
     pub fn new(controller: ContextMenuHandle) -> Self {
         Self {
@@ -67,13 +78,7 @@ impl ContextMenu {
             return;
         };
 
-        let rect = MenuSurfaceOverlay::compute_popup_rect(
-            cx.text_engine,
-            cx.theme,
-            ctrl.surface(),
-            anchor.origin(),
-            POPUP_MIN_WIDTH,
-        );
+        let rect = MenuSurfaceOverlay::compute_popup_rect(cx.text_engine, cx.theme, ctrl.surface(), anchor.origin(), POPUP_MIN_WIDTH);
         sink.set(rect);
     }
 }
@@ -88,12 +93,7 @@ impl WidgetDowncast for ContextMenu {
 }
 
 impl Widget for ContextMenu {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.update_popup_rect(cx);
         // Keep the overlay controller in paint traversal; fully collapsed
         // children are skipped before paint_overlay is called.
@@ -115,15 +115,8 @@ impl Widget for ContextMenu {
 
         // ContextMenu uses popup_rect as owner_abs_rect (None → overlay computes from popup).
         // Widget rect passed for coordinate offset computation.
-        self.overlay.paint(
-            cx,
-            ctrl.surface(),
-            (anchor_x, anchor_y),
-            POPUP_MIN_WIDTH,
-            tree_widget_id,
-            None,
-            rect,
-        );
+        self.overlay
+            .paint(cx, ctrl.surface(), (anchor_x, anchor_y), POPUP_MIN_WIDTH, tree_widget_id, None, rect);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -154,11 +147,11 @@ impl Widget for ContextMenu {
 }
 
 pub struct ContextMenuScreen {
-    controller: ContextMenuHandle,
-    popup_rect: Rc<Cell<RectF>>,
-    needs_rebuild: bool,
-    placeholder: Label,
-    mounted_node: Option<NodeId>,
+    controller:       ContextMenuHandle,
+    popup_rect:       Rc<Cell<RectF>>,
+    needs_rebuild:    bool,
+    placeholder:      Label,
+    mounted_node:     Option<NodeId>,
     projection_dirty: bool,
 }
 
@@ -198,8 +191,7 @@ impl Drop for ContextMenuScreen {
 
 impl Screen for ContextMenuScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let widget = ContextMenu::new(self.controller.clone())
-            .with_popup_rect_sink(Rc::clone(&self.popup_rect));
+        let widget = ContextMenu::new(self.controller.clone()).with_popup_rect_sink(Rc::clone(&self.popup_rect));
         self.mounted_node = Some(cx.mount_child(Box::new(widget)));
         &mut self.placeholder
     }
@@ -215,17 +207,12 @@ impl Screen for ContextMenuScreen {
 
         match key_code {
             KeyCode::Escape => false,
-            KeyCode::Down => {
-                self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_highlight(true))
-            }
-            KeyCode::Up => {
-                self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_highlight(false))
-            }
+            KeyCode::Down => self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_highlight(true)),
+            KeyCode::Up => self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_highlight(false)),
             KeyCode::Right => self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_right()),
             KeyCode::Left => self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_left()),
             KeyCode::Enter | KeyCode::Space => {
-                let selected =
-                    self.update_menu_with(|ctrl| ctrl.surface_mut().select_highlighted());
+                let selected = self.update_menu_with(|ctrl| ctrl.surface_mut().select_highlighted());
                 if selected && !self.controller.borrow().is_open() {
                     self.finish_selection(cx);
                 }

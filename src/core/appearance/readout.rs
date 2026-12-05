@@ -1,27 +1,26 @@
 //! HAL350 §6: concrete, validated configuration for the compact readout family.
-use super::{
-    AppearanceProblem, AppearanceStroke, ButtonPaintCase, InvalidAppearanceValue, nonnegative,
-    positive, valid_color, valid_padding, valid_stroke,
+use super::{AppearanceProblem, AppearanceStroke, ButtonPaintCase, InvalidAppearanceValue, nonnegative, positive, valid_color, valid_padding, valid_stroke};
+use crate::{
+    core::{
+        layout::{Alignment, Padding},
+        paint::Color,
+    },
+    platform::font_manager::FontWeight,
 };
-use crate::core::{
-    layout::{Alignment, Padding},
-    paint::Color,
-};
-use crate::platform::font_manager::FontWeight;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReadoutMetrics {
-    pub label_padding: Padding,
-    pub value_padding: Padding,
+    pub label_padding:   Padding,
+    pub value_padding:   Padding,
     pub label_font_size: f32,
     pub value_font_size: f32,
-    pub label_weight: FontWeight,
-    pub value_weight: FontWeight,
+    pub label_weight:    FontWeight,
+    pub value_weight:    FontWeight,
     pub label_icon_size: Option<f32>,
     pub value_icon_size: Option<f32>,
-    pub label_width: Option<f32>,
-    pub value_width: Option<f32>,
-    pub height: Option<f32>,
+    pub label_width:     Option<f32>,
+    pub value_width:     Option<f32>,
+    pub height:          Option<f32>,
     pub label_alignment: Alignment,
     pub value_alignment: Alignment,
 }
@@ -29,27 +28,27 @@ pub struct ReadoutMetrics {
 impl Default for ReadoutMetrics {
     fn default() -> Self {
         Self {
-            label_padding: Padding {
-                top: 2.0,
-                right: 5.0,
+            label_padding:   Padding {
+                top:    2.0,
+                right:  5.0,
                 bottom: 2.0,
-                left: 5.0,
+                left:   5.0,
             },
-            value_padding: Padding {
-                top: 2.0,
-                right: 5.0,
+            value_padding:   Padding {
+                top:    2.0,
+                right:  5.0,
                 bottom: 2.0,
-                left: 5.0,
+                left:   5.0,
             },
             label_font_size: 12.0,
             value_font_size: 12.0,
-            label_weight: FontWeight::Regular,
-            value_weight: FontWeight::Medium,
+            label_weight:    FontWeight::Regular,
+            value_weight:    FontWeight::Medium,
             label_icon_size: None,
             value_icon_size: None,
-            label_width: None,
-            value_width: None,
-            height: None,
+            label_width:     None,
+            value_width:     None,
+            height:          None,
             label_alignment: Alignment::Start,
             value_alignment: Alignment::Start,
         }
@@ -58,28 +57,28 @@ impl Default for ReadoutMetrics {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReadoutRegionPaint {
-    pub fill: Color,
+    pub fill:    Color,
     pub content: Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReadoutPaintValues {
-    pub label: ReadoutRegionPaint,
-    pub value: ReadoutRegionPaint,
+    pub label:  ReadoutRegionPaint,
+    pub value:  ReadoutRegionPaint,
     pub radius: f32,
     pub border: Option<AppearanceStroke>,
-    pub seam: Option<AppearanceStroke>,
+    pub seam:   Option<AppearanceStroke>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadoutAppearance {
-    pub metrics: ReadoutMetrics,
-    pub resting: ReadoutPaintValues,
-    pub hovered: ReadoutPaintValues,
-    pub pressed: ReadoutPaintValues,
+    pub metrics:  ReadoutMetrics,
+    pub resting:  ReadoutPaintValues,
+    pub hovered:  ReadoutPaintValues,
+    pub pressed:  ReadoutPaintValues,
     pub disabled: ReadoutPaintValues,
     pub selected: ReadoutPaintValues,
-    pub focus: Option<AppearanceStroke>,
+    pub focus:    Option<AppearanceStroke>,
 }
 
 impl ReadoutAppearance {
@@ -90,24 +89,12 @@ impl ReadoutAppearance {
             || !valid_padding(m.value_padding)
             || !positive(m.label_font_size)
             || !positive(m.value_font_size)
-            || [m.label_icon_size, m.value_icon_size]
-                .into_iter()
-                .flatten()
-                .any(|v| !positive(v))
-            || [m.label_width, m.value_width, m.height]
-                .into_iter()
-                .flatten()
-                .any(|v| !nonnegative(v))
+            || [m.label_icon_size, m.value_icon_size].into_iter().flatten().any(|v| !positive(v))
+            || [m.label_width, m.value_width, m.height].into_iter().flatten().any(|v| !nonnegative(v))
         {
             return Err(fail(InvalidAppearanceValue::Metrics));
         }
-        for p in [
-            self.resting,
-            self.hovered,
-            self.pressed,
-            self.disabled,
-            self.selected,
-        ] {
+        for p in [self.resting, self.hovered, self.pressed, self.disabled, self.selected] {
             if !nonnegative(p.radius) {
                 return Err(fail(InvalidAppearanceValue::Radius));
             }
@@ -117,11 +104,7 @@ impl ReadoutAppearance {
             {
                 return Err(fail(InvalidAppearanceValue::ContentColor));
             }
-            if [p.border, p.seam]
-                .into_iter()
-                .flatten()
-                .any(|s| !valid_stroke(s))
-            {
+            if [p.border, p.seam].into_iter().flatten().any(|s| !valid_stroke(s)) {
                 return Err(fail(InvalidAppearanceValue::Stroke));
             }
         }

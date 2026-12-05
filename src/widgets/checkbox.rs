@@ -4,34 +4,26 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
-};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{
-    Color, LAYER_CONTENT, LuminousContourAppearance, LuminousContourFronts, RoundedCorners, ZIndex,
-};
 #[cfg(test)]
 use crate::core::paint::LAYER_FOCUS;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::InsetSurfaceRecipe;
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        animation::{Animation, AnimationSample, Easing, TransitionHandle},
+        event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size, snap_to_physical},
+        paint::{Color, LAYER_CONTENT, LuminousContourAppearance, LuminousContourFronts, RoundedCorners, ZIndex},
+        text_engine::compute_control_text_baseline_y,
+        theme::InsetSurfaceRecipe,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::form_binder::{BindingKey, ChangeWriter},
+    utils::id::WidgetInternalId,
 };
-use crate::core::widget_tree::NodeId;
-use crate::model::form_binder::{BindingKey, ChangeWriter};
-use crate::utils::id::WidgetInternalId;
 
 /// Paint the ordinary Light indicator at the caller's existing indicator geometry.
-pub(super) fn paint_binary_indicator(
-    cx: &mut PaintContext,
-    rect: RectF,
-    radius: f32,
-    recipe: &InsetSurfaceRecipe,
-    layer: ZIndex,
-) {
+pub(super) fn paint_binary_indicator(cx: &mut PaintContext, rect: RectF, radius: f32, recipe: &InsetSurfaceRecipe, layer: ZIndex) {
     let scale = cx.scale_factor;
     let left = snap_to_physical(rect.x, scale);
     let top = snap_to_physical(rect.y, scale);
@@ -43,13 +35,8 @@ pub(super) fn paint_binary_indicator(
     }
     let radius = radius.min(extent * 0.5);
     let pixel = cx.one_px();
-    cx.scene.push_rounded_rect(
-        RectF::new(left, top, width, height),
-        recipe.edge,
-        RoundedCorners::uniform(radius),
-        layer,
-        cx.scene_key,
-    );
+    cx.scene
+        .push_rounded_rect(RectF::new(left, top, width, height), recipe.edge, RoundedCorners::uniform(radius), layer, cx.scene_key);
     for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
         let inset = pixel * (index as f32 + 1.0);
         if extent > 2.0 * inset {
@@ -71,10 +58,10 @@ pub(super) fn paint_binary_indicator(
 /// Checkbox state vector (SPEC-HAL-111 Stage 1)
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckboxState {
-    pub checked: bool,
+    pub checked:  bool,
     pub disabled: bool,
-    pub focused: bool,
-    pub active: bool,
+    pub focused:  bool,
+    pub active:   bool,
 }
 
 /// Semantic events (SPEC-HAL-111 Stage 2) — CLOSED
@@ -131,10 +118,10 @@ pub fn reduce_checkbox(state: &mut CheckboxState, event: CheckboxEvent) -> Optio
 impl Default for CheckboxState {
     fn default() -> Self {
         Self {
-            checked: false,
+            checked:  false,
             disabled: false,
-            focused: false,
-            active: false,
+            focused:  false,
+            active:   false,
         }
     }
 }
@@ -145,39 +132,39 @@ impl Default for CheckboxState {
 /// SPEC-HAL-208: Owns its label directly. The label is not a child widget,
 /// not a sibling, not externally composed. Text is rendered by this control.
 pub struct Checkbox {
-    id: WidgetInternalId,
-    state: CheckboxState,
+    id:                         WidgetInternalId,
+    state:                      CheckboxState,
     /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only (legacy).
-    label: Option<String>,
+    label:                      Option<String>,
     /// Set only by the closed, qualified ListView Bool embedding adapter.
     listview_full_cell_surface: bool,
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
-    on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+    on_toggle_changed:          Option<Box<dyn FnMut(bool)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding: Option<(BindingKey, ChangeWriter)>,
+    binding:                    Option<(BindingKey, ChangeWriter)>,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
-    layout_bounds: Size,
+    layout_bounds:              Size,
     /// Cached content width (indicator + gap + label).
     /// Used for x hit-testing — clicks beyond this width are ignored.
-    cached_content_width: f32,
-    hover_t: f32,
-    hover_target: f32,
-    hover_anim: Option<TransitionHandle>,
-    hover_retiring: Option<TransitionHandle>,
+    cached_content_width:       f32,
+    hover_t:                    f32,
+    hover_target:               f32,
+    hover_anim:                 Option<TransitionHandle>,
+    hover_retiring:             Option<TransitionHandle>,
     /// Two-phase press animation [0.0, 1.0]. Visual depress on Down, release on Up.
     /// Pattern: Button::pressed_t (SPEC-HAL-021-A).
-    press_t: Cell<f32>,
-    press_anim: Cell<Option<TransitionHandle>>,
-    press_retiring: Option<TransitionHandle>,
+    press_t:                    Cell<f32>,
+    press_anim:                 Cell<Option<TransitionHandle>>,
+    press_retiring:             Option<TransitionHandle>,
     /// Checked state animation [0.0, 1.0]. Drives background color lerp + checkmark appearance.
     /// Pattern: Switch::toggle_t.
-    check_t: f32,
-    check_target: f32,
-    check_anim: Option<TransitionHandle>,
-    check_retiring: Option<TransitionHandle>,
+    check_t:                    f32,
+    check_target:               f32,
+    check_anim:                 Option<TransitionHandle>,
+    check_retiring:             Option<TransitionHandle>,
 }
 
 impl Checkbox {
@@ -190,60 +177,57 @@ impl Checkbox {
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: self.state.disabled,
-            hovered: self.hover_target != 0.0,
+            hovered:  self.hover_target != 0.0,
         }
     }
 
     /// Create a new unchecked, enabled checkbox.
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            state: CheckboxState::default(),
-            label: None,
+            id:                         WidgetInternalId::new(),
+            state:                      CheckboxState::default(),
+            label:                      None,
             listview_full_cell_surface: false,
-            on_toggle_changed: None,
-            binding: None,
-            layout_bounds: Size::zero(),
-            cached_content_width: 0.0,
-            hover_t: 0.0,
-            hover_target: 0.0,
-            hover_anim: None,
-            hover_retiring: None,
-            press_t: Cell::new(0.0),
-            press_anim: Cell::new(None),
-            press_retiring: None,
-            check_t: 0.0,
-            check_target: 0.0,
-            check_anim: None,
-            check_retiring: None,
+            on_toggle_changed:          None,
+            binding:                    None,
+            layout_bounds:              Size::zero(),
+            cached_content_width:       0.0,
+            hover_t:                    0.0,
+            hover_target:               0.0,
+            hover_anim:                 None,
+            hover_retiring:             None,
+            press_t:                    Cell::new(0.0),
+            press_anim:                 Cell::new(None),
+            press_retiring:             None,
+            check_t:                    0.0,
+            check_target:               0.0,
+            check_anim:                 None,
+            check_retiring:             None,
         }
     }
 
     /// Create a checkbox with initial checked state.
     pub fn checked(checked: bool) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            state: CheckboxState {
-                checked,
-                ..Default::default()
-            },
-            label: None,
+            id:                         WidgetInternalId::new(),
+            state:                      CheckboxState { checked, ..Default::default() },
+            label:                      None,
             listview_full_cell_surface: false,
-            on_toggle_changed: None,
-            binding: None,
-            layout_bounds: Size::zero(),
-            cached_content_width: 0.0,
-            hover_t: 0.0,
-            hover_target: 0.0,
-            hover_anim: None,
-            hover_retiring: None,
-            press_t: Cell::new(0.0),
-            press_anim: Cell::new(None),
-            press_retiring: None,
-            check_t: if checked { 1.0 } else { 0.0 },
-            check_target: if checked { 1.0 } else { 0.0 },
-            check_anim: None,
-            check_retiring: None,
+            on_toggle_changed:          None,
+            binding:                    None,
+            layout_bounds:              Size::zero(),
+            cached_content_width:       0.0,
+            hover_t:                    0.0,
+            hover_target:               0.0,
+            hover_anim:                 None,
+            hover_retiring:             None,
+            press_t:                    Cell::new(0.0),
+            press_anim:                 Cell::new(None),
+            press_retiring:             None,
+            check_t:                    if checked { 1.0 } else { 0.0 },
+            check_target:               if checked { 1.0 } else { 0.0 },
+            check_anim:                 None,
+            check_retiring:             None,
         }
     }
 
@@ -375,10 +359,7 @@ impl Checkbox {
 
     fn retire_press(&mut self, cx: &mut EventContext) {
         if cx.has_animation() {
-            for handle in [self.press_retiring.take(), self.press_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.press_retiring.take(), self.press_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
         } else if let Some(handle) = self.press_anim.take() {
@@ -386,19 +367,10 @@ impl Checkbox {
         }
     }
 
-    fn animate_check_to(
-        &mut self,
-        cx: &mut EventContext,
-        target: f32,
-        duration: f32,
-        easing: Easing,
-    ) {
+    fn animate_check_to(&mut self, cx: &mut EventContext, target: f32, duration: f32, easing: Easing) {
         self.check_target = target;
         if cx.has_animation() {
-            for handle in [self.check_retiring.take(), self.check_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.check_retiring.take(), self.check_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
             self.check_anim = cx.start_animation(Animation {
@@ -419,10 +391,7 @@ impl Checkbox {
     fn snap_check_to(&mut self, cx: &mut EventContext, target: f32) {
         self.check_target = target;
         if cx.has_animation() {
-            for handle in [self.check_retiring.take(), self.check_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.check_retiring.take(), self.check_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
         } else if let Some(handle) = self.check_anim.take() {
@@ -437,10 +406,7 @@ impl Checkbox {
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
         if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
             self.hover_anim = cx.start_animation(Animation {
@@ -461,10 +427,7 @@ impl Checkbox {
     fn pin_hover_visual(&mut self, cx: &mut EventContext) {
         self.hover_target = 1.0;
         if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
         } else if let Some(handle) = self.hover_anim.take() {
@@ -500,8 +463,7 @@ impl Checkbox {
         // Hit test: check if pointer is within bounds
         let x = event.local_pos.0;
         let y = event.local_pos.1;
-        let in_bounds =
-            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+        let in_bounds = x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
 
         match event.kind {
             PointerEventKind::Down => {
@@ -573,12 +535,7 @@ impl WidgetDowncast for Checkbox {
 }
 
 impl Widget for Checkbox {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.checkbox;
         let indicator_size = geom.size;
 
@@ -591,11 +548,7 @@ impl Widget for Checkbox {
             indicator_size
         };
         self.cached_content_width = content_width;
-        let width = if self.label.is_some() {
-            content_width.min(constraints.max_width)
-        } else {
-            constraints.max_width
-        };
+        let width = if self.label.is_some() { content_width.min(constraints.max_width) } else { constraints.max_width };
 
         // Height = control_height for consistent alignment with TextField/SpinBox/etc.
         let height = cx.theme.geometry.text_field.height;
@@ -621,42 +574,27 @@ impl Widget for Checkbox {
         let theme = cx.theme;
         let geom = &theme.geometry.checkbox;
 
-        let integrated = self.label.is_none()
-            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let integrated = self.label.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let full_surface = integrated && self.listview_full_cell_surface;
-        if integrated { cx.scene.begin_clip(rect, None); }
+        if integrated {
+            cx.scene.begin_clip(rect, None);
+        }
 
         // Checkbox box is square, centered vertically in rect.
         // SPEC-HAL-093 v3: derived rect — snap so the 1px border is consistent.
         let box_size = geom.size;
         let box_y = rect.y + (rect.height - box_size) / 2.0;
-        let box_x = if integrated {
-            rect.x + (rect.width - box_size) * 0.5
-        } else {
-            rect.x
-        };
+        let box_x = if integrated { rect.x + (rect.width - box_size) * 0.5 } else { rect.x };
         let box_rect = RectF::new(box_x, box_y, box_size, box_size);
 
         let check_t = self.check_t;
-        let hover_t = if self.state.disabled {
-            0.0
-        } else {
-            self.hover_t
-        };
+        let hover_t = if self.state.disabled { 0.0 } else { self.hover_t };
 
         // Colors: lerp surface→accent via check_t for smooth check transition.
         let bg_color = if self.state.disabled {
-            if self.state.checked {
-                theme.colors.borders.default
-            } else {
-                theme.colors.surfaces.content
-            }
+            if self.state.checked { theme.colors.borders.default } else { theme.colors.surfaces.content }
         } else {
-            let unchecked_fill = theme
-                .colors
-                .surfaces
-                .content
-                .lerp(theme.colors.surfaces.level2, hover_t);
+            let unchecked_fill = theme.colors.surfaces.content.lerp(theme.colors.surfaces.level2, hover_t);
             let checked_fill = if full_surface {
                 theme.colors.accents.background.lerp(theme.colors.accents.hover, 0.10 * hover_t)
             } else {
@@ -670,11 +608,7 @@ impl Widget for Checkbox {
         let border_color = if self.state.disabled {
             theme.colors.borders.default
         } else {
-            theme
-                .colors
-                .borders
-                .default
-                .lerp(theme.colors.controls.border_hover, hover_t)
+            theme.colors.borders.default.lerp(theme.colors.controls.border_hover, hover_t)
         };
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
@@ -692,10 +626,15 @@ impl Widget for Checkbox {
         let surface = if full_surface {
             let x = crate::core::math::snap_to_physical(rect.x, scale);
             let y = crate::core::math::snap_to_physical(rect.y, scale);
-            RectF::new(x, y,
+            RectF::new(
+                x,
+                y,
                 (crate::core::math::snap_to_physical(rect.right(), scale) - x).max(0.0),
-                (crate::core::math::snap_to_physical(rect.bottom(), scale) - y).max(0.0))
-        } else { snapped_box };
+                (crate::core::math::snap_to_physical(rect.bottom(), scale) - y).max(0.0),
+            )
+        } else {
+            snapped_box
+        };
         let press_val = self.press_t.get();
         let mut composed_fill = bg_color;
         let mechanical = !full_surface && theme.ordinary_checkbox();
@@ -708,9 +647,7 @@ impl Widget for Checkbox {
                 cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
             }
             paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
-            if !integrated && !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
-                && theme.ordinary_control_focus()
-            {
+            if !integrated && !self.state.disabled && cx.has_focus_cue() && !cx.has_capture() && theme.ordinary_control_focus() {
                 let clearance = geom.checkmark_inset - geom.checkmark_thickness * 0.5;
                 cx.paint_control_focus(surface, radius, clearance, false, glyph_layer - 1);
             }
@@ -747,8 +684,7 @@ impl Widget for Checkbox {
             } else if self.state.disabled {
                 theme.colors.surfaces.content
             } else if full_surface {
-                let mut color = crate::core::appearance::contrasted_color(
-                    theme.colors.accents.primary, composed_fill, theme.is_dark());
+                let mut color = crate::core::appearance::contrasted_color(theme.colors.accents.primary, composed_fill, theme.is_dark());
                 color.a *= check_t;
                 color
             } else {
@@ -769,15 +705,19 @@ impl Widget for Checkbox {
             let end = Point::new(right_x, top_y);
 
             // Use the existing analytic contour's smooth core, with all glow disabled.
-            let analytic = mechanical && cx.scene.push_luminous_contour(
-                std::sync::Arc::from([start, knee, end]),
-                thickness,
-                mark_color,
-                LuminousContourAppearance::try_new(0.0, 0.0, 2.0).unwrap(),
-                LuminousContourFronts::empty(),
-                glyph_layer,
-                None,
-            ).is_ok();
+            let analytic = mechanical
+                && cx
+                    .scene
+                    .push_luminous_contour(
+                        std::sync::Arc::from([start, knee, end]),
+                        thickness,
+                        mark_color,
+                        LuminousContourAppearance::try_new(0.0, 0.0, 2.0).unwrap(),
+                        LuminousContourFronts::empty(),
+                        glyph_layer,
+                        None,
+                    )
+                    .is_ok();
             if !analytic {
                 cx.scene.push_line(start, knee, thickness, mark_color, glyph_layer, None);
                 cx.scene.push_line(knee, end, thickness, mark_color, glyph_layer, None);
@@ -794,30 +734,15 @@ impl Widget for Checkbox {
 
             // SPEC-HAL-092/208 INV-B3: Baseline-aligned label text
             let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
 
-            let text_color = if self.state.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine.draw(
-                &run,
-                label_x,
-                label_y,
-                text_color,
-                LAYER_CONTENT + 2,
-                cx.scene,
-            );
+            let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            cx.text_engine.draw(&run, label_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
-        if integrated { cx.scene.end_clip(); }
+        if integrated {
+            cx.scene.end_clip();
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -843,15 +768,10 @@ impl Widget for Checkbox {
             Event::Pointer(pe) => {
                 // SPEC-HAL-208 INV-D1: Hit test uses content width (indicator + gap + label)
                 let (local_x, local_y) = pe.local_pos;
-                let integrated = self.label.is_none()
-                    && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated
-                ;
-                let hit_width = if integrated {
-                    self.layout_bounds.width
-                } else {
-                    self.cached_content_width
-                };
-                let inside = local_x >= 0.0 && local_y >= 0.0
+                let integrated = self.label.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+                let hit_width = if integrated { self.layout_bounds.width } else { self.cached_content_width };
+                let inside = local_x >= 0.0
+                    && local_y >= 0.0
                     && if integrated {
                         local_x < hit_width && local_y < self.layout_bounds.height
                     } else {
@@ -859,9 +779,7 @@ impl Widget for Checkbox {
                     };
 
                 match pe.kind {
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick => {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
@@ -873,10 +791,10 @@ impl Widget for Checkbox {
                             // Press animation: depress visual
                             self.retire_press(cx);
                             let anim = Animation {
-                                from: self.press_t.get(),
-                                to: 1.0,
+                                from:     self.press_t.get(),
+                                to:       1.0,
                                 duration: 0.035,
-                                easing: Easing::EaseOut,
+                                easing:   Easing::EaseOut,
                             };
                             if let Some(handle) = cx.start_animation(anim) {
                                 self.press_anim.set(Some(handle));
@@ -896,23 +814,16 @@ impl Widget for Checkbox {
                             return false;
                         }
                         if self.state.active && inside {
-                            if let Some(new_checked) =
-                                self.on_semantic_event(CheckboxEvent::Activate)
-                            {
-                                self.animate_check_to(
-                                    cx,
-                                    if new_checked { 1.0 } else { 0.0 },
-                                    0.12,
-                                    Easing::EaseOut,
-                                );
+                            if let Some(new_checked) = self.on_semantic_event(CheckboxEvent::Activate) {
+                                self.animate_check_to(cx, if new_checked { 1.0 } else { 0.0 }, 0.12, Easing::EaseOut);
                             }
                             // Release press with overshoot (back-easing) for "click landed" flash.
                             self.retire_press(cx);
                             let press_anim = Animation {
-                                from: -0.35,
-                                to: 0.0,
+                                from:     -0.35,
+                                to:       0.0,
                                 duration: 0.15,
-                                easing: Easing::EaseOut,
+                                easing:   Easing::EaseOut,
                             };
                             if let Some(handle) = cx.start_animation(press_anim) {
                                 self.press_anim.set(Some(handle));
@@ -923,19 +834,14 @@ impl Widget for Checkbox {
                             true
                         } else if self.state.active {
                             self.on_semantic_event(CheckboxEvent::Cancel);
-                            self.animate_check_to(
-                                cx,
-                                if self.state.checked { 1.0 } else { 0.0 },
-                                0.06,
-                                Easing::EaseIn,
-                            );
+                            self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.06, Easing::EaseIn);
                             // Release press
                             self.retire_press(cx);
                             let press_anim = Animation {
-                                from: self.press_t.get(),
-                                to: 0.0,
+                                from:     self.press_t.get(),
+                                to:       0.0,
                                 duration: 0.04,
-                                easing: Easing::EaseIn,
+                                easing:   Easing::EaseIn,
                             };
                             if let Some(handle) = cx.start_animation(press_anim) {
                                 self.press_anim.set(Some(handle));
@@ -972,8 +878,7 @@ impl Widget for Checkbox {
     }
 
     fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
-        (!self.state.disabled && RectF::new(0.0, 0.0, self.cached_content_width, self.layout_bounds.height)
-            .contains(hit.local_position))
+        (!self.state.disabled && RectF::new(0.0, 0.0, self.cached_content_width, self.layout_bounds.height).contains(hit.local_position))
             .then_some(crate::core::event::TouchTarget::Control)
     }
 
@@ -1176,45 +1081,39 @@ impl Widget for Checkbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::animation::{AnimationContext, Timeline};
-    use crate::core::app::{
-        AppContext, ModalStack, RetainedSceneTestHarness, ScreenContext, ScreenStack,
+    use crate::{
+        core::{
+            animation::{AnimationContext, Timeline},
+            app::{AppContext, ModalStack, RetainedSceneTestHarness, ScreenContext, ScreenStack},
+            event::{InteractionDomains, KeyboardAuthorityMode, WindowId},
+            event_router::EventRouter,
+            icon::IconRegistry,
+            rect_authority::{PaintAuthorityGuard, UpdateAuthorityGuard},
+            scene::{SceneBuilder, SceneNode},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        model::form_binder::FormBinder,
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{flex::Flex, label::Label},
     };
-    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode, WindowId};
-    use crate::core::event_router::EventRouter;
-    use crate::core::icon::IconRegistry;
-    use crate::core::rect_authority::{PaintAuthorityGuard, UpdateAuthorityGuard};
-    use crate::core::scene::{SceneBuilder, SceneNode};
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::model::form_binder::FormBinder;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::widgets::{flex::Flex, label::Label};
-    use std::rc::Rc;
-    use std::sync::Arc;
+    use std::{rc::Rc, sync::Arc};
 
     #[test]
     fn checkbox_press_handle_custody_survives_keyboard_and_capability_changes() {
-        use crate::core::event::{
-            FusedInputEvent, Modifiers, PhysicalKeyCode, PointerDevice, PointerId,
+        use crate::{
+            core::{
+                event::{FusedInputEvent, Modifiers, PhysicalKeyCode, PointerDevice, PointerId},
+                math::Point,
+            },
+            runtime::binding_registry::BindingRegistry,
         };
-        use crate::core::math::Point;
-        use crate::runtime::binding_registry::BindingRegistry;
         use std::time::Instant;
 
         fn checkbox(tree: &WidgetTree, node: NodeId) -> &Checkbox {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
-        fn publish(
-            tree: &mut WidgetTree,
-            node: NodeId,
-            animation: Option<AnimationContext<'_>>,
-        ) -> bool {
+        fn publish(tree: &mut WidgetTree, node: NodeId, animation: Option<AnimationContext<'_>>) -> bool {
             let _update = UpdateAuthorityGuard::enter();
             let mut cx = UpdateContext::new(animation);
             cx.begin_widget_update_for_owner(tree.node(node).unwrap().id);
@@ -1242,12 +1141,7 @@ mod tests {
         let bounds = |tree: &WidgetTree| {
             [root, node, peer].map(|id| {
                 let entry = tree.node(id).unwrap();
-                (
-                    entry.id,
-                    entry.widget.id(),
-                    tree.get_absolute_paint_rect(id).unwrap(),
-                    entry.layout_epoch,
-                )
+                (entry.id, entry.widget.id(), tree.get_absolute_paint_rect(id).unwrap(), entry.layout_epoch)
             })
         };
         let mut app = AppContext::new(theme.clone());
@@ -1300,46 +1194,22 @@ mod tests {
                         button: PointerButton::Primary,
                     }
                 };
-                let animation = if $capable {
-                    Some(harness.animation_context())
-                } else {
-                    None
-                };
-                router.route_input_event(
-                    &mut tree,
-                    event,
-                    Some(root),
-                    &mut text,
-                    animation,
-                    domains.primary_state_mut(),
-                    &mut bindings,
-                );
+                let animation = if $capable { Some(harness.animation_context()) } else { None };
+                router.route_input_event(&mut tree, event, Some(root), &mut text, animation, domains.primary_state_mut(), &mut bindings);
             }};
         }
         macro_rules! key_up {
             ($capable:expr) => {{
                 let event = FusedInputEvent::KeyUp {
-                    window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    key_code: KeyCode::Space,
+                    window_id:    WindowId::PRIMARY,
+                    time:         Instant::now(),
+                    key_code:     KeyCode::Space,
                     physical_key: PhysicalKeyCode::Space,
-                    reservation: None,
-                    modifiers: Modifiers::default(),
+                    reservation:  None,
+                    modifiers:    Modifiers::default(),
                 };
-                let animation = if $capable {
-                    Some(harness.animation_context())
-                } else {
-                    None
-                };
-                router.route_input_event(
-                    &mut tree,
-                    event,
-                    Some(root),
-                    &mut text,
-                    animation,
-                    domains.primary_state_mut(),
-                    &mut bindings,
-                );
+                let animation = if $capable { Some(harness.animation_context()) } else { None };
+                router.route_input_event(&mut tree, event, Some(root), &mut text, animation, domains.primary_state_mut(), &mut bindings);
             }};
         }
         harness.advance_transition_time(0.0);
@@ -1360,9 +1230,7 @@ mod tests {
             let edges = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => {
-                        Some((rect.rect, rect.z_index))
-                    }
+                    SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => Some((rect.rect, rect.z_index)),
                     SceneNode::GradientRect(rect) => Some((rect.rect, rect.z_index)),
                     _ => None,
                 })
@@ -1370,27 +1238,16 @@ mod tests {
             let text = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Text(text) => Some((
-                        text.text.clone(),
-                        text.position,
-                        text.font_size,
-                        text.color,
-                        text.z_index,
-                    )),
+                    SceneNode::Text(text) => Some((text.text.clone(), text.position, text.font_size, text.color, text.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             let focus = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) => Some((
-                        border.rect,
-                        border.fill_color,
-                        border.border_color,
-                        border.border_width,
-                        border.radius,
-                        border.z_index,
-                    )),
+                    SceneNode::BorderRect(border) => {
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1406,25 +1263,13 @@ mod tests {
             assert_eq!(bounds(tree), original_bounds);
             assert_eq!(hit(tree), original_hit);
             assert_eq!(ordinary(&harness.local_fragment(owner).unwrap()), geometry);
-            assert!(Arc::ptr_eq(
-                &peer_fragment,
-                &harness.local_fragment(peer_id).unwrap()
-            ));
-            assert!(Arc::ptr_eq(
-                &root_fragment,
-                &harness.local_fragment(root_id).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
             assert!(!tree.node(node).unwrap().dirty_layout);
         };
 
         pointer!(true, inside, true);
-        assert_eq!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(owner)
-        );
+        assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
         frame!();
         harness.advance_transition_time(0.02);
         frame!();
@@ -1435,28 +1280,14 @@ mod tests {
         assert_eq!(calls.get(), 0);
         assert_eq!(take_binding(&mut binder), None);
         let displaced = checkbox(&tree, node).press_anim.get().unwrap();
-        assert_eq!(
-            harness.animation_context().sample::<f32>(displaced),
-            AnimationSample::Active(progress)
-        );
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
+        assert_eq!(harness.animation_context().sample::<f32>(displaced), AnimationSample::Active(progress));
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
         assert!(checkbox(&tree, node).is_checked());
         assert_eq!(calls.get(), 1);
         assert_eq!(take_binding(&mut binder), Some(true));
         let old_sample = harness.animation_context().sample::<f32>(displaced);
-        eprintln!(
-            "press after capable keyboard snap: old_sample={old_sample:?} current={:?}",
-            checkbox(&tree, node).press_anim.get()
-        );
-        assert_eq!(
-            old_sample,
-            AnimationSample::Cancelled,
-            "capable keyboard activation must cancel displaced admitted press playback before clearing its ID"
-        );
+        eprintln!("press after capable keyboard snap: old_sample={old_sample:?} current={:?}", checkbox(&tree, node).press_anim.get());
+        assert_eq!(old_sample, AnimationSample::Cancelled, "capable keyboard activation must cancel displaced admitted press playback before clearing its ID");
         assert_eq!(checkbox(&tree, node).press_t.get(), 1.0);
         assert!(checkbox(&tree, node).press_anim.get().is_none());
         frame!();
@@ -1470,10 +1301,7 @@ mod tests {
         assert_eq!(take_binding(&mut binder), Some(false));
         assert_eq!(checkbox(&tree, node).press_t.get(), 0.0);
         assert!(checkbox(&tree, node).press_anim.get().is_none());
-        assert!(matches!(
-            harness.animation_context().sample::<f32>(pending),
-            AnimationSample::Active(_)
-        ));
+        assert!(matches!(harness.animation_context().sample::<f32>(pending), AnimationSample::Active(_)));
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), None));
         assert_eq!(calls.get(), 3);
         assert_eq!(take_binding(&mut binder), Some(true));
@@ -1488,16 +1316,10 @@ mod tests {
         assert!(!value.needs_animation());
         assert!(!publish(&mut tree, node, None));
         assert!(!publish(&mut tree, node, None));
-        assert!(matches!(
-            harness.animation_context().sample::<f32>(pending),
-            AnimationSample::Active(_)
-        ));
+        assert!(matches!(harness.animation_context().sample::<f32>(pending), AnimationSample::Active(_)));
         assert!(checkbox(&tree, node).needs_update());
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(pending),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(pending), AnimationSample::Cancelled);
         assert!(!checkbox(&tree, node).needs_update());
         assert_eq!(calls.get(), 3);
         assert_eq!(take_binding(&mut binder), None);
@@ -1506,10 +1328,7 @@ mod tests {
         let settled = harness.local_fragment(owner).unwrap();
         let idle = frame!();
         assert!(!idle.scene_built && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &settled,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&settled, &harness.local_fragment(owner).unwrap()));
 
         pointer!(true, inside, true);
         let event_retiring = checkbox(&tree, node).press_anim.get().unwrap();
@@ -1517,37 +1336,19 @@ mod tests {
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), None));
         assert_eq!(calls.get(), 4);
         assert_eq!(take_binding(&mut binder), Some(false));
-        assert!(matches!(
-            harness.animation_context().sample::<f32>(event_retiring),
-            AnimationSample::Active(_)
-        ));
+        assert!(matches!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Active(_)));
         pointer!(true, inside, true);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(event_retiring),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Cancelled);
         let replacement = checkbox(&tree, node).press_anim.get().unwrap();
         assert_ne!(replacement, event_retiring);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(replacement),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Active(1.0));
         pointer!(false, outside, true);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(replacement),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Cancelled);
         let released = checkbox(&tree, node).press_anim.get().unwrap();
         assert_ne!(released, replacement);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(released),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(released), AnimationSample::Active(1.0));
         key_up!(true);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(released),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(released), AnimationSample::Cancelled);
         assert_eq!(checkbox(&tree, node).press_t.get(), 0.0);
         assert!(checkbox(&tree, node).press_anim.get().is_none());
         key_up!(true);
@@ -1564,18 +1365,9 @@ mod tests {
         let settled = harness.local_fragment(owner).unwrap();
         let idle = frame!();
         assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &settled,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&settled, &harness.local_fragment(owner).unwrap()));
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-        assert!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE)
-                .is_none()
-        );
+        assert!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
         assert!(!router.continuous_frames_requested());
         assert_eq!(calls.get(), 4);
         assert_eq!(take_binding(&mut binder), None);
@@ -1583,36 +1375,26 @@ mod tests {
 
     #[test]
     fn checkbox_check_presentation_updates_before_retained_paint() {
-        use crate::core::event::{FusedInputEvent, PointerDevice, PointerId};
-        use crate::core::math::Point;
-        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::{
+            core::{
+                event::{FusedInputEvent, PointerDevice, PointerId},
+                math::Point,
+            },
+            runtime::binding_registry::BindingRegistry,
+        };
         use std::time::Instant;
 
         fn checkbox(tree: &WidgetTree, node: NodeId) -> &Checkbox {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
         fn checkbox_mut(tree: &mut WidgetTree, node: NodeId) -> &mut Checkbox {
-            tree.node_mut(node)
-                .unwrap()
-                .widget
-                .as_any_mut()
-                .downcast_mut()
-                .unwrap()
+            tree.node_mut(node).unwrap().widget.as_any_mut().downcast_mut().unwrap()
         }
         fn published(tree: &WidgetTree, node: NodeId) -> (f32, Option<TransitionHandle>) {
             let value = checkbox(tree, node);
             (value.check_visual_progress_for_test(), value.check_anim)
         }
-        fn publish(
-            tree: &mut WidgetTree,
-            node: NodeId,
-            animation: Option<AnimationContext<'_>>,
-        ) -> bool {
+        fn publish(tree: &mut WidgetTree, node: NodeId, animation: Option<AnimationContext<'_>>) -> bool {
             let _update = UpdateAuthorityGuard::enter();
             let mut cx = UpdateContext::new(animation);
             cx.begin_widget_update_for_owner(tree.node(node).unwrap().id);
@@ -1640,12 +1422,7 @@ mod tests {
         let bounds = |tree: &WidgetTree| {
             [root, node, peer].map(|id| {
                 let entry = tree.node(id).unwrap();
-                (
-                    entry.id,
-                    entry.widget.id(),
-                    tree.get_absolute_paint_rect(id).unwrap(),
-                    entry.layout_epoch,
-                )
+                (entry.id, entry.widget.id(), tree.get_absolute_paint_rect(id).unwrap(), entry.layout_epoch)
             })
         };
         let mut app = AppContext::new(theme.clone());
@@ -1698,20 +1475,8 @@ mod tests {
                         button: PointerButton::Primary,
                     }
                 };
-                let animation = if $capable {
-                    Some(harness.animation_context())
-                } else {
-                    None
-                };
-                router.route_input_event(
-                    &mut tree,
-                    event,
-                    Some(root),
-                    &mut text,
-                    animation,
-                    domains.primary_state_mut(),
-                    &mut bindings,
-                );
+                let animation = if $capable { Some(harness.animation_context()) } else { None };
+                router.route_input_event(&mut tree, event, Some(root), &mut text, animation, domains.primary_state_mut(), &mut bindings);
             }};
         }
         harness.advance_transition_time(0.0);
@@ -1732,9 +1497,7 @@ mod tests {
             let edges = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => {
-                        Some((rect.rect, rect.z_index))
-                    }
+                    SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => Some((rect.rect, rect.z_index)),
                     SceneNode::GradientRect(rect) => Some((rect.rect, rect.z_index)),
                     _ => None,
                 })
@@ -1742,27 +1505,16 @@ mod tests {
             let labels = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Text(text) => Some((
-                        text.text.clone(),
-                        text.position,
-                        text.font_size,
-                        text.color,
-                        text.z_index,
-                    )),
+                    SceneNode::Text(text) => Some((text.text.clone(), text.position, text.font_size, text.color, text.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             let focus = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) => Some((
-                        border.rect,
-                        border.fill_color,
-                        border.border_color,
-                        border.border_width,
-                        border.radius,
-                        border.z_index,
-                    )),
+                    SceneNode::BorderRect(border) => {
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1797,10 +1549,7 @@ mod tests {
                 let top = rect.y + (rect.height - geom.size) * 0.5 + geom.checkmark_inset;
                 let bottom = rect.y + (rect.height + geom.size) * 0.5 - geom.checkmark_inset;
                 let middle = Point::new(x + (right - x) * geom.checkmark_leg_ratio, bottom);
-                assert_eq!(
-                    mark.points().as_ref(),
-                    &[Point::new(x, top + (bottom - top) * 0.4), middle, Point::new(right, top)]
-                );
+                assert_eq!(mark.points().as_ref(), &[Point::new(x, top + (bottom - top) * 0.4), middle, Point::new(right, top)]);
                 assert_eq!(mark.core_width(), geom.checkmark_thickness);
                 assert_eq!(mark.color(), Color::from_srgb(1.0, 1.0, 1.0, progress).into());
                 assert_eq!(mark.z_index(), LAYER_CONTENT + 5);
@@ -1812,14 +1561,8 @@ mod tests {
             assert_eq!(bounds(tree), original_bounds);
             assert_eq!(hit(tree), original_hit);
             assert_eq!(ordinary(&harness.local_fragment(owner).unwrap()), geometry);
-            assert!(Arc::ptr_eq(
-                &peer_fragment,
-                &harness.local_fragment(peer_id).unwrap()
-            ));
-            assert!(Arc::ptr_eq(
-                &root_fragment,
-                &harness.local_fragment(root_id).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
             assert!(!tree.node(node).unwrap().dirty_layout);
         };
 
@@ -1827,13 +1570,7 @@ mod tests {
         assert!(!checkbox(&tree, node).is_checked());
         assert!(checkbox(&tree, node).state.active);
         assert_eq!(published(&tree, node).0, 1.0);
-        assert_eq!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(owner)
-        );
+        assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
         assert_eq!(calls.get(), 0);
         assert_eq!(take_binding(&mut binder), None);
         frame!();
@@ -1841,42 +1578,21 @@ mod tests {
         frame!();
         pointer!(false, outside, true);
         assert!(!checkbox(&tree, node).state.active && !checkbox(&tree, node).is_checked());
-        assert!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE)
-                .is_none()
-        );
+        assert!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
         let cancel_preview = published(&tree, node).1.unwrap();
-        assert_eq!(
-            harness.animation_context().sample::<f32>(cancel_preview),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(cancel_preview), AnimationSample::Active(1.0));
         frame!();
         let before_update = harness.local_fragment(owner).unwrap();
         harness.advance_transition_time(0.07);
-        let AnimationSample::Active(sample) =
-            harness.animation_context().sample::<f32>(cancel_preview)
-        else {
+        let AnimationSample::Active(sample) = harness.animation_context().sample::<f32>(cancel_preview) else {
             panic!()
         };
         assert!(sample > 0.0 && sample < 1.0);
         let dirty = publish(&mut tree, node, Some(harness.animation_context()));
-        eprintln!(
-            "check before Paint: typed_sample={sample} published={} paint_invalidated={dirty}",
-            published(&tree, node).0
-        );
-        assert_eq!(
-            published(&tree, node).0,
-            sample,
-            "ordinary Widget Update must publish the admitted check sample before retained Paint"
-        );
+        eprintln!("check before Paint: typed_sample={sample} published={} paint_invalidated={dirty}", published(&tree, node).0);
+        assert_eq!(published(&tree, node).0, sample, "ordinary Widget Update must publish the admitted check sample before retained Paint");
         assert!(dirty);
-        assert!(Arc::ptr_eq(
-            &before_update,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&before_update, &harness.local_fragment(owner).unwrap()));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
         frame!();
         let progressed = harness.local_fragment(owner).unwrap();
@@ -1885,23 +1601,14 @@ mod tests {
         stable(&tree, &harness);
         harness.advance_transition_time(0.09);
         frame!();
-        let AnimationSample::Active(later) =
-            harness.animation_context().sample::<f32>(cancel_preview)
-        else {
+        let AnimationSample::Active(later) = harness.animation_context().sample::<f32>(cancel_preview) else {
             panic!()
         };
         assert_eq!(published(&tree, node).0, later);
         assert!(later < sample);
-        check_scene(
-            &harness.local_fragment(owner).unwrap(),
-            later,
-            checkbox(&tree, node).hover_t,
-        );
+        check_scene(&harness.local_fragment(owner).unwrap(), later, checkbox(&tree, node).hover_t);
         harness.advance_transition_time(0.11);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(cancel_preview),
-            AnimationSample::Completed(0.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(cancel_preview), AnimationSample::Completed(0.0));
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(published(&tree, node), (0.0, None));
         frame!();
@@ -1945,19 +1652,12 @@ mod tests {
                 checkbox(&tree, node).paint(&mut cx, rect, &[]);
             }
             assert_eq!(published(&tree, node), before_paint);
-            check_scene(
-                &scene.build().root,
-                before_paint.0,
-                checkbox(&tree, node).hover_t,
-            );
+            check_scene(&scene.build().root, before_paint.0, checkbox(&tree, node).hover_t);
         }
         harness.animation_context().cancel(cancelled);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(published(&tree, node), (0.0, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(cancelled),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(cancelled), AnimationSample::Cancelled);
         frame!();
 
         pointer!(true, inside, true);
@@ -1965,10 +1665,7 @@ mod tests {
         let missed = published(&tree, node).1.unwrap();
         harness.advance_transition_time(0.24);
         harness.advance_transition_time(0.25);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(missed),
-            AnimationSample::Missing
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(missed), AnimationSample::Missing);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(published(&tree, node), (0.0, None));
         frame!();
@@ -1990,15 +1687,9 @@ mod tests {
         assert_eq!(published(&tree, node), (0.0, None));
         assert!(checkbox(&tree, node).needs_update());
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(event_retiring),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Active(1.0));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(event_retiring),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Cancelled);
 
         pointer!(true, inside, true);
         pointer!(false, outside, true);
@@ -2006,16 +1697,10 @@ mod tests {
         assert!(publish(&mut tree, node, None));
         assert_eq!(published(&tree, node), (0.0, None));
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(update_retiring),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(update_retiring), AnimationSample::Active(1.0));
         assert!(checkbox(&tree, node).needs_update());
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(update_retiring),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(update_retiring), AnimationSample::Cancelled);
 
         pointer!(true, inside, true);
         pointer!(false, outside, true);
@@ -2026,15 +1711,9 @@ mod tests {
         checkbox_mut(&mut tree, node).set_checked(false);
         checkbox_mut(&mut tree, node).set_checked(true);
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(setter_retiring),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(setter_retiring), AnimationSample::Active(1.0));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(setter_retiring),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(setter_retiring), AnimationSample::Cancelled);
         checkbox_mut(&mut tree, node).set_checked(false);
         assert!(checkbox(&tree, node).needs_update());
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
@@ -2051,29 +1730,14 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert_eq!(take_binding(&mut binder), Some(true));
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(keyboard_retiring),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(keyboard_retiring), AnimationSample::Active(1.0));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(keyboard_retiring),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(keyboard_retiring), AnimationSample::Cancelled);
         pointer!(true, inside, true);
         pointer!(false, outside, true);
         let keyboard_cancelled = published(&tree, node).1.unwrap();
-        assert!(router.activate_focused_widget(
-            &mut tree,
-            domains.primary_state_mut(),
-            Some(harness.animation_context())
-        ));
-        assert_eq!(
-            harness
-                .animation_context()
-                .sample::<f32>(keyboard_cancelled),
-            AnimationSample::Cancelled
-        );
+        assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
+        assert_eq!(harness.animation_context().sample::<f32>(keyboard_cancelled), AnimationSample::Cancelled);
         assert_eq!(published(&tree, node), (0.0, None));
         assert!(!checkbox(&tree, node).is_checked());
         assert_eq!(calls.get(), 2);
@@ -2085,39 +1749,21 @@ mod tests {
         stable(&tree, &harness);
         let idle = frame!();
         assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &settled,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&settled, &harness.local_fragment(owner).unwrap()));
         assert!(!checkbox(&tree, node).needs_update() && !checkbox(&tree, node).needs_animation());
         assert_eq!(calls.get(), 2);
         assert_eq!(take_binding(&mut binder), None);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-        assert!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE)
-                .is_none()
-        );
+        assert!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
         assert!(!router.continuous_frames_requested());
     }
 
     #[test]
     fn checkbox_hover_update_and_retained_settlement() {
         fn checkbox(tree: &WidgetTree, node: NodeId) -> &Checkbox {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
-        fn publish(
-            tree: &mut WidgetTree,
-            node: NodeId,
-            animation: Option<AnimationContext<'_>>,
-        ) -> bool {
+        fn publish(tree: &mut WidgetTree, node: NodeId, animation: Option<AnimationContext<'_>>) -> bool {
             let _update = UpdateAuthorityGuard::enter();
             let mut cx = UpdateContext::new(animation);
             cx.begin_widget_update_for_owner(tree.node(node).unwrap().id);
@@ -2134,22 +1780,11 @@ mod tests {
                 .iter()
                 .map(|node| match node {
                     SceneNode::Rect(rect) => format!("rect {:?} {}", rect.rect, rect.z_index),
-                    SceneNode::Line(line) => format!(
-                        "line {:?} {:?} {} {:?} {}",
-                        line.a, line.b, line.width, line.color, line.z_index
-                    ),
-                    SceneNode::Text(text) => format!(
-                        "text {:?} {:?} {} {:?} {}",
-                        text.text, text.position, text.font_size, text.color, text.z_index
-                    ),
+                    SceneNode::Line(line) => format!("line {:?} {:?} {} {:?} {}", line.a, line.b, line.width, line.color, line.z_index),
+                    SceneNode::Text(text) => format!("text {:?} {:?} {} {:?} {}", text.text, text.position, text.font_size, text.color, text.z_index),
                     SceneNode::BorderRect(border) => format!(
                         "focus {:?} {:?} {:?} {} {} {}",
-                        border.rect,
-                        border.fill_color,
-                        border.border_color,
-                        border.border_width,
-                        border.radius,
-                        border.z_index
+                        border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index
                     ),
                     other => panic!("unexpected Checkbox primitive: {other:?}"),
                 })
@@ -2173,22 +1808,12 @@ mod tests {
         let bounds = |tree: &WidgetTree| {
             [root, node, peer].map(|id| {
                 let entry = tree.node(id).unwrap();
-                (
-                    entry.id,
-                    entry.widget.id(),
-                    tree.get_absolute_paint_rect(id).unwrap(),
-                    entry.layout_epoch,
-                )
+                (entry.id, entry.widget.id(), tree.get_absolute_paint_rect(id).unwrap(), entry.layout_epoch)
             })
         };
         let presentation = |tree: &WidgetTree| {
             let value = checkbox(tree, node);
-            (
-                value.hover_t,
-                value.hover_target,
-                value.hover_anim,
-                value.hover_retiring,
-            )
+            (value.hover_t, value.hover_target, value.hover_anim, value.hover_retiring)
         };
         let other_state = |tree: &WidgetTree| {
             let value = checkbox(tree, node);
@@ -2217,44 +1842,17 @@ mod tests {
         let mut harness = RetainedSceneTestHarness::new();
         let mut domains = InteractionDomains::new();
         let mut router = EventRouter::new();
-        let frame = |tree: &mut WidgetTree,
-                     harness: &mut RetainedSceneTestHarness,
-                     text: &mut FontManagerTextEngine,
-                     domains: &InteractionDomains| {
-            harness.frame_with_appearance(
-                tree,
-                root,
-                Constraints::tight(Size::new(300.0, 100.0)),
-                &theme,
-                text,
-                &icons,
-                domains,
-                WindowId::PRIMARY,
-            )
+        let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
+            harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(300.0, 100.0)), &theme, text, &icons, domains, WindowId::PRIMARY)
         };
         let check_colors = |nodes: &[SceneNode], hover: f32| {
-            let checked_fill = theme
-                .colors
-                .accents
-                .primary
-                .lerp(theme.colors.accents.hover, hover);
-            let fill = theme
-                .colors
-                .surfaces
-                .content
-                .lerp(theme.colors.surfaces.level2, hover)
-                .lerp(checked_fill, 1.0);
-            let border = theme
-                .colors
-                .borders
-                .default
-                .lerp(theme.colors.controls.border_hover, hover);
+            let checked_fill = theme.colors.accents.primary.lerp(theme.colors.accents.hover, hover);
+            let fill = theme.colors.surfaces.content.lerp(theme.colors.surfaces.level2, hover).lerp(checked_fill, 1.0);
+            let border = theme.colors.borders.default.lerp(theme.colors.controls.border_hover, hover);
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Rect(rect) if rect.z_index == 2 => {
-                        Some((rect.color.r, rect.color.g, rect.color.b, rect.color.a))
-                    }
+                    SceneNode::Rect(rect) if rect.z_index == 2 => Some((rect.color.r, rect.color.g, rect.color.b, rect.color.a)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -2262,9 +1860,7 @@ mod tests {
             let borders = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Rect(rect) if rect.z_index == 3 => {
-                        Some((rect.color.r, rect.color.g, rect.color.b, rect.color.a))
-                    }
+                    SceneNode::Rect(rect) if rect.z_index == 3 => Some((rect.color.r, rect.color.g, rect.color.b, rect.color.a)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -2280,13 +1876,7 @@ mod tests {
         let semantic = other_state(&tree);
         let original = harness.local_fragment(owner).unwrap();
         let original_geometry = geometry(&original);
-        assert_eq!(
-            original
-                .iter()
-                .filter(|n| matches!(n, SceneNode::Line(_)))
-                .count(),
-            2
-        );
+        assert_eq!(original.iter().filter(|n| matches!(n, SceneNode::Line(_))).count(), 2);
         assert_eq!(
             original
                 .iter()
@@ -2298,21 +1888,11 @@ mod tests {
         check_colors(&original, 0.0);
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
-        let hit = tree
-            .hit_test(original_bounds[1].2.x + 1.0, original_bounds[1].2.y + 1.0)
-            .unwrap();
+        let hit = tree.hit_test(original_bounds[1].2.x + 1.0, original_bounds[1].2.y + 1.0).unwrap();
 
-        router.update_hover(
-            &mut tree,
-            Some(owner),
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        router.update_hover(&mut tree, Some(owner), Some(harness.animation_context()), domains.primary_state_mut());
         let entering = checkbox(&tree, node).hover_anim.unwrap();
-        assert_eq!(
-            harness.animation_context().sample::<f32>(entering),
-            AnimationSample::Active(0.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(entering), AnimationSample::Active(0.0));
         frame(&mut tree, &mut harness, &mut text, &domains);
         assert_eq!(checkbox(&tree, node).hover_t, 0.0);
         assert!(checkbox(&tree, node).needs_update());
@@ -2359,35 +1939,15 @@ mod tests {
         assert!(!Arc::ptr_eq(&starting_fragment, &changed));
         assert_eq!(geometry(&changed), original_geometry);
         check_colors(&changed, intermediate.0);
-        assert!(Arc::ptr_eq(
-            &peer_fragment,
-            &harness.local_fragment(peer_id).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &root_fragment,
-            &harness.local_fragment(root_id).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+        assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
 
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
-        assert_eq!(
-            harness.animation_context().sample::<f32>(entering),
-            AnimationSample::Cancelled
-        );
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
+        assert_eq!(harness.animation_context().sample::<f32>(entering), AnimationSample::Cancelled);
         let leaving = checkbox(&tree, node).hover_anim.unwrap();
-        assert_eq!(
-            harness.animation_context().sample::<f32>(leaving),
-            AnimationSample::Active(intermediate.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(leaving), AnimationSample::Active(intermediate.0));
         harness.advance_transition_time(0.20);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(leaving),
-            AnimationSample::Completed(0.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(leaving), AnimationSample::Completed(0.0));
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(checkbox(&tree, node).hover_t, 0.0);
         assert!(!checkbox(&tree, node).needs_update());
@@ -2397,45 +1957,26 @@ mod tests {
         check_colors(&settled, 0.0);
         let idle = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!idle.scene_built && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &settled,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&settled, &harness.local_fragment(owner).unwrap()));
 
-        router.update_hover(
-            &mut tree,
-            Some(owner),
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        router.update_hover(&mut tree, Some(owner), Some(harness.animation_context()), domains.primary_state_mut());
         harness.advance_transition_time(0.24);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         let cancelled_value = checkbox(&tree, node).hover_t;
         let cancelled = checkbox(&tree, node).hover_anim.unwrap();
         harness.animation_context().cancel(cancelled);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(cancelled),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(cancelled), AnimationSample::Cancelled);
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(checkbox(&tree, node).hover_t, cancelled_value);
         assert!(!checkbox(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_colors(&harness.local_fragment(owner).unwrap(), cancelled_value);
 
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         let missed = checkbox(&tree, node).hover_anim.unwrap();
         harness.advance_transition_time(0.50);
         harness.advance_transition_time(0.51);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(missed),
-            AnimationSample::Missing
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(missed), AnimationSample::Missing);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(checkbox(&tree, node).hover_t, 0.0);
         assert!(!checkbox(&tree, node).needs_update());
@@ -2446,12 +1987,7 @@ mod tests {
         assert!(!checkbox(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_colors(&harness.local_fragment(owner).unwrap(), 1.0);
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         let retiring = checkbox(&tree, node).hover_anim.unwrap();
         router.update_hover(&mut tree, Some(owner), None, domains.primary_state_mut());
         router.update_hover(&mut tree, None, None, domains.primary_state_mut());
@@ -2459,36 +1995,19 @@ mod tests {
         assert_eq!(presentation(&tree), (1.0, 1.0, None, Some(retiring)));
         assert!(!publish(&mut tree, node, None));
         assert_eq!(checkbox(&tree, node).hover_retiring, Some(retiring));
-        assert!(matches!(
-            harness.animation_context().sample::<f32>(retiring),
-            AnimationSample::Active(_)
-        ));
+        assert!(matches!(harness.animation_context().sample::<f32>(retiring), AnimationSample::Active(_)));
         assert!(checkbox(&tree, node).needs_update());
         // Event capability cancels retirement before admitting the next effect.
-        router.update_hover(
-            &mut tree,
-            None,
-            Some(harness.animation_context()),
-            domains.primary_state_mut(),
-        );
-        assert_eq!(
-            harness.animation_context().sample::<f32>(retiring),
-            AnimationSample::Cancelled
-        );
+        router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
+        assert_eq!(harness.animation_context().sample::<f32>(retiring), AnimationSample::Cancelled);
         assert!(checkbox(&tree, node).hover_retiring.is_none());
         let unavailable = checkbox(&tree, node).hover_anim.unwrap();
         assert!(publish(&mut tree, node, None));
         assert_eq!(presentation(&tree), (0.0, 0.0, None, Some(unavailable)));
         assert!(!publish(&mut tree, node, None));
-        assert!(matches!(
-            harness.animation_context().sample::<f32>(unavailable),
-            AnimationSample::Active(_)
-        ));
+        assert!(matches!(harness.animation_context().sample::<f32>(unavailable), AnimationSample::Active(_)));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(unavailable),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(unavailable), AnimationSample::Cancelled);
         assert!(!checkbox(&tree, node).needs_update());
         assert!(!checkbox(&tree, node).needs_animation());
         frame(&mut tree, &mut harness, &mut text, &domains);
@@ -2497,30 +2016,12 @@ mod tests {
         assert_eq!(geometry(&final_owner), original_geometry);
         let idle = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!idle.scene_built && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &final_owner,
-            &harness.local_fragment(owner).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &peer_fragment,
-            &harness.local_fragment(peer_id).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &root_fragment,
-            &harness.local_fragment(root_id).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&final_owner, &harness.local_fragment(owner).unwrap()));
+        assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+        assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
         assert_eq!(bounds(&tree), original_bounds);
-        let final_hit = tree
-            .hit_test(original_bounds[1].2.x + 1.0, original_bounds[1].2.y + 1.0)
-            .unwrap();
-        assert_eq!(
-            (
-                final_hit.widget_id,
-                final_hit.local_pos,
-                final_hit.absolute_bounds
-            ),
-            (hit.widget_id, hit.local_pos, hit.absolute_bounds)
-        );
+        let final_hit = tree.hit_test(original_bounds[1].2.x + 1.0, original_bounds[1].2.y + 1.0).unwrap();
+        assert_eq!((final_hit.widget_id, final_hit.local_pos, final_hit.absolute_bounds), (hit.widget_id, hit.local_pos, hit.absolute_bounds));
         assert_eq!(other_state(&tree), semantic);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
         assert_eq!(calls.get(), 0);

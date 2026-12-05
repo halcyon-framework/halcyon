@@ -22,24 +22,30 @@
 //   Shift+wheel    pan the time axis
 // =============================================================================
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use halcyon::core::layout::FlexParams;
-use halcyon::core::ordered_selection::SelectionMode;
-use halcyon::core::paint::Color;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::engines::temporal::{
-    ContainmentPolicy, ContainmentSource, IntervalDescriptor, IntervalId, IntervalLayer,
-    IntervalStyle, LanePolicy, RootedContainmentSource, RowGeometry, TemporalDescriptors,
-    TemporalIntent, TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
+use halcyon::{
+    core::{
+        layout::FlexParams,
+        ordered_selection::SelectionMode,
+        paint::Color,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    engines::temporal::{
+        ContainmentPolicy, ContainmentSource, IntervalDescriptor, IntervalId, IntervalLayer, IntervalStyle, LanePolicy, RootedContainmentSource, RowGeometry,
+        TemporalDescriptors, TemporalIntent, TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
+    },
+    model::{
+        date_value::DateValue,
+        time::{TimeFrame, TimeRange, Timestamp, from_civil},
+        time_value::TimeValue,
+    },
+    widgets::{
+        flex::Flex,
+        timeline_canvas::{TemporalCanvasPolicy, TimelineCanvas},
+        timeline_header::TimelineHeader,
+    },
 };
-use halcyon::model::date_value::DateValue;
-use halcyon::model::time::{TimeFrame, TimeRange, Timestamp, from_civil};
-use halcyon::model::time_value::TimeValue;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::timeline_canvas::{TemporalCanvasPolicy, TimelineCanvas};
-use halcyon::widgets::timeline_header::TimelineHeader;
 
 pub(super) const WINDOW_WIDTH: f32 = 1280.0;
 
@@ -98,26 +104,26 @@ const REGIONS: [&str; 4] = ["us-east", "us-west", "eu-central", "ap-south"];
 // =============================================================================
 
 struct Span {
-    id: IntervalId,
+    id:     IntervalId,
     parent: Option<IntervalId>,
-    range: TimeRange,
-    label: String,
-    color: u32,
-    style: IntervalStyle,
+    range:  TimeRange,
+    label:  String,
+    color:  u32,
+    style:  IntervalStyle,
 }
 
 impl Span {
     fn descriptor(&self) -> IntervalDescriptor {
         IntervalDescriptor {
-            id: self.id,
-            row: 0,
-            range: self.range,
-            color: Color::from_hex(self.color),
-            label: Some(self.label.clone()),
+            id:       self.id,
+            row:      0,
+            range:    self.range,
+            color:    Color::from_hex(self.color),
+            label:    Some(self.label.clone()),
             progress: 0.0,
-            style: self.style,
-            layer: IntervalLayer::Primary,
-            lane: None,
+            style:    self.style,
+            layer:    IntervalLayer::Primary,
+            lane:     None,
         }
     }
 }
@@ -134,12 +140,7 @@ impl ContainmentSource for TraceData {
         ContainmentPolicy::Enforced
     }
 
-    fn children_of(
-        &self,
-        parent: Option<IntervalId>,
-        _range: TimeRange,
-        out: &mut TemporalDescriptors,
-    ) {
+    fn children_of(&self, parent: Option<IntervalId>, _range: TimeRange, out: &mut TemporalDescriptors) {
         // Direct children of `parent` only (INV-340-C1). Over-returning within
         // the level is permitted; the projection culls to range (INV-335-D2).
         for s in &self.spans {
@@ -150,10 +151,7 @@ impl ContainmentSource for TraceData {
     }
 
     fn parent_of(&self, id: IntervalId) -> Option<IntervalId> {
-        self.spans
-            .iter()
-            .find(|s| s.id == id)
-            .and_then(|s| s.parent)
+        self.spans.iter().find(|s| s.id == id).and_then(|s| s.parent)
     }
 
     fn has_children(&self, id: IntervalId) -> bool {
@@ -161,10 +159,7 @@ impl ContainmentSource for TraceData {
     }
 
     fn interval(&self, id: IntervalId) -> Option<IntervalDescriptor> {
-        self.spans
-            .iter()
-            .find(|s| s.id == id)
-            .map(|s| s.descriptor())
+        self.spans.iter().find(|s| s.id == id).map(|s| s.descriptor())
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent> {
@@ -179,19 +174,11 @@ impl ContainmentSource for TraceData {
 
 struct Builder {
     spans: Vec<Span>,
-    next: u64,
+    next:  u64,
 }
 
 impl Builder {
-    fn add(
-        &mut self,
-        parent: Option<IntervalId>,
-        start: Timestamp,
-        end: Timestamp,
-        label: String,
-        color: u32,
-        style: IntervalStyle,
-    ) -> IntervalId {
+    fn add(&mut self, parent: Option<IntervalId>, start: Timestamp, end: Timestamp, label: String, color: u32, style: IntervalStyle) -> IntervalId {
         let end = if end.0 < start.0 { start } else { end };
         let id = IntervalId(self.next);
         self.next += 1;
@@ -224,11 +211,7 @@ fn range_us(r: TimeRange) -> i64 {
 }
 
 fn trace_base() -> Timestamp {
-    from_civil(
-        DateValue::new(2026, 6, 13).expect("valid trace date"),
-        TimeValue::new(2, 0, None),
-        TimeFrame::default(),
-    )
+    from_civil(DateValue::new(2026, 6, 13).expect("valid trace date"), TimeValue::new(2, 0, None), TimeFrame::default())
 }
 
 /// The extent of the top level (all runs), used to fit the frame when the
@@ -246,51 +229,22 @@ enum Stage {
 }
 
 /// Sequential named leaves partitioning [start, start+dur_ms].
-fn gen_seq(
-    b: &mut Builder,
-    parent: IntervalId,
-    start: Timestamp,
-    dur_ms: i64,
-    names: &[&str],
-    color: u32,
-) {
+fn gen_seq(b: &mut Builder, parent: IntervalId, start: Timestamp, dur_ms: i64, names: &[&str], color: u32) {
     let n = names.len().max(1) as i64;
     for (i, name) in names.iter().enumerate() {
         let ss = plus(start, i as i64 * dur_ms / n);
         let se = plus(start, (i as i64 + 1) * dur_ms / n);
-        b.add(
-            Some(parent),
-            ss,
-            se,
-            name.to_string(),
-            color,
-            IntervalStyle::Solid,
-        );
+        b.add(Some(parent), ss, se, name.to_string(), color, IntervalStyle::Solid);
     }
 }
 
 /// `count` sequential numbered leaves partitioning [start, start+dur_ms].
-fn gen_n_leaves(
-    b: &mut Builder,
-    parent: IntervalId,
-    start: Timestamp,
-    dur_ms: i64,
-    count: usize,
-    prefix: &str,
-    color: u32,
-) {
+fn gen_n_leaves(b: &mut Builder, parent: IntervalId, start: Timestamp, dur_ms: i64, count: usize, prefix: &str, color: u32) {
     let n = count.max(1) as i64;
     for i in 0..count {
         let ss = plus(start, i as i64 * dur_ms / n);
         let se = plus(start, (i as i64 + 1) * dur_ms / n);
-        b.add(
-            Some(parent),
-            ss,
-            se,
-            format!("{} {}", prefix, i + 1),
-            color,
-            IntervalStyle::Solid,
-        );
+        b.add(Some(parent), ss, se, format!("{} {}", prefix, i + 1), color, IntervalStyle::Solid);
     }
 }
 
@@ -300,22 +254,8 @@ fn gen_build(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
         let cs = plus(ss, c as i64 * dur_ms / (NUM_CRATES as i64 * 2));
         let cdur = dur_ms * (45 + (c as i64 * 31) % 50) / 100;
         let ce = clamp_end(plus(cs, cdur), se);
-        let krate = b.add(
-            Some(stage),
-            cs,
-            ce,
-            format!("crate {}", CRATES[c % CRATES.len()]),
-            C_CRATE,
-            IntervalStyle::Solid,
-        );
-        gen_seq(
-            b,
-            krate,
-            cs,
-            span_ms(cs, ce),
-            &["parse", "typecheck", "codegen"],
-            C_STEP,
-        );
+        let krate = b.add(Some(stage), cs, ce, format!("crate {}", CRATES[c % CRATES.len()]), C_CRATE, IntervalStyle::Solid);
+        gen_seq(b, krate, cs, span_ms(cs, ce), &["parse", "typecheck", "codegen"], C_STEP);
     }
 }
 
@@ -325,23 +265,8 @@ fn gen_test(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
         let sh_s = plus(ss, s as i64 * dur_ms / (NUM_SHARDS as i64 * 2));
         let sh_dur = dur_ms * (55 + (s as i64 * 23) % 40) / 100;
         let sh_e = clamp_end(plus(sh_s, sh_dur), se);
-        let shard = b.add(
-            Some(stage),
-            sh_s,
-            sh_e,
-            format!("shard {}", s + 1),
-            C_SHARD,
-            IntervalStyle::Solid,
-        );
-        gen_n_leaves(
-            b,
-            shard,
-            sh_s,
-            span_ms(sh_s, sh_e),
-            TESTS_PER_SHARD,
-            "test",
-            C_STEP,
-        );
+        let shard = b.add(Some(stage), sh_s, sh_e, format!("shard {}", s + 1), C_SHARD, IntervalStyle::Solid);
+        gen_n_leaves(b, shard, sh_s, span_ms(sh_s, sh_e), TESTS_PER_SHARD, "test", C_STEP);
     }
 }
 
@@ -351,41 +276,17 @@ fn gen_deploy(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
         let rs = plus(ss, r as i64 * dur_ms / (NUM_REGIONS as i64 * 2));
         let rdur = dur_ms * (60 + (r as i64 * 17) % 35) / 100;
         let re = clamp_end(plus(rs, rdur), se);
-        let region = b.add(
-            Some(stage),
-            rs,
-            re,
-            format!("region {}", REGIONS[r % REGIONS.len()]),
-            C_REGION,
-            IntervalStyle::Solid,
-        );
-        gen_seq(
-            b,
-            region,
-            rs,
-            span_ms(rs, re),
-            &["push", "migrate", "healthcheck"],
-            C_STEP,
-        );
+        let region = b.add(Some(stage), rs, re, format!("region {}", REGIONS[r % REGIONS.len()]), C_REGION, IntervalStyle::Solid);
+        gen_seq(b, region, rs, span_ms(rs, re), &["push", "migrate", "healthcheck"], C_STEP);
     }
 }
 
 fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
     let stages: [(&str, i64, u32, Stage); 6] = [
-        (
-            "checkout",
-            5,
-            C_CHECKOUT,
-            Stage::Steps(&["fetch", "submodules", "lfs"]),
-        ),
+        ("checkout", 5, C_CHECKOUT, Stage::Steps(&["fetch", "submodules", "lfs"])),
         ("build", 35, C_BUILD, Stage::Build),
         ("test", 40, C_TEST, Stage::Test),
-        (
-            "package",
-            8,
-            C_PACKAGE,
-            Stage::Steps(&["bundle", "sign", "upload"]),
-        ),
+        ("package", 8, C_PACKAGE, Stage::Steps(&["bundle", "sign", "upload"])),
         ("deploy", 10, C_DEPLOY, Stage::Deploy),
         ("smoke", 2, C_SMOKE, Stage::Steps(&["health", "probe"])),
     ];
@@ -395,14 +296,7 @@ fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
         let seg = dur_ms * weight / total;
         let ss = plus(rs, cursor);
         let se = plus(rs, cursor + seg);
-        let stage = b.add(
-            Some(run),
-            ss,
-            se,
-            label.to_string(),
-            color,
-            IntervalStyle::Solid,
-        );
+        let stage = b.add(Some(run), ss, se, label.to_string(), color, IntervalStyle::Solid);
         match kind {
             Stage::Steps(names) => gen_seq(b, stage, ss, seg, names, C_STEP),
             Stage::Build => gen_build(b, stage, ss, seg),
@@ -415,22 +309,12 @@ fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
 
 fn generate() -> TraceData {
     let base = trace_base();
-    let mut b = Builder {
-        spans: Vec::new(),
-        next: 0,
-    };
+    let mut b = Builder { spans: Vec::new(), next: 0 };
     for r in 0..NUM_RUNS {
         let rs = plus(base, r as i64 * RUN_STAGGER_MS);
         let re = plus(rs, RUN_DUR_MS);
         let color = RUN_PALETTE[r % RUN_PALETTE.len()];
-        let run = b.add(
-            None,
-            rs,
-            re,
-            format!("pipeline #{}", 4820 + r),
-            color,
-            IntervalStyle::Solid,
-        );
+        let run = b.add(None, rs, re, format!("pipeline #{}", 4820 + r), color, IntervalStyle::Solid);
         gen_run(&mut b, run, rs, RUN_DUR_MS);
     }
     TraceData { spans: b.spans }
@@ -441,18 +325,18 @@ fn generate() -> TraceData {
 // =============================================================================
 
 pub(super) struct SpanTreeDemo {
-    substrate: Option<Rc<RefCell<TemporalSubstrate>>>,
-    canvas_id: Option<NodeId>,
-    source: RootedContainmentSource,
+    substrate:  Option<Rc<RefCell<TemporalSubstrate>>>,
+    canvas_id:  Option<NodeId>,
+    source:     RootedContainmentSource,
     full_range: TimeRange,
 }
 
 impl SpanTreeDemo {
     pub(super) fn new() -> Self {
         Self {
-            substrate: None,
-            canvas_id: None,
-            source: RootedContainmentSource::new(Box::new(generate())),
+            substrate:  None,
+            canvas_id:  None,
+            source:     RootedContainmentSource::new(Box::new(generate())),
             full_range: full_trace_range(),
         }
     }
@@ -463,18 +347,13 @@ impl SpanTreeDemo {
         // Frame fits the ~2.9 h run window; Hours scale keeps px/unit in the
         // engine's valid band (INV-335-G3 governs zoom from here).
         let engine = TimeGeometryEngine::new(trace_base(), TimeScale::Hours, 440.0, WINDOW_WIDTH);
-        let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
-            engine,
-            SelectionMode::Multi,
-            LanePolicy::Auto,
-        )));
+        let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(engine, SelectionMode::Multi, LanePolicy::Auto)));
         self.substrate = Some(substrate.clone());
 
         let header = TimelineHeader::new(substrate.clone());
         // Select policy: read-only selection + the Activate intent (double-click)
         // the drill-in consumes. No Edit-tier drag.
-        let canvas =
-            TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
+        let canvas = TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
 
         tree.add_child(col, Box::new(header), None, 0);
         let canvas_id = tree.add_child(col, Box::new(canvas), None, 1);
@@ -541,14 +420,10 @@ impl SpanTreeDemo {
         //    (the SPEC-HAL-335 §7 seam, fed by the projection).
         let row_height = lane_count.max(1) as f32 * LANE_PX + 4.0;
         if let Some(node) = tree.node_mut(canvas_id) {
-            if let Some(canvas) = node
-                .widget_mut()
-                .as_any_mut()
-                .downcast_mut::<TimelineCanvas>()
-            {
+            if let Some(canvas) = node.widget_mut().as_any_mut().downcast_mut::<TimelineCanvas>() {
                 canvas.set_row_geometry(vec![RowGeometry {
-                    id: 0,
-                    y: 0.0,
+                    id:     0,
+                    y:      0.0,
                     height: row_height,
                 }]);
             }

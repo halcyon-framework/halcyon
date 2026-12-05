@@ -6,21 +6,23 @@
 //
 // Stage 2 scope: registration only, no arbitration or capture.
 
-use halcyon::core::event::{
-    EventPhase, FusedInputEvent, GestureKind, GestureRegistry, InteractionDomainState,
-    PointerButton, PointerDevice, PointerEventKind, PointerId, PointerType, WindowId,
+use halcyon::{
+    core::{
+        event::{
+            EventPhase, FusedInputEvent, GestureKind, GestureRegistry, InteractionDomainState, PointerButton, PointerDevice, PointerEventKind, PointerId,
+            PointerType, WindowId,
+        },
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Test Widget: Registers gesture candidates on pointer down
@@ -28,24 +30,19 @@ use std::time::Instant;
 
 /// A test widget that registers gesture candidates on pointer down
 struct GestureTestWidget {
-    internal_id: WidgetInternalId,
+    internal_id:     WidgetInternalId,
     #[allow(dead_code)]
-    name: &'static str,
+    name:            &'static str,
     /// Records (local_x, local_y, event_kind) of received pointer events
     received_events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>,
     /// Kind of gesture to register (if any)
-    register_kind: Option<GestureKind>,
+    register_kind:   Option<GestureKind>,
     /// If true, requests capture on PointerDown (to test that registration doesn't capture)
     request_capture: bool,
 }
 
 impl GestureTestWidget {
-    fn new(
-        name: &'static str,
-        events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>,
-        register_kind: Option<GestureKind>,
-        request_capture: bool,
-    ) -> Self {
+    fn new(name: &'static str, events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>, register_kind: Option<GestureKind>, request_capture: bool) -> Self {
         Self {
             internal_id: WidgetInternalId::new(),
             name,
@@ -66,12 +63,7 @@ impl WidgetDowncast for GestureTestWidget {
 }
 
 impl Widget for GestureTestWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -96,12 +88,7 @@ impl Widget for GestureTestWidget {
         }
     }
 
-    fn handle_event(
-        &mut self,
-        cx: &mut EventContext,
-        event: &halcyon::core::event::Event,
-        phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &halcyon::core::event::Event, phase: halcyon::core::event::EventPhase) -> bool {
         // Only handle events in Target phase to avoid consuming during Capture/Bubble
         if phase != EventPhase::Target {
             return false;
@@ -117,9 +104,7 @@ impl Widget for GestureTestWidget {
                 PointerEventKind::TripleClick => "triple",
                 PointerEventKind::DragStart => "dragstart",
             };
-            self.received_events
-                .borrow_mut()
-                .push((pe.local_pos.0, pe.local_pos.1, kind_str));
+            self.received_events.borrow_mut().push((pe.local_pos.0, pe.local_pos.1, kind_str));
 
             // On PointerDown: optionally request capture (candidates registered by system)
             if matches!(pe.kind, PointerEventKind::Down) {
@@ -149,39 +134,15 @@ fn setup_two_widgets(
     let mut tree = WidgetTree::new();
 
     // Root container: 200x100
-    let root = tree.create_root(
-        Box::new(GestureTestWidget::new(
-            "root",
-            Rc::new(RefCell::new(Vec::new())),
-            None,
-            false,
-        )),
-        None,
-        0,
-    );
+    let root = tree.create_root(Box::new(GestureTestWidget::new("root", Rc::new(RefCell::new(Vec::new())), None, false)), None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
 
     // Widget A: left side (0-100, 0-100)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(GestureTestWidget::new(
-            "A",
-            events_a,
-            widget_a_kind,
-            widget_a_captures,
-        )),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(GestureTestWidget::new("A", events_a, widget_a_kind, widget_a_captures)), None, 0);
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 100.0));
 
     // Widget B: right side (100-200, 0-100)
-    let widget_b = tree.add_child(
-        root,
-        Box::new(GestureTestWidget::new("B", events_b, widget_b_kind, false)),
-        None,
-        0,
-    );
+    let widget_b = tree.add_child(root, Box::new(GestureTestWidget::new("B", events_b, widget_b_kind, false)), None, 0);
     tree.set_rect(widget_b, RectF::new(100.0, 0.0, 100.0, 100.0));
 
     // Compute positions for hit-testing
@@ -219,22 +180,17 @@ fn candidates_registered_on_pointer_down() {
     let mut domain_state = InteractionDomainState::new();
 
     // Verify no candidates initially
-    assert!(
-        !domain_state
-            .gesture_registry
-            .has_candidates(PointerId::MOUSE),
-        "Should have no candidates before pointer down"
-    );
+    assert!(!domain_state.gesture_registry.has_candidates(PointerId::MOUSE), "Should have no candidates before pointer down");
 
     // Pointer down on Widget A
     router.route_input_event(
         &mut tree,
         FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(50.0, 50.0),
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pos:         Point::new(50.0, 50.0),
+            device:      PointerDevice::Mouse,
+            button:      PointerButton::Primary,
             click_count: 1,
         },
         Some(root),
@@ -245,23 +201,13 @@ fn candidates_registered_on_pointer_down() {
     );
 
     // Verify Widget A received the event
-    assert!(
-        !events_a.borrow().is_empty(),
-        "Widget A should have received the pointer down event"
-    );
+    assert!(!events_a.borrow().is_empty(), "Widget A should have received the pointer down event");
 
     // Verify candidate was registered
     let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(candidates.len(), 1, "Should have exactly 1 candidate");
-    assert_eq!(
-        candidates[0].widget_id, id_a,
-        "Candidate should be from Widget A"
-    );
-    assert_eq!(
-        candidates[0].kind,
-        GestureKind::Drag,
-        "Candidate should be Drag kind"
-    );
+    assert_eq!(candidates[0].widget_id, id_a, "Candidate should be from Widget A");
+    assert_eq!(candidates[0].kind, GestureKind::Drag, "Candidate should be Drag kind");
 }
 
 // ============================================================================
@@ -325,11 +271,11 @@ fn candidates_cleared_on_pointer_up() {
     router.route_input_event(
         &mut tree,
         FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(50.0, 50.0),
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pos:         Point::new(50.0, 50.0),
+            device:      PointerDevice::Mouse,
+            button:      PointerButton::Primary,
             click_count: 1,
         },
         Some(root),
@@ -339,22 +285,17 @@ fn candidates_cleared_on_pointer_up() {
         &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
-    assert!(
-        domain_state
-            .gesture_registry
-            .has_candidates(PointerId::MOUSE),
-        "Should have candidates after pointer down"
-    );
+    assert!(domain_state.gesture_registry.has_candidates(PointerId::MOUSE), "Should have candidates after pointer down");
 
     // 2. Pointer up - candidates should be cleared
     router.route_input_event(
         &mut tree,
         FusedInputEvent::PointerUp {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(50.0, 50.0),
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
+            time:      Instant::now(),
+            pos:       Point::new(50.0, 50.0),
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
         },
         Some(root),
         &mut text_engine,
@@ -363,12 +304,7 @@ fn candidates_cleared_on_pointer_up() {
         &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
-    assert!(
-        !domain_state
-            .gesture_registry
-            .has_candidates(PointerId::MOUSE),
-        "Candidates should be cleared after pointer up"
-    );
+    assert!(!domain_state.gesture_registry.has_candidates(PointerId::MOUSE), "Candidates should be cleared after pointer up");
 }
 
 // ============================================================================
@@ -422,11 +358,11 @@ fn registration_does_not_capture_pointer() {
     router.route_input_event(
         &mut tree,
         FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(50.0, 50.0),
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pos:         Point::new(50.0, 50.0),
+            device:      PointerDevice::Mouse,
+            button:      PointerButton::Primary,
             click_count: 1,
         },
         Some(root),
@@ -437,20 +373,10 @@ fn registration_does_not_capture_pointer() {
     );
 
     // Verify candidate was registered
-    assert!(
-        domain_state
-            .gesture_registry
-            .has_candidates(PointerId::MOUSE),
-        "Should have candidates after pointer down"
-    );
+    assert!(domain_state.gesture_registry.has_candidates(PointerId::MOUSE), "Should have candidates after pointer down");
 
     // Verify pointer is NOT captured (INV-GA2)
-    assert!(
-        !domain_state
-            .pointer_capture_manager
-            .is_captured(PointerId::MOUSE),
-        "Pointer should NOT be captured from registration alone"
-    );
+    assert!(!domain_state.pointer_capture_manager.is_captured(PointerId::MOUSE), "Pointer should NOT be captured from registration alone");
 
     // Clear events
     events_a.borrow_mut().clear();
@@ -461,11 +387,11 @@ fn registration_does_not_capture_pointer() {
         &mut tree,
         FusedInputEvent::PointerMove {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: Point::new(150.0, 50.0),
-            delta: (100.0, 0.0),
-            device: PointerDevice::Mouse,
-            buttons: halcyon::core::event::PointerButtonsState::default(),
+            time:      Instant::now(),
+            pos:       Point::new(150.0, 50.0),
+            delta:     (100.0, 0.0),
+            device:    PointerDevice::Mouse,
+            buttons:   halcyon::core::event::PointerButtonsState::default(),
         },
         Some(root),
         &mut text_engine,
@@ -477,14 +403,8 @@ fn registration_does_not_capture_pointer() {
     // Widget B should receive the move event (no capture blocking it)
     let b_events = events_b.borrow();
     let a_events = events_a.borrow();
-    assert!(
-        !b_events.is_empty(),
-        "Widget B should receive move event when pointer is not captured"
-    );
-    assert!(
-        a_events.is_empty(),
-        "Widget A should NOT receive move event (no capture)"
-    );
+    assert!(!b_events.is_empty(), "Widget B should receive move event when pointer is not captured");
+    assert!(a_events.is_empty(), "Widget A should NOT receive move event (no capture)");
 }
 
 // ============================================================================

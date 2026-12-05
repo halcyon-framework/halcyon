@@ -15,10 +15,7 @@ pub use area::{AreaPoint, AreaSeries, AreaStyle};
 pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
 pub use circle::{Circle, CircleSeries, CircleStyle};
-pub use depth::{
-    BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries,
-    DepthBarStyle, LevelClassification,
-};
+pub use depth::{BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries, DepthBarStyle, LevelClassification};
 pub use histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use line::{LinePoint, LineSeries, LineStyle};
 
@@ -35,14 +32,10 @@ pub enum SeriesData {
 pub enum BookUpdateKind {
     Bids(depth::BookSide),
     Asks(depth::BookSide),
-    Snapshot {
-        bids: depth::BookSide,
-        asks: depth::BookSide,
-    },
+    Snapshot { bids: depth::BookSide, asks: depth::BookSide },
 }
 
-use super::PlotColorScheme;
-use super::transform::Transform;
+use super::{PlotColorScheme, transform::Transform};
 
 /// SPEC-HAL-296 §7.2: Opt-in interaction capability for a Series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,9 +55,9 @@ pub enum SeriesInteraction {
 /// texture sizing. Distinct from RectF (logical pixels).
 #[derive(Debug, Clone, Copy)]
 pub struct PhysicalRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
+    pub x:      u32,
+    pub y:      u32,
+    pub width:  u32,
     pub height: u32,
 }
 
@@ -185,15 +178,7 @@ pub trait Series $($bounds)* {
     };
 }
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 declare_series!();
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    target_feature = "atomics"
-)))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 declare_series!(: Send + Sync);

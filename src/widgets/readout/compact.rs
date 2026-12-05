@@ -1,27 +1,24 @@
 //! HAL350 §6. One retained owner for each complete compact surface.
 #[cfg(test)]
 mod tests;
-use crate::core::{
-    appearance::{
-        AppearanceProblem, AppearanceStroke, ReadoutAppearance, ReadoutMetrics, ReadoutPaintValues,
-        ReadoutRegionPaint, component_paint_case,
+use crate::{
+    core::{
+        appearance::{AppearanceProblem, AppearanceStroke, ReadoutAppearance, ReadoutMetrics, ReadoutPaintValues, ReadoutRegionPaint, component_paint_case},
+        event::{CancellationReason, Event, EventPhase, KeyCode, PointerButton, PointerEventKind, PointerId},
+        icon::IconId,
+        layout::{Alignment, Constraints, LayoutResult, Padding},
+        math::{RectF, Size, snap_to_physical},
+        paint::{Color, RoundedCorners},
+        paragraph::TextStyle,
+        theme::Theme,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
     },
-    event::{
-        CancellationReason, Event, EventPhase, KeyCode, PointerButton, PointerEventKind, PointerId,
-    },
-    icon::IconId,
-    layout::{Alignment, Constraints, LayoutResult, Padding},
-    math::{RectF, Size, snap_to_physical},
-    paint::{Color, RoundedCorners},
-    paragraph::TextStyle,
-    theme::Theme,
-    widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-    widget_tree::NodeId,
+    engines::cell_source::Severity,
+    platform::font_manager::FontWeight,
+    utils::id::WidgetInternalId,
+    widgets::button::ButtonPointerActivation,
 };
-use crate::engines::cell_source::Severity;
-use crate::platform::font_manager::FontWeight;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::button::ButtonPointerActivation;
 
 pub struct StatusBadge {
     inner: CompactReadout,
@@ -95,21 +92,14 @@ macro_rules! compact_widget {
                     self.inner.paint_changed = true;
                 }
             }
-            pub fn try_with_appearance(
-                mut self,
-                appearance: ReadoutAppearance,
-            ) -> Result<Self, AppearanceProblem> {
+            pub fn try_with_appearance(mut self, appearance: ReadoutAppearance) -> Result<Self, AppearanceProblem> {
                 self.set_appearance(appearance)?;
                 Ok(self)
             }
-            pub fn set_appearance(
-                &mut self,
-                appearance: ReadoutAppearance,
-            ) -> Result<(), AppearanceProblem> {
+            pub fn set_appearance(&mut self, appearance: ReadoutAppearance) -> Result<(), AppearanceProblem> {
                 appearance.validate()?;
                 if self.inner.appearance.as_ref() != Some(&appearance) {
-                    self.inner.layout_changed |=
-                        self.inner.resolved_metrics != Some(appearance.metrics);
+                    self.inner.layout_changed |= self.inner.resolved_metrics != Some(appearance.metrics);
                     self.inner.appearance = Some(appearance);
                     self.inner.paint_changed = true;
                 }
@@ -135,10 +125,7 @@ macro_rules! compact_widget {
                 }
                 self.inner.paint_changed = true;
             }
-            pub(crate) fn observe_availability_key_boundary(
-                &mut self,
-                event: &crate::core::event::FusedInputEvent,
-            ) {
+            pub(crate) fn observe_availability_key_boundary(&mut self, event: &crate::core::event::FusedInputEvent) {
                 use crate::core::event::FusedInputEvent;
                 if matches!(
                     event,
@@ -181,12 +168,7 @@ macro_rules! compact_widget {
             fn id(&self) -> WidgetInternalId {
                 self.inner.id
             }
-            fn layout(
-                &mut self,
-                cx: &mut LayoutContext,
-                constraints: Constraints,
-                _: &[NodeId],
-            ) -> LayoutResult {
+            fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
                 self.inner.layout(cx, constraints)
             }
             fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
@@ -196,8 +178,7 @@ macro_rules! compact_widget {
                 if self.inner.appearance_metrics_pending
                     && let Some(theme) = cx.theme()
                 {
-                    self.inner.layout_changed |=
-                        self.inner.resolved_metrics != Some(self.inner.appearance(theme).metrics);
+                    self.inner.layout_changed |= self.inner.resolved_metrics != Some(self.inner.appearance(theme).metrics);
                     self.inner.appearance_metrics_pending = false;
                 }
                 if std::mem::take(&mut self.inner.layout_changed) {
@@ -207,12 +188,7 @@ macro_rules! compact_widget {
                     cx.invalidate_paint();
                 }
             }
-            fn handle_event(
-                &mut self,
-                cx: &mut EventContext,
-                event: &Event,
-                phase: EventPhase,
-            ) -> bool {
+            fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
                 self.inner.handle_event(cx, event, phase)
             }
             fn hit_testable(&self) -> bool {
@@ -234,10 +210,7 @@ macro_rules! compact_widget {
                 self.inner.interactive() && self.inner.pointer.owns(pointer)
             }
             fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-                if self.inner.interactive()
-                    && !self.inner.keyboard_retired
-                    && !self.inner.keyboard_pressed
-                {
+                if self.inner.interactive() && !self.inner.keyboard_retired && !self.inner.keyboard_pressed {
                     self.inner.keyboard_pressed = true;
                     cx.invalidate_paint();
                 }
@@ -246,12 +219,7 @@ macro_rules! compact_widget {
                 self.inner.cancel_activation();
                 cx.invalidate_paint();
             }
-            fn on_pointer_capture_cancel(
-                &mut self,
-                cx: &mut EventContext,
-                pointer: PointerId,
-                _: CancellationReason,
-            ) {
+            fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer: PointerId, _: CancellationReason) {
                 if self.inner.pointer.owns(pointer) {
                     self.inner.pointer.take();
                     cx.invalidate_paint();
@@ -279,25 +247,25 @@ compact_widget!(StatusBadge);
 compact_widget!(LabelValueReadout);
 
 struct CompactReadout {
-    id: WidgetInternalId,
-    label: Option<String>,
-    value: String,
-    label_icon: Option<IconId>,
-    value_icon: Option<IconId>,
-    severity: Severity,
-    appearance: Option<ReadoutAppearance>,
-    enabled: bool,
-    selected: bool,
-    hovered: bool,
-    pointer: ButtonPointerActivation,
-    keyboard_pressed: bool,
-    keyboard_retired: bool,
-    action: Option<Box<dyn FnMut()>>,
-    allocated: Size,
-    resolved_metrics: Option<ReadoutMetrics>,
+    id:                         WidgetInternalId,
+    label:                      Option<String>,
+    value:                      String,
+    label_icon:                 Option<IconId>,
+    value_icon:                 Option<IconId>,
+    severity:                   Severity,
+    appearance:                 Option<ReadoutAppearance>,
+    enabled:                    bool,
+    selected:                   bool,
+    hovered:                    bool,
+    pointer:                    ButtonPointerActivation,
+    keyboard_pressed:           bool,
+    keyboard_retired:           bool,
+    action:                     Option<Box<dyn FnMut()>>,
+    allocated:                  Size,
+    resolved_metrics:           Option<ReadoutMetrics>,
     appearance_metrics_pending: bool,
-    layout_changed: bool,
-    paint_changed: bool,
+    layout_changed:             bool,
+    paint_changed:              bool,
 }
 
 impl CompactReadout {
@@ -355,13 +323,7 @@ impl CompactReadout {
                 default_appearance(theme, self.severity)
             };
             if self.label.is_none() {
-                for p in [
-                    &mut a.resting,
-                    &mut a.hovered,
-                    &mut a.pressed,
-                    &mut a.disabled,
-                    &mut a.selected,
-                ] {
+                for p in [&mut a.resting, &mut a.hovered, &mut a.pressed, &mut a.disabled, &mut a.selected] {
                     p.value = p.label;
                     p.seam = None;
                 }
@@ -377,14 +339,7 @@ impl CompactReadout {
     }
     fn metrics(&self, cx: &mut LayoutContext, appearance: &ReadoutAppearance) -> (f32, f32, f32) {
         let m = appearance.metrics;
-        let region = |cx: &mut LayoutContext,
-                      text: &str,
-                      icon: Option<IconId>,
-                      padding: Padding,
-                      size,
-                      weight,
-                      icon_size: Option<f32>,
-                      fixed: Option<f32>| {
+        let region = |cx: &mut LayoutContext, text: &str, icon: Option<IconId>, padding: Padding, size, weight, icon_size: Option<f32>, fixed: Option<f32>| {
             let run = cx
                 .text_engine
                 .shape_styled(text, Some(&text_style(size, weight)), size)
@@ -416,37 +371,19 @@ impl CompactReadout {
             (0.0, 0.0, 0.0, 0.0)
         };
         let value = if self.value_present() {
-            region(
-                cx,
-                &self.value,
-                self.value_icon,
-                m.value_padding,
-                m.value_font_size,
-                m.value_weight,
-                m.value_icon_size,
-                m.value_width,
-            )
+            region(cx, &self.value, self.value_icon, m.value_padding, m.value_font_size, m.value_weight, m.value_icon_size, m.value_width)
         } else {
             (0.0, 0.0, 0.0, 0.0)
         };
-        let top = (if self.label_present() { m.label_padding.top } else { 0.0 })
-            .max(if self.value_present() { m.value_padding.top } else { 0.0 });
-        let bottom = (if self.label_present() { m.label_padding.bottom } else { 0.0 })
-            .max(if self.value_present() { m.value_padding.bottom } else { 0.0 });
+        let top = (if self.label_present() { m.label_padding.top } else { 0.0 }).max(if self.value_present() { m.value_padding.top } else { 0.0 });
+        let bottom = (if self.label_present() { m.label_padding.bottom } else { 0.0 }).max(if self.value_present() { m.value_padding.bottom } else { 0.0 });
         let text_height = label.2.max(value.2) + label.3.max(value.3) + top + bottom;
-        (
-            label.0,
-            value.0,
-            m.height.unwrap_or(20.0_f32.max(text_height).max(label.1.max(value.1))),
-        )
+        (label.0, value.0, m.height.unwrap_or(20.0_f32.max(text_height).max(label.1.max(value.1))))
     }
     fn layout(&mut self, cx: &mut LayoutContext, c: Constraints) -> LayoutResult {
         let appearance = self.appearance(cx.theme);
         let (label, value, height) = self.metrics(cx, &appearance);
-        let size = Size::new(
-            (label + value).max(c.min_width).min(c.max_width),
-            height.max(c.min_height).min(c.max_height),
-        );
+        let size = Size::new((label + value).max(c.min_width).min(c.max_width), height.max(c.min_height).min(c.max_height));
         self.layout_changed = false;
         self.allocated = size;
         self.resolved_metrics = Some(appearance.metrics);
@@ -462,12 +399,7 @@ impl CompactReadout {
             return false;
         }
         if let Event::Key(key) = event {
-            if !key.is_down
-                && matches!(
-                    key.key_code,
-                    KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')
-                )
-            {
+            if !key.is_down && matches!(key.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')) {
                 if std::mem::take(&mut self.keyboard_retired) {
                     return false;
                 }
@@ -487,13 +419,8 @@ impl CompactReadout {
             return false;
         };
         match p.kind {
-            PointerEventKind::Down
-            | PointerEventKind::DoubleClick
-            | PointerEventKind::TripleClick => {
-                if p.button != Some(PointerButton::Primary)
-                    || !self.contains(p.local_pos)
-                    || !self.pointer.begin(p.id)
-                {
+            PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
+                if p.button != Some(PointerButton::Primary) || !self.contains(p.local_pos) || !self.pointer.begin(p.id) {
                     return false;
                 }
                 cx.capture_pointer(PointerButton::Primary);
@@ -507,9 +434,7 @@ impl CompactReadout {
                 }
                 true
             }
-            PointerEventKind::Up
-                if p.button == Some(PointerButton::Primary) && self.pointer.owns(p.id) =>
-            {
+            PointerEventKind::Up if p.button == Some(PointerButton::Primary) && self.pointer.owns(p.id) => {
                 let eligible = self.pointer.take();
                 if eligible && self.contains(p.local_pos) {
                     if let Some(action) = &mut self.action {
@@ -527,30 +452,16 @@ impl CompactReadout {
             return;
         }
         let a = self.appearance(cx.theme);
-        let case = component_paint_case(
-            self.enabled,
-            self.pointer.is_eligible() || self.keyboard_pressed,
-            self.hovered,
-            self.selected,
-        );
+        let case = component_paint_case(self.enabled, self.pointer.is_eligible() || self.keyboard_pressed, self.hovered, self.selected);
         let p = a.paint(case);
         let m = a.metrics;
         let scale = cx.scale_factor;
         let x = snap_to_physical(rect.x, scale);
         let y = snap_to_physical(rect.y, scale);
-        let outer = RectF::new(
-            x,
-            y,
-            (snap_to_physical(rect.x + rect.width, scale) - x).max(0.0),
-            (snap_to_physical(rect.y + rect.height, scale) - y).max(0.0),
-        );
+        let outer = RectF::new(x, y, (snap_to_physical(rect.x + rect.width, scale) - x).max(0.0), (snap_to_physical(rect.y + rect.height, scale) - y).max(0.0));
         let label_run = cx
             .text_engine
-            .shape_styled(
-                self.label.as_deref().unwrap_or(""),
-                Some(&text_style(m.label_font_size, m.label_weight)),
-                m.label_font_size,
-            )
+            .shape_styled(self.label.as_deref().unwrap_or(""), Some(&text_style(m.label_font_size, m.label_weight)), m.label_font_size)
             .expect("UI-TYPOGRAPHY-INPUT: Readout label failed");
         let label_width = if self.label_present() {
             m.label_width.unwrap_or_else(|| {
@@ -562,60 +473,27 @@ impl CompactReadout {
         };
         let seam_x = snap_to_physical((outer.x + label_width).min(outer.x + outer.width), scale);
         let label = RectF::new(outer.x, outer.y, (seam_x - outer.x).max(0.0), outer.height);
-        let value = RectF::new(
-            seam_x,
-            outer.y,
-            (outer.x + outer.width - seam_x).max(0.0),
-            outer.height,
-        );
+        let value = RectF::new(seam_x, outer.y, (outer.x + outer.width - seam_x).max(0.0), outer.height);
         // Fractional scale can shorten a snapped fill by a physical pixel.
         // Fit the text in the completed logical allocation, using snapped
         // geometry only for the shared chrome and vertical placement.
         let text_label_width = label_width.min(rect.width);
         let label_content = RectF::new(rect.x, outer.y, text_label_width, outer.height);
-        let value_content = RectF::new(
-            rect.x + text_label_width, outer.y, rect.width - text_label_width, outer.height,
-        );
+        let value_content = RectF::new(rect.x + text_label_width, outer.y, rect.width - text_label_width, outer.height);
         let label_metrics = self.label_present().then(|| {
             cx.text_engine
-                .metrics_styled(
-                    Some(&text_style(m.label_font_size, m.label_weight)),
-                    m.label_font_size,
-                )
+                .metrics_styled(Some(&text_style(m.label_font_size, m.label_weight)), m.label_font_size)
                 .expect("UI-TYPOGRAPHY-INPUT: Readout label metrics failed")
         });
         let value_metrics = self.value_present().then(|| {
             cx.text_engine
-                .metrics_styled(
-                    Some(&text_style(m.value_font_size, m.value_weight)),
-                    m.value_font_size,
-                )
+                .metrics_styled(Some(&text_style(m.value_font_size, m.value_weight)), m.value_font_size)
                 .expect("UI-TYPOGRAPHY-INPUT: Readout value metrics failed")
         });
-        let baseline_ascent = label_metrics.map_or(0.0, |m| m.ascent)
-            .max(value_metrics.map_or(0.0, |m| m.ascent));
-        let baseline_descent = label_metrics.map_or(0.0, |m| m.descent)
-            .max(value_metrics.map_or(0.0, |m| m.descent));
-        let top = (if self.label_present() {
-            m.label_padding.top
-        } else {
-            0.0
-        })
-        .max(if self.value_present() {
-            m.value_padding.top
-        } else {
-            0.0
-        });
-        let bottom = (if self.label_present() {
-            m.label_padding.bottom
-        } else {
-            0.0
-        })
-        .max(if self.value_present() {
-            m.value_padding.bottom
-        } else {
-            0.0
-        });
+        let baseline_ascent = label_metrics.map_or(0.0, |m| m.ascent).max(value_metrics.map_or(0.0, |m| m.ascent));
+        let baseline_descent = label_metrics.map_or(0.0, |m| m.descent).max(value_metrics.map_or(0.0, |m| m.descent));
+        let top = (if self.label_present() { m.label_padding.top } else { 0.0 }).max(if self.value_present() { m.value_padding.top } else { 0.0 });
+        let bottom = (if self.label_present() { m.label_padding.bottom } else { 0.0 }).max(if self.value_present() { m.value_padding.bottom } else { 0.0 });
         let baseline = outer.y
             + top
             + crate::core::text_engine::compute_control_text_baseline_y(
@@ -624,33 +502,17 @@ impl CompactReadout {
                 baseline_descent,
                 cx.theme.typography.baseline_offset,
             );
-        cx.scene
-            .begin_clip(outer, Some(RoundedCorners::uniform(p.radius)));
+        cx.scene.begin_clip(outer, Some(RoundedCorners::uniform(p.radius)));
         if self.label_present() {
             cx.scene.push_rect(label, p.label.fill, 0, None);
         }
         if self.value_present() {
             cx.scene.push_rect(value, p.value.fill, 0, None);
         }
-        if let Some(stroke) = p
-            .seam
-            .filter(|_| self.label_present() && self.value_present())
-        {
-            let inset = p
-                .border
-                .map_or(0.0, |border| border.width)
-                .min(outer.height * 0.5);
-            cx.scene.push_rect(
-                RectF::new(
-                    seam_x,
-                    outer.y + inset,
-                    stroke.width,
-                    (outer.height - 2.0 * inset).max(0.0),
-                ),
-                stroke.color,
-                4,
-                None,
-            );
+        if let Some(stroke) = p.seam.filter(|_| self.label_present() && self.value_present()) {
+            let inset = p.border.map_or(0.0, |border| border.width).min(outer.height * 0.5);
+            cx.scene
+                .push_rect(RectF::new(seam_x, outer.y + inset, stroke.width, (outer.height - 2.0 * inset).max(0.0)), stroke.color, 4, None);
         }
         paint_region(
             cx,
@@ -680,28 +542,14 @@ impl CompactReadout {
         );
         cx.scene.end_clip();
         if let Some(s) = p.border {
-            cx.scene.push_border_rounded_rect(
-                outer,
-                s.color,
-                s.width,
-                RoundedCorners::uniform(p.radius),
-                4,
-                None,
-            );
+            cx.scene
+                .push_border_rounded_rect(outer, s.color, s.width, RoundedCorners::uniform(p.radius), 4, None);
         }
-        let cue = cx
-            .appearance_facts()
-            .map_or_else(|| cx.has_focus_cue(), |facts| facts.focus_cue_visible());
+        let cue = cx.appearance_facts().map_or_else(|| cx.has_focus_cue(), |facts| facts.focus_cue_visible());
         if self.interactive() && cue {
             if let Some(s) = a.focus {
-                cx.scene.push_border_rounded_rect(
-                    outer,
-                    s.color,
-                    s.width,
-                    RoundedCorners::uniform(p.radius),
-                    5,
-                    None,
-                );
+                cx.scene
+                    .push_border_rounded_rect(outer, s.color, s.width, RoundedCorners::uniform(p.radius), 5, None);
             }
         }
     }
@@ -734,21 +582,13 @@ fn paint_region(
     baseline: f32,
     color: Color,
 ) {
-    let inner = RectF::new(
-        rect.x + padding.left,
-        rect.y + padding.top,
-        (rect.width - padding.horizontal()).max(0.0),
-        (rect.height - padding.vertical()).max(0.0),
-    );
+    let inner =
+        RectF::new(rect.x + padding.left, rect.y + padding.top, (rect.width - padding.horizontal()).max(0.0), (rect.height - padding.vertical()).max(0.0));
     if inner.width <= 0.0 || inner.height <= 0.0 {
         return;
     }
     let icon_size = icon.map_or(0.0, |_| icon_size.unwrap_or(font_size));
-    let gap = if icon_size > 0.0 && !text.is_empty() {
-        4.0
-    } else {
-        0.0
-    };
+    let gap = if icon_size > 0.0 && !text.is_empty() { 4.0 } else { 0.0 };
     let available = (inner.width - icon_size - gap).max(0.0);
     let style = text_style(font_size, weight);
     let display = text;
@@ -759,10 +599,7 @@ fn paint_region(
     if run.width > available {
         let mut end = display.len();
         while end > 0 {
-            end = display[..end]
-                .char_indices()
-                .next_back()
-                .map_or(0, |(i, _)| i);
+            end = display[..end].char_indices().next_back().map_or(0, |(i, _)| i);
             let candidate = format!("{}...", &display[..end]);
             run = cx
                 .text_engine
@@ -788,23 +625,10 @@ fn paint_region(
     let x = inner.x + offset.max(0.0);
     cx.scene.begin_clip(inner, None);
     if let Some(def) = icon.and_then(|id| cx.icon_registry.get(id)) {
-        cx.scene.push_icon(
-            def,
-            x,
-            inner.y + ((inner.height - icon_size) * 0.5).max(0.0),
-            icon_size,
-            color,
-            3,
-        );
+        cx.scene
+            .push_icon(def, x, inner.y + ((inner.height - icon_size) * 0.5).max(0.0), icon_size, color, 3);
     }
-    cx.text_engine.draw(
-        &run,
-        x + icon_size + gap,
-        baseline - run.ascent,
-        color,
-        3,
-        cx.scene,
-    );
+    cx.text_engine.draw(&run, x + icon_size + gap, baseline - run.ascent, color, 3, cx.scene);
     cx.scene.end_clip();
 }
 
@@ -827,20 +651,12 @@ fn default_appearance(theme: &Theme, severity: Severity) -> ReadoutAppearance {
         Severity::Error => theme.colors.semantic.error,
     };
     let border = AppearanceStroke {
-        color: mix(
-            base,
-            semantic,
-            if severity == Severity::Neutral {
-                0.32
-            } else {
-                0.45
-            },
-        ),
+        color: mix(base, semantic, if severity == Severity::Neutral { 0.32 } else { 0.45 }),
         width: 1.0,
     };
     let resting = ReadoutPaintValues {
-        label: ReadoutRegionPaint {
-            fill: if severity == Severity::Neutral {
+        label:  ReadoutRegionPaint {
+            fill:    if severity == Severity::Neutral {
                 mix(base, semantic, if theme.is_dark() { 0.14 } else { 0.10 })
             } else {
                 mix(base, semantic, if theme.is_dark() { 0.18 } else { 0.38 })
@@ -848,41 +664,22 @@ fn default_appearance(theme: &Theme, severity: Severity) -> ReadoutAppearance {
             content: if severity == Severity::Neutral {
                 mix(primary, semantic, 0.38)
             } else {
-                crate::core::appearance::contrasted_color(
-                    semantic,
-                    mix(base, semantic, if theme.is_dark() { 0.18 } else { 0.38 }),
-                    theme.is_dark(),
-                )
+                crate::core::appearance::contrasted_color(semantic, mix(base, semantic, if theme.is_dark() { 0.18 } else { 0.38 }), theme.is_dark())
             },
         },
-        value: ReadoutRegionPaint {
-            fill: base,
+        value:  ReadoutRegionPaint {
+            fill:    base,
             content: primary,
         },
         radius: 4.0,
         border: Some(border),
-        seam: Some(border),
+        seam:   Some(border),
     };
     let mut hovered = resting;
-    hovered.label.fill = mix(
-        resting.label.fill,
-        if severity == Severity::Neutral {
-            primary
-        } else {
-            semantic
-        },
-        if severity == Severity::Neutral {
-            0.04
-        } else {
-            0.08
-        },
-    );
+    hovered.label.fill =
+        mix(resting.label.fill, if severity == Severity::Neutral { primary } else { semantic }, if severity == Severity::Neutral { 0.04 } else { 0.08 });
     if severity != Severity::Neutral {
-        hovered.label.content = crate::core::appearance::contrasted_color(
-            semantic,
-            hovered.label.fill,
-            theme.is_dark(),
-        );
+        hovered.label.content = crate::core::appearance::contrasted_color(semantic, hovered.label.fill, theme.is_dark());
     }
     hovered.value.fill = mix(base, primary, 0.03);
     let mut pressed = resting;
@@ -892,11 +689,7 @@ fn default_appearance(theme: &Theme, severity: Severity) -> ReadoutAppearance {
         mix(resting.label.fill, semantic, 0.18)
     };
     if severity != Severity::Neutral {
-        pressed.label.content = crate::core::appearance::contrasted_color(
-            semantic,
-            pressed.label.fill,
-            theme.is_dark(),
-        );
+        pressed.label.content = crate::core::appearance::contrasted_color(semantic, pressed.label.fill, theme.is_dark());
     }
     pressed.value.fill = mix(base, semantic, 0.08);
     let mut disabled = resting;
@@ -904,10 +697,7 @@ fn default_appearance(theme: &Theme, severity: Severity) -> ReadoutAppearance {
     disabled.label.content = theme.colors.typography.muted;
     disabled.value.content = theme.colors.typography.muted;
     let mut selected = resting;
-    selected.border = Some(AppearanceStroke {
-        color: semantic,
-        width: 1.0,
-    });
+    selected.border = Some(AppearanceStroke { color: semantic, width: 1.0 });
     selected.value.fill = mix(base, semantic, 0.12);
     let font_size = (theme.typography.font_size - 1.0).max(11.0);
     ReadoutAppearance {
@@ -939,11 +729,7 @@ fn default_split_appearance(theme: &Theme, severity: Severity) -> ReadoutAppeara
         Severity::Warning => theme.colors.semantic.warning,
         Severity::Error => theme.colors.semantic.error,
     };
-    let source = if severity == Severity::Neutral {
-        theme.colors.typography.primary
-    } else {
-        semantic
-    };
+    let source = if severity == Severity::Neutral { theme.colors.typography.primary } else { semantic };
     let label_fill = mix(base, secondary, if theme.is_dark() { 0.08 } else { 0.06 });
     let value_fill = mix(base, semantic, if theme.is_dark() { 0.16 } else { 0.24 });
     let border = AppearanceStroke {
@@ -951,17 +737,17 @@ fn default_split_appearance(theme: &Theme, severity: Severity) -> ReadoutAppeara
         width: 1.0,
     };
     let resting = ReadoutPaintValues {
-        label: ReadoutRegionPaint {
-            fill: label_fill,
+        label:  ReadoutRegionPaint {
+            fill:    label_fill,
             content: contrasted_color(secondary, label_fill, theme.is_dark()),
         },
-        value: ReadoutRegionPaint {
-            fill: value_fill,
+        value:  ReadoutRegionPaint {
+            fill:    value_fill,
             content: contrasted_color(source, value_fill, theme.is_dark()),
         },
         radius: 4.0,
         border: Some(border),
-        seam: Some(border),
+        seam:   Some(border),
     };
     let mut hovered = resting;
     hovered.value.fill = mix(value_fill, semantic, 0.08);
@@ -971,15 +757,12 @@ fn default_split_appearance(theme: &Theme, severity: Severity) -> ReadoutAppeara
     pressed.value.content = contrasted_color(source, pressed.value.fill, theme.is_dark());
     let mut disabled = resting;
     disabled.label = ReadoutRegionPaint {
-        fill: base,
+        fill:    base,
         content: theme.colors.typography.muted,
     };
     disabled.value = disabled.label;
     let mut selected = resting;
-    selected.border = Some(AppearanceStroke {
-        color: semantic,
-        width: 1.0,
-    });
+    selected.border = Some(AppearanceStroke { color: semantic, width: 1.0 });
     selected.value.fill = mix(base, semantic, 0.12);
     selected.value.content = contrasted_color(source, selected.value.fill, theme.is_dark());
     ReadoutAppearance {
@@ -1023,33 +806,13 @@ mod palette_tests {
                 (Severity::Error, theme.colors.semantic.error),
             ] {
                 let appearance = default_appearance(&theme, severity);
-                assert_eq!(
-                    appearance.resting.label.fill,
-                    mix(
-                        theme.colors.surfaces.base0,
-                        semantic,
-                        if theme.is_dark() { 0.18 } else { 0.38 }
-                    )
-                );
+                assert_eq!(appearance.resting.label.fill, mix(theme.colors.surfaces.base0, semantic, if theme.is_dark() { 0.18 } else { 0.38 }));
                 assert_eq!(appearance.resting.value.fill, theme.colors.surfaces.base0);
-                for paint in [
-                    appearance.resting,
-                    appearance.hovered,
-                    appearance.pressed,
-                    appearance.selected,
-                ] {
-                    assert!(
-                        crate::core::appearance::contrast_ratio(
-                            paint.label.content,
-                            paint.label.fill
-                        ) >= 4.5
-                    );
+                for paint in [appearance.resting, appearance.hovered, appearance.pressed, appearance.selected] {
+                    assert!(crate::core::appearance::contrast_ratio(paint.label.content, paint.label.fill) >= 4.5);
                 }
                 assert_eq!(appearance.disabled.label.fill, theme.colors.surfaces.base0);
-                assert_eq!(
-                    appearance.disabled.label.content,
-                    theme.colors.typography.muted
-                );
+                assert_eq!(appearance.disabled.label.content, theme.colors.typography.muted);
             }
         }
     }
@@ -1057,27 +820,15 @@ mod palette_tests {
     #[test]
     fn compact_readout_split_defaults_emphasize_natural_width_values_at_row_height() {
         for theme in [Theme::light(), Theme::dark()] {
-            for severity in [
-                Severity::Neutral,
-                Severity::Info,
-                Severity::Success,
-                Severity::Warning,
-                Severity::Error,
-            ] {
+            for severity in [Severity::Neutral, Severity::Info, Severity::Success, Severity::Warning, Severity::Error] {
                 let a = default_split_appearance(&theme, severity);
                 assert_eq!(a.metrics.height, Some(24.0));
                 assert_eq!(a.metrics.value_width, None);
                 assert_eq!(a.metrics.value_weight, FontWeight::SemiBold);
                 assert!(a.metrics.value_font_size > a.metrics.label_font_size);
                 for p in [a.resting, a.hovered, a.pressed, a.selected] {
-                    assert!(
-                        crate::core::appearance::contrast_ratio(p.label.content, p.label.fill)
-                            >= 4.5
-                    );
-                    assert!(
-                        crate::core::appearance::contrast_ratio(p.value.content, p.value.fill)
-                            >= 4.5
-                    );
+                    assert!(crate::core::appearance::contrast_ratio(p.label.content, p.label.fill) >= 4.5);
+                    assert!(crate::core::appearance::contrast_ratio(p.value.content, p.value.fill) >= 4.5);
                 }
             }
         }

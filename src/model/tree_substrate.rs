@@ -136,8 +136,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
             }
         }
         // Node must be reachable from roots AND expandable.
-        self.expanded
-            .retain(|&id| reachable.contains(&id) && adapter.has_children(id));
+        self.expanded.retain(|&id| reachable.contains(&id) && adapter.has_children(id));
 
         self.rebuild();
     }
@@ -182,10 +181,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
 
         while let Some((node, depth)) = stack.pop() {
             let idx = self.projection.len();
-            self.projection.push(ProjectedNode {
-                node_id: node,
-                depth,
-            });
+            self.projection.push(ProjectedNode { node_id: node, depth });
             self.row_index.insert(node, idx);
 
             if self.expanded.contains(&node) {

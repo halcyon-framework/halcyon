@@ -7,17 +7,17 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct BookLevel {
     /// Price (Y coordinate). Unique within a side.
-    pub price: f64,
+    pub price:          f64,
     /// Total quantity at this level.
-    pub quantity: f64,
+    pub quantity:       f64,
     /// Cumulative quantity from best price to this level.
-    pub cumulative: f64,
+    pub cumulative:     f64,
     /// Number of distinct orders resting at this level.
-    pub order_count: Option<u32>,
+    pub order_count:    Option<u32>,
     /// Consumer-assigned classification.
     pub classification: LevelClassification,
     /// Consumer-defined metadata lines (for tooltip/hover).
-    pub metadata: Vec<String>,
+    pub metadata:       Vec<String>,
 }
 
 /// Visual classification of a price level.

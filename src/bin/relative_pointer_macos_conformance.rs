@@ -4,17 +4,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [] => halcyon::platform::relative_pointer_macos_conformance::run(),
         #[cfg(debug_assertions)]
-        [mode] if mode == "--engine" => {
-            halcyon::platform::relative_pointer_macos_conformance::run_engine()
-        }
-        [mode, path] if mode == "--analyze" => {
-            halcyon::platform::relative_pointer_macos_conformance::reanalyze(std::path::Path::new(
-                path,
-            ))
-        }
-        _ => Err(
-            "use the default native capture, debug-only --engine, or --analyze <jsonl-path>".into(),
-        ),
+        [mode] if mode == "--engine" => halcyon::platform::relative_pointer_macos_conformance::run_engine(),
+        [mode, path] if mode == "--analyze" => halcyon::platform::relative_pointer_macos_conformance::reanalyze(std::path::Path::new(path)),
+        _ => Err("use the default native capture, debug-only --engine, or --analyze <jsonl-path>".into()),
     }
 }
 

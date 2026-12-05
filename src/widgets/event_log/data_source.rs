@@ -2,12 +2,11 @@
 
 use std::sync::Arc;
 
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
+use crate::widgets::tabular_view::{
+    column::ColumnId,
+    data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+    row::RowId,
 };
-use crate::widgets::tabular_view::row::RowId;
 
 use super::types::{EventLogEntry, EventLogLevel};
 
@@ -41,30 +40,30 @@ pub fn default_timestamp_formatter() -> TimestampFormatter {
 /// so that ListView can consume it. Maintains parallel `Vec<RowId>` for stable
 /// identity and a `ColumnId → ColumnRole` map populated after column creation.
 pub struct EventLogDataSource {
-    entries: Vec<EventLogEntry>,
-    row_ids: Vec<RowId>,
+    entries:             Vec<EventLogEntry>,
+    row_ids:             Vec<RowId>,
     /// RowId → entries index (kept in sync with entries).
-    row_index: std::collections::HashMap<RowId, usize>,
-    severity_column: Option<ColumnId>,
-    timestamp_column: Option<ColumnId>,
-    source_column: Option<ColumnId>,
-    message_column: Option<ColumnId>,
+    row_index:           std::collections::HashMap<RowId, usize>,
+    severity_column:     Option<ColumnId>,
+    timestamp_column:    Option<ColumnId>,
+    source_column:       Option<ColumnId>,
+    message_column:      Option<ColumnId>,
     timestamp_formatter: TimestampFormatter,
-    pending_events: Vec<DataInvalidationEvent>,
+    pending_events:      Vec<DataInvalidationEvent>,
 }
 
 impl EventLogDataSource {
     pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
-            row_ids: Vec::new(),
-            row_index: std::collections::HashMap::new(),
-            severity_column: None,
-            timestamp_column: None,
-            source_column: None,
-            message_column: None,
+            entries:             Vec::new(),
+            row_ids:             Vec::new(),
+            row_index:           std::collections::HashMap::new(),
+            severity_column:     None,
+            timestamp_column:    None,
+            source_column:       None,
+            message_column:      None,
             timestamp_formatter: default_timestamp_formatter(),
-            pending_events: Vec::new(),
+            pending_events:      Vec::new(),
         }
     }
 
@@ -74,13 +73,7 @@ impl EventLogDataSource {
     }
 
     /// Called by EventLog after creating columns to register the mapping.
-    pub(crate) fn set_columns(
-        &mut self,
-        severity: ColumnId,
-        timestamp: ColumnId,
-        source: ColumnId,
-        message: ColumnId,
-    ) {
+    pub(crate) fn set_columns(&mut self, severity: ColumnId, timestamp: ColumnId, source: ColumnId, message: ColumnId) {
         self.severity_column = Some(severity);
         self.timestamp_column = Some(timestamp);
         self.source_column = Some(source);
@@ -94,8 +87,7 @@ impl EventLogDataSource {
         self.entries.push(entry);
         self.row_ids.push(row_id);
         self.row_index.insert(row_id, idx);
-        self.pending_events
-            .push(DataInvalidationEvent::RowsAdded { rows: vec![row_id] });
+        self.pending_events.push(DataInvalidationEvent::RowsAdded { rows: vec![row_id] });
     }
 
     /// Clear all entries. Emits `BaseOrderReplaced`.
@@ -103,15 +95,12 @@ impl EventLogDataSource {
         self.entries.clear();
         self.row_ids.clear();
         self.row_index.clear();
-        self.pending_events
-            .push(DataInvalidationEvent::BaseOrderReplaced);
+        self.pending_events.push(DataInvalidationEvent::BaseOrderReplaced);
     }
 
     /// Read-only access to an entry by row id.
     pub fn get(&self, row_id: RowId) -> Option<&EventLogEntry> {
-        self.row_index
-            .get(&row_id)
-            .and_then(|&i| self.entries.get(i))
+        self.row_index.get(&row_id).and_then(|&i| self.entries.get(i))
     }
 
     /// Access the timestamp formatter (for structured copy).
@@ -162,17 +151,10 @@ impl DataSource for EventLogDataSource {
             return ValueState::Missing;
         };
         match self.column_role(column) {
-            Some(ColumnRole::Severity) => {
-                ValueState::Ready(CellValue::String(entry.level.tag().to_string()))
-            }
-            Some(ColumnRole::Timestamp) => ValueState::Ready(CellValue::String((self
-                .timestamp_formatter)(
-                entry.timestamp_ms,
-            ))),
+            Some(ColumnRole::Severity) => ValueState::Ready(CellValue::String(entry.level.tag().to_string())),
+            Some(ColumnRole::Timestamp) => ValueState::Ready(CellValue::String((self.timestamp_formatter)(entry.timestamp_ms))),
             Some(ColumnRole::Source) => ValueState::Ready(CellValue::String(entry.source.clone())),
-            Some(ColumnRole::Message) => {
-                ValueState::Ready(CellValue::String(entry.message.clone()))
-            }
+            Some(ColumnRole::Message) => ValueState::Ready(CellValue::String(entry.message.clone())),
             None => ValueState::Missing,
         }
     }
@@ -203,8 +185,7 @@ impl SeverityLookup for EventLogDataSource {
 // This lets ListView own the wrapper while EventLog and SeverityPainter hold
 // clones of the same Rc for push/clear and severity lookup respectively.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 /// Shared wrapper around `EventLogDataSource` implementing `DataSource`.
 ///
@@ -212,17 +193,14 @@ use std::rc::Rc;
 /// so that `row_ids(&self) -> &[RowId]` can return a borrow from self rather
 /// than from the inner RefCell.
 pub struct SharedEventLogSource {
-    pub inner: Rc<RefCell<EventLogDataSource>>,
+    pub inner:      Rc<RefCell<EventLogDataSource>>,
     cached_row_ids: Vec<RowId>,
 }
 
 impl SharedEventLogSource {
     pub fn new(inner: Rc<RefCell<EventLogDataSource>>) -> Self {
         let cached_row_ids = inner.borrow().row_ids().to_vec();
-        Self {
-            inner,
-            cached_row_ids,
-        }
+        Self { inner, cached_row_ids }
     }
 }
 

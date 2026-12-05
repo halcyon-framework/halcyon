@@ -15,32 +15,36 @@
 // INV-226-D4: Deterministic — same inputs → same output
 // INV-226-D5: Allocation discipline — no per-frame allocations
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::tooltip::TooltipPayload;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size, snap_to_physical},
+        paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::tooltip::TooltipPayload,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+};
 
 pub(crate) const TOOLTIP_PADDING_X: f32 = 8.0;
 pub(crate) const TOOLTIP_PADDING_Y: f32 = 4.0;
 pub(crate) const TOOLTIP_BORDER_WIDTH: f32 = 1.0;
 
 pub struct TooltipSurface {
-    id: WidgetInternalId,
+    id:      WidgetInternalId,
     visible: bool,
-    anchor: Point,
+    anchor:  Point,
     payload: Option<TooltipPayload>,
 }
 
 impl TooltipSurface {
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
+            id:      WidgetInternalId::new(),
             visible: false,
-            anchor: Point::zero(),
+            anchor:  Point::zero(),
             payload: None,
         }
     }
@@ -77,9 +81,9 @@ impl TooltipSurface {
         let tooltip_height = run.height + TOOLTIP_PADDING_Y * 2.0;
 
         let tooltip_rect = RectF {
-            x: anchor.x,
-            y: anchor.y,
-            width: tooltip_width,
+            x:      anchor.x,
+            y:      anchor.y,
+            width:  tooltip_width,
             height: tooltip_height,
         };
 
@@ -89,51 +93,37 @@ impl TooltipSurface {
             let scale = cx.scale_factor;
             let x = snap_to_physical(tooltip_rect.x, scale);
             let y = snap_to_physical(tooltip_rect.y, scale);
-            RectF::new(
-                x, y, snap_to_physical(tooltip_rect.right(), scale) - x,
-                snap_to_physical(tooltip_rect.bottom(), scale) - y,
-            )
+            RectF::new(x, y, snap_to_physical(tooltip_rect.right(), scale) - x, snap_to_physical(tooltip_rect.bottom(), scale) - y)
         } else {
             tooltip_rect
         };
         let extent = bounds.width.min(bounds.height);
         let radius = if recipe.is_some() { 4.0_f32.min(extent * 0.5) } else { 0.0 };
-        cx.scene.push_shadow(
-            bounds,
-            radius,
-            ShadowMode::Drop,
-            (0.0, offset_y),
-            0.0,
-            blur,
-            Color::from_srgb(0.0, 0.0, 0.0, alpha),
-            LAYER_OVERLAY,
-            None,
-        );
+        cx.scene
+            .push_shadow(bounds, radius, ShadowMode::Drop, (0.0, offset_y), 0.0, blur, Color::from_srgb(0.0, 0.0, 0.0, alpha), LAYER_OVERLAY, None);
         let (text_layer, backgrounds) = if let Some(recipe) = recipe {
-            cx.scene.push_rounded_rect(
-                bounds, recipe.edge, RoundedCorners::uniform(radius), LAYER_OVERLAY + 1, None,
-            );
+            cx.scene
+                .push_rounded_rect(bounds, recipe.edge, RoundedCorners::uniform(radius), LAYER_OVERLAY + 1, None);
             for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
                 let inset = cx.one_px() * (index as f32 + 1.0);
                 if extent > 2.0 * inset {
-                    cx.scene.push_gradient_rect(
-                        bounds.expand(-inset), (radius - inset).max(0.0),
-                        gradient, LAYER_OVERLAY + 2 + index as u32, None,
-                    );
+                    cx.scene
+                        .push_gradient_rect(bounds.expand(-inset), (radius - inset).max(0.0), gradient, LAYER_OVERLAY + 2 + index as u32, None);
                 }
             }
             (LAYER_OVERLAY + 4, Vec::new())
         } else {
-            cx.scene.push_border_rect(
-                tooltip_rect, border_color, TOOLTIP_BORDER_WIDTH, LAYER_OVERLAY, None,
-            );
-            (LAYER_OVERLAY + 1, vec![TextBackgroundSpan {
-                x_offset: -TOOLTIP_PADDING_X,
-                y_offset: -TOOLTIP_PADDING_Y,
-                width: tooltip_width,
-                height: tooltip_height,
-                color: bg_color,
-            }])
+            cx.scene.push_border_rect(tooltip_rect, border_color, TOOLTIP_BORDER_WIDTH, LAYER_OVERLAY, None);
+            (
+                LAYER_OVERLAY + 1,
+                vec![TextBackgroundSpan {
+                    x_offset: -TOOLTIP_PADDING_X,
+                    y_offset: -TOOLTIP_PADDING_Y,
+                    width:    tooltip_width,
+                    height:   tooltip_height,
+                    color:    bg_color,
+                }],
+            )
         };
         cx.scene.push_text_with_backgrounds(
             &run,
@@ -158,12 +148,7 @@ impl WidgetDowncast for TooltipSurface {
 
 impl Widget for TooltipSurface {
     // INV-226-D1: Zero-size layout — no layout participation, no reflow.
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(0.0, 0.0))
     }
 
@@ -173,7 +158,9 @@ impl Widget for TooltipSurface {
     // INV-226-D1, D2, D3: Overlay-only rendering at explicit anchor.
     // No OverlayHitRegion registered (INV-226-C1: non-interactive).
     fn paint_overlay(&self, cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {
-        if self.visible && let Some(payload) = &self.payload {
+        if self.visible
+            && let Some(payload) = &self.payload
+        {
             Self::paint_standalone(cx, self.anchor, payload);
         }
     }

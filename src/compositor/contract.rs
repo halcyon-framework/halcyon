@@ -27,8 +27,7 @@
 //! let snapshot: SurfaceStackSnapshot<BaseContract> = compositor.snapshot();
 //! ```
 
-use std::marker::PhantomData;
-use std::num::NonZeroU64;
+use std::{marker::PhantomData, num::NonZeroU64};
 
 // ============================================================================
 // SceneKey — Explicit, Non-Zero Surface Identifier
@@ -246,9 +245,7 @@ impl<P: Contract> Contracted<P> {
     /// Create a new contract marker.
     #[inline]
     pub const fn new() -> Self {
-        Self {
-            _marker: PhantomData,
-        }
+        Self { _marker: PhantomData }
     }
 
     /// Get the contract name.
@@ -328,10 +325,7 @@ mod tests {
         }
 
         // MultiSurfaceContract implements Contract
-        assert_eq!(
-            requires_contract::<MultiSurfaceContract>(),
-            "multi-surface-contract"
-        );
+        assert_eq!(requires_contract::<MultiSurfaceContract>(), "multi-surface-contract");
     }
 
     /// Guard: MultiSurfaceContract has correct MAX_SURFACES.
@@ -364,10 +358,7 @@ mod tests {
             P::NAME
         }
 
-        assert_eq!(
-            requires_multi_surface::<MultiSurfaceContract>(),
-            "multi-surface-contract"
-        );
+        assert_eq!(requires_multi_surface::<MultiSurfaceContract>(), "multi-surface-contract");
 
         // The following would fail to compile (BaseContract doesn't implement AssertMultiSurfaceContract):
         // requires_multi_surface::<BaseContract>();

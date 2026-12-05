@@ -9,8 +9,7 @@
 #![allow(non_snake_case, unused_variables)]
 
 use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, move_down, move_down_select, move_left_collapse,
-    move_right_collapse, move_up, move_up_select,
+    ClusterBoundary, Selection, TextCursor, move_down, move_down_select, move_left_collapse, move_right_collapse, move_up, move_up_select,
 };
 
 // ============================================================================
@@ -59,17 +58,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -96,11 +95,7 @@ fn move_up_changes_line_not_just_bytes_SPEC_107_4_1() {
 
     // Should land on line 1, not just move back a few bytes
     // 'H' is at x=10.0 (second char), so should land on 'E' at byte 5
-    assert!(
-        cursor.pos >= 4 && cursor.pos <= 7,
-        "move_up must land on line 1 (bytes 4-7), got {}",
-        cursor.pos
-    );
+    assert!(cursor.pos >= 4 && cursor.pos <= 7, "move_up must land on line 1 (bytes 4-7), got {}", cursor.pos);
 }
 
 #[test]
@@ -117,11 +112,7 @@ fn move_down_changes_line_not_just_bytes_SPEC_107_4_1() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Should land on line 1, not just move forward a few bytes
-    assert!(
-        cursor.pos >= 4 && cursor.pos <= 7,
-        "move_down must land on line 1 (bytes 4-7), got {}",
-        cursor.pos
-    );
+    assert!(cursor.pos >= 4 && cursor.pos <= 7, "move_down must land on line 1 (bytes 4-7), got {}", cursor.pos);
 }
 
 // ============================================================================
@@ -143,10 +134,7 @@ fn preferred_column_captured_on_first_vertical_move_SPEC_107_4_2() {
     // First vertical move should capture preferred_x
     move_down(&mut cursor, &mut selection, &boundaries);
 
-    assert!(
-        cursor.preferred_x.is_some(),
-        "preferred_x must be set after first vertical move"
-    );
+    assert!(cursor.preferred_x.is_some(), "preferred_x must be set after first vertical move");
 }
 
 #[test]
@@ -173,10 +161,7 @@ fn preferred_column_preserved_across_consecutive_vertical_moves_SPEC_107_4_2() {
     move_down(&mut cursor, &mut selection, &boundaries);
     let preferred_after_second = cursor.preferred_x;
 
-    assert_eq!(
-        preferred_after_first, preferred_after_second,
-        "preferred_x must be preserved across consecutive vertical moves"
-    );
+    assert_eq!(preferred_after_first, preferred_after_second, "preferred_x must be preserved across consecutive vertical moves");
 }
 
 #[test]
@@ -191,18 +176,12 @@ fn preferred_column_cleared_on_horizontal_move_SPEC_107_4_2() {
     let mut selection = Selection::at(5);
 
     move_up(&mut cursor, &mut selection, &boundaries);
-    assert!(
-        cursor.preferred_x.is_some(),
-        "preferred_x should be set after vertical move"
-    );
+    assert!(cursor.preferred_x.is_some(), "preferred_x should be set after vertical move");
 
     // Horizontal move should clear preferred_x
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
-    assert!(
-        cursor.preferred_x.is_none(),
-        "preferred_x must be cleared after horizontal move"
-    );
+    assert!(cursor.preferred_x.is_none(), "preferred_x must be cleared after horizontal move");
 }
 
 #[test]
@@ -222,10 +201,7 @@ fn horizontal_move_left_clears_preferred_column_SPEC_107_4_2() {
     // Left should clear it
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
-    assert!(
-        cursor.preferred_x.is_none(),
-        "preferred_x must be cleared after move_left"
-    );
+    assert!(cursor.preferred_x.is_none(), "preferred_x must be cleared after move_left");
 }
 
 // ============================================================================
@@ -246,10 +222,7 @@ fn move_up_on_first_line_clamps_to_start_SPEC_107_4_3() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Should clamp to start of line 0 (byte 0)
-    assert_eq!(
-        cursor.pos, 0,
-        "move_up on first line must move to line start"
-    );
+    assert_eq!(cursor.pos, 0, "move_up on first line must move to line start");
 }
 
 #[test]
@@ -266,10 +239,7 @@ fn move_down_on_last_line_is_noop_SPEC_107_4_3() {
     let old_pos = cursor.pos;
     move_down(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, old_pos,
-        "move_down on last line must not change position"
-    );
+    assert_eq!(cursor.pos, old_pos, "move_down on last line must not change position");
 }
 
 #[test]
@@ -301,10 +271,7 @@ fn move_down_at_document_end_is_noop_SPEC_107_4_3() {
     let old_pos = cursor.pos;
     move_down(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, old_pos,
-        "move_down at document end must not change position"
-    );
+    assert_eq!(cursor.pos, old_pos, "move_down at document end must not change position");
 }
 
 // ============================================================================
@@ -326,10 +293,7 @@ fn move_up_collapses_selection_SPEC_107_4_4() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     assert!(selection.is_empty(), "move_up must collapse selection");
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "selection.anchor must equal cursor after collapse"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "selection.anchor must equal cursor after collapse");
 }
 
 #[test]
@@ -362,22 +326,13 @@ fn move_up_select_extends_selection_SPEC_107_4_4() {
     move_up_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor should be at original position (9)
-    assert_eq!(
-        selection.anchor, 9,
-        "move_up_select must preserve anchor at original position"
-    );
+    assert_eq!(selection.anchor, 9, "move_up_select must preserve anchor at original position");
 
     // Head should follow cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "move_up_select: head must follow cursor"
-    );
+    assert_eq!(selection.head, cursor.pos, "move_up_select: head must follow cursor");
 
     // Selection should be non-empty
-    assert!(
-        !selection.is_empty(),
-        "Selection must be non-empty after move_up_select"
-    );
+    assert!(!selection.is_empty(), "Selection must be non-empty after move_up_select");
 }
 
 #[test]
@@ -393,22 +348,13 @@ fn move_down_select_extends_selection_SPEC_107_4_4() {
     move_down_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor should be at original position (1)
-    assert_eq!(
-        selection.anchor, 1,
-        "move_down_select must preserve anchor at original position"
-    );
+    assert_eq!(selection.anchor, 1, "move_down_select must preserve anchor at original position");
 
     // Head should follow cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "move_down_select: head must follow cursor"
-    );
+    assert_eq!(selection.head, cursor.pos, "move_down_select: head must follow cursor");
 
     // Selection should be non-empty
-    assert!(
-        !selection.is_empty(),
-        "Selection must be non-empty after move_down_select"
-    );
+    assert!(!selection.is_empty(), "Selection must be non-empty after move_down_select");
 }
 
 #[test]
@@ -426,10 +372,7 @@ fn move_up_select_preserves_anchor_through_multiple_moves_SPEC_107_4_4() {
 
     move_up_select(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        selection.anchor, anchor_after_first,
-        "Anchor must remain fixed through multiple move_up_select"
-    );
+    assert_eq!(selection.anchor, anchor_after_first, "Anchor must remain fixed through multiple move_up_select");
 }
 
 // ============================================================================
@@ -449,11 +392,7 @@ fn cursor_lands_on_valid_boundary_after_move_up_SPEC_107_4_5() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     let is_valid_boundary = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-    assert!(
-        is_valid_boundary,
-        "cursor.pos {} must be a valid boundary after move_up",
-        cursor.pos
-    );
+    assert!(is_valid_boundary, "cursor.pos {} must be a valid boundary after move_up", cursor.pos);
 }
 
 #[test]
@@ -469,11 +408,7 @@ fn cursor_lands_on_valid_boundary_after_move_down_SPEC_107_4_5() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     let is_valid_boundary = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-    assert!(
-        is_valid_boundary,
-        "cursor.pos {} must be a valid boundary after move_down",
-        cursor.pos
-    );
+    assert!(is_valid_boundary, "cursor.pos {} must be a valid boundary after move_down", cursor.pos);
 }
 
 #[test]
@@ -490,11 +425,7 @@ fn cursor_lands_on_valid_boundary_through_full_vertical_traversal_SPEC_107_4_5()
     // Move up through all lines
     for _ in 0..4 {
         let is_valid = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-        assert!(
-            is_valid,
-            "Every cursor position must be valid boundary during vertical traversal. pos={}",
-            cursor.pos
-        );
+        assert!(is_valid, "Every cursor position must be valid boundary during vertical traversal. pos={}", cursor.pos);
         move_up(&mut cursor, &mut selection, &boundaries);
     }
 }
@@ -552,11 +483,7 @@ fn move_up_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
     // Move up through all lines
     for _ in 0..3 {
         move_up(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_up",
-            cursor.pos
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_up", cursor.pos);
     }
 }
 
@@ -574,11 +501,7 @@ fn move_down_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
     // Move down through all lines
     for _ in 0..3 {
         move_down(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_down",
-            cursor.pos
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_down", cursor.pos);
     }
 }
 
@@ -595,11 +518,7 @@ fn move_up_select_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
 
     for _ in 0..3 {
         move_up_select(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_up_select",
-            cursor.pos
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_up_select", cursor.pos);
     }
 }
 
@@ -615,11 +534,7 @@ fn move_down_select_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
 
     for _ in 0..3 {
         move_down_select(&mut cursor, &mut selection, &boundaries);
-        assert!(
-            text.is_char_boundary(cursor.pos),
-            "cursor.pos {} must be char boundary after move_down_select",
-            cursor.pos
-        );
+        assert!(text.is_char_boundary(cursor.pos), "cursor.pos {} must be char boundary after move_down_select", cursor.pos);
     }
 }
 
@@ -652,10 +567,7 @@ fn move_down_on_empty_boundaries_is_noop_SPEC_107_4_7() {
 
     move_down(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, 0,
-        "move_down with empty boundaries must be no-op"
-    );
+    assert_eq!(cursor.pos, 0, "move_down with empty boundaries must be no-op");
 }
 
 #[test]
@@ -686,10 +598,7 @@ fn single_line_move_down_is_noop_SPEC_107_4_7() {
     let old_pos = cursor.pos;
     move_down(&mut cursor, &mut selection, &boundaries);
 
-    assert_eq!(
-        cursor.pos, old_pos,
-        "move_down on single line must not change position"
-    );
+    assert_eq!(cursor.pos, old_pos, "move_down on single line must not change position");
 }
 
 // ============================================================================
@@ -717,22 +626,11 @@ fn cursor_down_preserves_horizontal_intent_SPEC_107_7_2() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Should land at 'H' on line 1 (byte 8, x=20.0 - same horizontal position)
-    assert_eq!(
-        cursor.pos, 8,
-        "SPEC-HAL-107 §7.2: Down must land at same X position. Expected 8 ('H'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 8, "SPEC-HAL-107 §7.2: Down must land at same X position. Expected 8 ('H'), got {}", cursor.pos);
 
     // preferred_x should be set
-    assert!(
-        cursor.preferred_x.is_some(),
-        "preferred_x must be set after vertical move"
-    );
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        20.0,
-        "preferred_x must match original X position"
-    );
+    assert!(cursor.preferred_x.is_some(), "preferred_x must be set after vertical move");
+    assert_eq!(cursor.preferred_x.unwrap(), 20.0, "preferred_x must match original X position");
 }
 
 #[test]
@@ -757,22 +655,11 @@ fn cursor_up_preserves_horizontal_intent_SPEC_107_7_2() {
 
     // Should land at 'I' on line 1 (byte 9, x=30.0 - same horizontal position)
     // Line 1: F(6,x=0) G(7,x=10) H(8,x=20) I(9,x=30) J(10,x=40)
-    assert_eq!(
-        cursor.pos, 9,
-        "SPEC-HAL-107 §7.2: Up must land at same X position. Expected 9 ('I'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 9, "SPEC-HAL-107 §7.2: Up must land at same X position. Expected 9 ('I'), got {}", cursor.pos);
 
     // preferred_x should be preserved
-    assert!(
-        cursor.preferred_x.is_some(),
-        "preferred_x must be set after vertical move"
-    );
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        30.0,
-        "preferred_x must match original X position"
-    );
+    assert!(cursor.preferred_x.is_some(), "preferred_x must be set after vertical move");
+    assert_eq!(cursor.preferred_x.unwrap(), 30.0, "preferred_x must match original X position");
 }
 
 #[test]
@@ -798,29 +685,17 @@ fn cursor_down_clamps_to_line_end_if_shorter_SPEC_107_7_2() {
     // Line 1 is only "IJ\n", so cursor should clamp to end of content
     // 'J' is at byte 10, \n is at byte 11
     // Expected: land at 'J' (byte 10) or newline boundary (byte 11)
-    assert!(
-        cursor.pos >= 9 && cursor.pos <= 11,
-        "SPEC-HAL-107 §7.2: Down to shorter line must clamp to line end. Expected 9-11, got {}",
-        cursor.pos
-    );
+    assert!(cursor.pos >= 9 && cursor.pos <= 11, "SPEC-HAL-107 §7.2: Down to shorter line must clamp to line end. Expected 9-11, got {}", cursor.pos);
 
     // preferred_x must be PRESERVED at original value (50.0), not overwritten
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        50.0,
-        "SPEC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), 50.0, "SPEC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line");
 
     // Move down again to line 2 (long line) - should return to original X
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Should land at 'P' on line 2 (x=50.0)
     // Line 2 starts at byte 12: K(12) L(13) M(14) N(15) O(16) P(17) Q(18) R(19)
-    assert_eq!(
-        cursor.pos, 17,
-        "SPEC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 17 ('P'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 17, "SPEC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 17 ('P'), got {}", cursor.pos);
 }
 
 #[test]
@@ -844,28 +719,16 @@ fn cursor_up_clamps_to_line_end_if_shorter_SPEC_107_7_2() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Should clamp to end of line 1
-    assert!(
-        cursor.pos >= 9 && cursor.pos <= 11,
-        "SPEC-HAL-107 §7.2: Up to shorter line must clamp to line end. Expected 9-11, got {}",
-        cursor.pos
-    );
+    assert!(cursor.pos >= 9 && cursor.pos <= 11, "SPEC-HAL-107 §7.2: Up to shorter line must clamp to line end. Expected 9-11, got {}", cursor.pos);
 
     // preferred_x must be preserved
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        50.0,
-        "SPEC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), 50.0, "SPEC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line");
 
     // Move up again to line 0 (long line)
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Should land at 'F' on line 0 (byte 5, x=50.0)
-    assert_eq!(
-        cursor.pos, 5,
-        "SPEC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 5 ('F'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 5, "SPEC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 5 ('F'), got {}", cursor.pos);
 }
 
 #[test]
@@ -901,11 +764,7 @@ fn cursor_vertical_movement_ignores_previous_line_width_SPEC_107_7_2() {
     );
 
     // Verify preferred_x is still 70.0
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        70.0,
-        "preferred_x must remain at original intent (70.0)"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), 70.0, "preferred_x must remain at original intent (70.0)");
 }
 
 // ============================================================================
@@ -933,18 +792,10 @@ fn cursor_down_into_empty_line_lands_at_start_SPEC_107_7_3() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Should land at line 1 start (the \n at byte 6)
-    assert_eq!(
-        cursor.pos, 6,
-        "SPEC-HAL-107 §7.3: Down into empty line must land at line start. Expected 6, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 6, "SPEC-HAL-107 §7.3: Down into empty line must land at line start. Expected 6, got {}", cursor.pos);
 
     // preferred_x must be preserved (20.0 from 'C')
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        20.0,
-        "SPEC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), 20.0, "SPEC-HAL-107 §7.3: preferred_x must be preserved when entering empty line");
 }
 
 #[test]
@@ -968,18 +819,10 @@ fn cursor_up_into_empty_line_lands_at_start_SPEC_107_7_3() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Should land at line 1 start (the \n at byte 6)
-    assert_eq!(
-        cursor.pos, 6,
-        "SPEC-HAL-107 §7.3: Up into empty line must land at line start. Expected 6, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 6, "SPEC-HAL-107 §7.3: Up into empty line must land at line start. Expected 6, got {}", cursor.pos);
 
     // preferred_x must be preserved (20.0 from 'H')
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        20.0,
-        "SPEC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), 20.0, "SPEC-HAL-107 §7.3: preferred_x must be preserved when entering empty line");
 }
 
 #[test]
@@ -1003,38 +846,18 @@ fn cursor_down_across_consecutive_empty_lines_SPEC_107_7_3() {
 
     // Move down - should land on line 1 (empty)
     move_down(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 4,
-        "First down: expected line 1 (byte 4), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 4, "First down: expected line 1 (byte 4), got {}", cursor.pos);
     let px = cursor.preferred_x.unwrap();
 
     // Move down - should land on line 2 (empty)
     move_down(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 5,
-        "Second down: expected line 2 (byte 5), got {}",
-        cursor.pos
-    );
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        px,
-        "preferred_x must not change"
-    );
+    assert_eq!(cursor.pos, 5, "Second down: expected line 2 (byte 5), got {}", cursor.pos);
+    assert_eq!(cursor.preferred_x.unwrap(), px, "preferred_x must not change");
 
     // Move down - should land on line 3 (empty)
     move_down(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 6,
-        "Third down: expected line 3 (byte 6), got {}",
-        cursor.pos
-    );
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        px,
-        "preferred_x must not change"
-    );
+    assert_eq!(cursor.pos, 6, "Third down: expected line 3 (byte 6), got {}", cursor.pos);
+    assert_eq!(cursor.preferred_x.unwrap(), px, "preferred_x must not change");
 }
 
 #[test]
@@ -1058,38 +881,18 @@ fn cursor_up_across_consecutive_empty_lines_SPEC_107_7_3() {
 
     // Move up - should land on line 3 (empty)
     move_up(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 6,
-        "First up: expected line 3 (byte 6), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 6, "First up: expected line 3 (byte 6), got {}", cursor.pos);
     let px = cursor.preferred_x.unwrap();
 
     // Move up - should land on line 2 (empty)
     move_up(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 5,
-        "Second up: expected line 2 (byte 5), got {}",
-        cursor.pos
-    );
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        px,
-        "preferred_x must not change"
-    );
+    assert_eq!(cursor.pos, 5, "Second up: expected line 2 (byte 5), got {}", cursor.pos);
+    assert_eq!(cursor.preferred_x.unwrap(), px, "preferred_x must not change");
 
     // Move up - should land on line 1 (empty)
     move_up(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.pos, 4,
-        "Third up: expected line 1 (byte 4), got {}",
-        cursor.pos
-    );
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        px,
-        "preferred_x must not change"
-    );
+    assert_eq!(cursor.pos, 4, "Third up: expected line 1 (byte 4), got {}", cursor.pos);
+    assert_eq!(cursor.preferred_x.unwrap(), px, "preferred_x must not change");
 }
 
 #[test]
@@ -1118,11 +921,7 @@ fn cursor_empty_to_nonempty_reprojects_preferred_x_SPEC_107_7_3() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Line 2: I(10,x=0) J(11,x=10) K(12,x=20) L(13,x=30) M(14,x=40) N(15,x=50)
-    assert_eq!(
-        cursor.pos, 15,
-        "SPEC-HAL-107 §7.3: Must reproject preferred_x from empty line. Expected 15 ('N'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 15, "SPEC-HAL-107 §7.3: Must reproject preferred_x from empty line. Expected 15 ('N'), got {}", cursor.pos);
 }
 
 #[test]
@@ -1152,18 +951,10 @@ fn cursor_nonempty_empty_nonempty_preserves_intent_SPEC_107_7_3() {
     // Should land at x=70 on line 3
     // Line 3 starts at byte 13: K(13) L(14) M(15) N(16) O(17) P(18) Q(19) R(20) S(21) T(22)
     // x=70 corresponds to 'R' at byte 20
-    assert_eq!(
-        cursor.pos, 20,
-        "SPEC-HAL-107 §7.3: After empty lines, must use original preferred_x. Expected 20 ('R'), got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 20, "SPEC-HAL-107 §7.3: After empty lines, must use original preferred_x. Expected 20 ('R'), got {}", cursor.pos);
 
     // preferred_x must still be 70.0
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        70.0,
-        "preferred_x must remain at original intent through empty lines"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), 70.0, "preferred_x must remain at original intent through empty lines");
 }
 
 // ============================================================================
@@ -1217,17 +1008,10 @@ fn cursor_down_at_bottom_is_noop_preserves_preferred_x_SPEC_107_7_4() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Position should not change (noop)
-    assert_eq!(
-        cursor.pos, pos_before,
-        "SPEC-HAL-107 §7.4: move_down at bottom must be noop. Expected {}, got {}",
-        pos_before, cursor.pos
-    );
+    assert_eq!(cursor.pos, pos_before, "SPEC-HAL-107 §7.4: move_down at bottom must be noop. Expected {}, got {}", pos_before, cursor.pos);
 
     // preferred_x must not change
-    assert_eq!(
-        cursor.preferred_x, px_before,
-        "SPEC-HAL-107 §7.4: preferred_x must not change at bottom boundary"
-    );
+    assert_eq!(cursor.preferred_x, px_before, "SPEC-HAL-107 §7.4: preferred_x must not change at bottom boundary");
 }
 
 #[test]
@@ -1255,11 +1039,7 @@ fn cursor_up_cannot_cross_past_empty_top_SPEC_107_7_4() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Cannot cross past document start
-    assert_eq!(
-        cursor.pos, 0,
-        "SPEC-HAL-107 §7.4: Cannot cross past document start. Expected 0, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 0, "SPEC-HAL-107 §7.4: Cannot cross past document start. Expected 0, got {}", cursor.pos);
 }
 
 #[test]
@@ -1319,11 +1099,7 @@ fn cursor_repeated_up_at_top_is_stable_SPEC_107_7_4() {
             "SPEC-HAL-107 §7.4: Repeated up at top must be stable. Iteration {}, expected {}, got {}",
             i, pos_after_first, cursor.pos
         );
-        assert_eq!(
-            cursor.preferred_x, px_after_first,
-            "SPEC-HAL-107 §7.4: preferred_x must remain stable at top. Iteration {}",
-            i
-        );
+        assert_eq!(cursor.preferred_x, px_after_first, "SPEC-HAL-107 §7.4: preferred_x must remain stable at top. Iteration {}", i);
     }
 }
 
@@ -1352,11 +1128,7 @@ fn cursor_repeated_down_at_bottom_is_stable_SPEC_107_7_4() {
             "SPEC-HAL-107 §7.4: Repeated down at bottom must be stable. Iteration {}, expected {}, got {}",
             i, pos_after_first, cursor.pos
         );
-        assert_eq!(
-            cursor.preferred_x, px_after_first,
-            "SPEC-HAL-107 §7.4: preferred_x must remain stable at bottom. Iteration {}",
-            i
-        );
+        assert_eq!(cursor.preferred_x, px_after_first, "SPEC-HAL-107 §7.4: preferred_x must remain stable at bottom. Iteration {}", i);
     }
 }
 
@@ -1389,16 +1161,8 @@ fn plain_up_collapses_selection_clears_anchor_SPEC_107_7_5() {
     move_up(&mut cursor, &mut selection, &boundaries);
 
     // Selection must be collapsed (anchor == head == cursor.pos)
-    assert!(
-        selection.is_empty(),
-        "SPEC-HAL-107 §7.5: Plain Up must collapse selection. anchor={}, head={}",
-        selection.anchor,
-        selection.head
-    );
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "SPEC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
-    );
+    assert!(selection.is_empty(), "SPEC-HAL-107 §7.5: Plain Up must collapse selection. anchor={}, head={}", selection.anchor, selection.head);
+    assert_eq!(selection.anchor, cursor.pos, "SPEC-HAL-107 §7.5: anchor must equal cursor.pos after collapse");
 }
 
 #[test]
@@ -1422,16 +1186,8 @@ fn plain_down_collapses_selection_clears_anchor_SPEC_107_7_5() {
     move_down(&mut cursor, &mut selection, &boundaries);
 
     // Selection must be collapsed
-    assert!(
-        selection.is_empty(),
-        "SPEC-HAL-107 §7.5: Plain Down must collapse selection. anchor={}, head={}",
-        selection.anchor,
-        selection.head
-    );
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "SPEC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
-    );
+    assert!(selection.is_empty(), "SPEC-HAL-107 §7.5: Plain Down must collapse selection. anchor={}, head={}", selection.anchor, selection.head);
+    assert_eq!(selection.anchor, cursor.pos, "SPEC-HAL-107 §7.5: anchor must equal cursor.pos after collapse");
 }
 
 #[test]
@@ -1483,33 +1239,19 @@ fn shift_up_extends_selection_anchor_fixed_SPEC_107_7_5() {
     move_up_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor must be fixed at original position (15)
-    assert_eq!(
-        selection.anchor, 15,
-        "SPEC-HAL-107 §7.5: Shift+Up must fix anchor at original position (15), got {}",
-        selection.anchor
-    );
+    assert_eq!(selection.anchor, 15, "SPEC-HAL-107 §7.5: Shift+Up must fix anchor at original position (15), got {}", selection.anchor);
 
     // Head follows cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "SPEC-HAL-107 §7.5: head must follow cursor"
-    );
+    assert_eq!(selection.head, cursor.pos, "SPEC-HAL-107 §7.5: head must follow cursor");
 
     // Selection is non-empty
-    assert!(
-        !selection.is_empty(),
-        "SPEC-HAL-107 §7.5: Selection must be non-empty after Shift+Up"
-    );
+    assert!(!selection.is_empty(), "SPEC-HAL-107 §7.5: Selection must be non-empty after Shift+Up");
 
     // Another Shift+Up
     move_up_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor must STILL be 15
-    assert_eq!(
-        selection.anchor, 15,
-        "SPEC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Up, got {}",
-        selection.anchor
-    );
+    assert_eq!(selection.anchor, 15, "SPEC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Up, got {}", selection.anchor);
 }
 
 #[test]
@@ -1530,33 +1272,19 @@ fn shift_down_extends_selection_anchor_fixed_SPEC_107_7_5() {
     move_down_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor must be fixed at original position (2)
-    assert_eq!(
-        selection.anchor, 2,
-        "SPEC-HAL-107 §7.5: Shift+Down must fix anchor at original position (2), got {}",
-        selection.anchor
-    );
+    assert_eq!(selection.anchor, 2, "SPEC-HAL-107 §7.5: Shift+Down must fix anchor at original position (2), got {}", selection.anchor);
 
     // Head follows cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "SPEC-HAL-107 §7.5: head must follow cursor"
-    );
+    assert_eq!(selection.head, cursor.pos, "SPEC-HAL-107 §7.5: head must follow cursor");
 
     // Selection is non-empty
-    assert!(
-        !selection.is_empty(),
-        "SPEC-HAL-107 §7.5: Selection must be non-empty after Shift+Down"
-    );
+    assert!(!selection.is_empty(), "SPEC-HAL-107 §7.5: Selection must be non-empty after Shift+Down");
 
     // Another Shift+Down
     move_down_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor must STILL be 2
-    assert_eq!(
-        selection.anchor, 2,
-        "SPEC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Down, got {}",
-        selection.anchor
-    );
+    assert_eq!(selection.anchor, 2, "SPEC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Down, got {}", selection.anchor);
 }
 
 #[test]
@@ -1582,19 +1310,11 @@ fn shift_vertical_preserves_preferred_x_during_selection_growth_SPEC_107_7_5() {
 
     // Shift+Down to line 2 - preferred_x should be preserved
     move_down_select(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        px_first,
-        "SPEC-HAL-107 §7.5: preferred_x must be preserved during selection growth"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), px_first, "SPEC-HAL-107 §7.5: preferred_x must be preserved during selection growth");
 
     // Cursor should land at x=50 on line 2 ('N' at byte 15)
     // Line 2: K(12) L(13) M(14) N(15) O(16) P(17) Q(18) R(19)
-    assert_eq!(
-        cursor.pos, 17,
-        "Should land at 'P' (byte 17, x=50) on line 2, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 17, "Should land at 'P' (byte 17, x=50) on line 2, got {}", cursor.pos);
 }
 
 #[test]
@@ -1617,17 +1337,10 @@ fn shift_direction_reversal_preserves_anchor_SPEC_107_7_5() {
     move_down_select(&mut cursor, &mut selection, &boundaries);
 
     // Anchor must STILL be 8 (the original starting point)
-    assert_eq!(
-        selection.anchor, 8,
-        "SPEC-HAL-107 §7.5: Direction reversal must preserve anchor at original position (8), got {}",
-        selection.anchor
-    );
+    assert_eq!(selection.anchor, 8, "SPEC-HAL-107 §7.5: Direction reversal must preserve anchor at original position (8), got {}", selection.anchor);
 
     // Head follows cursor
-    assert_eq!(
-        selection.head, cursor.pos,
-        "head must follow cursor after reversal"
-    );
+    assert_eq!(selection.head, cursor.pos, "head must follow cursor after reversal");
 }
 
 #[test]
@@ -1648,10 +1361,7 @@ fn shift_direction_reversal_can_shrink_selection_SPEC_107_7_5() {
 
     // Now selection spans from anchor=8 to head (somewhere on line 3)
     let head_after_expand = selection.head;
-    assert!(
-        head_after_expand > selection.anchor,
-        "Selection expanded downward"
-    );
+    assert!(head_after_expand > selection.anchor, "Selection expanded downward");
 
     // Reverse: Shift+Up (shrink selection)
     move_up_select(&mut cursor, &mut selection, &boundaries);
@@ -1660,12 +1370,7 @@ fn shift_direction_reversal_can_shrink_selection_SPEC_107_7_5() {
     assert_eq!(selection.anchor, 8, "Anchor must remain fixed at 8");
 
     // Head has moved up (shrunk)
-    assert!(
-        selection.head < head_after_expand,
-        "SPEC-HAL-107 §7.5: Reversing must shrink selection. head was {}, now {}",
-        head_after_expand,
-        selection.head
-    );
+    assert!(selection.head < head_after_expand, "SPEC-HAL-107 §7.5: Reversing must shrink selection. head was {}, now {}", head_after_expand, selection.head);
 }
 
 // ---------------------------------------------------------------------------
@@ -1691,11 +1396,7 @@ fn shift_up_at_top_does_not_expand_past_start_SPEC_107_7_5() {
     assert_eq!(selection.anchor, 2, "Anchor fixed at 2");
 
     // Head should be at line start (0), not negative or invalid
-    assert_eq!(
-        selection.head, 0,
-        "SPEC-HAL-107 §7.5: Shift+Up at top must clamp head to document start (0), got {}",
-        selection.head
-    );
+    assert_eq!(selection.head, 0, "SPEC-HAL-107 §7.5: Shift+Up at top must clamp head to document start (0), got {}", selection.head);
 
     // Cursor pos should also be at 0
     assert_eq!(cursor.pos, 0, "cursor.pos should be at document start");
@@ -1721,18 +1422,10 @@ fn shift_down_at_bottom_does_not_expand_past_end_SPEC_107_7_5() {
     assert_eq!(selection.anchor, 8, "Anchor fixed at 8");
 
     // Head should not exceed document end
-    assert!(
-        selection.head <= doc_end,
-        "SPEC-HAL-107 §7.5: Shift+Down at bottom must not expand past document end. head={}, max={}",
-        selection.head,
-        doc_end
-    );
+    assert!(selection.head <= doc_end, "SPEC-HAL-107 §7.5: Shift+Down at bottom must not expand past document end. head={}, max={}", selection.head, doc_end);
 
     // Cursor should not exceed document end
-    assert!(
-        cursor.pos <= doc_end,
-        "cursor.pos must not exceed document end"
-    );
+    assert!(cursor.pos <= doc_end, "cursor.pos must not exceed document end");
 }
 
 #[test]
@@ -1766,11 +1459,7 @@ fn shift_repeated_up_at_top_is_stable_SPEC_107_7_5() {
             "SPEC-HAL-107 §7.5: Head must remain stable at top. Iteration {}, expected {}, got {}",
             i, head_after, selection.head
         );
-        assert_eq!(
-            cursor.pos, pos_after,
-            "SPEC-HAL-107 §7.5: cursor.pos must remain stable at top. Iteration {}",
-            i
-        );
+        assert_eq!(cursor.pos, pos_after, "SPEC-HAL-107 §7.5: cursor.pos must remain stable at top. Iteration {}", i);
     }
 }
 
@@ -1805,11 +1494,7 @@ fn shift_repeated_down_at_bottom_is_stable_SPEC_107_7_5() {
             "SPEC-HAL-107 §7.5: Head must remain stable at bottom. Iteration {}, expected {}, got {}",
             i, head_after, selection.head
         );
-        assert_eq!(
-            cursor.pos, pos_after,
-            "SPEC-HAL-107 §7.5: cursor.pos must remain stable at bottom. Iteration {}",
-            i
-        );
+        assert_eq!(cursor.pos, pos_after, "SPEC-HAL-107 §7.5: cursor.pos must remain stable at bottom. Iteration {}", i);
     }
 }
 
@@ -1902,24 +1587,13 @@ fn shift_through_empty_line_preserves_preferred_x_SPEC_107_7_5() {
     // Shift+Down to empty line 1
     move_down_select(&mut cursor, &mut selection, &boundaries);
     let px_after_empty = cursor.preferred_x.unwrap();
-    assert_eq!(
-        px_after_empty, 50.0,
-        "preferred_x should be 50.0 after entering empty line"
-    );
+    assert_eq!(px_after_empty, 50.0, "preferred_x should be 50.0 after entering empty line");
 
     // Shift+Down to line 2 - preferred_x should still be 50.0
     move_down_select(&mut cursor, &mut selection, &boundaries);
-    assert_eq!(
-        cursor.preferred_x.unwrap(),
-        px_after_empty,
-        "SPEC-HAL-107 §7.5: preferred_x must be preserved through empty line during selection"
-    );
+    assert_eq!(cursor.preferred_x.unwrap(), px_after_empty, "SPEC-HAL-107 §7.5: preferred_x must be preserved through empty line during selection");
 
     // Should land at x=50 on line 2 = 'N' at byte 15
     // Line 2: I(10) J(11) K(12) L(13) M(14) N(15) O(16) P(17)
-    assert_eq!(
-        cursor.pos, 15,
-        "Should land at 'N' (byte 15, x=50) on line 2, got {}",
-        cursor.pos
-    );
+    assert_eq!(cursor.pos, 15, "Should land at 'N' (byte 15, x=50) on line 2, got {}", cursor.pos);
 }

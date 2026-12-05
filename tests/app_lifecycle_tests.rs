@@ -12,13 +12,17 @@
 // - Widget teardown is deferred to rebuild_active_view
 // ============================================================================
 
-use halcyon::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::overlay_root::DismissPolicy;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::widgets::screen_host::ScreenHost;
+use halcyon::{
+    core::{
+        app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        overlay_root::DismissPolicy,
+        theme::Theme,
+        widget::Widget,
+        widget_tree::WidgetTree,
+    },
+    widgets::screen_host::ScreenHost,
+};
 
 mod native_wake_ticker_tests {
     use halcyon::core::app::{EngineTicker, FrameReason};
@@ -48,10 +52,7 @@ mod native_wake_ticker_tests {
         let frame = ticker.begin_frame_at(last + Duration::from_millis(1));
         assert_eq!(frame.reason, FrameReason::Tick);
         assert!(ticker.should_throttle(frame.now));
-        assert!(
-            !pending_render,
-            "no second redraw exists under ControlFlow::Wait"
-        );
+        assert!(!pending_render, "no second redraw exists under ControlFlow::Wait");
         assert!(ticker.should_throttle(last + Duration::from_millis(32)));
         assert!(!ticker.should_throttle(last + Duration::from_millis(33)));
     }
@@ -101,16 +102,20 @@ mod native_wake_ticker_tests {
 
 mod control_subtree_phase_tests {
     use super::*;
-    use halcyon::core::rect_authority::{
-        AllowPaintMutationGuard, LayoutAuthorityGuard, PaintAuthorityGuard,
+    use halcyon::{
+        core::{
+            rect_authority::{AllowPaintMutationGuard, LayoutAuthorityGuard, PaintAuthorityGuard},
+            widget_tree::{ControlSubtreePlacement, NodeId},
+        },
+        widgets::{flex::Flex, label::Label},
     };
-    use halcyon::core::widget_tree::{ControlSubtreePlacement, NodeId};
-    use halcyon::widgets::{flex::Flex, label::Label};
-    use std::cell::Cell;
-    use std::rc::Rc;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     fn tree_and_host() -> (WidgetTree, NodeId) {
@@ -130,8 +135,8 @@ mod control_subtree_phase_tests {
     fn hal359_control_subtree_phase_app_build_and_deferred_mutation() {
         struct OrderedScreen {
             placeholder: ScreenHost,
-            nodes: Rc<Cell<Option<(NodeId, [NodeId; 2])>>>,
-            flushed: Rc<Cell<bool>>,
+            nodes:       Rc<Cell<Option<(NodeId, [NodeId; 2])>>>,
+            flushed:     Rc<Cell<bool>>,
         }
 
         impl Screen for OrderedScreen {
@@ -140,11 +145,7 @@ mod control_subtree_phase_tests {
                 let a = cx.tree.add_child(host, Box::new(Label::new("A")), None, 0);
                 let b = cx.tree.add_child(host, Box::new(Label::new("B")), None, 0);
                 cx.tree
-                    .set_control_subtree_order(
-                        host,
-                        &[a, b],
-                        ControlSubtreePlacement::Main { z_index: 200 },
-                    )
+                    .set_control_subtree_order(host, &[a, b], ControlSubtreePlacement::Main { z_index: 200 })
                     .unwrap();
                 self.nodes.set(Some((host, [a, b])));
                 &mut self.placeholder
@@ -154,12 +155,8 @@ mod control_subtree_phase_tests {
                 let (host, [a, b]) = self.nodes.get().unwrap();
                 let tree = cx.tree.as_deref_mut().unwrap();
                 tree.clear_control_subtree_order(host).unwrap();
-                tree.set_control_subtree_order(
-                    host,
-                    &[b, a],
-                    ControlSubtreePlacement::Main { z_index: 200 },
-                )
-                .unwrap();
+                tree.set_control_subtree_order(host, &[b, a], ControlSubtreePlacement::Main { z_index: 200 })
+                    .unwrap();
                 self.flushed.set(true);
             }
         }
@@ -170,8 +167,8 @@ mod control_subtree_phase_tests {
         let flushed = Rc::new(Cell::new(false));
         app.push_screen(Box::new(OrderedScreen {
             placeholder: ScreenHost::new(),
-            nodes: nodes.clone(),
-            flushed: flushed.clone(),
+            nodes:       nodes.clone(),
+            flushed:     flushed.clone(),
         }));
         app.rebuild_active_view(&mut tree);
         let (host, [a, b]) = nodes.get().unwrap();
@@ -334,11 +331,7 @@ fn close_modal_maintains_parity() {
 
     // Both stacks should be empty
     assert_eq!(app_root.modals.len(), 0, "ModalStack should be empty");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        0,
-        "OverlayRoot should be empty"
-    );
+    assert_eq!(app_root.overlay_root.len(), 0, "OverlayRoot should be empty");
 }
 
 /// Multiple close_modal calls maintain parity
@@ -380,11 +373,7 @@ fn close_all_modals_maintains_parity() {
 
     // Both stacks should be empty
     assert_eq!(app_root.modals.len(), 0, "ModalStack should be empty");
-    assert_eq!(
-        app_root.overlay_root.len(),
-        0,
-        "OverlayRoot should be empty"
-    );
+    assert_eq!(app_root.overlay_root.len(), 0, "OverlayRoot should be empty");
 }
 
 // ============================================================================
@@ -482,11 +471,7 @@ fn open_without_close_maintains_parity() {
     assert_eq!(app_root.modals.len(), 1);
 
     // Parity maintained
-    assert_eq!(
-        app_root.overlay_root.len(),
-        app_root.modals.len(),
-        "Parity maintained without close"
-    );
+    assert_eq!(app_root.overlay_root.len(), app_root.modals.len(), "Parity maintained without close");
 }
 
 // ============================================================================

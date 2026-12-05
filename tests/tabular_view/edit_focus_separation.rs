@@ -19,8 +19,8 @@
 
 #[allow(unused_imports)]
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, EditIntent, EditPayload, EditState, FocusIntent, NavigationDirection,
-    RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
+    Column, ColumnId, EditIntent, EditPayload, EditState, FocusIntent, NavigationDirection, RowComparator, RowId, SortDirection, SortIntent, TabularIntent,
+    TabularSubstrate,
 };
 use std::cmp::Ordering;
 
@@ -58,7 +58,7 @@ fn test_begin_edit_creates_session() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
 
@@ -75,7 +75,7 @@ fn test_begin_edit_records_pre_edit_focus() {
 
     // Set focus on row[0], col[1]
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[1],
     }));
     assert_eq!(view.focus_state().focused().unwrap().row_id, rows[0]);
@@ -83,7 +83,7 @@ fn test_begin_edit_records_pre_edit_focus() {
 
     // Begin edit on row[1], col[0]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
 
@@ -103,7 +103,7 @@ fn test_begin_edit_with_no_prior_focus() {
     assert!(view.focus_state().focused().is_none());
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
 
@@ -124,21 +124,21 @@ fn test_commit_preserves_focus_on_edited_cell() {
 
     // Focus row[0]
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Begin edit on row[1]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
 
     // Commit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
-        payload: EditPayload::String("value".into()),
+        payload:   EditPayload::String("value".into()),
     }));
 
     assert!(!view.is_editing());
@@ -155,9 +155,9 @@ fn test_commit_without_active_session_is_noop() {
     let v_before = view.focus_state().version();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
-        payload: EditPayload::None,
+        payload:   EditPayload::None,
     }));
 
     assert!(!view.is_editing());
@@ -170,7 +170,7 @@ fn test_commit_does_not_bump_version_when_focus_unchanged() {
 
     // Begin edit — focus moves to edited cell
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     // Focus is now on (rows[0], cols[0]) — same as editing_cell
@@ -178,9 +178,9 @@ fn test_commit_does_not_bump_version_when_focus_unchanged() {
 
     // Commit — focus stays on editing_cell, which is already focused
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
-        payload: EditPayload::None,
+        payload:   EditPayload::None,
     }));
 
     // Version should NOT have bumped (focus didn't actually change)
@@ -197,20 +197,20 @@ fn test_cancel_restores_pre_edit_focus() {
 
     // Focus row[0], col[0]
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Begin edit on row[2], col[1]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
     assert_eq!(view.focus_state().focused().unwrap().row_id, rows[2]);
 
     // Cancel
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
 
@@ -228,13 +228,13 @@ fn test_cancel_with_no_pre_edit_focus_clears_focus() {
 
     // Begin edit (no prior focus)
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
 
     // Cancel
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
 
@@ -248,14 +248,14 @@ fn test_cancel_without_active_session_is_noop() {
 
     // Set focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     let v_before = view.focus_state().version();
 
     // Cancel with no session
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
 
@@ -275,20 +275,20 @@ fn test_focus_during_edit_cancels_then_applies() {
 
     // Set pre-edit focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Begin edit on row[1], col[0]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
 
     // Focus intent → cancels edit, then applies new focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
 
@@ -305,7 +305,7 @@ fn test_clear_focus_during_edit_cancels_then_clears() {
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -323,23 +323,20 @@ fn test_navigate_during_edit_cancels_then_navigates() {
 
     // Set pre-edit focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
 
     // Navigate Down → cancels edit, then navigates
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: view
-            .focus_state()
-            .focused()
-            .map(|c| (c.row_id, c.column_id)),
+        from:      view.focus_state().focused().map(|c| (c.row_id, c.column_id)),
         direction: NavigationDirection::Down,
     }));
 
@@ -359,14 +356,14 @@ fn test_sort_during_edit_cancels_then_applies() {
 
     // Set pre-edit focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
     let pre_focus = view.focus_state().focused();
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -389,13 +386,13 @@ fn test_sort_after_commit_works() {
 
     // Begin + commit edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
-        payload: EditPayload::None,
+        payload:   EditPayload::None,
     }));
 
     // Sort should work
@@ -413,11 +410,11 @@ fn test_sort_after_cancel_works() {
 
     // Begin + cancel edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
@@ -440,13 +437,13 @@ fn test_scroll_during_edit_cancels() {
 
     // Set pre-edit focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -467,7 +464,7 @@ fn test_scroll_same_value_no_cancel() {
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -488,7 +485,7 @@ fn test_column_hide_editing_column_cancels() {
 
     // Begin edit on cols[0]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -505,7 +502,7 @@ fn test_column_hide_other_column_no_cancel() {
 
     // Begin edit on cols[0]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -526,7 +523,7 @@ fn test_begin_edit_bumps_version() {
     let v0 = view.focus_state().version();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
@@ -539,20 +536,20 @@ fn test_cancel_bumps_version_when_focus_changes() {
 
     // Set focus first so cancel restores to a different cell
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Begin edit on a different cell
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
     let v1 = view.focus_state().version();
 
     // Cancel — focus changes back to row[0]
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
 
@@ -578,13 +575,13 @@ fn test_edit_lifecycle_does_not_mutate_sort() {
 
     // Full edit lifecycle
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
-        payload: EditPayload::String("x".into()),
+        payload:   EditPayload::String("x".into()),
     }));
 
     // Sort state unchanged
@@ -603,15 +600,15 @@ fn test_commit_mismatched_target_ignored() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Commit with wrong target — ignored in release
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
-        payload: EditPayload::None,
+        payload:   EditPayload::None,
     }));
 
     // Still editing
@@ -625,13 +622,13 @@ fn test_cancel_mismatched_target_ignored() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Cancel with wrong target — ignored in release
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
 
@@ -649,22 +646,19 @@ fn test_nested_begin_edit_ignored() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     // Second begin — ignored in release
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
 
     // Original session intact
     assert_eq!(view.edit_session().unwrap().editing_cell().row_id, rows[0]);
-    assert_eq!(
-        view.edit_session().unwrap().editing_cell().column_id,
-        cols[0]
-    );
+    assert_eq!(view.edit_session().unwrap().editing_cell().column_id, cols[0]);
 }
 
 // =============================================================================
@@ -678,12 +672,12 @@ fn test_nested_begin_edit_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
     }));
 }
@@ -695,14 +689,14 @@ fn test_commit_mismatch_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[1],
+        row_id:    rows[1],
         column_id: cols[1],
-        payload: EditPayload::None,
+        payload:   EditPayload::None,
     }));
 }
 
@@ -713,12 +707,12 @@ fn test_cancel_mismatch_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[2],
+        row_id:    rows[2],
         column_id: cols[1],
     }));
 }
@@ -759,7 +753,7 @@ fn test_set_comparator_during_edit_is_deferred() {
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     assert!(view.is_editing());
@@ -785,7 +779,7 @@ fn test_set_comparator_after_edit_commit_applies() {
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
@@ -795,9 +789,9 @@ fn test_set_comparator_after_edit_commit_applies() {
 
     // Commit edit: deferred comparator applied, version bumps
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
-        payload: EditPayload::None,
+        payload:   EditPayload::None,
     }));
 
     assert!(!view.is_editing());
@@ -820,7 +814,7 @@ fn test_set_comparator_after_edit_cancel_applies() {
 
     // Begin edit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
@@ -830,7 +824,7 @@ fn test_set_comparator_after_edit_cancel_applies() {
 
     // Cancel edit: deferred comparator applied, version bumps
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
@@ -846,7 +840,7 @@ fn test_set_comparator_during_edit_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
 
@@ -862,19 +856,17 @@ fn test_row_model_unchanged_after_edit_lifecycle() {
     let (mut view, cols, rows) = setup_view();
 
     let row_count_before = view.row_model().len();
-    let row_ids_before: Vec<RowId> = (0..row_count_before)
-        .map(|i| view.row_model().get(i).unwrap())
-        .collect();
+    let row_ids_before: Vec<RowId> = (0..row_count_before).map(|i| view.row_model().get(i).unwrap()).collect();
 
     // Full edit lifecycle: begin, commit
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
-        payload: EditPayload::String("data".into()),
+        payload:   EditPayload::String("data".into()),
     }));
 
     // RowModel unchanged
@@ -888,13 +880,11 @@ fn test_row_model_unchanged_after_edit_lifecycle() {
 fn test_row_model_unchanged_after_destabilization_cancel() {
     let (mut view, cols, rows) = setup_view();
 
-    let row_ids_before: Vec<RowId> = (0..view.row_model().len())
-        .map(|i| view.row_model().get(i).unwrap())
-        .collect();
+    let row_ids_before: Vec<RowId> = (0..view.row_model().len()).map(|i| view.row_model().get(i).unwrap()).collect();
 
     // Begin edit, then scroll (destabilization cancel)
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
+        row_id:    rows[0],
         column_id: cols[0],
     }));
     view.set_scroll_y(100.0);

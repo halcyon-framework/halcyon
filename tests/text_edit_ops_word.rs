@@ -1,9 +1,6 @@
 // SPEC-HAL-052 Stage 9: Word-Wise Deletion Tests
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, apply_delete_word_back, apply_delete_word_forward,
-    apply_insert_op,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, apply_delete_word_back, apply_delete_word_forward, apply_insert_op};
 
 // ============================================================================
 // Test Helpers
@@ -15,17 +12,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -36,11 +33,7 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
 
     for (i, (byte_start, _)) in chars.iter().enumerate() {
-        let byte_end = if i + 1 < chars.len() {
-            chars[i + 1].0
-        } else {
-            text.len()
-        };
+        let byte_end = if i + 1 < chars.len() { chars[i + 1].0 } else { text.len() };
         boundaries.push(ClusterBoundary {
             byte_start: *byte_start,
             byte_end,
@@ -51,9 +44,9 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: boundaries.len() as f32 * 10.0,
+        x_logical:  boundaries.len() as f32 * 10.0,
     });
     boundaries
 }

@@ -1,8 +1,5 @@
 /// Register completion on the queue that accepted the renderer's submission.
-pub(crate) fn on_submitted_work_done(
-    queue: &wgpu::Queue,
-    callback: impl FnOnce() + super::gpu_custody::GpuCompletionCallback,
-) {
+pub(crate) fn on_submitted_work_done(queue: &wgpu::Queue, callback: impl FnOnce() + super::gpu_custody::GpuCompletionCallback) {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     if let Some(queue) = queue.as_webgpu() {
         let completion = queue.on_submitted_work_done();
@@ -21,18 +18,10 @@ pub(crate) fn on_submitted_work_done(
         return;
     }
 
-    #[cfg(not(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        target_feature = "atomics"
-    )))]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
     queue.on_submitted_work_done(callback);
 
-    #[cfg(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        target_feature = "atomics"
-    ))]
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
     {
         // The selected profile admits only WebGPU. Keep unconfirmed GPU custody
         // local; there is no native callback fallback for a foreign backend.

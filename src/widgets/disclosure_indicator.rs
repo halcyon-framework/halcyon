@@ -17,9 +17,11 @@
 //
 // No references to MenuSurface, MenuItem, TreeView, ComboBox, DropdownMenu.
 
-use crate::core::math::{RectF, snap_to_physical};
-use crate::core::paint::RoundedCorners;
-use crate::core::widget::PaintContext;
+use crate::core::{
+    math::{RectF, snap_to_physical},
+    paint::RoundedCorners,
+    widget::PaintContext,
+};
 
 const BAR_LENGTH: f32 = 7.0;
 const BAR_THICKNESS: f32 = 1.5;
@@ -50,8 +52,7 @@ pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: 
 
     let paint_bar = |cx: &mut PaintContext, x: f32, y: f32| {
         let bar_rect = RectF::new(x, y, bar_width, bar_height).snap_to_physical_pixels(sf);
-        cx.scene
-            .push_rounded_rect(bar_rect, color, radius, layer, None);
+        cx.scene.push_rounded_rect(bar_rect, color, radius, layer, None);
     };
 
     if expanded {

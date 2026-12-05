@@ -60,9 +60,7 @@ impl From<Context3DError> for HdrGpuError3D {
 pub(super) fn hdr_refusal(error: PbrError3D) -> HdrError3D {
     match error {
         PbrError3D::Context(error) => HdrError3D::Context(error),
-        PbrError3D::Resource(super::context::ControlledResourceError3D::Context(error)) => {
-            HdrError3D::Context(error)
-        }
+        PbrError3D::Resource(super::context::ControlledResourceError3D::Context(error)) => HdrError3D::Context(error),
         error => HdrError3D::Shader(error.to_string()),
     }
 }
@@ -118,37 +116,45 @@ pub(super) use browser::{CandidateKey3D, CandidatePoll3D, GpuPreparation3D, Scop
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use std::future::Future;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::{
+        future::Future,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        },
+    };
 
     use super::{PbrGpuResult3D, PreparationError3D};
-    use crate::renderer::gpu_custody::{GpuErasedArc, GpuValue};
-    use crate::three_d::Context3D;
-    use crate::three_d::context::{DynamicStorageLease3D, PendingRequestLease3D};
-    use crate::three_d::pbr::PbrError3D;
+    use crate::{
+        renderer::gpu_custody::{GpuErasedArc, GpuValue},
+        three_d::{
+            Context3D,
+            context::{DynamicStorageLease3D, PendingRequestLease3D},
+            pbr::PbrError3D,
+        },
+    };
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(in crate::three_d) enum CandidateKey3D {
         Program {
-            profile: u8,
-            sampling: u8,
+            profile:      u8,
+            sampling:     u8,
             object_bytes: u64,
         },
         Pipeline {
-            profile: u8,
-            sampling: u8,
+            profile:      u8,
+            sampling:     u8,
             object_bytes: u64,
-            samples: u32,
-            cull: bool,
-            observe: bool,
+            samples:      u32,
+            cull:         bool,
+            observe:      bool,
         },
         Shadow {
-            profile: u8,
-            sampling: u8,
+            profile:      u8,
+            sampling:     u8,
             object_bytes: u64,
-            cull: bool,
-            cube: bool,
+            cull:         bool,
+            cube:         bool,
         },
         Material,
         PreparedMaterial,
@@ -167,7 +173,7 @@ mod browser {
 
     struct Candidate<T> {
         completion: Mutex<Completion<T>>,
-        _metadata: DynamicStorageLease3D,
+        _metadata:  DynamicStorageLease3D,
     }
 
     pub(in crate::three_d) enum CandidatePoll3D<T> {
@@ -212,10 +218,7 @@ mod browser {
             gpu.wake_custom_render_preparation();
             return;
         }
-        *candidate
-            .completion
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = match error {
+        *candidate.completion.lock().unwrap_or_else(|e| e.into_inner()) = match error {
             Some(error) => Completion::Refused(PbrError3D::Shader(error.to_string())),
             None => Completion::Ready(value),
         };
@@ -227,10 +230,7 @@ mod browser {
     // The function arguments are type witnesses; neither function is invoked.
     // This charges the actual compiler-sized future, including candidate custody,
     // before GPU creation. There is no extra Device operation or adapter probe.
-    fn completion_bytes<T, S, F>(
-        _push: fn(&wgpu::Device, wgpu::ErrorFilter) -> S,
-        _pop: impl FnOnce(S) -> F,
-    ) -> usize
+    fn completion_bytes<T, S, F>(_push: fn(&wgpu::Device, wgpu::ErrorFilter) -> S, _pop: impl FnOnce(S) -> F) -> usize
     where
         T: GpuValue,
         F: Future<Output = Option<wgpu::Error>> + 'static,
@@ -251,19 +251,16 @@ mod browser {
     }
 
     pub(in crate::three_d) struct GpuPreparation3D {
-        live: AtomicBool,
-        revision: AtomicU64,
+        live:          AtomicBool,
+        revision:      AtomicU64,
         context_owner: Context3D,
-        candidates: Mutex<Vec<(CandidateKey3D, GpuErasedArc)>>,
-        request: Mutex<Option<Arc<PendingRequestLease3D>>>,
-        _metadata: DynamicStorageLease3D,
+        candidates:    Mutex<Vec<(CandidateKey3D, GpuErasedArc)>>,
+        request:       Mutex<Option<Arc<PendingRequestLease3D>>>,
+        _metadata:     DynamicStorageLease3D,
     }
 
     impl GpuPreparation3D {
-        pub(in crate::three_d) fn new(
-            context: &Context3D,
-            request: PendingRequestLease3D,
-        ) -> Result<Arc<Self>, PbrError3D> {
+        pub(in crate::three_d) fn new(context: &Context3D, request: PendingRequestLease3D) -> Result<Arc<Self>, PbrError3D> {
             let mut context_owner = context.clone();
             context_owner.gpu_preparation = None;
             Ok(Arc::new(Self {
@@ -276,44 +273,26 @@ mod browser {
                     0,
                     0,
                     0,
-                    (std::mem::size_of::<Self>()
-                        + std::mem::size_of::<PendingRequestLease3D>()
-                        + 4 * std::mem::size_of::<usize>()) as u64,
+                    (std::mem::size_of::<Self>() + std::mem::size_of::<PendingRequestLease3D>() + 4 * std::mem::size_of::<usize>()) as u64,
                 )?,
             }))
         }
 
         pub(in crate::three_d) fn retire(&self) {
             self.live.store(false, Ordering::Release);
-            self.request
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            self.candidates
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
+            self.request.lock().unwrap_or_else(|e| e.into_inner()).take();
+            self.candidates.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
 
         pub(in crate::three_d) fn revision(&self) -> u64 {
             self.revision.load(Ordering::Acquire)
         }
 
-        fn candidate<T: GpuValue>(
-            &self,
-            context: &Context3D,
-            key: CandidateKey3D,
-        ) -> Result<Arc<Candidate<T>>, PbrError3D> {
-            if !self.live.load(Ordering::Acquire)
-                || !self.context_owner.same_preparation_owner(context)
-                || context.device_failure().is_some()
-            {
+        fn candidate<T: GpuValue>(&self, context: &Context3D, key: CandidateKey3D) -> Result<Arc<Candidate<T>>, PbrError3D> {
+            if !self.live.load(Ordering::Acquire) || !self.context_owner.same_preparation_owner(context) || context.device_failure().is_some() {
                 return Err(PbrError3D::Association("retired GPU preparation"));
             }
-            let mut candidates = self
-                .candidates
-                .lock()
-                .map_err(|_| PbrError3D::Lock("GPU preparation candidates"))?;
+            let mut candidates = self.candidates.lock().map_err(|_| PbrError3D::Lock("GPU preparation candidates"))?;
             if let Some((_, candidate)) = candidates.iter().find(|(current, _)| *current == key) {
                 return candidate
                     .clone_as::<Candidate<T>>()
@@ -326,80 +305,46 @@ mod browser {
                 + GpuErasedArc::metadata_bytes();
             let candidate = Arc::new(Candidate {
                 completion: Mutex::new(Completion::Vacant),
-                _metadata: context.reserve_dynamic_storage(0, 0, 0, bytes as u64)?,
+                _metadata:  context.reserve_dynamic_storage(0, 0, 0, bytes as u64)?,
             });
-            let _growth = context.reserve_dynamic_storage(
-                0,
-                0,
-                0,
-                (candidates.capacity() * std::mem::size_of::<(CandidateKey3D, GpuErasedArc)>())
-                    as u64,
-            )?;
-            candidates.try_reserve_exact(1).map_err(|_| {
-                PbrError3D::Association("GPU preparation candidate storage unavailable")
-            })?;
+            let _growth = context.reserve_dynamic_storage(0, 0, 0, (candidates.capacity() * std::mem::size_of::<(CandidateKey3D, GpuErasedArc)>()) as u64)?;
+            candidates
+                .try_reserve_exact(1)
+                .map_err(|_| PbrError3D::Association("GPU preparation candidate storage unavailable"))?;
             candidates.push((key, GpuErasedArc::new(candidate.clone())));
             Ok(candidate)
         }
 
-        pub(in crate::three_d) fn poll<T: GpuValue>(
-            &self,
-            context: &Context3D,
-            key: CandidateKey3D,
-        ) -> PbrGpuResult3D<CandidatePoll3D<T>> {
+        pub(in crate::three_d) fn poll<T: GpuValue>(&self, context: &Context3D, key: CandidateKey3D) -> PbrGpuResult3D<CandidatePoll3D<T>> {
             let candidate = self.candidate::<T>(context, key)?;
-            let mut completion = candidate
-                .completion
-                .lock()
-                .map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
+            let mut completion = candidate.completion.lock().map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
             match &*completion {
                 Completion::Vacant => Ok(CandidatePoll3D::Vacant),
                 Completion::Pending => Err(PreparationError3D::Pending),
                 Completion::Refused(error) => Err(PreparationError3D::Failed(error.clone())),
-                Completion::Taken => Err(PreparationError3D::Failed(PbrError3D::Association(
-                    "GPU candidate already consumed",
-                ))),
-                Completion::Ready(_) => {
-                    match std::mem::replace(&mut *completion, Completion::Taken) {
-                        Completion::Ready(value) => Ok(CandidatePoll3D::Ready(value)),
-                        _ => unreachable!("completion inspected under the same lock"),
-                    }
-                }
+                Completion::Taken => Err(PreparationError3D::Failed(PbrError3D::Association("GPU candidate already consumed"))),
+                Completion::Ready(_) => match std::mem::replace(&mut *completion, Completion::Taken) {
+                    Completion::Ready(value) => Ok(CandidatePoll3D::Ready(value)),
+                    _ => unreachable!("completion inspected under the same lock"),
+                },
             }
         }
 
-        pub(in crate::three_d) fn poll_shared<T: GpuValue>(
-            &self,
-            context: &Context3D,
-            key: CandidateKey3D,
-        ) -> PbrGpuResult3D<CandidatePoll3D<Arc<T>>> {
+        pub(in crate::three_d) fn poll_shared<T: GpuValue>(&self, context: &Context3D, key: CandidateKey3D) -> PbrGpuResult3D<CandidatePoll3D<Arc<T>>> {
             let candidate = self.candidate::<Arc<T>>(context, key)?;
-            let completion = candidate
-                .completion
-                .lock()
-                .map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
+            let completion = candidate.completion.lock().map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
             match &*completion {
                 Completion::Vacant => Ok(CandidatePoll3D::Vacant),
                 Completion::Pending => Err(PreparationError3D::Pending),
                 Completion::Ready(value) => Ok(CandidatePoll3D::Ready(value.clone())),
                 Completion::Refused(error) => Err(PreparationError3D::Failed(error.clone())),
-                Completion::Taken => Err(PreparationError3D::Failed(PbrError3D::Association(
-                    "GPU candidate already consumed",
-                ))),
+                Completion::Taken => Err(PreparationError3D::Failed(PbrError3D::Association("GPU candidate already consumed"))),
             }
         }
 
-        pub(in crate::three_d) fn save<T: GpuValue>(
-            &self,
-            context: &Context3D,
-            key: CandidateKey3D,
-            value: T,
-        ) -> Result<(), PbrError3D> {
+        pub(in crate::three_d) fn save<T: GpuValue>(&self, context: &Context3D, key: CandidateKey3D, value: T) -> Result<(), PbrError3D> {
             let candidate = self.candidate::<T>(context, key)?;
-            let mut completion = candidate
-                .completion
-                .lock()
-                .map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
+            let mut completion = candidate.completion.lock().map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
             if !matches!(*completion, Completion::Vacant | Completion::Taken) {
                 return Err(PbrError3D::Association("GPU candidate already retained"));
             }
@@ -421,14 +366,9 @@ mod browser {
         {
             let candidate = self.candidate::<T>(context, key)?;
             {
-                let mut state = candidate
-                    .completion
-                    .lock()
-                    .map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
+                let mut state = candidate.completion.lock().map_err(|_| PbrError3D::Lock("GPU preparation completion"))?;
                 if !matches!(*state, Completion::Vacant) {
-                    return Err(PreparationError3D::Failed(PbrError3D::Association(
-                        "GPU candidate already started",
-                    )));
+                    return Err(PreparationError3D::Failed(PbrError3D::Association("GPU candidate already started")));
                 }
                 *state = Completion::Pending;
             }
@@ -444,14 +384,7 @@ mod browser {
                 .as_ref()
                 .cloned()
                 .ok_or(PbrError3D::Association("retired GPU preparation"))?;
-            wasm_bindgen_futures::spawn_local(finish_candidate(
-                completion,
-                value,
-                candidate,
-                owner,
-                gpu,
-                request,
-            ));
+            wasm_bindgen_futures::spawn_local(finish_candidate(completion, value, candidate, owner, gpu, request));
             Err(PreparationError3D::Pending)
         }
     }

@@ -20,8 +20,10 @@
 // - INV-LIFE-006: No rerouting or compensation for dropped signals
 // - INV-LIFE-007: Deterministic ordering: same sequence → same drops
 
-use crate::core::event::{InteractionDomainId, WindowId};
-use crate::core::signal_bus::SignalTarget;
+use crate::core::{
+    event::{InteractionDomainId, WindowId},
+    signal_bus::SignalTarget,
+};
 use std::collections::HashMap;
 
 /// Lifecycle state for windows and interaction domains.
@@ -222,18 +224,12 @@ impl LifecycleRegistry {
 
     /// Get all alive windows for broadcast delivery.
     pub fn alive_windows(&self) -> impl Iterator<Item = WindowId> + '_ {
-        self.windows
-            .iter()
-            .filter(|(_, state)| state.is_alive())
-            .map(|(id, _)| *id)
+        self.windows.iter().filter(|(_, state)| state.is_alive()).map(|(id, _)| *id)
     }
 
     /// Get all alive domains for broadcast delivery.
     pub fn alive_domains(&self) -> impl Iterator<Item = InteractionDomainId> + '_ {
-        self.domains
-            .iter()
-            .filter(|(_, state)| state.is_alive())
-            .map(|(id, _)| *id)
+        self.domains.iter().filter(|(_, state)| state.is_alive()).map(|(id, _)| *id)
     }
 }
 
@@ -537,13 +533,7 @@ mod tests {
 
         // Verify the registry has no rerouting mechanism
         // (This is implicit in the API design — there's simply no such method)
-        assert_eq!(
-            registry.window_state(dead_window),
-            Some(LifecycleState::Closed)
-        );
-        assert_eq!(
-            registry.window_state(alive_window),
-            Some(LifecycleState::Alive)
-        );
+        assert_eq!(registry.window_state(dead_window), Some(LifecycleState::Closed));
+        assert_eq!(registry.window_state(alive_window), Some(LifecycleState::Alive));
     }
 }

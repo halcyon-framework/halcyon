@@ -1,9 +1,7 @@
 // SPEC-HAL-336 §5 invariant tests: TimelineCanvas pure geometry
 // (SPEC-PM-009-R3: hit-testing will call these same functions).
 
-use crate::widgets::timeline_canvas::{
-    BAR_MARGIN, DASH_GAP, DASH_LEN, LANE_GAP, dash_spans, interval_paint_rect, label_fits_inside,
-};
+use crate::widgets::timeline_canvas::{BAR_MARGIN, DASH_GAP, DASH_LEN, LANE_GAP, dash_spans, interval_paint_rect, label_fits_inside};
 
 #[test]
 fn interval_rect_single_lane() {

@@ -1,12 +1,16 @@
-use crate::core::math::RectF;
-use crate::renderer::mesh_cache::*;
-use crate::renderer::path::{FillRule, PathMesh};
+use crate::{
+    core::math::RectF,
+    renderer::{
+        mesh_cache::*,
+        path::{FillRule, PathMesh},
+    },
+};
 
 fn dummy_mesh() -> PathMesh {
     PathMesh {
         vertices: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
-        indices: vec![0, 1, 2],
-        bounds: RectF::new(0.0, 0.0, 1.0, 1.0),
+        indices:  vec![0, 1, 2],
+        bounds:   RectF::new(0.0, 0.0, 1.0, 1.0),
     }
 }
 
@@ -84,11 +88,7 @@ fn test_eviction_bounded() {
     assert_eq!(cache.len(), 5);
 
     cache.evict_stale(200, 120, 2);
-    assert_eq!(
-        cache.len(),
-        3,
-        "only 2 of 5 stale entries should be evicted"
-    );
+    assert_eq!(cache.len(), 3, "only 2 of 5 stale entries should be evicted");
 }
 
 #[test]
@@ -114,30 +114,24 @@ fn test_color_independence() {
     // No color field exists on MeshCacheKey — this is a compile-time structural guarantee.
     // We verify the key contains exactly the fields defined in the SPEC.
     let _key2 = MeshCacheKey {
-        path_hash: key.path_hash,
-        render_width_q: key.render_width_q,
+        path_hash:       key.path_hash,
+        render_width_q:  key.render_width_q,
         render_height_q: key.render_height_q,
-        stroke_width_q: key.stroke_width_q,
-        is_fill: key.is_fill,
-        fill_rule: key.fill_rule,
-        dpr_q: key.dpr_q,
-        dpr_bits: key.dpr_bits,
-        snap_mode: key.snap_mode,
+        stroke_width_q:  key.stroke_width_q,
+        is_fill:         key.is_fill,
+        fill_rule:       key.fill_rule,
+        dpr_q:           key.dpr_q,
+        dpr_bits:        key.dpr_bits,
+        snap_mode:       key.snap_mode,
     };
 }
 
 #[test]
 fn test_quantize_stability() {
     // 12.0 and 12.2 are within 0.5px bucket: (12.0*2).round() = 24, (12.2*2).round() = 24
-    assert_eq!(
-        MeshCacheKey::quantize_size(12.0),
-        MeshCacheKey::quantize_size(12.2)
-    );
+    assert_eq!(MeshCacheKey::quantize_size(12.0), MeshCacheKey::quantize_size(12.2));
     // 12.0 and 12.8 are different buckets: (12.8*2).round() = 26
-    assert_ne!(
-        MeshCacheKey::quantize_size(12.0),
-        MeshCacheKey::quantize_size(12.8)
-    );
+    assert_ne!(MeshCacheKey::quantize_size(12.0), MeshCacheKey::quantize_size(12.8));
 }
 
 #[test]
@@ -151,9 +145,5 @@ fn test_last_used_frame_updated() {
 
     // Evict at frame 160 with max_age=120: 160 - 50 = 110 < 120 → survives
     cache.evict_stale(160, 120, 16);
-    assert_eq!(
-        cache.len(),
-        1,
-        "entry accessed at frame 50 should survive eviction at frame 160 with max_age=120"
-    );
+    assert_eq!(cache.len(), 1, "entry accessed at frame 50 should survive eviction at frame 160 with max_age=120");
 }

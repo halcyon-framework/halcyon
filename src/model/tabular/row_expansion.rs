@@ -78,13 +78,13 @@ impl Default for ExpandedHeightPolicy {
 #[derive(Debug)]
 pub struct RowExpansion {
     /// Set of currently expanded row IDs.
-    expanded: HashSet<RowId>,
+    expanded:      HashSet<RowId>,
     /// Expansion policy.
-    policy: ExpansionPolicy,
+    policy:        ExpansionPolicy,
     /// Height policy for the expanded region.
     height_policy: ExpandedHeightPolicy,
     /// Monotonic version counter. Bumped on any mutation to the expanded set.
-    version: u64,
+    version:       u64,
 }
 
 impl RowExpansion {
@@ -99,10 +99,7 @@ impl RowExpansion {
     }
 
     /// Create a new RowExpansion with both policy and height policy.
-    pub fn with_height_policy(
-        policy: ExpansionPolicy,
-        height_policy: ExpandedHeightPolicy,
-    ) -> Self {
+    pub fn with_height_policy(policy: ExpansionPolicy, height_policy: ExpandedHeightPolicy) -> Self {
         Self {
             expanded: HashSet::new(),
             policy,

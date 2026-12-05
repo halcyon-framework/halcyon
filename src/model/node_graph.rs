@@ -1,5 +1,7 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,12 +11,12 @@ pub const DEFAULT_MAX_UNDO_DEPTH: usize = 100;
 
 #[derive(Debug, Clone)]
 pub struct NodeGraphDocument {
-    graph: NodeGraph,
-    lifetime: u64,
-    revision: GraphRevision,
-    next_id: u64,
-    undo_stack: Vec<GraphDelta>,
-    redo_stack: Vec<GraphDelta>,
+    graph:          NodeGraph,
+    lifetime:       u64,
+    revision:       GraphRevision,
+    next_id:        u64,
+    undo_stack:     Vec<GraphDelta>,
+    redo_stack:     Vec<GraphDelta>,
     max_undo_depth: usize,
 }
 
@@ -23,31 +25,31 @@ pub struct GraphRevision(pub u64);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeGraph {
-    pub id: u64,
-    pub name: String,
-    nodes: HashMap<u64, GraphNode>,
-    connections: HashMap<u64, GraphConnection>,
-    frames: HashMap<u64, GraphFrame>,
+    pub id:       u64,
+    pub name:     String,
+    nodes:        HashMap<u64, GraphNode>,
+    connections:  HashMap<u64, GraphConnection>,
+    frames:       HashMap<u64, GraphFrame>,
     pub metadata: GraphMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphNode {
-    pub id: u64,
-    pub type_id: u64,
-    pub position: (f64, f64),
-    pub title: String,
-    pub collapsed: bool,
+    pub id:         u64,
+    pub type_id:    u64,
+    pub position:   (f64, f64),
+    pub title:      String,
+    pub collapsed:  bool,
     pub parameters: HashMap<String, ParameterValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphConnection {
-    pub id: u64,
+    pub id:        u64,
     pub from_node: u64,
     pub from_port: u32,
-    pub to_node: u64,
-    pub to_port: u32,
+    pub to_node:   u64,
+    pub to_port:   u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,21 +61,21 @@ pub enum GraphEntityId {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphFrame {
-    pub id: u64,
-    pub title: String,
+    pub id:          u64,
+    pub title:       String,
     pub description: Option<String>,
-    pub color: (u8, u8, u8),
-    pub position: (f64, f64),
-    pub size: (f64, f64),
-    pub collapsed: bool,
+    pub color:       (u8, u8, u8),
+    pub position:    (f64, f64),
+    pub size:        (f64, f64),
+    pub collapsed:   bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphMetadata {
-    pub created_at: Option<String>,
+    pub created_at:  Option<String>,
     pub modified_at: Option<String>,
-    pub version: u32,
-    pub custom: HashMap<String, String>,
+    pub version:     u32,
+    pub custom:      HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,21 +93,21 @@ pub enum ParameterValue {
 
 #[derive(Debug, Clone)]
 pub struct NodeTypeCatalog {
-    types: HashMap<u64, NodeType>,
+    types:    HashMap<u64, NodeType>,
     revision: CatalogRevision,
 }
 
 #[derive(Debug, Clone)]
 pub struct NodeType {
-    pub type_id: u64,
-    pub name: String,
-    pub category: String,
+    pub type_id:       u64,
+    pub name:          String,
+    pub category:      String,
     pub default_title: String,
     pub default_color: Color,
-    pub input_ports: Vec<PortDefinition>,
-    pub output_ports: Vec<PortDefinition>,
-    pub resizable: bool,
-    pub collapsible: bool,
+    pub input_ports:   Vec<PortDefinition>,
+    pub output_ports:  Vec<PortDefinition>,
+    pub resizable:     bool,
+    pub collapsible:   bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -113,10 +115,10 @@ pub struct CatalogRevision(pub u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortDefinition {
-    pub port_id: u32,
-    pub label: String,
-    pub direction: PortDirection,
-    pub type_id: PortTypeId,
+    pub port_id:         u32,
+    pub label:           String,
+    pub direction:       PortDirection,
+    pub type_id:         PortTypeId,
     pub max_connections: PortCardinality,
 }
 
@@ -141,9 +143,9 @@ impl PortTypeId {
 
 #[derive(Debug, Clone)]
 pub struct PortTypeInfo {
-    pub type_id: PortTypeId,
-    pub name: String,
-    pub color: Color,
+    pub type_id:         PortTypeId,
+    pub name:            String,
+    pub color:           Color,
     pub compatible_with: Vec<PortTypeId>,
 }
 
@@ -155,9 +157,9 @@ pub struct PortTypeRegistry {
 #[derive(Debug, Clone)]
 pub enum GraphTransaction {
     AddNode {
-        type_id: u64,
+        type_id:  u64,
         position: (f64, f64),
-        title: Option<String>,
+        title:    Option<String>,
     },
     RemoveNode {
         node_id: u64,
@@ -170,53 +172,53 @@ pub enum GraphTransaction {
     },
     SetNodeTitle {
         node_id: u64,
-        title: String,
+        title:   String,
     },
     SetNodeCollapsed {
-        node_id: u64,
+        node_id:   u64,
         collapsed: bool,
     },
     SetParameter {
         node_id: u64,
-        key: String,
-        value: ParameterValue,
+        key:     String,
+        value:   ParameterValue,
     },
     AddConnection {
         from_node: u64,
         from_port: u32,
-        to_node: u64,
-        to_port: u32,
+        to_node:   u64,
+        to_port:   u32,
     },
     RemoveConnection {
         connection_id: u64,
     },
     ReplaceConnection {
         old_connection_id: u64,
-        from_node: u64,
-        from_port: u32,
-        to_node: u64,
-        to_port: u32,
+        from_node:         u64,
+        from_port:         u32,
+        to_node:           u64,
+        to_port:           u32,
     },
     AddFrame {
-        title: String,
+        title:    String,
         position: (f64, f64),
-        size: (f64, f64),
-        color: (u8, u8, u8),
+        size:     (f64, f64),
+        color:    (u8, u8, u8),
     },
     RemoveFrame {
         frame_id: u64,
     },
     SetFrameTitle {
         frame_id: u64,
-        title: String,
+        title:    String,
     },
     MoveFrame {
         frame_id: u64,
-        new_pos: (f64, f64),
+        new_pos:  (f64, f64),
     },
     MoveFrameWithNodes {
-        frame_id: u64,
-        new_pos: (f64, f64),
+        frame_id:   u64,
+        new_pos:    (f64, f64),
         node_moves: Vec<(u64, (f64, f64))>,
     },
     ResizeFrame {
@@ -224,21 +226,21 @@ pub enum GraphTransaction {
         new_size: (f64, f64),
     },
     SetFrameCollapsed {
-        frame_id: u64,
+        frame_id:  u64,
         collapsed: bool,
     },
     DuplicateSelection {
         entities: Vec<GraphEntityId>,
-        offset: (f64, f64),
+        offset:   (f64, f64),
     },
     Compound(Vec<GraphTransaction>),
 }
 
 #[derive(Clone, Copy)]
 pub struct GraphTransactionContext<'a> {
-    pub catalog: &'a NodeTypeCatalog,
+    pub catalog:       &'a NodeTypeCatalog,
     pub port_registry: &'a PortTypeRegistry,
-    pub validator: Option<&'a dyn GraphValidator>,
+    pub validator:     Option<&'a dyn GraphValidator>,
 }
 
 pub trait GraphValidator {
@@ -254,7 +256,7 @@ pub trait GraphValidator {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphCommit {
     pub revision: GraphRevision,
-    pub delta: GraphDelta,
+    pub delta:    GraphDelta,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -263,11 +265,11 @@ pub enum GraphDelta {
         node: GraphNode,
     },
     RemoveNode {
-        node: GraphNode,
+        node:        GraphNode,
         connections: Vec<GraphConnection>,
     },
     MoveNode {
-        id: u64,
+        id:      u64,
         old_pos: (f64, f64),
         new_pos: (f64, f64),
     },
@@ -275,20 +277,20 @@ pub enum GraphDelta {
         moves: Vec<(u64, (f64, f64), (f64, f64))>,
     },
     SetNodeTitle {
-        id: u64,
+        id:        u64,
         old_title: String,
         new_title: String,
     },
     SetNodeCollapsed {
-        id: u64,
+        id:  u64,
         old: bool,
         new: bool,
     },
     SetParameter {
         node_id: u64,
-        key: String,
-        old: Option<ParameterValue>,
-        new: ParameterValue,
+        key:     String,
+        old:     Option<ParameterValue>,
+        new:     ParameterValue,
     },
     AddConnection {
         connection: GraphConnection,
@@ -303,28 +305,28 @@ pub enum GraphDelta {
         frame: GraphFrame,
     },
     SetFrameTitle {
-        id: u64,
+        id:        u64,
         old_title: String,
         new_title: String,
     },
     MoveFrame {
-        id: u64,
+        id:      u64,
         old_pos: (f64, f64),
         new_pos: (f64, f64),
     },
     MoveFrameWithNodes {
-        frame_id: u64,
+        frame_id:      u64,
         frame_old_pos: (f64, f64),
         frame_new_pos: (f64, f64),
-        node_moves: Vec<(u64, (f64, f64), (f64, f64))>,
+        node_moves:    Vec<(u64, (f64, f64), (f64, f64))>,
     },
     ResizeFrame {
-        id: u64,
+        id:       u64,
         old_size: (f64, f64),
         new_size: (f64, f64),
     },
     SetFrameCollapsed {
-        id: u64,
+        id:  u64,
         old: bool,
         new: bool,
     },
@@ -335,7 +337,7 @@ pub enum GraphDelta {
 pub enum GraphError {
     DanglingConnection {
         connection_id: u64,
-        missing_node: u64,
+        missing_node:  u64,
     },
     UnknownPort {
         node_id: u64,
@@ -346,15 +348,15 @@ pub enum GraphError {
     },
     TypeMismatch {
         connection_id: u64,
-        output_type: PortTypeId,
-        input_type: PortTypeId,
+        output_type:   PortTypeId,
+        input_type:    PortTypeId,
     },
     CycleDetected {
         involved_nodes: Vec<u64>,
     },
     DuplicateConnection {
         from: (u64, u32),
-        to: (u64, u32),
+        to:   (u64, u32),
     },
     UnknownNodeType {
         node_id: u64,
@@ -363,8 +365,8 @@ pub enum GraphError {
     CardinalityViolation {
         node_id: u64,
         port_id: u32,
-        max: u32,
-        actual: u32,
+        max:     u32,
+        actual:  u32,
     },
     UnknownNode {
         node_id: u64,
@@ -434,10 +436,10 @@ impl NodeGraph {
 impl Default for GraphMetadata {
     fn default() -> Self {
         Self {
-            created_at: None,
+            created_at:  None,
             modified_at: None,
-            version: 1,
-            custom: HashMap::new(),
+            version:     1,
+            custom:      HashMap::new(),
         }
     }
 }
@@ -445,7 +447,7 @@ impl Default for GraphMetadata {
 impl NodeTypeCatalog {
     pub fn new() -> Self {
         Self {
-            types: HashMap::new(),
+            types:    HashMap::new(),
             revision: CatalogRevision(0),
         }
     }
@@ -492,16 +494,11 @@ impl PortTypeRegistry {
             return true;
         }
 
-        self.types
-            .get(&output_type)
-            .is_some_and(|info| info.compatible_with.contains(&input_type))
+        self.types.get(&output_type).is_some_and(|info| info.compatible_with.contains(&input_type))
     }
 
     pub fn color(&self, id: PortTypeId) -> Color {
-        self.types
-            .get(&id)
-            .map(|info| info.color)
-            .unwrap_or(Color::TRANSPARENT)
+        self.types.get(&id).map(|info| info.color).unwrap_or(Color::TRANSPARENT)
     }
 }
 
@@ -544,11 +541,7 @@ impl NodeGraphDocument {
         self.revision
     }
 
-    pub fn apply(
-        &mut self,
-        transaction: GraphTransaction,
-        context: GraphTransactionContext<'_>,
-    ) -> Result<GraphCommit, GraphError> {
+    pub fn apply(&mut self, transaction: GraphTransaction, context: GraphTransactionContext<'_>) -> Result<GraphCommit, GraphError> {
         let mut graph = self.graph.clone();
         let mut next_id = self.next_id;
         let delta = execute_transaction(&mut graph, &mut next_id, &transaction, context)?;
@@ -591,8 +584,7 @@ impl NodeGraphDocument {
             .connections
             .values()
             .filter(|connection| {
-                (connection.from_node == node_id && connection.from_port == port_id)
-                    || (connection.to_node == node_id && connection.to_port == port_id)
+                (connection.from_node == node_id && connection.from_port == port_id) || (connection.to_node == node_id && connection.to_port == port_id)
             })
             .collect()
     }
@@ -640,11 +632,7 @@ impl NodeGraphDocument {
         !self.redo_stack.is_empty()
     }
 
-    pub fn validate(
-        &self,
-        catalog: &NodeTypeCatalog,
-        registry: &PortTypeRegistry,
-    ) -> Vec<GraphError> {
+    pub fn validate(&self, catalog: &NodeTypeCatalog, registry: &PortTypeRegistry) -> Vec<GraphError> {
         validate_graph(&self.graph, catalog, registry)
     }
 
@@ -685,12 +673,7 @@ fn execute_transaction(
     context: GraphTransactionContext<'_>,
 ) -> Result<GraphDelta, GraphError> {
     if let Some(validator) = context.validator {
-        validator.validate_transaction(
-            graph,
-            transaction,
-            context.catalog,
-            context.port_registry,
-        )?;
+        validator.validate_transaction(graph, transaction, context.catalog, context.port_registry)?;
     }
 
     execute_transaction_unvalidated(graph, next_id, transaction, context)
@@ -703,18 +686,7 @@ fn execute_transaction_unvalidated(
     context: GraphTransactionContext<'_>,
 ) -> Result<GraphDelta, GraphError> {
     match transaction {
-        GraphTransaction::AddNode {
-            type_id,
-            position,
-            title,
-        } => add_node(
-            graph,
-            next_id,
-            context.catalog,
-            *type_id,
-            *position,
-            title.clone(),
-        ),
+        GraphTransaction::AddNode { type_id, position, title } => add_node(graph, next_id, context.catalog, *type_id, *position, title.clone()),
         GraphTransaction::RemoveNode { node_id } => remove_node(graph, *node_id),
         GraphTransaction::RemoveNodes { node_ids } => {
             let mut deltas = Vec::new();
@@ -725,10 +697,7 @@ fn execute_transaction_unvalidated(
         }
         GraphTransaction::MoveNodes { moves } => move_nodes(graph, moves),
         GraphTransaction::SetNodeTitle { node_id, title } => {
-            let node = graph
-                .nodes
-                .get_mut(node_id)
-                .ok_or(GraphError::UnknownNode { node_id: *node_id })?;
+            let node = graph.nodes.get_mut(node_id).ok_or(GraphError::UnknownNode { node_id: *node_id })?;
             let old_title = node.title.clone();
             node.title = title.clone();
             Ok(GraphDelta::SetNodeTitle {
@@ -738,10 +707,7 @@ fn execute_transaction_unvalidated(
             })
         }
         GraphTransaction::SetNodeCollapsed { node_id, collapsed } => {
-            let node = graph
-                .nodes
-                .get_mut(node_id)
-                .ok_or(GraphError::UnknownNode { node_id: *node_id })?;
+            let node = graph.nodes.get_mut(node_id).ok_or(GraphError::UnknownNode { node_id: *node_id })?;
             let old = node.collapsed;
             node.collapsed = *collapsed;
             Ok(GraphDelta::SetNodeCollapsed {
@@ -750,15 +716,8 @@ fn execute_transaction_unvalidated(
                 new: *collapsed,
             })
         }
-        GraphTransaction::SetParameter {
-            node_id,
-            key,
-            value,
-        } => {
-            let node = graph
-                .nodes
-                .get_mut(node_id)
-                .ok_or(GraphError::UnknownNode { node_id: *node_id })?;
+        GraphTransaction::SetParameter { node_id, key, value } => {
+            let node = graph.nodes.get_mut(node_id).ok_or(GraphError::UnknownNode { node_id: *node_id })?;
             let old = node.parameters.insert(key.clone(), value.clone());
             Ok(GraphDelta::SetParameter {
                 node_id: *node_id,
@@ -772,19 +731,8 @@ fn execute_transaction_unvalidated(
             from_port,
             to_node,
             to_port,
-        } => add_connection(
-            graph,
-            next_id,
-            context.catalog,
-            context.port_registry,
-            *from_node,
-            *from_port,
-            *to_node,
-            *to_port,
-        ),
-        GraphTransaction::RemoveConnection { connection_id } => {
-            remove_connection(graph, *connection_id)
-        }
+        } => add_connection(graph, next_id, context.catalog, context.port_registry, *from_node, *from_port, *to_node, *to_port),
+        GraphTransaction::RemoveConnection { connection_id } => remove_connection(graph, *connection_id),
         GraphTransaction::ReplaceConnection {
             old_connection_id,
             from_node,
@@ -793,40 +741,16 @@ fn execute_transaction_unvalidated(
             to_port,
         } => {
             let remove_delta = remove_connection(graph, *old_connection_id)?;
-            let add_delta = add_connection(
-                graph,
-                next_id,
-                context.catalog,
-                context.port_registry,
-                *from_node,
-                *from_port,
-                *to_node,
-                *to_port,
-            )?;
+            let add_delta = add_connection(graph, next_id, context.catalog, context.port_registry, *from_node, *from_port, *to_node, *to_port)?;
             Ok(GraphDelta::Compound(vec![remove_delta, add_delta]))
         }
-        GraphTransaction::AddFrame {
-            title,
-            position,
-            size,
-            color,
-        } => add_frame(graph, next_id, title.clone(), *position, *size, *color),
+        GraphTransaction::AddFrame { title, position, size, color } => add_frame(graph, next_id, title.clone(), *position, *size, *color),
         GraphTransaction::RemoveFrame { frame_id } => {
-            let frame = graph
-                .frames
-                .remove(frame_id)
-                .ok_or(GraphError::UnknownFrame {
-                    frame_id: *frame_id,
-                })?;
+            let frame = graph.frames.remove(frame_id).ok_or(GraphError::UnknownFrame { frame_id: *frame_id })?;
             Ok(GraphDelta::RemoveFrame { frame })
         }
         GraphTransaction::SetFrameTitle { frame_id, title } => {
-            let frame = graph
-                .frames
-                .get_mut(frame_id)
-                .ok_or(GraphError::UnknownFrame {
-                    frame_id: *frame_id,
-                })?;
+            let frame = graph.frames.get_mut(frame_id).ok_or(GraphError::UnknownFrame { frame_id: *frame_id })?;
             let old_title = frame.title.clone();
             frame.title = title.clone();
             Ok(GraphDelta::SetFrameTitle {
@@ -836,12 +760,7 @@ fn execute_transaction_unvalidated(
             })
         }
         GraphTransaction::MoveFrame { frame_id, new_pos } => {
-            let frame = graph
-                .frames
-                .get_mut(frame_id)
-                .ok_or(GraphError::UnknownFrame {
-                    frame_id: *frame_id,
-                })?;
+            let frame = graph.frames.get_mut(frame_id).ok_or(GraphError::UnknownFrame { frame_id: *frame_id })?;
             let old_pos = frame.position;
             frame.position = *new_pos;
             Ok(GraphDelta::MoveFrame {
@@ -850,19 +769,10 @@ fn execute_transaction_unvalidated(
                 new_pos: *new_pos,
             })
         }
-        GraphTransaction::MoveFrameWithNodes {
-            frame_id,
-            new_pos,
-            node_moves,
-        } => move_frame_with_nodes(graph, *frame_id, *new_pos, node_moves),
+        GraphTransaction::MoveFrameWithNodes { frame_id, new_pos, node_moves } => move_frame_with_nodes(graph, *frame_id, *new_pos, node_moves),
         GraphTransaction::ResizeFrame { frame_id, new_size } => {
             validate_frame_size(*new_size)?;
-            let frame = graph
-                .frames
-                .get_mut(frame_id)
-                .ok_or(GraphError::UnknownFrame {
-                    frame_id: *frame_id,
-                })?;
+            let frame = graph.frames.get_mut(frame_id).ok_or(GraphError::UnknownFrame { frame_id: *frame_id })?;
             let old_size = frame.size;
             frame.size = *new_size;
             Ok(GraphDelta::ResizeFrame {
@@ -871,16 +781,8 @@ fn execute_transaction_unvalidated(
                 new_size: *new_size,
             })
         }
-        GraphTransaction::SetFrameCollapsed {
-            frame_id,
-            collapsed,
-        } => {
-            let frame = graph
-                .frames
-                .get_mut(frame_id)
-                .ok_or(GraphError::UnknownFrame {
-                    frame_id: *frame_id,
-                })?;
+        GraphTransaction::SetFrameCollapsed { frame_id, collapsed } => {
+            let frame = graph.frames.get_mut(frame_id).ok_or(GraphError::UnknownFrame { frame_id: *frame_id })?;
             let old = frame.collapsed;
             frame.collapsed = *collapsed;
             Ok(GraphDelta::SetFrameCollapsed {
@@ -889,9 +791,7 @@ fn execute_transaction_unvalidated(
                 new: *collapsed,
             })
         }
-        GraphTransaction::DuplicateSelection { entities, offset } => {
-            duplicate_selection(graph, next_id, entities, *offset)
-        }
+        GraphTransaction::DuplicateSelection { entities, offset } => duplicate_selection(graph, next_id, entities, *offset),
         GraphTransaction::Compound(transactions) => {
             if transactions.is_empty() {
                 return Err(GraphError::EmptyCompound);
@@ -899,12 +799,7 @@ fn execute_transaction_unvalidated(
 
             let mut deltas = Vec::with_capacity(transactions.len());
             for transaction in transactions {
-                deltas.push(execute_transaction_unvalidated(
-                    graph,
-                    next_id,
-                    transaction,
-                    context,
-                )?);
+                deltas.push(execute_transaction_unvalidated(graph, next_id, transaction, context)?);
             }
             Ok(GraphDelta::Compound(deltas))
         }
@@ -919,10 +814,7 @@ fn add_node(
     position: (f64, f64),
     title: Option<String>,
 ) -> Result<GraphDelta, GraphError> {
-    let node_type = catalog.get(type_id).ok_or(GraphError::UnknownNodeType {
-        node_id: 0,
-        type_id,
-    })?;
+    let node_type = catalog.get(type_id).ok_or(GraphError::UnknownNodeType { node_id: 0, type_id })?;
     let node = GraphNode {
         id: allocate_id(next_id),
         type_id,
@@ -936,10 +828,7 @@ fn add_node(
 }
 
 fn remove_node(graph: &mut NodeGraph, node_id: u64) -> Result<GraphDelta, GraphError> {
-    let node = graph
-        .nodes
-        .remove(&node_id)
-        .ok_or(GraphError::UnknownNode { node_id })?;
+    let node = graph.nodes.remove(&node_id).ok_or(GraphError::UnknownNode { node_id })?;
     let connection_ids: Vec<u64> = graph
         .connections
         .values()
@@ -956,10 +845,7 @@ fn remove_node(graph: &mut NodeGraph, node_id: u64) -> Result<GraphDelta, GraphE
     Ok(GraphDelta::RemoveNode { node, connections })
 }
 
-fn move_nodes(
-    graph: &mut NodeGraph,
-    moves: &[(u64, (f64, f64))],
-) -> Result<GraphDelta, GraphError> {
+fn move_nodes(graph: &mut NodeGraph, moves: &[(u64, (f64, f64))]) -> Result<GraphDelta, GraphError> {
     let moves = stable_latest_node_moves(moves);
     for (node_id, _) in &moves {
         if !graph.nodes.contains_key(node_id) {
@@ -969,10 +855,7 @@ fn move_nodes(
 
     let mut delta_moves = Vec::with_capacity(moves.len());
     for (node_id, new_pos) in moves {
-        let node = graph
-            .nodes
-            .get_mut(&node_id)
-            .expect("validated node exists");
+        let node = graph.nodes.get_mut(&node_id).expect("validated node exists");
         let old_pos = node.position;
         node.position = new_pos;
         delta_moves.push((node_id, old_pos, new_pos));
@@ -980,11 +863,7 @@ fn move_nodes(
 
     if delta_moves.len() == 1 {
         let (id, old_pos, new_pos) = delta_moves[0];
-        Ok(GraphDelta::MoveNode {
-            id,
-            old_pos,
-            new_pos,
-        })
+        Ok(GraphDelta::MoveNode { id, old_pos, new_pos })
     } else {
         Ok(GraphDelta::MoveNodes { moves: delta_moves })
     }
@@ -1042,12 +921,7 @@ fn add_frame(
     Ok(GraphDelta::AddFrame { frame })
 }
 
-fn move_frame_with_nodes(
-    graph: &mut NodeGraph,
-    frame_id: u64,
-    frame_new_pos: (f64, f64),
-    node_moves: &[(u64, (f64, f64))],
-) -> Result<GraphDelta, GraphError> {
+fn move_frame_with_nodes(graph: &mut NodeGraph, frame_id: u64, frame_new_pos: (f64, f64), node_moves: &[(u64, (f64, f64))]) -> Result<GraphDelta, GraphError> {
     let node_moves = stable_latest_node_moves(node_moves);
     for (node_id, _) in &node_moves {
         if !graph.nodes.contains_key(node_id) {
@@ -1055,19 +929,13 @@ fn move_frame_with_nodes(
         }
     }
 
-    let frame = graph
-        .frames
-        .get_mut(&frame_id)
-        .ok_or(GraphError::UnknownFrame { frame_id })?;
+    let frame = graph.frames.get_mut(&frame_id).ok_or(GraphError::UnknownFrame { frame_id })?;
     let frame_old_pos = frame.position;
     frame.position = frame_new_pos;
 
     let mut delta_node_moves = Vec::with_capacity(node_moves.len());
     for (node_id, new_pos) in node_moves {
-        let node = graph
-            .nodes
-            .get_mut(&node_id)
-            .expect("validated node exists");
+        let node = graph.nodes.get_mut(&node_id).expect("validated node exists");
         let old_pos = node.position;
         node.position = new_pos;
         delta_node_moves.push((node_id, old_pos, new_pos));
@@ -1081,21 +949,15 @@ fn move_frame_with_nodes(
     })
 }
 
-fn duplicate_selection(
-    graph: &mut NodeGraph,
-    next_id: &mut u64,
-    entities: &[GraphEntityId],
-    offset: (f64, f64),
-) -> Result<GraphDelta, GraphError> {
+fn duplicate_selection(graph: &mut NodeGraph, next_id: &mut u64, entities: &[GraphEntityId], offset: (f64, f64)) -> Result<GraphDelta, GraphError> {
     let node_ids: Vec<u64> = stable_unique_ids(entities.iter().filter_map(|entity| match entity {
         GraphEntityId::Node(node_id) => Some(*node_id),
         _ => None,
     }));
-    let frame_ids: Vec<u64> =
-        stable_unique_ids(entities.iter().filter_map(|entity| match entity {
-            GraphEntityId::Frame(frame_id) => Some(*frame_id),
-            _ => None,
-        }));
+    let frame_ids: Vec<u64> = stable_unique_ids(entities.iter().filter_map(|entity| match entity {
+        GraphEntityId::Frame(frame_id) => Some(*frame_id),
+        _ => None,
+    }));
     let explicitly_selected_connections: HashSet<u64> = entities
         .iter()
         .filter_map(|entity| match entity {
@@ -1111,16 +973,12 @@ fn duplicate_selection(
     }
     for frame_id in &frame_ids {
         if !graph.frames.contains_key(frame_id) {
-            return Err(GraphError::UnknownFrame {
-                frame_id: *frame_id,
-            });
+            return Err(GraphError::UnknownFrame { frame_id: *frame_id });
         }
     }
     for connection_id in &explicitly_selected_connections {
         if !graph.connections.contains_key(connection_id) {
-            return Err(GraphError::UnknownConnection {
-                connection_id: *connection_id,
-            });
+            return Err(GraphError::UnknownConnection { connection_id: *connection_id });
         }
     }
 
@@ -1155,8 +1013,7 @@ fn duplicate_selection(
                 && selected_nodes.contains(&connection.to_node)
                 && (explicitly_selected_connections.is_empty()
                     || explicitly_selected_connections.contains(&connection.id)
-                    || selected_nodes.contains(&connection.from_node)
-                        && selected_nodes.contains(&connection.to_node))
+                    || selected_nodes.contains(&connection.from_node) && selected_nodes.contains(&connection.to_node))
         })
         .cloned()
         .collect();
@@ -1164,11 +1021,11 @@ fn duplicate_selection(
 
     for original in connections {
         let connection = GraphConnection {
-            id: allocate_id(next_id),
+            id:        allocate_id(next_id),
             from_node: node_map[&original.from_node],
             from_port: original.from_port,
-            to_node: node_map[&original.to_node],
-            to_port: original.to_port,
+            to_node:   node_map[&original.to_node],
+            to_port:   original.to_port,
         };
         graph.connections.insert(connection.id, connection.clone());
         deltas.push(GraphDelta::AddConnection { connection });
@@ -1177,11 +1034,7 @@ fn duplicate_selection(
     Ok(GraphDelta::Compound(deltas))
 }
 
-fn validate_graph(
-    graph: &NodeGraph,
-    catalog: &NodeTypeCatalog,
-    registry: &PortTypeRegistry,
-) -> Vec<GraphError> {
+fn validate_graph(graph: &NodeGraph, catalog: &NodeTypeCatalog, registry: &PortTypeRegistry) -> Vec<GraphError> {
     let mut errors = Vec::new();
 
     for node in graph.nodes.values() {
@@ -1199,15 +1052,9 @@ fn validate_graph(
             errors.push(error);
         }
 
-        let pair = (
-            (connection.from_node, connection.from_port),
-            (connection.to_node, connection.to_port),
-        );
+        let pair = ((connection.from_node, connection.from_port), (connection.to_node, connection.to_port));
         if !endpoint_pairs.insert(pair) {
-            errors.push(GraphError::DuplicateConnection {
-                from: pair.0,
-                to: pair.1,
-            });
+            errors.push(GraphError::DuplicateConnection { from: pair.0, to: pair.1 });
         }
     }
 
@@ -1220,46 +1067,28 @@ fn validate_graph(
     errors
 }
 
-fn validate_connection(
-    graph: &NodeGraph,
-    connection: &GraphConnection,
-    catalog: &NodeTypeCatalog,
-    registry: &PortTypeRegistry,
-) -> Result<(), GraphError> {
-    let from_node =
-        graph
-            .nodes
-            .get(&connection.from_node)
-            .ok_or(GraphError::DanglingConnection {
-                connection_id: connection.id,
-                missing_node: connection.from_node,
-            })?;
-    let to_node = graph
-        .nodes
-        .get(&connection.to_node)
-        .ok_or(GraphError::DanglingConnection {
-            connection_id: connection.id,
-            missing_node: connection.to_node,
-        })?;
+fn validate_connection(graph: &NodeGraph, connection: &GraphConnection, catalog: &NodeTypeCatalog, registry: &PortTypeRegistry) -> Result<(), GraphError> {
+    let from_node = graph.nodes.get(&connection.from_node).ok_or(GraphError::DanglingConnection {
+        connection_id: connection.id,
+        missing_node:  connection.from_node,
+    })?;
+    let to_node = graph.nodes.get(&connection.to_node).ok_or(GraphError::DanglingConnection {
+        connection_id: connection.id,
+        missing_node:  connection.to_node,
+    })?;
 
     if connection.from_node == connection.to_node {
-        return Err(GraphError::SelfConnection {
-            node_id: connection.from_node,
-        });
+        return Err(GraphError::SelfConnection { node_id: connection.from_node });
     }
 
-    let from_type = catalog
-        .get(from_node.type_id)
-        .ok_or(GraphError::UnknownNodeType {
-            node_id: from_node.id,
-            type_id: from_node.type_id,
-        })?;
-    let to_type = catalog
-        .get(to_node.type_id)
-        .ok_or(GraphError::UnknownNodeType {
-            node_id: to_node.id,
-            type_id: to_node.type_id,
-        })?;
+    let from_type = catalog.get(from_node.type_id).ok_or(GraphError::UnknownNodeType {
+        node_id: from_node.id,
+        type_id: from_node.type_id,
+    })?;
+    let to_type = catalog.get(to_node.type_id).ok_or(GraphError::UnknownNodeType {
+        node_id: to_node.id,
+        type_id: to_node.type_id,
+    })?;
 
     let from_port = find_port(from_type, connection.from_port).ok_or(GraphError::UnknownPort {
         node_id: connection.from_node,
@@ -1271,16 +1100,14 @@ fn validate_connection(
     })?;
 
     if from_port.direction != PortDirection::Output || to_port.direction != PortDirection::Input {
-        return Err(GraphError::DirectionMismatch {
-            connection_id: connection.id,
-        });
+        return Err(GraphError::DirectionMismatch { connection_id: connection.id });
     }
 
     if !registry.are_compatible(from_port.type_id, to_port.type_id) {
         return Err(GraphError::TypeMismatch {
             connection_id: connection.id,
-            output_type: from_port.type_id,
-            input_type: to_port.type_id,
+            output_type:   from_port.type_id,
+            input_type:    to_port.type_id,
         });
     }
 
@@ -1293,7 +1120,7 @@ fn validate_connection(
         {
             return Err(GraphError::DuplicateConnection {
                 from: (connection.from_node, connection.from_port),
-                to: (connection.to_node, connection.to_port),
+                to:   (connection.to_node, connection.to_port),
             });
         }
     }
@@ -1304,12 +1131,7 @@ fn validate_connection(
     Ok(())
 }
 
-fn validate_cardinality(
-    graph: &NodeGraph,
-    node_id: u64,
-    port: &PortDefinition,
-    pending_connection_id: u64,
-) -> Result<(), GraphError> {
+fn validate_cardinality(graph: &NodeGraph, node_id: u64, port: &PortDefinition, pending_connection_id: u64) -> Result<(), GraphError> {
     let max = match port.max_connections {
         PortCardinality::Single => 1,
         PortCardinality::Multiple => return Ok(()),
@@ -1350,21 +1172,13 @@ fn topological_sort_graph(graph: &NodeGraph) -> Result<Vec<u64>, CycleError> {
     let mut outgoing: HashMap<u64, Vec<u64>> = HashMap::new();
 
     for connection in graph.connections.values() {
-        if graph.nodes.contains_key(&connection.from_node)
-            && graph.nodes.contains_key(&connection.to_node)
-        {
+        if graph.nodes.contains_key(&connection.from_node) && graph.nodes.contains_key(&connection.to_node) {
             *indegree.entry(connection.to_node).or_insert(0) += 1;
-            outgoing
-                .entry(connection.from_node)
-                .or_default()
-                .push(connection.to_node);
+            outgoing.entry(connection.from_node).or_default().push(connection.to_node);
         }
     }
 
-    let mut ready: VecDeque<u64> = indegree
-        .iter()
-        .filter_map(|(node_id, degree)| (*degree == 0).then_some(*node_id))
-        .collect();
+    let mut ready: VecDeque<u64> = indegree.iter().filter_map(|(node_id, degree)| (*degree == 0).then_some(*node_id)).collect();
     ready.make_contiguous().sort_unstable();
 
     let mut sorted = Vec::with_capacity(graph.nodes.len());
@@ -1386,10 +1200,7 @@ fn topological_sort_graph(graph: &NodeGraph) -> Result<Vec<u64>, CycleError> {
     if sorted.len() == graph.nodes.len() {
         Ok(sorted)
     } else {
-        let mut involved_nodes: Vec<u64> = indegree
-            .into_iter()
-            .filter_map(|(node_id, degree)| (degree > 0).then_some(node_id))
-            .collect();
+        let mut involved_nodes: Vec<u64> = indegree.into_iter().filter_map(|(node_id, degree)| (degree > 0).then_some(node_id)).collect();
         involved_nodes.sort_unstable();
         Err(CycleError { involved_nodes })
     }
@@ -1428,9 +1239,7 @@ fn apply_delta_forward(graph: &mut NodeGraph, delta: &GraphDelta) {
                 node.collapsed = *new;
             }
         }
-        GraphDelta::SetParameter {
-            node_id, key, new, ..
-        } => {
+        GraphDelta::SetParameter { node_id, key, new, .. } => {
             if let Some(node) = graph.nodes.get_mut(node_id) {
                 node.parameters.insert(key.clone(), new.clone());
             }
@@ -1497,9 +1306,7 @@ fn apply_delta_inverse(graph: &mut NodeGraph, delta: &GraphDelta) {
             let connection_ids: Vec<u64> = graph
                 .connections
                 .values()
-                .filter(|connection| {
-                    connection.from_node == node.id || connection.to_node == node.id
-                })
+                .filter(|connection| connection.from_node == node.id || connection.to_node == node.id)
                 .map(|connection| connection.id)
                 .collect();
             for connection_id in connection_ids {
@@ -1534,9 +1341,7 @@ fn apply_delta_inverse(graph: &mut NodeGraph, delta: &GraphDelta) {
                 node.collapsed = *old;
             }
         }
-        GraphDelta::SetParameter {
-            node_id, key, old, ..
-        } => {
+        GraphDelta::SetParameter { node_id, key, old, .. } => {
             if let Some(node) = graph.nodes.get_mut(node_id) {
                 if let Some(old) = old {
                     node.parameters.insert(key.clone(), old.clone());
@@ -1611,10 +1416,7 @@ fn validate_serialized_shape(graph: &NodeGraph) -> Result<(), GraphError> {
     for (id, connection) in &graph.connections {
         if *id != connection.id {
             return Err(GraphError::InvalidSerializedGraph {
-                reason: format!(
-                    "connection map key {} does not match connection id {}",
-                    id, connection.id
-                ),
+                reason: format!("connection map key {} does not match connection id {}", id, connection.id),
             });
         }
     }
@@ -1630,11 +1432,7 @@ fn validate_serialized_shape(graph: &NodeGraph) -> Result<(), GraphError> {
 }
 
 fn validate_frame_size(size: (f64, f64)) -> Result<(), GraphError> {
-    if size.0 > 0.0 && size.1 > 0.0 {
-        Ok(())
-    } else {
-        Err(GraphError::InvalidFrameSize { size })
-    }
+    if size.0 > 0.0 && size.1 > 0.0 { Ok(()) } else { Err(GraphError::InvalidFrameSize { size }) }
 }
 
 fn allocate_id(next_id: &mut u64) -> u64 {

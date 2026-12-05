@@ -69,11 +69,7 @@ impl WorldPoint3 {
     }
 
     pub const fn origin() -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-        }
+        Self { x: 0.0, y: 0.0, z: 0.0 }
     }
 
     pub const fn x(self) -> f64 {
@@ -88,10 +84,7 @@ impl WorldPoint3 {
         self.z
     }
 
-    pub fn render_relative_to(
-        self,
-        render_origin: Self,
-    ) -> Result<RenderRelativeTranslation3, Math3DError> {
+    pub fn render_relative_to(self, render_origin: Self) -> Result<RenderRelativeTranslation3, Math3DError> {
         let relative = checked_world_difference(self, render_origin)?;
         RenderRelativeTranslation3::try_from_dvec3(relative)
     }
@@ -191,11 +184,7 @@ impl LocalPoint3 {
     }
 
     pub const fn origin() -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-        }
+        Self { x: 0.0, y: 0.0, z: 0.0 }
     }
 
     pub const fn x(self) -> f32 {
@@ -248,10 +237,7 @@ impl LocalVector3 {
         if maximum_component == 0.0 {
             return Ok(0.0);
         }
-        checked_f32(
-            maximum_component as f64 * (vector / maximum_component).length() as f64,
-            Math3DError::ArithmeticOverflow,
-        )
+        checked_f32(maximum_component as f64 * (vector / maximum_component).length() as f64, Math3DError::ArithmeticOverflow)
     }
 
     fn to_dvec3(self) -> DVec3 {
@@ -274,10 +260,7 @@ impl Orientation3 {
         }
 
         let components = [x as f64, y as f64, z as f64, w as f64];
-        let norm_squared = components
-            .iter()
-            .map(|component| component * component)
-            .sum::<f64>();
+        let norm_squared = components.iter().map(|component| component * component).sum::<f64>();
         if !norm_squared.is_finite() || norm_squared <= 0.0 {
             return Err(Math3DError::InvalidOrientation);
         }
@@ -374,21 +357,14 @@ impl PositiveScale3 {
         }
 
         for component in [x, y, z] {
-            checked_f32(
-                1.0 / component as f64,
-                Math3DError::NonRepresentableModelTransform,
-            )?;
+            checked_f32(1.0 / component as f64, Math3DError::NonRepresentableModelTransform)?;
         }
 
         Ok(Self { x, y, z })
     }
 
     pub const fn one() -> Self {
-        Self {
-            x: 1.0,
-            y: 1.0,
-            z: 1.0,
-        }
+        Self { x: 1.0, y: 1.0, z: 1.0 }
     }
 
     pub const fn x(self) -> f32 {
@@ -416,11 +392,7 @@ impl PositiveScale3 {
     }
 
     fn reciprocal_dvec3(self) -> DVec3 {
-        DVec3::new(
-            1.0 / self.x as f64,
-            1.0 / self.y as f64,
-            1.0 / self.z as f64,
-        )
+        DVec3::new(1.0 / self.x as f64, 1.0 / self.y as f64, 1.0 / self.z as f64)
     }
 }
 
@@ -438,10 +410,7 @@ pub struct RigidPose3 {
 
 impl RigidPose3 {
     pub const fn new(translation: WorldPoint3, orientation: Orientation3) -> Self {
-        Self {
-            translation,
-            orientation,
-        }
+        Self { translation, orientation }
     }
 
     pub const fn translation(self) -> WorldPoint3 {
@@ -457,15 +426,11 @@ impl RigidPose3 {
 pub struct ModelPlacement3 {
     translation: WorldPoint3,
     orientation: Orientation3,
-    scale: PositiveScale3,
+    scale:       PositiveScale3,
 }
 
 impl ModelPlacement3 {
-    pub fn try_new(
-        translation: WorldPoint3,
-        orientation: Orientation3,
-        scale: PositiveScale3,
-    ) -> Result<Self, Math3DError> {
+    pub fn try_new(translation: WorldPoint3, orientation: Orientation3, scale: PositiveScale3) -> Result<Self, Math3DError> {
         let placement = Self {
             translation,
             orientation,
@@ -491,30 +456,17 @@ impl ModelPlacement3 {
         self.scale.determinant()
     }
 
-    pub fn render_relative_translation(
-        self,
-        render_origin: WorldPoint3,
-    ) -> Result<RenderRelativeTranslation3, Math3DError> {
+    pub fn render_relative_translation(self, render_origin: WorldPoint3) -> Result<RenderRelativeTranslation3, Math3DError> {
         self.translation.render_relative_to(render_origin)
     }
 
-    pub(crate) fn checked_transform(
-        self,
-        render_origin: WorldPoint3,
-    ) -> Result<CheckedModelTransform3, Math3DError> {
+    pub(crate) fn checked_transform(self, render_origin: WorldPoint3) -> Result<CheckedModelTransform3, Math3DError> {
         let translation = self.render_relative_translation(render_origin)?;
         let (linear_to_world, normal_to_world) = self.checked_linear_and_normal_matrices()?;
-        let model_to_render = Mat4::from_scale_rotation_translation(
-            self.scale.to_vec3(),
-            self.orientation.to_quat(),
-            translation.to_vec3(),
-        );
+        let model_to_render = Mat4::from_scale_rotation_translation(self.scale.to_vec3(), self.orientation.to_quat(), translation.to_vec3());
 
         Ok(CheckedModelTransform3 {
-            model_to_render: Matrix4F32::try_from_glam(
-                model_to_render,
-                Math3DError::NonRepresentableModelTransform,
-            )?,
+            model_to_render: Matrix4F32::try_from_glam(model_to_render, Math3DError::NonRepresentableModelTransform)?,
             linear_to_world,
             normal_to_world,
             determinant: self.determinant(),
@@ -554,18 +506,9 @@ impl RenderRelativeTranslation3 {
 
     fn try_from_dvec3(value: DVec3) -> Result<Self, Math3DError> {
         Ok(Self {
-            x: checked_f32(
-                value.x,
-                Math3DError::NonRepresentableRenderRelativeTranslation,
-            )?,
-            y: checked_f32(
-                value.y,
-                Math3DError::NonRepresentableRenderRelativeTranslation,
-            )?,
-            z: checked_f32(
-                value.z,
-                Math3DError::NonRepresentableRenderRelativeTranslation,
-            )?,
+            x: checked_f32(value.x, Math3DError::NonRepresentableRenderRelativeTranslation)?,
+            y: checked_f32(value.y, Math3DError::NonRepresentableRenderRelativeTranslation)?,
+            z: checked_f32(value.z, Math3DError::NonRepresentableRenderRelativeTranslation)?,
         })
     }
 
@@ -583,20 +526,13 @@ pub enum PerspectiveFar {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerspectiveProjection {
     vertical_fov_radians: f32,
-    near: f32,
-    far: PerspectiveFar,
+    near:                 f32,
+    far:                  PerspectiveFar,
 }
 
 impl PerspectiveProjection {
-    pub fn try_new(
-        vertical_fov_radians: f32,
-        near: f32,
-        far: PerspectiveFar,
-    ) -> Result<Self, Math3DError> {
-        if !vertical_fov_radians.is_finite()
-            || vertical_fov_radians <= 0.0
-            || vertical_fov_radians >= std::f32::consts::PI
-        {
+    pub fn try_new(vertical_fov_radians: f32, near: f32, far: PerspectiveFar) -> Result<Self, Math3DError> {
+        if !vertical_fov_radians.is_finite() || vertical_fov_radians <= 0.0 || vertical_fov_radians >= std::f32::consts::PI {
             return Err(Math3DError::InvalidPerspectiveFieldOfView);
         }
         if !near.is_finite() || near <= 0.0 {
@@ -638,10 +574,7 @@ impl PerspectiveProjection {
     }
 
     fn validate_static_coefficients(self) -> Result<(), Math3DError> {
-        checked_f32(
-            1.0 / (self.vertical_fov_radians as f64 * 0.5).tan(),
-            Math3DError::NonRepresentableProjection,
-        )?;
+        checked_f32(1.0 / (self.vertical_fov_radians as f64 * 0.5).tan(), Math3DError::NonRepresentableProjection)?;
         let near = self.near as f64;
         if let PerspectiveFar::Finite(far) = self.far {
             let far = far as f64;
@@ -656,8 +589,8 @@ impl PerspectiveProjection {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OrthographicProjection {
     vertical_span: f32,
-    near: f32,
-    far: f32,
+    near:          f32,
+    far:           f32,
 }
 
 impl OrthographicProjection {
@@ -673,18 +606,11 @@ impl OrthographicProjection {
         }
 
         let range = far as f64 - near as f64;
-        checked_f32(
-            2.0 / vertical_span as f64,
-            Math3DError::NonRepresentableProjection,
-        )?;
+        checked_f32(2.0 / vertical_span as f64, Math3DError::NonRepresentableProjection)?;
         checked_f32(1.0 / range, Math3DError::NonRepresentableProjection)?;
         checked_f32(far as f64 / range, Math3DError::NonRepresentableProjection)?;
 
-        Ok(Self {
-            vertical_span,
-            near,
-            far,
-        })
+        Ok(Self { vertical_span, near, far })
     }
 
     pub const fn vertical_span(self) -> f32 {
@@ -707,11 +633,7 @@ pub enum Projection3 {
 }
 
 impl Projection3 {
-    pub(crate) fn matrix(
-        self,
-        physical_width: u32,
-        physical_height: u32,
-    ) -> Result<Matrix4F32, Math3DError> {
+    pub(crate) fn matrix(self, physical_width: u32, physical_height: u32) -> Result<Matrix4F32, Math3DError> {
         let (aspect_f32, _) = checked_aspect_ratio(physical_width, physical_height)?;
         let matrix = match self {
             Self::Perspective(projection) => perspective_matrix(projection, aspect_f32)?,
@@ -735,7 +657,7 @@ impl From<OrthographicProjection> for Projection3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewDescriptor3 {
-    pose: RigidPose3,
+    pose:       RigidPose3,
     projection: Projection3,
 }
 
@@ -752,24 +674,14 @@ impl ViewDescriptor3 {
         self.projection
     }
 
-    pub(crate) fn prepared_matrices(
-        self,
-        render_origin: WorldPoint3,
-        physical_width: u32,
-        physical_height: u32,
-    ) -> Result<PreparedViewMatrices3, Math3DError> {
+    pub(crate) fn prepared_matrices(self, render_origin: WorldPoint3, physical_width: u32, physical_height: u32) -> Result<PreparedViewMatrices3, Math3DError> {
         let camera_relative = self.pose.translation.render_relative_to(render_origin)?;
         let inverse_orientation = self.pose.orientation.to_quat().conjugate();
         let view_translation = -(inverse_orientation * camera_relative.to_vec3());
-        let view = Matrix4F32::try_from_glam(
-            Mat4::from_rotation_translation(inverse_orientation, view_translation),
-            Math3DError::NonRepresentableViewTransform,
-        )?;
+        let view =
+            Matrix4F32::try_from_glam(Mat4::from_rotation_translation(inverse_orientation, view_translation), Math3DError::NonRepresentableViewTransform)?;
         let projection = self.projection.matrix(physical_width, physical_height)?;
-        let view_projection = Matrix4F32::try_from_glam(
-            projection.to_glam() * view.to_glam(),
-            Math3DError::NonRepresentableViewTransform,
-        )?;
+        let view_projection = Matrix4F32::try_from_glam(projection.to_glam() * view.to_glam(), Math3DError::NonRepresentableViewTransform)?;
         Ok(PreparedViewMatrices3 {
             view,
             projection,
@@ -777,15 +689,8 @@ impl ViewDescriptor3 {
         })
     }
 
-    pub(crate) fn ray_for_committed_extent(
-        self,
-        physical_width: u32,
-        physical_height: u32,
-        u: f64,
-        v: f64,
-    ) -> Result<Ray3, Math3DError> {
-        if !(u.is_finite() && v.is_finite() && (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v))
-        {
+    pub(crate) fn ray_for_committed_extent(self, physical_width: u32, physical_height: u32, u: f64, v: f64) -> Result<Ray3, Math3DError> {
+        if !(u.is_finite() && v.is_finite() && (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)) {
             return Err(Math3DError::InvalidViewportCoordinate);
         }
         let (_, aspect) = checked_aspect_ratio(physical_width, physical_height)?;
@@ -796,30 +701,16 @@ impl ViewDescriptor3 {
         match self.projection {
             Projection3::Perspective(projection) => {
                 let tan_half = (projection.vertical_fov_radians as f64 * 0.5).tan();
-                let camera_direction =
-                    DVec3::new(x_ndc * aspect * tan_half, y_ndc * tan_half, -1.0);
+                let camera_direction = DVec3::new(x_ndc * aspect * tan_half, y_ndc * tan_half, -1.0);
                 let world_direction = camera_to_world * camera_direction;
-                Ray3::try_new(
-                    self.pose.translation,
-                    WorldVector3::try_new(world_direction.x, world_direction.y, world_direction.z)?,
-                )
+                Ray3::try_new(self.pose.translation, WorldVector3::try_new(world_direction.x, world_direction.y, world_direction.z)?)
             }
             Projection3::Orthographic(projection) => {
                 let half_vertical = projection.vertical_span as f64 * 0.5;
-                let camera_origin = DVec3::new(
-                    x_ndc * aspect * half_vertical,
-                    y_ndc * half_vertical,
-                    -(projection.near as f64),
-                );
-                let world_origin = self
-                    .pose
-                    .translation
-                    .checked_add(camera_to_world * camera_origin)?;
+                let camera_origin = DVec3::new(x_ndc * aspect * half_vertical, y_ndc * half_vertical, -(projection.near as f64));
+                let world_origin = self.pose.translation.checked_add(camera_to_world * camera_origin)?;
                 let world_direction = camera_to_world * DVec3::NEG_Z;
-                Ray3::try_new(
-                    world_origin,
-                    WorldVector3::try_new(world_direction.x, world_direction.y, world_direction.z)?,
-                )
+                Ray3::try_new(world_origin, WorldVector3::try_new(world_direction.x, world_direction.y, world_direction.z)?)
             }
         }
     }
@@ -827,7 +718,7 @@ impl ViewDescriptor3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ray3 {
-    origin: WorldPoint3,
+    origin:    WorldPoint3,
     direction: WorldVector3,
 }
 
@@ -851,8 +742,7 @@ impl Ray3 {
         if !distance.is_finite() || distance < 0.0 {
             return Err(Math3DError::InvalidRayDistance);
         }
-        self.origin
-            .checked_add(self.direction.to_dvec3() * distance)
+        self.origin.checked_add(self.direction.to_dvec3() * distance)
     }
 
     pub fn to_local(self, placement: ModelPlacement3) -> Result<LocalRay3, Math3DError> {
@@ -862,19 +752,12 @@ impl Ray3 {
         let local_origin = (inverse_orientation * translated_origin) * inverse_scale;
         let raw_local_direction = (inverse_orientation * self.direction.to_dvec3()) * inverse_scale;
         let local_units_per_world_unit = raw_local_direction.length();
-        if !local_origin.is_finite()
-            || !raw_local_direction.is_finite()
-            || !local_units_per_world_unit.is_finite()
-            || local_units_per_world_unit <= 0.0
-        {
+        if !local_origin.is_finite() || !raw_local_direction.is_finite() || !local_units_per_world_unit.is_finite() || local_units_per_world_unit <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
         let direction = raw_local_direction / local_units_per_world_unit;
         let world_units_per_parameter = local_units_per_world_unit.recip();
-        if !direction.is_finite()
-            || !world_units_per_parameter.is_finite()
-            || world_units_per_parameter <= 0.0
-        {
+        if !direction.is_finite() || !world_units_per_parameter.is_finite() || world_units_per_parameter <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
         Ok(LocalRay3 {
@@ -885,47 +768,26 @@ impl Ray3 {
         })
     }
 
-    pub fn intersect_plane(
-        self,
-        point: WorldPoint3,
-        normal: WorldVector3,
-    ) -> Result<Option<RayHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_plane(point.to_dvec3(), normal.to_dvec3())
+    pub fn intersect_plane(self, point: WorldPoint3, normal: WorldVector3) -> Result<Option<RayHit3>, Math3DError> {
+        self.arithmetic().intersect_plane(point.to_dvec3(), normal.to_dvec3())
     }
 
-    pub fn intersect_sphere(
-        self,
-        center: WorldPoint3,
-        radius: f64,
-    ) -> Result<Option<RayHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_sphere(center.to_dvec3(), radius)
+    pub fn intersect_sphere(self, center: WorldPoint3, radius: f64) -> Result<Option<RayHit3>, Math3DError> {
+        self.arithmetic().intersect_sphere(center.to_dvec3(), radius)
     }
 
-    pub fn intersect_aabb(
-        self,
-        min: WorldPoint3,
-        max: WorldPoint3,
-    ) -> Result<Option<RayIntervalHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_aabb(min.to_dvec3(), max.to_dvec3())
+    pub fn intersect_aabb(self, min: WorldPoint3, max: WorldPoint3) -> Result<Option<RayIntervalHit3>, Math3DError> {
+        self.arithmetic().intersect_aabb(min.to_dvec3(), max.to_dvec3())
     }
 
-    pub fn intersect_triangle(
-        self,
-        a: WorldPoint3,
-        b: WorldPoint3,
-        c: WorldPoint3,
-    ) -> Result<Option<TriangleHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_triangle(a.to_dvec3(), b.to_dvec3(), c.to_dvec3())
+    pub fn intersect_triangle(self, a: WorldPoint3, b: WorldPoint3, c: WorldPoint3) -> Result<Option<TriangleHit3>, Math3DError> {
+        self.arithmetic().intersect_triangle(a.to_dvec3(), b.to_dvec3(), c.to_dvec3())
     }
 
     fn arithmetic(self) -> ArithmeticRay {
         ArithmeticRay {
-            origin: self.origin.to_dvec3(),
-            direction: self.direction.to_dvec3(),
+            origin:                    self.origin.to_dvec3(),
+            direction:                 self.direction.to_dvec3(),
             world_units_per_parameter: 1.0,
         }
     }
@@ -933,10 +795,10 @@ impl Ray3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalRay3 {
-    origin: [f64; 3],
-    direction: [f64; 3],
+    origin:                     [f64; 3],
+    direction:                  [f64; 3],
     local_units_per_world_unit: f64,
-    world_units_per_parameter: f64,
+    world_units_per_parameter:  f64,
 }
 
 impl LocalRay3 {
@@ -952,47 +814,26 @@ impl LocalRay3 {
         self.local_units_per_world_unit
     }
 
-    pub fn intersect_plane(
-        self,
-        point: LocalPoint3,
-        normal: LocalVector3,
-    ) -> Result<Option<RayHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_plane(point.to_dvec3(), normal.to_dvec3())
+    pub fn intersect_plane(self, point: LocalPoint3, normal: LocalVector3) -> Result<Option<RayHit3>, Math3DError> {
+        self.arithmetic().intersect_plane(point.to_dvec3(), normal.to_dvec3())
     }
 
-    pub fn intersect_sphere(
-        self,
-        center: LocalPoint3,
-        radius: f32,
-    ) -> Result<Option<RayHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_sphere(center.to_dvec3(), radius as f64)
+    pub fn intersect_sphere(self, center: LocalPoint3, radius: f32) -> Result<Option<RayHit3>, Math3DError> {
+        self.arithmetic().intersect_sphere(center.to_dvec3(), radius as f64)
     }
 
-    pub fn intersect_aabb(
-        self,
-        min: LocalPoint3,
-        max: LocalPoint3,
-    ) -> Result<Option<RayIntervalHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_aabb(min.to_dvec3(), max.to_dvec3())
+    pub fn intersect_aabb(self, min: LocalPoint3, max: LocalPoint3) -> Result<Option<RayIntervalHit3>, Math3DError> {
+        self.arithmetic().intersect_aabb(min.to_dvec3(), max.to_dvec3())
     }
 
-    pub fn intersect_triangle(
-        self,
-        a: LocalPoint3,
-        b: LocalPoint3,
-        c: LocalPoint3,
-    ) -> Result<Option<TriangleHit3>, Math3DError> {
-        self.arithmetic()
-            .intersect_triangle(a.to_dvec3(), b.to_dvec3(), c.to_dvec3())
+    pub fn intersect_triangle(self, a: LocalPoint3, b: LocalPoint3, c: LocalPoint3) -> Result<Option<TriangleHit3>, Math3DError> {
+        self.arithmetic().intersect_triangle(a.to_dvec3(), b.to_dvec3(), c.to_dvec3())
     }
 
     fn arithmetic(self) -> ArithmeticRay {
         ArithmeticRay {
-            origin: DVec3::from_array(self.origin),
-            direction: DVec3::from_array(self.direction),
+            origin:                    DVec3::from_array(self.origin),
+            direction:                 DVec3::from_array(self.direction),
             world_units_per_parameter: self.world_units_per_parameter,
         }
     }
@@ -1000,7 +841,7 @@ impl LocalRay3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RayHit3 {
-    ray_parameter: f64,
+    ray_parameter:  f64,
     world_distance: f64,
 }
 
@@ -1017,7 +858,7 @@ impl RayHit3 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RayIntervalHit3 {
     entry: RayHit3,
-    exit: RayHit3,
+    exit:  RayHit3,
 }
 
 impl RayIntervalHit3 {
@@ -1032,8 +873,8 @@ impl RayIntervalHit3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TriangleHit3 {
-    hit: RayHit3,
-    barycentric: [f64; 3],
+    hit:          RayHit3,
+    barycentric:  [f64; 3],
     front_facing: bool,
 }
 
@@ -1053,8 +894,8 @@ impl TriangleHit3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ArithmeticRay {
-    origin: DVec3,
-    direction: DVec3,
+    origin:                    DVec3,
+    direction:                 DVec3,
     world_units_per_parameter: f64,
 }
 
@@ -1065,9 +906,9 @@ const INTERSECTION_ROUNDOFF: f64 = (32.0 * f64::EPSILON) / (1.0 - 32.0 * f64::EP
 
 #[derive(Debug, Clone, Copy)]
 struct NormalizedDirection {
-    unit: DVec3,
+    unit:              DVec3,
     maximum_component: f64,
-    scaled_length: f64,
+    scaled_length:     f64,
 }
 
 impl NormalizedDirection {
@@ -1166,9 +1007,7 @@ impl ArithmeticRay {
         if !numerator.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
-        let numerator_error = dot_roundoff_bound(offset, normal)
-            + dot_roundoff_bound(point, normal)
-            + dot_roundoff_bound(self.origin, normal);
+        let numerator_error = dot_roundoff_bound(offset, normal) + dot_roundoff_bound(point, normal) + dot_roundoff_bound(self.origin, normal);
         if !numerator_error.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -1210,12 +1049,7 @@ impl ArithmeticRay {
         let half_b_squared = half_b * half_b;
         let a_times_c = a * c;
         let discriminant = half_b_squared - a_times_c;
-        if !(a.is_finite()
-            && a > 0.0
-            && half_b.is_finite()
-            && c.is_finite()
-            && discriminant.is_finite())
-        {
+        if !(a.is_finite() && a > 0.0 && half_b.is_finite() && c.is_finite() && discriminant.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
         let discriminant_error = INTERSECTION_ROUNDOFF * (half_b_squared.abs() + a_times_c.abs());
@@ -1250,11 +1084,7 @@ impl ArithmeticRay {
         self.hit(parameter).map(Some)
     }
 
-    fn intersect_aabb(
-        self,
-        min: DVec3,
-        max: DVec3,
-    ) -> Result<Option<RayIntervalHit3>, Math3DError> {
+    fn intersect_aabb(self, min: DVec3, max: DVec3) -> Result<Option<RayIntervalHit3>, Math3DError> {
         if min.x > max.x || min.y > max.y || min.z > max.z {
             return Err(Math3DError::InvalidAabb);
         }
@@ -1296,20 +1126,14 @@ impl ArithmeticRay {
         Ok(Some(RayIntervalHit3 { entry, exit }))
     }
 
-    fn intersect_triangle(
-        self,
-        a: DVec3,
-        b: DVec3,
-        c: DVec3,
-    ) -> Result<Option<TriangleHit3>, Math3DError> {
+    fn intersect_triangle(self, a: DVec3, b: DVec3, c: DVec3) -> Result<Option<TriangleHit3>, Math3DError> {
         let direction = NormalizedDirection::try_from(self.direction)?;
         let edge_ab = b - a;
         let edge_ac = c - a;
         if !(edge_ab.is_finite() && edge_ac.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
-        let geometry_scale =
-            maximum_absolute_component(edge_ab).max(maximum_absolute_component(edge_ac));
+        let geometry_scale = maximum_absolute_component(edge_ab).max(maximum_absolute_component(edge_ac));
         if !geometry_scale.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -1323,8 +1147,7 @@ impl ArithmeticRay {
         let edge_ac_length = edge_ac.length();
         let geometric_normal = edge_ab.cross(edge_ac);
         let normal_length = geometric_normal.length();
-        if !(edge_ab_length.is_finite() && edge_ac_length.is_finite() && normal_length.is_finite())
-        {
+        if !(edge_ab_length.is_finite() && edge_ac_length.is_finite() && normal_length.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
         let degeneracy_bound = INTERSECTION_ROUNDOFF * edge_ab_length * edge_ac_length;
@@ -1337,8 +1160,7 @@ impl ArithmeticRay {
         if !determinant.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
-        let determinant_error =
-            (INTERSECTION_ROUNDOFF * normal_length).max(dot_roundoff_bound(edge_ab, p));
+        let determinant_error = (INTERSECTION_ROUNDOFF * normal_length).max(dot_roundoff_bound(edge_ab, p));
         if determinant.abs() <= determinant_error {
             return Ok(None);
         }
@@ -1365,18 +1187,12 @@ impl ArithmeticRay {
 
         let u_error = dot_roundoff_bound(from_a, p);
         let v_error = dot_roundoff_bound(direction.unit, q);
-        let w_error = determinant_error
-            + u_error
-            + v_error
-            + INTERSECTION_ROUNDOFF * (determinant.abs() + u_numerator.abs() + v_numerator.abs());
+        let w_error = determinant_error + u_error + v_error + INTERSECTION_ROUNDOFF * (determinant.abs() + u_numerator.abs() + v_numerator.abs());
         if !(u_error.is_finite() && v_error.is_finite() && w_error.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
         let orientation = determinant.signum();
-        if u_numerator * orientation < -u_error
-            || v_numerator * orientation < -v_error
-            || w_numerator * orientation < -w_error
-        {
+        if u_numerator * orientation < -u_error || v_numerator * orientation < -v_error || w_numerator * orientation < -w_error {
             return Ok(None);
         }
 
@@ -1433,11 +1249,7 @@ pub(crate) struct Matrix3F32 {
 impl Matrix3F32 {
     fn try_from_glam(matrix: Mat3, error: Math3DError) -> Result<Self, Math3DError> {
         let columns = matrix.to_cols_array_2d();
-        if !columns
-            .iter()
-            .flatten()
-            .all(|component| component.is_finite())
-        {
+        if !columns.iter().flatten().all(|component| component.is_finite()) {
             return Err(error);
         }
         Ok(Self { columns })
@@ -1466,11 +1278,7 @@ pub(crate) struct Matrix4F32 {
 impl Matrix4F32 {
     fn try_from_glam(matrix: Mat4, error: Math3DError) -> Result<Self, Math3DError> {
         let columns = matrix.to_cols_array_2d();
-        if !columns
-            .iter()
-            .flatten()
-            .all(|component| component.is_finite())
-        {
+        if !columns.iter().flatten().all(|component| component.is_finite()) {
             return Err(error);
         }
         Ok(Self { columns })
@@ -1484,22 +1292,10 @@ impl Matrix4F32 {
     pub(crate) fn transform_homogeneous(self, point: [f32; 3]) -> [f32; 4] {
         let [x, y, z] = point;
         [
-            self.columns[0][0] * x
-                + self.columns[1][0] * y
-                + self.columns[2][0] * z
-                + self.columns[3][0],
-            self.columns[0][1] * x
-                + self.columns[1][1] * y
-                + self.columns[2][1] * z
-                + self.columns[3][1],
-            self.columns[0][2] * x
-                + self.columns[1][2] * y
-                + self.columns[2][2] * z
-                + self.columns[3][2],
-            self.columns[0][3] * x
-                + self.columns[1][3] * y
-                + self.columns[2][3] * z
-                + self.columns[3][3],
+            self.columns[0][0] * x + self.columns[1][0] * y + self.columns[2][0] * z + self.columns[3][0],
+            self.columns[0][1] * x + self.columns[1][1] * y + self.columns[2][1] * z + self.columns[3][1],
+            self.columns[0][2] * x + self.columns[1][2] * y + self.columns[2][2] * z + self.columns[3][2],
+            self.columns[0][3] * x + self.columns[1][3] * y + self.columns[2][3] * z + self.columns[3][3],
         ]
     }
 
@@ -1513,7 +1309,7 @@ pub(crate) struct CheckedModelTransform3 {
     model_to_render: Matrix4F32,
     linear_to_world: Matrix3F32,
     normal_to_world: Matrix3F32,
-    determinant: f32,
+    determinant:     f32,
 }
 
 impl CheckedModelTransform3 {
@@ -1538,8 +1334,8 @@ impl CheckedModelTransform3 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PreparedViewMatrices3 {
-    view: Matrix4F32,
-    projection: Matrix4F32,
+    view:            Matrix4F32,
+    projection:      Matrix4F32,
     view_projection: Matrix4F32,
 }
 
@@ -1578,10 +1374,7 @@ fn checked_f32(value: f64, error: Math3DError) -> Result<f32, Math3DError> {
     Ok(narrowed)
 }
 
-fn checked_aspect_ratio(
-    physical_width: u32,
-    physical_height: u32,
-) -> Result<(f32, f64), Math3DError> {
+fn checked_aspect_ratio(physical_width: u32, physical_height: u32) -> Result<(f32, f64), Math3DError> {
     if physical_width == 0 || physical_height == 0 {
         return Err(Math3DError::InvalidPhysicalExtent);
     }
@@ -1594,23 +1387,14 @@ fn checked_aspect_ratio(
 }
 
 fn perspective_matrix(projection: PerspectiveProjection, aspect: f32) -> Result<Mat4, Math3DError> {
-    let focal = checked_f32(
-        1.0 / (projection.vertical_fov_radians as f64 * 0.5).tan(),
-        Math3DError::NonRepresentableProjection,
-    )?;
-    let x_scale = checked_f32(
-        focal as f64 / aspect as f64,
-        Math3DError::NonRepresentableProjection,
-    )?;
+    let focal = checked_f32(1.0 / (projection.vertical_fov_radians as f64 * 0.5).tan(), Math3DError::NonRepresentableProjection)?;
+    let x_scale = checked_f32(focal as f64 / aspect as f64, Math3DError::NonRepresentableProjection)?;
     let near = projection.near as f64;
     let (depth_scale, depth_translation) = match projection.far {
         PerspectiveFar::Finite(far) => {
             let far = far as f64;
             let range = far - near;
-            (
-                checked_f32(near / range, Math3DError::NonRepresentableProjection)?,
-                checked_f32(near * far / range, Math3DError::NonRepresentableProjection)?,
-            )
+            (checked_f32(near / range, Math3DError::NonRepresentableProjection)?, checked_f32(near * far / range, Math3DError::NonRepresentableProjection)?)
         }
         PerspectiveFar::Infinite => (0.0, projection.near),
     };
@@ -1623,24 +1407,12 @@ fn perspective_matrix(projection: PerspectiveProjection, aspect: f32) -> Result<
     ))
 }
 
-fn orthographic_matrix(
-    projection: OrthographicProjection,
-    aspect: f32,
-) -> Result<Mat4, Math3DError> {
-    let y_scale = checked_f32(
-        2.0 / projection.vertical_span as f64,
-        Math3DError::NonRepresentableProjection,
-    )?;
-    let x_scale = checked_f32(
-        y_scale as f64 / aspect as f64,
-        Math3DError::NonRepresentableProjection,
-    )?;
+fn orthographic_matrix(projection: OrthographicProjection, aspect: f32) -> Result<Mat4, Math3DError> {
+    let y_scale = checked_f32(2.0 / projection.vertical_span as f64, Math3DError::NonRepresentableProjection)?;
+    let x_scale = checked_f32(y_scale as f64 / aspect as f64, Math3DError::NonRepresentableProjection)?;
     let range = projection.far as f64 - projection.near as f64;
     let depth_scale = checked_f32(1.0 / range, Math3DError::NonRepresentableProjection)?;
-    let depth_translation = checked_f32(
-        projection.far as f64 / range,
-        Math3DError::NonRepresentableProjection,
-    )?;
+    let depth_translation = checked_f32(projection.far as f64 / range, Math3DError::NonRepresentableProjection)?;
 
     Ok(Mat4::from_cols(
         Vec4::new(x_scale, 0.0, 0.0, 0.0),

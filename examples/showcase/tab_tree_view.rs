@@ -22,20 +22,22 @@
 // (`cell()` is O(1) per call). Content is fully deterministic so the
 // showcase is reproducible across runs.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use super::ShowcaseScreen;
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::engines::cell_source::{Cell, CellSource, PropertyValue, Severity};
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::prelude::*;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
-use halcyon::widgets::tree_view::TreeView;
+use halcyon::{
+    core::{app::ScreenFrameContext, layout::FlexParams, widget_tree::NodeId},
+    engines::{
+        cell_source::{Cell, CellSource, PropertyValue, Severity},
+        hierarchical::NodeMeta,
+    },
+    prelude::*,
+    widgets::{
+        scroll_area::ScrollArea,
+        tabular_view::column::{Column, ColumnId, ColumnModel},
+        tree_view::TreeView,
+    },
+};
 
 // =============================================================================
 // Synthetic datacenter fleet topology generator.
@@ -62,8 +64,7 @@ const RACKS_PER_DC: usize = 25;
 const HOSTS_PER_RACK: usize = 20;
 const INSTANCES_PER_HOST: usize = 9;
 
-const REGION_NAMES: [&str; REGION_COUNT] =
-    ["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-2"];
+const REGION_NAMES: [&str; REGION_COUNT] = ["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-2"];
 
 const SERVICE_NAMES: [&str; INSTANCES_PER_HOST] = [
     "api-gateway",
@@ -96,55 +97,55 @@ fn build_dc_topology() -> Vec<NodeMeta> {
     // L0: root
     let root_idx = nodes.len();
     nodes.push(NodeMeta {
-        node_id: root_idx as u64,
+        node_id:      root_idx as u64,
         parent_index: None,
-        depth: 0,
+        depth:        0,
         has_children: true,
-        label: "Fleet".to_string(),
+        label:        "Fleet".to_string(),
     });
 
     for r in 0..REGION_COUNT {
         // L1: region
         let region_idx = nodes.len();
         nodes.push(NodeMeta {
-            node_id: region_idx as u64,
+            node_id:      region_idx as u64,
             parent_index: Some(root_idx),
-            depth: 1,
+            depth:        1,
             has_children: true,
-            label: REGION_NAMES[r].to_string(),
+            label:        REGION_NAMES[r].to_string(),
         });
 
         for dc in 0..DCS_PER_REGION {
             // L2: datacenter
             let dc_idx = nodes.len();
             nodes.push(NodeMeta {
-                node_id: dc_idx as u64,
+                node_id:      dc_idx as u64,
                 parent_index: Some(region_idx),
-                depth: 2,
+                depth:        2,
                 has_children: true,
-                label: format!("{}-dc-{:02}", REGION_NAMES[r], dc + 1),
+                label:        format!("{}-dc-{:02}", REGION_NAMES[r], dc + 1),
             });
 
             for rack in 0..RACKS_PER_DC {
                 // L3: rack
                 let rack_idx = nodes.len();
                 nodes.push(NodeMeta {
-                    node_id: rack_idx as u64,
+                    node_id:      rack_idx as u64,
                     parent_index: Some(dc_idx),
-                    depth: 3,
+                    depth:        3,
                     has_children: true,
-                    label: format!("rack-{:03}", rack + 1),
+                    label:        format!("rack-{:03}", rack + 1),
                 });
 
                 for _ in 0..HOSTS_PER_RACK {
                     // L4: host
                     let host_idx = nodes.len();
                     nodes.push(NodeMeta {
-                        node_id: host_idx as u64,
+                        node_id:      host_idx as u64,
                         parent_index: Some(rack_idx),
-                        depth: 4,
+                        depth:        4,
                         has_children: true,
-                        label: format!("host-h{:05}", host_serial),
+                        label:        format!("host-h{:05}", host_serial),
                     });
                     host_serial += 1;
 
@@ -152,11 +153,11 @@ fn build_dc_topology() -> Vec<NodeMeta> {
                         // L5: service instance (leaf)
                         let leaf_idx = nodes.len();
                         nodes.push(NodeMeta {
-                            node_id: leaf_idx as u64,
+                            node_id:      leaf_idx as u64,
                             parent_index: Some(host_idx),
-                            depth: 5,
+                            depth:        5,
                             has_children: false,
-                            label: SERVICE_NAMES[inst].to_string(),
+                            label:        SERVICE_NAMES[inst].to_string(),
                         });
                     }
                 }
@@ -196,23 +197,23 @@ fn build_dc_topology() -> Vec<NodeMeta> {
 // topology stays uniform and variety lives in cell content.
 
 struct DatacenterCellSource {
-    type_col_id: ColumnId,
-    status_col_id: ColumnId,
-    detail_col_id: ColumnId,
+    type_col_id:      ColumnId,
+    status_col_id:    ColumnId,
+    detail_col_id:    ColumnId,
     last_seen_col_id: ColumnId,
-    owner_col_id: ColumnId,
+    owner_col_id:     ColumnId,
     /// `node_id` → `depth`. Built once at construction; constant for the
     /// life of the source.
-    node_depths: HashMap<u64, u32>,
+    node_depths:      HashMap<u64, u32>,
     /// Per-service Owner edits, keyed by `node_id`. Empty at construction;
     /// `commit_cell` writes here, `cell` reads here (override beats the
     /// derived default). Identity-keyed so an edit survives virtualization
     /// and scroll — the same `node_id` re-realizes the stored value.
-    owner_overrides: HashMap<u64, String>,
+    owner_overrides:  HashMap<u64, String>,
     /// Bumped on every accepted `commit_cell`. Drives the substrate's
     /// content-width re-measurement (SPEC-HAL-180); the per-cell display
     /// value re-realizes every layout pass regardless (SPEC-PM-016).
-    revision: u64,
+    revision:         u64,
 }
 
 impl DatacenterCellSource {
@@ -263,11 +264,7 @@ impl CellSource for DatacenterCellSource {
             if depth != 5 {
                 return None;
             }
-            let owner = self
-                .owner_overrides
-                .get(&row_id)
-                .cloned()
-                .unwrap_or_else(|| default_owner(row_id).to_string());
+            let owner = self.owner_overrides.get(&row_id).cloned().unwrap_or_else(|| default_owner(row_id).to_string());
             return Some(Cell::new(PropertyValue::String(owner), true));
         }
 
@@ -285,8 +282,7 @@ impl CellSource for DatacenterCellSource {
 
     fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
         if column_id == self.owner_col_id {
-            self.owner_overrides
-                .insert(row_id, new_value.display_text());
+            self.owner_overrides.insert(row_id, new_value.display_text());
             self.revision = self.revision.wrapping_add(1);
             return true;
         }
@@ -360,27 +356,12 @@ fn status_severity(status: &str) -> Severity {
 
 fn detail_string(depth: u32, node_id: u64) -> String {
     match depth {
-        0 => format!(
-            "{} nodes across {} regions",
-            EXPECTED_NODE_COUNT, REGION_COUNT
-        ),
-        1 => format!(
-            "{} datacenters, {} hosts",
-            DCS_PER_REGION,
-            DCS_PER_REGION * RACKS_PER_DC * HOSTS_PER_RACK
-        ),
-        2 => format!(
-            "{} racks, {} hosts",
-            RACKS_PER_DC,
-            RACKS_PER_DC * HOSTS_PER_RACK
-        ),
+        0 => format!("{} nodes across {} regions", EXPECTED_NODE_COUNT, REGION_COUNT),
+        1 => format!("{} datacenters, {} hosts", DCS_PER_REGION, DCS_PER_REGION * RACKS_PER_DC * HOSTS_PER_RACK),
+        2 => format!("{} racks, {} hosts", RACKS_PER_DC, RACKS_PER_DC * HOSTS_PER_RACK),
         3 => format!("{} hosts", HOSTS_PER_RACK),
         4 => format!("{}, {} services", host_class(node_id), INSTANCES_PER_HOST),
-        5 => format!(
-            "{}, {} req/s",
-            service_version(node_id),
-            service_rps(node_id)
-        ),
+        5 => format!("{}, {} req/s", service_version(node_id), service_rps(node_id)),
         _ => String::new(),
     }
 }
@@ -406,11 +387,7 @@ fn service_version(node_id: u64) -> &'static str {
 
 fn service_rps(node_id: u64) -> String {
     let n = (node_id.wrapping_mul(13) % 2400) + 100;
-    if n >= 1000 {
-        format!("{}.{}k", n / 1000, (n % 1000) / 100)
-    } else {
-        format!("{}", n)
-    }
+    if n >= 1000 { format!("{}.{}k", n / 1000, (n % 1000) / 100) } else { format!("{}", n) }
 }
 
 fn last_seen_string(depth: u32, node_id: u64) -> String {
@@ -477,14 +454,7 @@ impl ShowcaseScreen {
         // Source reads `depth` from a borrowed `&nodes` slice and caches
         // a `HashMap<u64, u32>` internally — the topology itself moves
         // into the substrate.
-        let cell_source = Rc::new(RefCell::new(DatacenterCellSource::new(
-            type_col_id,
-            status_col_id,
-            detail_col_id,
-            last_seen_col_id,
-            owner_col_id,
-            &nodes,
-        )));
+        let cell_source = Rc::new(RefCell::new(DatacenterCellSource::new(type_col_id, status_col_id, detail_col_id, last_seen_col_id, owner_col_id, &nodes)));
         tree_view.set_cell_source(Some(cell_source));
 
         tree_view.set_tree_data(nodes);
@@ -512,14 +482,10 @@ impl ShowcaseScreen {
             .with_horizontal_scroll_link(hscroll_link)
             .with_horizontal_freeze(hscroll_freeze)
             .with_content_owned_vertical_translation();
-        let scroll_area_id = cx
-            .tree
-            .add_child(tree_view_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx.tree.add_child(tree_view_id, Box::new(scroll_area), None, 0);
 
         // TreeViewBody is the content of the ScrollArea.
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         // Wire ScrollArea to its content.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
@@ -529,7 +495,6 @@ impl ShowcaseScreen {
         }
 
         // Footer is the second child of TreeView.
-        cx.tree
-            .add_child(tree_view_id, Box::new(footer_widget), None, 0);
+        cx.tree.add_child(tree_view_id, Box::new(footer_widget), None, 0);
     }
 }

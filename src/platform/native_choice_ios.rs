@@ -1,27 +1,35 @@
 //! UIKit presentation for an already qualified HAL-400 lease.
 
-use crate::core::event_router::host_choice::{ChoiceLease, ChoiceReply, ChoiceRequest};
-use crate::widgets::combo_box::ChoiceDisplayRow;
-use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
+use crate::{
+    core::event_router::host_choice::{ChoiceLease, ChoiceReply, ChoiceRequest},
+    widgets::combo_box::ChoiceDisplayRow,
+};
+use objc2::{
+    ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability,
+    rc::Retained,
+    runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel},
+    sel,
+};
 use objc2_foundation::{MainThreadMarker, NSAttributedString, NSDictionary, NSString};
 use objc2_ui_kit::{
-    NSForegroundColorAttributeName, UIBarButtonItem, UIBarButtonSystemItem, UIColor,
-    UIModalPresentationStyle, UINavigationController, UIPickerView, UIPickerViewDataSource,
-    UIPickerViewDelegate, UIView, UIViewController,
+    NSForegroundColorAttributeName, UIBarButtonItem, UIBarButtonSystemItem, UIColor, UIModalPresentationStyle, UINavigationController, UIPickerView,
+    UIPickerViewDataSource, UIPickerViewDelegate, UIView, UIViewController,
 };
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use winit::event_loop::EventLoopProxy;
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::Window;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use winit::{
+    event_loop::EventLoopProxy,
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    window::Window,
+};
 
 struct PickerData {
-    picker: Retained<UIPickerView>,
-    request: ChoiceRequest,
-    reply: Rc<RefCell<Option<ChoiceReply>>>,
-    wake: EventLoopProxy<()>,
+    picker:   Retained<UIPickerView>,
+    request:  ChoiceRequest,
+    reply:    Rc<RefCell<Option<ChoiceReply>>>,
+    wake:     EventLoopProxy<()>,
     terminal: Cell<bool>,
 }
 
@@ -126,13 +134,13 @@ impl HalcyonChoiceTarget {
 
 struct Presentation {
     controller: Retained<UINavigationController>,
-    target: Retained<HalcyonChoiceTarget>,
+    target:     Retained<HalcyonChoiceTarget>,
 }
 
 pub(crate) struct NativeChoiceHost {
     active: Option<Presentation>,
-    reply: Rc<RefCell<Option<ChoiceReply>>>,
-    wake: EventLoopProxy<()>,
+    reply:  Rc<RefCell<Option<ChoiceReply>>>,
+    wake:   EventLoopProxy<()>,
 }
 
 impl NativeChoiceHost {
@@ -151,9 +159,7 @@ impl NativeChoiceHost {
         // Winit retains this UIView for the lifetime of its window handle.
         let view = unsafe { &*handle.ui_view.as_ptr().cast::<UIView>() };
         let controller = view.window()?.rootViewController()?;
-        unsafe { controller.presentedViewController() }
-            .is_none()
-            .then_some(controller)
+        unsafe { controller.presentedViewController() }.is_none().then_some(controller)
     }
 
     pub(crate) fn available(&self, window: &Window) -> bool {
@@ -208,8 +214,7 @@ impl NativeChoiceHost {
             let navigation_item = content.navigationItem();
             navigation_item.setLeftBarButtonItem(Some(&cancel));
             navigation_item.setRightBarButtonItem(Some(&done));
-            let controller =
-                UINavigationController::initWithRootViewController(mtm.alloc(), &content);
+            let controller = UINavigationController::initWithRootViewController(mtm.alloc(), &content);
             controller.setModalPresentationStyle(UIModalPresentationStyle::UIModalPresentationPageSheet);
             controller.setModalInPresentation(true);
             controller
@@ -227,20 +232,14 @@ impl NativeChoiceHost {
     }
 
     pub(crate) fn retain(&mut self, live: Option<&ChoiceLease>) {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| live != Some(&active.target.ivars().request.lease))
-        {
+        if self.active.as_ref().is_some_and(|active| live != Some(&active.target.ivars().request.lease)) {
             let active = self.active.take().unwrap();
             let data = active.target.ivars();
             data.terminal.set(true);
             unsafe {
                 data.picker.setDataSource(None);
                 data.picker.setDelegate(None);
-                active
-                    .controller
-                    .dismissViewControllerAnimated_completion(true, None);
+                active.controller.dismissViewControllerAnimated_completion(true, None);
             }
         }
     }

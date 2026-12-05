@@ -1,13 +1,12 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use naga::proc::Layouter;
-use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{
-    AddressSpace, Arena, Binding, Block, BuiltIn, EntryPoint, Expression, Function,
-    FunctionArgument, FunctionResult, GlobalVariable, Handle, ImageClass, ImageDimension,
-    Interpolation, MathFunction, Module, ResourceBinding, Sampling, Scalar, ScalarKind,
-    ShaderStage, Span, Statement, StructMember, SwizzleComponent, Type, TypeInner, VectorSize,
+    AddressSpace, Arena, Binding, Block, BuiltIn, EntryPoint, Expression, Function, FunctionArgument, FunctionResult, GlobalVariable, Handle, ImageClass,
+    ImageDimension, Interpolation, MathFunction, Module, ResourceBinding, Sampling, Scalar, ScalarKind, ShaderStage, Span, Statement, StructMember,
+    SwizzleComponent, Type, TypeInner, VectorSize,
+    proc::Layouter,
+    valid::{Capabilities, ModuleInfo, ValidationFlags, Validator},
 };
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -25,11 +24,11 @@ const APPEARANCE_FUNCTION_NAME: &str = "halcyon_appearance";
 pub(crate) const VERTEX_ENTRY_POINT_NAME: &str = "__halcyon355_vertex";
 pub(crate) const FRAGMENT_ENTRY_POINT_NAME: &str = "__halcyon355_fragment";
 const F32: Scalar = Scalar {
-    kind: ScalarKind::Float,
+    kind:  ScalarKind::Float,
     width: 4,
 };
 const BOOL: Scalar = Scalar {
-    kind: ScalarKind::Bool,
+    kind:  ScalarKind::Bool,
     width: 1,
 };
 
@@ -38,7 +37,7 @@ const BOOL: Scalar = Scalar {
 pub(crate) struct ViewBlockBytes {
     view_projection: [[f32; 4]; 4],
     camera_relative: [f32; 3],
-    padding: f32,
+    padding:         f32,
 }
 
 impl ViewBlockBytes {
@@ -63,7 +62,7 @@ impl ViewBlockBytes {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ObjectBlockBytes {
-    model_relative: [[f32; 4]; 4],
+    model_relative:  [[f32; 4]; 4],
     normal_to_world: [[f32; 4]; 3],
 }
 
@@ -109,12 +108,12 @@ const _: [(); APPEARANCE_BLOCK_SIZE as usize] = [(); std::mem::size_of::<Appeara
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiLayout3D {
-    view_block_size: u64,
-    object_block_size: u64,
-    appearance_block_size: u64,
-    view_dynamic_stride: u64,
-    object_dynamic_stride: u64,
-    appearance_dynamic_stride: u64,
+    view_block_size:                     u64,
+    object_block_size:                   u64,
+    appearance_block_size:               u64,
+    view_dynamic_stride:                 u64,
+    object_dynamic_stride:               u64,
+    appearance_dynamic_stride:           u64,
     min_uniform_buffer_offset_alignment: u32,
 }
 
@@ -147,12 +146,10 @@ impl AbiLayout3D {
         self.min_uniform_buffer_offset_alignment
     }
 
-    pub(crate) fn try_new(
-        min_uniform_buffer_offset_alignment: u32,
-    ) -> Result<Self, Appearance3DAdmissionError> {
+    pub(crate) fn try_new(min_uniform_buffer_offset_alignment: u32) -> Result<Self, Appearance3DAdmissionError> {
         if min_uniform_buffer_offset_alignment == 0 {
             return Err(Appearance3DAdmissionError::InternalCompilerAdapter {
-                stage: "ABI layout",
+                stage:  "ABI layout",
                 detail: Arc::from("uniform-buffer offset alignment is zero"),
             });
         }
@@ -171,18 +168,18 @@ impl AbiLayout3D {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceFallbackBindingContract {
-    extent: [u32; 2],
-    linear_rgba8: [u8; 4],
+    extent:              [u32; 2],
+    linear_rgba8:        [u8; 4],
     filterable_float_2d: bool,
-    filtering_sampler: bool,
+    filtering_sampler:   bool,
 }
 
 impl AppearanceFallbackBindingContract {
     pub const OPAQUE_WHITE: Self = Self {
-        extent: [1, 1],
-        linear_rgba8: [255, 255, 255, 255],
+        extent:              [1, 1],
+        linear_rgba8:        [255, 255, 255, 255],
         filterable_float_2d: true,
-        filtering_sampler: true,
+        filtering_sampler:   true,
     };
 
     pub const fn extent(self) -> [u32; 2] {
@@ -204,10 +201,10 @@ impl AppearanceFallbackBindingContract {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceSourceLocation {
-    line_number: u32,
+    line_number:   u32,
     line_position: u32,
-    offset: u32,
-    length: u32,
+    offset:        u32,
+    length:        u32,
 }
 
 impl AppearanceSourceLocation {
@@ -231,7 +228,7 @@ impl AppearanceSourceLocation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSourceDiagnosticLabel {
     location: AppearanceSourceLocation,
-    message: Arc<str>,
+    message:  Arc<str>,
 }
 
 impl AppearanceSourceDiagnosticLabel {
@@ -247,7 +244,7 @@ impl AppearanceSourceDiagnosticLabel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSourceDiagnostic {
     message: Arc<str>,
-    labels: Arc<[AppearanceSourceDiagnosticLabel]>,
+    labels:  Arc<[AppearanceSourceDiagnosticLabel]>,
 }
 
 impl AppearanceSourceDiagnostic {
@@ -260,9 +257,7 @@ impl AppearanceSourceDiagnostic {
     }
 
     pub fn primary_location(&self) -> Option<AppearanceSourceLocation> {
-        self.labels
-            .first()
-            .map(AppearanceSourceDiagnosticLabel::location)
+        self.labels.first().map(AppearanceSourceDiagnosticLabel::location)
     }
 }
 
@@ -290,64 +285,52 @@ pub enum AppearanceSourceRule {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Appearance3DAdmissionError {
     #[error("appearance WGSL parsing failed: {diagnostic:?}")]
-    SourceParse {
-        diagnostic: AppearanceSourceDiagnostic,
-    },
+    SourceParse { diagnostic: AppearanceSourceDiagnostic },
     #[error("appearance WGSL validation failed: {diagnostic:?}")]
-    SourceValidation {
-        diagnostic: AppearanceSourceDiagnostic,
-    },
+    SourceValidation { diagnostic: AppearanceSourceDiagnostic },
     #[error("appearance source violates {rule:?}: {detail}")]
     SourceRejected {
-        rule: AppearanceSourceRule,
-        detail: Arc<str>,
+        rule:     AppearanceSourceRule,
+        detail:   Arc<str>,
         location: Option<AppearanceSourceLocation>,
     },
     #[error("appearance reads undeclared geometry semantics: used {used:?}, declared {declared:?}")]
-    UndeclaredSemanticRead {
-        used: GeometrySemantics,
-        declared: GeometrySemantics,
-    },
+    UndeclaredSemanticRead { used: GeometrySemantics, declared: GeometrySemantics },
     #[error("opaque appearance source may not execute discard")]
     OpaqueModeDiscards,
-    #[error(
-        "appearance admission budget {budget:?} exceeded: requested {requested}, maximum {maximum}"
-    )]
+    #[error("appearance admission budget {budget:?} exceeded: requested {requested}, maximum {maximum}")]
     BudgetExceeded {
-        budget: AppearanceAdmissionBudget,
+        budget:    AppearanceAdmissionBudget,
         requested: u64,
-        maximum: u64,
+        maximum:   u64,
     },
     #[error("checked arithmetic overflow in the appearance compiler adapter")]
     ArithmeticOverflow,
     #[error("internal appearance compiler adapter failure during {stage}: {detail}")]
-    InternalCompilerAdapter {
-        stage: &'static str,
-        detail: Arc<str>,
-    },
+    InternalCompilerAdapter { stage: &'static str, detail: Arc<str> },
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AppearanceCompilerLimits {
     pub max_functions: u32,
-    pub max_nesting: u32,
-    pub max_ir_nodes: u64,
+    pub max_nesting:   u32,
+    pub max_ir_nodes:  u64,
 }
 
 pub(crate) struct CompiledFragmentAppearance {
-    pub module: Module,
-    pub source_hash: [u8; 32],
-    pub required_semantics: GeometrySemantics,
-    pub mode: AppearanceMode,
-    pub source_ir_nodes: u64,
-    pub final_ir_nodes: u64,
-    pub source_spans_preserved: bool,
+    pub module:                        Module,
+    pub source_hash:                   [u8; 32],
+    pub required_semantics:            GeometrySemantics,
+    pub mode:                          AppearanceMode,
+    pub source_ir_nodes:               u64,
+    pub final_ir_nodes:                u64,
+    pub source_spans_preserved:        bool,
     pub synthetic_spans_are_undefined: bool,
 }
 
 pub(crate) struct CompiledCanonicalVertex {
-    pub module: Module,
-    pub ir_nodes: u64,
+    pub module:                        Module,
+    pub ir_nodes:                      u64,
     pub synthetic_spans_are_undefined: bool,
 }
 
@@ -356,10 +339,8 @@ pub(crate) fn compile_fragment_appearance(
     limits: AppearanceCompilerLimits,
 ) -> Result<CompiledFragmentAppearance, Appearance3DAdmissionError> {
     let source = descriptor.source();
-    let mut module = naga::front::wgsl::parse_str(source).map_err(|error| {
-        Appearance3DAdmissionError::SourceParse {
-            diagnostic: parse_diagnostic(&error, source),
-        }
+    let mut module = naga::front::wgsl::parse_str(source).map_err(|error| Appearance3DAdmissionError::SourceParse {
+        diagnostic: parse_diagnostic(&error, source),
     })?;
 
     inspect_source_directives(source)?;
@@ -374,11 +355,10 @@ pub(crate) fn compile_fragment_appearance(
     if descriptor.mode() == AppearanceMode::Opaque && source_info[appearance].may_kill {
         return Err(Appearance3DAdmissionError::OpaqueModeDiscards);
     }
-    let used_semantics =
-        appearance_semantic_reads(&module.functions[appearance], &source_info[appearance]);
+    let used_semantics = appearance_semantic_reads(&module.functions[appearance], &source_info[appearance]);
     if !descriptor.required_semantics().contains(used_semantics) {
         return Err(Appearance3DAdmissionError::UndeclaredSemanticRead {
-            used: used_semantics,
+            used:     used_semantics,
             declared: descriptor.required_semantics(),
         });
     }
@@ -392,15 +372,11 @@ pub(crate) fn compile_fragment_appearance(
     validate_fragment_layout(&module, synthetic.view_block, synthetic.appearance_block)?;
     let source_spans_preserved = source_spans.matches(&module);
     if !source_spans_preserved {
-        return Err(internal_structure(
-            "controlled composition changed an application-source span",
-        ));
+        return Err(internal_structure("controlled composition changed an application-source span"));
     }
     let synthetic_spans_are_undefined = synthetic.spans_are_undefined(&module);
     if !synthetic_spans_are_undefined {
-        return Err(internal_structure(
-            "controlled composition assigned an application-source span to a synthetic node",
-        ));
+        return Err(internal_structure("controlled composition assigned an application-source span to a synthetic node"));
     }
 
     Ok(CompiledFragmentAppearance {
@@ -415,9 +391,7 @@ pub(crate) fn compile_fragment_appearance(
     })
 }
 
-pub(crate) fn compile_canonical_vertex(
-    limits: AppearanceCompilerLimits,
-) -> Result<CompiledCanonicalVertex, Appearance3DAdmissionError> {
+pub(crate) fn compile_canonical_vertex(limits: AppearanceCompilerLimits) -> Result<CompiledCanonicalVertex, Appearance3DAdmissionError> {
     let (module, synthetic) = build_vertex_module()?;
     validate_module_budget(&module, limits, true)?;
     let _info = validate_synthetic_module(&module, "vertex validation")?;
@@ -425,9 +399,7 @@ pub(crate) fn compile_canonical_vertex(
     validate_vertex_layout(&module, synthetic.view_block, synthetic.object_block)?;
     let synthetic_spans_are_undefined = synthetic.spans_are_undefined(&module);
     if !synthetic_spans_are_undefined {
-        return Err(internal_structure(
-            "canonical vertex construction assigned a source span to a synthetic node",
-        ));
+        return Err(internal_structure("canonical vertex construction assigned a source span to a synthetic node"));
     }
     Ok(CompiledCanonicalVertex {
         ir_nodes: module_ir_nodes(&module)?,
@@ -436,9 +408,7 @@ pub(crate) fn compile_canonical_vertex(
     })
 }
 
-pub(crate) fn materialize_shader_source(
-    module: Module,
-) -> Result<wgpu::ShaderSource<'static>, Appearance3DAdmissionError> {
+pub(crate) fn materialize_shader_source(module: Module) -> Result<wgpu::ShaderSource<'static>, Appearance3DAdmissionError> {
     #[cfg(target_arch = "wasm32")]
     return Ok(wgpu::ShaderSource::Wgsl(emitted_wgsl(&module)?.into()));
 
@@ -452,14 +422,9 @@ pub(crate) fn emitted_wgsl(module: &Module) -> Result<String, Appearance3DAdmiss
         return Err(internal_structure("controlled shader must have one entry point"));
     };
     let info = validate_synthetic_module(module, "WGSL write validation")?;
-    let emitted = naga::back::wgsl::write_string(
-        module,
-        &info,
-        naga::back::wgsl::WriterFlags::EXPLICIT_TYPES,
-    )
-    .map_err(|error| internal_error("WGSL write", error))?;
-    let reparsed = naga::front::wgsl::parse_str(&emitted)
-        .map_err(|error| internal_error("WGSL reparse", error))?;
+    let emitted =
+        naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::EXPLICIT_TYPES).map_err(|error| internal_error("WGSL write", error))?;
+    let reparsed = naga::front::wgsl::parse_str(&emitted).map_err(|error| internal_error("WGSL reparse", error))?;
     let _ = validate_synthetic_module(&reparsed, "WGSL revalidation")?;
     if reparsed.entry_points.len() != 1 || reparsed.entry_points[0].stage != entry.stage {
         return Err(internal_structure("WGSL emission changed the controlled entry point"));
@@ -474,17 +439,11 @@ pub(crate) fn validate_wgsl_roundtrip(module: &Module) -> Result<(), Appearance3
 }
 
 #[cfg(test)]
-pub(crate) fn fragment_wrapper_proof(
-    module: &Module,
-) -> Result<(String, bool), Appearance3DAdmissionError> {
+pub(crate) fn fragment_wrapper_proof(module: &Module) -> Result<(String, bool), Appearance3DAdmissionError> {
     let info = validate_synthetic_module(module, "fragment wrapper proof")?;
     let entry_may_kill = info.get_entry_point(0).may_kill;
-    let emitted = naga::back::wgsl::write_string(
-        module,
-        &info,
-        naga::back::wgsl::WriterFlags::EXPLICIT_TYPES,
-    )
-    .map_err(|error| internal_error("fragment wrapper proof WGSL write", error))?;
+    let emitted = naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::EXPLICIT_TYPES)
+        .map_err(|error| internal_error("fragment wrapper proof WGSL write", error))?;
     Ok((emitted, entry_may_kill))
 }
 
@@ -493,15 +452,10 @@ fn checked_round_up(value: u64, alignment: u64) -> Result<u64, Appearance3DAdmis
     if remainder == 0 {
         return Ok(value);
     }
-    value
-        .checked_add(alignment - remainder)
-        .ok_or(Appearance3DAdmissionError::ArithmeticOverflow)
+    value.checked_add(alignment - remainder).ok_or(Appearance3DAdmissionError::ArithmeticOverflow)
 }
 
-fn parse_diagnostic(
-    error: &naga::front::wgsl::ParseError,
-    source: &str,
-) -> AppearanceSourceDiagnostic {
+fn parse_diagnostic(error: &naga::front::wgsl::ParseError, source: &str) -> AppearanceSourceDiagnostic {
     let labels = error
         .labels()
         .filter_map(|(span, message)| {
@@ -513,14 +467,11 @@ fn parse_diagnostic(
         .collect::<Vec<_>>();
     AppearanceSourceDiagnostic {
         message: Arc::from(error.message()),
-        labels: labels.into(),
+        labels:  labels.into(),
     }
 }
 
-fn validation_diagnostic(
-    error: &naga::WithSpan<naga::valid::ValidationError>,
-    source: &str,
-) -> AppearanceSourceDiagnostic {
+fn validation_diagnostic(error: &naga::WithSpan<naga::valid::ValidationError>, source: &str) -> AppearanceSourceDiagnostic {
     let labels = error
         .spans()
         .filter_map(|(span, message)| {
@@ -532,7 +483,7 @@ fn validation_diagnostic(
         .collect::<Vec<_>>();
     AppearanceSourceDiagnostic {
         message: Arc::from(error.to_string()),
-        labels: labels.into(),
+        labels:  labels.into(),
     }
 }
 
@@ -540,19 +491,14 @@ fn source_location(span: Span, source: &str) -> Option<AppearanceSourceLocation>
     span.to_range()?;
     let location = span.location(source);
     Some(AppearanceSourceLocation {
-        line_number: location.line_number,
+        line_number:   location.line_number,
         line_position: location.line_position,
-        offset: location.offset,
-        length: location.length,
+        offset:        location.offset,
+        length:        location.length,
     })
 }
 
-fn source_rejected(
-    rule: AppearanceSourceRule,
-    detail: impl Into<Arc<str>>,
-    span: Span,
-    source: &str,
-) -> Appearance3DAdmissionError {
+fn source_rejected(rule: AppearanceSourceRule, detail: impl Into<Arc<str>>, span: Span, source: &str) -> Appearance3DAdmissionError {
     Appearance3DAdmissionError::SourceRejected {
         rule,
         detail: detail.into(),
@@ -592,17 +538,13 @@ fn inspect_source_directives(source: &str) -> Result<(), Appearance3DAdmissionEr
         if bytes[index].is_ascii_alphabetic() || bytes[index] == b'_' {
             let start = index;
             index += 1;
-            while index < bytes.len()
-                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
-            {
+            while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_') {
                 index += 1;
             }
             let identifier = &source[start..index];
             if identifier == "enable" || identifier == "requires" {
-                let start = u32::try_from(start)
-                    .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?;
-                let end = u32::try_from(index)
-                    .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?;
+                let start = u32::try_from(start).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?;
+                let end = u32::try_from(index).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?;
                 return Err(source_rejected(
                     AppearanceSourceRule::OptionalExtension,
                     format!("optional WGSL `{identifier}` directive is forbidden"),
@@ -617,95 +559,51 @@ fn inspect_source_directives(source: &str) -> Result<(), Appearance3DAdmissionEr
     Ok(())
 }
 
-fn internal_error(
-    stage: &'static str,
-    error: impl std::fmt::Display,
-) -> Appearance3DAdmissionError {
+fn internal_error(stage: &'static str, error: impl std::fmt::Display) -> Appearance3DAdmissionError {
     Appearance3DAdmissionError::InternalCompilerAdapter {
         stage,
         detail: Arc::from(error.to_string()),
     }
 }
 
-fn validate_synthetic_module(
-    module: &Module,
-    stage: &'static str,
-) -> Result<ModuleInfo, Appearance3DAdmissionError> {
+fn validate_synthetic_module(module: &Module, stage: &'static str) -> Result<ModuleInfo, Appearance3DAdmissionError> {
     Validator::new(ValidationFlags::all(), Capabilities::empty())
         .validate(module)
-        .map_err(
-            |error| Appearance3DAdmissionError::InternalCompilerAdapter {
-                stage,
-                detail: Arc::from(format!("{error:#?}")),
-            },
-        )
+        .map_err(|error| Appearance3DAdmissionError::InternalCompilerAdapter {
+            stage,
+            detail: Arc::from(format!("{error:#?}")),
+        })
 }
 
-fn validate_module_budget(
-    module: &Module,
-    limits: AppearanceCompilerLimits,
-    include_entry_points: bool,
-) -> Result<(), Appearance3DAdmissionError> {
+fn validate_module_budget(module: &Module, limits: AppearanceCompilerLimits, include_entry_points: bool) -> Result<(), Appearance3DAdmissionError> {
     let function_count = u64::try_from(module.functions.len())
         .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?
         .checked_add(if include_entry_points {
-            u64::try_from(module.entry_points.len())
-                .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?
+            u64::try_from(module.entry_points.len()).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?
         } else {
             0
         })
         .ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
-    validate_budget(
-        AppearanceAdmissionBudget::Functions,
-        function_count,
-        u64::from(limits.max_functions),
-    )?;
-    validate_budget(
-        AppearanceAdmissionBudget::Nesting,
-        u64::from(module_nesting(module)?),
-        u64::from(limits.max_nesting),
-    )?;
-    validate_budget(
-        AppearanceAdmissionBudget::IrNodes,
-        module_ir_nodes(module)?,
-        limits.max_ir_nodes,
-    )
+    validate_budget(AppearanceAdmissionBudget::Functions, function_count, u64::from(limits.max_functions))?;
+    validate_budget(AppearanceAdmissionBudget::Nesting, u64::from(module_nesting(module)?), u64::from(limits.max_nesting))?;
+    validate_budget(AppearanceAdmissionBudget::IrNodes, module_ir_nodes(module)?, limits.max_ir_nodes)
 }
 
-fn validate_budget(
-    budget: AppearanceAdmissionBudget,
-    requested: u64,
-    maximum: u64,
-) -> Result<(), Appearance3DAdmissionError> {
+fn validate_budget(budget: AppearanceAdmissionBudget, requested: u64, maximum: u64) -> Result<(), Appearance3DAdmissionError> {
     if requested > maximum {
-        return Err(Appearance3DAdmissionError::BudgetExceeded {
-            budget,
-            requested,
-            maximum,
-        });
+        return Err(Appearance3DAdmissionError::BudgetExceeded { budget, requested, maximum });
     }
     Ok(())
 }
 
-fn inspect_source_module(
-    module: &Module,
-    source: &str,
-) -> Result<Handle<Function>, Appearance3DAdmissionError> {
+fn inspect_source_module(module: &Module, source: &str) -> Result<Handle<Function>, Appearance3DAdmissionError> {
     if let Some(entry) = module.entry_points.first() {
-        return Err(source_rejected(
-            AppearanceSourceRule::EntryPoint,
-            format!("source entry point `{}` is forbidden", entry.name),
-            Span::UNDEFINED,
-            source,
-        ));
+        return Err(source_rejected(AppearanceSourceRule::EntryPoint, format!("source entry point `{}` is forbidden", entry.name), Span::UNDEFINED, source));
     }
     if let Some((handle, global)) = module.global_variables.iter().next() {
         return Err(source_rejected(
             AppearanceSourceRule::ModuleScopeVariable,
-            format!(
-                "module-scope variable `{}` is forbidden",
-                global.name.as_deref().unwrap_or("<unnamed>")
-            ),
+            format!("module-scope variable `{}` is forbidden", global.name.as_deref().unwrap_or("<unnamed>")),
             module.global_variables.get_span(handle),
             source,
         ));
@@ -713,10 +611,7 @@ fn inspect_source_module(
     if let Some((handle, pipeline_override)) = module.overrides.iter().next() {
         return Err(source_rejected(
             AppearanceSourceRule::Override,
-            format!(
-                "override `{}` is forbidden",
-                pipeline_override.name.as_deref().unwrap_or("<unnamed>")
-            ),
+            format!("override `{}` is forbidden", pipeline_override.name.as_deref().unwrap_or("<unnamed>")),
             module.overrides.get_span(handle),
             source,
         ));
@@ -740,27 +635,15 @@ fn inspect_source_module(
         }
     }
     let appearance = appearance.ok_or_else(|| {
-        source_rejected(
-            AppearanceSourceRule::RequiredFunction,
-            "exactly one halcyon_appearance function is required",
-            Span::UNDEFINED,
-            source,
-        )
+        source_rejected(AppearanceSourceRule::RequiredFunction, "exactly one halcyon_appearance function is required", Span::UNDEFINED, source)
     })?;
     validate_appearance_signature(module, appearance, source)?;
     Ok(appearance)
 }
 
-fn inspect_source_identifiers(
-    module: &Module,
-    source: &str,
-) -> Result<(), Appearance3DAdmissionError> {
+fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appearance3DAdmissionError> {
     for (handle, ty) in module.types.iter() {
-        if let Some(name) = ty
-            .name
-            .as_deref()
-            .filter(|name| name.starts_with(SYNTHETIC_PREFIX))
-        {
+        if let Some(name) = ty.name.as_deref().filter(|name| name.starts_with(SYNTHETIC_PREFIX)) {
             return Err(source_rejected(
                 AppearanceSourceRule::ReservedIdentifier,
                 format!("identifier `{name}` uses the reserved prefix"),
@@ -784,11 +667,7 @@ fn inspect_source_identifiers(
         }
     }
     for (handle, constant) in module.constants.iter() {
-        if let Some(name) = constant
-            .name
-            .as_deref()
-            .filter(|name| name.starts_with(SYNTHETIC_PREFIX))
-        {
+        if let Some(name) = constant.name.as_deref().filter(|name| name.starts_with(SYNTHETIC_PREFIX)) {
             return Err(source_rejected(
                 AppearanceSourceRule::ReservedIdentifier,
                 format!("identifier `{name}` uses the reserved prefix"),
@@ -798,11 +677,7 @@ fn inspect_source_identifiers(
         }
     }
     for (handle, function) in module.functions.iter() {
-        if let Some(name) = function
-            .name
-            .as_deref()
-            .filter(|name| name.starts_with(SYNTHETIC_PREFIX))
-        {
+        if let Some(name) = function.name.as_deref().filter(|name| name.starts_with(SYNTHETIC_PREFIX)) {
             return Err(source_rejected(
                 AppearanceSourceRule::ReservedIdentifier,
                 format!("identifier `{name}` uses the reserved prefix"),
@@ -826,9 +701,7 @@ fn inspect_source_identifiers(
         if let Some((local_handle, name)) = function
             .local_variables
             .iter()
-            .filter_map(|(local_handle, local)| {
-                local.name.as_deref().map(|name| (local_handle, name))
-            })
+            .filter_map(|(local_handle, local)| local.name.as_deref().map(|name| (local_handle, name)))
             .find(|(_, name)| name.starts_with(SYNTHETIC_PREFIX))
         {
             return Err(source_rejected(
@@ -849,33 +722,22 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
             TypeInner::Vector { scalar, .. } => !allowed_scalar(*scalar),
             TypeInner::Matrix { scalar, .. } => *scalar != F32,
             TypeInner::Atomic(_) => true,
-            TypeInner::Pointer { space, .. } | TypeInner::ValuePointer { space, .. } => {
-                *space != AddressSpace::Function
-            }
+            TypeInner::Pointer { space, .. } | TypeInner::ValuePointer { space, .. } => *space != AddressSpace::Function,
             TypeInner::Array { size, .. } => !matches!(size, naga::ArraySize::Constant(_)),
-            TypeInner::Struct { members, .. } => {
-                members.iter().any(|member| member.binding.is_some())
-            }
-            TypeInner::Image {
-                dim,
-                arrayed,
-                class,
-            } => {
+            TypeInner::Struct { members, .. } => members.iter().any(|member| member.binding.is_some()),
+            TypeInner::Image { dim, arrayed, class } => {
                 *dim != ImageDimension::D2
                     || *arrayed
                     || !matches!(
                         class,
                         ImageClass::Sampled {
-                            kind: ScalarKind::Float,
-                            multi: false
+                            kind:  ScalarKind::Float,
+                            multi: false,
                         }
                     )
             }
             TypeInner::Sampler { comparison } => *comparison,
-            TypeInner::AccelerationStructure { .. }
-            | TypeInner::RayQuery { .. }
-            | TypeInner::CooperativeMatrix { .. }
-            | TypeInner::BindingArray { .. } => true,
+            TypeInner::AccelerationStructure { .. } | TypeInner::RayQuery { .. } | TypeInner::CooperativeMatrix { .. } | TypeInner::BindingArray { .. } => true,
         };
         if forbidden {
             let rule = if type_uses_optional_extension(&ty.inner) {
@@ -885,10 +747,7 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
             };
             return Err(source_rejected(
                 rule,
-                format!(
-                    "type `{}` is outside the appearance allowlist",
-                    ty.name.as_deref().unwrap_or("<unnamed>")
-                ),
+                format!("type `{}` is outside the appearance allowlist", ty.name.as_deref().unwrap_or("<unnamed>")),
                 module.types.get_span(handle),
                 source,
             ));
@@ -897,20 +756,9 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
     Ok(())
 }
 
-fn inspect_source_functions(
-    module: &Module,
-    source: &str,
-) -> Result<(), Appearance3DAdmissionError> {
+fn inspect_source_functions(module: &Module, source: &str) -> Result<(), Appearance3DAdmissionError> {
     for (function_handle, function) in module.functions.iter() {
-        if function
-            .arguments
-            .iter()
-            .any(|argument| argument.binding.is_some())
-            || function
-                .result
-                .as_ref()
-                .is_some_and(|result| result.binding.is_some())
-        {
+        if function.arguments.iter().any(|argument| argument.binding.is_some()) || function.result.as_ref().is_some_and(|result| result.binding.is_some()) {
             return Err(source_rejected(
                 AppearanceSourceRule::ForbiddenType,
                 "interface bindings on source helper functions are forbidden",
@@ -923,56 +771,29 @@ fn inspect_source_functions(
                 Expression::Override(_) => Some("override expression"),
                 Expression::ImageLoad { .. } => Some("textureLoad"),
                 Expression::ImageQuery { .. } => Some("texture query"),
-                Expression::ImageSample {
-                    gather: Some(_), ..
-                } => Some("texture gather"),
-                Expression::ImageSample {
-                    array_index: Some(_),
-                    ..
-                } => Some("arrayed texture sampling"),
-                Expression::ImageSample {
-                    depth_ref: Some(_), ..
-                } => Some("depth comparison sampling"),
+                Expression::ImageSample { gather: Some(_), .. } => Some("texture gather"),
+                Expression::ImageSample { array_index: Some(_), .. } => Some("arrayed texture sampling"),
+                Expression::ImageSample { depth_ref: Some(_), .. } => Some("depth comparison sampling"),
                 Expression::AtomicResult { .. } => Some("atomic result"),
-                Expression::CooperativeLoad { .. }
-                | Expression::CooperativeMultiplyAdd { .. } => Some("cooperative matrix operation"),
-                Expression::WorkGroupUniformLoadResult { .. } => {
-                    Some("workgroup uniform-load result")
-                }
+                Expression::CooperativeLoad { .. } | Expression::CooperativeMultiplyAdd { .. } => Some("cooperative matrix operation"),
+                Expression::WorkGroupUniformLoadResult { .. } => Some("workgroup uniform-load result"),
                 Expression::ArrayLength(_) => Some("runtime array length"),
-                Expression::RayQueryVertexPositions { .. }
-                | Expression::RayQueryProceedResult
-                | Expression::RayQueryGetIntersection { .. } => Some("ray-query operation"),
-                Expression::SubgroupBallotResult | Expression::SubgroupOperationResult { .. } => {
-                    Some("subgroup operation")
+                Expression::RayQueryVertexPositions { .. } | Expression::RayQueryProceedResult | Expression::RayQueryGetIntersection { .. } => {
+                    Some("ray-query operation")
                 }
+                Expression::SubgroupBallotResult | Expression::SubgroupOperationResult { .. } => Some("subgroup operation"),
                 _ => None,
             };
             if let Some(detail) = detail {
-                return Err(source_rejected(
-                    AppearanceSourceRule::ForbiddenExpression,
-                    detail,
-                    function.expressions.get_span(expression_handle),
-                    source,
-                ));
+                return Err(source_rejected(AppearanceSourceRule::ForbiddenExpression, detail, function.expressions.get_span(expression_handle), source));
             }
         }
-        inspect_source_block(
-            &function.body,
-            function,
-            module.functions.get_span(function_handle),
-            source,
-        )?;
+        inspect_source_block(&function.body, function, module.functions.get_span(function_handle), source)?;
     }
     Ok(())
 }
 
-fn inspect_source_block(
-    block: &Block,
-    function: &Function,
-    function_span: Span,
-    source: &str,
-) -> Result<(), Appearance3DAdmissionError> {
+fn inspect_source_block(block: &Block, function: &Function, function_span: Span, source: &str) -> Result<(), Appearance3DAdmissionError> {
     for (statement, span) in block.span_iter() {
         let detail = match statement {
             Statement::ControlBarrier(_) | Statement::MemoryBarrier(_) => Some("barrier"),
@@ -982,28 +803,15 @@ fn inspect_source_block(
             Statement::Atomic { .. } | Statement::ImageAtomic { .. } => Some("atomic operation"),
             Statement::WorkGroupUniformLoad { .. } => Some("workgroup uniform load"),
             Statement::RayQuery { .. } => Some("ray-query operation"),
-            Statement::SubgroupBallot { .. }
-            | Statement::SubgroupGather { .. }
-            | Statement::SubgroupCollectiveOperation { .. } => Some("subgroup operation"),
+            Statement::SubgroupBallot { .. } | Statement::SubgroupGather { .. } | Statement::SubgroupCollectiveOperation { .. } => Some("subgroup operation"),
             _ => None,
         };
         if let Some(detail) = detail {
-            let source_span = if span.is_defined() {
-                *span
-            } else {
-                function_span
-            };
-            return Err(source_rejected(
-                AppearanceSourceRule::ForbiddenStatement,
-                detail,
-                source_span,
-                source,
-            ));
+            let source_span = if span.is_defined() { *span } else { function_span };
+            return Err(source_rejected(AppearanceSourceRule::ForbiddenStatement, detail, source_span, source));
         }
         match statement {
-            Statement::Block(nested) => {
-                inspect_source_block(nested, function, function_span, source)?
-            }
+            Statement::Block(nested) => inspect_source_block(nested, function, function_span, source)?,
             Statement::If { accept, reject, .. } => {
                 inspect_source_block(accept, function, function_span, source)?;
                 inspect_source_block(reject, function, function_span, source)?;
@@ -1013,9 +821,7 @@ fn inspect_source_block(
                     inspect_source_block(&case.body, function, function_span, source)?;
                 }
             }
-            Statement::Loop {
-                body, continuing, ..
-            } => {
+            Statement::Loop { body, continuing, .. } => {
                 inspect_source_block(body, function, function_span, source)?;
                 inspect_source_block(continuing, function, function_span, source)?;
             }
@@ -1031,30 +837,25 @@ fn allowed_scalar(scalar: Scalar) -> bool {
     matches!(
         scalar,
         Scalar {
-            kind: ScalarKind::Float | ScalarKind::Sint | ScalarKind::Uint,
-            width: 4
+            kind:  ScalarKind::Float | ScalarKind::Sint | ScalarKind::Uint,
+            width: 4,
         } | Scalar {
-            kind: ScalarKind::Bool,
-            width: 1
+            kind:  ScalarKind::Bool,
+            width: 1,
         }
     )
 }
 
 fn type_uses_optional_extension(inner: &TypeInner) -> bool {
     match inner {
-        TypeInner::Scalar(scalar)
-        | TypeInner::Atomic(scalar)
-        | TypeInner::Vector { scalar, .. }
-        | TypeInner::Matrix { scalar, .. } => scalar.width != 4 && scalar.kind != ScalarKind::Bool,
+        TypeInner::Scalar(scalar) | TypeInner::Atomic(scalar) | TypeInner::Vector { scalar, .. } | TypeInner::Matrix { scalar, .. } => {
+            scalar.width != 4 && scalar.kind != ScalarKind::Bool
+        }
         _ => false,
     }
 }
 
-fn validate_appearance_signature(
-    module: &Module,
-    appearance: Handle<Function>,
-    source: &str,
-) -> Result<(), Appearance3DAdmissionError> {
+fn validate_appearance_signature(module: &Module, appearance: Handle<Function>, source: &str) -> Result<(), Appearance3DAdmissionError> {
     let function = &module.functions[appearance];
     let expected = [
         ExpectedType::Vec3F32,
@@ -1072,12 +873,11 @@ fn validate_appearance_signature(
             .arguments
             .iter()
             .zip(expected)
-            .all(|(argument, expected)| {
-                argument.binding.is_none() && expected.matches(module, argument.ty)
-            })
-        && function.result.as_ref().is_some_and(|result| {
-            result.binding.is_none() && ExpectedType::Vec3F32.matches(module, result.ty)
-        });
+            .all(|(argument, expected)| argument.binding.is_none() && expected.matches(module, argument.ty))
+        && function
+            .result
+            .as_ref()
+            .is_some_and(|result| result.binding.is_none() && ExpectedType::Vec3F32.matches(module, result.ty));
     if !signature_matches {
         return Err(source_rejected(
             AppearanceSourceRule::RequiredFunctionSignature,
@@ -1103,20 +903,8 @@ impl ExpectedType {
     fn matches(self, module: &Module, handle: Handle<Type>) -> bool {
         match (self, &module.types[handle].inner) {
             (Self::Bool, TypeInner::Scalar(scalar)) => *scalar == BOOL,
-            (
-                Self::Vec2F32,
-                TypeInner::Vector {
-                    size: VectorSize::Bi,
-                    scalar,
-                },
-            )
-            | (
-                Self::Vec3F32,
-                TypeInner::Vector {
-                    size: VectorSize::Tri,
-                    scalar,
-                },
-            )
+            (Self::Vec2F32, TypeInner::Vector { size: VectorSize::Bi, scalar })
+            | (Self::Vec3F32, TypeInner::Vector { size: VectorSize::Tri, scalar })
             | (
                 Self::Vec4F32,
                 TypeInner::Vector {
@@ -1129,11 +917,10 @@ impl ExpectedType {
                 TypeInner::Image {
                     dim: ImageDimension::D2,
                     arrayed: false,
-                    class:
-                        ImageClass::Sampled {
-                            kind: ScalarKind::Float,
-                            multi: false,
-                        },
+                    class: ImageClass::Sampled {
+                        kind: ScalarKind::Float,
+                        multi: false,
+                    },
                 },
             ) => true,
             (Self::FilteringSampler, TypeInner::Sampler { comparison: false }) => true,
@@ -1142,10 +929,7 @@ impl ExpectedType {
     }
 }
 
-fn appearance_semantic_reads(
-    function: &Function,
-    info: &naga::valid::FunctionInfo,
-) -> GeometrySemantics {
+fn appearance_semantic_reads(function: &Function, info: &naga::valid::FunctionInfo) -> GeometrySemantics {
     let mut normal = false;
     let mut uv = false;
     let mut color = false;
@@ -1176,9 +960,7 @@ fn module_nesting(module: &Module) -> Result<u32, Appearance3DAdmissionError> {
 
 fn block_nesting(block: &Block, depth: u32) -> Result<u32, Appearance3DAdmissionError> {
     let mut maximum = depth;
-    let nested_depth = depth
-        .checked_add(1)
-        .ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
+    let nested_depth = depth.checked_add(1).ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
     for statement in block.iter() {
         match statement {
             Statement::Block(nested) => {
@@ -1193,9 +975,7 @@ fn block_nesting(block: &Block, depth: u32) -> Result<u32, Appearance3DAdmission
                     maximum = maximum.max(block_nesting(&case.body, nested_depth)?);
                 }
             }
-            Statement::Loop {
-                body, continuing, ..
-            } => {
+            Statement::Loop { body, continuing, .. } => {
                 maximum = maximum.max(block_nesting(body, nested_depth)?);
                 maximum = maximum.max(block_nesting(continuing, nested_depth)?);
             }
@@ -1229,15 +1009,10 @@ fn module_ir_nodes(module: &Module) -> Result<u64, Appearance3DAdmissionError> {
     Ok(nodes)
 }
 
-fn add_function_nodes(
-    nodes: &mut u64,
-    function: &Function,
-) -> Result<(), Appearance3DAdmissionError> {
+fn add_function_nodes(nodes: &mut u64, function: &Function) -> Result<(), Appearance3DAdmissionError> {
     add_len(nodes, function.arguments.len())?;
     if function.result.is_some() {
-        *nodes = nodes
-            .checked_add(1)
-            .ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
+        *nodes = nodes.checked_add(1).ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
     }
     add_len(nodes, function.local_variables.len())?;
     add_len(nodes, function.expressions.len())?;
@@ -1259,9 +1034,7 @@ fn add_block_nodes(nodes: &mut u64, block: &Block) -> Result<(), Appearance3DAdm
                     add_block_nodes(nodes, &case.body)?;
                 }
             }
-            Statement::Loop {
-                body, continuing, ..
-            } => {
+            Statement::Loop { body, continuing, .. } => {
                 add_block_nodes(nodes, body)?;
                 add_block_nodes(nodes, continuing)?;
             }
@@ -1272,42 +1045,27 @@ fn add_block_nodes(nodes: &mut u64, block: &Block) -> Result<(), Appearance3DAdm
 }
 
 fn add_len(nodes: &mut u64, length: usize) -> Result<(), Appearance3DAdmissionError> {
-    let length =
-        u64::try_from(length).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?;
-    *nodes = nodes
-        .checked_add(length)
-        .ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
+    let length = u64::try_from(length).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?;
+    *nodes = nodes.checked_add(length).ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
     Ok(())
 }
 
 struct SourceSpanSnapshot {
-    type_spans: Vec<Span>,
-    constant_spans: Vec<Span>,
-    override_spans: Vec<Span>,
-    global_spans: Vec<Span>,
+    type_spans:              Vec<Span>,
+    constant_spans:          Vec<Span>,
+    override_spans:          Vec<Span>,
+    global_spans:            Vec<Span>,
     global_expression_spans: Vec<Span>,
-    function_spans: Vec<Span>,
+    function_spans:          Vec<Span>,
 }
 
 impl SourceSpanSnapshot {
     fn capture(module: &Module) -> Self {
         Self {
-            type_spans: module
-                .types
-                .iter()
-                .map(|(handle, _)| module.types.get_span(handle))
-                .collect(),
-            constant_spans: module
-                .constants
-                .iter()
-                .map(|(handle, _)| module.constants.get_span(handle))
-                .collect(),
-            override_spans: module
-                .overrides
-                .iter()
-                .map(|(handle, _)| module.overrides.get_span(handle))
-                .collect(),
-            global_spans: module
+            type_spans:              module.types.iter().map(|(handle, _)| module.types.get_span(handle)).collect(),
+            constant_spans:          module.constants.iter().map(|(handle, _)| module.constants.get_span(handle)).collect(),
+            override_spans:          module.overrides.iter().map(|(handle, _)| module.overrides.get_span(handle)).collect(),
+            global_spans:            module
                 .global_variables
                 .iter()
                 .map(|(handle, _)| module.global_variables.get_span(handle))
@@ -1317,11 +1075,7 @@ impl SourceSpanSnapshot {
                 .iter()
                 .map(|(handle, _)| module.global_expressions.get_span(handle))
                 .collect(),
-            function_spans: module
-                .functions
-                .iter()
-                .map(|(handle, _)| module.functions.get_span(handle))
-                .collect(),
+            function_spans:          module.functions.iter().map(|(handle, _)| module.functions.get_span(handle)).collect(),
         }
     }
 
@@ -1354,83 +1108,58 @@ fn spans_match<T>(expected: &[Span], arena: &Arena<T>) -> bool {
 }
 
 struct FragmentSyntheticHandles {
-    types: Vec<Handle<Type>>,
-    globals: Vec<Handle<GlobalVariable>>,
-    view_block: Handle<Type>,
+    types:            Vec<Handle<Type>>,
+    globals:          Vec<Handle<GlobalVariable>>,
+    view_block:       Handle<Type>,
     appearance_block: Handle<Type>,
 }
 
 impl FragmentSyntheticHandles {
     fn spans_are_undefined(&self, module: &Module) -> bool {
-        self.types
-            .iter()
-            .all(|handle| module.types.get_span(*handle) == Span::UNDEFINED)
-            && self
-                .globals
-                .iter()
-                .all(|handle| module.global_variables.get_span(*handle) == Span::UNDEFINED)
+        self.types.iter().all(|handle| module.types.get_span(*handle) == Span::UNDEFINED)
+            && self.globals.iter().all(|handle| module.global_variables.get_span(*handle) == Span::UNDEFINED)
             && module.entry_points.last().is_some_and(|entry| {
-                entry.function.expressions.iter().all(|(handle, _)| {
-                    entry.function.expressions.get_span(handle) == Span::UNDEFINED
-                }) && entry
+                entry
                     .function
-                    .body
-                    .span_iter()
-                    .all(|(_, span)| *span == Span::UNDEFINED)
+                    .expressions
+                    .iter()
+                    .all(|(handle, _)| entry.function.expressions.get_span(handle) == Span::UNDEFINED)
+                    && entry.function.body.span_iter().all(|(_, span)| *span == Span::UNDEFINED)
             })
     }
 }
 
 struct VertexSyntheticHandles {
-    types: Vec<Handle<Type>>,
-    globals: Vec<Handle<GlobalVariable>>,
-    view_block: Handle<Type>,
+    types:        Vec<Handle<Type>>,
+    globals:      Vec<Handle<GlobalVariable>>,
+    view_block:   Handle<Type>,
     object_block: Handle<Type>,
 }
 
 impl VertexSyntheticHandles {
     fn spans_are_undefined(&self, module: &Module) -> bool {
-        self.types
-            .iter()
-            .all(|handle| module.types.get_span(*handle) == Span::UNDEFINED)
-            && self
-                .globals
-                .iter()
-                .all(|handle| module.global_variables.get_span(*handle) == Span::UNDEFINED)
+        self.types.iter().all(|handle| module.types.get_span(*handle) == Span::UNDEFINED)
+            && self.globals.iter().all(|handle| module.global_variables.get_span(*handle) == Span::UNDEFINED)
             && module.entry_points.first().is_some_and(|entry| {
-                entry.function.expressions.iter().all(|(handle, _)| {
-                    entry.function.expressions.get_span(handle) == Span::UNDEFINED
-                }) && entry
+                entry
                     .function
-                    .body
-                    .span_iter()
-                    .all(|(_, span)| *span == Span::UNDEFINED)
+                    .expressions
+                    .iter()
+                    .all(|(handle, _)| entry.function.expressions.get_span(handle) == Span::UNDEFINED)
+                    && entry.function.body.span_iter().all(|(_, span)| *span == Span::UNDEFINED)
             })
     }
 }
 
-fn append_fragment_wrapper(
-    module: &mut Module,
-    appearance: Handle<Function>,
-) -> Result<FragmentSyntheticHandles, Appearance3DAdmissionError> {
+fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) -> Result<FragmentSyntheticHandles, Appearance3DAdmissionError> {
     let mut synthetic_types = Vec::new();
-    let f32_ty = insert_synthetic_type(
-        module,
-        "__halcyon355_fragment_f32",
-        TypeInner::Scalar(F32),
-        &mut synthetic_types,
-    );
-    let bool_ty = insert_synthetic_type(
-        module,
-        "__halcyon355_fragment_bool",
-        TypeInner::Scalar(BOOL),
-        &mut synthetic_types,
-    );
+    let f32_ty = insert_synthetic_type(module, "__halcyon355_fragment_f32", TypeInner::Scalar(F32), &mut synthetic_types);
+    let bool_ty = insert_synthetic_type(module, "__halcyon355_fragment_bool", TypeInner::Scalar(BOOL), &mut synthetic_types);
     let vec2_ty = insert_synthetic_type(
         module,
         "__halcyon355_fragment_vec2_f32",
         TypeInner::Vector {
-            size: VectorSize::Bi,
+            size:   VectorSize::Bi,
             scalar: F32,
         },
         &mut synthetic_types,
@@ -1439,7 +1168,7 @@ fn append_fragment_wrapper(
         module,
         "__halcyon355_fragment_vec3_f32",
         TypeInner::Vector {
-            size: VectorSize::Tri,
+            size:   VectorSize::Tri,
             scalar: F32,
         },
         &mut synthetic_types,
@@ -1448,7 +1177,7 @@ fn append_fragment_wrapper(
         module,
         "__halcyon355_fragment_vec4_f32",
         TypeInner::Vector {
-            size: VectorSize::Quad,
+            size:   VectorSize::Quad,
             scalar: F32,
         },
         &mut synthetic_types,
@@ -1458,8 +1187,8 @@ fn append_fragment_wrapper(
         "__halcyon355_fragment_mat4_f32",
         TypeInner::Matrix {
             columns: VectorSize::Quad,
-            rows: VectorSize::Quad,
-            scalar: F32,
+            rows:    VectorSize::Quad,
+            scalar:  F32,
         },
         &mut synthetic_types,
     );
@@ -1469,26 +1198,25 @@ fn append_fragment_wrapper(
         TypeInner::Struct {
             members: vec![
                 StructMember {
-                    name: Some("view_projection".into()),
-                    ty: mat4_ty,
+                    name:    Some("view_projection".into()),
+                    ty:      mat4_ty,
                     binding: None,
-                    offset: 0,
+                    offset:  0,
                 },
                 StructMember {
-                    name: Some("camera_relative".into()),
-                    ty: vec3_ty,
+                    name:    Some("camera_relative".into()),
+                    ty:      vec3_ty,
                     binding: None,
-                    offset: 64,
+                    offset:  64,
                 },
                 StructMember {
-                    name: Some("padding".into()),
-                    ty: f32_ty,
+                    name:    Some("padding".into()),
+                    ty:      f32_ty,
                     binding: None,
-                    offset: 76,
+                    offset:  76,
                 },
             ],
-            span: u32::try_from(VIEW_BLOCK_SIZE)
-                .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
+            span:    u32::try_from(VIEW_BLOCK_SIZE).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
         },
         &mut synthetic_types,
     );
@@ -1497,13 +1225,12 @@ fn append_fragment_wrapper(
         "__halcyon355_fragment_appearance_block",
         TypeInner::Struct {
             members: vec![StructMember {
-                name: Some("color_factor".into()),
-                ty: vec4_ty,
+                name:    Some("color_factor".into()),
+                ty:      vec4_ty,
                 binding: None,
-                offset: 0,
+                offset:  0,
             }],
-            span: u32::try_from(APPEARANCE_BLOCK_SIZE)
-                .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
+            span:    u32::try_from(APPEARANCE_BLOCK_SIZE).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
         },
         &mut synthetic_types,
     );
@@ -1511,74 +1238,57 @@ fn append_fragment_wrapper(
         module,
         "__halcyon355_fragment_texture_2d_f32",
         TypeInner::Image {
-            dim: ImageDimension::D2,
+            dim:     ImageDimension::D2,
             arrayed: false,
-            class: ImageClass::Sampled {
-                kind: ScalarKind::Float,
+            class:   ImageClass::Sampled {
+                kind:  ScalarKind::Float,
                 multi: false,
             },
         },
         &mut synthetic_types,
     );
-    let sampler_ty = insert_synthetic_type(
-        module,
-        "__halcyon355_fragment_filtering_sampler",
-        TypeInner::Sampler { comparison: false },
-        &mut synthetic_types,
-    );
+    let sampler_ty = insert_synthetic_type(module, "__halcyon355_fragment_filtering_sampler", TypeInner::Sampler { comparison: false }, &mut synthetic_types);
 
     let view_global = module.global_variables.append(
         GlobalVariable {
-            name: Some("__halcyon355_view".into()),
-            space: AddressSpace::Uniform,
-            binding: Some(ResourceBinding {
-                group: 0,
-                binding: 0,
-            }),
-            ty: view_block,
-            init: None,
+            name:               Some("__halcyon355_view".into()),
+            space:              AddressSpace::Uniform,
+            binding:            Some(ResourceBinding { group: 0, binding: 0 }),
+            ty:                 view_block,
+            init:               None,
             memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
     let appearance_global = module.global_variables.append(
         GlobalVariable {
-            name: Some("__halcyon355_appearance".into()),
-            space: AddressSpace::Uniform,
-            binding: Some(ResourceBinding {
-                group: 2,
-                binding: 0,
-            }),
-            ty: appearance_block,
-            init: None,
+            name:               Some("__halcyon355_appearance".into()),
+            space:              AddressSpace::Uniform,
+            binding:            Some(ResourceBinding { group: 2, binding: 0 }),
+            ty:                 appearance_block,
+            init:               None,
             memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
     let texture_global = module.global_variables.append(
         GlobalVariable {
-            name: Some("__halcyon355_texture".into()),
-            space: AddressSpace::Handle,
-            binding: Some(ResourceBinding {
-                group: 2,
-                binding: 1,
-            }),
-            ty: texture_ty,
-            init: None,
+            name:               Some("__halcyon355_texture".into()),
+            space:              AddressSpace::Handle,
+            binding:            Some(ResourceBinding { group: 2, binding: 1 }),
+            ty:                 texture_ty,
+            init:               None,
             memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
     let sampler_global = module.global_variables.append(
         GlobalVariable {
-            name: Some("__halcyon355_sampler".into()),
-            space: AddressSpace::Handle,
-            binding: Some(ResourceBinding {
-                group: 2,
-                binding: 2,
-            }),
-            ty: sampler_ty,
-            init: None,
+            name:               Some("__halcyon355_sampler".into()),
+            space:              AddressSpace::Handle,
+            binding:            Some(ResourceBinding { group: 2, binding: 2 }),
+            ty:                 sampler_ty,
+            init:               None,
             memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
@@ -1591,19 +1301,15 @@ fn append_fragment_wrapper(
             entry_argument("normal_world_interpolated", vec3_ty, location_binding(1)),
             entry_argument("uv", vec2_ty, location_binding(2)),
             entry_argument("vertex_color_linear", vec4_ty, location_binding(3)),
-            entry_argument(
-                "front_facing",
-                bool_ty,
-                Binding::BuiltIn(BuiltIn::FrontFacing),
-            ),
+            entry_argument("front_facing", bool_ty, Binding::BuiltIn(BuiltIn::FrontFacing)),
         ],
         result: Some(FunctionResult {
-            ty: vec4_ty,
+            ty:      vec4_ty,
             binding: Some(Binding::Location {
-                location: 0,
+                location:      0,
                 interpolation: None,
-                sampling: None,
-                blend_src: None,
+                sampling:      None,
+                blend_src:     None,
                 per_primitive: false,
             }),
         }),
@@ -1616,39 +1322,27 @@ fn append_fragment_wrapper(
     let color = append_expression(&mut function, Expression::FunctionArgument(3));
     let front_facing = append_expression(&mut function, Expression::FunctionArgument(4));
     let view = append_expression(&mut function, Expression::GlobalVariable(view_global));
-    let appearance_uniform =
-        append_expression(&mut function, Expression::GlobalVariable(appearance_global));
+    let appearance_uniform = append_expression(&mut function, Expression::GlobalVariable(appearance_global));
     let texture = append_expression(&mut function, Expression::GlobalVariable(texture_global));
     let sampler = append_expression(&mut function, Expression::GlobalVariable(sampler_global));
 
     let mut emitter = naga::proc::Emitter::default();
     emitter.start(&function.expressions);
-    let camera_pointer = append_expression(
-        &mut function,
-        Expression::AccessIndex {
-            base: view,
-            index: 1,
-        },
-    );
-    let camera = append_expression(
-        &mut function,
-        Expression::Load {
-            pointer: camera_pointer,
-        },
-    );
+    let camera_pointer = append_expression(&mut function, Expression::AccessIndex { base: view, index: 1 });
+    let camera = append_expression(&mut function, Expression::Load { pointer: camera_pointer });
     let view_delta = append_expression(
         &mut function,
         Expression::Binary {
-            op: naga::BinaryOperator::Subtract,
-            left: camera,
+            op:    naga::BinaryOperator::Subtract,
+            left:  camera,
             right: position,
         },
     );
     let view_direction = append_expression(
         &mut function,
         Expression::Math {
-            fun: MathFunction::Normalize,
-            arg: view_delta,
+            fun:  MathFunction::Normalize,
+            arg:  view_delta,
             arg1: None,
             arg2: None,
             arg3: None,
@@ -1657,59 +1351,41 @@ fn append_fragment_wrapper(
     let color_factor_pointer = append_expression(
         &mut function,
         Expression::AccessIndex {
-            base: appearance_uniform,
+            base:  appearance_uniform,
             index: 0,
         },
     );
-    let color_factor = append_expression(
-        &mut function,
-        Expression::Load {
-            pointer: color_factor_pointer,
-        },
-    );
+    let color_factor = append_expression(&mut function, Expression::Load { pointer: color_factor_pointer });
     function.body.extend(emitter.finish(&function.expressions));
 
     let call_result = append_expression(&mut function, Expression::CallResult(appearance));
     function.body.push(
         Statement::Call {
-            function: appearance,
-            arguments: vec![
-                position,
-                normal,
-                view_direction,
-                uv,
-                color,
-                front_facing,
-                color_factor,
-                texture,
-                sampler,
-            ],
-            result: Some(call_result),
+            function:  appearance,
+            arguments: vec![position, normal, view_direction, uv, color, front_facing, color_factor, texture, sampler],
+            result:    Some(call_result),
         },
         Span::UNDEFINED,
     );
 
     let zero = append_expression(&mut function, Expression::ZeroValue(vec3_ty));
     let one = append_expression(&mut function, Expression::Literal(naga::Literal::F32(1.0)));
-    let largest_finite_bits = append_expression(
-        &mut function,
-        Expression::Literal(naga::Literal::U32(f32::MAX.to_bits())),
-    );
+    let largest_finite_bits = append_expression(&mut function, Expression::Literal(naga::Literal::U32(f32::MAX.to_bits())));
     emitter.start(&function.expressions);
     // Preserve the exact finite bound without decimal rounding in WGSL backends.
     let largest_finite = append_expression(
         &mut function,
         Expression::As {
-            expr: largest_finite_bits,
-            kind: ScalarKind::Float,
+            expr:    largest_finite_bits,
+            kind:    ScalarKind::Float,
             convert: None,
         },
     );
     let magnitude = append_expression(
         &mut function,
         Expression::Math {
-            fun: MathFunction::Abs,
-            arg: call_result,
+            fun:  MathFunction::Abs,
+            arg:  call_result,
             arg1: None,
             arg2: None,
             arg3: None,
@@ -1718,15 +1394,15 @@ fn append_fragment_wrapper(
     let largest_finite_vector = append_expression(
         &mut function,
         Expression::Splat {
-            size: VectorSize::Tri,
+            size:  VectorSize::Tri,
             value: largest_finite,
         },
     );
     let is_finite = append_expression(
         &mut function,
         Expression::Binary {
-            op: naga::BinaryOperator::LessEqual,
-            left: magnitude,
+            op:    naga::BinaryOperator::LessEqual,
+            left:  magnitude,
             right: largest_finite_vector,
         },
     );
@@ -1734,22 +1410,22 @@ fn append_fragment_wrapper(
         &mut function,
         Expression::Select {
             condition: is_finite,
-            accept: call_result,
-            reject: zero,
+            accept:    call_result,
+            reject:    zero,
         },
     );
     let ones = append_expression(
         &mut function,
         Expression::Splat {
-            size: VectorSize::Tri,
+            size:  VectorSize::Tri,
             value: one,
         },
     );
     let clamped = append_expression(
         &mut function,
         Expression::Math {
-            fun: MathFunction::Clamp,
-            arg: finite,
+            fun:  MathFunction::Clamp,
+            arg:  finite,
             arg1: Some(zero),
             arg2: Some(ones),
             arg3: None,
@@ -1758,17 +1434,12 @@ fn append_fragment_wrapper(
     let output = append_expression(
         &mut function,
         Expression::Compose {
-            ty: vec4_ty,
+            ty:         vec4_ty,
             components: vec![clamped, one],
         },
     );
     function.body.extend(emitter.finish(&function.expressions));
-    function.body.push(
-        Statement::Return {
-            value: Some(output),
-        },
-        Span::UNDEFINED,
-    );
+    function.body.push(Statement::Return { value: Some(output) }, Span::UNDEFINED);
 
     module.entry_points.push(EntryPoint {
         name: FRAGMENT_ENTRY_POINT_NAME.into(),
@@ -1784,12 +1455,7 @@ fn append_fragment_wrapper(
 
     Ok(FragmentSyntheticHandles {
         types: synthetic_types,
-        globals: vec![
-            view_global,
-            appearance_global,
-            texture_global,
-            sampler_global,
-        ],
+        globals: vec![view_global, appearance_global, texture_global, sampler_global],
         view_block,
         appearance_block,
     })
@@ -1798,17 +1464,12 @@ fn append_fragment_wrapper(
 fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3DAdmissionError> {
     let mut module = Module::default();
     let mut synthetic_types = Vec::new();
-    let f32_ty = insert_synthetic_type(
-        &mut module,
-        "__halcyon355_vertex_f32",
-        TypeInner::Scalar(F32),
-        &mut synthetic_types,
-    );
+    let f32_ty = insert_synthetic_type(&mut module, "__halcyon355_vertex_f32", TypeInner::Scalar(F32), &mut synthetic_types);
     let vec2_ty = insert_synthetic_type(
         &mut module,
         "__halcyon355_vertex_vec2_f32",
         TypeInner::Vector {
-            size: VectorSize::Bi,
+            size:   VectorSize::Bi,
             scalar: F32,
         },
         &mut synthetic_types,
@@ -1817,7 +1478,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         &mut module,
         "__halcyon355_vertex_vec3_f32",
         TypeInner::Vector {
-            size: VectorSize::Tri,
+            size:   VectorSize::Tri,
             scalar: F32,
         },
         &mut synthetic_types,
@@ -1826,7 +1487,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         &mut module,
         "__halcyon355_vertex_vec4_f32",
         TypeInner::Vector {
-            size: VectorSize::Quad,
+            size:   VectorSize::Quad,
             scalar: F32,
         },
         &mut synthetic_types,
@@ -1836,8 +1497,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         "__halcyon355_vertex_mat3_f32",
         TypeInner::Matrix {
             columns: VectorSize::Tri,
-            rows: VectorSize::Tri,
-            scalar: F32,
+            rows:    VectorSize::Tri,
+            scalar:  F32,
         },
         &mut synthetic_types,
     );
@@ -1846,8 +1507,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         "__halcyon355_vertex_mat4_f32",
         TypeInner::Matrix {
             columns: VectorSize::Quad,
-            rows: VectorSize::Quad,
-            scalar: F32,
+            rows:    VectorSize::Quad,
+            scalar:  F32,
         },
         &mut synthetic_types,
     );
@@ -1857,26 +1518,25 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         TypeInner::Struct {
             members: vec![
                 StructMember {
-                    name: Some("view_projection".into()),
-                    ty: mat4_ty,
+                    name:    Some("view_projection".into()),
+                    ty:      mat4_ty,
                     binding: None,
-                    offset: 0,
+                    offset:  0,
                 },
                 StructMember {
-                    name: Some("camera_relative".into()),
-                    ty: vec3_ty,
+                    name:    Some("camera_relative".into()),
+                    ty:      vec3_ty,
                     binding: None,
-                    offset: 64,
+                    offset:  64,
                 },
                 StructMember {
-                    name: Some("padding".into()),
-                    ty: f32_ty,
+                    name:    Some("padding".into()),
+                    ty:      f32_ty,
                     binding: None,
-                    offset: 76,
+                    offset:  76,
                 },
             ],
-            span: u32::try_from(VIEW_BLOCK_SIZE)
-                .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
+            span:    u32::try_from(VIEW_BLOCK_SIZE).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
         },
         &mut synthetic_types,
     );
@@ -1886,20 +1546,19 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         TypeInner::Struct {
             members: vec![
                 StructMember {
-                    name: Some("model_relative".into()),
-                    ty: mat4_ty,
+                    name:    Some("model_relative".into()),
+                    ty:      mat4_ty,
                     binding: None,
-                    offset: 0,
+                    offset:  0,
                 },
                 StructMember {
-                    name: Some("normal_to_world".into()),
-                    ty: mat3_ty,
+                    name:    Some("normal_to_world".into()),
+                    ty:      mat3_ty,
                     binding: None,
-                    offset: 64,
+                    offset:  64,
                 },
             ],
-            span: u32::try_from(OBJECT_BLOCK_SIZE)
-                .map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
+            span:    u32::try_from(OBJECT_BLOCK_SIZE).map_err(|_| Appearance3DAdmissionError::ArithmeticOverflow)?,
         },
         &mut synthetic_types,
     );
@@ -1909,65 +1568,59 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         TypeInner::Struct {
             members: vec![
                 StructMember {
-                    name: Some("clip_position".into()),
-                    ty: vec4_ty,
+                    name:    Some("clip_position".into()),
+                    ty:      vec4_ty,
                     binding: Some(Binding::BuiltIn(BuiltIn::Position { invariant: false })),
-                    offset: 0,
+                    offset:  0,
                 },
                 StructMember {
-                    name: Some("position_render_relative".into()),
-                    ty: vec3_ty,
+                    name:    Some("position_render_relative".into()),
+                    ty:      vec3_ty,
                     binding: Some(location_binding(0)),
-                    offset: 16,
+                    offset:  16,
                 },
                 StructMember {
-                    name: Some("normal_world_interpolated".into()),
-                    ty: vec3_ty,
+                    name:    Some("normal_world_interpolated".into()),
+                    ty:      vec3_ty,
                     binding: Some(location_binding(1)),
-                    offset: 32,
+                    offset:  32,
                 },
                 StructMember {
-                    name: Some("uv".into()),
-                    ty: vec2_ty,
+                    name:    Some("uv".into()),
+                    ty:      vec2_ty,
                     binding: Some(location_binding(2)),
-                    offset: 48,
+                    offset:  48,
                 },
                 StructMember {
-                    name: Some("vertex_color_linear".into()),
-                    ty: vec4_ty,
+                    name:    Some("vertex_color_linear".into()),
+                    ty:      vec4_ty,
                     binding: Some(location_binding(3)),
-                    offset: 64,
+                    offset:  64,
                 },
             ],
-            span: 80,
+            span:    80,
         },
         &mut synthetic_types,
     );
 
     let view_global = module.global_variables.append(
         GlobalVariable {
-            name: Some("__halcyon355_view".into()),
-            space: AddressSpace::Uniform,
-            binding: Some(ResourceBinding {
-                group: 0,
-                binding: 0,
-            }),
-            ty: view_block,
-            init: None,
+            name:               Some("__halcyon355_view".into()),
+            space:              AddressSpace::Uniform,
+            binding:            Some(ResourceBinding { group: 0, binding: 0 }),
+            ty:                 view_block,
+            init:               None,
             memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
     let object_global = module.global_variables.append(
         GlobalVariable {
-            name: Some("__halcyon355_object".into()),
-            space: AddressSpace::Uniform,
-            binding: Some(ResourceBinding {
-                group: 1,
-                binding: 0,
-            }),
-            ty: object_block,
-            init: None,
+            name:               Some("__halcyon355_object".into()),
+            space:              AddressSpace::Uniform,
+            binding:            Some(ResourceBinding { group: 1, binding: 0 }),
+            ty:                 object_block,
+            init:               None,
             memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
@@ -1982,7 +1635,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             vertex_argument("vertex_color_linear", vec4_ty, 3),
         ],
         result: Some(FunctionResult {
-            ty: output_ty,
+            ty:      output_ty,
             binding: None,
         }),
         ..Function::default()
@@ -1997,39 +1650,16 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
 
     let mut emitter = naga::proc::Emitter::default();
     emitter.start(&function.expressions);
-    let view_projection_pointer = append_expression(
-        &mut function,
-        Expression::AccessIndex {
-            base: view,
-            index: 0,
-        },
-    );
+    let view_projection_pointer = append_expression(&mut function, Expression::AccessIndex { base: view, index: 0 });
     let view_projection = append_expression(
         &mut function,
         Expression::Load {
             pointer: view_projection_pointer,
         },
     );
-    let model_pointer = append_expression(
-        &mut function,
-        Expression::AccessIndex {
-            base: object,
-            index: 0,
-        },
-    );
-    let model = append_expression(
-        &mut function,
-        Expression::Load {
-            pointer: model_pointer,
-        },
-    );
-    let normal_matrix_pointer = append_expression(
-        &mut function,
-        Expression::AccessIndex {
-            base: object,
-            index: 1,
-        },
-    );
+    let model_pointer = append_expression(&mut function, Expression::AccessIndex { base: object, index: 0 });
+    let model = append_expression(&mut function, Expression::Load { pointer: model_pointer });
+    let normal_matrix_pointer = append_expression(&mut function, Expression::AccessIndex { base: object, index: 1 });
     let normal_matrix = append_expression(
         &mut function,
         Expression::Load {
@@ -2039,61 +1669,51 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
     let local_position4 = append_expression(
         &mut function,
         Expression::Compose {
-            ty: vec4_ty,
+            ty:         vec4_ty,
             components: vec![local_position, one],
         },
     );
     let position4 = append_expression(
         &mut function,
         Expression::Binary {
-            op: naga::BinaryOperator::Multiply,
-            left: model,
+            op:    naga::BinaryOperator::Multiply,
+            left:  model,
             right: local_position4,
         },
     );
     let position3 = append_expression(
         &mut function,
         Expression::Swizzle {
-            size: VectorSize::Tri,
-            vector: position4,
-            pattern: [
-                SwizzleComponent::X,
-                SwizzleComponent::Y,
-                SwizzleComponent::Z,
-                SwizzleComponent::W,
-            ],
+            size:    VectorSize::Tri,
+            vector:  position4,
+            pattern: [SwizzleComponent::X, SwizzleComponent::Y, SwizzleComponent::Z, SwizzleComponent::W],
         },
     );
     let clip_position = append_expression(
         &mut function,
         Expression::Binary {
-            op: naga::BinaryOperator::Multiply,
-            left: view_projection,
+            op:    naga::BinaryOperator::Multiply,
+            left:  view_projection,
             right: position4,
         },
     );
     let world_normal = append_expression(
         &mut function,
         Expression::Binary {
-            op: naga::BinaryOperator::Multiply,
-            left: normal_matrix,
+            op:    naga::BinaryOperator::Multiply,
+            left:  normal_matrix,
             right: local_normal,
         },
     );
     let output = append_expression(
         &mut function,
         Expression::Compose {
-            ty: output_ty,
+            ty:         output_ty,
             components: vec![clip_position, position3, world_normal, uv, color],
         },
     );
     function.body.extend(emitter.finish(&function.expressions));
-    function.body.push(
-        Statement::Return {
-            value: Some(output),
-        },
-        Span::UNDEFINED,
-    );
+    function.body.push(Statement::Return { value: Some(output) }, Span::UNDEFINED);
 
     module.entry_points.push(EntryPoint {
         name: VERTEX_ENTRY_POINT_NAME.into(),
@@ -2118,12 +1738,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
     ))
 }
 
-fn insert_synthetic_type(
-    module: &mut Module,
-    name: &'static str,
-    inner: TypeInner,
-    handles: &mut Vec<Handle<Type>>,
-) -> Handle<Type> {
+fn insert_synthetic_type(module: &mut Module, name: &'static str, inner: TypeInner, handles: &mut Vec<Handle<Type>>) -> Handle<Type> {
     let handle = module.types.insert(
         Type {
             name: Some(name.into()),
@@ -2171,65 +1786,40 @@ fn vertex_argument(name: &'static str, ty: Handle<Type>, location: u32) -> Funct
     }
 }
 
-fn validate_fragment_layout(
-    module: &Module,
-    view_block: Handle<Type>,
-    appearance_block: Handle<Type>,
-) -> Result<(), Appearance3DAdmissionError> {
+fn validate_fragment_layout(module: &Module, view_block: Handle<Type>, appearance_block: Handle<Type>) -> Result<(), Appearance3DAdmissionError> {
     let mut layouter = Layouter::default();
-    layouter
-        .update(module.to_ctx())
-        .map_err(|error| internal_error("fragment layout", error))?;
-    if u64::from(layouter[view_block].size) != VIEW_BLOCK_SIZE
-        || u64::from(layouter[appearance_block].size) != APPEARANCE_BLOCK_SIZE
-    {
+    layouter.update(module.to_ctx()).map_err(|error| internal_error("fragment layout", error))?;
+    if u64::from(layouter[view_block].size) != VIEW_BLOCK_SIZE || u64::from(layouter[appearance_block].size) != APPEARANCE_BLOCK_SIZE {
         return Err(Appearance3DAdmissionError::InternalCompilerAdapter {
-            stage: "fragment layout",
+            stage:  "fragment layout",
             detail: Arc::from("Naga layout does not match the 80/16-byte binding ABI"),
         });
     }
     Ok(())
 }
 
-fn validate_vertex_layout(
-    module: &Module,
-    view_block: Handle<Type>,
-    object_block: Handle<Type>,
-) -> Result<(), Appearance3DAdmissionError> {
+fn validate_vertex_layout(module: &Module, view_block: Handle<Type>, object_block: Handle<Type>) -> Result<(), Appearance3DAdmissionError> {
     let mut layouter = Layouter::default();
-    layouter
-        .update(module.to_ctx())
-        .map_err(|error| internal_error("vertex layout", error))?;
-    if u64::from(layouter[view_block].size) != VIEW_BLOCK_SIZE
-        || u64::from(layouter[object_block].size) != OBJECT_BLOCK_SIZE
-    {
+    layouter.update(module.to_ctx()).map_err(|error| internal_error("vertex layout", error))?;
+    if u64::from(layouter[view_block].size) != VIEW_BLOCK_SIZE || u64::from(layouter[object_block].size) != OBJECT_BLOCK_SIZE {
         return Err(Appearance3DAdmissionError::InternalCompilerAdapter {
-            stage: "vertex layout",
+            stage:  "vertex layout",
             detail: Arc::from("Naga layout does not match the 80/112-byte binding ABI"),
         });
     }
     Ok(())
 }
 
-fn validate_fragment_structure(
-    module: &Module,
-    appearance: Handle<Function>,
-) -> Result<(), Appearance3DAdmissionError> {
+fn validate_fragment_structure(module: &Module, appearance: Handle<Function>) -> Result<(), Appearance3DAdmissionError> {
     if module.entry_points.len() != 1 {
-        return Err(internal_structure(
-            "fragment module does not have one entry point",
-        ));
+        return Err(internal_structure("fragment module does not have one entry point"));
     }
     let entry = &module.entry_points[0];
     if entry.name != FRAGMENT_ENTRY_POINT_NAME || entry.stage != ShaderStage::Fragment {
-        return Err(internal_structure(
-            "fragment entry point identity is incorrect",
-        ));
+        return Err(internal_structure("fragment entry point identity is incorrect"));
     }
     if module.global_variables.len() != 4 {
-        return Err(internal_structure(
-            "fragment resource-global count is incorrect",
-        ));
+        return Err(internal_structure("fragment resource-global count is incorrect"));
     }
     let expected = [
         (0, 0, AddressSpace::Uniform),
@@ -2248,21 +1838,15 @@ fn validate_fragment_structure(
         .iter()
         .any(|statement| matches!(statement, Statement::Call { function, .. } if *function == appearance));
     if !calls_appearance {
-        return Err(internal_structure(
-            "fragment entry point does not call the admitted appearance handle",
-        ));
+        return Err(internal_structure("fragment entry point does not call the admitted appearance handle"));
     }
     if entry.function.arguments.len() != 5
-        || entry
-            .function
-            .result
-            .as_ref()
-            .and_then(|result| result.binding.as_ref())
+        || entry.function.result.as_ref().and_then(|result| result.binding.as_ref())
             != Some(&Binding::Location {
-                location: 0,
+                location:      0,
                 interpolation: None,
-                sampling: None,
-                blend_src: None,
+                sampling:      None,
+                blend_src:     None,
                 per_primitive: false,
             })
     {
@@ -2273,15 +1857,10 @@ fn validate_fragment_structure(
 
 fn validate_vertex_structure(module: &Module) -> Result<(), Appearance3DAdmissionError> {
     if module.entry_points.len() != 1 {
-        return Err(internal_structure(
-            "vertex module does not have one entry point",
-        ));
+        return Err(internal_structure("vertex module does not have one entry point"));
     }
     let entry = &module.entry_points[0];
-    if entry.name != VERTEX_ENTRY_POINT_NAME
-        || entry.stage != ShaderStage::Vertex
-        || entry.function.arguments.len() != 4
-        || module.global_variables.len() != 2
+    if entry.name != VERTEX_ENTRY_POINT_NAME || entry.stage != ShaderStage::Vertex || entry.function.arguments.len() != 4 || module.global_variables.len() != 2
     {
         return Err(internal_structure("vertex interface is incorrect"));
     }
@@ -2296,7 +1875,7 @@ fn validate_vertex_structure(module: &Module) -> Result<(), Appearance3DAdmissio
 
 fn internal_structure(detail: &'static str) -> Appearance3DAdmissionError {
     Appearance3DAdmissionError::InternalCompilerAdapter {
-        stage: "structural inspection",
+        stage:  "structural inspection",
         detail: Arc::from(detail),
     }
 }

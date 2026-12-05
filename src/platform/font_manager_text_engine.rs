@@ -12,23 +12,28 @@
 //! For actual multi-font support with FontResolver-based fallback, use
 //! `ParagraphLayoutEngine::layout_with_fonts()` which takes a `&FontManager`.
 
-use crate::core::math::Point;
-use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
-use crate::core::paragraph::{Paragraph, ParagraphLayoutEngine, Run, TextStyle};
-use crate::core::text_engine::{
-    FontFaceBinding, GlyphRun, QualifiedTextClusterRange, ResolvedTextStyle, TextBinding,
-    TextEngine, TextInputError, TextMetrics, TextRangeEffectError, TextSourceRangeEffect,
-    bound_glyph_run, source_ink,
+use crate::{
+    core::{
+        math::Point,
+        paint::{Color, PaintSink, TextBackgroundSpan, ZIndex},
+        paragraph::{Paragraph, ParagraphLayoutEngine, Run, TextStyle},
+        text_engine::{
+            FontFaceBinding, GlyphRun, QualifiedTextClusterRange, ResolvedTextStyle, TextBinding, TextEngine, TextInputError, TextMetrics,
+            TextRangeEffectError, TextSourceRangeEffect, bound_glyph_run, source_ink,
+        },
+        text_shaper::TextShaper,
+    },
+    platform::{
+        font_manager::{FontAsset, FontFaceCatalog, FontLoadError, FontManager, FontWeight},
+        system_font_provider,
+    },
+    renderer::glyph_atlas::GlyphKey,
 };
-use crate::core::text_shaper::TextShaper;
-use crate::platform::font_manager::{
-    FontAsset, FontFaceCatalog, FontLoadError, FontManager, FontWeight,
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::{Hash, Hasher},
+    sync::Arc,
 };
-use crate::platform::system_font_provider;
-use crate::renderer::glyph_atlas::GlyphKey;
-use std::collections::{HashMap, VecDeque};
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
 const SHAPE_CACHE_CAPACITY: usize = 4096;
 
@@ -43,23 +48,18 @@ const SHAPE_CACHE_CAPACITY: usize = 4096;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontIdentity {
     /// Human-readable family name (e.g., "Inter", "Segoe UI", ".AppleSystemUIFont")
-    pub family_name: String,
+    pub family_name:     String,
     /// PostScript name if available (preferred for precise identification)
     pub postscript_name: Option<String>,
     /// Font weight
-    pub weight: FontWeight,
+    pub weight:          FontWeight,
     /// Whether the font is italic
-    pub italic: bool,
+    pub italic:          bool,
 }
 
 impl FontIdentity {
     /// Create a new FontIdentity.
-    pub fn new(
-        family_name: impl Into<String>,
-        postscript_name: Option<String>,
-        weight: FontWeight,
-        italic: bool,
-    ) -> Self {
+    pub fn new(family_name: impl Into<String>, postscript_name: Option<String>, weight: FontWeight, italic: bool) -> Self {
         Self {
             family_name: family_name.into(),
             postscript_name,
@@ -71,10 +71,10 @@ impl FontIdentity {
     /// Create FontIdentity for legacy embedded Inter font.
     pub fn legacy_inter() -> Self {
         Self {
-            family_name: "Inter".to_string(),
+            family_name:     "Inter".to_string(),
             postscript_name: Some("Inter-Regular".to_string()),
-            weight: FontWeight::Regular,
-            italic: false,
+            weight:          FontWeight::Regular,
+            italic:          false,
         }
     }
 
@@ -82,38 +82,32 @@ impl FontIdentity {
     ///
     /// Falls back to provided defaults if parsing fails.
     pub fn from_font_data(data: &[u8], fallback_family: &str) -> Self {
-        let (family_name, postscript_name, weight, italic) =
-            if let Ok(face) = ttf_parser::Face::parse(data, 0) {
-                let family = face
-                    .names()
-                    .into_iter()
-                    .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
-                    .find_map(|n| n.to_string())
-                    .unwrap_or_else(|| fallback_family.to_string());
+        let (family_name, postscript_name, weight, italic) = if let Ok(face) = ttf_parser::Face::parse(data, 0) {
+            let family = face
+                .names()
+                .into_iter()
+                .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
+                .find_map(|n| n.to_string())
+                .unwrap_or_else(|| fallback_family.to_string());
 
-                let ps_name = face
-                    .names()
-                    .into_iter()
-                    .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-                    .find_map(|n| n.to_string());
+            let ps_name = face
+                .names()
+                .into_iter()
+                .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                .find_map(|n| n.to_string());
 
-                let weight = face
-                    .tables()
-                    .os2
-                    .map(|os2| FontWeight::from_value(os2.weight().to_number()))
-                    .unwrap_or(FontWeight::Regular);
+            let weight = face
+                .tables()
+                .os2
+                .map(|os2| FontWeight::from_value(os2.weight().to_number()))
+                .unwrap_or(FontWeight::Regular);
 
-                let italic = face.is_italic();
+            let italic = face.is_italic();
 
-                (family, ps_name, weight, italic)
-            } else {
-                (
-                    fallback_family.to_string(),
-                    None,
-                    FontWeight::Regular,
-                    false,
-                )
-            };
+            (family, ps_name, weight, italic)
+        } else {
+            (fallback_family.to_string(), None, FontWeight::Regular, false)
+        };
 
         Self {
             family_name,
@@ -149,11 +143,7 @@ pub fn compute_font_id(identity: &FontIdentity, data: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     identity.family_name.hash(&mut hasher);
     // PostScript name: use actual value or empty string for None
-    identity
-        .postscript_name
-        .as_deref()
-        .unwrap_or("")
-        .hash(&mut hasher);
+    identity.postscript_name.as_deref().unwrap_or("").hash(&mut hasher);
     identity.weight.to_value().hash(&mut hasher);
     identity.italic.hash(&mut hasher);
     data_hash.as_slice().hash(&mut hasher);
@@ -163,16 +153,14 @@ pub fn compute_font_id(identity: &FontIdentity, data: &[u8]) -> u64 {
 /// Cache key for shaped text results.
 #[derive(Clone)]
 struct ShapeKey {
-    binding: TextBinding,
-    text: String,
+    binding:        TextBinding,
+    text:           String,
     font_size_bits: u32,
 }
 
 impl PartialEq for ShapeKey {
     fn eq(&self, other: &Self) -> bool {
-        self.binding == other.binding
-            && self.text == other.text
-            && self.font_size_bits == other.font_size_bits
+        self.binding == other.binding && self.text == other.text && self.font_size_bits == other.font_size_bits
     }
 }
 
@@ -198,8 +186,8 @@ impl ShapeKey {
 
 /// Cached shaping result.
 struct ShapeCacheEntry {
-    run: GlyphRun,
-    metrics: TextMetrics,
+    run:        GlyphRun,
+    metrics:    TextMetrics,
     glyph_keys: Vec<GlyphKey>,
 }
 
@@ -217,44 +205,32 @@ struct ShapeCacheEntry {
 ///
 /// For multi-font paragraphs with fallback, use `ParagraphLayoutEngine::layout_with_fonts()`.
 pub struct FontManagerTextEngine {
-    catalog: crate::platform::font_manager::FontFaceCatalog,
+    catalog:           crate::platform::font_manager::FontFaceCatalog,
     /// The text shaper (rustybuzz-based)
-    shaper: Arc<TextShaper>,
+    shaper:            Arc<TextShaper>,
     /// Font data for metrics
-    font_data: Arc<Vec<u8>>,
+    font_data:         Arc<Vec<u8>>,
     /// Units per em from the font
-    units_per_em: u16,
+    units_per_em:      u16,
     /// Font ID from FontManager (MUST match renderer's font_id)
-    font_id: u64,
+    font_id:           u64,
     /// Font identity (SPEC-HAL-103 Stage 2)
-    identity: FontIdentity,
+    identity:          FontIdentity,
     /// Shape cache
-    shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
+    shape_cache:       HashMap<ShapeKey, ShapeCacheEntry>,
     shape_cache_order: VecDeque<ShapeKey>,
     /// Current scale factor
-    scale: f32,
+    scale:             f32,
 }
 
 impl FontManagerTextEngine {
     /// Construct the existing Send adapter from manager-admitted immutable data.
-    pub fn with_face_catalog(
-        catalog: FontFaceCatalog,
-        default_id: u64,
-    ) -> Result<Self, TextInputError> {
-        let face = catalog
-            .get(default_id)
-            .ok_or(TextInputError::FontUnavailable)?;
+    pub fn with_face_catalog(catalog: FontFaceCatalog, default_id: u64) -> Result<Self, TextInputError> {
+        let face = catalog.get(default_id).ok_or(TextInputError::FontUnavailable)?;
         let data = face.binding.data().clone();
-        let units_per_em = ttf_parser::Face::parse(&data, 0)
-            .map_err(|_| TextInputError::FontUnavailable)?
-            .units_per_em();
+        let units_per_em = ttf_parser::Face::parse(&data, 0).map_err(|_| TextInputError::FontUnavailable)?.units_per_em();
         let shaper = face.shaper.clone();
-        let identity = FontIdentity::new(
-            face.binding.family_name(),
-            Some(face.resolved.postscript_name.clone()),
-            face.binding.weight(),
-            face.binding.italic(),
-        );
+        let identity = FontIdentity::new(face.binding.family_name(), Some(face.resolved.postscript_name.clone()), face.binding.weight(), face.binding.italic());
         Ok(Self {
             catalog,
             shaper,
@@ -283,9 +259,11 @@ impl FontManagerTextEngine {
             })
             .expect("primary default face must be admitted");
         assert_eq!(registered, font_id, "primary default identity remains unchanged");
-        manager.register_default_ui_medium(system_font_provider::load_embedded_inter_medium())
+        manager
+            .register_default_ui_medium(system_font_provider::load_embedded_inter_medium())
             .expect("embedded Inter Medium must be admitted");
-        manager.register_ui_caption(system_font_provider::load_embedded_inter_medium_475())
+        manager
+            .register_ui_caption(system_font_provider::load_embedded_inter_medium_475())
             .expect("embedded Inter 475 must be admitted");
         manager
     }
@@ -302,23 +280,13 @@ impl FontManagerTextEngine {
         let font_data = descriptor.data.clone();
 
         // Create shaper (from_data infers units_per_em from font)
-        let shaper = Arc::new(
-            TextShaper::from_data(font_data.clone())
-                .expect("Failed to create shaper for legacy Inter font"),
-        );
+        let shaper = Arc::new(TextShaper::from_data(font_data.clone()).expect("Failed to create shaper for legacy Inter font"));
 
         // Get units_per_em from ttf-parser
-        let units_per_em = ttf_parser::Face::parse(&font_data, 0)
-            .map(|f| f.units_per_em())
-            .unwrap_or(1000);
+        let units_per_em = ttf_parser::Face::parse(&font_data, 0).map(|f| f.units_per_em()).unwrap_or(1000);
 
         // SPEC-HAL-103 Stage 2: Construct identity explicitly, no Inter assumptions
-        let identity = FontIdentity::new(
-            descriptor.family_name,
-            Self::extract_postscript_name(&font_data),
-            descriptor.weight,
-            descriptor.italic,
-        );
+        let identity = FontIdentity::new(descriptor.family_name, Self::extract_postscript_name(&font_data), descriptor.weight, descriptor.italic);
 
         // Compute font_id using generic compute_font_id (SPEC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
@@ -354,22 +322,11 @@ impl FontManagerTextEngine {
         // 1. Try OS SystemUI
         if let Some(descriptor) = system_font_provider::load_default_system_ui_font() {
             let font_data = descriptor.data.clone();
-            let shaper = Arc::new(
-                TextShaper::from_data(font_data.clone())
-                    .expect("Failed to create shaper for SystemUI font"),
-            );
+            let shaper = Arc::new(TextShaper::from_data(font_data.clone()).expect("Failed to create shaper for SystemUI font"));
 
-            let units_per_em = ttf_parser::Face::parse(&font_data, 0)
-                .ok()
-                .map(|f| f.units_per_em())
-                .unwrap_or(1000);
+            let units_per_em = ttf_parser::Face::parse(&font_data, 0).ok().map(|f| f.units_per_em()).unwrap_or(1000);
 
-            let identity = FontIdentity::new(
-                descriptor.family_name,
-                Self::extract_postscript_name(&font_data),
-                descriptor.weight,
-                descriptor.italic,
-            );
+            let identity = FontIdentity::new(descriptor.family_name, Self::extract_postscript_name(&font_data), descriptor.weight, descriptor.italic);
 
             let font_id = compute_font_id(&identity, &font_data);
 
@@ -402,16 +359,12 @@ impl FontManagerTextEngine {
             } else {
                 manager.register_font_asset(FontAsset {
                     family_name: face.binding.family_name().to_string(),
-                    weight: face.binding.weight(),
-                    italic: face.binding.italic(),
-                    data: face.binding.data().clone(),
+                    weight:      face.binding.weight(),
+                    italic:      face.binding.italic(),
+                    data:        face.binding.data().clone(),
                 })?
             };
-            assert_eq!(
-                id,
-                face.binding.font_id(),
-                "bootstrap face identity remains unchanged"
-            );
+            assert_eq!(id, face.binding.font_id(), "bootstrap face identity remains unchanged");
         }
         Ok(manager)
     }
@@ -432,22 +385,14 @@ impl FontManagerTextEngine {
     /// and have the authoritative font_id.
     pub fn with_font_id(font_data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
         let shaper = Arc::new(TextShaper::from_data(font_data.clone())?);
-        let units_per_em = ttf_parser::Face::parse(&font_data, 0)
-            .map(|f| f.units_per_em())
-            .unwrap_or(1000);
+        let units_per_em = ttf_parser::Face::parse(&font_data, 0).map(|f| f.units_per_em()).unwrap_or(1000);
 
         // SPEC-HAL-103 Stage 2: Extract identity from font data
         let identity = FontIdentity::from_font_data(&font_data, "Unknown");
 
         Some(Self {
             catalog: FontFaceCatalog::single(
-                FontFaceBinding::new(
-                    font_id,
-                    font_data.clone(),
-                    identity.family_name.clone(),
-                    identity.weight,
-                    identity.italic,
-                ),
+                FontFaceBinding::new(font_id, font_data.clone(), identity.family_name.clone(), identity.weight, identity.italic),
                 shaper.clone(),
                 identity.postscript_name.clone().unwrap_or_default(),
             ),
@@ -468,18 +413,10 @@ impl FontManagerTextEngine {
     /// Kept for backward compatibility with existing call sites.
     ///
     /// This ensures the UI thread and platform thread use identical font_ids.
-    #[deprecated(
-        since = "0.1.3",
-        note = "Use compute_font_id() with FontIdentity instead"
-    )]
+    #[deprecated(since = "0.1.3", note = "Use compute_font_id() with FontIdentity instead")]
     pub fn compute_font_id_for_inter(data: &[u8]) -> u64 {
         // SPEC-HAL-103 Stage 2: Construct identity from data, use generic compute_font_id
-        let identity = FontIdentity::new(
-            "Inter",
-            Self::extract_postscript_name(data),
-            FontWeight::Regular,
-            false,
-        );
+        let identity = FontIdentity::new("Inter", Self::extract_postscript_name(data), FontWeight::Regular, false);
         compute_font_id(&identity, data)
     }
 
@@ -527,36 +464,20 @@ impl FontManagerTextEngine {
     }
 
     /// Internal shaping function.
-    fn shape_internal(
-        &mut self,
-        text: &str,
-        font_size: f32,
-    ) -> (GlyphRun, TextMetrics, Vec<GlyphKey>) {
+    fn shape_internal(&mut self, text: &str, font_size: f32) -> (GlyphRun, TextMetrics, Vec<GlyphKey>) {
         let style = ResolvedTextStyle {
-            binding: TextBinding::new(
-                self.catalog
-                    .get(self.font_id)
-                    .expect("bootstrap catalog face")
-                    .binding
-                    .clone(),
-                Default::default(),
-            ),
+            binding: TextBinding::new(self.catalog.get(self.font_id).expect("bootstrap catalog face").binding.clone(), Default::default()),
             font_size,
         };
-        self.shape_bound(text, &style)
-            .expect("default text input must be finite")
+        self.shape_bound(text, &style).expect("default text input must be finite")
     }
 
     fn metrics_bound(&self, style: &ResolvedTextStyle) -> Result<TextMetrics, TextInputError> {
-        let face = self
-            .catalog
-            .get(style.binding.face().font_id())
-            .ok_or(TextInputError::FontUnavailable)?;
+        let face = self.catalog.get(style.binding.face().font_id()).ok_or(TextInputError::FontUnavailable)?;
         if face.binding != *style.binding.face() {
             return Err(TextInputError::FontUnavailable);
         }
-        let parsed = ttf_parser::Face::parse(face.binding.data(), 0)
-            .map_err(|_| TextInputError::FontUnavailable)?;
+        let parsed = ttf_parser::Face::parse(face.binding.data(), 0).map_err(|_| TextInputError::FontUnavailable)?;
         let unit = style.font_size / parsed.units_per_em() as f32;
         let ascent = parsed.ascender() as f32 * unit;
         let descent = -(parsed.descender() as f32) * unit;
@@ -569,32 +490,18 @@ impl FontManagerTextEngine {
         })
     }
 
-    fn shape_bound(
-        &mut self,
-        text: &str,
-        style: &ResolvedTextStyle,
-    ) -> Result<(GlyphRun, TextMetrics, Vec<GlyphKey>), TextInputError> {
+    fn shape_bound(&mut self, text: &str, style: &ResolvedTextStyle) -> Result<(GlyphRun, TextMetrics, Vec<GlyphKey>), TextInputError> {
         let key = ShapeKey::new(text, style.font_size, style.binding.clone());
         if let Some(entry) = self.shape_cache.get(&key) {
             return Ok((entry.run.clone(), entry.metrics, entry.glyph_keys.clone()));
         }
         let metrics = self.metrics_bound(style)?;
-        let face = self
-            .catalog
-            .get(style.binding.face().font_id())
-            .ok_or(TextInputError::FontUnavailable)?;
+        let face = self.catalog.get(style.binding.face().font_id()).ok_or(TextInputError::FontUnavailable)?;
         let run = bound_glyph_run(text, style, &face.shaper, metrics, self.scale)?;
         let keys = run
             .glyphs
             .iter()
-            .map(|glyph| {
-                GlyphKey::new(
-                    face.binding.font_id(),
-                    style.font_size,
-                    glyph.id,
-                    self.scale,
-                )
-            })
+            .map(|glyph| GlyphKey::new(face.binding.font_id(), style.font_size, glyph.id, self.scale))
             .collect::<Vec<_>>();
         self.insert_cache_entry(
             key,
@@ -676,20 +583,12 @@ impl TextEngine for FontManagerTextEngine {
         Some(self.catalog.clone())
     }
 
-    fn shape_laid_out_paragraph_run(
-        &mut self,
-        paragraph: &Paragraph,
-        run: &Run,
-    ) -> Result<GlyphRun, TextInputError> {
+    fn shape_laid_out_paragraph_run(&mut self, paragraph: &Paragraph, run: &Run) -> Result<GlyphRun, TextInputError> {
         let scale = self.scale;
         ParagraphLayoutEngine::reconstruct_bound_run(paragraph, run, self, scale)
     }
 
-    fn qualify_source_range(
-        &mut self,
-        run: &GlyphRun,
-        utf8: std::ops::Range<usize>,
-    ) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
+    fn qualify_source_range(&mut self, run: &GlyphRun, utf8: std::ops::Range<usize>) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
         let scale = self.scale;
         source_ink::qualify_source_range(self, run, utf8, scale)
     }
@@ -716,12 +615,7 @@ impl TextEngine for FontManagerTextEngine {
         crate::core::text_engine::SourceInkGeometry::qualify(self, run, range, scale)
     }
 
-    fn shape_bound_text(
-        &mut self,
-        text: &str,
-        font_size: f32,
-        binding: &TextBinding,
-    ) -> Result<GlyphRun, TextInputError> {
+    fn shape_bound_text(&mut self, text: &str, font_size: f32, binding: &TextBinding) -> Result<GlyphRun, TextInputError> {
         self.shape_bound(
             text,
             &ResolvedTextStyle {
@@ -732,11 +626,7 @@ impl TextEngine for FontManagerTextEngine {
         .map(|v| v.0)
     }
 
-    fn metrics_bound_text(
-        &mut self,
-        font_size: f32,
-        binding: &TextBinding,
-    ) -> Result<TextMetrics, TextInputError> {
+    fn metrics_bound_text(&mut self, font_size: f32, binding: &TextBinding) -> Result<TextMetrics, TextInputError> {
         self.metrics_bound(&ResolvedTextStyle {
             binding: binding.clone(),
             font_size,
@@ -746,12 +636,7 @@ impl TextEngine for FontManagerTextEngine {
         self.catalog.resolve(self.font_id, style)
     }
 
-    fn shape_styled(
-        &mut self,
-        text: &str,
-        style: Option<&TextStyle>,
-        default_size: f32,
-    ) -> Result<GlyphRun, TextInputError> {
+    fn shape_styled(&mut self, text: &str, style: Option<&TextStyle>, default_size: f32) -> Result<GlyphRun, TextInputError> {
         match style {
             None => Ok(self.shape_internal(text, default_size).0),
             Some(style) => {
@@ -761,23 +646,14 @@ impl TextEngine for FontManagerTextEngine {
         }
     }
 
-    fn metrics_styled(
-        &mut self,
-        style: Option<&TextStyle>,
-        default_size: f32,
-    ) -> Result<TextMetrics, TextInputError> {
+    fn metrics_styled(&mut self, style: Option<&TextStyle>, default_size: f32) -> Result<TextMetrics, TextInputError> {
         match style {
             None => Ok(self.get_metrics(default_size)),
             Some(style) => self.metrics_bound(&self.resolve_text_style(style)?),
         }
     }
-    fn presentation_text_generation(
-        &self,
-    ) -> Option<crate::core::text_engine::TextGenerationLease> {
-        Some(crate::core::text_engine::TextGenerationLease::new(
-            self.font_id,
-            self.font_data.clone(),
-        ))
+    fn presentation_text_generation(&self) -> Option<crate::core::text_engine::TextGenerationLease> {
+        Some(crate::core::text_engine::TextGenerationLease::new(self.font_id, self.font_data.clone()))
     }
 
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
@@ -796,15 +672,7 @@ impl TextEngine for FontManagerTextEngine {
         run
     }
 
-    fn draw(
-        &mut self,
-        run: &GlyphRun,
-        x: f32,
-        y: f32,
-        color: Color,
-        z_index: crate::core::paint::ZIndex,
-        sink: &mut dyn PaintSink,
-    ) {
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, z_index: crate::core::paint::ZIndex, sink: &mut dyn PaintSink) {
         sink.push_text_with_backgrounds(run, x, y, color, Vec::new(), z_index, None);
     }
 
@@ -830,18 +698,19 @@ impl TextEngine for FontManagerTextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::scene::{SceneBuilder, SceneNode};
-    use crate::platform::font_manager::FontManager;
+    use crate::{
+        core::scene::{SceneBuilder, SceneNode},
+        platform::font_manager::FontManager,
+    };
 
     #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
     #[test]
     fn wasm_font_bootstrap_resolves_real_weight_and_slant() {
-        use crate::platform::backend_text_engine::BackendTextEngine;
-        use crate::platform::native_font_backend::NativeFontBackend;
-        #[cfg(target_arch = "wasm32")]
-        use crate::platform::native_font_backend_glyphon::GlyphonBackend as BootstrapRasterizer;
         #[cfg(target_os = "macos")]
         use crate::platform::native_font_backend_coretext::CoreTextBackend as BootstrapRasterizer;
+        #[cfg(target_arch = "wasm32")]
+        use crate::platform::native_font_backend_glyphon::GlyphonBackend as BootstrapRasterizer;
+        use crate::platform::{backend_text_engine::BackendTextEngine, native_font_backend::NativeFontBackend};
 
         // WASM has no OS font discovery. Native execution qualifies that same
         // ordinary embedded fallback, without substituting fonts or a renderer.
@@ -851,10 +720,7 @@ mod tests {
         let mut bootstrap = FontManagerTextEngine::new();
         let legacy = system_font_provider::load_legacy_embedded_inter();
         assert_eq!(bootstrap.font_data().as_slice(), legacy.data.as_slice());
-        assert_eq!(
-            bootstrap.font_id(),
-            compute_font_id(bootstrap.identity(), &legacy.data)
-        );
+        assert_eq!(bootstrap.font_id(), compute_font_id(bootstrap.identity(), &legacy.data));
 
         // This is the exact manager handoff used by WgpuRenderer bootstrap.
         let manager = bootstrap.bootstrap_font_manager().unwrap();
@@ -865,19 +731,13 @@ mod tests {
         let parsed = ttf_parser::Face::parse(caption_face.data(), 0).unwrap();
         assert_eq!(parsed.weight().to_number(), 475);
         assert!(!parsed.is_variable() && !parsed.is_italic());
-        let backend =
-            BootstrapRasterizer::from_font_data(bootstrap.font_data().clone(), bootstrap.font_id())
-                .unwrap();
+        let backend = BootstrapRasterizer::from_font_data(bootstrap.font_data().clone(), bootstrap.font_id()).unwrap();
         let mut engine = BackendTextEngine::new(backend);
-        engine.set_shaper(
-            Arc::new(TextShaper::from_data(legacy.data.clone()).unwrap()),
-            bootstrap.font_id(),
-        );
+        engine.set_shaper(Arc::new(TextShaper::from_data(legacy.data.clone()).unwrap()), bootstrap.font_id());
         engine.admit_face_catalog(catalog).unwrap();
 
         let caption = "AV Получить доступ";
-        let mut original =
-            FontManagerTextEngine::with_font_id(legacy.data, bootstrap.font_id()).unwrap();
+        let mut original = FontManagerTextEngine::with_font_id(legacy.data, bootstrap.font_id()).unwrap();
         let original_regular = original.shape(caption, 24.0);
         let current_regular = bootstrap.shape(caption, 24.0);
         assert_eq!(original_regular.width, current_regular.width);
@@ -908,19 +768,14 @@ mod tests {
                 assert!(!parsed.is_variable());
                 assert_eq!(face.family_name(), "Inter");
             }
-            assert!(
-                ids.insert(face.font_id()),
-                "real faces have distinct identities"
-            );
+            assert!(ids.insert(face.font_id()), "real faces have distinct identities");
             if weight == FontWeight::Regular && !italic {
                 assert_eq!(face.font_id(), bootstrap.font_id());
                 assert_eq!(face.data().as_slice(), bootstrap.font_data().as_slice());
             }
             let run = engine.shape_styled(caption, Some(&style), 13.0).unwrap();
             assert_eq!(run.binding.as_ref().unwrap().face(), face);
-            let (_, keys) = engine
-                .shape_bound_with_keys(caption, 24.0, &resolved.binding)
-                .unwrap();
+            let (_, keys) = engine.shape_bound_with_keys(caption, 24.0, &resolved.binding).unwrap();
             assert!(!keys.is_empty() && keys.iter().all(|key| key.glyph_id != 0));
             let bitmap = engine.rasterize_bound_glyph(&keys[0], 1.0).unwrap();
             assert!(bitmap.metrics.width > 0 && bitmap.metrics.height > 0);
@@ -928,15 +783,10 @@ mod tests {
             bitmaps.push((bitmap.metrics.width, bitmap.metrics.height, bitmap.pixels));
         }
         for variant in &bitmaps[1..] {
-            assert_ne!(
-                variant, &bitmaps[0],
-                "requested style must produce actual different ink"
-            );
+            assert_ne!(variant, &bitmaps[0], "requested style must produce actual different ink");
         }
         assert!(ids.insert(caption_face.font_id()));
-        let (_, keys) = engine
-            .shape_bound_with_keys(caption, 24.0, &caption_binding)
-            .unwrap();
+        let (_, keys) = engine.shape_bound_with_keys(caption, 24.0, &caption_binding).unwrap();
         let bitmap = engine.rasterize_bound_glyph(&keys[0], 1.0).unwrap();
         let coverage = |pixels: &[u8]| pixels.iter().map(|&alpha| u32::from(alpha)).sum::<u32>();
         let ink = coverage(&bitmap.pixels);
@@ -948,25 +798,11 @@ mod tests {
         let mut default = FontManagerTextEngine::new_with_system_ui();
         let legacy = default.shape("AV Привет", 24.0);
         let style = TextStyle::default().with_size(24.0);
-        let explicit = default
-            .shape_styled("AV Привет", Some(&style), 13.0)
-            .unwrap();
+        let explicit = default.shape_styled("AV Привет", Some(&style), 13.0).unwrap();
         assert_eq!(legacy.width, explicit.width);
-        assert_eq!(
-            explicit.binding.as_ref().unwrap().face().font_id(),
-            default.font_id()
-        );
-        assert_eq!(
-            explicit.binding.as_ref().unwrap().face().data().as_slice(),
-            default.font_data().as_slice()
-        );
-        let zero = default
-            .shape_styled(
-                "AV Привет",
-                Some(&style.with_cluster_gap(0.0).unwrap()),
-                13.0,
-            )
-            .unwrap();
+        assert_eq!(explicit.binding.as_ref().unwrap().face().font_id(), default.font_id());
+        assert_eq!(explicit.binding.as_ref().unwrap().face().data().as_slice(), default.font_data().as_slice());
+        let zero = default.shape_styled("AV Привет", Some(&style.with_cluster_gap(0.0).unwrap()), 13.0).unwrap();
         assert_eq!(zero.width, legacy.width);
         let medium = TextStyle::default().with_size(24.0).with_weight(FontWeight::Medium);
         let resolved = default.resolve_text_style(&medium).unwrap();
@@ -984,47 +820,23 @@ mod tests {
         {
             let mut manager = FontManager::new();
             let regular = manager
-                .load_font_memory(
-                    Arc::new(
-                        std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").unwrap(),
-                    ),
-                    None,
-                )
+                .load_font_memory(Arc::new(std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").unwrap()), None)
                 .unwrap();
             let bold = manager
-                .load_font_memory(
-                    Arc::new(
-                        std::fs::read("/System/Library/Fonts/Supplemental/Arial Bold.ttf").unwrap(),
-                    ),
-                    None,
-                )
+                .load_font_memory(Arc::new(std::fs::read("/System/Library/Fonts/Supplemental/Arial Bold.ttf").unwrap()), None)
                 .unwrap();
             assert_ne!(regular, bold);
-            let mut engine =
-                FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
+            let mut engine = FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
             let family = manager.get(regular).unwrap().family_name.clone();
-            let request = TextStyle::default()
-                .with_family(family)
-                .with_size(24.0)
-                .with_weight(FontWeight::Medium);
+            let request = TextStyle::default().with_family(family).with_size(24.0).with_weight(FontWeight::Medium);
             let resolved = engine.resolve_text_style(&request).unwrap();
             assert_eq!(resolved.binding.face().font_id(), regular);
             assert_eq!(resolved.binding.face().weight(), FontWeight::Regular);
-            let heavy = engine
-                .resolve_text_style(&request.clone().with_weight(FontWeight::Bold))
-                .unwrap();
+            let heavy = engine.resolve_text_style(&request.clone().with_weight(FontWeight::Bold)).unwrap();
             assert_eq!(heavy.binding.face().font_id(), bold);
             assert_eq!(heavy.binding.face().weight(), FontWeight::Bold);
-            let a = engine
-                .shape_styled("AV Привет", Some(&request), 13.0)
-                .unwrap();
-            let b = engine
-                .shape_styled(
-                    "AV Привет",
-                    Some(&request.with_weight(FontWeight::Bold)),
-                    13.0,
-                )
-                .unwrap();
+            let a = engine.shape_styled("AV Привет", Some(&request), 13.0).unwrap();
+            let b = engine.shape_styled("AV Привет", Some(&request.with_weight(FontWeight::Bold)), 13.0).unwrap();
             assert_ne!(a.binding, b.binding);
             assert_ne!(a.width, b.width);
         }
@@ -1049,15 +861,7 @@ mod tests {
         assert_single_text_z(plain, 37);
 
         let mut with_backgrounds = SceneBuilder::new();
-        engine.draw_with_backgrounds(
-            &run,
-            0.0,
-            0.0,
-            Color::WHITE,
-            Vec::new(),
-            41,
-            &mut with_backgrounds,
-        );
+        engine.draw_with_backgrounds(&run, 0.0, 0.0, Color::WHITE, Vec::new(), 41, &mut with_backgrounds);
         assert_single_text_z(with_backgrounds, 41);
     }
 
@@ -1082,12 +886,7 @@ mod tests {
     fn test_compute_font_id_identity_sensitivity() {
         let data = FontManagerTextEngine::legacy_inter_data();
 
-        let identity_inter = FontIdentity::new(
-            "Inter",
-            Some("Inter-Regular".to_string()),
-            FontWeight::Regular,
-            false,
-        );
+        let identity_inter = FontIdentity::new("Inter", Some("Inter-Regular".to_string()), FontWeight::Regular, false);
 
         let identity_other = FontIdentity::new(
             "OtherFont", // Different family name
@@ -1099,10 +898,7 @@ mod tests {
         let id_inter = compute_font_id(&identity_inter, &data);
         let id_other = compute_font_id(&identity_other, &data);
 
-        assert_ne!(
-            id_inter, id_other,
-            "Different family name must produce different font_id"
-        );
+        assert_ne!(id_inter, id_other, "Different family name must produce different font_id");
     }
 
     /// SPEC-HAL-103 Stage 2 TEST: Backward compatibility - Inter ID must match previous
@@ -1115,18 +911,10 @@ mod tests {
         let old_id = FontManagerTextEngine::compute_font_id_for_inter(&data);
 
         // New API with explicit identity
-        let identity = FontIdentity::new(
-            "Inter",
-            FontManagerTextEngine::extract_postscript_name(&data),
-            FontWeight::Regular,
-            false,
-        );
+        let identity = FontIdentity::new("Inter", FontManagerTextEngine::extract_postscript_name(&data), FontWeight::Regular, false);
         let new_id = compute_font_id(&identity, &data);
 
-        assert_eq!(
-            old_id, new_id,
-            "New compute_font_id must produce same ID as deprecated compute_font_id_for_inter"
-        );
+        assert_eq!(old_id, new_id, "New compute_font_id must produce same ID as deprecated compute_font_id_for_inter");
     }
 
     /// SPEC-HAL-103 Stage 2 TEST: FontIdentity::legacy_inter() produces correct identity
@@ -1167,12 +955,7 @@ mod tests {
         // Get font_id from FontManager by registering the same font
         let mut font_manager = FontManager::new();
         let font_data = FontManagerTextEngine::legacy_inter_data();
-        let font_manager_font_id = font_manager.load_font_bytes(
-            font_data,
-            "Inter".to_string(),
-            FontWeight::Regular,
-            false,
-        );
+        let font_manager_font_id = font_manager.load_font_bytes(font_data, "Inter".to_string(), FontWeight::Regular, false);
 
         // CRITICAL: These MUST be equal for SPEC-049/051 compliance
         assert_eq!(
@@ -1190,19 +973,11 @@ mod tests {
 
         // Should have glyphs
         assert!(!run.glyphs.is_empty(), "Should produce glyphs for 'Hello'");
-        assert_eq!(
-            run.glyphs.len(),
-            keys.len(),
-            "Glyph count should match key count"
-        );
+        assert_eq!(run.glyphs.len(), keys.len(), "Glyph count should match key count");
 
         // All keys should have the engine's font_id
         for key in &keys {
-            assert_eq!(
-                key.font_id,
-                engine.font_id(),
-                "GlyphKey font_id must match engine's font_id"
-            );
+            assert_eq!(key.font_id, engine.font_id(), "GlyphKey font_id must match engine's font_id");
         }
     }
 
@@ -1212,11 +987,7 @@ mod tests {
         let data1 = FontManagerTextEngine::legacy_inter_data();
         let data2 = FontManagerTextEngine::legacy_inter_data();
 
-        assert_eq!(
-            data1.len(),
-            data2.len(),
-            "Legacy Inter data should be consistent"
-        );
+        assert_eq!(data1.len(), data2.len(), "Legacy Inter data should be consistent");
         assert_eq!(&*data1, &*data2, "Legacy Inter data bytes should match");
     }
 
@@ -1232,11 +1003,7 @@ mod tests {
         // Create text engine
         let engine = FontManagerTextEngine::new();
 
-        assert_eq!(
-            engine.font_id(),
-            renderer_font_id,
-            "FontManagerTextEngine font_id must match renderer's font_id computation"
-        );
+        assert_eq!(engine.font_id(), renderer_font_id, "FontManagerTextEngine font_id must match renderer's font_id computation");
     }
 
     /// SPEC-HAL-103 Stage 2 TEST: Engine stores and exposes identity
@@ -1280,9 +1047,6 @@ mod tests {
         let id = engine.identity();
         // macOS system font is typically ".AppleSystemUIFont" or ".SF NS"
         assert!(!id.family_name.is_empty());
-        assert_ne!(
-            id.family_name, "Inter",
-            "Should not fall back to Inter on macOS"
-        );
+        assert_ne!(id.family_name, "Inter", "Should not fall back to Inter on macOS");
     }
 }

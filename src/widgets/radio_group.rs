@@ -24,9 +24,9 @@ pub struct RadioGroupState {
     /// Hard override for entire group (INV-G5)
     pub disabled: bool,
     /// Which member owns focus within the group (INV-G3)
-    pub focused: Option<RadioId>,
+    pub focused:  Option<RadioId>,
     /// Which member is armed/pressed (INV-G4)
-    pub active: Option<RadioId>,
+    pub active:   Option<RadioId>,
 }
 
 impl Default for RadioGroupState {
@@ -34,8 +34,8 @@ impl Default for RadioGroupState {
         Self {
             selected: None,
             disabled: false,
-            focused: None,
-            active: None,
+            focused:  None,
+            active:   None,
         }
     }
 }
@@ -75,10 +75,7 @@ pub enum RadioGroupEvent {
 /// Returns `None` otherwise.
 ///
 /// All transitions are atomic (INV-T2) and synchronous (INV-T4).
-pub fn reduce_radio_group(
-    state: &mut RadioGroupState,
-    event: RadioGroupEvent,
-) -> Option<Option<RadioId>> {
+pub fn reduce_radio_group(state: &mut RadioGroupState, event: RadioGroupEvent) -> Option<Option<RadioId>> {
     // INV-G5: Disabled overrides all (except selected survives per INV-G6)
     if state.disabled {
         return None;
@@ -92,11 +89,7 @@ pub fn reduce_radio_group(
             state.selected = Some(member);
 
             // Stage 4: Emit only if selected actually changed
-            if state.selected != old_selected {
-                Some(state.selected)
-            } else {
-                None
-            }
+            if state.selected != old_selected { Some(state.selected) } else { None }
         }
 
         RadioGroupEvent::Activate(member) => {
@@ -106,11 +99,7 @@ pub fn reduce_radio_group(
             state.active = None;
 
             // Stage 4: Emit only if selected actually changed
-            if state.selected != old_selected {
-                Some(state.selected)
-            } else {
-                None
-            }
+            if state.selected != old_selected { Some(state.selected) } else { None }
         }
 
         RadioGroupEvent::Cancel(member) => {

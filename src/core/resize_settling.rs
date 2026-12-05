@@ -34,9 +34,9 @@ pub const RESIZE_IMMEDIATE_THRESHOLD_PX: u32 = 8;
 #[derive(Debug, Clone, Copy)]
 pub struct SurfaceResizeState {
     /// Pending size waiting to be applied (physical pixels).
-    pub pending_size: Option<(u32, u32)>,
+    pub pending_size:       Option<(u32, u32)>,
     /// Last successfully applied size (physical pixels).
-    pub last_applied_size: (u32, u32),
+    pub last_applied_size:  (u32, u32),
     /// Whether resize is currently in progress (between first Resized and apply).
     pub resize_in_progress: bool,
 }
@@ -45,8 +45,8 @@ impl SurfaceResizeState {
     /// Create initial state for a surface with given size.
     pub fn new(initial_size: (u32, u32)) -> Self {
         Self {
-            pending_size: None,
-            last_applied_size: initial_size,
+            pending_size:       None,
+            last_applied_size:  initial_size,
             resize_in_progress: false,
         }
     }
@@ -106,15 +106,12 @@ pub struct ResizeSettlingManager {
 impl ResizeSettlingManager {
     /// Create a new manager.
     pub fn new() -> Self {
-        Self {
-            surfaces: HashMap::new(),
-        }
+        Self { surfaces: HashMap::new() }
     }
 
     /// Register a surface with its initial size.
     pub fn register(&mut self, surface_id: SurfaceId, initial_size: (u32, u32)) {
-        self.surfaces
-            .insert(surface_id, SurfaceResizeState::new(initial_size));
+        self.surfaces.insert(surface_id, SurfaceResizeState::new(initial_size));
     }
 
     /// Unregister a surface.
@@ -136,9 +133,7 @@ impl ResizeSettlingManager {
 
     /// Check if a surface needs resize applied.
     pub fn needs_apply(&self, surface_id: SurfaceId) -> bool {
-        self.surfaces
-            .get(&surface_id)
-            .map_or(false, |s| s.needs_apply())
+        self.surfaces.get(&surface_id).map_or(false, |s| s.needs_apply())
     }
 
     /// Get pending size for a surface.
@@ -160,27 +155,17 @@ impl ResizeSettlingManager {
 
     /// Check if a specific surface has resize in progress.
     pub fn in_progress(&self, surface_id: SurfaceId) -> bool {
-        self.surfaces
-            .get(&surface_id)
-            .map_or(false, |s| s.in_progress())
+        self.surfaces.get(&surface_id).map_or(false, |s| s.in_progress())
     }
 
     /// Get all surfaces currently in resize-active state.
     pub fn surfaces_in_progress(&self) -> Vec<SurfaceId> {
-        self.surfaces
-            .iter()
-            .filter(|(_, state)| state.in_progress())
-            .map(|(id, _)| *id)
-            .collect()
+        self.surfaces.iter().filter(|(_, state)| state.in_progress()).map(|(id, _)| *id).collect()
     }
 
     /// Get all surfaces that need resize applied.
     pub fn surfaces_needing_apply(&self) -> Vec<SurfaceId> {
-        self.surfaces
-            .iter()
-            .filter(|(_, state)| state.needs_apply())
-            .map(|(id, _)| *id)
-            .collect()
+        self.surfaces.iter().filter(|(_, state)| state.needs_apply()).map(|(id, _)| *id).collect()
     }
 
     /// Apply all pending resizes. Returns list of (surface_id, new_size) that were applied.

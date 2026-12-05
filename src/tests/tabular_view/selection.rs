@@ -21,8 +21,8 @@
 // =============================================================================
 
 use crate::widgets::tabular_view::{
-    Column, ColumnId, EditIntent, FocusIntent, NavigationDirection, RowComparator, RowId,
-    SelectionIntent, SelectionState, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
+    Column, ColumnId, EditIntent, FocusIntent, NavigationDirection, RowComparator, RowId, SelectionIntent, SelectionState, SortDirection, SortIntent,
+    TabularIntent, TabularSubstrate,
 };
 use std::cmp::Ordering;
 
@@ -69,9 +69,7 @@ fn test_select_row() {
         })
         .collect();
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[2] }));
 
     assert!(view.legacy_selection_state().has_selection());
     assert_eq!(view.legacy_selection_state().anchor(), Some(ids[2]));
@@ -99,15 +97,11 @@ fn test_select_row_clears_previous() {
         .collect();
 
     // Select row 1
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[1] }));
     assert_eq!(view.legacy_selection_state().count(), 1);
 
     // Select row 3 — should clear previous
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[3] }));
     assert_eq!(view.legacy_selection_state().count(), 1);
     assert_eq!(view.legacy_selection_state().selected_rows(), &[ids[3]]);
     assert!(!view.legacy_selection_state().is_selected(ids[1]));
@@ -133,22 +127,16 @@ fn test_selection_does_not_mutate_focus() {
 
     // Set focus
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[0],
+        row_id:    ids[0],
         column_id: col_id,
     }));
     let focus_version = view.focus_state().version();
     let focused = view.focus_state().focused();
 
     // Perform selection operations
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[2],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[4],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[2] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[4] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[1] }));
 
     // Focus unchanged
     assert_eq!(view.focus_state().version(), focus_version);
@@ -172,9 +160,7 @@ fn test_extend_no_anchor() {
         })
         .collect();
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[3] }));
 
     assert_eq!(view.legacy_selection_state().anchor(), Some(ids[3]));
     assert_eq!(view.legacy_selection_state().selected_rows(), &[ids[3]]);
@@ -198,14 +184,10 @@ fn test_extend_range() {
         .collect();
 
     // Set anchor via SelectRow
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[1] }));
 
     // Extend to row 3 — should select rows 1, 2, 3
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[3] }));
 
     assert_eq!(view.legacy_selection_state().anchor(), Some(ids[1]));
     assert_eq!(view.legacy_selection_state().count(), 3);
@@ -234,14 +216,10 @@ fn test_extend_range_reverse() {
         .collect();
 
     // Anchor at row 3
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[3] }));
 
     // Extend to row 1 (reverse) — should select rows 1, 2, 3
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[1] }));
 
     assert_eq!(view.legacy_selection_state().count(), 3);
     assert!(view.legacy_selection_state().is_selected(ids[1]));
@@ -267,24 +245,18 @@ fn test_toggle_row() {
         .collect();
 
     // Toggle on
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[1] }));
     assert!(view.legacy_selection_state().is_selected(ids[1]));
     // ToggleRow does not set anchor (anchor is for range-selection operations).
 
     // Toggle another on
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[3] }));
     assert!(view.legacy_selection_state().is_selected(ids[1]));
     assert!(view.legacy_selection_state().is_selected(ids[3]));
     assert_eq!(view.legacy_selection_state().count(), 2);
 
     // Toggle first off
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[1] }));
     assert!(!view.legacy_selection_state().is_selected(ids[1]));
     assert!(view.legacy_selection_state().is_selected(ids[3]));
     assert_eq!(view.legacy_selection_state().count(), 1);
@@ -307,12 +279,8 @@ fn test_clear_selection() {
         })
         .collect();
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[0],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[0] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[2] }));
     assert_eq!(view.legacy_selection_state().count(), 3);
     assert!(view.legacy_selection_state().anchor().is_some());
 
@@ -358,20 +326,16 @@ fn test_edit_begin_clears_selection() {
 
     // Focus and select
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[2],
+        row_id:    ids[2],
         column_id: col_id,
     }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[0],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[0] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[3] }));
     assert_eq!(view.legacy_selection_state().count(), 4);
 
     // Begin edit — selection must be cleared
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: ids[2],
+        row_id:    ids[2],
         column_id: col_id,
     }));
 
@@ -399,19 +363,13 @@ fn test_version_monotonic() {
 
     assert_eq!(view.legacy_selection_state().version(), 0);
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[0],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[0] }));
     assert_eq!(view.legacy_selection_state().version(), 1);
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[2] }));
     assert_eq!(view.legacy_selection_state().version(), 2);
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[1] }));
     assert_eq!(view.legacy_selection_state().version(), 3);
 
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
@@ -437,12 +395,8 @@ fn test_selection_sticky_across_sort() {
         .collect();
 
     // Select rows 1 and 3
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[1],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[1] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[3] }));
     let sel_version = view.legacy_selection_state().version();
 
     // Apply sort
@@ -476,9 +430,7 @@ fn test_selection_sticky_across_scroll() {
         .collect();
 
     // Select row 5
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[5],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[5] }));
     let sel_version = view.legacy_selection_state().version();
 
     // Scroll far (simulated via set_scroll_y)
@@ -514,15 +466,11 @@ fn test_extend_uses_sorted_order() {
     }));
 
     // Anchor at ids[4] (position 0 in sorted order)
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[4],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[4] }));
 
     // Extend to ids[2] (position 2 in sorted order)
     // In reversed order: 4, 3, 2 — should select ids[4], ids[3], ids[2]
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[2] }));
 
     assert_eq!(view.legacy_selection_state().count(), 3);
     assert!(view.legacy_selection_state().is_selected(ids[4]));
@@ -552,20 +500,18 @@ fn test_focus_selection_independent() {
 
     // Focus on row 0
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[0],
+        row_id:    ids[0],
         column_id: col_id,
     }));
 
     // Select row 3 — focus stays on row 0
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[3] }));
     assert_eq!(view.focus_state().focused().unwrap().row_id, ids[0]);
     assert!(view.legacy_selection_state().is_selected(ids[3]));
 
     // Navigate focus — selection unchanged
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
+        from:      None,
         direction: NavigationDirection::Down,
     }));
     assert_eq!(view.focus_state().focused().unwrap().row_id, ids[1]);
@@ -591,23 +537,17 @@ fn test_anchor_cleared_when_toggle_removes_anchor_row() {
         .collect();
 
     // Toggle on ids[0] — ToggleRow does not set anchor.
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[0],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[0] }));
     assert!(view.legacy_selection_state().is_selected(ids[0]));
     assert_eq!(view.legacy_selection_state().anchor(), None);
 
     // Toggle on ids[2]
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[2] }));
     assert!(view.legacy_selection_state().is_selected(ids[2]));
     assert_eq!(view.legacy_selection_state().anchor(), None);
 
     // Toggle off ids[0] — ids[2] remains selected, anchor still None.
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[0],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[0] }));
     assert!(!view.legacy_selection_state().is_selected(ids[0]));
     assert!(view.legacy_selection_state().is_selected(ids[2]));
     assert_eq!(view.legacy_selection_state().anchor(), None);
@@ -633,19 +573,17 @@ fn test_selection_during_edit_cancels_edit() {
 
     // Focus and begin edit
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[0],
+        row_id:    ids[0],
         column_id: col_id,
     }));
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: ids[0],
+        row_id:    ids[0],
         column_id: col_id,
     }));
     assert!(view.is_editing());
 
     // Selection intent — should cancel edit, then select
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[2] }));
 
     assert!(!view.is_editing());
     assert!(view.legacy_selection_state().is_selected(ids[2]));
@@ -669,18 +607,12 @@ fn test_extend_replaces_selection() {
         .collect();
 
     // Anchor at 1, extend to 3 → rows 1,2,3
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[1],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[3],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[1] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[3] }));
     assert_eq!(view.legacy_selection_state().count(), 3);
 
     // Extend to 0 → rows 0,1 (replaces previous range)
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[0],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[0] }));
     assert_eq!(view.legacy_selection_state().count(), 2);
     assert!(view.legacy_selection_state().is_selected(ids[0]));
     assert!(view.legacy_selection_state().is_selected(ids[1]));
@@ -706,9 +638,7 @@ fn test_sort_does_not_clear_selection() {
         })
         .collect();
 
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[1],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[1] }));
 
     view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
         column_id: col_id,
@@ -738,15 +668,9 @@ fn test_no_row_model_mutation() {
     let row_count_before = view.body().row_model().len();
 
     // Perform various selection operations
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[0],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[4],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[2],
-    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id: ids[0] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: ids[4] }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: ids[2] }));
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
 
     assert_eq!(view.body().row_model().len(), row_count_before);
@@ -769,17 +693,11 @@ fn test_edit_begin_no_selection_noop() {
     let row_id = RowId::new();
     view.add_row(row_id);
 
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id,
-        column_id: col_id,
-    }));
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus { row_id, column_id: col_id }));
 
     let sel_version = view.legacy_selection_state().version();
 
-    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id,
-        column_id: col_id,
-    }));
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit { row_id, column_id: col_id }));
 
     // No selection existed, so version should not change
     assert_eq!(view.legacy_selection_state().version(), sel_version);

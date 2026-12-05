@@ -5,39 +5,34 @@
 // Region interiors (source tree, presets, pipeline table, transform-panel
 // wall, inspector) are filled by subsequent tasks. Placeholders mark each region.
 
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::math::RectF;
-use halcyon::core::paint::Color;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::text_engine::GlyphRun;
-use halcyon::core::widget::PaintContext;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::prelude::*;
-use halcyon::widgets::divider::Divider;
-use halcyon::widgets::groupbox::GroupBox;
-use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
-use halcyon::widgets::property_editor::{
-    Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
-    PropertyValue, RowArchetype,
+use halcyon::{
+    core::{
+        app::ScreenFrameContext, layout::FlexParams, math::RectF, paint::Color, scroll_container::HorizontalScrollLink, text_engine::GlyphRun,
+        widget::PaintContext, widget_tree::NodeId,
+    },
+    engines::hierarchical::NodeMeta,
+    prelude::*,
+    widgets::{
+        divider::Divider,
+        groupbox::GroupBox,
+        list_view::{CellPainter, DefaultCellPainter, ListView},
+        property_editor::{Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
+        scroll_area::ScrollArea,
+        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
+        tabular_view::{
+            Column,
+            column::{ColumnId, ColumnModel},
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            row::RowId,
+        },
+        tree_view::TreeView,
+    },
 };
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::split_pane::{
-    SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy,
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
 };
-use halcyon::widgets::tabular_view::Column;
-use halcyon::widgets::tabular_view::column::ColumnId;
-use halcyon::widgets::tabular_view::column::ColumnModel;
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
-};
-use halcyon::widgets::tabular_view::row::RowId;
-use halcyon::widgets::tree_view::TreeView;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::*;
 
@@ -45,16 +40,13 @@ use super::*;
 /// Flat pre-order `Vec<NodeMeta>` (node_id == index) — the same shape TreeView
 /// consumes in the Layout tab. Snapshot only; no live filesystem source.
 fn workbench_source_tree() -> Vec<NodeMeta> {
-    let n =
-        |node_id: u64, parent_index: Option<usize>, depth: u32, has_children: bool, label: &str| {
-            NodeMeta {
-                node_id,
-                parent_index,
-                depth,
-                has_children,
-                label: label.to_string(),
-            }
-        };
+    let n = |node_id: u64, parent_index: Option<usize>, depth: u32, has_children: bool, label: &str| NodeMeta {
+        node_id,
+        parent_index,
+        depth,
+        has_children,
+        label: label.to_string(),
+    };
     vec![
         n(0, None, 0, true, "project"),
         n(1, Some(0), 1, true, "inbox"),
@@ -78,10 +70,10 @@ fn workbench_source_tree() -> Vec<NodeMeta> {
 /// in-memory, snapshot DataSource (SPEC-HAL-188) — the same shape the List View
 /// tab uses, narrowed to one "Preset" column.
 struct PresetSource {
-    rows: Vec<RowId>,
-    index_by_id: HashMap<RowId, usize>,
-    names: Vec<&'static str>,
-    name_col: Option<ColumnId>,
+    rows:           Vec<RowId>,
+    index_by_id:    HashMap<RowId, usize>,
+    names:          Vec<&'static str>,
+    name_col:       Option<ColumnId>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -100,8 +92,7 @@ impl PresetSource {
             "Archive — tar + zstd-19",
         ];
         let rows: Vec<RowId> = (0..names.len()).map(|_| RowId::new()).collect();
-        let index_by_id: HashMap<RowId, usize> =
-            rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
+        let index_by_id: HashMap<RowId, usize> = rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
         Self {
             rows,
             index_by_id,
@@ -151,12 +142,12 @@ impl DataSource for PresetSource {
 
 /// One row of the Workbench pipeline table.
 struct PipelineRow {
-    source: &'static str,
-    stage: &'static str,
+    source:   &'static str,
+    stage:    &'static str,
     progress: f64,
-    status: &'static str,
-    size: &'static str,
-    eta: &'static str,
+    status:   &'static str,
+    size:     &'static str,
+    eta:      &'static str,
 }
 
 /// Mock asset-pipeline job table. Six columns, in-memory, snapshot
@@ -164,15 +155,15 @@ struct PipelineRow {
 /// renders it as a bar. Status is one of Running/Done/Queued/Failed/Paused;
 /// the painter renders it as a colored pill.
 struct PipelineSource {
-    rows: Vec<RowId>,
-    index_by_id: HashMap<RowId, usize>,
-    data: Vec<PipelineRow>,
-    col_source: Option<ColumnId>,
-    col_stage: Option<ColumnId>,
-    col_progress: Option<ColumnId>,
-    col_status: Option<ColumnId>,
-    col_size: Option<ColumnId>,
-    col_eta: Option<ColumnId>,
+    rows:           Vec<RowId>,
+    index_by_id:    HashMap<RowId, usize>,
+    data:           Vec<PipelineRow>,
+    col_source:     Option<ColumnId>,
+    col_stage:      Option<ColumnId>,
+    col_progress:   Option<ColumnId>,
+    col_status:     Option<ColumnId>,
+    col_size:       Option<ColumnId>,
+    col_eta:        Option<ColumnId>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -180,185 +171,184 @@ impl PipelineSource {
     fn new() -> Self {
         let data = vec![
             PipelineRow {
-                source: "plate_A_0001.exr",
-                stage: "Color",
+                source:   "plate_A_0001.exr",
+                stage:    "Color",
                 progress: 1.00,
-                status: "Done",
-                size: "61.4 MB",
-                eta: "\u{2014}",
+                status:   "Done",
+                size:     "61.4 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "plate_A_0002.exr",
-                stage: "Color",
+                source:   "plate_A_0002.exr",
+                stage:    "Color",
                 progress: 1.00,
-                status: "Done",
-                size: "60.9 MB",
-                eta: "\u{2014}",
+                status:   "Done",
+                size:     "60.9 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "plate_A_0003.exr",
-                stage: "Transcode",
+                source:   "plate_A_0003.exr",
+                stage:    "Transcode",
                 progress: 0.82,
-                status: "Running",
-                size: "58.2 MB",
-                eta: "00:07",
+                status:   "Running",
+                size:     "58.2 MB",
+                eta:      "00:07",
             },
             PipelineRow {
-                source: "plate_A_0004.exr",
-                stage: "Transcode",
+                source:   "plate_A_0004.exr",
+                stage:    "Transcode",
                 progress: 0.64,
-                status: "Running",
-                size: "59.1 MB",
-                eta: "00:11",
+                status:   "Running",
+                size:     "59.1 MB",
+                eta:      "00:11",
             },
             PipelineRow {
-                source: "plate_A_0005.exr",
-                stage: "Denoise",
+                source:   "plate_A_0005.exr",
+                stage:    "Denoise",
                 progress: 0.41,
-                status: "Running",
-                size: "62.0 MB",
-                eta: "00:18",
+                status:   "Running",
+                size:     "62.0 MB",
+                eta:      "00:18",
             },
             PipelineRow {
-                source: "plate_A_0006.exr",
-                stage: "Denoise",
+                source:   "plate_A_0006.exr",
+                stage:    "Denoise",
                 progress: 0.00,
-                status: "Queued",
-                size: "61.7 MB",
-                eta: "\u{2014}",
+                status:   "Queued",
+                size:     "61.7 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "scan_014.tiff",
-                stage: "Normalize",
+                source:   "scan_014.tiff",
+                stage:    "Normalize",
                 progress: 0.00,
-                status: "Queued",
-                size: "12.8 MB",
-                eta: "\u{2014}",
+                status:   "Queued",
+                size:     "12.8 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "scan_015.tiff",
-                stage: "Normalize",
+                source:   "scan_015.tiff",
+                stage:    "Normalize",
                 progress: 0.00,
-                status: "Queued",
-                size: "12.6 MB",
-                eta: "\u{2014}",
+                status:   "Queued",
+                size:     "12.6 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "scan_016.tiff",
-                stage: "Ingest",
+                source:   "scan_016.tiff",
+                stage:    "Ingest",
                 progress: 0.97,
-                status: "Running",
-                size: "12.9 MB",
-                eta: "00:01",
+                status:   "Running",
+                size:     "12.9 MB",
+                eta:      "00:01",
             },
             PipelineRow {
-                source: "frame_0001.exr",
-                stage: "Color",
+                source:   "frame_0001.exr",
+                stage:    "Color",
                 progress: 1.00,
-                status: "Done",
-                size: "47.3 MB",
-                eta: "\u{2014}",
+                status:   "Done",
+                size:     "47.3 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "frame_0002.exr",
-                stage: "Color",
+                source:   "frame_0002.exr",
+                stage:    "Color",
                 progress: 1.00,
-                status: "Done",
-                size: "47.1 MB",
-                eta: "\u{2014}",
+                status:   "Done",
+                size:     "47.1 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "frame_0003.exr",
-                stage: "Proxy",
+                source:   "frame_0003.exr",
+                stage:    "Proxy",
                 progress: 0.55,
-                status: "Running",
-                size: "47.6 MB",
-                eta: "00:09",
+                status:   "Running",
+                size:     "47.6 MB",
+                eta:      "00:09",
             },
             PipelineRow {
-                source: "frame_0004.exr",
-                stage: "Proxy",
+                source:   "frame_0004.exr",
+                stage:    "Proxy",
                 progress: 0.00,
-                status: "Paused",
-                size: "47.4 MB",
-                eta: "\u{2014}",
+                status:   "Paused",
+                size:     "47.4 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "frame_0005.exr",
-                stage: "Watermark",
+                source:   "frame_0005.exr",
+                stage:    "Watermark",
                 progress: 0.00,
-                status: "Queued",
-                size: "47.8 MB",
-                eta: "\u{2014}",
+                status:   "Queued",
+                size:     "47.8 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "take_22_master.mov",
-                stage: "Transcode",
+                source:   "take_22_master.mov",
+                stage:    "Transcode",
                 progress: 0.33,
-                status: "Running",
-                size: "1.21 GB",
-                eta: "02:14",
+                status:   "Running",
+                size:     "1.21 GB",
+                eta:      "02:14",
             },
             PipelineRow {
-                source: "take_23_master.mov",
-                stage: "Transcode",
+                source:   "take_23_master.mov",
+                stage:    "Transcode",
                 progress: 0.00,
-                status: "Queued",
-                size: "1.18 GB",
-                eta: "\u{2014}",
+                status:   "Queued",
+                size:     "1.18 GB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "take_19_master.mov",
-                stage: "Transcode",
+                source:   "take_19_master.mov",
+                stage:    "Transcode",
                 progress: 0.00,
-                status: "Failed",
-                size: "1.24 GB",
-                eta: "\u{2014}",
+                status:   "Failed",
+                size:     "1.24 GB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "hdr_pano_01.exr",
-                stage: "Normalize",
+                source:   "hdr_pano_01.exr",
+                stage:    "Normalize",
                 progress: 0.00,
-                status: "Failed",
-                size: "184 MB",
-                eta: "\u{2014}",
+                status:   "Failed",
+                size:     "184 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "hdr_pano_02.exr",
-                stage: "Normalize",
+                source:   "hdr_pano_02.exr",
+                stage:    "Normalize",
                 progress: 0.71,
-                status: "Running",
-                size: "181 MB",
-                eta: "00:05",
+                status:   "Running",
+                size:     "181 MB",
+                eta:      "00:05",
             },
             PipelineRow {
-                source: "delivery_v3.mp4",
-                stage: "Archive",
+                source:   "delivery_v3.mp4",
+                stage:    "Archive",
                 progress: 0.88,
-                status: "Running",
-                size: "742 MB",
-                eta: "00:04",
+                status:   "Running",
+                size:     "742 MB",
+                eta:      "00:04",
             },
             PipelineRow {
-                source: "delivery_v2.mp4",
-                stage: "Archive",
+                source:   "delivery_v2.mp4",
+                stage:    "Archive",
                 progress: 1.00,
-                status: "Done",
-                size: "731 MB",
-                eta: "\u{2014}",
+                status:   "Done",
+                size:     "731 MB",
+                eta:      "\u{2014}",
             },
             PipelineRow {
-                source: "proxy_set_0007.mov",
-                stage: "Proxy",
+                source:   "proxy_set_0007.mov",
+                stage:    "Proxy",
                 progress: 0.00,
-                status: "Queued",
-                size: "96.0 MB",
-                eta: "\u{2014}",
+                status:   "Queued",
+                size:     "96.0 MB",
+                eta:      "\u{2014}",
             },
         ];
         let rows: Vec<RowId> = (0..data.len()).map(|_| RowId::new()).collect();
-        let index_by_id: HashMap<RowId, usize> =
-            rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
+        let index_by_id: HashMap<RowId, usize> = rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
         Self {
             rows,
             index_by_id,
@@ -373,15 +363,7 @@ impl PipelineSource {
         }
     }
 
-    fn set_columns(
-        &mut self,
-        source: ColumnId,
-        stage: ColumnId,
-        progress: ColumnId,
-        status: ColumnId,
-        size: ColumnId,
-        eta: ColumnId,
-    ) {
+    fn set_columns(&mut self, source: ColumnId, stage: ColumnId, progress: ColumnId, status: ColumnId, size: ColumnId, eta: ColumnId) {
         self.col_source = Some(source);
         self.col_stage = Some(stage);
         self.col_progress = Some(progress);
@@ -405,10 +387,7 @@ impl PipelineSource {
                 _ => {}
             }
         }
-        format!(
-            "{} jobs \u{00B7} {} running \u{00B7} {} queued \u{00B7} {} failed",
-            total, running, queued, failed
-        )
+        format!("{} jobs \u{00B7} {} running \u{00B7} {} queued \u{00B7} {} failed", total, running, queued, failed)
     }
 }
 
@@ -462,7 +441,7 @@ impl DataSource for PipelineSource {
 /// theme-resolved (semantic / accents / surfaces).
 struct WorkbenchPipelinePainter {
     progress_col: ColumnId,
-    status_col: ColumnId,
+    status_col:   ColumnId,
 }
 
 impl CellPainter for WorkbenchPipelinePainter {
@@ -494,9 +473,9 @@ impl CellPainter for WorkbenchPipelinePainter {
             let bar_w = (rect.width - text_padding * 2.0 - run.width - label_gap).max(0.0);
             cx.scene.push_rect(
                 RectF {
-                    x: bar_x,
-                    y: bar_y,
-                    width: bar_w,
+                    x:      bar_x,
+                    y:      bar_y,
+                    width:  bar_w,
                     height: bar_h,
                 },
                 cx.theme.colors.surfaces.level2,
@@ -506,9 +485,9 @@ impl CellPainter for WorkbenchPipelinePainter {
             if frac > 0.0 && bar_w > 0.0 {
                 cx.scene.push_rect(
                     RectF {
-                        x: bar_x,
-                        y: bar_y,
-                        width: bar_w * frac,
+                        x:      bar_x,
+                        y:      bar_y,
+                        width:  bar_w * frac,
                         height: bar_h,
                     },
                     cx.theme.colors.accents.primary,
@@ -516,15 +495,10 @@ impl CellPainter for WorkbenchPipelinePainter {
                     None,
                 );
             }
-            let text_color = if selected {
-                cx.theme.colors.list.text_selected
-            } else {
-                cx.theme.colors.list.text
-            };
+            let text_color = if selected { cx.theme.colors.list.text_selected } else { cx.theme.colors.list.text };
             let tx = rect.x + rect.width - text_padding - run.width;
             let ty = rect.y + (rect.height - run.height) / 2.0;
-            cx.scene
-                .push_text_with_backgrounds(&run, tx, ty, text_color, Vec::new(), 5, None);
+            cx.scene.push_text_with_backgrounds(&run, tx, ty, text_color, Vec::new(), 5, None);
             return;
         }
 
@@ -549,9 +523,9 @@ impl CellPainter for WorkbenchPipelinePainter {
             let pill_y = rect.y + (rect.height - pill_h) / 2.0;
             cx.scene.push_rect(
                 RectF {
-                    x: pill_x,
-                    y: pill_y,
-                    width: pill_w,
+                    x:      pill_x,
+                    y:      pill_y,
+                    width:  pill_w,
                     height: pill_h,
                 },
                 hue.with_alpha(0.18),
@@ -560,23 +534,12 @@ impl CellPainter for WorkbenchPipelinePainter {
             );
             let tx = pill_x + 8.0;
             let ty = rect.y + (rect.height - run.height) / 2.0;
-            cx.scene
-                .push_text_with_backgrounds(&run, tx, ty, hue, Vec::new(), 4, None);
+            cx.scene.push_text_with_backgrounds(&run, tx, ty, hue, Vec::new(), 4, None);
             return;
         }
 
         // All other columns — default text rendering.
-        DefaultCellPainter.paint_cell(
-            cx,
-            rect,
-            row_id,
-            column_id,
-            value,
-            shaped,
-            selected,
-            font_size,
-            text_padding,
-        );
+        DefaultCellPainter.paint_cell(cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding);
     }
 }
 
@@ -586,11 +549,11 @@ impl CellPainter for WorkbenchPipelinePainter {
 /// String → TextField, Integer/Float → SpinBox, Bool → Checkbox, Choice →
 /// ComboBox, Color → ColorPickerField.
 struct WorkbenchInspectorSource {
-    nodes: Vec<PropertyNode>,
-    cells: HashMap<(u64, ColumnId), PeCell>,
+    nodes:        Vec<PropertyNode>,
+    cells:        HashMap<(u64, ColumnId), PeCell>,
     value_col_id: ColumnId,
-    revision: u64,
-    next_id: u64,
+    revision:     u64,
+    next_id:      u64,
 }
 
 impl WorkbenchInspectorSource {
@@ -615,10 +578,10 @@ impl WorkbenchInspectorSource {
     fn add_section(&mut self, label: &str) -> u64 {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
-            node_id: id,
-            label: label.into(),
+            node_id:   id,
+            label:     label.into(),
             parent_id: None,
-            kind: PropertyNodeKind::Section,
+            kind:      PropertyNodeKind::Section,
         });
         id
     }
@@ -626,23 +589,18 @@ impl WorkbenchInspectorSource {
     fn add_property(&mut self, label: &str, parent_id: u64, value: PropertyValue) {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
-            node_id: id,
-            label: label.into(),
+            node_id:   id,
+            label:     label.into(),
             parent_id: Some(parent_id),
-            kind: PropertyNodeKind::Data,
+            kind:      PropertyNodeKind::Data,
         });
         let editable = value.is_editable();
-        self.cells
-            .insert((id, self.value_col_id), PeCell::new(value, editable));
+        self.cells.insert((id, self.value_col_id), PeCell::new(value, editable));
     }
 
     fn populate(&mut self) {
         let source = self.add_section("Source");
-        self.add_property(
-            "Name",
-            source,
-            PropertyValue::String("frame_0003.exr".into()),
-        );
+        self.add_property("Name", source, PropertyValue::String("frame_0003.exr".into()));
         self.add_property("Size", source, PropertyValue::String("47.6 MB".into()));
         self.add_property("Frames", source, PropertyValue::Integer(240));
 
@@ -652,7 +610,7 @@ impl WorkbenchInspectorSource {
             pipeline,
             PropertyValue::Choice {
                 selected: 4,
-                options: vec![
+                options:  vec![
                     "Ingest".into(),
                     "Normalize".into(),
                     "Denoise".into(),
@@ -669,13 +627,7 @@ impl WorkbenchInspectorSource {
             pipeline,
             PropertyValue::Choice {
                 selected: 1,
-                options: vec![
-                    "Queued".into(),
-                    "Running".into(),
-                    "Done".into(),
-                    "Failed".into(),
-                    "Paused".into(),
-                ],
+                options:  vec!["Queued".into(), "Running".into(), "Done".into(), "Failed".into(), "Paused".into()],
             },
         );
         self.add_property("Progress", pipeline, PropertyValue::Float(0.55));
@@ -686,24 +638,11 @@ impl WorkbenchInspectorSource {
             image,
             PropertyValue::Choice {
                 selected: 0,
-                options: vec![
-                    "Rec.709".into(),
-                    "sRGB".into(),
-                    "Linear".into(),
-                    "ACEScg".into(),
-                ],
+                options:  vec!["Rec.709".into(), "sRGB".into(), "Linear".into(), "ACEScg".into()],
             },
         );
-        self.add_property(
-            "Dimensions",
-            image,
-            PropertyValue::String("4096x2160".into()),
-        );
-        self.add_property(
-            "Tint",
-            image,
-            PropertyValue::Color(Color::from_hex(0x4888C8)),
-        );
+        self.add_property("Dimensions", image, PropertyValue::String("4096x2160".into()));
+        self.add_property("Tint", image, PropertyValue::Color(Color::from_hex(0x4888C8)));
 
         let output = self.add_section("Output");
         self.add_property(
@@ -711,13 +650,7 @@ impl WorkbenchInspectorSource {
             output,
             PropertyValue::Choice {
                 selected: 2,
-                options: vec![
-                    "H.265".into(),
-                    "H.264".into(),
-                    "ProRes".into(),
-                    "PNG".into(),
-                    "EXR".into(),
-                ],
+                options:  vec!["H.265".into(), "H.264".into(), "ProRes".into(), "PNG".into(), "EXR".into()],
             },
         );
         self.add_property("CRF", output, PropertyValue::Integer(18));
@@ -731,19 +664,15 @@ impl CellSource for WorkbenchInspectorSource {
     }
 
     fn row_archetype(&self, row_id: u64) -> RowArchetype {
-        self.nodes
-            .iter()
-            .find(|n| n.node_id == row_id)
-            .map_or(RowArchetype::Data, |n| match n.kind {
-                PropertyNodeKind::Data => RowArchetype::Data,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
-            })
+        self.nodes.iter().find(|n| n.node_id == row_id).map_or(RowArchetype::Data, |n| match n.kind {
+            PropertyNodeKind::Data => RowArchetype::Data,
+            PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+        })
     }
 
     fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
         let editable = new_value.is_editable();
-        self.cells
-            .insert((row_id, column_id), PeCell::new(new_value, editable));
+        self.cells.insert((row_id, column_id), PeCell::new(new_value, editable));
         self.revision += 1;
         true
     }
@@ -758,10 +687,10 @@ impl PropertyDataSource for WorkbenchInspectorSource {
         self.nodes
             .iter()
             .map(|n| PropertyNode {
-                node_id: n.node_id,
-                label: n.label.clone(),
+                node_id:   n.node_id,
+                label:     n.label.clone(),
                 parent_id: n.parent_id,
-                kind: n.kind,
+                kind:      n.kind,
             })
             .collect()
     }
@@ -775,35 +704,19 @@ impl ShowcaseScreen {
 
         // Outer column fills the tab content area. Fixed layout (no outer
         // ScrollArea) so the SplitPane gets a bounded height from above.
-        let outer = cx
-            .tree
-            .add_child(parent, Box::new(Flex::column().with_spacing(0.0)), None, 0);
+        let outer = cx.tree.add_child(parent, Box::new(Flex::column().with_spacing(0.0)), None, 0);
         cx.tree.set_flex(outer, FlexParams::flexible(1.0));
 
         // -- Profile strip (slot 0) — natural height ------------------
-        let profile_bar = cx.tree.add_child(
-            outer,
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
-            ),
-            None,
-            0,
-        );
-        let profile_spacer = cx
+        let profile_bar = cx
             .tree
-            .add_child(profile_bar, Box::new(FlexSpacer::new()), None, 0);
+            .add_child(outer, Box::new(Flex::row().with_spacing(8.0).with_padding(EdgeInsets::all(8.0))), None, 0);
+        let profile_spacer = cx.tree.add_child(profile_bar, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(profile_spacer, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            profile_bar,
-            Box::new(Label::new("Profile: Default").with_size(11.0)),
-            None,
-            1,
-        );
-
         cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 1);
+            .add_child(profile_bar, Box::new(Label::new("Profile: Default").with_size(11.0)), None, 1);
+
+        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 1);
 
         // -- Main area (slot 2) — SplitPane: Navigator | Workspace --
         let main_split = cx.tree.add_child(
@@ -863,9 +776,7 @@ impl ShowcaseScreen {
             .with_content_owned_vertical_translation();
         let tv_scroll_id = cx.tree.add_child(tv_id, Box::new(tv_scroll), None, 0);
 
-        let tv_body_id = cx
-            .tree
-            .add_child(tv_scroll_id, Box::new(tree_body), None, 0);
+        let tv_body_id = cx.tree.add_child(tv_scroll_id, Box::new(tree_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(tv_scroll_id) {
             if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
@@ -879,17 +790,13 @@ impl ShowcaseScreen {
         // column, virtualized, selectable). Same mount pattern as the List View
         // tab: ListView -> ScrollArea(body) -> footer, content wired explicitly.
         let mut presets = ListView::new(PresetSource::new());
-        let preset_col = presets.add_column_raw(
-            "Preset",
-            Column::new(180.0).with_flex(1.0).with_min_width(160.0),
-        );
+        let preset_col = presets.add_column_raw("Preset", Column::new(180.0).with_flex(1.0).with_min_width(160.0));
         presets.adapter_mut().source_mut().set_name_col(preset_col);
         presets.set_footer_height(0.0);
 
         let preset_hscroll_link = HorizontalScrollLink::new();
         let preset_hscroll_freeze = Rc::new(Cell::new(false));
-        presets
-            .set_horizontal_scroll_link(preset_hscroll_link.clone(), preset_hscroll_freeze.clone());
+        presets.set_horizontal_scroll_link(preset_hscroll_link.clone(), preset_hscroll_freeze.clone());
 
         let preset_body = presets.create_body_widget();
         let preset_footer = presets.create_footer_widget();
@@ -900,13 +807,9 @@ impl ShowcaseScreen {
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(preset_hscroll_link)
             .with_horizontal_freeze(preset_hscroll_freeze);
-        let preset_scroll_id = cx
-            .tree
-            .add_child(presets_id, Box::new(preset_scroll), None, 0);
+        let preset_scroll_id = cx.tree.add_child(presets_id, Box::new(preset_scroll), None, 0);
 
-        let preset_body_id = cx
-            .tree
-            .add_child(preset_scroll_id, Box::new(preset_body), None, 0);
+        let preset_body_id = cx.tree.add_child(preset_scroll_id, Box::new(preset_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(preset_scroll_id) {
             if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
@@ -914,8 +817,7 @@ impl ShowcaseScreen {
             }
         }
 
-        cx.tree
-            .add_child(presets_id, Box::new(preset_footer), None, 1);
+        cx.tree.add_child(presets_id, Box::new(preset_footer), None, 1);
 
         // Close the vertical Navigator split now that both panes exist.
         halcyon::replace_widget!(
@@ -961,28 +863,19 @@ impl ShowcaseScreen {
         let pipe_source = PipelineSource::new();
         let pipe_summary = pipe_source.summary_line();
         let mut pipeline = ListView::new(pipe_source);
-        let col_source = pipeline.add_column_raw(
-            "Source",
-            Column::new(240.0).with_flex(1.0).with_min_width(200.0),
-        );
+        let col_source = pipeline.add_column_raw("Source", Column::new(240.0).with_flex(1.0).with_min_width(200.0));
         let col_stage = pipeline.add_column_raw("Stage", Column::new(150.0).with_min_width(120.0));
-        let col_progress =
-            pipeline.add_column_raw("Progress", Column::new(160.0).with_min_width(140.0));
-        let col_status =
-            pipeline.add_column_raw("Status", Column::new(120.0).with_min_width(110.0));
+        let col_progress = pipeline.add_column_raw("Progress", Column::new(160.0).with_min_width(140.0));
+        let col_status = pipeline.add_column_raw("Status", Column::new(120.0).with_min_width(110.0));
         let col_size = pipeline.add_column_raw("Size", Column::new(96.0).with_min_width(80.0));
         let col_eta = pipeline.add_column_raw("ETA", Column::new(80.0).with_min_width(72.0));
-        pipeline.adapter_mut().source_mut().set_columns(
-            col_source,
-            col_stage,
-            col_progress,
-            col_status,
-            col_size,
-            col_eta,
-        );
+        pipeline
+            .adapter_mut()
+            .source_mut()
+            .set_columns(col_source, col_stage, col_progress, col_status, col_size, col_eta);
         pipeline.set_cell_painter(Box::new(WorkbenchPipelinePainter {
             progress_col: col_progress,
-            status_col: col_status,
+            status_col:   col_status,
         }));
         pipeline.set_footer_height(0.0);
 
@@ -993,31 +886,22 @@ impl ShowcaseScreen {
         let pipe_body = pipeline.create_body_widget();
         let pipe_footer = pipeline.create_footer_widget();
 
-        let pipe_pane = cx.tree.add_child(
-            center_split,
-            Box::new(Flex::column().with_spacing(0.0)),
-            None,
-            0,
-        );
+        let pipe_pane = cx.tree.add_child(center_split, Box::new(Flex::column().with_spacing(0.0)), None, 0);
         // Filter + summary toolbar over the table, so the pane reads as an
         // operable job console rather than a bare grid. The toolbar is natural
         // height; a divider separates it; the table takes the remaining space.
         let pipe_toolbar = halcyon::widgets::Toolbar::new()
             .with_overflow(halcyon::widgets::ToolbarOverflow::Wrap)
-            .with_padding(EdgeInsets::all(6.0)).with_attached_edge(None)
+            .with_padding(EdgeInsets::all(6.0))
+            .with_attached_edge(None)
             .mount(cx.tree, pipe_pane);
         // The table receives the remaining height; its natural measurement
         // must not compress the toolbar's fitted control/readout lines.
         cx.tree.set_flex(pipe_toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
         let pipe_toolbar = pipe_toolbar.content;
-        let filter_tip = cx.tree.add_child(
-            pipe_toolbar,
-            Box::new(super::tip::Tip::new(
-                "Filter the job list by status: all, active, queued, or failed",
-            )),
-            None,
-            0,
-        );
+        let filter_tip =
+            cx.tree
+                .add_child(pipe_toolbar, Box::new(super::tip::Tip::new("Filter the job list by status: all, active, queued, or failed")), None, 0);
         cx.tree.add_child(
             filter_tip,
             Box::new(halcyon::widgets::segmented_control::SegmentedControl::new(
@@ -1032,19 +916,10 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let pipe_toolbar_spacer =
-            cx.tree
-                .add_child(pipe_toolbar, Box::new(FlexSpacer::new()), None, 1);
-        cx.tree
-            .set_flex(pipe_toolbar_spacer, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            pipe_toolbar,
-            Box::new(Label::new(pipe_summary).with_size(11.0)),
-            None,
-            2,
-        );
-        cx.tree
-            .add_child(pipe_pane, Box::new(Divider::horizontal()), None, 1);
+        let pipe_toolbar_spacer = cx.tree.add_child(pipe_toolbar, Box::new(FlexSpacer::new()), None, 1);
+        cx.tree.set_flex(pipe_toolbar_spacer, FlexParams::flexible(1.0));
+        cx.tree.add_child(pipe_toolbar, Box::new(Label::new(pipe_summary).with_size(11.0)), None, 2);
+        cx.tree.add_child(pipe_pane, Box::new(Divider::horizontal()), None, 1);
         let pipe_id = cx.tree.add_child(pipe_pane, Box::new(pipeline), None, 2);
         cx.tree.set_flex(pipe_id, FlexParams::flexible(1.0));
 
@@ -1054,9 +929,7 @@ impl ShowcaseScreen {
             .with_horizontal_freeze(pipe_hscroll_freeze);
         let pipe_scroll_id = cx.tree.add_child(pipe_id, Box::new(pipe_scroll), None, 0);
 
-        let pipe_body_id = cx
-            .tree
-            .add_child(pipe_scroll_id, Box::new(pipe_body), None, 0);
+        let pipe_body_id = cx.tree.add_child(pipe_scroll_id, Box::new(pipe_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(pipe_scroll_id) {
             if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
@@ -1069,70 +942,26 @@ impl ShowcaseScreen {
         // Center bottom — transform-panel wall: a dense grid of image-pipeline
         // stage panels. The first three cards reflow within the vertical
         // ScrollArea when their controls need more than a third of the width.
-        let panel_wall =
-            cx.tree
-                .add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
-        let wall_col = cx.tree.add_child(
-            panel_wall,
-            Box::new(
-                Flex::column()
-                    .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
-            ),
-            None,
-            0,
-        );
+        let panel_wall = cx.tree.add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
+        let wall_col = cx
+            .tree
+            .add_child(panel_wall, Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(8.0))), None, 0);
         halcyon::replace_widget!(cx.tree, panel_wall, ScrollArea::new(wall_col));
 
         // ── Row 1 ──
         // Reserve room for the Denoise selector's three natural segments and
         // the GroupBox padding before placing another card beside it.
-        let wall_row1 = cx.tree.add_child(
-            wall_col,
-            Box::new(FlowGrid::new(224.0).with_spacing(8.0)),
-            None,
-            0,
-        );
+        let wall_row1 = cx.tree.add_child(wall_col, Box::new(FlowGrid::new(224.0).with_spacing(8.0)), None, 0);
 
         // GroupBox: Resize
-        let resize_box = cx.tree.add_child(
-            wall_row1,
-            Box::new(GroupBox::new(NodeId(0), "Resize")),
-            None,
-            0,
-        );
-        let resize_col = cx.tree.add_child(
-            resize_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            resize_box,
-            GroupBox::new(resize_col, "Resize")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-        let resize_fit = cx.tree.add_child(
-            resize_col,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
+        let resize_box = cx.tree.add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Resize")), None, 0);
+        let resize_col = cx.tree.add_child(resize_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, resize_box, GroupBox::new(resize_col, "Resize").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let resize_fit = cx.tree.add_child(resize_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        cx.tree.add_child(resize_fit, Box::new(Label::new("Fit mode").with_size(11.0)), None, 0);
         cx.tree.add_child(
             resize_fit,
-            Box::new(Label::new("Fit mode").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            resize_fit,
-            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
-                "Longest edge".into(),
-                "Width".into(),
-                "Height".into(),
-                "Exact".into(),
-            ])),
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec!["Longest edge".into(), "Width".into(), "Height".into(), "Exact".into()])),
             None,
             1,
         );
@@ -1149,157 +978,50 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.add_child(
-            resize_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 200.0)
-                    .with_label("Scale %")
-                    .with_value(100.0),
-            ),
-            None,
-            2,
-        );
-        let upscale_tip = cx.tree.add_child(
-            resize_col,
-            Box::new(super::tip::Tip::new(
-                "Permit enlarging images past their source resolution",
-            )),
-            None,
-            3,
-        );
-        cx.tree.add_child(
-            upscale_tip,
-            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Allow upscaling")),
-            None,
-            0,
-        );
-        let aspect_tip = cx.tree.add_child(
-            resize_col,
-            Box::new(super::tip::Tip::new(
-                "Keep the original width-to-height ratio when resizing",
-            )),
-            None,
-            4,
-        );
-        cx.tree.add_child(
-            aspect_tip,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Preserve aspect"),
-            ),
-            None,
-            0,
-        );
+        cx.tree
+            .add_child(resize_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 200.0).with_label("Scale %").with_value(100.0)), None, 2);
+        let upscale_tip = cx
+            .tree
+            .add_child(resize_col, Box::new(super::tip::Tip::new("Permit enlarging images past their source resolution")), None, 3);
+        cx.tree
+            .add_child(upscale_tip, Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Allow upscaling")), None, 0);
+        let aspect_tip = cx
+            .tree
+            .add_child(resize_col, Box::new(super::tip::Tip::new("Keep the original width-to-height ratio when resizing")), None, 4);
+        cx.tree
+            .add_child(aspect_tip, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Preserve aspect")), None, 0);
 
         // GroupBox: Color
-        let color_box = cx.tree.add_child(
-            wall_row1,
-            Box::new(GroupBox::new(NodeId(0), "Color")),
-            None,
-            1,
-        );
-        let color_col = cx.tree.add_child(
-            color_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            color_box,
-            GroupBox::new(color_col, "Color")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-        let color_in = cx.tree.add_child(
-            color_col,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
+        let color_box = cx.tree.add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Color")), None, 1);
+        let color_col = cx.tree.add_child(color_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, color_box, GroupBox::new(color_col, "Color").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let color_in = cx.tree.add_child(color_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        cx.tree.add_child(color_in, Box::new(Label::new("Input space").with_size(11.0)), None, 0);
         cx.tree.add_child(
             color_in,
-            Box::new(Label::new("Input space").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            color_in,
-            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
-                "Rec.709".into(),
-                "sRGB".into(),
-                "Linear".into(),
-                "ACEScg".into(),
-            ])),
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec!["Rec.709".into(), "sRGB".into(), "Linear".into(), "ACEScg".into()])),
             None,
             1,
         );
-        let color_out = cx.tree.add_child(
-            color_col,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            1,
-        );
+        let color_out = cx.tree.add_child(color_col, Box::new(Flex::column().with_spacing(2.0)), None, 1);
+        cx.tree.add_child(color_out, Box::new(Label::new("Output space").with_size(11.0)), None, 0);
         cx.tree.add_child(
             color_out,
-            Box::new(Label::new("Output space").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            color_out,
-            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
-                "sRGB".into(),
-                "Rec.709".into(),
-                "Display P3".into(),
-            ])),
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec!["sRGB".into(), "Rec.709".into(), "Display P3".into()])),
             None,
             1,
         );
-        cx.tree.add_child(
-            color_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(-2.0, 2.0)
-                    .with_label("Exposure")
-                    .with_value(0.0),
-            ),
-            None,
-            2,
-        );
-        cx.tree.add_child(
-            color_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 2.0)
-                    .with_label("Saturation")
-                    .with_value(1.0),
-            ),
-            None,
-            3,
-        );
-        cx.tree.add_child(
-            color_col,
-            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Tone map")),
-            None,
-            4,
-        );
+        cx.tree
+            .add_child(color_col, Box::new(halcyon::widgets::slider::Slider::new(-2.0, 2.0).with_label("Exposure").with_value(0.0)), None, 2);
+        cx.tree
+            .add_child(color_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 2.0).with_label("Saturation").with_value(1.0)), None, 3);
+        cx.tree
+            .add_child(color_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Tone map")), None, 4);
 
         // GroupBox: Denoise
-        let denoise_box = cx.tree.add_child(
-            wall_row1,
-            Box::new(GroupBox::new(NodeId(0), "Denoise")),
-            None,
-            2,
-        );
-        let denoise_col = cx.tree.add_child(
-            denoise_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            denoise_box,
-            GroupBox::new(denoise_col, "Denoise")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
+        let denoise_box = cx.tree.add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Denoise")), None, 2);
+        let denoise_col = cx.tree.add_child(denoise_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, denoise_box, GroupBox::new(denoise_col, "Denoise").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
         cx.tree.add_child(
             denoise_col,
             Box::new(halcyon::widgets::segmented_control::SegmentedControl::new(
@@ -1313,26 +1035,10 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree.add_child(
-            denoise_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 1.0)
-                    .with_label("Strength")
-                    .with_value(0.5),
-            ),
-            None,
-            1,
-        );
-        cx.tree.add_child(
-            denoise_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 1.0)
-                    .with_label("Detail")
-                    .with_value(0.7),
-            ),
-            None,
-            2,
-        );
+        cx.tree
+            .add_child(denoise_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 1.0).with_label("Strength").with_value(0.5)), None, 1);
+        cx.tree
+            .add_child(denoise_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 1.0).with_label("Detail").with_value(0.7)), None, 2);
         cx.tree.add_child(
             denoise_col,
             Box::new(
@@ -1346,54 +1052,23 @@ impl ShowcaseScreen {
             None,
             3,
         );
-        cx.tree.add_child(
-            denoise_col,
-            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Chroma only")),
-            None,
-            4,
-        );
+        cx.tree
+            .add_child(denoise_col, Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Chroma only")), None, 4);
 
         // ── Full-width band — Output naming. A single GroupBox spanning the
         // whole wall width with a horizontal control row, for layout
         // diversity against the three-column stage panels above and below.
-        let wall_band =
-            cx.tree
-                .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
-        let naming_box = cx.tree.add_child(
-            wall_band,
-            Box::new(GroupBox::new(NodeId(0), "Output naming")),
-            None,
-            0,
-        );
+        let wall_band = cx.tree.add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+        let naming_box = cx.tree.add_child(wall_band, Box::new(GroupBox::new(NodeId(0), "Output naming")), None, 0);
         cx.tree.set_flex(naming_box, FlexParams::flexible(1.0));
-        let naming_row = cx.tree.add_child(
-            naming_box,
-            Box::new(Flex::row().with_spacing(16.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            naming_box,
-            GroupBox::new(naming_row, "Output naming")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
+        let naming_row = cx.tree.add_child(naming_box, Box::new(Flex::row().with_spacing(16.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, naming_box, GroupBox::new(naming_row, "Output naming").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
         // Five equal-width fields, each a label above its control, every field
         // taking an equal share (flex 1.0) of the full band width. Uniform
         // structure, evenly distributed, no trailing void.
-        let nf_pattern = cx.tree.add_child(
-            naming_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
+        let nf_pattern = cx.tree.add_child(naming_row, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.set_flex(nf_pattern, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            nf_pattern,
-            Box::new(Label::new("Pattern").with_size(11.0)),
-            None,
-            0,
-        );
+        cx.tree.add_child(nf_pattern, Box::new(Label::new("Pattern").with_size(11.0)), None, 0);
         cx.tree.add_child(
             nf_pattern,
             Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -1406,148 +1081,45 @@ impl ShowcaseScreen {
             1,
         );
 
-        let nf_start = cx.tree.add_child(
-            naming_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            1,
-        );
+        let nf_start = cx.tree.add_child(naming_row, Box::new(Flex::column().with_spacing(2.0)), None, 1);
         cx.tree.set_flex(nf_start, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            nf_start,
-            Box::new(Label::new("Start #").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            nf_start,
-            Box::new(
-                halcyon::widgets::spin_box::SpinBox::new()
-                    .with_value(1)
-                    .with_min(0)
-                    .with_max(9999)
-                    .with_step(1),
-            ),
-            None,
-            1,
-        );
+        cx.tree.add_child(nf_start, Box::new(Label::new("Start #").with_size(11.0)), None, 0);
+        cx.tree
+            .add_child(nf_start, Box::new(halcyon::widgets::spin_box::SpinBox::new().with_value(1).with_min(0).with_max(9999).with_step(1)), None, 1);
 
-        let nf_pad = cx.tree.add_child(
-            naming_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            2,
-        );
+        let nf_pad = cx.tree.add_child(naming_row, Box::new(Flex::column().with_spacing(2.0)), None, 2);
         cx.tree.set_flex(nf_pad, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            nf_pad,
-            Box::new(Label::new("Padding").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            nf_pad,
-            Box::new(
-                halcyon::widgets::spin_box::SpinBox::new()
-                    .with_value(4)
-                    .with_min(1)
-                    .with_max(8)
-                    .with_step(1),
-            ),
-            None,
-            1,
-        );
+        cx.tree.add_child(nf_pad, Box::new(Label::new("Padding").with_size(11.0)), None, 0);
+        cx.tree
+            .add_child(nf_pad, Box::new(halcyon::widgets::spin_box::SpinBox::new().with_value(4).with_min(1).with_max(8).with_step(1)), None, 1);
 
-        let nf_case = cx.tree.add_child(
-            naming_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            3,
-        );
+        let nf_case = cx.tree.add_child(naming_row, Box::new(Flex::column().with_spacing(2.0)), None, 3);
         cx.tree.set_flex(nf_case, FlexParams::flexible(1.0));
+        cx.tree.add_child(nf_case, Box::new(Label::new("Case").with_size(11.0)), None, 0);
         cx.tree.add_child(
             nf_case,
-            Box::new(Label::new("Case").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            nf_case,
-            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
-                "Keep".into(),
-                "lower".into(),
-                "UPPER".into(),
-                "Title".into(),
-            ])),
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec!["Keep".into(), "lower".into(), "UPPER".into(), "Title".into()])),
             None,
             1,
         );
 
-        let nf_over = cx.tree.add_child(
-            naming_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            4,
-        );
+        let nf_over = cx.tree.add_child(naming_row, Box::new(Flex::column().with_spacing(2.0)), None, 4);
         cx.tree.set_flex(nf_over, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            nf_over,
-            Box::new(Label::new("Overwrite").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            nf_over,
-            Box::new(halcyon::widgets::checkbox::Checkbox::new()),
-            None,
-            1,
-        );
+        cx.tree.add_child(nf_over, Box::new(Label::new("Overwrite").with_size(11.0)), None, 0);
+        cx.tree.add_child(nf_over, Box::new(halcyon::widgets::checkbox::Checkbox::new()), None, 1);
 
         // ── Row 2 ──
-        let wall_row2 =
-            cx.tree
-                .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
+        let wall_row2 = cx.tree.add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
 
         // GroupBox: Sharpen
-        let sharpen_box = cx.tree.add_child(
-            wall_row2,
-            Box::new(GroupBox::new(NodeId(0), "Sharpen")),
-            None,
-            0,
-        );
+        let sharpen_box = cx.tree.add_child(wall_row2, Box::new(GroupBox::new(NodeId(0), "Sharpen")), None, 0);
         cx.tree.set_flex(sharpen_box, FlexParams::flexible(1.0));
-        let sharpen_col = cx.tree.add_child(
-            sharpen_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            sharpen_box,
-            GroupBox::new(sharpen_col, "Sharpen")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-        cx.tree.add_child(
-            sharpen_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 2.0)
-                    .with_label("Amount")
-                    .with_value(0.8),
-            ),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            sharpen_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 5.0)
-                    .with_label("Radius")
-                    .with_value(1.2),
-            ),
-            None,
-            1,
-        );
+        let sharpen_col = cx.tree.add_child(sharpen_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, sharpen_box, GroupBox::new(sharpen_col, "Sharpen").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        cx.tree
+            .add_child(sharpen_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 2.0).with_label("Amount").with_value(0.8)), None, 0);
+        cx.tree
+            .add_child(sharpen_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 5.0).with_label("Radius").with_value(1.2)), None, 1);
         cx.tree.add_child(
             sharpen_col,
             Box::new(
@@ -1561,45 +1133,16 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        cx.tree.add_child(
-            sharpen_col,
-            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Edge-aware")),
-            None,
-            3,
-        );
+        cx.tree
+            .add_child(sharpen_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Edge-aware")), None, 3);
 
         // GroupBox: Watermark
-        let watermark_box = cx.tree.add_child(
-            wall_row2,
-            Box::new(GroupBox::new(NodeId(0), "Watermark")),
-            None,
-            1,
-        );
+        let watermark_box = cx.tree.add_child(wall_row2, Box::new(GroupBox::new(NodeId(0), "Watermark")), None, 1);
         cx.tree.set_flex(watermark_box, FlexParams::flexible(1.0));
-        let watermark_col = cx.tree.add_child(
-            watermark_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            watermark_box,
-            GroupBox::new(watermark_col, "Watermark")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-        let watermark_pos = cx.tree.add_child(
-            watermark_col,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            watermark_pos,
-            Box::new(Label::new("Position").with_size(11.0)),
-            None,
-            0,
-        );
+        let watermark_col = cx.tree.add_child(watermark_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, watermark_box, GroupBox::new(watermark_col, "Watermark").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let watermark_pos = cx.tree.add_child(watermark_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        cx.tree.add_child(watermark_pos, Box::new(Label::new("Position").with_size(11.0)), None, 0);
         cx.tree.add_child(
             watermark_pos,
             Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -1612,16 +1155,8 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.add_child(
-            watermark_col,
-            Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 1.0)
-                    .with_label("Opacity")
-                    .with_value(0.35),
-            ),
-            None,
-            1,
-        );
+        cx.tree
+            .add_child(watermark_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 1.0).with_label("Opacity").with_value(0.35)), None, 1);
         cx.tree.add_child(
             watermark_col,
             Box::new(
@@ -1635,54 +1170,19 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        cx.tree.add_child(
-            watermark_col,
-            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Tile")),
-            None,
-            3,
-        );
+        cx.tree
+            .add_child(watermark_col, Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Tile")), None, 3);
 
         // GroupBox: Output
-        let output_box = cx.tree.add_child(
-            wall_row2,
-            Box::new(GroupBox::new(NodeId(0), "Output")),
-            None,
-            2,
-        );
+        let output_box = cx.tree.add_child(wall_row2, Box::new(GroupBox::new(NodeId(0), "Output")), None, 2);
         cx.tree.set_flex(output_box, FlexParams::flexible(1.0));
-        let output_col = cx.tree.add_child(
-            output_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            output_box,
-            GroupBox::new(output_col, "Output")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-        let output_codec = cx.tree.add_child(
-            output_col,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
+        let output_col = cx.tree.add_child(output_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, output_box, GroupBox::new(output_col, "Output").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let output_codec = cx.tree.add_child(output_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        cx.tree.add_child(output_codec, Box::new(Label::new("Codec").with_size(11.0)), None, 0);
         cx.tree.add_child(
             output_codec,
-            Box::new(Label::new("Codec").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            output_codec,
-            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
-                "H.265".into(),
-                "H.264".into(),
-                "ProRes".into(),
-                "PNG".into(),
-                "EXR".into(),
-            ])),
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec!["H.265".into(), "H.264".into(), "ProRes".into(), "PNG".into(), "EXR".into()])),
             None,
             1,
         );
@@ -1699,42 +1199,14 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let output_container = cx.tree.add_child(
-            output_col,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            2,
-        );
-        cx.tree.add_child(
-            output_container,
-            Box::new(Label::new("Container").with_size(11.0)),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            output_container,
-            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
-                "mp4".into(),
-                "mov".into(),
-                "mkv".into(),
-            ])),
-            None,
-            1,
-        );
-        cx.tree.add_child(
-            output_col,
-            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Faststart")),
-            None,
-            3,
-        );
-        cx.tree.add_child(
-            output_col,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Strip metadata"),
-            ),
-            None,
-            4,
-        );
+        let output_container = cx.tree.add_child(output_col, Box::new(Flex::column().with_spacing(2.0)), None, 2);
+        cx.tree.add_child(output_container, Box::new(Label::new("Container").with_size(11.0)), None, 0);
+        cx.tree
+            .add_child(output_container, Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec!["mp4".into(), "mov".into(), "mkv".into()])), None, 1);
+        cx.tree
+            .add_child(output_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Faststart")), None, 3);
+        cx.tree
+            .add_child(output_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Strip metadata")), None, 4);
 
         // Close the center vertical split now that both panes exist.
         halcyon::replace_widget!(
@@ -1795,29 +1267,16 @@ impl ShowcaseScreen {
                 .trailing_min(360.0)
         );
 
-        cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 3);
+        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 3);
 
         // -- Console status strip (slot 4) — natural height --------
-        let status = cx.tree.add_child(
-            outer,
-            Box::new(
-                Flex::row()
-                    .with_spacing(16.0)
-                    .with_padding(EdgeInsets::all(6.0)),
-            ),
-            None,
-            4,
-        );
-        cx.tree
-            .add_child(status, Box::new(Label::new("0 objects")), None, 0);
-        cx.tree
-            .add_child(status, Box::new(Divider::vertical()), None, 1);
-        cx.tree
-            .add_child(status, Box::new(Label::new("Ready")), None, 2);
-        let status_spacer = cx
+        let status = cx
             .tree
-            .add_child(status, Box::new(FlexSpacer::new()), None, 3);
+            .add_child(outer, Box::new(Flex::row().with_spacing(16.0).with_padding(EdgeInsets::all(6.0))), None, 4);
+        cx.tree.add_child(status, Box::new(Label::new("0 objects")), None, 0);
+        cx.tree.add_child(status, Box::new(Divider::vertical()), None, 1);
+        cx.tree.add_child(status, Box::new(Label::new("Ready")), None, 2);
+        let status_spacer = cx.tree.add_child(status, Box::new(FlexSpacer::new()), None, 3);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
     }
 }

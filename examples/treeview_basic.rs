@@ -1,15 +1,21 @@
 //! Mount a TreeView showing the folders and files of a fictional project.
 //! Run with `cargo run --example treeview_basic`.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::widget::Widget;
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::prelude::{Flex, Label};
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
-use halcyon::widgets::tree_view::TreeView;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        layout::FlexParams,
+        widget::Widget,
+    },
+    engines::hierarchical::NodeMeta,
+    prelude::{Flex, Label},
+    widgets::{
+        scroll_area::ScrollArea,
+        tabular_view::column::{Column, ColumnId, ColumnModel},
+        tree_view::TreeView,
+    },
+};
 
 fn project_nodes() -> Vec<NodeMeta> {
     // Node IDs stay distinct from the parent indices in this preorder data.
@@ -25,30 +31,26 @@ fn project_nodes() -> Vec<NodeMeta> {
         (102, Some(0), 1, false, "README.md"),
     ]
     .into_iter()
-    .map(
-        |(node_id, parent_index, depth, has_children, label)| NodeMeta {
-            node_id,
-            parent_index,
-            depth,
-            has_children,
-            label: label.to_owned(),
-        },
-    )
+    .map(|(node_id, parent_index, depth, has_children, label)| NodeMeta {
+        node_id,
+        parent_index,
+        depth,
+        has_children,
+        label: label.to_owned(),
+    })
     .collect()
 }
 
 fn main() {
-    App::new(AppConfig::new("Halcyon - TreeView Basics").with_size(520.0, 360.0)).run(
-        ProjectTree {
-            placeholder: Label::new(""),
-            rebuild: true,
-        },
-    );
+    App::new(AppConfig::new("Halcyon - TreeView Basics").with_size(520.0, 360.0)).run(ProjectTree {
+        placeholder: Label::new(""),
+        rebuild:     true,
+    });
 }
 
 struct ProjectTree {
     placeholder: Label,
-    rebuild: bool,
+    rebuild:     bool,
 }
 
 impl Screen for ProjectTree {

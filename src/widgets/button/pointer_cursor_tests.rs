@@ -1,37 +1,40 @@
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 use web_time::Instant;
 
 use super::{Button, ButtonMaterialSelection};
-use crate::core::app::RetainedSceneTestHarness;
-use crate::core::event::{
-    CursorIcon, FusedInputEvent, InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode,
-    PointerButton, PointerButtonsState, PointerDevice, PointerId, WindowId,
+use crate::{
+    core::{
+        app::RetainedSceneTestHarness,
+        event::{
+            CursorIcon, FusedInputEvent, InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode, PointerButton, PointerButtonsState, PointerDevice, PointerId,
+            WindowId,
+        },
+        event_router::EventRouter,
+        icon::IconRegistry,
+        layout::Constraints,
+        math::{Point, Size},
+        theme::Theme,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::binding_registry::BindingRegistry,
+    widgets::{flex::Flex, label::Label, text_field::TextField},
 };
-use crate::core::event_router::EventRouter;
-use crate::core::icon::IconRegistry;
-use crate::core::layout::Constraints;
-use crate::core::math::{Point, Size};
-use crate::core::theme::Theme;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::binding_registry::BindingRegistry;
-use crate::widgets::{flex::Flex, label::Label, text_field::TextField};
 
 struct Fixture {
-    tree: WidgetTree,
-    root: NodeId,
-    text_button: NodeId,
+    tree:         WidgetTree,
+    root:         NodeId,
+    text_button:  NodeId,
     child_button: NodeId,
-    caption: NodeId,
+    caption:      NodeId,
     unconfigured: NodeId,
-    disabled: NodeId,
-    text_field: NodeId,
-    clicks: Rc<Cell<usize>>,
-    router: EventRouter,
-    domains: InteractionDomains,
-    text: FontManagerTextEngine,
-    bindings: BindingRegistry,
+    disabled:     NodeId,
+    text_field:   NodeId,
+    clicks:       Rc<Cell<usize>>,
+    router:       EventRouter,
+    domains:      InteractionDomains,
+    text:         FontManagerTextEngine,
+    bindings:     BindingRegistry,
 }
 
 impl Fixture {
@@ -43,34 +46,12 @@ impl Fixture {
             let clicks = clicks.clone();
             move || clicks.set(clicks.get() + 1)
         };
-        let text_button = tree.add_child(
-            root,
-            Box::new(
-                Button::with_text("Run")
-                    .with_pointer_cursor(true)
-                    .on_click(on_click.clone()),
-            ),
-            None,
-            0,
-        );
+        let text_button = tree.add_child(root, Box::new(Button::with_text("Run").with_pointer_cursor(true).on_click(on_click.clone())), None, 0);
         let child_button = tree.add_child(root, Box::new(Label::new("")), None, 1);
         let caption = tree.add_child(child_button, Box::new(Label::new("Caption")), None, 0);
-        crate::replace_widget!(
-            tree,
-            child_button,
-            Button::new(caption).with_pointer_cursor(true).on_click(on_click)
-        );
+        crate::replace_widget!(tree, child_button, Button::new(caption).with_pointer_cursor(true).on_click(on_click));
         let unconfigured = tree.add_child(root, Box::new(Button::with_text("Default")), None, 2);
-        let disabled = tree.add_child(
-            root,
-            Box::new(
-                Button::with_text("Disabled")
-                    .with_pointer_cursor(true)
-                    .with_enabled(false),
-            ),
-            None,
-            3,
-        );
+        let disabled = tree.add_child(root, Box::new(Button::with_text("Disabled").with_pointer_cursor(true).with_enabled(false)), None, 3);
         let text_field = tree.add_child(root, Box::new(TextField::new().with_text("Edit")), None, 4);
         let domains = InteractionDomains::new();
         let mut text = FontManagerTextEngine::new();
@@ -108,15 +89,8 @@ impl Fixture {
     }
 
     fn route(&mut self, event: FusedInputEvent) -> Option<CursorIcon> {
-        self.router.route_input_event(
-            &mut self.tree,
-            event,
-            Some(self.root),
-            &mut self.text,
-            None,
-            self.domains.primary_state_mut(),
-            &mut self.bindings,
-        );
+        self.router
+            .route_input_event(&mut self.tree, event, Some(self.root), &mut self.text, None, self.domains.primary_state_mut(), &mut self.bindings);
         self.router.take_requested_cursor()
     }
 
@@ -127,10 +101,7 @@ impl Fixture {
             pos,
             delta: (1.0, 0.0),
             device: PointerDevice::Mouse,
-            buttons: PointerButtonsState {
-                primary,
-                ..Default::default()
-            },
+            buttons: PointerButtonsState { primary, ..Default::default() },
         })
     }
 
@@ -159,10 +130,7 @@ impl Fixture {
 #[test]
 fn button_pointer_cursor_routes_text_and_child_caption() {
     let mut f = Fixture::new();
-    for (node, point) in [
-        (f.text_button, f.center(f.text_button)),
-        (f.child_button, f.center(f.caption)),
-    ] {
+    for (node, point) in [(f.text_button, f.center(f.text_button)), (f.child_button, f.center(f.caption))] {
         assert_eq!(f.move_to(point, false), Some(CursorIcon::Pointer));
         assert_eq!(f.move_to(Point::new(point.x + 1.0, point.y), false), Some(CursorIcon::Pointer));
         assert_eq!(f.down(point, PointerButton::Secondary, 1), Some(CursorIcon::Pointer));
@@ -211,40 +179,52 @@ fn button_pointer_cursor_respects_availability_and_input_type() {
     assert_eq!(f.up(point), Some(CursorIcon::Pointer));
     assert_eq!(f.clicks.get(), 1);
     assert_eq!(f.domains.primary_state().focus_manager.focused(), f.tree.widget_id_for_node(f.text_button));
-    assert_eq!(f.route(FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Space,
-        physical_key: PhysicalKeyCode::Space,
-        reservation: None,
-        modifiers: Modifiers::default(),
-        repeat: false,
-    }), None);
-    assert_eq!(f.route(FusedInputEvent::KeyUp {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Space,
-        physical_key: PhysicalKeyCode::Space,
-        reservation: None,
-        modifiers: Modifiers::default(),
-    }), None);
+    assert_eq!(
+        f.route(FusedInputEvent::KeyDown {
+            window_id:    WindowId::PRIMARY,
+            time:         Instant::now(),
+            key_code:     KeyCode::Space,
+            physical_key: PhysicalKeyCode::Space,
+            reservation:  None,
+            modifiers:    Modifiers::default(),
+            repeat:       false,
+        }),
+        None
+    );
+    assert_eq!(
+        f.route(FusedInputEvent::KeyUp {
+            window_id:    WindowId::PRIMARY,
+            time:         Instant::now(),
+            key_code:     KeyCode::Space,
+            physical_key: PhysicalKeyCode::Space,
+            reservation:  None,
+            modifiers:    Modifiers::default(),
+        }),
+        None
+    );
 
     let before_touch = f.clicks.get();
     let touch = PointerId(7);
-    assert_eq!(f.route(FusedInputEvent::TouchDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pointer_id: touch,
-        pos: point,
-        button: PointerButton::Primary,
-        click_count: 1,
-    }), None);
-    assert_eq!(f.route(FusedInputEvent::TouchUp {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pointer_id: touch,
-        pos: point,
-        button: PointerButton::Primary,
-    }), None);
+    assert_eq!(
+        f.route(FusedInputEvent::TouchDown {
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pointer_id:  touch,
+            pos:         point,
+            button:      PointerButton::Primary,
+            click_count: 1,
+        }),
+        None
+    );
+    assert_eq!(
+        f.route(FusedInputEvent::TouchUp {
+            window_id:  WindowId::PRIMARY,
+            time:       Instant::now(),
+            pointer_id: touch,
+            pos:        point,
+            button:     PointerButton::Primary,
+        }),
+        None
+    );
     assert_eq!(f.clicks.get(), before_touch + 1, "the routed touch still activates");
 }

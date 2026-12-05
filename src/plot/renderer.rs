@@ -3,35 +3,38 @@
 // Phase 3: PlotRenderPool. Renderer is wrapped in Arc<Mutex> and shared
 // with a pool of worker threads. Generation counters skip stale jobs.
 
-use super::AxisKind;
-use super::color_scheme::PlotColorScheme;
-use crate::plot::grid;
-use crate::plot::price_level::PriceLevel;
-use crate::plot::series::candle::{Uniforms, Vertex as OverlayVertex};
-use crate::plot::series::circle::CIRCLE_SHADER;
-use crate::plot::series::circle::CircleVertex;
-use crate::plot::series::{PhysicalRect, Series};
-use crate::plot::transform::Transform;
-use crate::plot::view_state::ViewState;
-use crate::renderer::custom_render_pass::{
-    CustomRenderPass, CustomRenderPassError, CustomRenderPassResult,
-    PhysicalRect as RenderPhysicalRect,
+use super::{AxisKind, color_scheme::PlotColorScheme};
+use crate::{
+    plot::{
+        grid,
+        price_level::PriceLevel,
+        series::{
+            PhysicalRect, Series,
+            candle::{Uniforms, Vertex as OverlayVertex},
+            circle::{CIRCLE_SHADER, CircleVertex},
+        },
+        transform::Transform,
+        view_state::ViewState,
+    },
+    renderer::{
+        custom_render_pass::{CustomRenderPass, CustomRenderPassError, CustomRenderPassResult, PhysicalRect as RenderPhysicalRect},
+        wgpu_renderer::GpuResources,
+    },
 };
-use crate::renderer::wgpu_renderer::GpuResources;
 use wgpu::util::DeviceExt;
 
 /// Snapshot of Plot state needed to produce one frame.
 /// No references to Plot, no Arc, no Widget state.
 pub(crate) struct RenderParams {
-    pub view_state: ViewState,
+    pub view_state:    ViewState,
     /// Exact nominated tag carried back with the completed frame.
     pub reference_tag: Option<PriceLevel>,
-    pub x_axis_kind: AxisKind,
-    pub y_axis_kind: AxisKind,
-    pub scale_factor: f32,
+    pub x_axis_kind:   AxisKind,
+    pub y_axis_kind:   AxisKind,
+    pub scale_factor:  f32,
 
     /// Local crosshair position in logical pixels. None = hidden.
-    pub crosshair_pos: Option<(f32, f32)>,
+    pub crosshair_pos:        Option<(f32, f32)>,
     /// True if local crosshair should be suppressed (another Plot owns probe).
     pub crosshair_suppressed: bool,
 
@@ -80,28 +83,28 @@ pub(crate) struct PlotRenderer {
     gpu: GpuResources,
 
     // Offscreen texture lifecycle
-    render_pass: Option<CustomRenderPass>,
-    pub(crate) texture_width: u32,
+    render_pass:               Option<CustomRenderPass>,
+    pub(crate) texture_width:  u32,
     pub(crate) texture_height: u32,
 
     // Overlay pipeline (crosshair, grid, selection, box selection)
-    overlay_pipeline: wgpu::RenderPipeline,
+    overlay_pipeline:       wgpu::RenderPipeline,
     overlay_uniform_buffer: wgpu::Buffer,
-    overlay_bind_group: wgpu::BindGroup,
+    overlay_bind_group:     wgpu::BindGroup,
 
     // Reusable vertex buffer for overlays (crosshair, etc.)
     overlay_buffer: Option<wgpu::Buffer>,
 
     // Circle marker pipeline (SDF shader, same as CircleSeries)
-    circle_pipeline: wgpu::RenderPipeline,
+    circle_pipeline:       wgpu::RenderPipeline,
     circle_uniform_buffer: wgpu::Buffer,
-    circle_bind_group: wgpu::BindGroup,
+    circle_bind_group:     wgpu::BindGroup,
 
     // Data series
-    series: Vec<Box<dyn Series>>,
-    series_generation: u64,
+    series:                 Vec<Box<dyn Series>>,
+    series_generation:      u64,
     series_data_generation: u64,
-    presentation_pending: bool,
+    presentation_pending:   bool,
 
     // Generation counter for stale-job skipping
     last_rendered_gen: u64,
@@ -109,23 +112,11 @@ pub(crate) struct PlotRenderer {
 
 impl PlotRenderer {
     /// Create a new PlotRenderer with initialized GPU resources.
-    pub(crate) fn new(
-        gpu: GpuResources,
-        width: u32,
-        height: u32,
-        series: Vec<Box<dyn Series>>,
-        texture_id: u64,
-    ) -> CustomRenderPassResult<Self> {
+    pub(crate) fn new(gpu: GpuResources, width: u32, height: u32, series: Vec<Box<dyn Series>>, texture_id: u64) -> CustomRenderPassResult<Self> {
         Self::new_with_publication(gpu, width, height, series, texture_id, true)
     }
 
-    pub(crate) fn new_unpublished(
-        gpu: GpuResources,
-        width: u32,
-        height: u32,
-        series: Vec<Box<dyn Series>>,
-        texture_id: u64,
-    ) -> CustomRenderPassResult<Self> {
+    pub(crate) fn new_unpublished(gpu: GpuResources, width: u32, height: u32, series: Vec<Box<dyn Series>>, texture_id: u64) -> CustomRenderPassResult<Self> {
         Self::new_with_publication(gpu, width, height, series, texture_id, false)
     }
 
@@ -148,172 +139,152 @@ impl PlotRenderer {
         }
 
         // Overlay pipeline
-        let overlay_shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Plot Overlay Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::plot::series::candle::OVERLAY_SHADER.into(),
-                ),
-            });
+        let overlay_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label:  Some("Plot Overlay Shader"),
+            source: wgpu::ShaderSource::Wgsl(crate::plot::series::candle::OVERLAY_SHADER.into()),
+        });
 
         let uniform_data = [width as f32, height as f32];
-        let overlay_uniform_buffer =
-            gpu.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Plot Overlay Uniforms"),
-                    contents: bytemuck::cast_slice(&uniform_data),
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                });
+        let overlay_uniform_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label:    Some("Plot Overlay Uniforms"),
+            contents: bytemuck::cast_slice(&uniform_data),
+            usage:    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
 
-        let bgl = gpu
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Plot Overlay BGL"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
+        let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label:   Some("Plot Overlay BGL"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding:    0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty:         wgpu::BindingType::Buffer {
+                    ty:                 wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size:   None,
+                },
+                count:      None,
+            }],
+        });
 
         let overlay_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Plot Overlay BG"),
-            layout: &bgl,
+            label:   Some("Plot Overlay BG"),
+            layout:  &bgl,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: overlay_uniform_buffer.as_entire_binding(),
             }],
         });
 
-        let pipeline_layout = gpu
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Plot Overlay Pipeline Layout"),
-                bind_group_layouts: &[Some(&bgl)],
-                immediate_size: 0,
-            });
+        let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label:              Some("Plot Overlay Pipeline Layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size:     0,
+        });
 
-        let overlay_pipeline = gpu
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Plot Overlay Pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &overlay_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(OverlayVertex::desc())],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &overlay_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: gpu.format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let overlay_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label:          Some("Plot Overlay Pipeline"),
+            layout:         Some(&pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &overlay_shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(OverlayVertex::desc())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment:       Some(wgpu::FragmentState {
+                module:              &overlay_shader,
+                entry_point:         Some("fs_main"),
+                targets:             &[Some(wgpu::ColorTargetState {
+                    format:     gpu.format,
+                    blend:      Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive:      wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache:          None,
+        });
 
         // Circle marker pipeline (SDF shader, same as CircleSeries)
         let circle_uniform_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Plot Circle Marker Uniform Buffer"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            label:              Some("Plot Circle Marker Uniform Buffer"),
+            size:               std::mem::size_of::<Uniforms>() as u64,
+            usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        let circle_bind_group_layout =
-            gpu.device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("Plot Circle Marker Bind Group Layout"),
-                    entries: &[wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    }],
-                });
+        let circle_bind_group_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label:   Some("Plot Circle Marker Bind Group Layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding:    0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty:         wgpu::BindingType::Buffer {
+                    ty:                 wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size:   None,
+                },
+                count:      None,
+            }],
+        });
 
         let circle_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Plot Circle Marker Bind Group"),
-            layout: &circle_bind_group_layout,
+            label:   Some("Plot Circle Marker Bind Group"),
+            layout:  &circle_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: circle_uniform_buffer.as_entire_binding(),
             }],
         });
 
-        let circle_pipeline_layout =
-            gpu.device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Plot Circle Marker Pipeline Layout"),
-                    bind_group_layouts: &[Some(&circle_bind_group_layout)],
-                    immediate_size: 0,
-                });
+        let circle_pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label:              Some("Plot Circle Marker Pipeline Layout"),
+            bind_group_layouts: &[Some(&circle_bind_group_layout)],
+            immediate_size:     0,
+        });
 
-        let circle_shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Plot Circle Marker Shader"),
-                source: wgpu::ShaderSource::Wgsl(CIRCLE_SHADER.into()),
-            });
+        let circle_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label:  Some("Plot Circle Marker Shader"),
+            source: wgpu::ShaderSource::Wgsl(CIRCLE_SHADER.into()),
+        });
 
-        let circle_pipeline = gpu
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Plot Circle Marker Pipeline"),
-                layout: Some(&circle_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &circle_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(CircleVertex::desc())],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &circle_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: gpu.format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    unclipped_depth: false,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let circle_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label:          Some("Plot Circle Marker Pipeline"),
+            layout:         Some(&circle_pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &circle_shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(CircleVertex::desc())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment:       Some(wgpu::FragmentState {
+                module:              &circle_shader,
+                entry_point:         Some("fs_main"),
+                targets:             &[Some(wgpu::ColorTargetState {
+                    format:     gpu.format,
+                    blend:      Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive:      wgpu::PrimitiveState {
+                topology:           wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face:         wgpu::FrontFace::Ccw,
+                cull_mode:          None,
+                unclipped_depth:    false,
+                polygon_mode:       wgpu::PolygonMode::Fill,
+                conservative:       false,
+            },
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache:          None,
+        });
 
         let renderer = Self {
             gpu,
@@ -349,11 +320,7 @@ impl PlotRenderer {
         Ok(())
     }
 
-    pub(crate) fn resize_unpublished(
-        &mut self,
-        width: u32,
-        height: u32,
-    ) -> CustomRenderPassResult<()> {
+    pub(crate) fn resize_unpublished(&mut self, width: u32, height: u32) -> CustomRenderPassResult<()> {
         if let Some(render_pass) = self.render_pass.as_mut() {
             render_pass.resize_unpublished(RenderPhysicalRect::new(0, 0, width, height))?;
         }
@@ -363,17 +330,8 @@ impl PlotRenderer {
         Ok(())
     }
 
-    pub(crate) fn retarget_unpublished(
-        &mut self,
-        texture_id: u64,
-        width: u32,
-        height: u32,
-    ) -> CustomRenderPassResult<()> {
-        let replacement = CustomRenderPass::new_unpublished(
-            texture_id,
-            self.gpu.clone(),
-            RenderPhysicalRect::new(0, 0, width, height),
-        )?;
+    pub(crate) fn retarget_unpublished(&mut self, texture_id: u64, width: u32, height: u32) -> CustomRenderPassResult<()> {
+        let replacement = CustomRenderPass::new_unpublished(texture_id, self.gpu.clone(), RenderPhysicalRect::new(0, 0, width, height))?;
         if let Some(previous) = self.render_pass.replace(replacement) {
             previous.destroy_deferred()?;
         }
@@ -398,11 +356,9 @@ impl PlotRenderer {
 
         // Update overlay uniforms
         let uniform_data = [width as f32, height as f32];
-        self.gpu.queue.write_buffer(
-            &self.overlay_uniform_buffer,
-            0,
-            bytemuck::cast_slice(&uniform_data),
-        );
+        self.gpu
+            .queue
+            .write_buffer(&self.overlay_uniform_buffer, 0, bytemuck::cast_slice(&uniform_data));
     }
 
     /// Render one frame to the offscreen texture.
@@ -412,9 +368,9 @@ impl PlotRenderer {
         }
 
         let viewport = PhysicalRect {
-            x: 0,
-            y: 0,
-            width: self.texture_width,
+            x:      0,
+            y:      0,
+            width:  self.texture_width,
             height: self.texture_height,
         };
 
@@ -435,9 +391,7 @@ impl PlotRenderer {
         }
 
         // Collect visible indices sorted by z_order
-        let mut order: Vec<usize> = (0..self.series.len())
-            .filter(|i| !params.hidden_series.contains(i))
-            .collect();
+        let mut order: Vec<usize> = (0..self.series.len()).filter(|i| !params.hidden_series.contains(i)).collect();
         order.sort_by_key(|&i| self.series[i].z_order());
 
         let sf = params.scale_factor;
@@ -512,23 +466,17 @@ impl PlotRenderer {
                         self.gpu.queue.write_buffer(buf, 0, ch_data);
                     }
                     _ => {
-                        self.overlay_buffer = Some(self.gpu.device.create_buffer_init(
-                            &wgpu::util::BufferInitDescriptor {
-                                label: Some("Plot Overlay Buffer"),
-                                contents: ch_data,
-                                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                            },
-                        ));
+                        self.overlay_buffer = Some(self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label:    Some("Plot Overlay Buffer"),
+                            contents: ch_data,
+                            usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        }));
                     }
                 }
 
                 // Update overlay uniforms
                 let data = [w, h];
-                self.gpu.queue.write_buffer(
-                    &self.overlay_uniform_buffer,
-                    0,
-                    bytemuck::cast_slice(&data),
-                );
+                self.gpu.queue.write_buffer(&self.overlay_uniform_buffer, 0, bytemuck::cast_slice(&data));
 
                 12u32
             } else {
@@ -573,13 +521,11 @@ impl PlotRenderer {
 
             let data = bytemuck::cast_slice(&verts);
             Some((
-                self.gpu
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Plot Synced Crosshair"),
-                        contents: data,
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
+                self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Plot Synced Crosshair"),
+                    contents: data,
+                    usage:    wgpu::BufferUsages::VERTEX,
+                }),
                 6u32,
             ))
         } else {
@@ -705,13 +651,11 @@ impl PlotRenderer {
 
             let data = bytemuck::cast_slice(&verts);
             Some((
-                self.gpu
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Plot Box Selection Buffer"),
-                        contents: data,
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
+                self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Plot Box Selection Buffer"),
+                    contents: data,
+                    usage:    wgpu::BufferUsages::VERTEX,
+                }),
                 24u32,
             ))
         } else {
@@ -723,38 +667,33 @@ impl PlotRenderer {
             let mut verts: Vec<OverlayVertex> = Vec::new();
 
             for &rect in &params.selection_rects {
-                let (x1, y1, x2, y2) = (
-                    rect[0].round(),
-                    rect[1].round(),
-                    rect[2].round(),
-                    rect[3].round(),
-                );
+                let (x1, y1, x2, y2) = (rect[0].round(), rect[1].round(), rect[2].round(), rect[3].round());
 
                 // Semi-transparent fill wash
                 let fill_color = params.color_scheme.selection_fill.to_array();
                 verts.push(OverlayVertex {
                     position: [x1, y1],
-                    color: fill_color,
+                    color:    fill_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1],
-                    color: fill_color,
+                    color:    fill_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y2],
-                    color: fill_color,
+                    color:    fill_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y2],
-                    color: fill_color,
+                    color:    fill_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1],
-                    color: fill_color,
+                    color:    fill_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y2],
-                    color: fill_color,
+                    color:    fill_color,
                 });
 
                 // Thin bright border (1px)
@@ -763,115 +702,113 @@ impl PlotRenderer {
                 // Top
                 verts.push(OverlayVertex {
                     position: [x1, y1],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 // Bottom
                 verts.push(OverlayVertex {
                     position: [x1, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y2],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y2],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y2],
-                    color: border_color,
+                    color:    border_color,
                 });
                 // Left
                 verts.push(OverlayVertex {
                     position: [x1, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1 + bw, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1 + bw, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x1 + bw, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 // Right
                 verts.push(OverlayVertex {
                     position: [x2 - bw, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2 - bw, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2 - bw, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y1 + bw],
-                    color: border_color,
+                    color:    border_color,
                 });
                 verts.push(OverlayVertex {
                     position: [x2, y2 - bw],
-                    color: border_color,
+                    color:    border_color,
                 });
             }
 
             if !verts.is_empty() {
                 let data = bytemuck::cast_slice(&verts);
                 Some((
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Plot Selection Highlight"),
-                            contents: data,
-                            usage: wgpu::BufferUsages::VERTEX,
-                        }),
+                    self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label:    Some("Plot Selection Highlight"),
+                        contents: data,
+                        usage:    wgpu::BufferUsages::VERTEX,
+                    }),
                     verts.len() as u32,
                 ))
             } else {
@@ -883,24 +820,15 @@ impl PlotRenderer {
 
         // Grid lines
         let grid_buffer = {
-            let grid_verts = grid::build_grid_vertices(
-                &transform,
-                w,
-                h,
-                6,
-                4,
-                params.color_scheme.grid.to_array(),
-            );
+            let grid_verts = grid::build_grid_vertices(&transform, w, h, 6, 4, params.color_scheme.grid.to_array());
             if !grid_verts.is_empty() {
                 let data = bytemuck::cast_slice(&grid_verts);
                 Some((
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Plot Grid Buffer"),
-                            contents: data,
-                            usage: wgpu::BufferUsages::VERTEX,
-                        }),
+                    self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label:    Some("Plot Grid Buffer"),
+                        contents: data,
+                        usage:    wgpu::BufferUsages::VERTEX,
+                    }),
                     grid_verts.len() as u32,
                 ))
             } else {
@@ -909,22 +837,19 @@ impl PlotRenderer {
         };
 
         // Render pass
-        let render_pass = self
-            .render_pass
-            .as_ref()
-            .ok_or(CustomRenderPassError::Destroyed)?;
+        let render_pass = self.render_pass.as_ref().ok_or(CustomRenderPassError::Destroyed)?;
         let mut frame = render_pass.begin_frame(Some("Plot Encoder"))?;
 
         {
             let (encoder, view) = frame.encoder_and_view();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Plot Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    depth_slice: None,
-                    view: &view,
+                label:                    Some("Plot Render Pass"),
+                color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice:    None,
+                    view:           &view,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear({
+                    ops:            wgpu::Operations {
+                        load:  wgpu::LoadOp::Clear({
                             let bg = params.color_scheme.background;
                             wgpu::Color {
                                 r: bg.r as f64,
@@ -937,9 +862,9 @@ impl PlotRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                multiview_mask: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
+                multiview_mask:           None,
+                occlusion_query_set:      None,
+                timestamp_writes:         None,
             });
 
             // Draw grid lines behind data
@@ -965,14 +890,11 @@ impl PlotRenderer {
 
             // Price level lines + tag backgrounds
             if !params.level_vertices.is_empty() {
-                let level_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Price Level Buffer"),
-                            contents: bytemuck::cast_slice(&params.level_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                let level_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Price Level Buffer"),
+                    contents: bytemuck::cast_slice(&params.level_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, level_buffer.slice(..));
@@ -981,14 +903,11 @@ impl PlotRenderer {
 
             // Line markers (overlay pipeline — rotated quads + arrowheads)
             if !params.line_vertices.is_empty() {
-                let line_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Line Marker Buffer"),
-                            contents: bytemuck::cast_slice(&params.line_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                let line_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Line Marker Buffer"),
+                    contents: bytemuck::cast_slice(&params.line_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, line_buffer.slice(..));
@@ -997,14 +916,11 @@ impl PlotRenderer {
 
             // Bezier curve markers (overlay pipeline)
             if !params.bezier_vertices.is_empty() {
-                let bezier_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Bezier Marker Buffer"),
-                            contents: bytemuck::cast_slice(&params.bezier_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                let bezier_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Bezier Marker Buffer"),
+                    contents: bytemuck::cast_slice(&params.bezier_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, bezier_buffer.slice(..));
@@ -1013,14 +929,11 @@ impl PlotRenderer {
 
             // Styled path markers (overlay pipeline)
             if !params.styled_path_vertices.is_empty() {
-                let sp_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Styled Path Buffer"),
-                            contents: bytemuck::cast_slice(&params.styled_path_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                let sp_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Styled Path Buffer"),
+                    contents: bytemuck::cast_slice(&params.styled_path_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, sp_buffer.slice(..));
@@ -1029,14 +942,11 @@ impl PlotRenderer {
 
             // Path markers (overlay pipeline)
             if !params.path_vertices.is_empty() {
-                let path_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Path Marker Buffer"),
-                            contents: bytemuck::cast_slice(&params.path_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                let path_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Path Marker Buffer"),
+                    contents: bytemuck::cast_slice(&params.path_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, path_buffer.slice(..));
@@ -1048,19 +958,14 @@ impl PlotRenderer {
                 let circle_uniforms = Uniforms {
                     viewport_size: [viewport.width as f32, viewport.height as f32],
                 };
-                self.gpu.queue.write_buffer(
-                    &self.circle_uniform_buffer,
-                    0,
-                    bytemuck::cast_slice(&[circle_uniforms]),
-                );
-                let circle_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Circle Marker Buffer"),
-                            contents: bytemuck::cast_slice(&params.circle_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                self.gpu
+                    .queue
+                    .write_buffer(&self.circle_uniform_buffer, 0, bytemuck::cast_slice(&[circle_uniforms]));
+                let circle_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Circle Marker Buffer"),
+                    contents: bytemuck::cast_slice(&params.circle_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.circle_pipeline);
                 pass.set_bind_group(0, &self.circle_bind_group, &[]);
                 pass.set_vertex_buffer(0, circle_buffer.slice(..));
@@ -1069,14 +974,11 @@ impl PlotRenderer {
 
             // Tool overlay (measurement lines, guides, etc.)
             if !params.tool_overlay_vertices.is_empty() {
-                let tool_buffer =
-                    self.gpu
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Tool Overlay Buffer"),
-                            contents: bytemuck::cast_slice(&params.tool_overlay_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                let tool_buffer = self.gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("Tool Overlay Buffer"),
+                    contents: bytemuck::cast_slice(&params.tool_overlay_vertices),
+                    usage:    wgpu::BufferUsages::VERTEX,
+                });
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, tool_buffer.slice(..));

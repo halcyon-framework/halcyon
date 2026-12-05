@@ -1,13 +1,14 @@
 use super::*;
-use crate::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
-use crate::core::layout::LayoutResult;
-use crate::core::layout::{Alignment, Justification};
-use crate::core::paint::{ModalPaintBand, PaintSink};
-use crate::core::widget::{LayoutContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::{
-    button::Button, label::Label, panel::Panel, screen_host::ScreenHost, text_field::TextField,
+use crate::{
+    core::{
+        app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext},
+        layout::{Alignment, Justification, LayoutResult},
+        paint::{ModalPaintBand, PaintSink},
+        widget::{LayoutContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::{button::Button, label::Label, panel::Panel, screen_host::ScreenHost, text_field::TextField},
 };
 
 struct Rows([RowId; 4]);
@@ -22,10 +23,7 @@ impl DataSource for Rows {
         UniverseMode::Snapshot
     }
     fn read_cell(&self, row: RowId, _: ColumnId) -> ValueState<CellValue> {
-        ValueState::Ready(CellValue::String(format!(
-            "Base row {} must stay below modal",
-            row.raw()
-        )))
+        ValueState::Ready(CellValue::String(format!("Base row {} must stay below modal", row.raw())))
     }
     fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
         Default::default()
@@ -55,37 +53,20 @@ impl Widget for BaseOverlay {
         LayoutResult::fit(Size::new(1.0, 1.0))
     }
     fn paint(&self, _: &mut crate::core::widget::PaintContext, _: RectF, _: &[NodeId]) {}
-    fn paint_overlay(
-        &self,
-        cx: &mut crate::core::widget::PaintContext,
-        _: RectF,
-        _: crate::utils::id::TreeWidgetId,
-    ) {
+    fn paint_overlay(&self, cx: &mut crate::core::widget::PaintContext, _: RectF, _: crate::utils::id::TreeWidgetId) {
         use crate::core::paint::Color;
-        cx.scene.push_rect(
-            RectF::new(15.0, 20.0, 290.0, 160.0),
-            Color::from_srgb(0.8, 0.0, 0.0, 1.0),
-            4000,
-            None,
-        );
-        cx.scene.push_image(
-            RectF::new(20.0, 25.0, 260.0, 150.0),
-            359_260,
-            RectF::new(0.0, 0.0, 1.0, 1.0),
-            Color::WHITE,
-            4001,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(15.0, 20.0, 290.0, 160.0), Color::from_srgb(0.8, 0.0, 0.0, 1.0), 4000, None);
+        cx.scene
+            .push_image(RectF::new(20.0, 25.0, 260.0, 150.0), 359_260, RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 4001, None);
         let mut path = Path::new();
         path.move_to(25.0, 25.0);
         path.line_to(280.0, 25.0);
         path.line_to(280.0, 170.0);
         path.close();
-        cx.scene
-            .push_path(path, Color::from_srgb(0.8, 0.0, 0.0, 1.0), 4002, None);
+        cx.scene.push_path(path, Color::from_srgb(0.8, 0.0, 0.0, 1.0), 4002, None);
         let run = cx.text_engine.shape("HIGH BASE OVERLAY", 24.0);
-        cx.text_engine
-            .draw(&run, 45.0, 80.0, Color::WHITE, 4003, cx.scene);
+        cx.text_engine.draw(&run, 45.0, 80.0, Color::WHITE, 4003, cx.scene);
     }
     fn handle_event(&mut self, _: &mut EventContext, _: &Event, _: EventPhase) -> bool {
         false
@@ -118,14 +99,7 @@ impl Screen for Base {
             .downcast_mut::<ScrollArea>()
             .unwrap()
             .wire_content(body);
-        cx.tree.add_child(
-            root,
-            Box::new(BaseOverlay {
-                id: WidgetInternalId::new(),
-            }),
-            None,
-            0,
-        );
+        cx.tree.add_child(root, Box::new(BaseOverlay { id: WidgetInternalId::new() }), None, 0);
         &mut self.placeholder
     }
     fn handle_input(&mut self, _: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
@@ -135,39 +109,23 @@ impl Screen for Base {
 
 struct OrdinaryModal {
     placeholder: Label,
-    roots: Rc<Cell<Option<[NodeId; 3]>>>,
+    roots:       Rc<Cell<Option<[NodeId; 3]>>>,
 }
 impl Screen for OrdinaryModal {
     fn take_rebuild_flag(&mut self) -> bool {
         false
     }
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let root = cx.mount_child(Box::new(
-            Flex::column()
-                .with_align_items(Alignment::Center)
-                .with_justify_content(Justification::Center),
-        ));
+        let root = cx.mount_child(Box::new(Flex::column().with_align_items(Alignment::Center).with_justify_content(Justification::Center)));
         let panel = cx.tree.add_child(root, Box::new(Label::new("")), None, 0);
         cx.tree.set_flex(panel, FlexParams::fixed(250.0));
-        let body = cx
+        let body = cx.tree.add_child(panel, Box::new(Flex::column().with_spacing(6.0)), None, 0);
+        cx.tree.add_child(body, Box::new(Label::new("New item")), None, 0);
+        let field = cx.tree.add_child(body, Box::new(TextField::new().with_text("Ordinary text")), None, 0);
+        let choice = cx
             .tree
-            .add_child(panel, Box::new(Flex::column().with_spacing(6.0)), None, 0);
-        cx.tree
-            .add_child(body, Box::new(Label::new("New item")), None, 0);
-        let field = cx.tree.add_child(
-            body,
-            Box::new(TextField::new().with_text("Ordinary text")),
-            None,
-            0,
-        );
-        let choice = cx.tree.add_child(
-            body,
-            Box::new(ComboBox::simple(vec!["First".into(), "Second".into()])),
-            None,
-            0,
-        );
-        cx.tree
-            .add_child(body, Box::new(Button::with_text("Create")), None, 0);
+            .add_child(body, Box::new(ComboBox::simple(vec!["First".into(), "Second".into()])), None, 0);
+        cx.tree.add_child(body, Box::new(Button::with_text("Create")), None, 0);
         cx.tree.replace_widget_only(
             panel,
             Box::new(
@@ -200,44 +158,26 @@ fn assert_same_pixels(expected: &[u8], actual: &[u8], scale: f32, subject: &str)
             .unwrap_or(expected.len().min(actual.len()));
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/qualification/modal-pixel-difference")
-            .join(format!(
-                "{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+            .join(format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("expected.rgba"), expected).unwrap();
         std::fs::write(dir.join("actual.rgba"), actual).unwrap();
-        panic!(
-            "{subject} at DPR {scale}: first byte {first}, lengths {}/{}, actual GPU readbacks {}",
-            expected.len(),
-            actual.len(),
-            dir.display()
-        );
+        panic!("{subject} at DPR {scale}: first byte {first}, lengths {}/{}, actual GPU readbacks {}", expected.len(), actual.len(), dir.display());
     }
 }
 
 #[test]
 fn app_root_modal_composition_mixed_pipeline_schedule_and_metal_1x_2x() {
     for scale in [1.0, 2.0] {
-        let (mut renderer, compositor, surface) =
-            setup_with_size_and_scale(320, 220, scale).expect("actual GPU required");
-        assert_eq!(
-            renderer.gpu_resources().adapter.get_info().backend,
-            wgpu::Backend::Metal
-        );
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(320, 220, scale).expect("actual GPU required");
+        assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
         renderer.register_image_rgba8_srgb(359_260, 1, 1, &[210, 0, 0, 255]);
         let theme = Theme::light();
         let icons = builtin_registry();
         let mut tree = WidgetTree::new();
         let host = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let mut app = AppRoot::new(AppContext::new(theme.clone()), host);
-        app.push_screen(Box::new(Base {
-            placeholder: Label::new(""),
-        }));
+        app.push_screen(Box::new(Base { placeholder: Label::new("") }));
         app.rebuild_active_view(&mut tree);
         let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
         let mut text = FontManagerTextEngine::new_with_system_ui();
@@ -246,67 +186,32 @@ fn app_root_modal_composition_mixed_pipeline_schedule_and_metal_1x_2x() {
         let roots = Rc::new(Cell::new(None));
         app.open_modal(Box::new(OrdinaryModal {
             placeholder: Label::new(""),
-            roots: roots.clone(),
+            roots:       roots.clone(),
         }));
         app.rebuild_active_view(&mut tree);
         let frame = frames.frame(&mut tree, host, constraints, &theme, &mut text, &icons);
         let [panel, field, choice] = roots.get().unwrap();
-        assert_eq!(
-            app.overlay_root.top().unwrap().mounted_node,
-            app.active_modal_input_root_node()
-        );
+        assert_eq!(app.overlay_root.top().unwrap().mounted_node, app.active_modal_input_root_node());
         for id in [panel, field, choice] {
-            assert_eq!(
-                tree.modal_band(tree.widget_id_for_node(id).unwrap()),
-                Some(ModalPaintBand::Modal(0))
-            );
+            assert_eq!(tree.modal_band(tree.widget_id_for_node(id).unwrap()), Some(ModalPaintBand::Modal(0)));
         }
         let render = |renderer: &mut WgpuRenderer, scene: SceneGraph| {
             let plan = DrawPlanBuilder::new()
-                .build_multi(
-                    &HashMap::from([(surface, scene)]),
-                    compositor.snapshot_multi(),
-                    &mut MeshCache::new(),
-                    |_| scale,
-                    0,
-                )
+                .build_multi(&HashMap::from([(surface, scene)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
                 .unwrap();
-            let compiled = renderer
-                .compile_multi(&plan)
-                .unwrap()
-                .expect_ready("modal Compile");
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("modal Compile");
             let data = compiled.surface_compiled_data(surface).unwrap();
-            assert!(
-                data.draw_commands
-                    .windows(2)
-                    .all(|pair| pair[0].order() <= pair[1].order())
-            );
-            if data
-                .draw_commands
-                .iter()
-                .any(|c| c.order().modal_band().is_some())
-            {
-                assert!(
-                    data.draw_commands[..data.draw_ranges.main.end]
-                        .iter()
-                        .all(SurfaceDrawCommand::in_main_underlay)
-                );
-                let base_overlay = data
-                    .draw_commands
-                    .iter()
-                    .position(|c| c.z_index() == 4003)
-                    .unwrap();
+            assert!(data.draw_commands.windows(2).all(|pair| pair[0].order() <= pair[1].order()));
+            if data.draw_commands.iter().any(|c| c.order().modal_band().is_some()) {
+                assert!(data.draw_commands[..data.draw_ranges.main.end].iter().all(SurfaceDrawCommand::in_main_underlay));
+                let base_overlay = data.draw_commands.iter().position(|c| c.z_index() == 4003).unwrap();
                 let modal_main = data
                     .draw_commands
                     .iter()
                     .position(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(0)))
                     .unwrap();
                 assert!(base_overlay < modal_main);
-                assert!(
-                    data.draw_commands[modal_main..]
-                        .iter()
-                        .any(|c| matches!(c, SurfaceDrawCommand::Text { .. }))
-                );
+                assert!(data.draw_commands[modal_main..].iter().any(|c| matches!(c, SurfaceDrawCommand::Text { .. })));
             }
             read_compiled_surface(renderer, &compiled, surface).expect("actual modal GPU readback")
         };
@@ -320,10 +225,7 @@ fn app_root_modal_composition_mixed_pipeline_schedule_and_metal_1x_2x() {
             pixels[i..i + 3].to_vec()
         };
         assert_ne!(sample(&before), sample(&pixels));
-        assert!(
-            sample(&pixels).iter().all(|v| *v > 220),
-            "opaque ordinary Panel must cover every base family"
-        );
+        assert!(sample(&pixels).iter().all(|v| *v > 220), "opaque ordinary Panel must cover every base family");
         let fresh = {
             let _paint = crate::core::rect_authority::PaintAuthorityGuard::enter();
             crate::core::app::paint_tree(
@@ -344,29 +246,19 @@ fn app_root_modal_composition_mixed_pipeline_schedule_and_metal_1x_2x() {
             )
             .0
         };
-        assert_same_pixels(
-            &pixels,
-            &render(&mut renderer, fresh),
-            scale,
-            "fresh/retained use the same modal declaration",
-        );
+        assert_same_pixels(&pixels, &render(&mut renderer, fresh), scale, "fresh/retained use the same modal declaration");
         app.close_modal();
         app.rebuild_active_view(&mut tree);
         assert!(!tree.has_modal_composition());
         assert!(tree.node(panel).is_none());
         let restored = frames.frame(&mut tree, host, constraints, &theme, &mut text, &icons);
-        assert_same_pixels(
-            &before,
-            &render(&mut renderer, scene(&restored)),
-            scale,
-            "no-modal behavior is unchanged",
-        );
+        assert_same_pixels(&before, &render(&mut renderer, scene(&restored)), scale, "no-modal behavior is unchanged");
     }
 }
 
 struct DateModal {
     placeholder: Label,
-    picker: Rc<Cell<Option<NodeId>>>,
+    picker:      Rc<Cell<Option<NodeId>>>,
 }
 impl Screen for DateModal {
     fn take_rebuild_flag(&mut self) -> bool {
@@ -377,30 +269,20 @@ impl Screen for DateModal {
     }
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Label::new("")));
-        let body = cx
-            .tree
-            .add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        cx.tree.add_child(
-            body,
-            Box::new(Label::new("Date in ordinary modal")),
-            None,
-            0,
-        );
+        let body = cx.tree.add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        cx.tree.add_child(body, Box::new(Label::new("Date in ordinary modal")), None, 0);
         let picker = cx.tree.add_child(
             body,
             Box::new(
-                crate::widgets::DateTimePicker::new(
-                    crate::model::date_time::DateTimeSelection::Date(
-                        crate::model::date_value::DateValue::new(2026, 11, 20).unwrap(),
-                    ),
-                )
+                crate::widgets::DateTimePicker::new(crate::model::date_time::DateTimeSelection::Date(
+                    crate::model::date_value::DateValue::new(2026, 11, 20).unwrap(),
+                ))
                 .unwrap(),
             ),
             None,
             0,
         );
-        cx.tree
-            .replace_widget_only(root, Box::new(Panel::new(body)));
+        cx.tree.replace_widget_only(root, Box::new(Panel::new(body)));
         self.picker.set(Some(picker));
         &mut self.placeholder
     }
@@ -413,21 +295,18 @@ impl Screen for DateModal {
 fn app_root_modal_composition_date_export_dialog_and_window_foreground_1x_2x() {
     use crate::widgets::dialog::{Dialog, DialogButton, DialogConfig};
     for scale in [1.0, 2.0] {
-        let (mut renderer, compositor, surface) =
-            setup_with_size_and_scale(640, 480, scale).expect("actual GPU required");
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(640, 480, scale).expect("actual GPU required");
         renderer.register_image_rgba8_srgb(359_260, 1, 1, &[210, 0, 0, 255]);
         let theme = Theme::light();
         let icons = builtin_registry();
         let mut tree = WidgetTree::new();
         let host = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let mut app = AppRoot::new(AppContext::new(theme.clone()), host);
-        app.push_screen(Box::new(Base {
-            placeholder: Label::new(""),
-        }));
+        app.push_screen(Box::new(Base { placeholder: Label::new("") }));
         let picker = Rc::new(Cell::new(None));
         app.open_modal(Box::new(DateModal {
             placeholder: Label::new(""),
-            picker: picker.clone(),
+            picker:      picker.clone(),
         }));
         app.rebuild_active_view(&mut tree);
         let mut text = FontManagerTextEngine::new_with_system_ui();
@@ -478,21 +357,11 @@ fn app_root_modal_composition_date_export_dialog_and_window_foreground_1x_2x() {
                 .window_popup_open()
         );
         let popup = frames.frame(&mut tree, host, constraints, &theme, &mut text, &icons);
-        let compile = |renderer: &mut WgpuRenderer,
-                       frame: &crate::core::app::RetainedSceneTestFrame| {
+        let compile = |renderer: &mut WgpuRenderer, frame: &crate::core::app::RetainedSceneTestFrame| {
             let plan = DrawPlanBuilder::new()
-                .build_multi(
-                    &HashMap::from([(surface, scene(frame))]),
-                    compositor.snapshot_multi(),
-                    &mut MeshCache::new(),
-                    |_| scale,
-                    0,
-                )
+                .build_multi(&HashMap::from([(surface, scene(frame))]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
                 .unwrap();
-            renderer
-                .compile_multi(&plan)
-                .unwrap()
-                .expect_ready("modal popup Compile")
+            renderer.compile_multi(&plan).unwrap().expect_ready("modal popup Compile")
         };
         let compiled = compile(&mut renderer, &popup);
         assert!(
@@ -501,22 +370,20 @@ fn app_root_modal_composition_date_export_dialog_and_window_foreground_1x_2x() {
                 .unwrap()
                 .draw_commands
                 .iter()
-                .any(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(0))
-                    && c.z_index() >= LAYER_OVERLAY)
+                .any(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(0)) && c.z_index() >= LAYER_OVERLAY)
         );
-        read_compiled_surface(&renderer, &compiled, surface)
-            .expect("real popup submission/readback");
+        read_compiled_surface(&renderer, &compiled, surface).expect("real popup submission/readback");
         app.open_modal(Box::new(Dialog::new(
             DialogConfig {
-                title: "Confirm action".into(),
-                body: "An ordinary later modal".into(),
-                buttons: vec![DialogButton {
-                    label: "Cancel".into(),
-                    key: "cancel".into(),
+                title:                    "Confirm action".into(),
+                body:                     "An ordinary later modal".into(),
+                buttons:                  vec![DialogButton {
+                    label:      "Cancel".into(),
+                    key:        "cancel".into(),
                     is_default: false,
-                    is_cancel: true,
+                    is_cancel:  true,
                 }],
-                dismiss_on_escape: true,
+                dismiss_on_escape:        true,
                 dismiss_on_outside_click: false,
             },
             crate::model::dialog::DialogHandle::new(),
@@ -524,26 +391,16 @@ fn app_root_modal_composition_date_export_dialog_and_window_foreground_1x_2x() {
         app.rebuild_active_view(&mut tree);
         let stacked = frames.frame(&mut tree, host, constraints, &theme, &mut text, &icons);
         let compiled = compile(&mut renderer, &stacked);
-        let commands = &compiled
-            .surface_compiled_data(surface)
-            .unwrap()
-            .draw_commands;
-        let lower_last = commands
-            .iter()
-            .rposition(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(0)))
-            .unwrap();
-        let top_first = commands
-            .iter()
-            .position(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(1)))
-            .unwrap();
+        let commands = &compiled.surface_compiled_data(surface).unwrap().draw_commands;
+        let lower_last = commands.iter().rposition(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(0))).unwrap();
+        let top_first = commands.iter().position(|c| c.order().modal_band() == Some(ModalPaintBand::Modal(1))).unwrap();
         let foreground = commands
             .iter()
             .position(|c| c.order().modal_band() == Some(ModalPaintBand::WindowForeground))
             .unwrap();
         assert!(lower_last < top_first && top_first < foreground);
         assert_eq!(tree.concrete_mount(owner).as_ref(), Some(&token));
-        read_compiled_surface(&renderer, &compiled, surface)
-            .expect("real stacked modal submission/readback");
+        read_compiled_surface(&renderer, &compiled, surface).expect("real stacked modal submission/readback");
         app.close_modal();
         app.rebuild_active_view(&mut tree);
         assert_eq!(tree.concrete_mount(owner).as_ref(), Some(&token));

@@ -1,17 +1,23 @@
-use crate::core::paint::TrackDisplayStyle;
-use crate::core::widget::Widget;
+use crate::core::{paint::TrackDisplayStyle, widget::Widget};
 #[cfg(test)]
 mod compact_readout_tests;
-use crate::core::widget_tree::WidgetTreeLifetimeToken;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::{
-    button::Button, combo_box::ComboBox, text_area::TextArea, text_edit::TextEdit,
-    color_picker_field::ColorPickerField, spin_box::SpinBox, tag_input::TagInput,
-    text_field::TextField,
-    readout::{LabelValueReadout, StatusBadge},
-    dropdown_menu::DropdownMenu,
-    date_time_picker::DateTimePicker,
-    slider::Slider,
+use crate::{
+    core::widget_tree::WidgetTreeLifetimeToken,
+    utils::id::TreeWidgetId,
+    widgets::{
+        button::Button,
+        color_picker_field::ColorPickerField,
+        combo_box::ComboBox,
+        date_time_picker::DateTimePicker,
+        dropdown_menu::DropdownMenu,
+        readout::{LabelValueReadout, StatusBadge},
+        slider::Slider,
+        spin_box::SpinBox,
+        tag_input::TagInput,
+        text_area::TextArea,
+        text_edit::TextEdit,
+        text_field::TextField,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,14 +40,14 @@ impl std::error::Error for WidgetAvailabilityError {}
 #[derive(Clone)]
 pub(crate) struct PendingWidgetAvailability {
     pub tree_lifetime: WidgetTreeLifetimeToken,
-    pub owner: TreeWidgetId,
-    pub enabled: Option<bool>,
-    pub read_only: Option<bool>,
+    pub owner:         TreeWidgetId,
+    pub enabled:       Option<bool>,
+    pub read_only:     Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EffectiveWidgetAvailability {
-    pub enabled: bool,
+    pub enabled:   bool,
     pub read_only: Option<bool>,
 }
 
@@ -50,58 +56,81 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
     if let Some(slider) = any.downcast_ref::<Slider>()
         && slider.display_style() == TrackDisplayStyle::Track
     {
-        return Some(EffectiveWidgetAvailability { enabled: !slider.state().disabled, read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   !slider.state().disabled,
+            read_only: None,
+        });
     }
     if let Some(spin) = any.downcast_ref::<SpinBox>() {
-        return Some(EffectiveWidgetAvailability { enabled: spin.is_enabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   spin.is_enabled(),
+            read_only: None,
+        });
     }
     if let Some(tags) = any.downcast_ref::<TagInput>() {
-        return Some(EffectiveWidgetAvailability { enabled: tags.is_enabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   tags.is_enabled(),
+            read_only: None,
+        });
     }
     if let Some(color) = any.downcast_ref::<ColorPickerField>() {
-        return Some(EffectiveWidgetAvailability { enabled: color.is_enabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   color.is_enabled(),
+            read_only: None,
+        });
     }
     if let Some(picker) = any.downcast_ref::<DateTimePicker>() {
-        return Some(EffectiveWidgetAvailability { enabled: picker.is_enabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   picker.is_enabled(),
+            read_only: None,
+        });
     }
     if let Some(menu) = any.downcast_ref::<DropdownMenu>() {
-        return Some(EffectiveWidgetAvailability { enabled: !menu.is_disabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   !menu.is_disabled(),
+            read_only: None,
+        });
     }
     if let Some(value) = any.downcast_ref::<LabelValueReadout>() {
-        return Some(EffectiveWidgetAvailability { enabled: value.is_enabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   value.is_enabled(),
+            read_only: None,
+        });
     }
     if let Some(value) = any.downcast_ref::<StatusBadge>() {
-        return Some(EffectiveWidgetAvailability { enabled: value.is_enabled(), read_only: None });
+        return Some(EffectiveWidgetAvailability {
+            enabled:   value.is_enabled(),
+            read_only: None,
+        });
     }
     if let Some(button) = any.downcast_ref::<Button>() {
         return Some(EffectiveWidgetAvailability {
-            enabled: button.is_enabled(),
+            enabled:   button.is_enabled(),
             read_only: None,
         });
     }
     if let Some(combo) = any.downcast_ref::<ComboBox>() {
         return Some(EffectiveWidgetAvailability {
-            enabled: combo.is_enabled(),
+            enabled:   combo.is_enabled(),
             read_only: None,
         });
     }
     if let Some(field) = any.downcast_ref::<TextField>() {
         return Some(EffectiveWidgetAvailability {
-            enabled: field.is_enabled(),
+            enabled:   field.is_enabled(),
             read_only: Some(field.is_read_only()),
         });
     }
     if let Some(area) = any.downcast_ref::<TextArea>() {
         return Some(EffectiveWidgetAvailability {
-            enabled: area.is_enabled(),
+            enabled:   area.is_enabled(),
             read_only: Some(area.is_read_only()),
         });
     }
-    any.downcast_ref::<TextEdit>()
-        .map(|edit| EffectiveWidgetAvailability {
-            enabled: edit.is_enabled(),
-            read_only: Some(edit.is_read_only()),
-        })
+    any.downcast_ref::<TextEdit>().map(|edit| EffectiveWidgetAvailability {
+        enabled:   edit.is_enabled(),
+        read_only: Some(edit.is_read_only()),
+    })
 }
 
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
@@ -159,7 +188,7 @@ pub(crate) fn observe_keyboard_boundary(
 
 #[derive(Default)]
 pub(crate) struct AvailabilitySettlement {
-    pub changed: Vec<TreeWidgetId>,
+    pub changed:  Vec<TreeWidgetId>,
     pub rejected: Vec<(TreeWidgetId, WidgetAvailabilityError)>,
 }
 
@@ -205,26 +234,20 @@ fn apply_pending_widget_availability_scoped(
     let mut prepared = Vec::new();
     for request in requests {
         if !tree.is_live_mount(&request.tree_lifetime, request.owner) {
-            result
-                .rejected
-                .push((request.owner, WidgetAvailabilityError::ObsoleteMount));
+            result.rejected.push((request.owner, WidgetAvailabilityError::ObsoleteMount));
             continue;
         }
         let node = tree.find_node_by_widget_id(request.owner).unwrap();
         let Some(old) = effective(tree.node(node).unwrap().widget.as_ref()) else {
-            result
-                .rejected
-                .push((request.owner, WidgetAvailabilityError::UnsupportedWidget));
+            result.rejected.push((request.owner, WidgetAvailabilityError::UnsupportedWidget));
             continue;
         };
         if request.read_only.is_some() && old.read_only.is_none() {
-            result
-                .rejected
-                .push((request.owner, WidgetAvailabilityError::ReadOnlyUnsupported));
+            result.rejected.push((request.owner, WidgetAvailabilityError::ReadOnlyUnsupported));
             continue;
         }
         let next = EffectiveWidgetAvailability {
-            enabled: request.enabled.unwrap_or(old.enabled),
+            enabled:   request.enabled.unwrap_or(old.enabled),
             read_only: request.read_only.or(old.read_only),
         };
         if next != old {
@@ -232,21 +255,17 @@ fn apply_pending_widget_availability_scoped(
         }
     }
     let old_focus = state.focus_manager.focused();
-    let loses_focus = prepared.iter().any(|(request, _, old, next)| {
-        Some(request.owner) == old_focus && old.enabled && !next.enabled
-    });
+    let loses_focus = prepared
+        .iter()
+        .any(|(request, _, old, next)| Some(request.owner) == old_focus && old.enabled && !next.enabled);
     for (request, node, old, next) in prepared {
         if !tree.is_live_mount(&request.tree_lifetime, request.owner) {
-            result
-                .rejected
-                .push((request.owner, WidgetAvailabilityError::ObsoleteMount));
+            result.rejected.push((request.owner, WidgetAvailabilityError::ObsoleteMount));
             continue;
         }
         if old.enabled && !next.enabled {
             router.cancel_widget_interaction_for_availability(tree, request.owner, state);
-            if state.focus_manager.focused() == Some(request.owner)
-                && state.keyboard_mode == KeyboardAuthorityMode::Capture
-            {
+            if state.focus_manager.focused() == Some(request.owner) && state.keyboard_mode == KeyboardAuthorityMode::Capture {
                 state.keyboard_mode = KeyboardAuthorityMode::Navigation;
                 router.notify_capture_leave_with_availability(tree, state, text_engine, true);
             }
@@ -259,7 +278,7 @@ fn apply_pending_widget_availability_scoped(
         {
             let policy = combo.composite_policy();
             let child_policy = EffectiveWidgetAvailability {
-                enabled: policy.enabled,
+                enabled:   policy.enabled,
                 read_only: Some(policy.read_only),
             };
             let widget = tree.node_mut(child).unwrap().widget.as_mut();
@@ -272,11 +291,9 @@ fn apply_pending_widget_availability_scoped(
         result.changed.push(request.owner);
     }
     if loses_focus {
-        let next_focus = root.or(tree.root).and_then(|root| {
-            state
-                .focus_manager
-                .next_after_availability_change(tree, root, old_focus.unwrap())
-        });
+        let next_focus = root
+            .or(tree.root)
+            .and_then(|root| state.focus_manager.next_after_availability_change(tree, root, old_focus.unwrap()));
         if let Some(next) = next_focus {
             router.request_focus_with_text_engine(tree, next, state, Some(text_engine));
         } else {
@@ -288,6 +305,8 @@ fn apply_pending_widget_availability_scoped(
         }
     }
     let gate = crate::core::event_router::EventRouter::relative_ingress_gate(state);
-    if reconcile_ingress { fusion.reconcile_relative_ingress(gate.as_ref()); }
+    if reconcile_ingress {
+        fusion.reconcile_relative_ingress(gate.as_ref());
+    }
     result
 }

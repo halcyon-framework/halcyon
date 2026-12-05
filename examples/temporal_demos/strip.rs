@@ -20,60 +20,50 @@
 //   [ ] Console logs Select / Activate / ContextMenu / VisibleRangeChanged
 // =============================================================================
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use halcyon::core::layout::FlexParams;
-use halcyon::core::ordered_selection::SelectionMode;
-use halcyon::core::paint::Color;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::engines::temporal::{
-    ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource,
-    IntervalStyle, LanePolicy, MarkerDescriptor, MarkerStyle, TemporalDescriptors,
-    TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
+use halcyon::{
+    core::{
+        layout::FlexParams,
+        ordered_selection::SelectionMode,
+        paint::Color,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    engines::temporal::{
+        ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource, IntervalStyle, LanePolicy, MarkerDescriptor, MarkerStyle,
+        TemporalDescriptors, TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
+    },
+    model::{
+        date_value::DateValue,
+        time::{TimeFrame, TimeRange, Timestamp, from_civil},
+        time_value::TimeValue,
+    },
+    widgets::{
+        flex::Flex,
+        label::Label,
+        timeline_canvas::{TemporalCanvasPolicy, TimelineCanvas},
+        timeline_header::TimelineHeader,
+    },
 };
-use halcyon::model::date_value::DateValue;
-use halcyon::model::time::{TimeFrame, TimeRange, Timestamp, from_civil};
-use halcyon::model::time_value::TimeValue;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::timeline_canvas::{TemporalCanvasPolicy, TimelineCanvas};
-use halcyon::widgets::timeline_header::TimelineHeader;
 
 pub(super) const WINDOW_WIDTH: f32 = 1100.0;
 
 fn ts(hour: u8, minute: u8) -> Timestamp {
     let date = DateValue::new(2026, 6, 10).expect("valid demo date");
-    from_civil(
-        date,
-        TimeValue::new(hour, minute, None),
-        TimeFrame::default(),
-    )
+    from_civil(date, TimeValue::new(hour, minute, None), TimeFrame::default())
 }
 
 fn span(h0: u8, m0: u8, h1: u8, m1: u8) -> TimeRange {
     TimeRange::new(ts(h0, m0), ts(h1, m1))
 }
 
-fn bar(
-    id: u64,
-    range: TimeRange,
-    color: u32,
-    label: &str,
-    progress: f32,
-    style: IntervalStyle,
-    layer: IntervalLayer,
-) -> IntervalDescriptor {
+fn bar(id: u64, range: TimeRange, color: u32, label: &str, progress: f32, style: IntervalStyle, layer: IntervalLayer) -> IntervalDescriptor {
     IntervalDescriptor {
         id: IntervalId(id),
         row: 0, // free mode: row is ignored (SPEC-HAL-335 §7)
         range,
         color: Color::from_hex(color),
-        label: if label.is_empty() {
-            None
-        } else {
-            Some(label.to_string())
-        },
+        label: if label.is_empty() { None } else { Some(label.to_string()) },
         progress,
         style,
         layer,
@@ -84,80 +74,38 @@ fn bar(
 fn build_demo_data() -> TemporalDescriptors {
     let mut data = TemporalDescriptors::default();
 
-    data.intervals.push(bar(
-        1,
-        span(6, 0, 9, 30),
-        0x4A7BD0,
-        "Build 2412",
-        1.0,
-        IntervalStyle::Solid,
-        IntervalLayer::Primary,
-    ));
-    data.intervals.push(bar(
-        2,
-        span(8, 30, 13, 0),
-        0x3F9B6E,
-        "Integration",
-        0.6,
-        IntervalStyle::Solid,
-        IntervalLayer::Primary,
-    ));
+    data.intervals
+        .push(bar(1, span(6, 0, 9, 30), 0x4A7BD0, "Build 2412", 1.0, IntervalStyle::Solid, IntervalLayer::Primary));
+    data.intervals
+        .push(bar(2, span(8, 30, 13, 0), 0x3F9B6E, "Integration", 0.6, IntervalStyle::Solid, IntervalLayer::Primary));
     // Planned window for Integration: baseline ghost.
-    data.intervals.push(bar(
-        20,
-        span(9, 0, 12, 0),
-        0x3F9B6E,
-        "",
-        0.0,
-        IntervalStyle::Solid,
-        IntervalLayer::Baseline,
-    ));
-    data.intervals.push(bar(
-        3,
-        span(11, 0, 16, 0),
-        0xB08A3E,
-        "Soak",
-        0.0,
-        IntervalStyle::Hatched,
-        IntervalLayer::Primary,
-    ));
-    data.intervals.push(bar(
-        4,
-        span(15, 30, 18, 30),
-        0xA45BC0,
-        "Deploy 2412",
-        0.0,
-        IntervalStyle::Hollow,
-        IntervalLayer::Primary,
-    ));
+    data.intervals
+        .push(bar(20, span(9, 0, 12, 0), 0x3F9B6E, "", 0.0, IntervalStyle::Solid, IntervalLayer::Baseline));
+    data.intervals
+        .push(bar(3, span(11, 0, 16, 0), 0xB08A3E, "Soak", 0.0, IntervalStyle::Hatched, IntervalLayer::Primary));
+    data.intervals
+        .push(bar(4, span(15, 30, 18, 30), 0xA45BC0, "Deploy 2412", 0.0, IntervalStyle::Hollow, IntervalLayer::Primary));
     // Sign-off milestone (zero duration; milestones render no label).
-    data.intervals.push(bar(
-        5,
-        TimeRange::new(ts(14, 0), ts(14, 0)),
-        0xC2554F,
-        "",
-        0.0,
-        IntervalStyle::Milestone,
-        IntervalLayer::Primary,
-    ));
+    data.intervals
+        .push(bar(5, TimeRange::new(ts(14, 0), ts(14, 0)), 0xC2554F, "", 0.0, IntervalStyle::Milestone, IntervalLayer::Primary));
 
     data.arrows.push(ArrowDescriptor {
-        from: IntervalId(1),
+        from:      IntervalId(1),
         from_edge: IntervalEdge::End,
-        to: IntervalId(4),
-        to_edge: IntervalEdge::Start,
-        critical: true,
-        color: None,
+        to:        IntervalId(4),
+        to_edge:   IntervalEdge::Start,
+        critical:  true,
+        color:     None,
     });
 
     data.markers.push(MarkerDescriptor {
-        ts: ts(10, 0),
+        ts:    ts(10, 0),
         color: Color::from_hex(0x8A8F98),
         label: Some("Freeze".to_string()),
         style: MarkerStyle::VerticalLine,
     });
     data.markers.push(MarkerDescriptor {
-        ts: ts(17, 0),
+        ts:    ts(17, 0),
         color: Color::from_hex(0x8A8F98),
         label: Some("Cut".to_string()),
         style: MarkerStyle::Flag,
@@ -190,16 +138,14 @@ impl IntervalSource for DemoSource {
 
 pub(super) struct TimelineStripDemo {
     substrate: Option<Rc<RefCell<TemporalSubstrate>>>,
-    source: DemoSource,
+    source:    DemoSource,
 }
 
 impl TimelineStripDemo {
     pub(super) fn new() -> Self {
         Self {
             substrate: None,
-            source: DemoSource {
-                data: build_demo_data(),
-            },
+            source:    DemoSource { data: build_demo_data() },
         }
     }
 
@@ -208,16 +154,11 @@ impl TimelineStripDemo {
         let mut engine = TimeGeometryEngine::new(ts(5, 0), TimeScale::Hours, 64.0, WINDOW_WIDTH);
         engine.set_now(Some(ts(13, 30)));
 
-        let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
-            engine,
-            SelectionMode::Multi,
-            LanePolicy::Auto,
-        )));
+        let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(engine, SelectionMode::Multi, LanePolicy::Auto)));
         self.substrate = Some(substrate.clone());
 
         let header = TimelineHeader::new(substrate.clone());
-        let canvas =
-            TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
+        let canvas = TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
 
         let root = tree.add_child(parent, Box::new(Flex::column()), None, 0);
 

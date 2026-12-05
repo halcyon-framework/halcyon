@@ -21,8 +21,10 @@
 
 use crate::model::time::TimeRange;
 
-use super::containment::ContainmentSource;
-use super::descriptors::{IntervalId, TemporalDescriptors};
+use super::{
+    containment::ContainmentSource,
+    descriptors::{IntervalId, TemporalDescriptors},
+};
 
 /// Which relation defines the linked set. SPEC-HAL-342 §3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,10 +51,10 @@ pub enum EmphasisRole {
 /// OrderedSelectionState.
 #[derive(Debug, Default)]
 pub struct EmphasisState {
-    focus: Option<IntervalId>,
-    linked: Vec<IntervalId>,
+    focus:             Option<IntervalId>,
+    linked:            Vec<IntervalId>,
     // Gating cache (INV-342-E4): the (focus, relation) the linked set reflects.
-    resolved_focus: Option<IntervalId>,
+    resolved_focus:    Option<IntervalId>,
     resolved_relation: Option<EmphasisRelation>,
 }
 
@@ -88,12 +90,7 @@ impl EmphasisState {
     /// degrades Containment to Identity (INV-342-E7). Recomputes only when focus
     /// or relation changed since the last resolve (INV-342-E4). One hop only
     /// (INV-342-E3).
-    pub fn resolve(
-        &mut self,
-        relation: EmphasisRelation,
-        containment: Option<&dyn ContainmentSource>,
-        visible: TimeRange,
-    ) {
+    pub fn resolve(&mut self, relation: EmphasisRelation, containment: Option<&dyn ContainmentSource>, visible: TimeRange) {
         if self.resolved_focus == self.focus && self.resolved_relation == Some(relation) {
             return;
         }
@@ -125,9 +122,13 @@ impl EmphasisState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::temporal::containment::ContainmentPolicy;
-    use crate::engines::temporal::descriptors::{IntervalDescriptor, TemporalInvalidationEvent};
-    use crate::model::time::Timestamp;
+    use crate::{
+        engines::temporal::{
+            containment::ContainmentPolicy,
+            descriptors::{IntervalDescriptor, TemporalInvalidationEvent},
+        },
+        model::time::Timestamp,
+    };
     use std::cell::Cell;
 
     const FOCUS: IntervalId = IntervalId(10);
@@ -141,9 +142,7 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            Self {
-                parent_calls: Cell::new(0),
-            }
+            Self { parent_calls: Cell::new(0) }
         }
     }
 
@@ -151,13 +150,7 @@ mod tests {
         fn policy(&self) -> ContainmentPolicy {
             ContainmentPolicy::Enforced
         }
-        fn children_of(
-            &self,
-            _parent: Option<IntervalId>,
-            _range: TimeRange,
-            _out: &mut TemporalDescriptors,
-        ) {
-        }
+        fn children_of(&self, _parent: Option<IntervalId>, _range: TimeRange, _out: &mut TemporalDescriptors) {}
         fn parent_of(&self, id: IntervalId) -> Option<IntervalId> {
             self.parent_calls.set(self.parent_calls.get() + 1);
             (id == FOCUS).then_some(PARENT)
@@ -191,11 +184,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut e = EmphasisState::new();
         e.set_focus(Some(FOCUS));
-        e.resolve(
-            EmphasisRelation::Containment,
-            Some(&fixture as &dyn ContainmentSource),
-            range(),
-        );
+        e.resolve(EmphasisRelation::Containment, Some(&fixture as &dyn ContainmentSource), range());
         assert_eq!(e.role(FOCUS), EmphasisRole::Focus);
         assert_eq!(e.role(PARENT), EmphasisRole::Linked);
     }

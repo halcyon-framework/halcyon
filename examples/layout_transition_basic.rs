@@ -11,23 +11,23 @@
 // 2. Nested case: Child inside parent that transitions (child carried by parent)
 // 3. Scroll area case: Widgets inside scroll area do NOT transition (CONFLICT-1)
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, PointerButton, PointerEventKind,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent, PointerButton, PointerEventKind},
+        layout::{Constraints, FlexParams, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, RoundedCorners},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::*,
+    replace_widget,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::*;
-use halcyon::replace_widget;
-use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== SPEC-HAL-078 Stage 3: Layout Transition Demo ===");
     println!();
@@ -54,16 +54,16 @@ fn main() {
 
 struct LayoutTransitionScreen {
     needs_rebuild: bool,
-    first_build: bool,
-    placeholder: Label,
+    first_build:   bool,
+    placeholder:   Label,
 }
 
 impl LayoutTransitionScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            first_build: true,
-            placeholder: Label::new(""),
+            first_build:   true,
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -82,28 +82,14 @@ impl Screen for LayoutTransitionScreen {
         cx.tree.set_flex(root, FlexParams::flexible(1.0));
 
         // Title
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("SPEC-HAL-078: Layout Transition Demo")),
-            None,
-            0,
-        );
+        cx.tree.add_child(root, Box::new(Label::new("SPEC-HAL-078: Layout Transition Demo")), None, 0);
 
         // Toggle button (wrapped in a row for centering)
-        let button_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+        let button_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(8.0)), None, 1);
 
         // ToggleButton - a custom widget that controls the panel
-        let toggle_button_node =
-            cx.tree
-                .add_child(button_row, Box::new(Label::new("placeholder")), None, 0);
-        let toggle_label = cx.tree.add_child(
-            toggle_button_node,
-            Box::new(Label::new("Toggle Panel")),
-            None,
-            0,
-        );
+        let toggle_button_node = cx.tree.add_child(button_row, Box::new(Label::new("placeholder")), None, 0);
+        let toggle_label = cx.tree.add_child(toggle_button_node, Box::new(Label::new("Toggle Panel")), None, 0);
         replace_widget!(cx.tree, toggle_button_node, ToggleButton::new(toggle_label));
 
         // CollapsiblePanel - animates height when toggled
@@ -115,69 +101,40 @@ impl Screen for LayoutTransitionScreen {
         );
 
         // Child inside the panel - should be carried by parent transition (no double-move)
-        cx.tree.add_child(
-            panel_node,
-            Box::new(Label::new("Child inside panel (carried by parent)")),
-            None,
-            0,
-        );
+        cx.tree
+            .add_child(panel_node, Box::new(Label::new("Child inside panel (carried by parent)")), None, 0);
 
         // Widgets below the panel - these should slide up/down when panel collapses/expands
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Widget below panel - slides when panel changes")),
-            None,
-            3,
-        );
+        cx.tree
+            .add_child(root, Box::new(Label::new("Widget below panel - slides when panel changes")), None, 3);
 
         // Another widget below
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Another widget below - also slides")),
-            None,
-            4,
-        );
+        cx.tree.add_child(root, Box::new(Label::new("Another widget below - also slides")), None, 4);
 
         // Divider
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("--- Scroll Area (transitions denied) ---")),
-            None,
-            5,
-        );
+        cx.tree
+            .add_child(root, Box::new(Label::new("--- Scroll Area (transitions denied) ---")), None, 5);
 
         // Scroll area case - transitions should be DENIED for widgets inside
         // Because CONFLICT-1: inside_scroll_container = true
         let scroll_placeholder = ScrollArea::new(NodeId(0));
-        let scroll_node = cx
-            .tree
-            .add_child(root, Box::new(scroll_placeholder), None, 6);
+        let scroll_node = cx.tree.add_child(root, Box::new(scroll_placeholder), None, 6);
         cx.tree.set_flex(scroll_node, FlexParams::flexible(1.0));
 
         // Content inside scroll area
-        let scroll_content = cx.tree.add_child(
-            scroll_node,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
+        let scroll_content = cx.tree.add_child(scroll_node, Box::new(Flex::column().with_spacing(8.0)), None, 0);
 
         // Add several items to scroll content
         for i in 0..10 {
-            cx.tree.add_child(
-                scroll_content,
-                Box::new(Label::new(format!("Scroll item {} (no transition)", i + 1))),
-                None,
-                i as i16,
-            );
+            cx.tree
+                .add_child(scroll_content, Box::new(Label::new(format!("Scroll item {} (no transition)", i + 1))), None, i as i16);
         }
 
         // Update scroll area with correct content node
         replace_widget!(cx.tree, scroll_node, ScrollArea::new(scroll_content));
 
         // Help text at bottom
-        cx.tree
-            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 7);
+        cx.tree.add_child(root, Box::new(Label::new("Close the window to exit")), None, 7);
 
         &mut self.placeholder
     }
@@ -202,10 +159,10 @@ impl Screen for LayoutTransitionScreen {
 // ============================================================================
 
 struct ToggleButton {
-    id: WidgetInternalId,
+    id:          WidgetInternalId,
     #[allow(dead_code)]
     label_child: NodeId,
-    pressed: bool,
+    pressed:     bool,
 }
 
 impl ToggleButton {
@@ -236,12 +193,7 @@ impl Widget for ToggleButton {
         true
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // Layout child label
         let child_size = if !children.is_empty() {
             cx.layout_child(children[0], constraints)
@@ -251,17 +203,11 @@ impl Widget for ToggleButton {
 
         // Add padding
         let padding = 12.0;
-        let size = Size::new(
-            child_size.width + padding * 2.0,
-            child_size.height + padding * 2.0,
-        );
+        let size = Size::new(child_size.width + padding * 2.0, child_size.height + padding * 2.0);
 
         // Position child centered
         if !children.is_empty() {
-            cx.set_child_rect(
-                children[0],
-                RectF::new(padding, padding, child_size.width, child_size.height),
-            );
+            cx.set_child_rect(children[0], RectF::new(padding, padding, child_size.width, child_size.height));
         }
 
         LayoutResult::fit(constraints.constrain(size))
@@ -274,18 +220,11 @@ impl Widget for ToggleButton {
         } else {
             Color::from_srgb(0.3, 0.6, 0.9, 1.0)
         };
-        cx.scene
-            .push_rounded_rect(rect, color, RoundedCorners::uniform(4.0), 2, cx.scene_key);
+        cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(4.0), 2, cx.scene_key);
 
         // Draw border
-        cx.scene.push_border_rounded_rect(
-            rect,
-            Color::from_srgb(0.1, 0.3, 0.5, 1.0),
-            2.0,
-            RoundedCorners::uniform(4.0),
-            3,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_border_rounded_rect(rect, Color::from_srgb(0.1, 0.3, 0.5, 1.0), 2.0, RoundedCorners::uniform(4.0), 3, cx.scene_key);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -336,7 +275,7 @@ static TOGGLE_SIGNAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 // ============================================================================
 
 struct CollapsiblePanel {
-    id: WidgetInternalId,
+    id:       WidgetInternalId,
     expanded: bool,
 }
 
@@ -363,23 +302,11 @@ impl Widget for CollapsiblePanel {
         self.id
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // Check for toggle signal
         if TOGGLE_SIGNAL.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.expanded = !self.expanded;
-            println!(
-                "[CollapsiblePanel] Toggled to {}",
-                if self.expanded {
-                    "EXPANDED"
-                } else {
-                    "COLLAPSED"
-                }
-            );
+            println!("[CollapsiblePanel] Toggled to {}", if self.expanded { "EXPANDED" } else { "COLLAPSED" });
         }
 
         // Height depends on expanded state
@@ -388,20 +315,12 @@ impl Widget for CollapsiblePanel {
 
         // Layout children
         let padding = 8.0;
-        let child_constraints = Constraints::new(
-            0.0,
-            width - padding * 2.0,
-            0.0,
-            target_height - padding * 2.0,
-        );
+        let child_constraints = Constraints::new(0.0, width - padding * 2.0, 0.0, target_height - padding * 2.0);
 
         let mut y_offset = padding;
         for &child in children {
             let child_size = cx.layout_child(child, child_constraints);
-            cx.set_child_rect(
-                child,
-                RectF::new(padding, y_offset, child_size.width, child_size.height),
-            );
+            cx.set_child_rect(child, RectF::new(padding, y_offset, child_size.width, child_size.height));
             y_offset += child_size.height + 4.0;
         }
 
@@ -416,22 +335,10 @@ impl Widget for CollapsiblePanel {
         } else {
             Color::from_srgb(0.3, 0.3, 0.3, 1.0)
         };
-        cx.scene.push_rounded_rect(
-            rect,
-            bg_color,
-            RoundedCorners::uniform(4.0),
-            2,
-            cx.scene_key,
-        );
+        cx.scene.push_rounded_rect(rect, bg_color, RoundedCorners::uniform(4.0), 2, cx.scene_key);
 
         // Draw border
-        cx.scene.push_border_rounded_rect(
-            rect,
-            Color::from_srgb(0.4, 0.6, 0.5, 1.0),
-            2.0,
-            RoundedCorners::uniform(4.0),
-            3,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_border_rounded_rect(rect, Color::from_srgb(0.4, 0.6, 0.5, 1.0), 2.0, RoundedCorners::uniform(4.0), 3, cx.scene_key);
     }
 }

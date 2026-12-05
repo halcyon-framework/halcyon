@@ -18,14 +18,20 @@
 
 #![cfg(test)]
 
-use crate::core::math::RectF;
-use crate::widgets::list_view::{DirtyFlags, ListView, RowHost, UpdatePhase};
-use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
-    Extent, PolicyInvalidationScope, UniverseMode, ValueState,
+use crate::{
+    core::math::RectF,
+    widgets::{
+        list_view::{DirtyFlags, ListView, RowHost, UpdatePhase},
+        tabular_view::{
+            column::ColumnId,
+            data_adapter::{
+                CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, Extent, PolicyInvalidationScope, UniverseMode,
+                ValueState,
+            },
+            row::RowId,
+        },
+    },
 };
-use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
 // Test DataSource Implementation (Contract Compliance)
@@ -36,14 +42,14 @@ use crate::widgets::tabular_view::row::RowId;
 /// This is NOT BaselineDataOracle. It's a purpose-built test implementation
 /// that proves ListView depends on the trait, not a concrete type.
 struct ContractTestSource {
-    rows: Vec<RowId>,
+    rows:           Vec<RowId>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
 impl ContractTestSource {
     fn with_rows(n: usize) -> Self {
         Self {
-            rows: (0..n).map(|_| RowId::new()).collect(),
+            rows:           (0..n).map(|_| RowId::new()).collect(),
             pending_events: Vec::new(),
         }
     }
@@ -54,43 +60,38 @@ impl ContractTestSource {
 
     /// Emit CellsInvalidated for specific rows.
     fn emit_cells_invalidated(&mut self, rows: Vec<RowId>) {
-        self.pending_events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows,
-                columns: ColumnInvalidationScope::All,
-            });
+        self.pending_events.push(DataInvalidationEvent::CellsInvalidated {
+            rows,
+            columns: ColumnInvalidationScope::All,
+        });
     }
 
     /// Emit CellsInvalidated for all rows.
     fn emit_cells_invalidated_all(&mut self) {
-        self.pending_events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows: Vec::new(),
-                columns: ColumnInvalidationScope::All,
-            });
+        self.pending_events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    Vec::new(),
+            columns: ColumnInvalidationScope::All,
+        });
     }
 
     /// Emit PolicyInvalidated for all.
     fn emit_policy_invalidated_all(&mut self) {
-        self.pending_events
-            .push(DataInvalidationEvent::PolicyInvalidated {
-                scope: PolicyInvalidationScope::All,
-            });
+        self.pending_events.push(DataInvalidationEvent::PolicyInvalidated {
+            scope: PolicyInvalidationScope::All,
+        });
     }
 
     /// Emit PolicyInvalidated for specific rows.
     fn emit_policy_invalidated_rows(&mut self, rows: Vec<RowId>) {
-        self.pending_events
-            .push(DataInvalidationEvent::PolicyInvalidated {
-                scope: PolicyInvalidationScope::Rows(rows),
-            });
+        self.pending_events.push(DataInvalidationEvent::PolicyInvalidated {
+            scope: PolicyInvalidationScope::Rows(rows),
+        });
     }
 
     /// Replace base row order (triggers BaseOrderReplaced).
     fn replace_base_order(&mut self, new_rows: Vec<RowId>) {
         self.rows = new_rows;
-        self.pending_events
-            .push(DataInvalidationEvent::BaseOrderReplaced);
+        self.pending_events.push(DataInvalidationEvent::BaseOrderReplaced);
     }
 }
 
@@ -188,10 +189,7 @@ fn test_cells_invalidated_drives_binding_dirty() {
     assert_eq!(initial_count, 5);
 
     // Emit CellsInvalidated for rows 0 and 2
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_cells_invalidated(vec![row_ids[0], row_ids[2]]);
+    list_view.adapter_mut().source_mut().emit_cells_invalidated(vec![row_ids[0], row_ids[2]]);
 
     // Process invalidation
     let result = list_view.process_invalidation();
@@ -201,11 +199,7 @@ fn test_cells_invalidated_drives_binding_dirty() {
     assert!(!result.base_order_replaced, "Should NOT be identity death");
 
     // Host count should be unchanged (no recreation)
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        initial_count,
-        "CellsInvalidated should NOT recreate widgets"
-    );
+    assert_eq!(list_view.debug_row_host_count(), initial_count, "CellsInvalidated should NOT recreate widgets");
 }
 
 /// Test: CellsInvalidated (all rows) → BindingDirty on all.
@@ -223,10 +217,7 @@ fn test_cells_invalidated_all_drives_binding_dirty_all() {
     let initial_count = list_view.debug_row_host_count();
 
     // Emit CellsInvalidated for all rows (empty vec means all)
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_cells_invalidated_all();
+    list_view.adapter_mut().source_mut().emit_cells_invalidated_all();
 
     let result = list_view.process_invalidation();
 
@@ -255,10 +246,7 @@ fn test_policy_invalidated_drives_policy_dirty() {
     let initial_count = list_view.debug_row_host_count();
 
     // Emit PolicyInvalidated for specific rows
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_policy_invalidated_rows(vec![row_ids[1], row_ids[3]]);
+    list_view.adapter_mut().source_mut().emit_policy_invalidated_rows(vec![row_ids[1], row_ids[3]]);
 
     let result = list_view.process_invalidation();
 
@@ -284,10 +272,7 @@ fn test_policy_invalidated_all_drives_policy_dirty_all() {
     let initial_count = list_view.debug_row_host_count();
 
     // Emit PolicyInvalidated for all
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_policy_invalidated_all();
+    list_view.adapter_mut().source_mut().emit_policy_invalidated_all();
 
     let result = list_view.process_invalidation();
 
@@ -318,10 +303,7 @@ fn test_base_order_replaced_triggers_identity_death() {
 
     // Replace base order with new rows
     let new_rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_base_order(new_rows);
+    list_view.adapter_mut().source_mut().replace_base_order(new_rows);
 
     let result = list_view.process_invalidation();
 
@@ -329,16 +311,8 @@ fn test_base_order_replaced_triggers_identity_death() {
     assert!(result.base_order_replaced, "Should be BaseOrderReplaced");
 
     // Hosts should be cleared
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        0,
-        "Hosts should be cleared on identity death"
-    );
-    assert_eq!(
-        list_view.debug_cell_host_count(),
-        0,
-        "Cell hosts should be cleared on identity death"
-    );
+    assert_eq!(list_view.debug_row_host_count(), 0, "Hosts should be cleared on identity death");
+    assert_eq!(list_view.debug_cell_host_count(), 0, "Cell hosts should be cleared on identity death");
 }
 
 /// Test: Non-identity invalidation never clears hosts.
@@ -363,16 +337,10 @@ fn test_non_identity_invalidation_never_clears_hosts() {
     let cell_count = list_view.debug_cell_host_count();
 
     // Fire all non-identity invalidation types
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_cells_invalidated_all();
+    list_view.adapter_mut().source_mut().emit_cells_invalidated_all();
     list_view.process_invalidation();
 
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_policy_invalidated_all();
+    list_view.adapter_mut().source_mut().emit_policy_invalidated_all();
     list_view.process_invalidation();
 
     // Hosts unchanged
@@ -399,14 +367,8 @@ fn test_invalidation_then_drain_produces_clean_widgets() {
     list_view.realize_row_host();
 
     // Fire invalidation
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_cells_invalidated_all();
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .emit_policy_invalidated_all();
+    list_view.adapter_mut().source_mut().emit_cells_invalidated_all();
+    list_view.adapter_mut().source_mut().emit_policy_invalidated_all();
     list_view.process_invalidation();
 
     // Re-realize (which runs drain loop)
@@ -430,12 +392,7 @@ fn test_rowhost_mark_binding_dirty() {
     assert!(host.get(row_id).unwrap().dirty().is_empty());
 
     host.mark_binding_dirty(row_id);
-    assert!(
-        host.get(row_id)
-            .unwrap()
-            .dirty()
-            .contains(DirtyFlags::BINDING)
-    );
+    assert!(host.get(row_id).unwrap().dirty().contains(DirtyFlags::BINDING));
 }
 
 /// Test: mark_policy_dirty → POLICY flag set.
@@ -446,12 +403,7 @@ fn test_rowhost_mark_policy_dirty() {
 
     host.get_or_create(row_id);
     host.mark_policy_dirty(row_id);
-    assert!(
-        host.get(row_id)
-            .unwrap()
-            .dirty()
-            .contains(DirtyFlags::POLICY)
-    );
+    assert!(host.get(row_id).unwrap().dirty().contains(DirtyFlags::POLICY));
 }
 
 /// Test: mark_binding_dirty_many → BINDING flags set on multiple rows.
@@ -468,19 +420,9 @@ fn test_rowhost_mark_binding_dirty_many() {
 
     host.mark_binding_dirty_many(&[row1, row3]);
 
-    assert!(
-        host.get(row1)
-            .unwrap()
-            .dirty()
-            .contains(DirtyFlags::BINDING)
-    );
+    assert!(host.get(row1).unwrap().dirty().contains(DirtyFlags::BINDING));
     assert!(host.get(row2).unwrap().dirty().is_empty());
-    assert!(
-        host.get(row3)
-            .unwrap()
-            .dirty()
-            .contains(DirtyFlags::BINDING)
-    );
+    assert!(host.get(row3).unwrap().dirty().contains(DirtyFlags::BINDING));
 }
 
 /// Test: mark_binding_dirty_all → BINDING flags set on all rows.
@@ -495,18 +437,8 @@ fn test_rowhost_mark_binding_dirty_all() {
 
     host.mark_binding_dirty_all();
 
-    assert!(
-        host.get(row1)
-            .unwrap()
-            .dirty()
-            .contains(DirtyFlags::BINDING)
-    );
-    assert!(
-        host.get(row2)
-            .unwrap()
-            .dirty()
-            .contains(DirtyFlags::BINDING)
-    );
+    assert!(host.get(row1).unwrap().dirty().contains(DirtyFlags::BINDING));
+    assert!(host.get(row2).unwrap().dirty().contains(DirtyFlags::BINDING));
 }
 
 /// Test: consume_dirty clears the flag and increments version.
@@ -519,10 +451,7 @@ fn test_consume_dirty_clears_flag_and_increments_version() {
     let initial_version = host.get(row_id).unwrap().version();
 
     host.mark_binding_dirty(row_id);
-    let outcome = host
-        .get_mut(row_id)
-        .unwrap()
-        .consume_dirty(UpdatePhase::Bind);
+    let outcome = host.get_mut(row_id).unwrap().consume_dirty(UpdatePhase::Bind);
 
     assert!(outcome.was_consumed());
     assert!(host.get(row_id).unwrap().dirty().is_empty());
@@ -549,7 +478,7 @@ fn test_new_consumer_does_not_require_listview_changes() {
     // This proves the contracts are consumer-agnostic.
 
     struct SimulatedTreeViewConsumer<S: DataSource> {
-        adapter: DataAdapter<S>,
+        adapter:     DataAdapter<S>,
         // TreeView would have its own hosting, not RowHost.
         // This field proves ListView's RowHost is NOT a shared dependency.
         _node_count: usize,
@@ -560,10 +489,7 @@ fn test_new_consumer_does_not_require_listview_changes() {
             let mut adapter = DataAdapter::new(source);
             adapter.fetch_row_ids();
             let count = adapter.cached_row_ids().len();
-            Self {
-                adapter,
-                _node_count: count,
-            }
+            Self { adapter, _node_count: count }
         }
 
         fn row_count(&self) -> usize {

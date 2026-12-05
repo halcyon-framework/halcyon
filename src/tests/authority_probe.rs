@@ -23,8 +23,10 @@
 
 #![cfg(test)]
 
-use std::any::{Any, TypeId};
-use std::cell::Cell;
+use std::{
+    any::{Any, TypeId},
+    cell::Cell,
+};
 
 use crate::core::authority::{Authority, AuthorityOwner, Intent, Projection};
 
@@ -42,19 +44,19 @@ use crate::core::authority::{Authority, AuthorityOwner, Intent, Projection};
 #[derive(Debug)]
 pub struct ProbeAuthority {
     /// The counter value. Mutated only during deferred mutation phase.
-    pub counter: i32,
+    pub counter:           i32,
     /// Debug: tracks how many times counter was read during layout.
     pub layout_read_count: Cell<u32>,
     /// Debug: tracks how many times counter was read during paint.
-    pub paint_read_count: Cell<u32>,
+    pub paint_read_count:  Cell<u32>,
 }
 
 impl ProbeAuthority {
     pub fn new(initial: i32) -> Self {
         Self {
-            counter: initial,
+            counter:           initial,
             layout_read_count: Cell::new(0),
-            paint_read_count: Cell::new(0),
+            paint_read_count:  Cell::new(0),
         }
     }
 
@@ -101,9 +103,9 @@ impl Intent for IncrementCounterIntent {
 /// Full Widget trait implementation is not needed for these tests.
 pub struct AuthorityProbeComposite {
     /// The authority owned by this composite.
-    authority: ProbeAuthority,
+    authority:                   ProbeAuthority,
     /// Tracks how many times process_intents was called.
-    pub process_intents_calls: Cell<u32>,
+    pub process_intents_calls:   Cell<u32>,
     /// Tracks total intents processed.
     pub total_intents_processed: Cell<u32>,
 }
@@ -111,8 +113,8 @@ pub struct AuthorityProbeComposite {
 impl AuthorityProbeComposite {
     pub fn new(initial_counter: i32) -> Self {
         Self {
-            authority: ProbeAuthority::new(initial_counter),
-            process_intents_calls: Cell::new(0),
+            authority:               ProbeAuthority::new(initial_counter),
+            process_intents_calls:   Cell::new(0),
             total_intents_processed: Cell::new(0),
         }
     }
@@ -129,10 +131,7 @@ impl AuthorityProbeComposite {
 
     /// Provide mutable authority (simulates Widget::provided_authority_mut).
     pub fn provided_authority_mut(&mut self) -> Option<(&mut dyn Any, TypeId)> {
-        Some((
-            &mut self.authority as &mut dyn Any,
-            TypeId::of::<ProbeAuthority>(),
-        ))
+        Some((&mut self.authority as &mut dyn Any, TypeId::of::<ProbeAuthority>()))
     }
 
     /// Return self as AuthorityOwner (simulates Widget::as_authority_owner).
@@ -143,15 +142,13 @@ impl AuthorityProbeComposite {
 
 impl AuthorityOwner for AuthorityProbeComposite {
     fn process_intents(&mut self, intents: Vec<Box<dyn Intent>>) {
-        self.process_intents_calls
-            .set(self.process_intents_calls.get() + 1);
+        self.process_intents_calls.set(self.process_intents_calls.get() + 1);
 
         for intent in intents {
             if let Some(inc) = intent.as_any().downcast_ref::<IncrementCounterIntent>() {
                 // Deferred mutation: only place where authority is mutated.
                 self.authority.counter += inc.delta;
-                self.total_intents_processed
-                    .set(self.total_intents_processed.get() + 1);
+                self.total_intents_processed.set(self.total_intents_processed.get() + 1);
             }
         }
     }
@@ -219,10 +216,7 @@ fn test_composite_process_intents_increments_counter() {
     assert_eq!(composite.authority().counter, 10);
 
     // Process intents.
-    let intents: Vec<Box<dyn Intent>> = vec![
-        Box::new(IncrementCounterIntent { delta: 5 }),
-        Box::new(IncrementCounterIntent { delta: 3 }),
-    ];
+    let intents: Vec<Box<dyn Intent>> = vec![Box::new(IncrementCounterIntent { delta: 5 }), Box::new(IncrementCounterIntent { delta: 3 })];
     composite.process_intents(intents);
 
     // Verify mutation happened.
@@ -313,10 +307,7 @@ fn test_process_intents_called_multiple_times() {
     assert_eq!(composite.process_intents_calls.get(), 1);
 
     // Second batch of intents.
-    composite.process_intents(vec![
-        Box::new(IncrementCounterIntent { delta: 10 }),
-        Box::new(IncrementCounterIntent { delta: 15 }),
-    ]);
+    composite.process_intents(vec![Box::new(IncrementCounterIntent { delta: 10 }), Box::new(IncrementCounterIntent { delta: 15 })]);
     assert_eq!(composite.authority().counter, 130);
     assert_eq!(composite.process_intents_calls.get(), 2);
     assert_eq!(composite.total_intents_processed.get(), 3);

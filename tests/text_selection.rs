@@ -15,17 +15,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -61,9 +61,9 @@ fn make_multiline_boundaries(lines: &[&[(usize, usize, usize)]]) -> Vec<ClusterB
 
     boundaries.push(ClusterBoundary {
         byte_start: max_byte,
-        byte_end: max_byte,
+        byte_end:   max_byte,
         line_index: last_line,
-        x_logical: last_x,
+        x_logical:  last_x,
     });
 
     boundaries
@@ -327,15 +327,9 @@ fn test_shift_end_extends_to_line_end() {
 fn test_shift_up_preserves_preferred_x() {
     // Three lines with different lengths
     let boundaries = make_multiline_boundaries(&[
-        &[(0, 1, 0), (1, 2, 0), (2, 3, 0), (3, 4, 0), (4, 5, 0)], // abcde
-        &[(6, 7, 1), (7, 8, 1)],                                  // fg
-        &[
-            (9, 10, 2),
-            (10, 11, 2),
-            (11, 12, 2),
-            (12, 13, 2),
-            (13, 14, 2),
-        ], // hijkl
+        &[(0, 1, 0), (1, 2, 0), (2, 3, 0), (3, 4, 0), (4, 5, 0)],          // abcde
+        &[(6, 7, 1), (7, 8, 1)],                                           // fg
+        &[(9, 10, 2), (10, 11, 2), (11, 12, 2), (12, 13, 2), (13, 14, 2)], // hijkl
     ]);
 
     // Start at 'd' on line 0 (x=30)

@@ -1,12 +1,14 @@
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::RectF;
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::RectF,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::text_area::TextArea,
 };
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::text_area::TextArea;
 
 /// Multi-line text editor widget.
 ///
@@ -43,9 +45,7 @@ impl TextEdit {
 
     /// Create a new empty TextEdit.
     pub fn new() -> Self {
-        Self {
-            inner: TextArea::new(),
-        }
+        Self { inner: TextArea::new() }
     }
 
     /// Create a TextEdit with initial text.
@@ -99,12 +99,7 @@ impl Widget for TextEdit {
         self.inner.update(dt, cx);
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         self.inner.layout(cx, constraints, children)
     }
 

@@ -7,10 +7,14 @@
 //   - set_anchor_at_viewport_y is the canonical creation API
 //   - Calling twice replaces the existing anchor (last write wins)
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorResolver, ScrollAnchor};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{
+        math::{Point, Size},
+        scroll_state::{AnchorResolver, ScrollAnchor},
+        widget_tree::NodeId,
+    },
+    widgets::scroll_area::ScrollArea,
+};
 use std::cell::Cell;
 
 // =============================================================================
@@ -18,8 +22,8 @@ use std::cell::Cell;
 // =============================================================================
 
 struct TestResolver {
-    position: Point,
-    call_count: Cell<usize>,
+    position:       Point,
+    call_count:     Cell<usize>,
     last_target_id: Cell<u64>,
 }
 
@@ -152,11 +156,7 @@ fn calling_twice_replaces_anchor() {
     scroll_area.jump_to_anchor_and_keep(&resolver);
 
     // Should use the SECOND anchor (target_id = 99, viewport_y = 100)
-    assert_eq!(
-        resolver.last_target_id(),
-        99,
-        "Second anchor must replace first"
-    );
+    assert_eq!(resolver.last_target_id(), 99, "Second anchor must replace first");
 
     // Expected offset: 600 - 100 = 500 (using second anchor's viewport_y)
     let offset = scroll_area.logical_offset();

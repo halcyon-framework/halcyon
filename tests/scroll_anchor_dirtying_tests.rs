@@ -10,10 +10,14 @@
 //   - Clearing anchor removes dirty state
 //   - No anchor → no resolver calls
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorResolver, ScrollAnchor};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{
+        math::{Point, Size},
+        scroll_state::{AnchorResolver, ScrollAnchor},
+        widget_tree::NodeId,
+    },
+    widgets::scroll_area::ScrollArea,
+};
 use std::cell::Cell;
 
 // =============================================================================
@@ -21,7 +25,7 @@ use std::cell::Cell;
 // =============================================================================
 
 struct TestResolver {
-    position: Point,
+    position:   Point,
     call_count: Cell<usize>,
 }
 
@@ -74,44 +78,25 @@ fn anchor_resolves_once_stays_stable_across_frames() {
     scroll_area.resolve_anchor_if_needed(&resolver);
     assert_eq!(resolver.call_count(), 1, "Frame 1: resolver called once");
     assert!(scroll_area.has_anchor(), "Anchor must persist");
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "Anchor must be clean after resolution"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "Anchor must be clean after resolution");
     let offset = scroll_area.logical_offset().y;
     assert_eq!(offset, 450.0, "Offset correct: 500 - 50 = 450");
 
     // Frame 2: No re-resolve (anchor is clean)
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "Frame 2: resolver NOT called again"
-    );
+    assert_eq!(resolver.call_count(), 1, "Frame 2: resolver NOT called again");
     assert_eq!(scroll_area.logical_offset().y, offset, "Offset unchanged");
 
     // Frame 3: Still no re-resolve
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "Frame 3: resolver still NOT called"
-    );
-    assert_eq!(
-        scroll_area.logical_offset().y,
-        offset,
-        "Offset still unchanged"
-    );
+    assert_eq!(resolver.call_count(), 1, "Frame 3: resolver still NOT called");
+    assert_eq!(scroll_area.logical_offset().y, offset, "Offset still unchanged");
 
     // Frame 4: Even more frames
     scroll_area.resolve_anchor_if_needed(&resolver);
     scroll_area.resolve_anchor_if_needed(&resolver);
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "Many frames: resolver still only called once"
-    );
+    assert_eq!(resolver.call_count(), 1, "Many frames: resolver still only called once");
 }
 
 // =============================================================================
@@ -139,30 +124,16 @@ fn mark_anchor_dirty_triggers_re_resolution() {
 
     // Mark dirty
     scroll_area.mark_anchor_dirty();
-    assert!(
-        scroll_area.is_anchor_dirty(),
-        "Anchor must be dirty after mark_anchor_dirty"
-    );
+    assert!(scroll_area.is_anchor_dirty(), "Anchor must be dirty after mark_anchor_dirty");
 
     // Third call: resolves again
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        2,
-        "Dirty anchor: resolver called again"
-    );
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "Anchor clean after resolution"
-    );
+    assert_eq!(resolver.call_count(), 2, "Dirty anchor: resolver called again");
+    assert!(!scroll_area.is_anchor_dirty(), "Anchor clean after resolution");
 
     // Fourth call: no-op again (clean)
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        2,
-        "Clean anchor again: no re-resolve"
-    );
+    assert_eq!(resolver.call_count(), 2, "Clean anchor again: no re-resolve");
 }
 
 // =============================================================================
@@ -184,10 +155,7 @@ fn clearing_anchor_removes_dirty_state() {
     // Clear anchor
     scroll_area.clear_anchor();
     assert!(!scroll_area.has_anchor(), "Anchor must be cleared");
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "Dirty state must be cleared"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "Dirty state must be cleared");
 
     // Resolve should be no-op
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
@@ -219,11 +187,7 @@ fn no_anchor_no_resolver_calls() {
     scroll_area.resolve_anchor_if_needed(&resolver);
 
     assert_eq!(resolver.call_count(), 0, "No anchor: resolver never called");
-    assert_eq!(
-        scroll_area.logical_offset().y,
-        offset_before,
-        "Offset unchanged"
-    );
+    assert_eq!(scroll_area.logical_offset().y, offset_before, "Offset unchanged");
 }
 
 // =============================================================================
@@ -247,18 +211,11 @@ fn content_size_change_marks_anchor_dirty() {
 
     // Change content size - should mark anchor dirty
     scroll_area.set_content_size(Size::new(400.0, 3000.0));
-    assert!(
-        scroll_area.is_anchor_dirty(),
-        "Content size change must mark anchor dirty"
-    );
+    assert!(scroll_area.is_anchor_dirty(), "Content size change must mark anchor dirty");
 
     // Next resolve should call resolver
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        2,
-        "Dirty anchor from content change: resolver called"
-    );
+    assert_eq!(resolver.call_count(), 2, "Dirty anchor from content change: resolver called");
     assert!(!scroll_area.is_anchor_dirty());
 }
 
@@ -283,18 +240,11 @@ fn same_content_size_does_not_mark_dirty() {
 
     // Set same content size - should NOT mark anchor dirty
     scroll_area.set_content_size(Size::new(400.0, 2000.0));
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "Same content size must not mark dirty"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "Same content size must not mark dirty");
 
     // Next resolve should be no-op
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "No dirty: resolver not called again"
-    );
+    assert_eq!(resolver.call_count(), 1, "No dirty: resolver not called again");
 }
 
 // =============================================================================
@@ -313,10 +263,7 @@ fn mark_anchor_dirty_noop_without_anchor() {
 
     // mark_anchor_dirty should be no-op without anchor
     scroll_area.mark_anchor_dirty();
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "No anchor: dirty flag must remain false"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "No anchor: dirty flag must remain false");
 
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
     scroll_area.resolve_anchor_if_needed(&resolver);

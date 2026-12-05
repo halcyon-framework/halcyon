@@ -10,9 +10,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::widgets::tabular_view::{
-    Column, ColumnConfigurationState, ColumnGeometryTable, ColumnId, ColumnModel,
-    ColumnScrollDomain, GeometryView, TabularSubstrate, ViewConfigKey, compute_structure_hash,
-    normalize_json, reconcile_json,
+    Column, ColumnConfigurationState, ColumnGeometryTable, ColumnId, ColumnModel, ColumnScrollDomain, GeometryView, TabularSubstrate, ViewConfigKey,
+    compute_structure_hash, normalize_json, reconcile_json,
 };
 
 // =============================================================================
@@ -37,19 +36,19 @@ fn apply_state_roundtrip() {
 
     // Create custom config: reorder (C, A, D, B), hide B, pin C left, pin D right.
     let config = ColumnConfigurationState {
-        column_order: vec![c_id, a_id, d_id, b_id],
+        column_order:     vec![c_id, a_id, d_id, b_id],
         preferred_widths: HashMap::from([(a_id, 175.0)]),
-        hidden: {
+        hidden:           {
             let mut h = HashSet::new();
             h.insert(b_id);
             h
         },
-        pinned_left: {
+        pinned_left:      {
             let mut p = HashSet::new();
             p.insert(c_id);
             p
         },
-        pinned_right: {
+        pinned_right:     {
             let mut p = HashSet::new();
             p.insert(d_id);
             p
@@ -94,19 +93,19 @@ fn reset_restores_baseline() {
 
     // Modify: reorder, hide one, pin one.
     let modified = ColumnConfigurationState {
-        column_order: vec![c_id, a_id, b_id],
+        column_order:     vec![c_id, a_id, b_id],
         preferred_widths: HashMap::new(),
-        hidden: {
+        hidden:           {
             let mut h = HashSet::new();
             h.insert(b_id);
             h
         },
-        pinned_left: {
+        pinned_left:      {
             let mut p = HashSet::new();
             p.insert(c_id);
             p
         },
-        pinned_right: HashSet::new(),
+        pinned_right:     HashSet::new(),
     };
     substrate.apply_column_configuration(&modified);
 
@@ -189,36 +188,28 @@ fn reorder_preserves_visible_and_hidden_column_locks() {
     assert_eq!(model.version(), version);
     assert!(model.columns().iter().map(|column| column.id).eq(original));
 
-    assert!(model
-        .locked_drag_candidate(done, &[done, title, priority, due], 3)
-        .is_none());
-    let (order, insertion) = model
-        .locked_drag_candidate(priority, &[done, title, priority, due], 0)
-        .unwrap();
+    assert!(model.locked_drag_candidate(done, &[done, title, priority, due], 3).is_none());
+    let (order, insertion) = model.locked_drag_candidate(priority, &[done, title, priority, due], 0).unwrap();
     assert_eq!(insertion, 1);
     assert_eq!(order, [done, priority, hidden, title, due]);
     assert!(model.reorder(&order));
     assert_eq!(model.version(), version + 1);
-    assert!(model
-        .columns()
-        .iter()
-        .map(|column| column.id)
-        .eq(order.iter().copied()));
+    assert!(model.columns().iter().map(|column| column.id).eq(order.iter().copied()));
     assert!(!model.get(hidden).unwrap().visible);
 
     let key = ViewConfigKey {
         app_namespace: "test".into(),
-        widget_type: "list_view".into(),
-        view_id: "locked_columns".into(),
+        widget_type:   "list_view".into(),
+        view_id:       "locked_columns".into(),
     };
     let mut config = ColumnConfigurationState::from_model(model);
     config.column_order.swap(0, 1);
     let raw = serde_json::to_value(ViewConfigEnvelope {
-        schema: "halcyon.view.config".into(),
-        widget_type: key.widget_type.clone(),
-        view_id: key.view_id.clone(),
+        schema:         "halcyon.view.config".into(),
+        widget_type:    key.widget_type.clone(),
+        view_id:        key.view_id.clone(),
         structure_hash: compute_structure_hash(model),
-        data: serde_json::to_value(config).unwrap(),
+        data:           serde_json::to_value(config).unwrap(),
     })
     .unwrap();
     assert!(!apply_raw_config_json(&mut substrate, &key, raw));
@@ -322,10 +313,7 @@ fn pinned_right_geometry_view_slots() {
 
     let pinned_right: Vec<_> = view.pinned_right_slots().collect();
     assert_eq!(pinned_right.len(), 1);
-    assert_eq!(
-        pinned_right[0].scroll_domain,
-        ColumnScrollDomain::PinnedRight
-    );
+    assert_eq!(pinned_right[0].scroll_domain, ColumnScrollDomain::PinnedRight);
 
     let scrollable: Vec<_> = view.scrollable_slots().collect();
     assert_eq!(scrollable.len(), 1);
@@ -337,11 +325,7 @@ fn pinned_right_geometry_view_slots() {
 fn pinned_right_elastic_panics() {
     let mut model = ColumnModel::new();
     model.push(Column::new(200.0));
-    model.push(
-        Column::new(0.0)
-            .with_scroll_domain(ColumnScrollDomain::PinnedRight)
-            .with_flex(1.0),
-    );
+    model.push(Column::new(0.0).with_scroll_domain(ColumnScrollDomain::PinnedRight).with_flex(1.0));
 
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1, 1.0);
@@ -444,8 +428,7 @@ fn reconciliation_drops_unknown_appends_new() {
     assert_eq!(pinned_left, vec![a_raw]);
 
     // Pinned right: C was pinned right but dropped.
-    let pinned_right: Vec<u64> =
-        serde_json::from_value(reconciled["pinned_right"].clone()).unwrap();
+    let pinned_right: Vec<u64> = serde_json::from_value(reconciled["pinned_right"].clone()).unwrap();
     assert!(pinned_right.is_empty());
 }
 
@@ -505,8 +488,7 @@ fn normalization_injects_missing_defaults() {
     let pinned_left: Vec<u64> = serde_json::from_value(normalized["pinned_left"].clone()).unwrap();
     assert!(pinned_left.is_empty());
 
-    let pinned_right: Vec<u64> =
-        serde_json::from_value(normalized["pinned_right"].clone()).unwrap();
+    let pinned_right: Vec<u64> = serde_json::from_value(normalized["pinned_right"].clone()).unwrap();
     assert!(pinned_right.is_empty());
 }
 
@@ -545,8 +527,8 @@ fn structure_hash_mismatch_triggers_reconciliation() {
 
     let key = ViewConfigKey {
         app_namespace: "test".to_string(),
-        widget_type: "list_view".to_string(),
-        view_id: "test_view".to_string(),
+        widget_type:   "list_view".to_string(),
+        view_id:       "test_view".to_string(),
     };
 
     // Save current config.
@@ -616,8 +598,8 @@ fn canonical_reemit_is_stable() {
 
     let key = ViewConfigKey {
         app_namespace: "test".to_string(),
-        widget_type: "list_view".to_string(),
-        view_id: "idempotent_test".to_string(),
+        widget_type:   "list_view".to_string(),
+        view_id:       "idempotent_test".to_string(),
     };
 
     let store = MemStore {

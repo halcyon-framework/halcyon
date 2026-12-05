@@ -1,24 +1,23 @@
-use crate::core::math::{Point, RectF};
-use crate::core::paint::Color;
-use crate::engines::route_geometry::{
-    RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
-};
-use crate::engines::temporal::{
-    ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer,
-    IntervalProjection, IntervalSource, IntervalStyle, LaneLayoutEngine, LanePolicy, RowGeometry,
-    TemporalDescriptors, TemporalInvalidationEvent, TimeGeometryEngine, TimeScale,
-};
-use crate::model::spatial::{
-    SpatialAdapter, SpatialPrimitive, SpatialProjectionRevision, SpatialRoutePlan,
-    SpatialVisualPolicy,
-};
-use crate::model::time::{TimeRange, Timestamp};
-use crate::widgets::timeline_canvas::{
-    ARROW_HEAD, ARROW_STUB, BAR_MARGIN, LANE_GAP, interval_paint_rect,
-};
-use crate::widgets::timeline_spatial::{
-    TimelineProjectionKey, TimelineProjectionSession, TimelineSpatialAdapter,
-    TimelineSpatialSnapshot, timeline_arrow_route_plan,
+use crate::{
+    core::{
+        math::{Point, RectF},
+        paint::Color,
+    },
+    engines::{
+        route_geometry::{RouteDirection, RouteEndpoint, RouteParams, route_right_angle},
+        temporal::{
+            ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalProjection, IntervalSource, IntervalStyle, LaneLayoutEngine,
+            LanePolicy, RowGeometry, TemporalDescriptors, TemporalInvalidationEvent, TimeGeometryEngine, TimeScale,
+        },
+    },
+    model::{
+        spatial::{SpatialAdapter, SpatialPrimitive, SpatialProjectionRevision, SpatialRoutePlan, SpatialVisualPolicy},
+        time::{TimeRange, Timestamp},
+    },
+    widgets::{
+        timeline_canvas::{ARROW_HEAD, ARROW_STUB, BAR_MARGIN, LANE_GAP, interval_paint_rect},
+        timeline_spatial::{TimelineProjectionKey, TimelineProjectionSession, TimelineSpatialAdapter, TimelineSpatialSnapshot, timeline_arrow_route_plan},
+    },
 };
 
 #[derive(Debug, Default)]
@@ -37,10 +36,7 @@ impl IntervalSource for TimelineRouteSource {
     }
 
     fn interval_exists(&self, id: IntervalId) -> bool {
-        self.descriptors
-            .intervals
-            .iter()
-            .any(|interval| interval.id == id)
+        self.descriptors.intervals.iter().any(|interval| interval.id == id)
     }
 }
 
@@ -48,44 +44,41 @@ fn timeline_route_snapshot() -> TimelineSpatialSnapshot {
     let mut source = TimelineRouteSource::default();
     source.descriptors.intervals.extend([
         IntervalDescriptor {
-            id: IntervalId(1),
-            row: 10,
-            range: TimeRange::new(Timestamp::from_secs(2), Timestamp::from_secs(8)),
-            color: Color::WHITE,
-            label: None,
+            id:       IntervalId(1),
+            row:      10,
+            range:    TimeRange::new(Timestamp::from_secs(2), Timestamp::from_secs(8)),
+            color:    Color::WHITE,
+            label:    None,
             progress: 0.0,
-            style: IntervalStyle::Solid,
-            layer: IntervalLayer::Primary,
-            lane: None,
+            style:    IntervalStyle::Solid,
+            layer:    IntervalLayer::Primary,
+            lane:     None,
         },
         IntervalDescriptor {
-            id: IntervalId(3),
-            row: 20,
-            range: TimeRange::new(Timestamp::from_secs(12), Timestamp::from_secs(18)),
-            color: Color::WHITE,
-            label: None,
+            id:       IntervalId(3),
+            row:      20,
+            range:    TimeRange::new(Timestamp::from_secs(12), Timestamp::from_secs(18)),
+            color:    Color::WHITE,
+            label:    None,
             progress: 0.0,
-            style: IntervalStyle::Milestone,
-            layer: IntervalLayer::Primary,
-            lane: None,
+            style:    IntervalStyle::Milestone,
+            layer:    IntervalLayer::Primary,
+            lane:     None,
         },
     ]);
     source.descriptors.arrows.push(ArrowDescriptor {
-        from: IntervalId(1),
+        from:      IntervalId(1),
         from_edge: IntervalEdge::End,
-        to: IntervalId(3),
-        to_edge: IntervalEdge::Start,
-        critical: true,
-        color: None,
+        to:        IntervalId(3),
+        to_edge:   IntervalEdge::Start,
+        critical:  true,
+        color:     None,
     });
 
-    let geometry =
-        TimeGeometryEngine::new(Timestamp::from_secs(0), TimeScale::Seconds, 10.0, 220.0);
+    let geometry = TimeGeometryEngine::new(Timestamp::from_secs(0), TimeScale::Seconds, 10.0, 220.0);
     let resolution = geometry.resolve();
     let mut projection = IntervalProjection::new();
-    let frame = projection
-        .collect_frame(&source, Some(&[10, 20]), geometry.visible_range())
-        .clone();
+    let frame = projection.collect_frame(&source, Some(&[10, 20]), geometry.visible_range()).clone();
     let mut lanes = LaneLayoutEngine::new();
     lanes.resolve(&frame.intervals, LanePolicy::Auto);
 
@@ -97,13 +90,13 @@ fn timeline_route_snapshot() -> TimelineSpatialSnapshot {
         geometry,
         vec![
             RowGeometry {
-                id: 10,
-                y: 4.0,
+                id:     10,
+                y:      4.0,
                 height: 40.0,
             },
             RowGeometry {
-                id: 20,
-                y: 50.0,
+                id:     20,
+                y:      50.0,
                 height: 30.0,
             },
         ],
@@ -141,18 +134,15 @@ fn timeline_spatial_adapter_preserves_spec338_arrow_route_geometry() {
     );
     let expected = SpatialRoutePlan::RightAngle(route_right_angle(
         RouteEndpoint {
-            point: Point::new(
-                from_bar.x + from_bar.width,
-                from_bar.y + from_bar.height / 2.0,
-            ),
-            dir: RouteDirection::Right,
+            point: Point::new(from_bar.x + from_bar.width, from_bar.y + from_bar.height / 2.0),
+            dir:   RouteDirection::Right,
         },
         RouteEndpoint {
             point: Point::new(to_bar.x, to_bar.y + to_bar.height / 2.0),
-            dir: RouteDirection::Left,
+            dir:   RouteDirection::Left,
         },
         RouteParams {
-            stub: ARROW_STUB,
+            stub:        ARROW_STUB,
             head_length: ARROW_HEAD,
         },
     ));
@@ -160,13 +150,7 @@ fn timeline_spatial_adapter_preserves_spec338_arrow_route_geometry() {
     assert_eq!(timeline_arrow_route_plan(&snapshot, &arrow), Some(expected));
 
     let projection = TimelineSpatialAdapter
-        .build_projection(
-            &snapshot,
-            &TimelineProjectionSession,
-            None,
-            None,
-            &SpatialVisualPolicy::default(),
-        )
+        .build_projection(&snapshot, &TimelineProjectionSession, None, None, &SpatialVisualPolicy::default())
         .unwrap();
     let context = snapshot.context();
     let (route_id, route) = projection.routes().iter().next().unwrap();
@@ -175,17 +159,13 @@ fn timeline_spatial_adapter_preserves_spec338_arrow_route_geometry() {
         context.key_for(*route_id),
         Some(TimelineProjectionKey::Arrow {
             index: 0,
-            from: IntervalId(1),
-            to: IntervalId(3),
+            from:  IntervalId(1),
+            to:    IntervalId(3),
         })
     );
     assert_eq!(*route, expected);
 
-    let route_item = projection
-        .items()
-        .iter()
-        .find(|item| item.id == *route_id)
-        .unwrap();
+    let route_item = projection.items().iter().find(|item| item.id == *route_id).unwrap();
     assert!(matches!(
         route_item.primitives.as_slice(),
         [SpatialPrimitive::Route(item_route)] if *item_route == expected

@@ -3,9 +3,11 @@
 // Verifies anchor-based linked scrolling between ScrollArea instances.
 // Phase 1: AnchorSync mode only - no offset-based fallback.
 
-use halcyon::core::math::Point;
-use halcyon::core::scroll_link::{ScrollAxis, ScrollIntent, ScrollLinkCoordinator, ScrollSyncMode};
-use halcyon::core::scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId};
+use halcyon::core::{
+    math::Point,
+    scroll_link::{ScrollAxis, ScrollIntent, ScrollLinkCoordinator, ScrollSyncMode},
+    scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId},
+};
 
 // ============================================================================
 // Unit Tests: Coordinator Token Management
@@ -58,11 +60,7 @@ fn test_same_token_dropped_prevents_loop() {
     coord.emit_intent(group, intent2);
 
     let intents = coord.drain_intents();
-    assert_eq!(
-        intents.len(),
-        1,
-        "Loop prevention failed: second intent with same token should be dropped"
-    );
+    assert_eq!(intents.len(), 1, "Loop prevention failed: second intent with same token should be dropped");
 }
 
 #[test]
@@ -117,11 +115,7 @@ fn test_anchor_missing_in_target_is_ignored() {
     let group = ScrollGroupId::new(1);
 
     // Create an anchor for item ID 42 - may or may not exist in targets
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 50.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
 
     let intent = ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token);
     coord.emit_intent(group, intent);
@@ -150,18 +144,9 @@ fn test_multi_group_deterministic_order() {
     let token2 = coord.generate_token();
     let token3 = coord.generate_token();
 
-    coord.emit_intent(
-        group1,
-        ScrollIntent::vertical_anchor_sync(None, 10.0, token1),
-    );
-    coord.emit_intent(
-        group2,
-        ScrollIntent::vertical_anchor_sync(None, 20.0, token2),
-    );
-    coord.emit_intent(
-        group3,
-        ScrollIntent::vertical_anchor_sync(None, 30.0, token3),
-    );
+    coord.emit_intent(group1, ScrollIntent::vertical_anchor_sync(None, 10.0, token1));
+    coord.emit_intent(group2, ScrollIntent::vertical_anchor_sync(None, 20.0, token2));
+    coord.emit_intent(group3, ScrollIntent::vertical_anchor_sync(None, 30.0, token3));
 
     let intents = coord.drain_intents();
     assert_eq!(intents.len(), 3);
@@ -181,16 +166,9 @@ fn test_multi_target_same_group() {
     let group = ScrollGroupId::new(1);
     let token = coord.generate_token();
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(100),
-        Point::new(0.0, 0.0),
-        Point::new(0.0, 50.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(100), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
 
-    coord.emit_intent(
-        group,
-        ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token),
-    );
+    coord.emit_intent(group, ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token));
 
     let intents = coord.drain_intents();
     assert_eq!(intents.len(), 1);
@@ -204,11 +182,7 @@ fn test_multi_target_same_group() {
 
 #[test]
 fn test_scroll_intent_vertical_construction() {
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(0.0, 10.0),
-        Point::new(0.0, 20.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(0.0, 10.0), Point::new(0.0, 20.0));
 
     let intent = ScrollIntent::vertical_anchor_sync(Some(anchor), 50.0, 123);
 
@@ -221,11 +195,7 @@ fn test_scroll_intent_vertical_construction() {
 
 #[test]
 fn test_scroll_intent_horizontal_construction() {
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(2),
-        Point::new(10.0, 0.0),
-        Point::new(20.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(2), Point::new(10.0, 0.0), Point::new(20.0, 0.0));
 
     let intent = ScrollIntent::horizontal_anchor_sync(Some(anchor), 30.0, 456);
 
@@ -259,10 +229,7 @@ fn test_clamping_handled_by_scroll_state() {
         Point::new(0.0, 100.0),
     );
 
-    coord.emit_intent(
-        group,
-        ScrollIntent::vertical_anchor_sync(Some(anchor), 100.0, token),
-    );
+    coord.emit_intent(group, ScrollIntent::vertical_anchor_sync(Some(anchor), 100.0, token));
 
     let intents = coord.drain_intents();
     let propagated = intents[0].1.anchor.as_ref().unwrap();
@@ -289,8 +256,7 @@ fn test_only_anchor_sync_mode_exists() {
 // SPEC-HAL-133 Phase 2: Engine → Widget Contract Tightening Tests
 // ============================================================================
 
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::ScrollArea;
+use halcyon::{core::widget_tree::NodeId, prelude::ScrollArea};
 
 #[test]
 fn test_linked_anchor_rejected_when_no_group() {
@@ -298,11 +264,7 @@ fn test_linked_anchor_rejected_when_no_group() {
     let mut scroll_area = ScrollArea::new(NodeId(0));
     // No scroll_group set (default is None)
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(0.0, 50.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
 
     // This should no-op (debug_assert panics in debug builds, but we catch it)
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -310,10 +272,7 @@ fn test_linked_anchor_rejected_when_no_group() {
     }));
 
     // Anchor should NOT be set
-    assert!(
-        !scroll_area.has_anchor(),
-        "Linked anchor must be rejected when no scroll_group"
-    );
+    assert!(!scroll_area.has_anchor(), "Linked anchor must be rejected when no scroll_group");
 }
 
 #[test]
@@ -321,19 +280,12 @@ fn test_linked_anchor_accepted_when_has_group() {
     // Verify anchor is accepted when scroll_group is set
     let mut scroll_area = ScrollArea::new(NodeId(0)).with_scroll_group(ScrollGroupId::new(1));
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(0.0, 50.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
 
     scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
 
     // Anchor should be set
-    assert!(
-        scroll_area.has_anchor(),
-        "Linked anchor must be accepted when scroll_group is set"
-    );
+    assert!(scroll_area.has_anchor(), "Linked anchor must be accepted when scroll_group is set");
 }
 
 #[test]
@@ -344,11 +296,7 @@ fn test_axis_mismatch_rejected_horizontal_to_vertical() {
         .enable_vertical_scrollbar(true)
         .enable_horizontal_scrollbar(false);
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(50.0, 0.0),
-        Point::new(100.0, 0.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(50.0, 0.0), Point::new(100.0, 0.0));
 
     // Horizontal intent to vertical-only ScrollArea should no-op
     // (debug_assert panics in debug builds, but we catch it)
@@ -356,10 +304,7 @@ fn test_axis_mismatch_rejected_horizontal_to_vertical() {
         scroll_area.set_linked_anchor(anchor, ScrollAxis::Horizontal);
     }));
 
-    assert!(
-        !scroll_area.has_anchor(),
-        "Horizontal intent must be rejected by vertical-only ScrollArea"
-    );
+    assert!(!scroll_area.has_anchor(), "Horizontal intent must be rejected by vertical-only ScrollArea");
 }
 
 #[test]
@@ -370,11 +315,7 @@ fn test_axis_mismatch_rejected_vertical_to_horizontal() {
         .enable_vertical_scrollbar(false)
         .enable_horizontal_scrollbar(true);
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(0.0, 50.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
 
     // Vertical intent to horizontal-only ScrollArea should no-op
     // (debug_assert panics in debug builds, but we catch it)
@@ -382,10 +323,7 @@ fn test_axis_mismatch_rejected_vertical_to_horizontal() {
         scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
     }));
 
-    assert!(
-        !scroll_area.has_anchor(),
-        "Vertical intent must be rejected by horizontal-only ScrollArea"
-    );
+    assert!(!scroll_area.has_anchor(), "Vertical intent must be rejected by horizontal-only ScrollArea");
 }
 
 #[test]
@@ -396,11 +334,7 @@ fn test_axis_both_requires_dual_support() {
         .enable_vertical_scrollbar(true)
         .enable_horizontal_scrollbar(false);
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(50.0, 50.0),
-        Point::new(100.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(50.0, 50.0), Point::new(100.0, 100.0));
 
     // Both axis intent to single-axis ScrollArea should no-op
     // (debug_assert panics in debug builds, but we catch it)
@@ -408,10 +342,7 @@ fn test_axis_both_requires_dual_support() {
         scroll_area.set_linked_anchor(anchor, ScrollAxis::Both);
     }));
 
-    assert!(
-        !scroll_area.has_anchor(),
-        "Both axis intent must be rejected by single-axis ScrollArea"
-    );
+    assert!(!scroll_area.has_anchor(), "Both axis intent must be rejected by single-axis ScrollArea");
 }
 
 #[test]
@@ -422,18 +353,11 @@ fn test_axis_both_accepted_with_dual_support() {
         .enable_vertical_scrollbar(true)
         .enable_horizontal_scrollbar(true);
 
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(1),
-        Point::new(50.0, 50.0),
-        Point::new(100.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(1), Point::new(50.0, 50.0), Point::new(100.0, 100.0));
 
     scroll_area.set_linked_anchor(anchor, ScrollAxis::Both);
 
-    assert!(
-        scroll_area.has_anchor(),
-        "Both axis intent must be accepted by dual-axis ScrollArea"
-    );
+    assert!(scroll_area.has_anchor(), "Both axis intent must be accepted by dual-axis ScrollArea");
 }
 
 #[test]
@@ -479,27 +403,21 @@ fn test_horizontal_intent_filters_vertical_components() {
 
 #[test]
 fn test_supported_scroll_axis_vertical() {
-    let scroll_area = ScrollArea::new(NodeId(0))
-        .enable_vertical_scrollbar(true)
-        .enable_horizontal_scrollbar(false);
+    let scroll_area = ScrollArea::new(NodeId(0)).enable_vertical_scrollbar(true).enable_horizontal_scrollbar(false);
 
     assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Vertical);
 }
 
 #[test]
 fn test_supported_scroll_axis_horizontal() {
-    let scroll_area = ScrollArea::new(NodeId(0))
-        .enable_vertical_scrollbar(false)
-        .enable_horizontal_scrollbar(true);
+    let scroll_area = ScrollArea::new(NodeId(0)).enable_vertical_scrollbar(false).enable_horizontal_scrollbar(true);
 
     assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Horizontal);
 }
 
 #[test]
 fn test_supported_scroll_axis_both() {
-    let scroll_area = ScrollArea::new(NodeId(0))
-        .enable_vertical_scrollbar(true)
-        .enable_horizontal_scrollbar(true);
+    let scroll_area = ScrollArea::new(NodeId(0)).enable_vertical_scrollbar(true).enable_horizontal_scrollbar(true);
 
     assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Both);
 }
@@ -507,9 +425,7 @@ fn test_supported_scroll_axis_both() {
 #[test]
 fn test_supported_scroll_axis_defaults_to_vertical() {
     // When neither scrollbar is enabled, default to vertical
-    let scroll_area = ScrollArea::new(NodeId(0))
-        .enable_vertical_scrollbar(false)
-        .enable_horizontal_scrollbar(false);
+    let scroll_area = ScrollArea::new(NodeId(0)).enable_vertical_scrollbar(false).enable_horizontal_scrollbar(false);
 
     assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Vertical);
 }
@@ -533,11 +449,7 @@ fn test_no_recursive_linked_scroll_emission() {
     coord.begin_frame();
 
     // Verify starting state: zero pending intents
-    assert_eq!(
-        coord.pending_count(),
-        0,
-        "Precondition: coordinator must start with zero pending intents"
-    );
+    assert_eq!(coord.pending_count(), 0, "Precondition: coordinator must start with zero pending intents");
 
     // Record token counter before any operations
     let token_before = coord.current_token();
@@ -547,17 +459,10 @@ fn test_no_recursive_linked_scroll_emission() {
     let group = ScrollGroupId::new(1);
 
     // Create a valid anchor
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(42),
-        Point::new(0.0, 50.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
 
     // Emit the intent (simulates source ScrollArea scrolling)
-    coord.emit_intent(
-        group,
-        ScrollIntent::vertical_anchor_sync(Some(anchor.clone()), 10.0, token),
-    );
+    coord.emit_intent(group, ScrollIntent::vertical_anchor_sync(Some(anchor.clone()), 10.0, token));
 
     // Verify one intent is pending
     assert_eq!(coord.pending_count(), 1, "One intent should be pending");
@@ -571,19 +476,13 @@ fn test_no_recursive_linked_scroll_emission() {
     assert_eq!(intents.len(), 1, "Should have drained exactly one intent");
 
     // Verify coordinator is now empty after drain
-    assert_eq!(
-        coord.pending_count(),
-        0,
-        "Coordinator must be empty after drain"
-    );
+    assert_eq!(coord.pending_count(), 0, "Coordinator must be empty after drain");
 
     // Record token counter after drain (before applying to ScrollArea)
     let token_after_drain = coord.current_token();
 
     // Step 2: Create target ScrollArea (matches production code)
-    let mut scroll_area = ScrollArea::new(NodeId(0))
-        .with_scroll_group(group)
-        .enable_vertical_scrollbar(true);
+    let mut scroll_area = ScrollArea::new(NodeId(0)).with_scroll_group(group).enable_vertical_scrollbar(true);
 
     // Step 3: Apply linked anchor to ScrollArea (matches production code)
     for (_group_id, intent) in intents {
@@ -614,16 +513,9 @@ fn test_no_recursive_linked_scroll_emission() {
     );
 
     // 3. Verify ScrollArea did accept the anchor (sanity check)
-    assert!(
-        scroll_area.has_anchor(),
-        "ScrollArea should have accepted the linked anchor"
-    );
+    assert!(scroll_area.has_anchor(), "ScrollArea should have accepted the linked anchor");
 
     // 4. Verify we consumed exactly the tokens we expected
     // (token_before + 1 for the initial emit)
-    assert_eq!(
-        token_after_apply,
-        token_before + 1,
-        "Only one token should have been consumed (for the initial emit)"
-    );
+    assert_eq!(token_after_apply, token_before + 1, "Only one token should have been consumed (for the initial emit)");
 }

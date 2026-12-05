@@ -3,10 +3,10 @@
 //! Serializes/deserializes `IconDefinition` values to/from a compact binary format.
 //! No file I/O — operates on `&[u8]` / `Vec<u8>`.
 
-use crate::core::icon::{
-    FillRule, IconDefinition, IconId, IconLayer, IconRegistry, IconRenderMode, IconRole, LayerRole,
+use crate::{
+    core::icon::{FillRule, IconDefinition, IconId, IconLayer, IconRegistry, IconRenderMode, IconRole, LayerRole},
+    renderer::path::{Path, PathCommand},
 };
-use crate::renderer::path::{Path, PathCommand};
 
 const MAGIC: [u8; 4] = *b"HALP";
 const VERSION: u16 = 1;
@@ -116,8 +116,7 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
         let id = IconId(r.read_u32()?);
         let name_len = r.read_u16()? as usize;
         let name_bytes = r.read_bytes(name_len)?;
-        let name_string = std::str::from_utf8(name_bytes)
-            .map_err(|e| PaletteError::InvalidData(format!("invalid UTF-8 name: {e}")))?;
+        let name_string = std::str::from_utf8(name_bytes).map_err(|e| PaletteError::InvalidData(format!("invalid UTF-8 name: {e}")))?;
         let name: &'static str = Box::leak(name_string.to_string().into_boxed_str());
 
         let viewbox_width = r.read_f32()?;
@@ -128,9 +127,7 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
             0 => IconRenderMode::Fill,
             1 => IconRenderMode::Stroke,
             _ => {
-                return Err(PaletteError::InvalidData(format!(
-                    "invalid render mode: {mode_byte}"
-                )));
+                return Err(PaletteError::InvalidData(format!("invalid render mode: {mode_byte}")));
             }
         };
 
@@ -143,9 +140,7 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
             4 => IconRole::Entity,
             5 => IconRole::Indicator,
             _ => {
-                return Err(PaletteError::InvalidData(format!(
-                    "invalid icon role: {role_byte}"
-                )));
+                return Err(PaletteError::InvalidData(format!("invalid icon role: {role_byte}")));
             }
         };
 
@@ -161,9 +156,7 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
                 2 => LayerRole::Highlight,
                 3 => LayerRole::Outline,
                 _ => {
-                    return Err(PaletteError::InvalidData(format!(
-                        "invalid layer role: {lr_byte}"
-                    )));
+                    return Err(PaletteError::InvalidData(format!("invalid layer role: {lr_byte}")));
                 }
             };
 
@@ -172,9 +165,7 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
                 0 => FillRule::NonZero,
                 1 => FillRule::EvenOdd,
                 _ => {
-                    return Err(PaletteError::InvalidData(format!(
-                        "invalid fill rule: {fr_byte}"
-                    )));
+                    return Err(PaletteError::InvalidData(format!("invalid fill rule: {fr_byte}")));
                 }
             };
 
@@ -213,17 +204,13 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
                         path.quad_to(cx, cy, x, y);
                     }
                     _ => {
-                        return Err(PaletteError::InvalidData(format!(
-                            "invalid command tag: {tag}"
-                        )));
+                        return Err(PaletteError::InvalidData(format!("invalid command tag: {tag}")));
                     }
                 }
             }
 
             let layer_hash = path.content_hash();
-            hash = hash
-                .wrapping_mul(31)
-                .wrapping_add(layer_hash ^ (layer_role as u64));
+            hash = hash.wrapping_mul(31).wrapping_add(layer_hash ^ (layer_role as u64));
 
             layers.push(IconLayer {
                 role: layer_role,
@@ -257,7 +244,7 @@ pub fn load_registry(data: &[u8]) -> Result<IconRegistry, PaletteError> {
 
 struct Reader<'a> {
     data: &'a [u8],
-    pos: usize,
+    pos:  usize,
 }
 
 impl<'a> Reader<'a> {

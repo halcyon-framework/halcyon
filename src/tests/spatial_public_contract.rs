@@ -1,15 +1,11 @@
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
 const SPATIAL_SOURCE_FILE: &str = "src/model/spatial/mod.rs";
 const PLOT_SPATIAL_SOURCE_FILE: &str = "src/plot/spatial.rs";
 const DOMAIN_NOUNS: &[&str] = &[
-    "Candle", "Canvas", "Chart", "Graph", "Interval", "Node", "Plot", "Port", "Price", "Probe",
-    "Series", "Temporal", "Timeline", "Wire",
+    "Candle", "Canvas", "Chart", "Graph", "Interval", "Node", "Plot", "Port", "Price", "Probe", "Series", "Temporal", "Timeline", "Wire",
 ];
-const PLOT_DOMAIN_AUTHORITY_WORDS: &[&str] = &[
-    "Axis", "axis", "Series", "series", "Probe", "probe", "Tool", "tool", "Candle", "candle",
-];
+const PLOT_DOMAIN_AUTHORITY_WORDS: &[&str] = &["Axis", "axis", "Series", "series", "Probe", "probe", "Tool", "tool", "Candle", "candle"];
 const SPATIAL_FORBIDDEN_AUTHORITY_WORDS: &[&str] = &[
     "crate::plot",
     "crate::widgets::timeline",
@@ -47,14 +43,7 @@ fn spatial_public_names_remain_domain_neutral() {
             if enum_depth == 1 {
                 if let Some(variant) = upper_camel_token(code) {
                     if let Some(noun) = domain_noun_in(variant) {
-                        violations.push(format!(
-                            "{}:{}: {}::{} contains domain noun '{}'",
-                            SPATIAL_SOURCE_FILE,
-                            line_index + 1,
-                            enum_name,
-                            variant,
-                            noun
-                        ));
+                        violations.push(format!("{}:{}: {}::{} contains domain noun '{}'", SPATIAL_SOURCE_FILE, line_index + 1, enum_name, variant, noun));
                     }
                 }
             }
@@ -69,13 +58,7 @@ fn spatial_public_names_remain_domain_neutral() {
             if name != "SpatialAxisOrientation"
                 && let Some(noun) = domain_noun_in(name)
             {
-                violations.push(format!(
-                    "{}:{}: public {} contains domain noun '{}'",
-                    SPATIAL_SOURCE_FILE,
-                    line_index + 1,
-                    name,
-                    noun
-                ));
+                violations.push(format!("{}:{}: public {} contains domain noun '{}'", SPATIAL_SOURCE_FILE, line_index + 1, name, noun));
             }
             if code.starts_with("pub enum ") {
                 enum_depth = enum_depth_after(0, code);
@@ -84,11 +67,7 @@ fn spatial_public_names_remain_domain_neutral() {
         }
     }
 
-    assert!(
-        violations.is_empty(),
-        "SPEC-HAL-343 violation: public Spatial* names must stay domain-neutral\n{}",
-        violations.join("\n")
-    );
+    assert!(violations.is_empty(), "SPEC-HAL-343 violation: public Spatial* names must stay domain-neutral\n{}", violations.join("\n"));
 }
 
 #[test]
@@ -109,11 +88,7 @@ fn spatial_projection_public_api_has_no_mutation_channel() {
 
         if inside_projection_struct {
             if struct_depth == 1 && code.starts_with("pub ") {
-                violations.push(format!(
-                    "{}:{}: SpatialProjection field is public",
-                    SPATIAL_SOURCE_FILE,
-                    line_index + 1
-                ));
+                violations.push(format!("{}:{}: SpatialProjection field is public", SPATIAL_SOURCE_FILE, line_index + 1));
             }
             struct_depth = enum_depth_after(struct_depth, code);
             if struct_depth == 0 {
@@ -158,11 +133,7 @@ fn spatial_projection_public_api_has_no_mutation_channel() {
         }
     }
 
-    assert!(
-        violations.is_empty(),
-        "SPEC-HAL-343 violation: SpatialProjection must expose no mutation channel\n{}",
-        violations.join("\n")
-    );
+    assert!(violations.is_empty(), "SPEC-HAL-343 violation: SpatialProjection must expose no mutation channel\n{}", violations.join("\n"));
 }
 
 #[test]
@@ -171,12 +142,8 @@ fn spatial_adapter_trait_accepts_only_immutable_inputs() {
     let signatures = spatial_adapter_trait_signatures(&content);
     let mut violations = Vec::new();
 
-    let build_projection = signatures
-        .iter()
-        .find(|(_, signature)| trait_fn_name(signature) == Some("build_projection"));
-    let translate_intent = signatures
-        .iter()
-        .find(|(_, signature)| trait_fn_name(signature) == Some("translate_intent"));
+    let build_projection = signatures.iter().find(|(_, signature)| trait_fn_name(signature) == Some("build_projection"));
+    let translate_intent = signatures.iter().find(|(_, signature)| trait_fn_name(signature) == Some("translate_intent"));
 
     let Some((build_line, build_signature)) = build_projection else {
         panic!("SPEC-HAL-343: SpatialAdapter::build_projection signature not found");
@@ -202,24 +169,13 @@ fn spatial_adapter_trait_accepts_only_immutable_inputs() {
     require_signature_fragments(
         *translate_line,
         translate_signature,
-        &[
-            "&self",
-            "intent: &SpatialIntent",
-            "context: &Self::Context",
-            "-> Option<Self::DomainIntent>",
-        ],
+        &["&self", "intent: &SpatialIntent", "context: &Self::Context", "-> Option<Self::DomainIntent>"],
         &mut violations,
     );
 
-    for (line_number, signature) in [
-        (*build_line, build_signature),
-        (*translate_line, translate_signature),
-    ] {
+    for (line_number, signature) in [(*build_line, build_signature), (*translate_line, translate_signature)] {
         if signature.contains("&mut") {
-            violations.push(format!(
-                "{}:{}: SpatialAdapter signature exposes mutable input: {}",
-                SPATIAL_SOURCE_FILE, line_number, signature
-            ));
+            violations.push(format!("{}:{}: SpatialAdapter signature exposes mutable input: {}", SPATIAL_SOURCE_FILE, line_number, signature));
         }
     }
 
@@ -236,12 +192,7 @@ fn plot_spatial_adapter_excludes_plot_domain_rendering_authority() {
     let mut violations = Vec::new();
 
     for (line_index, line) in content.lines().enumerate() {
-        let code = line
-            .split("//")
-            .next()
-            .unwrap_or("")
-            .trim()
-            .replace("SpatialAxisOrientation", "");
+        let code = line.split("//").next().unwrap_or("").trim().replace("SpatialAxisOrientation", "");
         if code.is_empty() || code.starts_with("#[") {
             continue;
         }
@@ -303,23 +254,15 @@ fn spatial_source() -> String {
 
 fn source_file(file_path: &str) -> String {
     let path = Path::new(file_path);
-    assert!(
-        path.exists(),
-        "SPEC-HAL-343: spatial source file not found: {}",
-        file_path
-    );
-    fs::read_to_string(path)
-        .unwrap_or_else(|err| panic!("SPEC-HAL-343: failed to read {}: {}", file_path, err))
+    assert!(path.exists(), "SPEC-HAL-343: spatial source file not found: {}", file_path);
+    fs::read_to_string(path).unwrap_or_else(|err| panic!("SPEC-HAL-343: failed to read {}: {}", file_path, err))
 }
 
 fn public_spatial_type_name(code: &str) -> Option<&str> {
     ["pub struct ", "pub enum ", "pub trait "]
         .iter()
         .find_map(|prefix| code.strip_prefix(prefix))
-        .and_then(|rest| {
-            rest.split(|ch: char| ch == '<' || ch == '{' || ch.is_whitespace())
-                .next()
-        })
+        .and_then(|rest| rest.split(|ch: char| ch == '<' || ch == '{' || ch.is_whitespace()).next())
         .filter(|name| name.starts_with("Spatial"))
 }
 
@@ -334,10 +277,7 @@ fn upper_camel_token(code: &str) -> Option<&str> {
 }
 
 fn domain_noun_in(name: &str) -> Option<&'static str> {
-    DOMAIN_NOUNS
-        .iter()
-        .copied()
-        .find(|noun| name.contains(noun))
+    DOMAIN_NOUNS.iter().copied().find(|noun| name.contains(noun))
 }
 
 fn enum_depth_after(depth: usize, code: &str) -> usize {
@@ -346,24 +286,14 @@ fn enum_depth_after(depth: usize, code: &str) -> usize {
     depth.saturating_add(opens).saturating_sub(closes)
 }
 
-fn push_mutation_signature_violation(
-    line_number: usize,
-    signature: &str,
-    violations: &mut Vec<String>,
-) {
+fn push_mutation_signature_violation(line_number: usize, signature: &str, violations: &mut Vec<String>) {
     if signature.contains("&mut self") || signature.contains("-> &mut") {
-        violations.push(format!(
-            "{}:{}: mutable SpatialProjection accessor: {}",
-            SPATIAL_SOURCE_FILE, line_number, signature
-        ));
+        violations.push(format!("{}:{}: mutable SpatialProjection accessor: {}", SPATIAL_SOURCE_FILE, line_number, signature));
         return;
     }
 
     if public_fn_name(signature).is_some_and(|name| name.ends_with("_mut")) {
-        violations.push(format!(
-            "{}:{}: mutable-style SpatialProjection accessor name: {}",
-            SPATIAL_SOURCE_FILE, line_number, signature
-        ));
+        violations.push(format!("{}:{}: mutable-style SpatialProjection accessor name: {}", SPATIAL_SOURCE_FILE, line_number, signature));
     }
 }
 
@@ -412,18 +342,10 @@ fn spatial_adapter_trait_signatures(content: &str) -> Vec<(usize, String)> {
     signatures
 }
 
-fn require_signature_fragments(
-    line_number: usize,
-    signature: &str,
-    required: &[&str],
-    violations: &mut Vec<String>,
-) {
+fn require_signature_fragments(line_number: usize, signature: &str, required: &[&str], violations: &mut Vec<String>) {
     for fragment in required {
         if !signature.contains(fragment) {
-            violations.push(format!(
-                "{}:{}: SpatialAdapter signature missing '{}': {}",
-                SPATIAL_SOURCE_FILE, line_number, fragment, signature
-            ));
+            violations.push(format!("{}:{}: SpatialAdapter signature missing '{}': {}", SPATIAL_SOURCE_FILE, line_number, fragment, signature));
         }
     }
 }
@@ -431,19 +353,13 @@ fn require_signature_fragments(
 fn trait_fn_name(signature: &str) -> Option<&str> {
     signature
         .strip_prefix("fn ")
-        .and_then(|rest| {
-            rest.split(|ch: char| ch == '(' || ch.is_whitespace())
-                .next()
-        })
+        .and_then(|rest| rest.split(|ch: char| ch == '(' || ch.is_whitespace()).next())
         .filter(|name| !name.is_empty())
 }
 
 fn public_fn_name(signature: &str) -> Option<&str> {
     signature
         .strip_prefix("pub fn ")
-        .and_then(|rest| {
-            rest.split(|ch: char| ch == '(' || ch.is_whitespace())
-                .next()
-        })
+        .and_then(|rest| rest.split(|ch: char| ch == '(' || ch.is_whitespace()).next())
         .filter(|name| !name.is_empty())
 }

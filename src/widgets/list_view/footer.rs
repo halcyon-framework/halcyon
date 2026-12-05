@@ -20,17 +20,19 @@
 //
 // =============================================================================
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::ColumnScrollDomain;
-use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size, snap_to_physical},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+    widgets::tabular_view::{column::ColumnScrollDomain, data_adapter::DataSource},
+};
 
 use super::core::ListViewCore;
 
@@ -56,7 +58,7 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 /// - Own resize logic (ListView handles resize)
 /// - Mutate any shared state
 pub struct ListViewFooter<S: DataSource> {
-    id: WidgetInternalId,
+    id:   WidgetInternalId,
     /// Shared core state with ListView and ListViewBody.
     core: Rc<RefCell<ListViewCore<S>>>,
 }
@@ -77,10 +79,7 @@ impl<S: DataSource> ListViewFooter<S> {
     /// Scrollable columns: convert to content-local by adding scroll_x.
     fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let hts = core.cms.hts();
         let Some(layout) = hts.try_column_layout() else {
@@ -116,12 +115,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         self.id
     }
 
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Footer fills available width with height determined by constraints.
         // ListView sets footer height via constraints; default is 0.
         let size = Size::new(constraints.max_width, constraints.max_height);
@@ -147,10 +141,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         }
 
         // INV-PAINT-HSCROLL-1: Read scroll_x for footer alignment with body.
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |l| l.get());
 
         let sf = cx.scene.scale_factor();
         let base_x = snap_to_physical(rect.x, sf);
@@ -175,8 +166,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // Pinned background tint: color differentiation from scrollable columns.
         if pinned_width > 0.0 {
             let pinned_bg = RectF::new(rect.x, rect.y, pinned_width, rect.height);
-            cx.scene
-                .push_rect(pinned_bg, cx.theme.data_view_pinned_tint(), tint_layer, None);
+            cx.scene.push_rect(pinned_bg, cx.theme.data_view_pinned_tint(), tint_layer, None);
         }
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
@@ -205,15 +195,11 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         {
             let scrollable_clip_x = base_x + pinned_width;
             let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
-            let scrollable_clip =
-                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
+            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
             cx.scene.begin_clip(scrollable_clip, None);
 
             // Phase 1: Normal scrollable separators (below border).
-            for slot in inter_column_slots
-                .iter()
-                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
-            {
+            for slot in inter_column_slots.iter().filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable) {
                 let is_active = core.active_resize_separator == Some(slot.column_id);
                 let is_hovered = core.hovered_separator == Some(slot.column_id);
                 if is_active || is_hovered {
@@ -221,43 +207,31 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 }
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0 - scroll_x;
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-                cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.default, separator_layer, None);
+                cx.scene.push_rect(sep_rect, cx.theme.colors.borders.default, separator_layer, None);
             }
 
             cx.scene.end_clip(); // End scrollable clip
         }
 
         // ---- Pinned separators: paint in pinned area (no scroll_x) ----
-        for slot in inter_column_slots
-            .iter()
-            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
-        {
+        for slot in inter_column_slots.iter().filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable) {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
             if is_active || is_hovered {
                 continue;
             }
             let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0;
-            let is_boundary = boundary_left_column_id == Some(slot.column_id)
-                || boundary_right_column_id == Some(slot.column_id);
-            let sep_color = if is_boundary {
-                cx.theme.colors.borders.strong
-            } else {
-                cx.theme.colors.borders.default
-            };
+            let is_boundary = boundary_left_column_id == Some(slot.column_id) || boundary_right_column_id == Some(slot.column_id);
+            let sep_color = if is_boundary { cx.theme.colors.borders.strong } else { cx.theme.colors.borders.default };
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, separator_layer, None);
         }
 
         // Phase 2: Footer top border (above normal separators).
         let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
-        cx.scene
-            .push_rect(border_rect, cx.theme.colors.borders.default, separator_layer, None);
+        cx.scene.push_rect(border_rect, cx.theme.colors.borders.default, separator_layer, None);
         if core.exterior_edges {
-            cx.paint_list_view_fixed_side_edges(
-                RectF::new(rect.x, border_rect.bottom(), rect.width, rect.height - border_rect.height), 1,
-            );
+            cx.paint_list_view_fixed_side_edges(RectF::new(rect.x, border_rect.bottom(), rect.width, rect.height - border_rect.height), 1);
         }
 
         // Phase 3: Hovered/active separators (above border).
@@ -265,14 +239,10 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         {
             let scrollable_clip_x = base_x + pinned_width;
             let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
-            let scrollable_clip =
-                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
+            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
             cx.scene.begin_clip(scrollable_clip, None);
 
-            for slot in inter_column_slots
-                .iter()
-                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
-            {
+            for slot in inter_column_slots.iter().filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable) {
                 let is_active = core.active_resize_separator == Some(slot.column_id);
                 let is_hovered = core.hovered_separator == Some(slot.column_id);
                 if !is_active && !is_hovered {
@@ -292,10 +262,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         }
 
         // ---- Pinned hovered/active: paint in pinned area ----
-        for slot in inter_column_slots
-            .iter()
-            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
-        {
+        for slot in inter_column_slots.iter().filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable) {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
             if !is_active && !is_hovered {

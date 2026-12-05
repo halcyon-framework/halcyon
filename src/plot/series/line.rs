@@ -5,9 +5,13 @@
 // Shares Vertex, Uniforms, and OVERLAY_SHADER with CandleSeries.
 
 use super::{PhysicalRect, Series};
-use crate::core::paint::Color;
-use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
-use crate::plot::transform::Transform;
+use crate::{
+    core::paint::Color,
+    plot::{
+        series::candle::{OVERLAY_SHADER, Uniforms, Vertex},
+        transform::Transform,
+    },
+};
 
 /// A single data point for LineSeries.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,37 +40,37 @@ impl Default for LineStyle {
 
 pub struct LineSeries {
     // Data
-    points: Vec<LinePoint>,
-    style: LineStyle,
-    z: u32,
-    auto_scale: bool,
+    points:      Vec<LinePoint>,
+    style:       LineStyle,
+    z:           u32,
+    auto_scale:  bool,
     interaction: super::SeriesInteraction,
     theme_style: bool,
 
     // GPU resources (created in init)
-    pipeline: Option<wgpu::RenderPipeline>,
-    uniform_buffer: Option<wgpu::Buffer>,
+    pipeline:           Option<wgpu::RenderPipeline>,
+    uniform_buffer:     Option<wgpu::Buffer>,
     uniform_bind_group: Option<wgpu::BindGroup>,
 
     // Per-frame buffers
     vertex_buffer: Option<wgpu::Buffer>,
-    vertex_count: u32,
+    vertex_count:  u32,
 }
 
 impl LineSeries {
     pub fn new() -> Self {
         Self {
-            points: Vec::new(),
-            style: LineStyle::default(),
-            z: 10,
-            auto_scale: true,
-            interaction: super::SeriesInteraction::None,
-            theme_style: true,
-            pipeline: None,
-            uniform_buffer: None,
+            points:             Vec::new(),
+            style:              LineStyle::default(),
+            z:                  10,
+            auto_scale:         true,
+            interaction:        super::SeriesInteraction::None,
+            theme_style:        true,
+            pipeline:           None,
+            uniform_buffer:     None,
             uniform_bind_group: None,
-            vertex_buffer: None,
-            vertex_count: 0,
+            vertex_buffer:      None,
+            vertex_count:       0,
         }
     }
 
@@ -171,30 +175,12 @@ impl LineSeries {
             let ddy = y1 - ny;
 
             // Two triangles
-            verts.push(Vertex {
-                position: [ax, ay],
-                color,
-            });
-            verts.push(Vertex {
-                position: [cx, cy],
-                color,
-            });
-            verts.push(Vertex {
-                position: [bx, by],
-                color,
-            });
-            verts.push(Vertex {
-                position: [bx, by],
-                color,
-            });
-            verts.push(Vertex {
-                position: [cx, cy],
-                color,
-            });
-            verts.push(Vertex {
-                position: [ddx, ddy],
-                color,
-            });
+            verts.push(Vertex { position: [ax, ay], color });
+            verts.push(Vertex { position: [cx, cy], color });
+            verts.push(Vertex { position: [bx, by], color });
+            verts.push(Vertex { position: [bx, by], color });
+            verts.push(Vertex { position: [cx, cy], color });
+            verts.push(Vertex { position: [ddx, ddy], color });
         }
 
         verts
@@ -204,78 +190,78 @@ impl LineSeries {
 impl Series for LineSeries {
     fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("LineSeries Uniform Buffer"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            label:              Some("LineSeries Uniform Buffer"),
+            size:               std::mem::size_of::<Uniforms>() as u64,
+            usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("LineSeries Bind Group Layout"),
+            label:   Some("LineSeries Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+                binding:    0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                ty:         wgpu::BindingType::Buffer {
+                    ty:                 wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: None,
+                    min_binding_size:   None,
                 },
-                count: None,
+                count:      None,
             }],
         });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("LineSeries Bind Group"),
-            layout: &bind_group_layout,
+            label:   Some("LineSeries Bind Group"),
+            layout:  &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("LineSeries Pipeline Layout"),
+            label:              Some("LineSeries Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
+            immediate_size:     0,
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("LineSeries Overlay Shader"),
+            label:  Some("LineSeries Overlay Shader"),
             source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("LineSeries Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(Vertex::desc())],
+            label:          Some("LineSeries Pipeline"),
+            layout:         Some(&pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(Vertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
+            fragment:       Some(wgpu::FragmentState {
+                module:              &shader,
+                entry_point:         Some("fs_main"),
+                targets:             &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
+            primitive:      wgpu::PrimitiveState {
+                topology:           wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
+                front_face:         wgpu::FrontFace::Ccw,
+                cull_mode:          None,
+                unclipped_depth:    false,
+                polygon_mode:       wgpu::PolygonMode::Fill,
+                conservative:       false,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache:          None,
         });
 
         self.pipeline = Some(pipeline);
@@ -283,13 +269,7 @@ impl Series for LineSeries {
         self.uniform_bind_group = Some(uniform_bind_group);
     }
 
-    fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        transform: &Transform,
-        viewport: PhysicalRect,
-    ) {
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, transform: &Transform, viewport: PhysicalRect) {
         if let Some(ref buf) = self.uniform_buffer {
             let uniforms = Uniforms {
                 viewport_size: [viewport.width as f32, viewport.height as f32],
@@ -313,13 +293,11 @@ impl Series for LineSeries {
             }
             _ => {
                 use wgpu::util::DeviceExt;
-                self.vertex_buffer = Some(device.create_buffer_init(
-                    &wgpu::util::BufferInitDescriptor {
-                        label: Some("LineSeries Vertex Buffer"),
-                        contents: data,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    },
-                ));
+                self.vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("LineSeries Vertex Buffer"),
+                    contents: data,
+                    usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                }));
             }
         }
     }
@@ -329,11 +307,7 @@ impl Series for LineSeries {
             return;
         }
 
-        if let (Some(pipeline), Some(bind_group), Some(buf)) = (
-            &self.pipeline,
-            &self.uniform_bind_group,
-            &self.vertex_buffer,
-        ) {
+        if let (Some(pipeline), Some(bind_group), Some(buf)) = (&self.pipeline, &self.uniform_bind_group, &self.vertex_buffer) {
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(0, bind_group, &[]);
             render_pass.set_vertex_buffer(0, buf.slice(..));
@@ -371,11 +345,7 @@ impl Series for LineSeries {
             }
         }
 
-        if best_dist <= threshold {
-            Some(Box::new(best_idx))
-        } else {
-            None
-        }
+        if best_dist <= threshold { Some(Box::new(best_idx)) } else { None }
     }
 
     fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
@@ -414,9 +384,7 @@ impl Series for LineSeries {
     }
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
-        crate::plot::hit_proxy::HitProxy::Line {
-            points: self.points.clone(),
-        }
+        crate::plot::hit_proxy::HitProxy::Line { points: self.points.clone() }
     }
 
     fn apply_data(&mut self, data: &super::SeriesData) -> bool {

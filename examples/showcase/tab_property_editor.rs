@@ -19,29 +19,24 @@
 // columns) are exercised. See examples/property_editor_v2.rs:1-76 for the
 // archetype contract documentation; not repeated here.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use super::ShowcaseScreen;
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::event::KeyCode;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::tabular::column::ColumnId;
-use halcyon::prelude::*;
-use halcyon::runtime::actions::{ActionId, Shortcut};
-use halcyon::runtime::binding_registry::{
-    Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
+use halcyon::{
+    core::{app::ScreenFrameContext, event::KeyCode, layout::FlexParams, paint::Color, widget_tree::NodeId},
+    model::tabular::column::ColumnId,
+    prelude::*,
+    runtime::{
+        actions::{ActionId, Shortcut},
+        binding_registry::{Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern},
+    },
+    widgets::{
+        flex::Flex,
+        label::Label,
+        property_editor::{Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
+        scroll_area::ScrollArea,
+    },
 };
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::property_editor::{
-    Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
-    PropertyValue, RowArchetype,
-};
-use halcyon::widgets::scroll_area::ScrollArea;
 
 // =============================================================================
 // SPEC-HAL-020C: KeyBinding rows backed by BindingRegistry.
@@ -56,41 +51,41 @@ use halcyon::widgets::scroll_area::ScrollArea;
 // `runtime/actions.rs:31`.
 
 struct ActionRow {
-    label: &'static str,
+    label:     &'static str,
     action_id: ActionId,
-    tag: &'static str,
+    tag:       &'static str,
 }
 
 const ACTION_ROWS: &[ActionRow] = &[
     ActionRow {
-        label: "Save",
+        label:     "Save",
         action_id: ActionId(1000),
-        tag: "demo_pe_action_save",
+        tag:       "demo_pe_action_save",
     },
     ActionRow {
-        label: "Quit",
+        label:     "Quit",
         action_id: ActionId(1001),
-        tag: "demo_pe_action_quit",
+        tag:       "demo_pe_action_quit",
     },
     ActionRow {
-        label: "Open",
+        label:     "Open",
         action_id: ActionId(1002),
-        tag: "demo_pe_action_open",
+        tag:       "demo_pe_action_open",
     },
     ActionRow {
-        label: "Find",
+        label:     "Find",
         action_id: ActionId(1003),
-        tag: "demo_pe_action_find",
+        tag:       "demo_pe_action_find",
     },
     ActionRow {
-        label: "Replace",
+        label:     "Replace",
         action_id: ActionId(1004),
-        tag: "demo_pe_action_replace",
+        tag:       "demo_pe_action_replace",
     },
     ActionRow {
-        label: "Refresh",
+        label:     "Refresh",
         action_id: ActionId(1005),
-        tag: "demo_pe_action_refresh",
+        tag:       "demo_pe_action_refresh",
     },
 ];
 
@@ -104,30 +99,30 @@ fn action_row_by_label(label: &str) -> Option<&'static ActionRow> {
 
 struct DemoSource {
     /// Tree topology in pre-order traversal (SPEC-HAL-259 INV-HTS-PREORDER).
-    nodes: Vec<PropertyNode>,
+    nodes:          Vec<PropertyNode>,
     /// 2D cell store keyed by `(row_id, column_id)`.
-    cells: HashMap<(u64, ColumnId), Cell>,
+    cells:          HashMap<(u64, ColumnId), Cell>,
     /// Monotonic revision; bumped on every successful `commit_cell`.
-    revision: u64,
+    revision:       u64,
     /// Next available node identifier.
-    next_id: u64,
+    next_id:        u64,
     /// ColumnId for the primary Value column (Data, editable; PropertyValue
     /// type varies per row).
-    value_col_id: ColumnId,
+    value_col_id:   ColumnId,
     /// ColumnId for the Default column (Data, editable; same PropertyValue
     /// type as Value on a given row).
     default_col_id: ColumnId,
     /// ColumnId for the Notes column (Data, editable; always PropertyValue::String
     /// on editable rows, wrapped in ReadOnly on rows where the primary
     /// Value is itself ReadOnly).
-    notes_col_id: ColumnId,
+    notes_col_id:   ColumnId,
     /// SPEC-HAL-020C: source of truth for binding state. KeyBinding cells
     /// are a VIEW; this is the MODEL. Conflict detection consults this
     /// registry; updates write through it (remove_by_tag + add per row).
-    registry: Rc<RefCell<BindingRegistry>>,
+    registry:       Rc<RefCell<BindingRegistry>>,
     /// row_id → (action_id, tag) for KeyBinding rows. Populated alongside
     /// the cell when the row is added via `add_keybind_property`.
-    row_action: HashMap<u64, (ActionId, &'static str)>,
+    row_action:     HashMap<u64, (ActionId, &'static str)>,
 }
 
 impl DemoSource {
@@ -156,22 +151,15 @@ impl DemoSource {
     fn add_section(&mut self, label: &str) -> u64 {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
-            node_id: id,
-            label: label.into(),
+            node_id:   id,
+            label:     label.into(),
             parent_id: None,
-            kind: PropertyNodeKind::Section,
+            kind:      PropertyNodeKind::Section,
         });
         id
     }
 
-    fn add_property(
-        &mut self,
-        label: &str,
-        parent_id: Option<u64>,
-        value: PropertyValue,
-        default_value: PropertyValue,
-        notes: &str,
-    ) -> u64 {
+    fn add_property(&mut self, label: &str, parent_id: Option<u64>, value: PropertyValue, default_value: PropertyValue, notes: &str) -> u64 {
         let id = self.alloc_id();
         let value_editable = value.is_editable();
         let default_editable = default_value.is_editable();
@@ -193,16 +181,9 @@ impl DemoSource {
             parent_id,
             kind: PropertyNodeKind::Data,
         });
-        self.cells
-            .insert((id, self.value_col_id), Cell::new(value, value_editable));
-        self.cells.insert(
-            (id, self.default_col_id),
-            Cell::new(default_value, default_editable),
-        );
-        self.cells.insert(
-            (id, self.notes_col_id),
-            Cell::new(notes_value, notes_editable),
-        );
+        self.cells.insert((id, self.value_col_id), Cell::new(value, value_editable));
+        self.cells.insert((id, self.default_col_id), Cell::new(default_value, default_editable));
+        self.cells.insert((id, self.notes_col_id), Cell::new(notes_value, notes_editable));
         id
     }
 
@@ -237,32 +218,19 @@ impl DemoSource {
     /// SPEC-HAL-020C: add a KeyBinding row AND register its initial binding
     /// in the BindingRegistry. The row's static tag identifies its single
     /// entry in the registry so future updates can remove + re-add cleanly.
-    fn add_keybind_property(
-        &mut self,
-        action: &'static ActionRow,
-        parent_id: Option<u64>,
-        shortcut: Shortcut,
-        default_shortcut: Shortcut,
-        notes: &str,
-    ) -> u64 {
+    fn add_keybind_property(&mut self, action: &'static ActionRow, parent_id: Option<u64>, shortcut: Shortcut, default_shortcut: Shortcut, notes: &str) -> u64 {
         // Initial values are always bound — KeyBinding(Some(shortcut)).
         // The unbound variant arises only via the steal flow in
         // commit_cell, where the stolen-from cell is set to None.
-        let row_id = self.add_property(
-            action.label,
-            parent_id,
-            PropertyValue::KeyBinding(Some(shortcut)),
-            PropertyValue::KeyBinding(Some(default_shortcut)),
-            notes,
-        );
-        self.row_action
-            .insert(row_id, (action.action_id, action.tag));
+        let row_id =
+            self.add_property(action.label, parent_id, PropertyValue::KeyBinding(Some(shortcut)), PropertyValue::KeyBinding(Some(default_shortcut)), notes);
+        self.row_action.insert(row_id, (action.action_id, action.tag));
         self.registry.borrow_mut().add(Binding {
-            pattern: InputPattern::from(&shortcut),
+            pattern:   InputPattern::from(&shortcut),
             action_id: action.action_id,
-            layer: BindingLayer::User,
-            priority: BindingPriority::Normal,
-            tag: Some(action.tag),
+            layer:     BindingLayer::User,
+            priority:  BindingPriority::Normal,
+            tag:       Some(action.tag),
         });
         row_id
     }
@@ -277,20 +245,8 @@ impl DemoSource {
             PropertyValue::String("MyApp".into()),
             "Display name shown in window title bar",
         );
-        self.add_property(
-            "Auto-save",
-            Some(general),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(false),
-            "Enable periodic background backups",
-        );
-        self.add_property(
-            "Save Interval (s)",
-            Some(general),
-            PropertyValue::Integer(300),
-            PropertyValue::Integer(60),
-            "Auto-save period in seconds",
-        );
+        self.add_property("Auto-save", Some(general), PropertyValue::Bool(true), PropertyValue::Bool(false), "Enable periodic background backups");
+        self.add_property("Save Interval (s)", Some(general), PropertyValue::Integer(300), PropertyValue::Integer(60), "Auto-save period in seconds");
 
         // ---- Section: Appearance ---------------------------------------------
         let appearance = self.add_section("Appearance");
@@ -299,11 +255,11 @@ impl DemoSource {
             Some(appearance),
             PropertyValue::Choice {
                 selected: 1,
-                options: vec!["Light".into(), "Dark".into(), "System".into()],
+                options:  vec!["Light".into(), "Dark".into(), "System".into()],
             },
             PropertyValue::Choice {
                 selected: 2,
-                options: vec!["Light".into(), "Dark".into(), "System".into()],
+                options:  vec!["Light".into(), "Dark".into(), "System".into()],
             },
             "UI color scheme preference",
         );
@@ -383,20 +339,8 @@ impl DemoSource {
         // per SPEC-HAL-260A §3 Data-Layer Sovereignty.
         let layout = self.add_section("Layout");
         let margins = self.add_subsection("Margins", Some(layout));
-        self.add_property(
-            "Left",
-            Some(margins),
-            PropertyValue::Integer(8),
-            PropertyValue::Integer(0),
-            "Pixel offset from left edge",
-        );
-        self.add_property(
-            "Right",
-            Some(margins),
-            PropertyValue::Integer(8),
-            PropertyValue::Integer(0),
-            "Pixel offset from right edge",
-        );
+        self.add_property("Left", Some(margins), PropertyValue::Integer(8), PropertyValue::Integer(0), "Pixel offset from left edge");
+        self.add_property("Right", Some(margins), PropertyValue::Integer(8), PropertyValue::Integer(0), "Pixel offset from right edge");
 
         // ---- Section: Mixed Types (per-cell type independence proof) ---------
         // Rows here deliberately carry DIFFERENT PropertyValue variants in
@@ -407,13 +351,7 @@ impl DemoSource {
         // mounts a different pair of editor widgets on the Value and
         // Default cells side-by-side.
         let mixed = self.add_section("Mixed Types");
-        self.add_property(
-            "Integer / Bool",
-            Some(mixed),
-            PropertyValue::Integer(42),
-            PropertyValue::Bool(true),
-            "Value=SpinBox, Default=Checkbox",
-        );
+        self.add_property("Integer / Bool", Some(mixed), PropertyValue::Integer(42), PropertyValue::Bool(true), "Value=SpinBox, Default=Checkbox");
         self.add_property(
             "Color / Float",
             Some(mixed),
@@ -426,7 +364,7 @@ impl DemoSource {
             Some(mixed),
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["Manual".into(), "Auto".into(), "Disabled".into()],
+                options:  vec!["Manual".into(), "Auto".into(), "Disabled".into()],
             },
             PropertyValue::String("custom".into()),
             "Value=ComboBox, Default=TextField",
@@ -435,13 +373,7 @@ impl DemoSource {
             "Bool / KeyBinding",
             Some(mixed),
             PropertyValue::Bool(false),
-            PropertyValue::KeyBinding(Some(Shortcut::new(
-                KeyCode::Character('f'),
-                true,
-                false,
-                false,
-                false,
-            ))),
+            PropertyValue::KeyBinding(Some(Shortcut::new(KeyCode::Character('f'), true, false, false, false))),
             "Value=Checkbox, Default=KeybindEditor",
         );
 
@@ -454,27 +386,9 @@ impl DemoSource {
             PropertyValue::String("https://localhost:8080".into()),
             "Base URL for the remote endpoint",
         );
-        self.add_property(
-            "Port",
-            Some(network),
-            PropertyValue::Integer(443),
-            PropertyValue::Integer(80),
-            "TCP port for outbound connections",
-        );
-        self.add_property(
-            "Timeout (s)",
-            Some(network),
-            PropertyValue::Integer(30),
-            PropertyValue::Integer(10),
-            "Request timeout in seconds",
-        );
-        self.add_property(
-            "Use TLS",
-            Some(network),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Encrypt outbound traffic",
-        );
+        self.add_property("Port", Some(network), PropertyValue::Integer(443), PropertyValue::Integer(80), "TCP port for outbound connections");
+        self.add_property("Timeout (s)", Some(network), PropertyValue::Integer(30), PropertyValue::Integer(10), "Request timeout in seconds");
+        self.add_property("Use TLS", Some(network), PropertyValue::Bool(true), PropertyValue::Bool(true), "Encrypt outbound traffic");
         self.add_property(
             "Verify Certificate",
             Some(network),
@@ -487,115 +401,53 @@ impl DemoSource {
             Some(network),
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["Direct".into(), "Proxy".into(), "Tunnel".into()],
+                options:  vec!["Direct".into(), "Proxy".into(), "Tunnel".into()],
             },
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["Direct".into(), "Proxy".into(), "Tunnel".into()],
+                options:  vec!["Direct".into(), "Proxy".into(), "Tunnel".into()],
             },
             "How outbound traffic reaches the server",
         );
 
         let proxy = self.add_subsection("Proxy", Some(network));
-        self.add_property(
-            "Host",
-            Some(proxy),
-            PropertyValue::String("proxy.internal".into()),
-            PropertyValue::String("".into()),
-            "Proxy server hostname",
-        );
-        self.add_property(
-            "Port",
-            Some(proxy),
-            PropertyValue::Integer(8888),
-            PropertyValue::Integer(8080),
-            "Proxy server port",
-        );
-        self.add_property(
-            "Authentication",
-            Some(proxy),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Require proxy credentials",
-        );
+        self.add_property("Host", Some(proxy), PropertyValue::String("proxy.internal".into()), PropertyValue::String("".into()), "Proxy server hostname");
+        self.add_property("Port", Some(proxy), PropertyValue::Integer(8888), PropertyValue::Integer(8080), "Proxy server port");
+        self.add_property("Authentication", Some(proxy), PropertyValue::Bool(false), PropertyValue::Bool(false), "Require proxy credentials");
 
         // ---- Section: Performance --------------------------------------------
         let performance = self.add_section("Performance");
-        self.add_property(
-            "Worker Threads",
-            Some(performance),
-            PropertyValue::Integer(8),
-            PropertyValue::Integer(4),
-            "Pool size for background work",
-        );
-        self.add_property(
-            "Max Memory (MB)",
-            Some(performance),
-            PropertyValue::Integer(4096),
-            PropertyValue::Integer(2048),
-            "Soft cap on process working set",
-        );
-        self.add_property(
-            "Cache Size (MB)",
-            Some(performance),
-            PropertyValue::Integer(512),
-            PropertyValue::Integer(128),
-            "Disk-backed cache budget",
-        );
-        self.add_property(
-            "Enable JIT",
-            Some(performance),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Use just-in-time compilation paths",
-        );
+        self.add_property("Worker Threads", Some(performance), PropertyValue::Integer(8), PropertyValue::Integer(4), "Pool size for background work");
+        self.add_property("Max Memory (MB)", Some(performance), PropertyValue::Integer(4096), PropertyValue::Integer(2048), "Soft cap on process working set");
+        self.add_property("Cache Size (MB)", Some(performance), PropertyValue::Integer(512), PropertyValue::Integer(128), "Disk-backed cache budget");
+        self.add_property("Enable JIT", Some(performance), PropertyValue::Bool(true), PropertyValue::Bool(true), "Use just-in-time compilation paths");
         self.add_property(
             "GC Strategy",
             Some(performance),
             PropertyValue::Choice {
                 selected: 1,
-                options: vec![
-                    "Conservative".into(),
-                    "Generational".into(),
-                    "Incremental".into(),
-                ],
+                options:  vec!["Conservative".into(), "Generational".into(), "Incremental".into()],
             },
             PropertyValue::Choice {
                 selected: 1,
-                options: vec![
-                    "Conservative".into(),
-                    "Generational".into(),
-                    "Incremental".into(),
-                ],
+                options:  vec!["Conservative".into(), "Generational".into(), "Incremental".into()],
             },
             "Garbage collector mode",
         );
 
         let threading = self.add_subsection("Threading", Some(performance));
-        self.add_property(
-            "I/O Threads",
-            Some(threading),
-            PropertyValue::Integer(2),
-            PropertyValue::Integer(1),
-            "Threads dedicated to blocking I/O",
-        );
-        self.add_property(
-            "Compute Threads",
-            Some(threading),
-            PropertyValue::Integer(6),
-            PropertyValue::Integer(2),
-            "Threads dedicated to compute work",
-        );
+        self.add_property("I/O Threads", Some(threading), PropertyValue::Integer(2), PropertyValue::Integer(1), "Threads dedicated to blocking I/O");
+        self.add_property("Compute Threads", Some(threading), PropertyValue::Integer(6), PropertyValue::Integer(2), "Threads dedicated to compute work");
         self.add_property(
             "Priority",
             Some(threading),
             PropertyValue::Choice {
                 selected: 1,
-                options: vec!["Low".into(), "Normal".into(), "High".into()],
+                options:  vec!["Low".into(), "Normal".into(), "High".into()],
             },
             PropertyValue::Choice {
                 selected: 1,
-                options: vec!["Low".into(), "Normal".into(), "High".into()],
+                options:  vec!["Low".into(), "Normal".into(), "High".into()],
             },
             "OS scheduling priority for worker threads",
         );
@@ -609,108 +461,36 @@ impl DemoSource {
             PropertyValue::String("Monospace".into()),
             "Editor monospace font",
         );
-        self.add_property(
-            "Font Size",
-            Some(editor),
-            PropertyValue::Integer(14),
-            PropertyValue::Integer(13),
-            "Editor font size in points",
-        );
-        self.add_property(
-            "Line Height",
-            Some(editor),
-            PropertyValue::Float(1.4),
-            PropertyValue::Float(1.2),
-            "Multiplier applied to font size for line height",
-        );
-        self.add_property(
-            "Show Line Numbers",
-            Some(editor),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Display gutter line numbers",
-        );
-        self.add_property(
-            "Word Wrap",
-            Some(editor),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Wrap long lines at viewport edge",
-        );
-        self.add_property(
-            "Highlight Current Line",
-            Some(editor),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Tint the row containing the cursor",
-        );
+        self.add_property("Font Size", Some(editor), PropertyValue::Integer(14), PropertyValue::Integer(13), "Editor font size in points");
+        self.add_property("Line Height", Some(editor), PropertyValue::Float(1.4), PropertyValue::Float(1.2), "Multiplier applied to font size for line height");
+        self.add_property("Show Line Numbers", Some(editor), PropertyValue::Bool(true), PropertyValue::Bool(true), "Display gutter line numbers");
+        self.add_property("Word Wrap", Some(editor), PropertyValue::Bool(false), PropertyValue::Bool(false), "Wrap long lines at viewport edge");
+        self.add_property("Highlight Current Line", Some(editor), PropertyValue::Bool(true), PropertyValue::Bool(true), "Tint the row containing the cursor");
         self.add_property(
             "Cursor Style",
             Some(editor),
             PropertyValue::Choice {
                 selected: 2,
-                options: vec!["Block".into(), "Underline".into(), "Line".into()],
+                options:  vec!["Block".into(), "Underline".into(), "Line".into()],
             },
             PropertyValue::Choice {
                 selected: 2,
-                options: vec!["Block".into(), "Underline".into(), "Line".into()],
+                options:  vec!["Block".into(), "Underline".into(), "Line".into()],
             },
             "Shape of the text cursor",
         );
-        self.add_property(
-            "Cursor Blink",
-            Some(editor),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Animate the cursor opacity",
-        );
+        self.add_property("Cursor Blink", Some(editor), PropertyValue::Bool(true), PropertyValue::Bool(true), "Animate the cursor opacity");
 
         let indentation = self.add_subsection("Indentation", Some(editor));
-        self.add_property(
-            "Tab Width",
-            Some(indentation),
-            PropertyValue::Integer(4),
-            PropertyValue::Integer(4),
-            "Visual width of a hard tab",
-        );
-        self.add_property(
-            "Insert Spaces",
-            Some(indentation),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Use spaces when Tab is pressed",
-        );
-        self.add_property(
-            "Auto Indent",
-            Some(indentation),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Continue indentation on new lines",
-        );
+        self.add_property("Tab Width", Some(indentation), PropertyValue::Integer(4), PropertyValue::Integer(4), "Visual width of a hard tab");
+        self.add_property("Insert Spaces", Some(indentation), PropertyValue::Bool(true), PropertyValue::Bool(true), "Use spaces when Tab is pressed");
+        self.add_property("Auto Indent", Some(indentation), PropertyValue::Bool(true), PropertyValue::Bool(true), "Continue indentation on new lines");
 
         // ---- Section: Privacy ------------------------------------------------
         let privacy = self.add_section("Privacy");
-        self.add_property(
-            "Telemetry",
-            Some(privacy),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(true),
-            "Report usage metrics to vendor",
-        );
-        self.add_property(
-            "Crash Reports",
-            Some(privacy),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Upload crash dumps automatically",
-        );
-        self.add_property(
-            "Usage Statistics",
-            Some(privacy),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Collect anonymized feature-usage counts",
-        );
+        self.add_property("Telemetry", Some(privacy), PropertyValue::Bool(false), PropertyValue::Bool(true), "Report usage metrics to vendor");
+        self.add_property("Crash Reports", Some(privacy), PropertyValue::Bool(true), PropertyValue::Bool(true), "Upload crash dumps automatically");
+        self.add_property("Usage Statistics", Some(privacy), PropertyValue::Bool(false), PropertyValue::Bool(false), "Collect anonymized feature-usage counts");
         self.add_property(
             "Share Anonymous Data",
             Some(privacy),
@@ -728,23 +508,17 @@ impl DemoSource {
             PropertyValue::Bool(true),
             "Show OS-level toast notifications",
         );
-        self.add_property(
-            "Sound",
-            Some(notifications),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(true),
-            "Play a sound on notification arrival",
-        );
+        self.add_property("Sound", Some(notifications), PropertyValue::Bool(false), PropertyValue::Bool(true), "Play a sound on notification arrival");
         self.add_property(
             "Level",
             Some(notifications),
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["All".into(), "Errors Only".into(), "None".into()],
+                options:  vec!["All".into(), "Errors Only".into(), "None".into()],
             },
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["All".into(), "Errors Only".into(), "None".into()],
+                options:  vec!["All".into(), "Errors Only".into(), "None".into()],
             },
             "Which notification severities to display",
         );
@@ -763,45 +537,17 @@ impl DemoSource {
             Some(display),
             PropertyValue::Choice {
                 selected: 1,
-                options: vec![
-                    "1920×1080".into(),
-                    "2560×1440".into(),
-                    "3840×2160".into(),
-                    "Custom".into(),
-                ],
+                options:  vec!["1920×1080".into(), "2560×1440".into(), "3840×2160".into(), "Custom".into()],
             },
             PropertyValue::Choice {
                 selected: 0,
-                options: vec![
-                    "1920×1080".into(),
-                    "2560×1440".into(),
-                    "3840×2160".into(),
-                    "Custom".into(),
-                ],
+                options:  vec!["1920×1080".into(), "2560×1440".into(), "3840×2160".into(), "Custom".into()],
             },
             "Render target resolution",
         );
-        self.add_property(
-            "Fullscreen",
-            Some(display),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Run in exclusive fullscreen mode",
-        );
-        self.add_property(
-            "VSync",
-            Some(display),
-            PropertyValue::Bool(true),
-            PropertyValue::Bool(true),
-            "Synchronize buffer swap to refresh rate",
-        );
-        self.add_property(
-            "Refresh Rate (Hz)",
-            Some(display),
-            PropertyValue::Integer(120),
-            PropertyValue::Integer(60),
-            "Target frames per second",
-        );
+        self.add_property("Fullscreen", Some(display), PropertyValue::Bool(false), PropertyValue::Bool(false), "Run in exclusive fullscreen mode");
+        self.add_property("VSync", Some(display), PropertyValue::Bool(true), PropertyValue::Bool(true), "Synchronize buffer swap to refresh rate");
+        self.add_property("Refresh Rate (Hz)", Some(display), PropertyValue::Integer(120), PropertyValue::Integer(60), "Target frames per second");
 
         let color_mgmt = self.add_subsection("Color Management", Some(display));
         self.add_property(
@@ -809,74 +555,32 @@ impl DemoSource {
             Some(color_mgmt),
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["sRGB".into(), "Display P3".into(), "Adobe RGB".into()],
+                options:  vec!["sRGB".into(), "Display P3".into(), "Adobe RGB".into()],
             },
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["sRGB".into(), "Display P3".into(), "Adobe RGB".into()],
+                options:  vec!["sRGB".into(), "Display P3".into(), "Adobe RGB".into()],
             },
             "ICC color profile applied to output",
         );
-        self.add_property(
-            "Gamma",
-            Some(color_mgmt),
-            PropertyValue::Float(2.2),
-            PropertyValue::Float(2.2),
-            "Output gamma curve exponent",
-        );
-        self.add_property(
-            "HDR Enabled",
-            Some(color_mgmt),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Enable high dynamic range output",
-        );
+        self.add_property("Gamma", Some(color_mgmt), PropertyValue::Float(2.2), PropertyValue::Float(2.2), "Output gamma curve exponent");
+        self.add_property("HDR Enabled", Some(color_mgmt), PropertyValue::Bool(false), PropertyValue::Bool(false), "Enable high dynamic range output");
 
         // ---- Section: Advanced -----------------------------------------------
         let advanced = self.add_section("Advanced");
-        self.add_property(
-            "Experimental Features",
-            Some(advanced),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Expose in-development features",
-        );
-        self.add_property(
-            "Beta Channel",
-            Some(advanced),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Receive pre-release updates",
-        );
-        self.add_property(
-            "Developer Mode",
-            Some(advanced),
-            PropertyValue::Bool(false),
-            PropertyValue::Bool(false),
-            "Enable internal diagnostic surfaces",
-        );
+        self.add_property("Experimental Features", Some(advanced), PropertyValue::Bool(false), PropertyValue::Bool(false), "Expose in-development features");
+        self.add_property("Beta Channel", Some(advanced), PropertyValue::Bool(false), PropertyValue::Bool(false), "Receive pre-release updates");
+        self.add_property("Developer Mode", Some(advanced), PropertyValue::Bool(false), PropertyValue::Bool(false), "Enable internal diagnostic surfaces");
         self.add_property(
             "Log Level",
             Some(advanced),
             PropertyValue::Choice {
                 selected: 2,
-                options: vec![
-                    "Error".into(),
-                    "Warn".into(),
-                    "Info".into(),
-                    "Debug".into(),
-                    "Trace".into(),
-                ],
+                options:  vec!["Error".into(), "Warn".into(), "Info".into(), "Debug".into(), "Trace".into()],
             },
             PropertyValue::Choice {
                 selected: 1,
-                options: vec![
-                    "Error".into(),
-                    "Warn".into(),
-                    "Info".into(),
-                    "Debug".into(),
-                    "Trace".into(),
-                ],
+                options:  vec!["Error".into(), "Warn".into(), "Info".into(), "Debug".into(), "Trace".into()],
             },
             "Minimum severity recorded to the log file",
         );
@@ -918,22 +622,14 @@ impl CellSource for DemoSource {
     /// project to Band; Data projects to Data. Unknown row ids project
     /// to Data per the `CellSource::row_archetype` default.
     fn row_archetype(&self, row_id: u64) -> RowArchetype {
-        self.nodes
-            .iter()
-            .find(|n| n.node_id == row_id)
-            .map_or(RowArchetype::Data, |n| match n.kind {
-                PropertyNodeKind::Data => RowArchetype::Data,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
-            })
+        self.nodes.iter().find(|n| n.node_id == row_id).map_or(RowArchetype::Data, |n| match n.kind {
+            PropertyNodeKind::Data => RowArchetype::Data,
+            PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+        })
     }
 
     fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
-        eprintln!(
-            "[DemoSource] commit_cell row_id={} column_id={:?} value={}",
-            row_id,
-            column_id,
-            new_value.display_text(),
-        );
+        eprintln!("[DemoSource] commit_cell row_id={} column_id={:?} value={}", row_id, column_id, new_value.display_text(),);
 
         // JC directive 2026-05-21 (steal-binding):
         //   KeyBinding(Some(s)):
@@ -954,10 +650,7 @@ impl CellSource for DemoSource {
             let Some(&(this_action_id, this_tag)) = self.row_action.get(&row_id) else {
                 // KeyBinding cell outside ACTION_ROWS — programmer error.
                 // Reject defensively rather than corrupt the registry.
-                eprintln!(
-                    "[DemoSource] commit_cell REJECTED — KeyBinding row {} has no action mapping",
-                    row_id
-                );
+                eprintln!("[DemoSource] commit_cell REJECTED — KeyBinding row {} has no action mapping", row_id);
                 return false;
             };
 
@@ -970,9 +663,10 @@ impl CellSource for DemoSource {
                     // shortcut, clear that cell + that registry entry.
                     if let Some(other_action_id) = prior_owner {
                         if other_action_id != this_action_id {
-                            let other_row = self.row_action.iter().find_map(|(rid, (aid, tag))| {
-                                (*aid == other_action_id).then_some((*rid, *tag))
-                            });
+                            let other_row = self
+                                .row_action
+                                .iter()
+                                .find_map(|(rid, (aid, tag))| (*aid == other_action_id).then_some((*rid, *tag)));
                             if let Some((other_row_id, other_tag)) = other_row {
                                 eprintln!(
                                     "[DemoSource] commit_cell STEAL — shortcut {} taken from row {} (tag {})",
@@ -981,10 +675,8 @@ impl CellSource for DemoSource {
                                     other_tag,
                                 );
                                 self.registry.borrow_mut().remove_by_tag(other_tag);
-                                self.cells.insert(
-                                    (other_row_id, self.value_col_id),
-                                    Cell::new(PropertyValue::KeyBinding(None), true),
-                                );
+                                self.cells
+                                    .insert((other_row_id, self.value_col_id), Cell::new(PropertyValue::KeyBinding(None), true));
                             }
                         }
                     }
@@ -1009,8 +701,7 @@ impl CellSource for DemoSource {
         }
 
         let editable = new_value.is_editable();
-        self.cells
-            .insert((row_id, column_id), Cell::new(new_value, editable));
+        self.cells.insert((row_id, column_id), Cell::new(new_value, editable));
         self.revision += 1;
         true
     }
@@ -1025,10 +716,10 @@ impl PropertyDataSource for DemoSource {
         self.nodes
             .iter()
             .map(|n| PropertyNode {
-                node_id: n.node_id,
-                label: n.label.clone(),
+                node_id:   n.node_id,
+                label:     n.label.clone(),
                 parent_id: n.parent_id,
-                kind: n.kind,
+                kind:      n.kind,
             })
             .collect()
     }
@@ -1063,11 +754,7 @@ impl ShowcaseScreen {
         let notes_col_id = editor.add_value_column("Notes");
         editor.set_column_elastic(notes_col_id);
 
-        let source = Rc::new(RefCell::new(DemoSource::new(
-            value_col_id,
-            default_col_id,
-            notes_col_id,
-        )));
+        let source = Rc::new(RefCell::new(DemoSource::new(value_col_id, default_col_id, notes_col_id)));
         editor.set_data_source(source);
 
         let body_widget = editor.create_body_widget();
@@ -1078,9 +765,7 @@ impl ShowcaseScreen {
         let scroll_area = ScrollArea::new_unwired().enable_horizontal_scrollbar(true);
         let scroll_area_id = cx.tree.add_child(editor_id, Box::new(scroll_area), None, 0);
 
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {

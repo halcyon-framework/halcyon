@@ -25,11 +25,11 @@ use crate::model::tabular::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedColumnGeometry {
     /// Column identifier (for cross-referencing).
-    pub column_id: ColumnId,
+    pub column_id:     ColumnId,
     /// Horizontal offset from TabularSubstrate origin.
-    pub x_offset: f32,
+    pub x_offset:      f32,
     /// Resolved width after constraint application.
-    pub width: f32,
+    pub width:         f32,
     /// Scroll domain this column belongs to.
     pub scroll_domain: ColumnScrollDomain,
 }
@@ -42,11 +42,11 @@ pub struct ResolvedColumnGeometry {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnSlot {
     /// Column identifier.
-    pub column_id: ColumnId,
+    pub column_id:     ColumnId,
     /// Horizontal position.
-    pub x: f32,
+    pub x:             f32,
     /// Width.
-    pub width: f32,
+    pub width:         f32,
     /// Scroll domain this column belongs to.
     pub scroll_domain: ColumnScrollDomain,
 }
@@ -66,31 +66,31 @@ pub struct ColumnGeometryEngine {
     /// Layout: entries[0..pinned_count] are PinnedLeft,
     ///         entries[pinned_count..len-pinned_right_count] are Scrollable,
     ///         entries[len-pinned_right_count..] are PinnedRight.
-    entries: Vec<ResolvedColumnGeometry>,
+    entries:              Vec<ResolvedColumnGeometry>,
     /// Total content width (sum of all column widths).
-    total_width: f32,
+    total_width:          f32,
     /// Number of pinned-left columns (entries[0..pinned_count]).
-    pinned_count: usize,
+    pinned_count:         usize,
     /// Total width of pinned-left columns.
-    pinned_width: f32,
+    pinned_width:         f32,
     /// Number of pinned-right columns (entries[len-pinned_right_count..]).
-    pinned_right_count: usize,
+    pinned_right_count:   usize,
     /// Total width of pinned-right columns.
-    pinned_right_width: f32,
+    pinned_right_width:   f32,
     /// Version of the ColumnModel this was resolved from.
-    model_version: u64,
+    model_version:        u64,
     /// Evaluation epoch when this was resolved (for staleness detection).
-    evaluation_epoch: u64,
+    evaluation_epoch:     u64,
     /// Whether resolution has completed for this evaluation.
-    resolved: bool,
+    resolved:             bool,
     /// Pixel-snapped available width from last resolution (for deterministic change detection).
     last_available_width: f32,
     /// Debug-only: count of full recompute executions (not short-circuits).
     #[cfg(debug_assertions)]
-    full_resolve_count: u64,
+    full_resolve_count:   u64,
     /// Debug-only: count of short-circuit hits (epoch stamp only, no recompute).
     #[cfg(debug_assertions)]
-    short_circuit_count: u64,
+    short_circuit_count:  u64,
 }
 
 /// Snap width to integer pixel grid for deterministic comparison.
@@ -100,20 +100,20 @@ impl ColumnGeometryEngine {
     /// Create an unresolved geometry engine.
     pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
-            total_width: 0.0,
-            pinned_count: 0,
-            pinned_width: 0.0,
-            pinned_right_count: 0,
-            pinned_right_width: 0.0,
-            model_version: 0,
-            evaluation_epoch: 0,
-            resolved: false,
-            last_available_width: -1.0,
+            entries:                                      Vec::new(),
+            total_width:                                  0.0,
+            pinned_count:                                 0,
+            pinned_width:                                 0.0,
+            pinned_right_count:                           0,
+            pinned_right_width:                           0.0,
+            model_version:                                0,
+            evaluation_epoch:                             0,
+            resolved:                                     false,
+            last_available_width:                         -1.0,
             #[cfg(debug_assertions)]
-            full_resolve_count: 0,
+            full_resolve_count:                           0,
             #[cfg(debug_assertions)]
-            short_circuit_count: 0,
+            short_circuit_count:                          0,
         }
     }
 
@@ -183,9 +183,9 @@ impl ColumnGeometryEngine {
     pub fn header_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().map(|e| ColumnSlot {
-            column_id: e.column_id,
-            x: e.x_offset,
-            width: e.width,
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
             scroll_domain: e.scroll_domain,
         })
     }
@@ -197,9 +197,9 @@ impl ColumnGeometryEngine {
     pub fn body_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().map(|e| ColumnSlot {
-            column_id: e.column_id,
-            x: e.x_offset,
-            width: e.width,
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
             scroll_domain: e.scroll_domain,
         })
     }
@@ -299,13 +299,7 @@ impl ColumnGeometryEngine {
     ///
     /// SPEC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
     /// INV-RESOLVE-PURE (debug): Panics if model version and width are unchanged.
-    pub(crate) fn resolve(
-        &mut self,
-        model: &ColumnModel,
-        available_width: f32,
-        evaluation_epoch: u64,
-        scale_factor: f32,
-    ) {
+    pub(crate) fn resolve(&mut self, model: &ColumnModel, available_width: f32, evaluation_epoch: u64, scale_factor: f32) {
         // INVARIANT-5: Cannot re-resolve within the same evaluation
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
             panic!(
@@ -322,10 +316,7 @@ impl ColumnGeometryEngine {
 
         // Engine must be driven by substrate evaluation cycle (epoch starts at 1).
         #[cfg(debug_assertions)]
-        debug_assert!(
-            evaluation_epoch != 0,
-            "Engine must be driven by substrate evaluation cycle"
-        );
+        debug_assert!(evaluation_epoch != 0, "Engine must be driven by substrate evaluation cycle");
 
         // SPEC-HAL-258: Pure execution — no internal short-circuit.
         // The substrate decides whether to call resolve() or stamp_epoch().
@@ -335,10 +326,7 @@ impl ColumnGeometryEngine {
         // This means the substrate should have called stamp_epoch() instead.
         #[cfg(debug_assertions)]
         {
-            if self.resolved
-                && model.version() == self.model_version
-                && available_width == self.last_available_width
-            {
+            if self.resolved && model.version() == self.model_version && available_width == self.last_available_width {
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
@@ -375,23 +363,13 @@ impl ColumnGeometryEngine {
             return;
         }
 
-        let pinned: Vec<_> = visible_columns
-            .iter()
-            .filter(|c| c.scroll_domain == ColumnScrollDomain::PinnedLeft)
-            .collect();
-        let scrollable: Vec<_> = visible_columns
-            .iter()
-            .filter(|c| c.scroll_domain == ColumnScrollDomain::Scrollable)
-            .collect();
-        let pinned_right: Vec<_> = visible_columns
-            .iter()
-            .filter(|c| c.scroll_domain == ColumnScrollDomain::PinnedRight)
-            .collect();
+        let pinned: Vec<_> = visible_columns.iter().filter(|c| c.scroll_domain == ColumnScrollDomain::PinnedLeft).collect();
+        let scrollable: Vec<_> = visible_columns.iter().filter(|c| c.scroll_domain == ColumnScrollDomain::Scrollable).collect();
+        let pinned_right: Vec<_> = visible_columns.iter().filter(|c| c.scroll_domain == ColumnScrollDomain::PinnedRight).collect();
 
         // INV-SCROLL-DOMAIN-ELASTIC: Pinned columns (left or right) must not be elastic.
         // Elastic columns must be in the Scrollable domain.
-        let pinned_elastic = pinned.iter().any(|c| c.flex.is_some())
-            || pinned_right.iter().any(|c| c.flex.is_some());
+        let pinned_elastic = pinned.iter().any(|c| c.flex.is_some()) || pinned_right.iter().any(|c| c.flex.is_some());
         assert!(
             !pinned_elastic,
             "INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic. \
@@ -404,11 +382,7 @@ impl ColumnGeometryEngine {
             elastic_count <= 1,
             "INV-COL-ELASTIC-1: At most one elastic column per layout, found {}. Column IDs with flex: {:?}",
             elastic_count,
-            scrollable
-                .iter()
-                .filter(|c| c.flex.is_some())
-                .map(|c| c.id.raw())
-                .collect::<Vec<_>>()
+            scrollable.iter().filter(|c| c.flex.is_some()).map(|c| c.id.raw()).collect::<Vec<_>>()
         );
 
         // =====================================================================
@@ -427,9 +401,9 @@ impl ColumnGeometryEngine {
         for col in &pinned {
             let logical_width = col.preferred_width.clamp(col.min_width, col.max_width);
             self.entries.push(ResolvedColumnGeometry {
-                column_id: col.id,
-                x_offset: x_cursor,
-                width: logical_width,
+                column_id:     col.id,
+                x_offset:      x_cursor,
+                width:         logical_width,
                 scroll_domain: ColumnScrollDomain::PinnedLeft,
             });
             x_cursor += logical_width;
@@ -451,8 +425,7 @@ impl ColumnGeometryEngine {
         // INV-SCROLL-DOMAIN-BUDGET: Scrollable domain available width is computed
         // after subtracting pinned-left and pinned-right widths.
         // =====================================================================
-        let scrollable_available =
-            (available_width - self.pinned_width - self.pinned_right_width).max(0.0);
+        let scrollable_available = (available_width - self.pinned_width - self.pinned_right_width).max(0.0);
 
         // Calculate fixed scrollable widths and total flex.
         let mut fixed_width_total = 0.0;
@@ -482,9 +455,7 @@ impl ColumnGeometryEngine {
                     // (default), this reduces exactly to the
                     // pre-existing math: `flex_share.clamp(min, max)`.
                     let content_floor = col.content_width.unwrap_or(0.0);
-                    flex_share
-                        .max(content_floor)
-                        .clamp(col.min_width, col.max_width)
+                    flex_share.max(content_floor).clamp(col.min_width, col.max_width)
                 } else {
                     col.preferred_width.clamp(col.min_width, col.max_width)
                 }
@@ -493,9 +464,9 @@ impl ColumnGeometryEngine {
             };
 
             self.entries.push(ResolvedColumnGeometry {
-                column_id: col.id,
-                x_offset: x_cursor,
-                width: logical_width,
+                column_id:     col.id,
+                x_offset:      x_cursor,
+                width:         logical_width,
                 scroll_domain: ColumnScrollDomain::Scrollable,
             });
 
@@ -529,15 +500,8 @@ impl ColumnGeometryEngine {
     ///
     /// Returns true if `resolve()` should be called, false if `stamp_epoch()` suffices.
     /// Uses the exact same dirty condition as the INV-RESOLVE-PURE guard.
-    pub(crate) fn needs_resolve(
-        &self,
-        model: &ColumnModel,
-        available_width: f32,
-        _scale_factor: f32,
-    ) -> bool {
-        !self.resolved
-            || model.version() != self.model_version
-            || available_width != self.last_available_width
+    pub(crate) fn needs_resolve(&self, model: &ColumnModel, available_width: f32, _scale_factor: f32) -> bool {
+        !self.resolved || model.version() != self.model_version || available_width != self.last_available_width
     }
 
     /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
@@ -695,9 +659,9 @@ impl<'a> GeometryView<'a> {
     /// SPEC-HAL-168: Decoupled projection for header domain.
     pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries.iter().map(|e| ColumnSlot {
-            column_id: e.column_id,
-            x: e.x_offset,
-            width: e.width,
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
             scroll_domain: e.scroll_domain,
         })
     }
@@ -707,45 +671,41 @@ impl<'a> GeometryView<'a> {
     /// SPEC-HAL-168: Decoupled projection for body domain.
     pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries.iter().map(|e| ColumnSlot {
-            column_id: e.column_id,
-            x: e.x_offset,
-            width: e.width,
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
             scroll_domain: e.scroll_domain,
         })
     }
 
     /// Get pinned column slots only.
     pub fn pinned_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
-        self.table.entries[..self.table.pinned_count]
-            .iter()
-            .map(|e| ColumnSlot {
-                column_id: e.column_id,
-                x: e.x_offset,
-                width: e.width,
-                scroll_domain: e.scroll_domain,
-            })
+        self.table.entries[..self.table.pinned_count].iter().map(|e| ColumnSlot {
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
+            scroll_domain: e.scroll_domain,
+        })
     }
 
     /// Get scrollable column slots only.
     pub fn scrollable_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         let end = self.table.entries.len() - self.table.pinned_right_count;
-        self.table.entries[self.table.pinned_count..end]
-            .iter()
-            .map(|e| ColumnSlot {
-                column_id: e.column_id,
-                x: e.x_offset,
-                width: e.width,
-                scroll_domain: e.scroll_domain,
-            })
+        self.table.entries[self.table.pinned_count..end].iter().map(|e| ColumnSlot {
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
+            scroll_domain: e.scroll_domain,
+        })
     }
 
     /// Get pinned-right column slots only.
     pub fn pinned_right_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         let start = self.table.entries.len() - self.table.pinned_right_count;
         self.table.entries[start..].iter().map(|e| ColumnSlot {
-            column_id: e.column_id,
-            x: e.x_offset,
-            width: e.width,
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
             scroll_domain: e.scroll_domain,
         })
     }
@@ -767,16 +727,12 @@ impl<'a> GeometryView<'a> {
 
     /// Get slot for a specific column by ID.
     pub fn get(&self, id: ColumnId) -> Option<ColumnSlot> {
-        self.table
-            .entries
-            .iter()
-            .find(|e| e.column_id == id)
-            .map(|e| ColumnSlot {
-                column_id: e.column_id,
-                x: e.x_offset,
-                width: e.width,
-                scroll_domain: e.scroll_domain,
-            })
+        self.table.entries.iter().find(|e| e.column_id == id).map(|e| ColumnSlot {
+            column_id:     e.column_id,
+            x:             e.x_offset,
+            width:         e.width,
+            scroll_domain: e.scroll_domain,
+        })
     }
 
     /// Get column index by ID.

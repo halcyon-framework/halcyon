@@ -8,31 +8,30 @@
 // - Restoration skipped if user already assigned focus
 // - Restoration memory consumed (only restores once)
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice,
-    WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, WindowId},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::WidgetInternalId;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Focusable Widget that tracks focus/blur events
 // ============================================================================
 
 struct TrackingWidget {
-    id: WidgetInternalId,
-    label: &'static str,
-    events: Rc<RefCell<Vec<String>>>,
+    id:           WidgetInternalId,
+    label:        &'static str,
+    events:       Rc<RefCell<Vec<String>>>,
     is_focusable: Rc<RefCell<bool>>,
 }
 
@@ -46,11 +45,7 @@ impl TrackingWidget {
         }
     }
 
-    fn with_focusable_control(
-        label: &'static str,
-        events: Rc<RefCell<Vec<String>>>,
-        focusable: Rc<RefCell<bool>>,
-    ) -> Self {
+    fn with_focusable_control(label: &'static str, events: Rc<RefCell<Vec<String>>>, focusable: Rc<RefCell<bool>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
             label,
@@ -70,12 +65,7 @@ impl WidgetDowncast for TrackingWidget {
 }
 
 impl Widget for TrackingWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -90,15 +80,11 @@ impl Widget for TrackingWidget {
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(format!("{}: focus", self.label));
+        self.events.borrow_mut().push(format!("{}: focus", self.label));
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(format!("{}: blur", self.label));
+        self.events.borrow_mut().push(format!("{}: blur", self.label));
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -116,9 +102,7 @@ struct ContainerWidget {
 
 impl ContainerWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -132,12 +116,7 @@ impl WidgetDowncast for ContainerWidget {
 }
 
 impl Widget for ContainerWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(400.0, 200.0))
     }
 
@@ -166,9 +145,7 @@ struct ScopeContainerWidget {
 
 impl ScopeContainerWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -182,12 +159,7 @@ impl WidgetDowncast for ScopeContainerWidget {
 }
 
 impl Widget for ScopeContainerWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(200.0, 100.0))
     }
 
@@ -214,15 +186,7 @@ impl Widget for ScopeContainerWidget {
 // Helper: Setup tree with focusable widget
 // ============================================================================
 
-fn setup_focus_test() -> (
-    WidgetTree,
-    EventRouter,
-    InteractionDomainState,
-    FontManagerTextEngine,
-    NodeId,
-    NodeId,
-    Rc<RefCell<Vec<String>>>,
-) {
+fn setup_focus_test() -> (WidgetTree, EventRouter, InteractionDomainState, FontManagerTextEngine, NodeId, NodeId, Rc<RefCell<Vec<String>>>) {
     let mut tree = WidgetTree::new();
     let events = Rc::new(RefCell::new(Vec::new()));
 
@@ -231,12 +195,7 @@ fn setup_focus_test() -> (
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A at (10, 10, 100, 50)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(TrackingWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(TrackingWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -246,15 +205,7 @@ fn setup_focus_test() -> (
     let router = EventRouter::new();
     let domain_state = InteractionDomainState::new();
     let text_engine = FontManagerTextEngine::new();
-    (
-        tree,
-        router,
-        domain_state,
-        text_engine,
-        root,
-        widget_a,
-        events,
-    )
+    (tree, router, domain_state, text_engine, root, widget_a, events)
 }
 
 // ============================================================================
@@ -264,17 +215,16 @@ fn setup_focus_test() -> (
 #[test]
 fn test_restore_after_window_reactivate() {
     let _guard = LayoutAuthorityGuard::enter();
-    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) =
-        setup_focus_test();
+    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A via click
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -294,8 +244,8 @@ fn test_restore_after_window_reactivate() {
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -309,18 +259,14 @@ fn test_restore_after_window_reactivate() {
 
     // Focus cleared, blur fired
     assert_eq!(domain_state.focus_manager.focused(), None);
-    assert!(
-        events.borrow().contains(&"A: blur".to_string()),
-        "Expected blur on deactivation: {:?}",
-        *events.borrow()
-    );
+    assert!(events.borrow().contains(&"A: blur".to_string()), "Expected blur on deactivation: {:?}", *events.borrow());
     events.borrow_mut().clear();
 
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -333,16 +279,8 @@ fn test_restore_after_window_reactivate() {
     );
 
     // Focus restored to A
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_a),
-        "Focus should be restored after window reactivation"
-    );
-    assert!(
-        events.borrow().contains(&"A: focus".to_string()),
-        "Expected focus restored: {:?}",
-        *events.borrow()
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a), "Focus should be restored after window reactivation");
+    assert!(events.borrow().contains(&"A: focus".to_string()), "Expected focus restored: {:?}", *events.borrow());
 }
 
 // ============================================================================
@@ -352,17 +290,16 @@ fn test_restore_after_window_reactivate() {
 #[test]
 fn test_restore_fails_if_widget_deleted() {
     let _guard = LayoutAuthorityGuard::enter();
-    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _events) =
-        setup_focus_test();
+    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -379,8 +316,8 @@ fn test_restore_fails_if_widget_deleted() {
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -399,8 +336,8 @@ fn test_restore_fails_if_widget_deleted() {
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -413,11 +350,7 @@ fn test_restore_fails_if_widget_deleted() {
     );
 
     // Focus should NOT be restored (widget deleted)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "Focus should not be restored when widget was deleted"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "Focus should not be restored when widget was deleted");
 }
 
 // ============================================================================
@@ -436,16 +369,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A with controllable focusable state
-    let widget_a = tree.add_child(
-        root,
-        Box::new(TrackingWidget::with_focusable_control(
-            "A",
-            events.clone(),
-            focusable_control.clone(),
-        )),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(TrackingWidget::with_focusable_control("A", events.clone(), focusable_control.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -460,11 +384,11 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -481,8 +405,8 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -501,8 +425,8 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -515,11 +439,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
     );
 
     // Focus should NOT be restored (widget no longer focusable)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "Focus should not be restored when widget is no longer focusable"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "Focus should not be restored when widget is no longer focusable");
 }
 
 // ============================================================================
@@ -537,12 +457,7 @@ fn test_restore_blocked_by_focus_scope() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A (outside scope)
-    let widget_a = tree.add_child(
-        root,
-        Box::new(TrackingWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(TrackingWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     // Scope container
@@ -560,11 +475,11 @@ fn test_restore_blocked_by_focus_scope() {
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -581,8 +496,8 @@ fn test_restore_blocked_by_focus_scope() {
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -602,8 +517,8 @@ fn test_restore_blocked_by_focus_scope() {
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -616,17 +531,10 @@ fn test_restore_blocked_by_focus_scope() {
     );
 
     // Focus should NOT be restored (scope is active)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "Focus should not be restored when focus scope is active"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "Focus should not be restored when focus scope is active");
 
     // SPEC-HAL-089 Stage 3: Memory must be cleared when scope blocks restore
-    assert!(
-        !domain_state.focus_manager.has_remembered_focus(),
-        "Memory must be cleared when scope blocks restore"
-    );
+    assert!(!domain_state.focus_manager.has_remembered_focus(), "Memory must be cleared when scope blocks restore");
 }
 
 // ============================================================================
@@ -644,21 +552,11 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A
-    let widget_a = tree.add_child(
-        root,
-        Box::new(TrackingWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(TrackingWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
 
     // Widget B
-    let widget_b = tree.add_child(
-        root,
-        Box::new(TrackingWidget::new("B", events.clone())),
-        None,
-        0,
-    );
+    let widget_b = tree.add_child(root, Box::new(TrackingWidget::new("B", events.clone())), None, 0);
     tree.set_rect(widget_b, RectF::new(150.0, 10.0, 100.0, 50.0));
 
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -673,11 +571,11 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -694,8 +592,8 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -718,8 +616,8 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -732,24 +630,13 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
     );
 
     // Focus should STILL be on B (not overwritten by restore)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(id_b),
-        "Focus should not be overwritten when user already assigned focus"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_b), "Focus should not be overwritten when user already assigned focus");
 
     // No focus event on A (restoration was skipped)
-    assert!(
-        !events.borrow().contains(&"A: focus".to_string()),
-        "A should not receive focus when B already focused: {:?}",
-        *events.borrow()
-    );
+    assert!(!events.borrow().contains(&"A: focus".to_string()), "A should not receive focus when B already focused: {:?}", *events.borrow());
 
     // SPEC-HAL-089 Stage 2: Memory must be cleared when user overrides focus
-    assert!(
-        !domain_state.focus_manager.has_remembered_focus(),
-        "Memory must be cleared when user overrides focus"
-    );
+    assert!(!domain_state.focus_manager.has_remembered_focus(), "Memory must be cleared when user overrides focus");
 }
 
 // ============================================================================
@@ -759,17 +646,16 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
 #[test]
 fn test_restore_once_only() {
     let _guard = LayoutAuthorityGuard::enter();
-    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) =
-        setup_focus_test();
+    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -786,8 +672,8 @@ fn test_restore_once_only() {
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: false,
+        time:      Instant::now(),
+        focused:   false,
     };
     router.route_input_event(
         &mut tree,
@@ -803,8 +689,8 @@ fn test_restore_once_only() {
     // Window reactivates (first time) - focus restored
     let focus_gained = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -825,8 +711,8 @@ fn test_restore_once_only() {
     // Window reactivates again (without prior deactivation that remembers focus)
     let focus_gained2 = FusedInputEvent::FocusChanged {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        focused: true,
+        time:      Instant::now(),
+        focused:   true,
     };
     router.route_input_event(
         &mut tree,
@@ -839,16 +725,8 @@ fn test_restore_once_only() {
     );
 
     // Focus should NOT be restored (memory was consumed on first restore)
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "Focus should not be restored a second time - memory was consumed"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "Focus should not be restored a second time - memory was consumed");
 
     // No focus events (nothing happened)
-    assert!(
-        !events.borrow().iter().any(|e| e.contains("focus")),
-        "No focus events expected on second activation: {:?}",
-        *events.borrow()
-    );
+    assert!(!events.borrow().iter().any(|e| e.contains("focus")), "No focus events expected on second activation: {:?}", *events.borrow());
 }

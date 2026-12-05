@@ -1,30 +1,25 @@
-use halcyon::compositor::{Compositor, ProjectedSurfaceView, SceneKey};
-use halcyon::core::event::{InteractionDomainId, InteractionDomains, WindowId};
-use halcyon::core::focus_authority::{FocusAuthorityError, FocusDomainAddition, FocusDomainId};
-use halcyon::core::frame_projection_binding_registry::{
-    FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry,
-    FrameProjectionWindowAccess, NavigationProjectionSource, ScreenHostProjectionKey,
+use halcyon::{
+    compositor::{Compositor, ProjectedSurfaceView, SceneKey},
+    core::{
+        event::{InteractionDomainId, InteractionDomains, WindowId},
+        focus_authority::{FocusAuthorityError, FocusDomainAddition, FocusDomainId},
+        frame_projection_binding_registry::{
+            FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry, FrameProjectionWindowAccess, NavigationProjectionSource,
+            ScreenHostProjectionKey,
+        },
+        math::RectF,
+        navigation_application::{FrameProjectionRootConsumerPlan, NavigationApplicationCoordinator, NavigationRootRetirementError},
+        navigation_domain_router::{NavigationRootFocusBindingPortId, RoutedNavigationCandidate},
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationRootId, NavigationRootRegistry, OverlayKind, SurfaceTerminationReason},
+        overlay_domain_coordinator::{
+            OverlayDisposition, OverlayDomainCoordinator, OverlayDomainError, OverlayFrameDescriptor, OverlayFrameId, OverlayOwnerId,
+            OverlayOwnerLifecyclePort, OverlayOwnerLifecycleState, OverlayStackDescriptor, OverlayStackId,
+        },
+        widget_tree::{NodeId, WidgetTree},
+    },
+    model::navigation_host::{NavigationHost, NavigationNodeId},
+    widgets::screen_host::ScreenHost,
 };
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_application::{
-    FrameProjectionRootConsumerPlan, NavigationApplicationCoordinator,
-    NavigationRootRetirementError,
-};
-use halcyon::core::navigation_domain_router::{
-    NavigationRootFocusBindingPortId, RoutedNavigationCandidate,
-};
-use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationRootId, NavigationRootRegistry, OverlayKind,
-    SurfaceTerminationReason,
-};
-use halcyon::core::overlay_domain_coordinator::{
-    OverlayDisposition, OverlayDomainCoordinator, OverlayDomainError, OverlayFrameDescriptor,
-    OverlayFrameId, OverlayOwnerId, OverlayOwnerLifecyclePort, OverlayOwnerLifecycleState,
-    OverlayStackDescriptor, OverlayStackId,
-};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::model::navigation_host::{NavigationHost, NavigationNodeId};
-use halcyon::widgets::screen_host::ScreenHost;
 
 const ROOT_ONE: NavigationRootId = NavigationRootId(1);
 const OWNER_ONE: OverlayOwnerId = OverlayOwnerId(2);
@@ -51,19 +46,17 @@ fn viewport() -> RectF {
 
 struct Setup {
     interaction_domains: InteractionDomains,
-    overlay_domains: OverlayDomainCoordinator,
-    application: NavigationApplicationCoordinator,
-    registry: NavigationRootRegistry,
-    compositor: Compositor,
+    overlay_domains:     OverlayDomainCoordinator,
+    application:         NavigationApplicationCoordinator,
+    registry:            NavigationRootRegistry,
+    compositor:          Compositor,
 }
 
 impl Setup {
     fn new() -> Self {
         let interaction_domains = InteractionDomains::new();
         let overlay_domains = OverlayDomainCoordinator::new().unwrap();
-        overlay_domains
-            .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
-            .unwrap();
+        overlay_domains.register_domain(&interaction_domains, InteractionDomainId::PRIMARY).unwrap();
         let application = NavigationApplicationCoordinator::new(overlay_domains.clone());
         application
             .navigation_domains()
@@ -121,32 +114,19 @@ impl Setup {
     }
 
     fn prime(&self, root_id: NavigationRootId) {
-        let guard = self
-            .overlay_domains
-            .begin_domain_transition(InteractionDomainId::PRIMARY)
-            .unwrap();
-        self.application
-            .navigation_domains()
-            .prime_root_guarded(&guard, root_id)
-            .unwrap();
+        let guard = self.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+        self.application.navigation_domains().prime_root_guarded(&guard, root_id).unwrap();
     }
 
     fn active_unscoped_root(&self) -> NavigationRootId {
-        match self
-            .application
-            .navigation_domains()
-            .route_snapshot(InteractionDomainId::PRIMARY, None)
-        {
+        match self.application.navigation_domains().route_snapshot(InteractionDomainId::PRIMARY, None) {
             RoutedNavigationCandidate::Snapshot(snapshot) => snapshot.root_id,
             result => panic!("expected active unscoped root, got {result:?}"),
         }
     }
 }
 
-fn owner_port(
-    owner_id: OverlayOwnerId,
-    stacks: Vec<OverlayStackDescriptor>,
-) -> OverlayOwnerLifecyclePort {
+fn owner_port(owner_id: OverlayOwnerId, stacks: Vec<OverlayStackDescriptor>) -> OverlayOwnerLifecyclePort {
     OverlayOwnerLifecyclePort::new(owner_id, InteractionDomainId::PRIMARY, stacks).unwrap()
 }
 
@@ -157,55 +137,26 @@ fn tree_with_screen_host() -> (WidgetTree, NodeId) {
 }
 
 fn screen_host(tree: &WidgetTree, node: NodeId) -> &ScreenHost {
-    tree.node(node)
-        .unwrap()
-        .widget()
-        .as_any()
-        .downcast_ref::<ScreenHost>()
-        .unwrap()
+    tree.node(node).unwrap().widget().as_any().downcast_ref::<ScreenHost>().unwrap()
 }
 
 fn screen_host_mut(tree: &mut WidgetTree, node: NodeId) -> &mut ScreenHost {
-    tree.node_mut(node)
-        .unwrap()
-        .widget_mut()
-        .as_any_mut()
-        .downcast_mut::<ScreenHost>()
-        .unwrap()
+    tree.node_mut(node).unwrap().widget_mut().as_any_mut().downcast_mut::<ScreenHost>().unwrap()
 }
 
 fn projected_view() -> ProjectedSurfaceView {
     ProjectedSurfaceView {
         navigation_contexts: Vec::new(),
-        overlay_surfaces: Vec::new(),
-        focused_surface: None,
+        overlay_surfaces:    Vec::new(),
+        focused_surface:     None,
     }
 }
 
 fn admit_two_roots(setup: &mut Setup) {
-    setup.admit_root(
-        ROOT_ONE,
-        owner_port(OWNER_ONE, vec![]),
-        PORT_ONE,
-        &[FocusDomainAddition::new(FOCUS_ONE, None)],
-        FOCUS_ONE,
-    );
-    setup.admit_root(
-        ROOT_TWO,
-        owner_port(OWNER_TWO, vec![]),
-        PORT_TWO,
-        &[FocusDomainAddition::new(FOCUS_TWO, None)],
-        FOCUS_TWO,
-    );
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    setup
-        .application
-        .navigation_domains()
-        .prime_root_guarded(&guard, ROOT_ONE)
-        .unwrap();
+    setup.admit_root(ROOT_ONE, owner_port(OWNER_ONE, vec![]), PORT_ONE, &[FocusDomainAddition::new(FOCUS_ONE, None)], FOCUS_ONE);
+    setup.admit_root(ROOT_TWO, owner_port(OWNER_TWO, vec![]), PORT_TWO, &[FocusDomainAddition::new(FOCUS_TWO, None)], FOCUS_TWO);
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    setup.application.navigation_domains().prime_root_guarded(&guard, ROOT_ONE).unwrap();
 }
 
 fn install_two_root_projection(
@@ -215,24 +166,12 @@ fn install_two_root_projection(
     key: ScreenHostProjectionKey,
 ) -> halcyon::core::frame_projection_binding_registry::FrameProjectionEpoch {
     let focus_resolver = halcyon::core::focus_authority::FocusResolver::new();
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     projection_bindings
         .install_or_replace(
-            FrameProjectionAuthorityAccess::new(
-                &setup.interaction_domains,
-                &setup.overlay_domains,
-                &focus_resolver,
-            )
-            .with_registered_roots(&setup.registry, setup.application.navigation_domains()),
-            FrameProjectionWindowAccess::new(
-                WindowId::PRIMARY,
-                InteractionDomainId::PRIMARY,
-                &setup.compositor,
-                tree,
-            ),
+            FrameProjectionAuthorityAccess::new(&setup.interaction_domains, &setup.overlay_domains, &focus_resolver)
+                .with_registered_roots(&setup.registry, setup.application.navigation_domains()),
+            FrameProjectionWindowAccess::new(WindowId::PRIMARY, InteractionDomainId::PRIMARY, &setup.compositor, tree),
             key,
             FrameProjectionBinding::new(
                 InteractionDomainId::PRIMARY,
@@ -250,25 +189,14 @@ fn install_two_root_projection(
 fn root_retirement_replaces_projection_and_commits_every_authority_atomically() {
     let mut setup = Setup::new();
     admit_two_roots(&mut setup);
-    let retiring_surface = setup
-        .registry
-        .root(ROOT_ONE)
-        .unwrap()
-        .project()
-        .unwrap()
-        .navigation_surfaces[0];
+    let retiring_surface = setup.registry.root(ROOT_ONE).unwrap().project().unwrap().navigation_surfaces[0];
     let projection_bindings = FrameProjectionBindingRegistry::new(&setup.overlay_domains);
     let (mut tree, screen_host_node) = tree_with_screen_host();
     let key = ScreenHostProjectionKey::new(WindowId::PRIMARY, screen_host_node);
     let original_epoch = install_two_root_projection(&setup, &projection_bindings, &mut tree, key);
     screen_host_mut(&mut tree, screen_host_node).set_projected_view(projected_view());
 
-    let window = FrameProjectionWindowAccess::new(
-        WindowId::PRIMARY,
-        InteractionDomainId::PRIMARY,
-        &setup.compositor,
-        &mut tree,
-    );
+    let window = FrameProjectionWindowAccess::new(WindowId::PRIMARY, InteractionDomainId::PRIMARY, &setup.compositor, &mut tree);
     let prepared = setup
         .application
         .prepare_root_retirement(
@@ -279,10 +207,7 @@ fn root_retirement_replaces_projection_and_commits_every_authority_atomically() 
             vec![window],
             vec![FrameProjectionRootConsumerPlan::replace(
                 key,
-                FrameProjectionBinding::new(
-                    InteractionDomainId::PRIMARY,
-                    vec![NavigationProjectionSource::registered_root(ROOT_TWO)],
-                ),
+                FrameProjectionBinding::new(InteractionDomainId::PRIMARY, vec![NavigationProjectionSource::registered_root(ROOT_TWO)]),
             )],
             InteractionDomainId::PRIMARY,
             ROOT_ONE,
@@ -292,36 +217,14 @@ fn root_retirement_replaces_projection_and_commits_every_authority_atomically() 
     let committed = prepared.commit();
 
     assert_eq!(committed.root_id, ROOT_ONE);
-    assert_eq!(
-        committed.terminated_surfaces,
-        vec![(retiring_surface, SurfaceTerminationReason::HostTeardown)]
-    );
+    assert_eq!(committed.terminated_surfaces, vec![(retiring_surface, SurfaceTerminationReason::HostTeardown)]);
     assert!(setup.registry.root(ROOT_ONE).is_none());
     assert!(setup.registry.root(ROOT_TWO).is_some());
     assert!(!setup.compositor.has_surface(retiring_surface));
     assert_eq!(setup.compositor.surface_count(), 1);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .focus_domain_count(),
-        1
-    );
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_TWO)
-    );
-    assert_eq!(
-        setup
-            .overlay_domains
-            .owner_registration_generation(OWNER_ONE),
-        Err(OverlayDomainError::UnknownOwner(OWNER_ONE))
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.focus_domain_count(), 1);
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_TWO));
+    assert_eq!(setup.overlay_domains.owner_registration_generation(OWNER_ONE), Err(OverlayDomainError::UnknownOwner(OWNER_ONE)));
     assert_eq!(
         setup
             .application
@@ -336,25 +239,12 @@ fn root_retirement_replaces_projection_and_commits_every_authority_atomically() 
             .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT_TWO)),
         RoutedNavigationCandidate::Snapshot(_)
     ));
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    let binding = projection_bindings
-        .binding_guarded(&guard, key)
-        .unwrap()
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    let binding = projection_bindings.binding_guarded(&guard, key).unwrap().unwrap();
     assert_ne!(binding.epoch(), original_epoch);
-    assert_eq!(
-        binding.binding().navigation_sources(),
-        &[NavigationProjectionSource::registered_root(ROOT_TWO)]
-    );
+    assert_eq!(binding.binding().navigation_sources(), &[NavigationProjectionSource::registered_root(ROOT_TWO)]);
     drop(guard);
-    assert!(
-        screen_host(&tree, screen_host_node)
-            .projected_view()
-            .is_none()
-    );
+    assert!(screen_host(&tree, screen_host_node).projected_view().is_none());
 }
 
 #[test]
@@ -368,12 +258,7 @@ fn dropping_prepared_root_retirement_aborts_every_reserved_authority() {
     let original_epoch = install_two_root_projection(&setup, &projection_bindings, &mut tree, key);
     screen_host_mut(&mut tree, screen_host_node).set_projected_view(projected_view());
 
-    let window = FrameProjectionWindowAccess::new(
-        WindowId::PRIMARY,
-        InteractionDomainId::PRIMARY,
-        &setup.compositor,
-        &mut tree,
-    );
+    let window = FrameProjectionWindowAccess::new(WindowId::PRIMARY, InteractionDomainId::PRIMARY, &setup.compositor, &mut tree);
     let prepared = setup
         .application
         .prepare_root_retirement(
@@ -384,10 +269,7 @@ fn dropping_prepared_root_retirement_aborts_every_reserved_authority() {
             vec![window],
             vec![FrameProjectionRootConsumerPlan::replace(
                 key,
-                FrameProjectionBinding::new(
-                    InteractionDomainId::PRIMARY,
-                    vec![NavigationProjectionSource::registered_root(ROOT_TWO)],
-                ),
+                FrameProjectionBinding::new(InteractionDomainId::PRIMARY, vec![NavigationProjectionSource::registered_root(ROOT_TWO)]),
             )],
             InteractionDomainId::PRIMARY,
             ROOT_ONE,
@@ -398,28 +280,9 @@ fn dropping_prepared_root_retirement_aborts_every_reserved_authority() {
 
     assert_eq!(setup.registry.root_count(), 2);
     assert_eq!(setup.compositor.surface_count(), surface_count);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .focus_domain_count(),
-        2
-    );
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_ONE)
-    );
-    assert!(
-        setup
-            .overlay_domains
-            .owner_registration_generation(OWNER_ONE)
-            .is_ok()
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.focus_domain_count(), 2);
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_ONE));
+    assert!(setup.overlay_domains.owner_registration_generation(OWNER_ONE).is_ok());
     assert!(matches!(
         setup
             .application
@@ -427,59 +290,23 @@ fn dropping_prepared_root_retirement_aborts_every_reserved_authority() {
             .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT_ONE)),
         RoutedNavigationCandidate::Snapshot(_)
     ));
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    let binding = projection_bindings
-        .binding_guarded(&guard, key)
-        .unwrap()
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    let binding = projection_bindings.binding_guarded(&guard, key).unwrap().unwrap();
     assert_eq!(binding.epoch(), original_epoch);
     assert_eq!(binding.binding().navigation_sources().len(), 2);
     drop(guard);
-    assert!(
-        screen_host(&tree, screen_host_node)
-            .projected_view()
-            .is_some()
-    );
+    assert!(screen_host(&tree, screen_host_node).projected_view().is_some());
 }
 
 #[test]
 fn root_retirement_priming_replacement_preserves_a_surviving_peer_focus_domain() {
     let mut setup = Setup::new();
-    setup.admit_root(
-        ROOT_TWO,
-        owner_port(OWNER_TWO, vec![]),
-        PORT_TWO,
-        &[FocusDomainAddition::new(FOCUS_TWO, None)],
-        FOCUS_TWO,
-    );
-    setup.admit_root(
-        ROOT_ONE,
-        owner_port(OWNER_ONE, vec![]),
-        PORT_ONE,
-        &[FocusDomainAddition::new(FOCUS_ONE, None)],
-        FOCUS_ONE,
-    );
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    setup
-        .application
-        .navigation_domains()
-        .prime_root_guarded(&guard, ROOT_ONE)
-        .unwrap();
+    setup.admit_root(ROOT_TWO, owner_port(OWNER_TWO, vec![]), PORT_TWO, &[FocusDomainAddition::new(FOCUS_TWO, None)], FOCUS_TWO);
+    setup.admit_root(ROOT_ONE, owner_port(OWNER_ONE, vec![]), PORT_ONE, &[FocusDomainAddition::new(FOCUS_ONE, None)], FOCUS_ONE);
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    setup.application.navigation_domains().prime_root_guarded(&guard, ROOT_ONE).unwrap();
     drop(guard);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_TWO)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_TWO));
 
     let projection_bindings = FrameProjectionBindingRegistry::new(&setup.overlay_domains);
     setup
@@ -500,14 +327,7 @@ fn root_retirement_priming_replacement_preserves_a_surviving_peer_focus_domain()
 
     assert_eq!(setup.registry.root_count(), 1);
     assert!(setup.registry.root(ROOT_TWO).is_some());
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_TWO)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_TWO));
     assert!(matches!(
         setup
             .application
@@ -539,17 +359,10 @@ fn root_retirement_deactivates_owner_overlay_and_tears_down_its_surfaces() {
     owner_port
         .register_inactive_stack(OverlayStackDescriptor::new(
             STACK_TWO,
-            vec![OverlayFrameDescriptor::new(
-                OverlayFrameId(17),
-                OVERLAY_FOCUS_TWO,
-                overlay_surface,
-            )],
+            vec![OverlayFrameDescriptor::new(OverlayFrameId(17), OVERLAY_FOCUS_TWO, overlay_surface)],
         ))
         .unwrap();
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let eligibility = setup
         .application
         .navigation_domains()
@@ -557,22 +370,11 @@ fn root_retirement_deactivates_owner_overlay_and_tears_down_its_surfaces() {
         .unwrap();
     let prepared = setup
         .overlay_domains
-        .prepare_activation(
-            &guard,
-            &mut setup.interaction_domains,
-            OWNER_ONE,
-            STACK_TWO,
-            Some(eligibility),
-        )
+        .prepare_activation(&guard, &mut setup.interaction_domains, OWNER_ONE, STACK_TWO, Some(eligibility))
         .unwrap();
     setup.overlay_domains.commit_activation(&guard, prepared);
     drop(guard);
-    assert_eq!(
-        owner_port.lifecycle_state(),
-        OverlayOwnerLifecycleState::Active {
-            stack_id: STACK_TWO
-        }
-    );
+    assert_eq!(owner_port.lifecycle_state(), OverlayOwnerLifecycleState::Active { stack_id: STACK_TWO });
 
     let projection_bindings = FrameProjectionBindingRegistry::new(&setup.overlay_domains);
     let committed = setup
@@ -591,49 +393,20 @@ fn root_retirement_deactivates_owner_overlay_and_tears_down_its_surfaces() {
         .unwrap()
         .commit();
 
-    assert!(
-        committed
-            .terminated_surfaces
-            .iter()
-            .any(|(surface, _)| *surface == overlay_surface)
-    );
+    assert!(committed.terminated_surfaces.iter().any(|(surface, _)| *surface == overlay_surface));
     assert!(!setup.compositor.has_surface(overlay_surface));
     assert_eq!(setup.compositor.surface_count(), 0);
     assert_eq!(setup.registry.root_count(), 0);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .focus_domain_count(),
-        0
-    );
-    assert_eq!(
-        setup
-            .overlay_domains
-            .owner_registration_generation(OWNER_ONE),
-        Err(OverlayDomainError::UnknownOwner(OWNER_ONE))
-    );
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
-    assert_eq!(
-        setup.overlay_domains.active_binding_guarded(&guard),
-        Ok(None)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.focus_domain_count(), 0);
+    assert_eq!(setup.overlay_domains.owner_registration_generation(OWNER_ONE), Err(OverlayDomainError::UnknownOwner(OWNER_ONE)));
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
+    assert_eq!(setup.overlay_domains.active_binding_guarded(&guard), Ok(None));
 }
 
 #[test]
 fn peer_overlay_restoration_dependency_rejects_root_retirement_without_mutation() {
     let mut setup = Setup::new();
-    setup.admit_root(
-        ROOT_ONE,
-        owner_port(OWNER_ONE, vec![]),
-        PORT_ONE,
-        &[FocusDomainAddition::new(FOCUS_ONE, None)],
-        FOCUS_ONE,
-    );
+    setup.admit_root(ROOT_ONE, owner_port(OWNER_ONE, vec![]), PORT_ONE, &[FocusDomainAddition::new(FOCUS_ONE, None)], FOCUS_ONE);
     let peer_owner_port = owner_port(OWNER_TWO, vec![]);
     setup.admit_root(
         ROOT_TWO,
@@ -653,17 +426,10 @@ fn peer_overlay_restoration_dependency_rejects_root_retirement_without_mutation(
     peer_owner_port
         .register_inactive_stack(OverlayStackDescriptor::new(
             STACK_TWO,
-            vec![OverlayFrameDescriptor::new(
-                OverlayFrameId(17),
-                OVERLAY_FOCUS_TWO,
-                overlay_surface,
-            )],
+            vec![OverlayFrameDescriptor::new(OverlayFrameId(17), OVERLAY_FOCUS_TWO, overlay_surface)],
         ))
         .unwrap();
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let eligibility = setup
         .application
         .navigation_domains()
@@ -671,13 +437,7 @@ fn peer_overlay_restoration_dependency_rejects_root_retirement_without_mutation(
         .unwrap();
     let prepared = setup
         .overlay_domains
-        .prepare_activation(
-            &guard,
-            &mut setup.interaction_domains,
-            OWNER_TWO,
-            STACK_TWO,
-            Some(eligibility),
-        )
+        .prepare_activation(&guard, &mut setup.interaction_domains, OWNER_TWO, STACK_TWO, Some(eligibility))
         .unwrap();
     setup.overlay_domains.commit_activation(&guard, prepared);
     drop(guard);
@@ -703,33 +463,16 @@ fn peer_overlay_restoration_dependency_rejects_root_retirement_without_mutation(
     assert_eq!(
         error,
         NavigationRootRetirementError::Focus(FocusAuthorityError::PeerRestorationDependency {
-            activated_domain: OVERLAY_FOCUS_TWO,
+            activated_domain:  OVERLAY_FOCUS_TWO,
             superseded_domain: FOCUS_ONE,
         })
     );
     assert_eq!(setup.registry.root_count(), 2);
     assert_eq!(setup.compositor.surface_count(), surface_count);
     assert!(setup.compositor.has_surface(overlay_surface));
-    assert_eq!(
-        peer_owner_port.lifecycle_state(),
-        OverlayOwnerLifecycleState::Active {
-            stack_id: STACK_TWO
-        }
-    );
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(OVERLAY_FOCUS_TWO)
-    );
-    assert!(
-        setup
-            .overlay_domains
-            .owner_registration_generation(OWNER_ONE)
-            .is_ok()
-    );
+    assert_eq!(peer_owner_port.lifecycle_state(), OverlayOwnerLifecycleState::Active { stack_id: STACK_TWO });
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(OVERLAY_FOCUS_TWO));
+    assert!(setup.overlay_domains.owner_registration_generation(OWNER_ONE).is_ok());
     assert!(matches!(
         setup
             .application
@@ -737,12 +480,7 @@ fn peer_overlay_restoration_dependency_rejects_root_retirement_without_mutation(
             .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT_ONE)),
         RoutedNavigationCandidate::Snapshot(_)
     ));
-    assert!(
-        setup
-            .overlay_domains
-            .begin_domain_transition(InteractionDomainId::PRIMARY)
-            .is_ok()
-    );
+    assert!(setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).is_ok());
 }
 
 #[test]
@@ -777,27 +515,14 @@ fn root_retirement_of_delegated_target_unwinds_to_its_source_atomically() {
     );
     assert!(setup.registry.root(ROOT_TWO).is_none());
     assert_eq!(setup.active_unscoped_root(), ROOT_ONE);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_ONE)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_ONE));
 }
 
 #[test]
 fn root_retirement_of_nested_delegation_member_unwinds_dependent_frames_top_first() {
     let mut setup = Setup::new();
     admit_two_roots(&mut setup);
-    setup.admit_root(
-        ROOT_THREE,
-        owner_port(OWNER_THREE, vec![]),
-        PORT_THREE,
-        &[FocusDomainAddition::new(FOCUS_THREE, None)],
-        FOCUS_THREE,
-    );
+    setup.admit_root(ROOT_THREE, owner_port(OWNER_THREE, vec![]), PORT_THREE, &[FocusDomainAddition::new(FOCUS_THREE, None)], FOCUS_THREE);
     setup.delegate(ROOT_ONE, ROOT_TWO);
     setup.delegate(ROOT_TWO, ROOT_THREE);
 
@@ -841,14 +566,7 @@ fn root_retirement_of_nested_delegation_member_unwinds_dependent_frames_top_firs
             .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT_THREE)),
         RoutedNavigationCandidate::Snapshot(_)
     ));
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_ONE)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_ONE));
 }
 
 #[test]
@@ -876,14 +594,7 @@ fn root_retirement_of_primed_delegation_source_can_prime_the_surviving_target() 
 
     assert!(setup.registry.root(ROOT_ONE).is_none());
     assert_eq!(setup.active_unscoped_root(), ROOT_TWO);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_TWO)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_TWO));
 }
 
 #[test]
@@ -914,27 +625,15 @@ fn delegation_linked_root_retirement_dismisses_effective_peer_overlay_in_one_sur
     };
     let overlay_surface = setup
         .compositor
-        .create_overlay_surface(
-            route.focus_binding.navigation_surface_id,
-            10_000,
-            viewport(),
-            SceneKey::new(10_000),
-        )
+        .create_overlay_surface(route.focus_binding.navigation_surface_id, 10_000, viewport(), SceneKey::new(10_000))
         .unwrap();
     peer_owner
         .register_inactive_stack(OverlayStackDescriptor::new(
             STACK_THREE,
-            vec![OverlayFrameDescriptor::new(
-                OverlayFrameId(27),
-                OVERLAY_FOCUS_THREE,
-                overlay_surface,
-            )],
+            vec![OverlayFrameDescriptor::new(OverlayFrameId(27), OVERLAY_FOCUS_THREE, overlay_surface)],
         ))
         .unwrap();
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let eligibility = setup
         .application
         .navigation_domains()
@@ -942,17 +641,9 @@ fn delegation_linked_root_retirement_dismisses_effective_peer_overlay_in_one_sur
         .unwrap();
     let prepared_overlay = setup
         .overlay_domains
-        .prepare_activation(
-            &guard,
-            &mut setup.interaction_domains,
-            OWNER_THREE,
-            STACK_THREE,
-            Some(eligibility),
-        )
+        .prepare_activation(&guard, &mut setup.interaction_domains, OWNER_THREE, STACK_THREE, Some(eligibility))
         .unwrap();
-    setup
-        .overlay_domains
-        .commit_activation(&guard, prepared_overlay);
+    setup.overlay_domains.commit_activation(&guard, prepared_overlay);
     drop(guard);
 
     let projection_bindings = FrameProjectionBindingRegistry::new(&setup.overlay_domains);
@@ -976,36 +667,18 @@ fn delegation_linked_root_retirement_dismisses_effective_peer_overlay_in_one_sur
         committed
             .terminated_surfaces
             .iter()
-            .any(|(surface, reason)| {
-                *surface == overlay_surface && *reason == SurfaceTerminationReason::OverlayClosed
-            })
+            .any(|(surface, reason)| { *surface == overlay_surface && *reason == SurfaceTerminationReason::OverlayClosed })
     );
     assert!(!setup.compositor.has_surface(overlay_surface));
-    assert_eq!(
-        peer_owner.lifecycle_state(),
-        OverlayOwnerLifecycleState::Inactive
-    );
+    assert_eq!(peer_owner.lifecycle_state(), OverlayOwnerLifecycleState::Inactive);
     assert_eq!(setup.active_unscoped_root(), ROOT_ONE);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_ONE)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_ONE));
 }
 
 #[test]
 fn delegated_target_root_retirement_dismisses_its_external_owner_overlay() {
     let mut setup = Setup::new();
-    setup.admit_root(
-        ROOT_ONE,
-        owner_port(OWNER_ONE, vec![]),
-        PORT_ONE,
-        &[FocusDomainAddition::new(FOCUS_ONE, None)],
-        FOCUS_ONE,
-    );
+    setup.admit_root(ROOT_ONE, owner_port(OWNER_ONE, vec![]), PORT_ONE, &[FocusDomainAddition::new(FOCUS_ONE, None)], FOCUS_ONE);
     let retiring_owner = owner_port(OWNER_TWO, vec![]);
     setup.admit_root(
         ROOT_TWO,
@@ -1030,27 +703,15 @@ fn delegated_target_root_retirement_dismisses_its_external_owner_overlay() {
     };
     let overlay_surface = setup
         .compositor
-        .create_overlay_surface(
-            route.focus_binding.navigation_surface_id,
-            10_001,
-            viewport(),
-            SceneKey::new(10_001),
-        )
+        .create_overlay_surface(route.focus_binding.navigation_surface_id, 10_001, viewport(), SceneKey::new(10_001))
         .unwrap();
     retiring_owner
         .register_inactive_stack(OverlayStackDescriptor::new(
             STACK_TWO,
-            vec![OverlayFrameDescriptor::new(
-                OverlayFrameId(28),
-                OVERLAY_FOCUS_TWO,
-                overlay_surface,
-            )],
+            vec![OverlayFrameDescriptor::new(OverlayFrameId(28), OVERLAY_FOCUS_TWO, overlay_surface)],
         ))
         .unwrap();
-    let guard = setup
-        .overlay_domains
-        .begin_domain_transition(InteractionDomainId::PRIMARY)
-        .unwrap();
+    let guard = setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).unwrap();
     let eligibility = setup
         .application
         .navigation_domains()
@@ -1058,17 +719,9 @@ fn delegated_target_root_retirement_dismisses_its_external_owner_overlay() {
         .unwrap();
     let prepared_overlay = setup
         .overlay_domains
-        .prepare_activation(
-            &guard,
-            &mut setup.interaction_domains,
-            OWNER_TWO,
-            STACK_TWO,
-            Some(eligibility),
-        )
+        .prepare_activation(&guard, &mut setup.interaction_domains, OWNER_TWO, STACK_TWO, Some(eligibility))
         .unwrap();
-    setup
-        .overlay_domains
-        .commit_activation(&guard, prepared_overlay);
+    setup.overlay_domains.commit_activation(&guard, prepared_overlay);
     drop(guard);
 
     let projection_bindings = FrameProjectionBindingRegistry::new(&setup.overlay_domains);
@@ -1088,41 +741,18 @@ fn delegated_target_root_retirement_dismisses_its_external_owner_overlay() {
         .unwrap()
         .commit();
 
-    assert!(
-        committed
-            .terminated_surfaces
-            .iter()
-            .any(|(surface, _)| *surface == overlay_surface)
-    );
+    assert!(committed.terminated_surfaces.iter().any(|(surface, _)| *surface == overlay_surface));
     assert!(!setup.compositor.has_surface(overlay_surface));
-    assert_eq!(
-        setup
-            .overlay_domains
-            .owner_registration_generation(OWNER_TWO),
-        Err(OverlayDomainError::UnknownOwner(OWNER_TWO))
-    );
+    assert_eq!(setup.overlay_domains.owner_registration_generation(OWNER_TWO), Err(OverlayDomainError::UnknownOwner(OWNER_TWO)));
     assert_eq!(setup.active_unscoped_root(), ROOT_ONE);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_ONE)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_ONE));
 }
 
 #[test]
 fn dropping_prepared_delegation_linked_root_retirement_preserves_the_complete_chain() {
     let mut setup = Setup::new();
     admit_two_roots(&mut setup);
-    setup.admit_root(
-        ROOT_THREE,
-        owner_port(OWNER_THREE, vec![]),
-        PORT_THREE,
-        &[FocusDomainAddition::new(FOCUS_THREE, None)],
-        FOCUS_THREE,
-    );
+    setup.admit_root(ROOT_THREE, owner_port(OWNER_THREE, vec![]), PORT_THREE, &[FocusDomainAddition::new(FOCUS_THREE, None)], FOCUS_THREE);
     setup.delegate(ROOT_ONE, ROOT_TWO);
     setup.delegate(ROOT_TWO, ROOT_THREE);
     let surface_count = setup.compositor.surface_count();
@@ -1147,14 +777,7 @@ fn dropping_prepared_delegation_linked_root_retirement_preserves_the_complete_ch
     assert_eq!(setup.registry.root_count(), 3);
     assert_eq!(setup.compositor.surface_count(), surface_count);
     assert_eq!(setup.active_unscoped_root(), ROOT_THREE);
-    assert_eq!(
-        setup
-            .interaction_domains
-            .primary_state()
-            .focus_manager
-            .active_focus_domain(),
-        Some(FOCUS_THREE)
-    );
+    assert_eq!(setup.interaction_domains.primary_state().focus_manager.active_focus_domain(), Some(FOCUS_THREE));
     assert!(matches!(
         setup
             .application
@@ -1162,10 +785,5 @@ fn dropping_prepared_delegation_linked_root_retirement_preserves_the_complete_ch
             .route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT_TWO)),
         RoutedNavigationCandidate::RoutingUnavailable
     ));
-    assert!(
-        setup
-            .overlay_domains
-            .begin_domain_transition(InteractionDomainId::PRIMARY)
-            .is_ok()
-    );
+    assert!(setup.overlay_domains.begin_domain_transition(InteractionDomainId::PRIMARY).is_ok());
 }

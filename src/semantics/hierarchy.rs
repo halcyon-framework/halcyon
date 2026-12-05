@@ -45,29 +45,17 @@ pub enum HierarchyError {
     /// Node does not exist.
     NodeNotFound(HierarchyNodeId),
     /// Edge already exists.
-    EdgeAlreadyExists {
-        parent: HierarchyNodeId,
-        child: HierarchyNodeId,
-    },
+    EdgeAlreadyExists { parent: HierarchyNodeId, child: HierarchyNodeId },
     /// Edge does not exist.
-    EdgeNotFound {
-        parent: HierarchyNodeId,
-        child: HierarchyNodeId,
-    },
+    EdgeNotFound { parent: HierarchyNodeId, child: HierarchyNodeId },
     /// Adding this edge would create a cycle.
-    CycleDetected {
-        parent: HierarchyNodeId,
-        child: HierarchyNodeId,
-    },
+    CycleDetected { parent: HierarchyNodeId, child: HierarchyNodeId },
     /// DeleteLeaf requires no children.
     NodeHasChildren(HierarchyNodeId),
     /// Reparent target does not exist or is the node being deleted.
     ReparentTargetNotFound(HierarchyNodeId),
     /// Reparent target is a descendant of the node being deleted.
-    ReparentCycleDetected {
-        node: HierarchyNodeId,
-        new_parent: HierarchyNodeId,
-    },
+    ReparentCycleDetected { node: HierarchyNodeId, new_parent: HierarchyNodeId },
     /// Reorder children list does not match existing children.
     ReorderMismatch { parent: HierarchyNodeId },
 }
@@ -77,17 +65,17 @@ pub enum HierarchyError {
 /// Owns all nodes and edges. Validates all mutations.
 /// Exposes read-only snapshots. No UI, no navigation, no permissions.
 pub struct HierarchyAuthority {
-    nodes: HashSet<HierarchyNodeId>,
+    nodes:    HashSet<HierarchyNodeId>,
     children: HashMap<HierarchyNodeId, Vec<HierarchyNodeId>>,
-    parents: HashMap<HierarchyNodeId, HashSet<HierarchyNodeId>>,
+    parents:  HashMap<HierarchyNodeId, HashSet<HierarchyNodeId>>,
 }
 
 impl HierarchyAuthority {
     pub fn new() -> Self {
         Self {
-            nodes: HashSet::new(),
+            nodes:    HashSet::new(),
             children: HashMap::new(),
-            parents: HashMap::new(),
+            parents:  HashMap::new(),
         }
     }
 
@@ -101,11 +89,7 @@ impl HierarchyAuthority {
 
     /// Add a directed edge from parent to child.
     /// Both nodes must exist. No duplicate edges. No cycles.
-    pub fn add_edge(
-        &mut self,
-        parent: HierarchyNodeId,
-        child: HierarchyNodeId,
-    ) -> Result<(), HierarchyError> {
+    pub fn add_edge(&mut self, parent: HierarchyNodeId, child: HierarchyNodeId) -> Result<(), HierarchyError> {
         if !self.nodes.contains(&parent) {
             return Err(HierarchyError::NodeNotFound(parent));
         }
@@ -136,11 +120,7 @@ impl HierarchyAuthority {
     }
 
     /// Remove a directed edge from parent to child.
-    pub fn remove_edge(
-        &mut self,
-        parent: HierarchyNodeId,
-        child: HierarchyNodeId,
-    ) -> Result<(), HierarchyError> {
+    pub fn remove_edge(&mut self, parent: HierarchyNodeId, child: HierarchyNodeId) -> Result<(), HierarchyError> {
         if !self.nodes.contains(&parent) {
             return Err(HierarchyError::NodeNotFound(parent));
         }
@@ -148,10 +128,7 @@ impl HierarchyAuthority {
             return Err(HierarchyError::NodeNotFound(child));
         }
 
-        let children_list = self
-            .children
-            .get_mut(&parent)
-            .ok_or(HierarchyError::EdgeNotFound { parent, child })?;
+        let children_list = self.children.get_mut(&parent).ok_or(HierarchyError::EdgeNotFound { parent, child })?;
         let pos = children_list
             .iter()
             .position(|c| *c == child)
@@ -172,40 +149,26 @@ impl HierarchyAuthority {
     }
 
     /// Remove a node with explicit deletion strategy (INV-HIER-DELETE-EXPLICIT).
-    pub fn remove_node(
-        &mut self,
-        node_id: HierarchyNodeId,
-        strategy: DeletionStrategy,
-    ) -> Result<(), HierarchyError> {
+    pub fn remove_node(&mut self, node_id: HierarchyNodeId, strategy: DeletionStrategy) -> Result<(), HierarchyError> {
         if !self.nodes.contains(&node_id) {
             return Err(HierarchyError::NodeNotFound(node_id));
         }
         match strategy {
             DeletionStrategy::DeleteLeaf => self.delete_leaf(node_id),
             DeletionStrategy::DeleteCascade => self.delete_cascade(node_id),
-            DeletionStrategy::DeleteReparent { new_parent } => {
-                self.delete_reparent(node_id, new_parent)
-            }
+            DeletionStrategy::DeleteReparent { new_parent } => self.delete_reparent(node_id, new_parent),
             DeletionStrategy::DeleteDetach => self.delete_detach(node_id),
         }
     }
 
     /// Reorder children of a parent node.
     /// new_order must contain exactly the same children as currently exist.
-    pub fn reorder_children(
-        &mut self,
-        parent: HierarchyNodeId,
-        new_order: &[HierarchyNodeId],
-    ) -> Result<(), HierarchyError> {
+    pub fn reorder_children(&mut self, parent: HierarchyNodeId, new_order: &[HierarchyNodeId]) -> Result<(), HierarchyError> {
         if !self.nodes.contains(&parent) {
             return Err(HierarchyError::NodeNotFound(parent));
         }
 
-        let current = self
-            .children
-            .get(&parent)
-            .map(|v| v.as_slice())
-            .unwrap_or(&[]);
+        let current = self.children.get(&parent).map(|v| v.as_slice()).unwrap_or(&[]);
         if current.len() != new_order.len() {
             return Err(HierarchyError::ReorderMismatch { parent });
         }
@@ -293,11 +256,7 @@ impl HierarchyAuthority {
     }
 
     /// DeleteReparent: reattach direct children to new_parent, then delete node.
-    fn delete_reparent(
-        &mut self,
-        node_id: HierarchyNodeId,
-        new_parent: HierarchyNodeId,
-    ) -> Result<(), HierarchyError> {
+    fn delete_reparent(&mut self, node_id: HierarchyNodeId, new_parent: HierarchyNodeId) -> Result<(), HierarchyError> {
         if !self.nodes.contains(&new_parent) {
             return Err(HierarchyError::ReparentTargetNotFound(new_parent));
         }
@@ -308,15 +267,11 @@ impl HierarchyAuthority {
         // new_parent must not be a descendant of node_id (would create cycle after reparent)
         let descendants = self.collect_descendants_iterative(node_id);
         if descendants.contains(&new_parent) {
-            return Err(HierarchyError::ReparentCycleDetected {
-                node: node_id,
-                new_parent,
-            });
+            return Err(HierarchyError::ReparentCycleDetected { node: node_id, new_parent });
         }
 
         // Phase 1: collect direct children
-        let direct_children: Vec<HierarchyNodeId> =
-            self.children.get(&node_id).cloned().unwrap_or_default();
+        let direct_children: Vec<HierarchyNodeId> = self.children.get(&node_id).cloned().unwrap_or_default();
 
         // Phase 2: reparent children, then purge
         for &child in &direct_children {
@@ -335,8 +290,7 @@ impl HierarchyAuthority {
 
     /// DeleteDetach: remove node, leave children orphaned but valid.
     fn delete_detach(&mut self, node_id: HierarchyNodeId) -> Result<(), HierarchyError> {
-        let direct_children: Vec<HierarchyNodeId> =
-            self.children.get(&node_id).cloned().unwrap_or_default();
+        let direct_children: Vec<HierarchyNodeId> = self.children.get(&node_id).cloned().unwrap_or_default();
         for &child in &direct_children {
             if let Some(parent_set) = self.parents.get_mut(&child) {
                 parent_set.remove(&node_id);
@@ -403,20 +357,12 @@ impl<'a> HierarchySnapshot<'a> {
 
     /// Ordered children of a node (semantic ordering).
     pub fn children(&self, node: HierarchyNodeId) -> &[HierarchyNodeId] {
-        self.authority
-            .children
-            .get(&node)
-            .map(|v| v.as_slice())
-            .unwrap_or(&[])
+        self.authority.children.get(&node).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
     /// Parents of a node (unordered; DAG allows multiple parents).
     pub fn parents(&self, node: HierarchyNodeId) -> Vec<HierarchyNodeId> {
-        self.authority
-            .parents
-            .get(&node)
-            .map(|s| s.iter().copied().collect())
-            .unwrap_or_default()
+        self.authority.parents.get(&node).map(|s| s.iter().copied().collect()).unwrap_or_default()
     }
 
     /// Nodes with no parents (roots or orphans).

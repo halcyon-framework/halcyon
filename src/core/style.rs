@@ -6,8 +6,10 @@
 // - HoverStyle: premultiplied alpha overlay
 // - DecorationStack: ordered application of style primitives
 
-use crate::core::math::RectF;
-use crate::core::paint::{Color, LAYER_FOCUS, PaintSink, RoundedCorners, ShadowMode};
+use crate::core::{
+    math::RectF,
+    paint::{Color, LAYER_FOCUS, PaintSink, RoundedCorners, ShadowMode},
+};
 
 /// SPEC-R-015-v2: Default focus ring parameters for ShadowRing variant.
 pub const FOCUS_RING_SPREAD: f32 = 1.0;
@@ -25,11 +27,11 @@ pub const FOCUS_RING_DEFAULT_Z: u32 = 1;
 #[derive(Debug, Clone, Copy)]
 pub struct BorderStyle {
     /// Border thickness in logical pixels
-    pub thickness: f32,
+    pub thickness:          f32,
     /// Border color
-    pub color: Color,
+    pub color:              Color,
     /// Corner radius for outer rect
-    pub radius: f32,
+    pub radius:             f32,
     /// Radius reduction for inner rect (usually equals thickness)
     pub inset_radius_delta: f32,
 }
@@ -50,13 +52,7 @@ impl BorderStyle {
     /// Draws outer rect with `border_color`, inner rect with `fill_color`.
     pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF, fill_color: Color, z_index: u32) {
         // Outer rect (border)
-        sink.push_rounded_rect(
-            rect,
-            self.color,
-            RoundedCorners::uniform(self.radius),
-            z_index,
-            None,
-        );
+        sink.push_rounded_rect(rect, self.color, RoundedCorners::uniform(self.radius), z_index, None);
 
         // Inner rect (fill) - inset by thickness
         let inner_rect = RectF::new(
@@ -66,13 +62,7 @@ impl BorderStyle {
             (rect.height - 2.0 * self.thickness).max(0.0),
         );
         let inner_radius = (self.radius - self.inset_radius_delta).max(0.0);
-        sink.push_rounded_rect(
-            inner_rect,
-            fill_color,
-            RoundedCorners::uniform(inner_radius),
-            z_index,
-            None,
-        );
+        sink.push_rounded_rect(inner_rect, fill_color, RoundedCorners::uniform(inner_radius), z_index, None);
     }
 }
 
@@ -91,31 +81,31 @@ pub enum FocusStyle {
     /// Renders at specified layer (default: LAYER_FOCUS).
     StrokeRect {
         thickness: f32,
-        color: Color,
-        radius: f32,
-        layer: u32,
+        color:     Color,
+        radius:    f32,
+        layer:     u32,
     },
     /// Filled expanded rect (Checkbox pattern).
     /// Expands rect by `expansion` pixels, renders filled rect at specified z.
     FillExpandedRect {
         expansion: f32,
-        color: Color,
-        radius: f32,
-        z: u32,
+        color:     Color,
+        radius:    f32,
+        z:         u32,
     },
     /// SPEC-R-015-v2: Gaussian-soft ring via shadow pipeline (ShadowMode::Ring).
     /// Renders as a smooth glow band around the shape boundary.
     ShadowRing {
         /// Distance from shape boundary to ring center (logical pixels)
-        spread: f32,
+        spread:   f32,
         /// Gaussian sigma controlling ring softness (logical pixels)
         softness: f32,
         /// Ring color (typically accent color, semi-transparent)
-        color: Color,
+        color:    Color,
         /// Corner radius of the shape being ringed
-        radius: f32,
+        radius:   f32,
         /// Z-index for the ring
-        z: u32,
+        z:        u32,
     },
 }
 
@@ -132,12 +122,7 @@ impl FocusStyle {
 
     /// Create a fill-expanded-rect focus style (Checkbox default).
     pub fn fill_expanded(expansion: f32, color: Color, radius: f32, z: u32) -> Self {
-        Self::FillExpandedRect {
-            expansion,
-            color,
-            radius,
-            z,
-        }
+        Self::FillExpandedRect { expansion, color, radius, z }
     }
 
     /// Create a shadow-ring focus style (smooth Gaussian glow).
@@ -176,35 +161,12 @@ impl FocusStyle {
                 layer,
             } => {
                 let modulated = color.with_alpha(color.a * alpha_mul);
-                sink.push_border_rounded_rect(
-                    rect,
-                    modulated,
-                    *thickness,
-                    RoundedCorners::uniform(*radius),
-                    *layer,
-                    None,
-                );
+                sink.push_border_rounded_rect(rect, modulated, *thickness, RoundedCorners::uniform(*radius), *layer, None);
             }
-            Self::FillExpandedRect {
-                expansion,
-                color,
-                radius,
-                z,
-            } => {
-                let expanded = RectF::new(
-                    rect.x - expansion,
-                    rect.y - expansion,
-                    rect.width + expansion + expansion,
-                    rect.height + expansion + expansion,
-                );
+            Self::FillExpandedRect { expansion, color, radius, z } => {
+                let expanded = RectF::new(rect.x - expansion, rect.y - expansion, rect.width + expansion + expansion, rect.height + expansion + expansion);
                 let modulated = color.with_alpha(color.a * alpha_mul);
-                sink.push_rounded_rect(
-                    expanded,
-                    modulated,
-                    RoundedCorners::uniform(*radius),
-                    *z,
-                    None,
-                );
+                sink.push_rounded_rect(expanded, modulated, RoundedCorners::uniform(*radius), *z, None);
             }
             Self::ShadowRing {
                 spread,
@@ -214,17 +176,7 @@ impl FocusStyle {
                 z,
             } => {
                 let modulated = color.with_alpha(color.a * alpha_mul);
-                sink.push_shadow(
-                    rect,
-                    *radius,
-                    ShadowMode::Ring,
-                    (0.0, 0.0),
-                    *spread,
-                    *softness,
-                    modulated,
-                    *z,
-                    None,
-                );
+                sink.push_shadow(rect, *radius, ShadowMode::Ring, (0.0, 0.0), *spread, *softness, modulated, *z, None);
             }
         }
     }
@@ -243,7 +195,7 @@ pub struct HoverStyle {
     /// Maximum alpha at full hover (0.0-1.0)
     pub max_alpha: f32,
     /// Corner radius (matches widget radius)
-    pub radius: f32,
+    pub radius:    f32,
 }
 
 impl HoverStyle {
@@ -265,13 +217,7 @@ impl HoverStyle {
         let alpha = hover_t * hover_t * self.max_alpha;
         let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
-        sink.push_rounded_rect(
-            rect,
-            overlay_color,
-            RoundedCorners::uniform(self.radius),
-            z_index,
-            None,
-        );
+        sink.push_rounded_rect(rect, overlay_color, RoundedCorners::uniform(self.radius), z_index, None);
     }
 }
 
@@ -294,24 +240,24 @@ pub struct DecorationStack {
     /// Background color
     pub background: Color,
     /// Background corner radius
-    pub radius: f32,
+    pub radius:     f32,
     /// Optional border style
-    pub border: Option<BorderStyle>,
+    pub border:     Option<BorderStyle>,
     /// Optional focus style
-    pub focus: Option<FocusStyle>,
+    pub focus:      Option<FocusStyle>,
     /// Optional hover style
-    pub hover: Option<HoverStyle>,
+    pub hover:      Option<HoverStyle>,
 }
 
 /// Runtime state flags for decoration painting
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DecorationState {
     /// Whether widget has keyboard focus (legacy boolean, use focus_t for animated)
-    pub focused: bool,
+    pub focused:    bool,
     /// Focus animation value [0.0, 1.0] — modulates focus ring alpha
-    pub focus_t: f32,
+    pub focus_t:    f32,
     /// Hover animation value [0.0, 1.0]
-    pub hover_t: f32,
+    pub hover_t:    f32,
     /// Whether hover overlay should be drawn (false when pressed)
     pub draw_hover: bool,
 }
@@ -352,13 +298,7 @@ impl DecorationStack {
     ///
     /// INVARIANT: This ordering is FIXED. Widgets may omit layers but CANNOT
     /// reorder them. Focus style determines its own z/layer target.
-    pub fn paint(
-        &self,
-        sink: &mut dyn PaintSink,
-        rect: RectF,
-        state: DecorationState,
-        base_z: u32,
-    ) {
+    pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF, state: DecorationState, base_z: u32) {
         // ORDERING INVARIANT: These steps MUST execute in this exact sequence.
         // Do NOT add conditional reordering logic.
 
@@ -368,13 +308,7 @@ impl DecorationStack {
             border.paint(sink, rect, self.background, base_z);
         } else {
             // Simple background rect
-            sink.push_rounded_rect(
-                rect,
-                self.background,
-                RoundedCorners::uniform(self.radius),
-                base_z,
-                None,
-            );
+            sink.push_rounded_rect(rect, self.background, RoundedCorners::uniform(self.radius), base_z, None);
         }
 
         // 2. Hover overlay (above background, below focus)
@@ -422,13 +356,13 @@ impl DecorationStack {
 #[derive(Debug, Clone, Copy)]
 pub struct StyleSpec {
     /// Focus style defaults for Button (StrokeRect pattern)
-    pub focus_button: FocusButtonDefaults,
+    pub focus_button:   FocusButtonDefaults,
     /// Focus style defaults for Checkbox (FillExpandedRect pattern)
     pub focus_checkbox: FocusCheckboxDefaults,
     /// Default hover overlay style (extracted from Button: 0.20 max alpha)
-    pub hover: HoverStyleDefaults,
+    pub hover:          HoverStyleDefaults,
     /// Default pressed overlay style (extracted from Button: 0.18 max alpha)
-    pub pressed: PressedStyleDefaults,
+    pub pressed:        PressedStyleDefaults,
 }
 
 /// Focus style defaults for Button (StrokeRect pattern).
@@ -438,7 +372,7 @@ pub struct FocusButtonDefaults {
     /// Focus ring thickness (Button: 1.5)
     pub thickness: f32,
     /// Layer for focus ring (default: LAYER_FOCUS)
-    pub layer: u32,
+    pub layer:     u32,
 }
 
 /// Focus style defaults for Checkbox (FillExpandedRect pattern).
@@ -448,7 +382,7 @@ pub struct FocusCheckboxDefaults {
     /// Expansion amount in pixels (Checkbox: focus_ring_padding)
     pub expansion: f32,
     /// Z-index for focus rect (Checkbox: 1, behind border)
-    pub z: u32,
+    pub z:         u32,
 }
 
 /// Hover style defaults
@@ -468,18 +402,18 @@ pub struct PressedStyleDefaults {
 impl Default for StyleSpec {
     fn default() -> Self {
         Self {
-            focus_button: FocusButtonDefaults {
+            focus_button:   FocusButtonDefaults {
                 thickness: 1.5, // From Button paint()
-                layer: LAYER_FOCUS,
+                layer:     LAYER_FOCUS,
             },
             focus_checkbox: FocusCheckboxDefaults {
                 expansion: 2.0, // From theme.geometry.checkbox.focus_ring_padding
-                z: 1,           // Checkbox focus renders behind border (z=2)
+                z:         1,   // Checkbox focus renders behind border (z=2)
             },
-            hover: HoverStyleDefaults {
+            hover:          HoverStyleDefaults {
                 max_alpha: 0.20, // From Button paint(): hover_t² × 0.20
             },
-            pressed: PressedStyleDefaults {
+            pressed:        PressedStyleDefaults {
                 max_alpha: 0.18, // From Button paint(): pressed_t² × 0.18
             },
         }

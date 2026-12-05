@@ -13,17 +13,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, _) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + 1,
+            byte_end:   i + 1,
             line_index: 0,
-            x_logical: i as f32 * 10.0,
+            x_logical:  i as f32 * 10.0,
         });
     }
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * 10.0,
+        x_logical:  text.len() as f32 * 10.0,
     });
     boundaries
 }
@@ -61,9 +61,9 @@ fn make_multiline_boundaries(lines: &[&[(usize, usize)]]) -> Vec<ClusterBoundary
 
     boundaries.push(ClusterBoundary {
         byte_start: max_byte,
-        byte_end: max_byte,
+        byte_end:   max_byte,
         line_index: last_line,
-        x_logical: last_x,
+        x_logical:  last_x,
     });
 
     boundaries
@@ -195,11 +195,7 @@ fn test_multiline_up_down_closest_x() {
 #[test]
 fn test_multiline_end_of_line() {
     // "abc\ndefg\nhi"
-    let boundaries = make_multiline_boundaries(&[
-        &[(0, 1), (1, 2), (2, 3)],
-        &[(4, 5), (5, 6), (6, 7), (7, 8)],
-        &[(9, 10), (10, 11)],
-    ]);
+    let boundaries = make_multiline_boundaries(&[&[(0, 1), (1, 2), (2, 3)], &[(4, 5), (5, 6), (6, 7), (7, 8)], &[(9, 10), (10, 11)]]);
 
     // Start at 'd' on line 1
     let mut cursor = TextCursor::at(4);
@@ -216,11 +212,7 @@ fn test_multiline_end_of_line() {
 #[test]
 fn test_multiline_line_boundaries() {
     // Verify correct line indexing
-    let boundaries = make_multiline_boundaries(&[
-        &[(0, 1), (1, 2), (2, 3)],
-        &[(4, 5), (5, 6), (6, 7), (7, 8)],
-        &[(9, 10), (10, 11)],
-    ]);
+    let boundaries = make_multiline_boundaries(&[&[(0, 1), (1, 2), (2, 3)], &[(4, 5), (5, 6), (6, 7), (7, 8)], &[(9, 10), (10, 11)]]);
 
     // Check line indices
     assert_eq!(boundaries[0].line_index, 0); // 'a'
@@ -241,27 +233,9 @@ fn test_preferred_x_across_multiple_lines() {
     // Line 1: 2 chars (i-j), x = 0..10
     // Line 2: 8 chars (k-r), x = 0..70
     let boundaries = make_multiline_boundaries(&[
-        &[
-            (0, 1),
-            (1, 2),
-            (2, 3),
-            (3, 4),
-            (4, 5),
-            (5, 6),
-            (6, 7),
-            (7, 8),
-        ],
+        &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8)],
         &[(9, 10), (10, 11)],
-        &[
-            (12, 13),
-            (13, 14),
-            (14, 15),
-            (15, 16),
-            (16, 17),
-            (17, 18),
-            (18, 19),
-            (19, 20),
-        ],
+        &[(12, 13), (13, 14), (14, 15), (15, 16), (16, 17), (17, 18), (18, 19), (19, 20)],
     ]);
 
     // Start at 'f' on line 0 (x=50)
@@ -282,10 +256,7 @@ fn test_preferred_x_across_multiple_lines() {
 
 #[test]
 fn test_horizontal_movement_resets_preferred_x() {
-    let boundaries = make_multiline_boundaries(&[
-        &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)],
-        &[(6, 7), (7, 8), (8, 9), (9, 10), (10, 11)],
-    ]);
+    let boundaries = make_multiline_boundaries(&[&[(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)], &[(6, 7), (7, 8), (8, 9), (9, 10), (10, 11)]]);
 
     // Start at 'd' on line 0 (x=30)
     let mut cursor = TextCursor::at(3);
@@ -335,47 +306,47 @@ fn test_empty_line_skip_up() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Line 1 is empty - no boundaries
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 2,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Sentinel
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 2,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
     ];
 
@@ -395,46 +366,46 @@ fn test_empty_line_skip_down() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         // Line 1 is empty
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 2,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 2,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
     ];
 
@@ -475,8 +446,7 @@ fn test_last_line_down_stays() {
 #[test]
 fn test_sentinel_vertical_behavior() {
     // Two lines
-    let boundaries =
-        make_multiline_boundaries(&[&[(0, 1), (1, 2), (2, 3)], &[(4, 5), (5, 6), (6, 7)]]);
+    let boundaries = make_multiline_boundaries(&[&[(0, 1), (1, 2), (2, 3)], &[(4, 5), (5, 6), (6, 7)]]);
 
     // Sentinel is on line 1
     let sentinel_pos = boundaries.last().unwrap().byte_start;
@@ -488,14 +458,7 @@ fn test_sentinel_vertical_behavior() {
 
     // Up from sentinel should go to line 0
     cursor.move_up(&boundaries);
-    assert!(
-        boundaries
-            .iter()
-            .find(|b| b.byte_start == cursor.pos)
-            .unwrap()
-            .line_index
-            == 0
-    );
+    assert!(boundaries.iter().find(|b| b.byte_start == cursor.pos).unwrap().line_index == 0);
 }
 
 #[test]

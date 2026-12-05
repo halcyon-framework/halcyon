@@ -112,7 +112,7 @@ pub enum SurfaceRoleKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceProvenance {
     /// The role of this surface.
-    pub role: SurfaceRoleKind,
+    pub role:           SurfaceRoleKind,
     /// Parent surface for overlay surfaces. None for base surfaces.
     pub parent_surface: Option<SurfaceId>,
 }
@@ -121,7 +121,7 @@ impl SurfaceProvenance {
     /// Create provenance for a base surface (no parent).
     pub fn base() -> Self {
         Self {
-            role: SurfaceRoleKind::Base,
+            role:           SurfaceRoleKind::Base,
             parent_surface: None,
         }
     }
@@ -129,7 +129,7 @@ impl SurfaceProvenance {
     /// Create provenance for an overlay surface with required parent.
     pub fn overlay(parent: SurfaceId) -> Self {
         Self {
-            role: SurfaceRoleKind::Overlay,
+            role:           SurfaceRoleKind::Overlay,
             parent_surface: Some(parent),
         }
     }

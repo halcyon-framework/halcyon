@@ -13,16 +13,18 @@
 //
 // =============================================================================
 
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::widget::Widget;
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::prelude::*;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::{Column, ColumnModel};
-use halcyon::widgets::tree_view::TreeView;
+use halcyon::{
+    core::{event::FusedInputEvent, layout::FlexParams, widget::Widget},
+    engines::hierarchical::NodeMeta,
+    prelude::*,
+    widgets::{
+        flex::Flex,
+        label::Label,
+        scroll_area::ScrollArea,
+        tabular_view::column::{Column, ColumnModel},
+        tree_view::TreeView,
+    },
+};
 
 const WINDOW_WIDTH: f32 = 800.0;
 const WINDOW_HEIGHT: f32 = 600.0;
@@ -42,11 +44,11 @@ fn build_stress_tree() -> Vec<NodeMeta> {
 
     // Node 0: root
     nodes.push(NodeMeta {
-        node_id: 0,
+        node_id:      0,
         parent_index: None,
-        depth: 0,
+        depth:        0,
         has_children: true,
-        label: "Root".to_string(),
+        label:        "Root".to_string(),
     });
 
     // Track the most recent node at each depth for parent assignment.
@@ -112,14 +114,14 @@ fn build_stress_tree() -> Vec<NodeMeta> {
 
 struct TreeViewDemoScreen {
     placeholder: Label,
-    built: bool,
+    built:       bool,
 }
 
 impl TreeViewDemoScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            built: false,
+            built:       false,
         }
     }
 }
@@ -136,11 +138,7 @@ impl Screen for TreeViewDemoScreen {
 
         // Set tree data.
         let nodes = build_stress_tree();
-        println!(
-            "Generated {} tree nodes (max depth {})",
-            nodes.len(),
-            MAX_DEPTH
-        );
+        println!("Generated {} tree nodes (max depth {})", nodes.len(), MAX_DEPTH);
 
         // Count nodes with children.
         let expandable = nodes.iter().filter(|n| n.has_children).count();
@@ -185,9 +183,7 @@ impl Screen for TreeViewDemoScreen {
         //        └─ ScrollArea (scroll state, scrollbars, clipping, smooth scroll)
         //             └─ TreeViewBody (row content, expand/collapse)
         let tree_root = cx.tree.root().expect("Tree must have root");
-        let root = cx
-            .tree
-            .add_child(tree_root, Box::new(Flex::column()), None, 0);
+        let root = cx.tree.add_child(tree_root, Box::new(Flex::column()), None, 0);
 
         // Add TreeView as child of Flex.
         let tree_view_id = cx.tree.add_child(root, Box::new(tree_view), None, 0);
@@ -200,27 +196,20 @@ impl Screen for TreeViewDemoScreen {
             .with_horizontal_scroll_link(hscroll_link)
             .with_horizontal_freeze(hscroll_freeze)
             .with_content_owned_vertical_translation();
-        let scroll_area_id = cx
-            .tree
-            .add_child(tree_view_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx.tree.add_child(tree_view_id, Box::new(scroll_area), None, 0);
 
         // Add body widget as child of ScrollArea.
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         // Wire ScrollArea to its content.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area_widget) =
-                node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>()
-            {
+            if let Some(scroll_area_widget) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area_widget.wire_content(body_id);
             }
         }
 
         // Add footer as second child of TreeView.
-        cx.tree
-            .add_child(tree_view_id, Box::new(footer_widget), None, 0);
+        cx.tree.add_child(tree_view_id, Box::new(footer_widget), None, 0);
 
         &mut self.placeholder
     }
@@ -255,13 +244,8 @@ impl Screen for TreeViewDemoScreen {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
-    let app = App::new(
-        AppConfig::new("TreeView Stress Demo (SPEC-HAL-259)")
-            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+    let app = App::new(AppConfig::new("TreeView Stress Demo (SPEC-HAL-259)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT));
     app.run(TreeViewDemoScreen::new());
 }

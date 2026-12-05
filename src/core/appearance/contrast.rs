@@ -12,26 +12,16 @@ pub(crate) fn contrast_ratio(a: Color, b: Color) -> f32 {
 
 fn display_sample(color: Color) -> Color {
     let channel = |linear: f32| {
-        let srgb = if linear <= 0.0031308 {
-            linear * 12.92
-        } else {
-            1.055 * linear.powf(1.0 / 2.4) - 0.055
-        };
+        let srgb = if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
         (srgb.clamp(0.0, 1.0) * 255.0).round() / 255.0
     };
-    Color::from_srgb(
-        channel(color.r),
-        channel(color.g),
-        channel(color.b),
-        color.a,
-    )
+    Color::from_srgb(channel(color.r), channel(color.g), channel(color.b), color.a)
 }
 
 fn legible(source: Color, fill: Color) -> bool {
     // Keep the same threshold after ordinary sRGB pixel rounding. Otherwise
     // an exact floating-point threshold can produce a sub-threshold real pixel.
-    contrast_ratio(source, fill) >= 4.5
-        && contrast_ratio(display_sample(source), display_sample(fill)) >= 4.5
+    contrast_ratio(source, fill) >= 4.5 && contrast_ratio(display_sample(source), display_sample(fill)) >= 4.5
 }
 
 /// Minimal bounded linear-light adjustment, shared only by the admitted
@@ -42,9 +32,7 @@ pub(crate) fn contrasted_color(source: Color, fill: Color, dark: bool) -> Color 
     }
     let preferred = if dark { Color::WHITE } else { Color::BLACK };
     let other = if dark { Color::BLACK } else { Color::WHITE };
-    let endpoint = if legible(preferred, fill)
-        || contrast_ratio(preferred, fill) >= contrast_ratio(other, fill)
-    {
+    let endpoint = if legible(preferred, fill) || contrast_ratio(preferred, fill) >= contrast_ratio(other, fill) {
         preferred
     } else {
         other

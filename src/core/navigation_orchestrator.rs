@@ -1,24 +1,25 @@
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::{Rc, Weak},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use crate::compositor::{
-    Compositor, CompositorIdentity, PreparedSurfaceBatch, SceneKey, SurfaceBatchPreparationError,
-    SurfaceId as CompositorSurfaceId, SurfaceMutationBatch, SurfaceVisibility,
-};
-use crate::core::math::RectF;
-use crate::core::overlay_domain_coordinator::{
-    DomainTransitionGuardToken, OverlayDisposition, OverlayOwnerId, OverlayStackId,
-    PreparedOverlaySurfaceExitTestimony,
-};
-use crate::model::navigation_host::{
-    NavigationAuthorizationResult, NavigationCommitParticipationError,
-    NavigationCommitParticipationGate, NavigationCommitParticipationIdentity, NavigationDecision,
-    NavigationEntry, NavigationGuardAuthorization, NavigationGuardContextGeneration,
-    NavigationHost, NavigationIntent, NavigationMechanicsGeneration, NavigationNodeId,
-    NavigationOutcome, NavigationPreparationError, PreparedNavigationCommit,
+use crate::{
+    compositor::{
+        Compositor, CompositorIdentity, PreparedSurfaceBatch, SceneKey, SurfaceBatchPreparationError, SurfaceId as CompositorSurfaceId, SurfaceMutationBatch,
+        SurfaceVisibility,
+    },
+    core::{
+        math::RectF,
+        overlay_domain_coordinator::{DomainTransitionGuardToken, OverlayDisposition, OverlayOwnerId, OverlayStackId, PreparedOverlaySurfaceExitTestimony},
+    },
+    model::navigation_host::{
+        NavigationAuthorizationResult, NavigationCommitParticipationError, NavigationCommitParticipationGate, NavigationCommitParticipationIdentity,
+        NavigationDecision, NavigationEntry, NavigationGuardAuthorization, NavigationGuardContextGeneration, NavigationHost, NavigationIntent,
+        NavigationMechanicsGeneration, NavigationNodeId, NavigationOutcome, NavigationPreparationError, PreparedNavigationCommit,
+    },
 };
 
 /// Allocates unique SceneKeys for compositor surfaces.
@@ -61,7 +62,7 @@ pub enum StepTransition {
         /// Nodes removed from old path tail.
         removed: usize,
         /// Nodes added to new path tail.
-        added: usize,
+        added:   usize,
     },
     /// Paths identical. No surface mutation.
     NoOp,
@@ -76,10 +77,7 @@ pub enum FocusTransition {
     /// Surface lost focus (no new focus holder).
     Lost { surface: CompositorSurfaceId },
     /// Focus moved from one surface to another.
-    Transferred {
-        from: CompositorSurfaceId,
-        to: CompositorSurfaceId,
-    },
+    Transferred { from: CompositorSurfaceId, to: CompositorSurfaceId },
     /// All focus removed. Unused until orchestrator shutdown API exists (future SPEC).
     Cleared,
 }
@@ -125,12 +123,12 @@ pub enum SurfaceTerminationReason {
 /// Result of an orchestrated navigation dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrchestratedNavigationResult {
-    pub decision: NavigationDecision,
-    pub current_node: NavigationNodeId,
-    pub active_surface: Option<CompositorSurfaceId>,
-    pub step_transition: StepTransition,
+    pub decision:            NavigationDecision,
+    pub current_node:        NavigationNodeId,
+    pub active_surface:      Option<CompositorSurfaceId>,
+    pub step_transition:     StepTransition,
     pub terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    pub focus_transition: Option<FocusTransition>,
+    pub focus_transition:    Option<FocusTransition>,
 }
 
 /// Read-only projection of orchestrator state for passive consumers (SPEC-HAL-246).
@@ -145,7 +143,7 @@ pub struct NavigationProjection {
     pub navigation_surfaces: Vec<CompositorSurfaceId>,
     /// Currently active (topmost visible) navigation surface.
     /// Directly sourced from orchestrator's active_surface field.
-    pub active_surface: Option<CompositorSurfaceId>,
+    pub active_surface:      Option<CompositorSurfaceId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,28 +180,28 @@ pub enum NavigationSurfaceLifecycle {
 
 #[derive(Debug, Clone)]
 struct NavigationSurfaceRecord {
-    surface: CompositorSurfaceId,
+    surface:   CompositorSurfaceId,
     lifecycle: NavigationSurfaceLifecycle,
 }
 
 #[derive(Debug, Clone)]
 struct NavigationOverlayRecord {
-    surface: CompositorSurfaceId,
-    kind: OverlayKind,
+    surface:      CompositorSurfaceId,
+    kind:         OverlayKind,
     host_surface: CompositorSurfaceId,
 }
 
 #[derive(Debug)]
 struct NavigationSurfaceMechanics {
     // The ordinary App owns one render target for the whole window.
-    window_surface: Option<CompositorSurfaceId>,
-    projection_path: Vec<NavigationEntry>,
+    window_surface:    Option<CompositorSurfaceId>,
+    projection_path:   Vec<NavigationEntry>,
     entry_surface_map: HashMap<NavigationEntry, NavigationSurfaceRecord>,
-    active_surface: Option<CompositorSurfaceId>,
-    focused_surface: Option<CompositorSurfaceId>,
-    overlay_stack: Vec<NavigationOverlayRecord>,
-    generation: NavigationOrchestrationGeneration,
-    live_preparation: Option<u64>,
+    active_surface:    Option<CompositorSurfaceId>,
+    focused_surface:   Option<CompositorSurfaceId>,
+    overlay_stack:     Vec<NavigationOverlayRecord>,
+    generation:        NavigationOrchestrationGeneration,
+    live_preparation:  Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,12 +221,12 @@ pub enum NavigationSurfacePreparationError {
     OverlayExitSurfaceMissing {
         owner_id: OverlayOwnerId,
         stack_id: OverlayStackId,
-        surface: CompositorSurfaceId,
+        surface:  CompositorSurfaceId,
     },
     OverlayExitSurfaceOutsideRoot {
         owner_id: OverlayOwnerId,
         stack_id: OverlayStackId,
-        surface: CompositorSurfaceId,
+        surface:  CompositorSurfaceId,
     },
     OverlayExitOwnershipConflict(CompositorSurfaceId),
     MechanicalBatch(SurfaceBatchPreparationError),
@@ -245,29 +243,22 @@ impl From<SurfaceBatchPreparationError> for NavigationSurfacePreparationError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceTransitionPublicationBinding {
     transition_identity: u64,
-    generation: NavigationOrchestrationGeneration,
+    generation:          NavigationOrchestrationGeneration,
 }
 
 /// Sealed proof that external overlay/focus/binding detach or replacement has
 /// entered the same non-fallible publication sequence.
 #[derive(Debug)]
 pub(crate) struct SurfaceTransitionPublicationCapability {
-    binding: SurfaceTransitionPublicationBinding,
+    binding:       SurfaceTransitionPublicationBinding,
     participation: Option<NavigationCommitParticipationIdentity>,
 }
 
 impl SurfaceTransitionPublicationCapability {
-    pub(crate) fn new(
-        prepared: &PreparedNavigationSurfaceTransition<'_>,
-        guard: Option<&DomainTransitionGuardToken>,
-    ) -> Self {
+    pub(crate) fn new(prepared: &PreparedNavigationSurfaceTransition<'_>, guard: Option<&DomainTransitionGuardToken>) -> Self {
         let participation = prepared.frame_projection_participation;
         if let Some(required) = participation {
-            assert_eq!(
-                guard.map(navigation_commit_participation_identity),
-                Some(required),
-                "surface publication guard does not match frame participation"
-            );
+            assert_eq!(guard.map(navigation_commit_participation_identity), Some(required), "surface publication guard does not match frame participation");
         }
         Self {
             binding: prepared.publication_binding(),
@@ -276,19 +267,16 @@ impl SurfaceTransitionPublicationCapability {
     }
 
     pub(crate) fn for_overlay_exit(binding: SurfaceTransitionPublicationBinding) -> Self {
-        Self {
-            binding,
-            participation: None,
-        }
+        Self { binding, participation: None }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommittedNavigationSurfaceTransition {
-    pub active_surface: Option<CompositorSurfaceId>,
-    pub step_transition: StepTransition,
+    pub active_surface:      Option<CompositorSurfaceId>,
+    pub step_transition:     StepTransition,
     pub terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    pub focus_transition: Option<FocusTransition>,
+    pub focus_transition:    Option<FocusTransition>,
 }
 
 /// Bridges NavigationHost decisions to compositor surface mutations.
@@ -300,21 +288,21 @@ pub(crate) struct CommittedNavigationSurfaceTransition {
 /// NavigationHost is semantic-only (state + guard). This orchestrator is
 /// the sole owner of compositor surface lifecycle for navigation.
 pub struct NavigationSurfaceOrchestrator {
-    nav_host: NavigationHost,
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
-    liveness: Rc<()>,
+    nav_host:            NavigationHost,
+    mechanics:           Rc<RefCell<NavigationSurfaceMechanics>>,
+    liveness:            Rc<()>,
     compositor_identity: CompositorIdentity,
-    z_base: i32,
+    z_base:              i32,
     scene_key_allocator: Box<dyn SceneKeyAllocator>,
-    viewport: RectF,
+    viewport:            RectF,
 }
 
 #[derive(Clone)]
 pub struct NavigationSurfaceOrchestratorHandle {
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    mechanics:            Rc<RefCell<NavigationSurfaceMechanics>>,
     commit_participation: NavigationCommitParticipationGate,
-    liveness: Weak<()>,
-    compositor_identity: CompositorIdentity,
+    liveness:             Weak<()>,
+    compositor_identity:  CompositorIdentity,
 }
 
 impl std::fmt::Debug for NavigationSurfaceOrchestratorHandle {
@@ -329,8 +317,7 @@ impl std::fmt::Debug for NavigationSurfaceOrchestratorHandle {
 
 impl PartialEq for NavigationSurfaceOrchestratorHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.compositor_identity == other.compositor_identity
-            && Rc::ptr_eq(&self.mechanics, &other.mechanics)
+        self.compositor_identity == other.compositor_identity && Rc::ptr_eq(&self.mechanics, &other.mechanics)
     }
 }
 
@@ -371,18 +358,15 @@ impl NavigationSurfaceOrchestratorHandle {
         guard: &DomainTransitionGuardToken,
         add: bool,
     ) -> Result<PreparedFrameProjectionParticipation, FrameProjectionParticipationError> {
-        let preparation_identity = allocate_surface_transition_identity()
-            .ok_or(FrameProjectionParticipationError::Exhausted)?;
+        let preparation_identity = allocate_surface_transition_identity().ok_or(FrameProjectionParticipationError::Exhausted)?;
         if self.mechanics.borrow().live_preparation.is_some() {
             return Err(FrameProjectionParticipationError::Busy);
         }
         let identity = navigation_commit_participation_identity(guard);
         let result = if add {
-            self.commit_participation
-                .prepare_add(preparation_identity, identity)
+            self.commit_participation.prepare_add(preparation_identity, identity)
         } else {
-            self.commit_participation
-                .prepare_remove(preparation_identity, identity)
+            self.commit_participation.prepare_remove(preparation_identity, identity)
         };
         result.map_err(FrameProjectionParticipationError::from_commit_error)?;
         Ok(PreparedFrameProjectionParticipation {
@@ -396,22 +380,15 @@ impl NavigationSurfaceOrchestratorHandle {
         if self.liveness.upgrade().is_none() {
             return Err(NavigationProjectionError::SourceUnavailable);
         }
-        let mechanics = self
-            .mechanics
-            .try_borrow()
-            .map_err(|_| NavigationProjectionError::Busy)?;
+        let mechanics = self.mechanics.try_borrow().map_err(|_| NavigationProjectionError::Busy)?;
         Self::project_mechanics(&mechanics)
     }
 
-    fn project_mechanics(
-        mechanics: &NavigationSurfaceMechanics,
-    ) -> Result<NavigationProjection, NavigationProjectionError> {
+    fn project_mechanics(mechanics: &NavigationSurfaceMechanics) -> Result<NavigationProjection, NavigationProjectionError> {
         if mechanics.live_preparation.is_some() {
             return Err(NavigationProjectionError::Busy);
         }
-        if mechanics.projection_path.is_empty()
-            || mechanics.entry_surface_map.len() != mechanics.projection_path.len()
-        {
+        if mechanics.projection_path.is_empty() || mechanics.entry_surface_map.len() != mechanics.projection_path.len() {
             return Err(NavigationProjectionError::PathMappingMismatch);
         }
         let navigation_surfaces = mechanics
@@ -453,8 +430,7 @@ impl FrameProjectionParticipationError {
     fn from_commit_error(error: NavigationCommitParticipationError) -> Self {
         match error {
             NavigationCommitParticipationError::Busy => Self::Busy,
-            NavigationCommitParticipationError::GuardRequired
-            | NavigationCommitParticipationError::GuardMismatch => Self::GuardMismatch,
+            NavigationCommitParticipationError::GuardRequired | NavigationCommitParticipationError::GuardMismatch => Self::GuardMismatch,
             NavigationCommitParticipationError::MissingClaim => Self::MissingClaim,
             NavigationCommitParticipationError::Exhausted => Self::Exhausted,
         }
@@ -465,7 +441,7 @@ impl FrameProjectionParticipationError {
 pub(crate) struct PreparedFrameProjectionParticipation {
     commit_participation: NavigationCommitParticipationGate,
     preparation_identity: u64,
-    committed: bool,
+    committed:            bool,
 }
 
 impl PreparedFrameProjectionParticipation {
@@ -497,34 +473,23 @@ fn validate_frame_projection_publication_guard(
     commit_participation
         .validate(guard.map(navigation_commit_participation_identity))
         .map_err(|error| match error {
-            NavigationCommitParticipationError::GuardRequired => {
-                FrameProjectionPublicationGuardError::Required
-            }
+            NavigationCommitParticipationError::GuardRequired => FrameProjectionPublicationGuardError::Required,
             NavigationCommitParticipationError::Busy
             | NavigationCommitParticipationError::GuardMismatch
             | NavigationCommitParticipationError::MissingClaim
-            | NavigationCommitParticipationError::Exhausted => {
-                FrameProjectionPublicationGuardError::Mismatch
-            }
+            | NavigationCommitParticipationError::Exhausted => FrameProjectionPublicationGuardError::Mismatch,
         })
 }
 
-fn navigation_commit_participation_identity(
-    guard: &DomainTransitionGuardToken,
-) -> NavigationCommitParticipationIdentity {
-    NavigationCommitParticipationIdentity::new(
-        guard.coordinator_identity(),
-        guard.interaction_domain_id().0,
-    )
+fn navigation_commit_participation_identity(guard: &DomainTransitionGuardToken) -> NavigationCommitParticipationIdentity {
+    NavigationCommitParticipationIdentity::new(guard.coordinator_identity(), guard.interaction_domain_id().0)
 }
 
 static NEXT_SURFACE_TRANSITION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_surface_transition_identity() -> Option<u64> {
     NEXT_SURFACE_TRANSITION_IDENTITY
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-            current.checked_add(1)
-        })
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
         .ok()
 }
 
@@ -532,23 +497,33 @@ impl NavigationSurfaceOrchestrator {
     /// App shutdown of its legacy standalone source. Projection participants
     /// must already have been removed. Refusal preserves the owning source;
     /// success commits its surface batch before dropping its liveness owner.
-    pub(crate) fn retire_standalone(
-        owner: &mut Option<Self>, compositor: &mut Compositor,
-    ) -> Result<(), NavigationRootPreparationError> {
-        let Some(source) = owner.as_ref() else { return Ok(()); };
-        if source.compositor_identity != compositor.identity() { return Err(NavigationRootPreparationError::WrongCompositor); }
-        validate_frame_projection_publication_guard(&source.nav_host.commit_participation_gate(), None)
-            .map_err(|error| match error {
-                FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
-                FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
-            })?;
+    pub(crate) fn retire_standalone(owner: &mut Option<Self>, compositor: &mut Compositor) -> Result<(), NavigationRootPreparationError> {
+        let Some(source) = owner.as_ref() else {
+            return Ok(());
+        };
+        if source.compositor_identity != compositor.identity() {
+            return Err(NavigationRootPreparationError::WrongCompositor);
+        }
+        validate_frame_projection_publication_guard(&source.nav_host.commit_participation_gate(), None).map_err(|error| match error {
+            FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
+            FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
+        })?;
         let mechanics = source.mechanics.try_borrow().map_err(|_| NavigationRootPreparationError::Busy)?;
-        if mechanics.live_preparation.is_some() { return Err(NavigationRootPreparationError::Busy); }
+        if mechanics.live_preparation.is_some() {
+            return Err(NavigationRootPreparationError::Busy);
+        }
         let mut batch = SurfaceMutationBatch::new();
         let mut scheduled = HashSet::new();
-        for surface in mechanics.overlay_stack.iter().rev().map(|record| record.surface)
-            .chain(mechanics.projection_path.iter().rev().filter_map(|entry| mechanics.entry_surface_map.get(entry).map(|record| record.surface))) {
-            if !scheduled.insert(surface) { return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface)); }
+        for surface in mechanics.overlay_stack.iter().rev().map(|record| record.surface).chain(
+            mechanics
+                .projection_path
+                .iter()
+                .rev()
+                .filter_map(|entry| mechanics.entry_surface_map.get(entry).map(|record| record.surface)),
+        ) {
+            if !scheduled.insert(surface) {
+                return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
+            }
             batch.destroy(surface);
         }
         for surface in &scheduled {
@@ -564,10 +539,10 @@ impl NavigationSurfaceOrchestrator {
 
     pub fn projection_handle(&self) -> NavigationSurfaceOrchestratorHandle {
         NavigationSurfaceOrchestratorHandle {
-            mechanics: Rc::clone(&self.mechanics),
+            mechanics:            Rc::clone(&self.mechanics),
             commit_participation: self.nav_host.commit_participation_gate(),
-            liveness: Rc::downgrade(&self.liveness),
-            compositor_identity: self.compositor_identity,
+            liveness:             Rc::downgrade(&self.liveness),
+            compositor_identity:  self.compositor_identity,
         }
     }
 
@@ -576,12 +551,7 @@ impl NavigationSurfaceOrchestrator {
     }
 
     /// Create an orchestrator and its initially active root surface.
-    pub fn new(
-        nav_host: NavigationHost,
-        viewport: RectF,
-        compositor: &mut Compositor,
-        scene_key_allocator: Box<dyn SceneKeyAllocator>,
-    ) -> Self {
+    pub fn new(nav_host: NavigationHost, viewport: RectF, compositor: &mut Compositor, scene_key_allocator: Box<dyn SceneKeyAllocator>) -> Self {
         Self::new_with_z_base(nav_host, viewport, compositor, scene_key_allocator, 0)
     }
 
@@ -593,10 +563,7 @@ impl NavigationSurfaceOrchestrator {
         compositor: &mut Compositor,
         mut scene_key_allocator: Box<dyn SceneKeyAllocator>,
     ) -> Self {
-        assert!(
-            compositor.has_surface(root_surface),
-            "existing navigation root surface must exist"
-        );
+        assert!(compositor.has_surface(root_surface), "existing navigation root surface must exist");
 
         let initial_path = nav_host.path_entries();
         let last_index = initial_path.len() - 1;
@@ -618,16 +585,10 @@ impl NavigationSurfaceOrchestrator {
                 compositor.set_surface_visibility(surface, SurfaceVisibility::Hidden);
                 NavigationSurfaceLifecycle::Inactive
             };
-            entry_surface_map.insert(
-                entry.clone(),
-                NavigationSurfaceRecord { surface, lifecycle },
-            );
+            entry_surface_map.insert(entry.clone(), NavigationSurfaceRecord { surface, lifecycle });
         }
 
-        let active_surface = initial_path
-            .last()
-            .and_then(|entry| entry_surface_map.get(entry))
-            .map(|record| record.surface);
+        let active_surface = initial_path.last().and_then(|entry| entry_surface_map.get(entry)).map(|record| record.surface);
 
         Self {
             nav_host,
@@ -676,24 +637,17 @@ impl NavigationSurfaceOrchestrator {
 
         for (depth, entry) in initial_path.iter().enumerate() {
             let scene_key = scene_key_allocator.allocate();
-            let surface =
-                compositor.create_hidden_surface(z_base + depth as i32, viewport, scene_key);
+            let surface = compositor.create_hidden_surface(z_base + depth as i32, viewport, scene_key);
             let lifecycle = if depth == last_index {
                 compositor.set_surface_visibility(surface, SurfaceVisibility::Visible);
                 NavigationSurfaceLifecycle::Active
             } else {
                 NavigationSurfaceLifecycle::Inactive
             };
-            entry_surface_map.insert(
-                entry.clone(),
-                NavigationSurfaceRecord { surface, lifecycle },
-            );
+            entry_surface_map.insert(entry.clone(), NavigationSurfaceRecord { surface, lifecycle });
         }
 
-        let active_surface = initial_path
-            .last()
-            .and_then(|entry| entry_surface_map.get(entry))
-            .map(|record| record.surface);
+        let active_surface = initial_path.last().and_then(|entry| entry_surface_map.get(entry)).map(|record| record.surface);
 
         Self {
             nav_host,
@@ -728,8 +682,7 @@ impl NavigationSurfaceOrchestrator {
 
         for (depth, entry) in initial_path.iter().enumerate() {
             let scene_key = scene_key_allocator.allocate();
-            let surface =
-                compositor.create_hidden_surface(z_base + depth as i32, viewport, scene_key);
+            let surface = compositor.create_hidden_surface(z_base + depth as i32, viewport, scene_key);
             staged_surfaces.push(surface);
             entry_surface_map.insert(
                 entry.clone(),
@@ -767,10 +720,7 @@ impl NavigationSurfaceOrchestrator {
         let path = self.nav_host.path_entries();
         let mut mechanics = self.mechanics.borrow_mut();
         for (depth, entry) in path.iter().enumerate() {
-            let record = mechanics
-                .entry_surface_map
-                .get_mut(entry)
-                .expect("prepared root mapping is complete");
+            let record = mechanics.entry_surface_map.get_mut(entry).expect("prepared root mapping is complete");
             record.lifecycle = if depth + 1 == path.len() {
                 NavigationSurfaceLifecycle::Active
             } else {
@@ -786,30 +736,16 @@ impl NavigationSurfaceOrchestrator {
     }
 
     /// Compatibility dispatch lowered through the prepared host and surface seams.
-    pub fn dispatch(
-        &mut self,
-        intent: NavigationIntent,
-        compositor: &mut Compositor,
-    ) -> OrchestratedNavigationResult {
+    pub fn dispatch(&mut self, intent: NavigationIntent, compositor: &mut Compositor) -> OrchestratedNavigationResult {
         self.dispatch_guarded(intent, compositor, None)
     }
 
     /// Compatibility dispatch with opaque application guard context.
-    pub fn dispatch_with_context(
-        &mut self,
-        intent: NavigationIntent,
-        compositor: &mut Compositor,
-        context: &dyn Any,
-    ) -> OrchestratedNavigationResult {
+    pub fn dispatch_with_context(&mut self, intent: NavigationIntent, compositor: &mut Compositor, context: &dyn Any) -> OrchestratedNavigationResult {
         self.dispatch_guarded(intent, compositor, Some(context))
     }
 
-    fn dispatch_guarded(
-        &mut self,
-        intent: NavigationIntent,
-        compositor: &mut Compositor,
-        context: Option<&dyn Any>,
-    ) -> OrchestratedNavigationResult {
+    fn dispatch_guarded(&mut self, intent: NavigationIntent, compositor: &mut Compositor, context: Option<&dyn Any>) -> OrchestratedNavigationResult {
         let snapshot = match self.nav_host.snapshot() {
             Ok(snapshot) => snapshot,
             Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
@@ -831,20 +767,12 @@ impl NavigationSurfaceOrchestrator {
             }
         };
 
-        let prepared_host =
-            match self
-                .nav_host
-                .prepare_commit(authorization, snapshot.generation(), None)
-            {
-                Ok(prepared) => prepared,
-                Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
-            };
+        let prepared_host = match self.nav_host.prepare_commit(authorization, snapshot.generation(), None) {
+            Ok(prepared) => prepared,
+            Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
+        };
         let expected_generation = self.orchestration_generation();
-        let prepared_surfaces = match self.prepare_navigation_surface_transition(
-            &prepared_host,
-            expected_generation,
-            compositor,
-        ) {
+        let prepared_surfaces = match self.prepare_navigation_surface_transition(&prepared_host, expected_generation, compositor) {
             Ok(prepared) => prepared,
             Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
         };
@@ -853,9 +781,7 @@ impl NavigationSurfaceOrchestrator {
         let decision = match prepared_host.commit() {
             NavigationOutcome::Committed { redirected: false } => NavigationDecision::Allow,
             NavigationOutcome::Committed { redirected: true } => NavigationDecision::Redirect,
-            NavigationOutcome::Denied
-            | NavigationOutcome::Unavailable
-            | NavigationOutcome::NoOp => unreachable!("prepared host commit always commits"),
+            NavigationOutcome::Denied | NavigationOutcome::Unavailable | NavigationOutcome::NoOp => unreachable!("prepared host commit always commits"),
         };
         let committed = prepared_surfaces.commit_guarded(publication);
 
@@ -869,17 +795,11 @@ impl NavigationSurfaceOrchestrator {
         }
     }
 
-    fn no_mutation_result(
-        &self,
-        decision: NavigationDecision,
-        expose_active_surface: bool,
-    ) -> OrchestratedNavigationResult {
+    fn no_mutation_result(&self, decision: NavigationDecision, expose_active_surface: bool) -> OrchestratedNavigationResult {
         OrchestratedNavigationResult {
             decision,
             current_node: self.nav_host.current(),
-            active_surface: expose_active_surface
-                .then(|| self.mechanics.borrow().active_surface)
-                .flatten(),
+            active_surface: expose_active_surface.then(|| self.mechanics.borrow().active_surface).flatten(),
             step_transition: StepTransition::NoOp,
             terminated_surfaces: Vec::new(),
             focus_transition: None,
@@ -905,11 +825,7 @@ impl NavigationSurfaceOrchestrator {
 
     /// Exact complete-entry to surface lookup.
     pub fn surface_for_entry(&self, entry: &NavigationEntry) -> Option<CompositorSurfaceId> {
-        self.mechanics
-            .borrow()
-            .entry_surface_map
-            .get(entry)
-            .map(|record| record.surface)
+        self.mechanics.borrow().entry_surface_map.get(entry).map(|record| record.surface)
     }
 
     /// Read-only: reference to underlying NavigationHost.
@@ -953,10 +869,7 @@ impl NavigationSurfaceOrchestrator {
         self.mechanics.borrow().generation
     }
 
-    pub fn surface_lifecycle(
-        &self,
-        surface: CompositorSurfaceId,
-    ) -> Option<NavigationSurfaceLifecycle> {
+    pub fn surface_lifecycle(&self, surface: CompositorSurfaceId) -> Option<NavigationSurfaceLifecycle> {
         let mechanics = self.mechanics.borrow();
         mechanics
             .entry_surface_map
@@ -973,32 +886,19 @@ impl NavigationSurfaceOrchestrator {
 
     /// Open an overlay surface above the active navigation surface (SPEC-HAL-236).
     /// Overlay is pushed onto the LIFO overlay stack. Focus transfers to overlay.
-    pub fn open_overlay(
-        &mut self,
-        kind: OverlayKind,
-        compositor: &mut Compositor,
-    ) -> CompositorSurfaceId {
+    pub fn open_overlay(&mut self, kind: OverlayKind, compositor: &mut Compositor) -> CompositorSurfaceId {
         self.try_open_overlay(kind, compositor)
             .expect("legacy overlay mutation attempted while orchestration was busy")
     }
 
-    pub fn try_open_overlay(
-        &mut self,
-        kind: OverlayKind,
-        compositor: &mut Compositor,
-    ) -> Result<CompositorSurfaceId, NavigationSurfacePreparationError> {
+    pub fn try_open_overlay(&mut self, kind: OverlayKind, compositor: &mut Compositor) -> Result<CompositorSurfaceId, NavigationSurfacePreparationError> {
         let (host_surface, depth, next_generation) = {
             let mechanics = self.mechanics.borrow();
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
-            let host_surface = mechanics
-                .active_surface
-                .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
-            let next_generation = mechanics
-                .generation
-                .checked_next()
-                .ok_or(NavigationSurfacePreparationError::Exhausted)?;
+            let host_surface = mechanics.active_surface.ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
+            let next_generation = mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?;
             (host_surface, mechanics.overlay_stack.len(), next_generation)
         };
         if compositor.identity() != self.compositor_identity {
@@ -1021,11 +921,7 @@ impl NavigationSurfaceOrchestrator {
 
     /// Close an overlay surface. Destroyed through the lifecycle choke point (SPEC-HAL-234).
     /// Returns the terminated surface and reason, or None if surface not in overlay stack.
-    pub fn close_overlay(
-        &mut self,
-        surface_id: CompositorSurfaceId,
-        compositor: &mut Compositor,
-    ) -> Option<(CompositorSurfaceId, SurfaceTerminationReason)> {
+    pub fn close_overlay(&mut self, surface_id: CompositorSurfaceId, compositor: &mut Compositor) -> Option<(CompositorSurfaceId, SurfaceTerminationReason)> {
         self.try_close_overlay(surface_id, compositor)
             .expect("legacy overlay mutation attempted while orchestration was busy")
     }
@@ -1034,26 +930,16 @@ impl NavigationSurfaceOrchestrator {
         &mut self,
         surface_id: CompositorSurfaceId,
         compositor: &mut Compositor,
-    ) -> Result<
-        Option<(CompositorSurfaceId, SurfaceTerminationReason)>,
-        NavigationSurfacePreparationError,
-    > {
+    ) -> Result<Option<(CompositorSurfaceId, SurfaceTerminationReason)>, NavigationSurfacePreparationError> {
         let (position, next_generation) = {
             let mechanics = self.mechanics.borrow();
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
-            let Some(position) = mechanics
-                .overlay_stack
-                .iter()
-                .position(|record| record.surface == surface_id)
-            else {
+            let Some(position) = mechanics.overlay_stack.iter().position(|record| record.surface == surface_id) else {
                 return Ok(None);
             };
-            let next_generation = mechanics
-                .generation
-                .checked_next()
-                .ok_or(NavigationSurfacePreparationError::Exhausted)?;
+            let next_generation = mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?;
             (position, next_generation)
         };
         if compositor.identity() != self.compositor_identity {
@@ -1061,42 +947,25 @@ impl NavigationSurfaceOrchestrator {
         }
 
         if !compositor.destroy_surface(surface_id) {
-            return Err(NavigationSurfacePreparationError::MissingSurface(
-                surface_id,
-            ));
+            return Err(NavigationSurfacePreparationError::MissingSurface(surface_id));
         }
         let mut mechanics = self.mechanics.borrow_mut();
         mechanics.overlay_stack.remove(position);
-        mechanics.focused_surface = mechanics
-            .overlay_stack
-            .last()
-            .map(|record| record.surface)
-            .or(mechanics.active_surface);
+        mechanics.focused_surface = mechanics.overlay_stack.last().map(|record| record.surface).or(mechanics.active_surface);
         mechanics.generation = next_generation;
         Ok(Some((surface_id, SurfaceTerminationReason::OverlayClosed)))
     }
 
     /// Read-only: topmost overlay surface (SPEC-HAL-236).
     pub fn active_overlay(&self) -> Option<CompositorSurfaceId> {
-        self.mechanics
-            .borrow()
-            .overlay_stack
-            .last()
-            .map(|record| record.surface)
+        self.mechanics.borrow().overlay_stack.last().map(|record| record.surface)
     }
 
     pub fn active_overlay_kind(&self) -> Option<OverlayKind> {
-        self.mechanics
-            .borrow()
-            .overlay_stack
-            .last()
-            .map(|record| record.kind)
+        self.mechanics.borrow().overlay_stack.last().map(|record| record.kind)
     }
 
-    pub fn overlay_host_surface(
-        &self,
-        overlay: CompositorSurfaceId,
-    ) -> Option<CompositorSurfaceId> {
+    pub fn overlay_host_surface(&self, overlay: CompositorSurfaceId) -> Option<CompositorSurfaceId> {
         self.mechanics
             .borrow()
             .overlay_stack
@@ -1115,10 +984,7 @@ impl NavigationSurfaceOrchestrator {
     /// Returns owned snapshot. Two consecutive calls without intervening mutation return identical values.
     pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError> {
         let path = self.nav_host.path_entries();
-        let mechanics = self
-            .mechanics
-            .try_borrow()
-            .map_err(|_| NavigationProjectionError::Busy)?;
+        let mechanics = self.mechanics.try_borrow().map_err(|_| NavigationProjectionError::Busy)?;
         if mechanics.projection_path != path {
             return Err(NavigationProjectionError::PathMappingMismatch);
         }
@@ -1132,13 +998,7 @@ impl NavigationSurfaceOrchestrator {
         expected_generation: NavigationOrchestrationGeneration,
         compositor: &'a mut Compositor,
     ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
-        self.prepare_navigation_surface_transition_inner(
-            host_commit,
-            expected_generation,
-            compositor,
-            None,
-            None,
-        )
+        self.prepare_navigation_surface_transition_inner(host_commit, expected_generation, compositor, None, None)
     }
 
     pub(crate) fn prepare_navigation_surface_transition_guarded<'a>(
@@ -1148,13 +1008,7 @@ impl NavigationSurfaceOrchestrator {
         compositor: &'a mut Compositor,
         guard: &DomainTransitionGuardToken,
     ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
-        self.prepare_navigation_surface_transition_inner(
-            host_commit,
-            expected_generation,
-            compositor,
-            None,
-            Some(guard),
-        )
+        self.prepare_navigation_surface_transition_inner(host_commit, expected_generation, compositor, None, Some(guard))
     }
 
     pub(crate) fn prepare_navigation_surface_transition_with_overlay_exit<'a>(
@@ -1165,13 +1019,7 @@ impl NavigationSurfaceOrchestrator {
         overlay_exit: PreparedOverlaySurfaceExitTestimony<'_>,
         guard: &DomainTransitionGuardToken,
     ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
-        self.prepare_navigation_surface_transition_inner(
-            host_commit,
-            expected_generation,
-            compositor,
-            Some(overlay_exit),
-            Some(guard),
-        )
+        self.prepare_navigation_surface_transition_inner(host_commit, expected_generation, compositor, Some(overlay_exit), Some(guard))
     }
 
     pub(crate) fn prepare_overlay_surface_exit<'a>(
@@ -1191,59 +1039,39 @@ impl NavigationSurfaceOrchestrator {
             if mechanics.generation != expected_generation {
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
-            let navigation_surfaces = mechanics
-                .entry_surface_map
-                .values()
-                .map(|record| record.surface)
-                .collect::<HashSet<_>>();
-            let compatibility_overlays = mechanics
-                .overlay_stack
-                .iter()
-                .map(|record| record.surface)
-                .collect::<HashSet<_>>();
+            let navigation_surfaces = mechanics.entry_surface_map.values().map(|record| record.surface).collect::<HashSet<_>>();
+            let compatibility_overlays = mechanics.overlay_stack.iter().map(|record| record.surface).collect::<HashSet<_>>();
             let mut exit_surfaces = HashSet::new();
             for surface in overlay_exit.surfaces_top_first().iter().copied() {
                 if !exit_surfaces.insert(surface) || compatibility_overlays.contains(&surface) {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface),
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface));
                 }
                 if !compositor.has_surface(surface) {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
-                            owner_id: overlay_exit.owner_id(),
-                            stack_id: overlay_exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
+                        owner_id: overlay_exit.owner_id(),
+                        stack_id: overlay_exit.stack_id(),
+                        surface,
+                    });
                 }
                 let Some(parent) = compositor.overlay_parent(surface) else {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
-                            owner_id: overlay_exit.owner_id(),
-                            stack_id: overlay_exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                        owner_id: overlay_exit.owner_id(),
+                        stack_id: overlay_exit.stack_id(),
+                        surface,
+                    });
                 };
                 if !navigation_surfaces.contains(&parent) {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
-                            owner_id: overlay_exit.owner_id(),
-                            stack_id: overlay_exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                        owner_id: overlay_exit.owner_id(),
+                        stack_id: overlay_exit.stack_id(),
+                        surface,
+                    });
                 }
             }
-            mechanics
-                .generation
-                .checked_next()
-                .ok_or(NavigationSurfacePreparationError::Exhausted)?
+            mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?
         };
 
-        let transition_identity = allocate_surface_transition_identity()
-            .ok_or(NavigationSurfacePreparationError::Exhausted)?;
+        let transition_identity = allocate_surface_transition_identity().ok_or(NavigationSurfacePreparationError::Exhausted)?;
         let mut mechanical_batch = SurfaceMutationBatch::new();
         let mut terminated_surfaces = Vec::new();
         for surface in overlay_exit.surfaces_top_first().iter().copied() {
@@ -1300,11 +1128,7 @@ impl NavigationSurfaceOrchestrator {
 
         let from_path = host_commit.from().path();
         let to_path = host_commit.to().path();
-        let prefix_len = from_path
-            .iter()
-            .zip(to_path.iter())
-            .take_while(|(from, to)| from == to)
-            .count();
+        let prefix_len = from_path.iter().zip(to_path.iter()).take_while(|(from, to)| from == to).count();
         if prefix_len == 0 {
             return Err(NavigationSurfacePreparationError::RootMutationForbidden);
         }
@@ -1314,38 +1138,21 @@ impl NavigationSurfaceOrchestrator {
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
-            let frame_projection_participation =
-                validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
-                    |error| match error {
-                        FrameProjectionPublicationGuardError::Required => {
-                            NavigationSurfacePreparationError::FrameProjectionGuardRequired
-                        }
-                        FrameProjectionPublicationGuardError::Mismatch => {
-                            NavigationSurfacePreparationError::FrameProjectionGuardMismatch
-                        }
-                    },
-                )?;
+            let frame_projection_participation = validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => NavigationSurfacePreparationError::FrameProjectionGuardRequired,
+                FrameProjectionPublicationGuardError::Mismatch => NavigationSurfacePreparationError::FrameProjectionGuardMismatch,
+            })?;
             if mechanics.generation != expected_generation {
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
-            if mechanics.entry_surface_map.len() != from_path.len()
-                || from_path
-                    .iter()
-                    .any(|entry| !mechanics.entry_surface_map.contains_key(entry))
-            {
+            if mechanics.entry_surface_map.len() != from_path.len() || from_path.iter().any(|entry| !mechanics.entry_surface_map.contains_key(entry)) {
                 return Err(NavigationSurfacePreparationError::HostStateMismatch);
             }
-            let expected_active = mechanics
-                .entry_surface_map
-                .get(host_commit.from().current())
-                .map(|record| record.surface);
+            let expected_active = mechanics.entry_surface_map.get(host_commit.from().current()).map(|record| record.surface);
             if mechanics.active_surface != expected_active {
                 return Err(NavigationSurfacePreparationError::HostStateMismatch);
             }
-            let next_generation = mechanics
-                .generation
-                .checked_next()
-                .ok_or(NavigationSurfacePreparationError::Exhausted)?;
+            let next_generation = mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?;
             (
                 mechanics.entry_surface_map.clone(),
                 mechanics.focused_surface,
@@ -1358,90 +1165,60 @@ impl NavigationSurfaceOrchestrator {
 
         for record in old_map.values() {
             if !compositor.has_surface(record.surface) {
-                return Err(NavigationSurfacePreparationError::MissingSurface(
-                    record.surface,
-                ));
+                return Err(NavigationSurfacePreparationError::MissingSurface(record.surface));
             }
         }
         for overlay in &old_overlays {
             if !compositor.has_surface(overlay.surface) {
-                return Err(NavigationSurfacePreparationError::MissingSurface(
-                    overlay.surface,
-                ));
+                return Err(NavigationSurfacePreparationError::MissingSurface(overlay.surface));
             }
         }
 
-        let navigation_surfaces = old_map
-            .values()
-            .map(|record| record.surface)
-            .collect::<HashSet<_>>();
-        let compatibility_overlays = old_overlays
-            .iter()
-            .map(|record| record.surface)
-            .collect::<HashSet<_>>();
+        let navigation_surfaces = old_map.values().map(|record| record.surface).collect::<HashSet<_>>();
+        let compatibility_overlays = old_overlays.iter().map(|record| record.surface).collect::<HashSet<_>>();
         let mut exit_surfaces = HashSet::new();
         if let Some(exit) = overlay_exit {
             for surface in exit.surfaces_top_first().iter().copied() {
                 if !exit_surfaces.insert(surface) || compatibility_overlays.contains(&surface) {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface),
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface));
                 }
                 if !compositor.has_surface(surface) {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
-                            owner_id: exit.owner_id(),
-                            stack_id: exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
+                        owner_id: exit.owner_id(),
+                        stack_id: exit.stack_id(),
+                        surface,
+                    });
                 }
                 let Some(parent) = compositor.overlay_parent(surface) else {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
-                            owner_id: exit.owner_id(),
-                            stack_id: exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                        owner_id: exit.owner_id(),
+                        stack_id: exit.stack_id(),
+                        surface,
+                    });
                 };
                 if !navigation_surfaces.contains(&parent) {
-                    return Err(
-                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
-                            owner_id: exit.owner_id(),
-                            stack_id: exit.stack_id(),
-                            surface,
-                        },
-                    );
-                }
-            }
-        }
-
-        let retired_path = if window_surface.is_some() {
-            &[][..]
-        } else {
-            &from_path[prefix_len..]
-        };
-        for entry in retired_path.iter().rev() {
-            let surface = old_map
-                .get(entry)
-                .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?
-                .surface;
-            for overlay in compositor.overlays_of(surface) {
-                let exits_before_parent = exit_surfaces.contains(&overlay)
-                    && overlay_exit
-                        .is_some_and(|exit| exit.disposition() == OverlayDisposition::Dismiss);
-                if !exits_before_parent {
-                    return Err(NavigationSurfacePreparationError::ExternalOverlayAttached {
+                    return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                        owner_id: exit.owner_id(),
+                        stack_id: exit.stack_id(),
                         surface,
-                        overlay,
                     });
                 }
             }
         }
 
-        let transition_identity = allocate_surface_transition_identity()
-            .ok_or(NavigationSurfacePreparationError::Exhausted)?;
+        let retired_path = if window_surface.is_some() { &[][..] } else { &from_path[prefix_len..] };
+        for entry in retired_path.iter().rev() {
+            let surface = old_map.get(entry).ok_or(NavigationSurfacePreparationError::HostStateMismatch)?.surface;
+            for overlay in compositor.overlays_of(surface) {
+                let exits_before_parent =
+                    exit_surfaces.contains(&overlay) && overlay_exit.is_some_and(|exit| exit.disposition() == OverlayDisposition::Dismiss);
+                if !exits_before_parent {
+                    return Err(NavigationSurfacePreparationError::ExternalOverlayAttached { surface, overlay });
+                }
+            }
+        }
+
+        let transition_identity = allocate_surface_transition_identity().ok_or(NavigationSurfacePreparationError::Exhausted)?;
         let removed = from_path.len() - prefix_len;
         let added = to_path.len() - prefix_len;
         let step_transition = match (removed, added) {
@@ -1456,9 +1233,7 @@ impl NavigationSurfaceOrchestrator {
 
         let mut new_map = HashMap::new();
         for entry in &to_path[..prefix_len] {
-            let record = old_map
-                .get(entry)
-                .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
+            let record = old_map.get(entry).ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
             new_map.insert(entry.clone(), record.clone());
         }
 
@@ -1468,11 +1243,7 @@ impl NavigationSurfaceOrchestrator {
                 surface
             } else {
                 let scene_key = self.scene_key_allocator.allocate();
-                let surface = compositor.create_hidden_surface(
-                    self.z_base + (prefix_len + offset) as i32,
-                    self.viewport,
-                    scene_key,
-                );
+                let surface = compositor.create_hidden_surface(self.z_base + (prefix_len + offset) as i32, self.viewport, scene_key);
                 staged_surfaces.push(surface);
                 surface
             };
@@ -1490,9 +1261,7 @@ impl NavigationSurfaceOrchestrator {
             .map(|record| record.surface)
             .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
         for (depth, entry) in to_path.iter().enumerate() {
-            let record = new_map
-                .get_mut(entry)
-                .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
+            let record = new_map.get_mut(entry).ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
             record.lifecycle = if depth + 1 == to_path.len() {
                 NavigationSurfaceLifecycle::Active
             } else {
@@ -1518,8 +1287,7 @@ impl NavigationSurfaceOrchestrator {
         let dismissed_overlay_count = overlay_exit
             .filter(|exit| exit.disposition() == OverlayDisposition::Dismiss)
             .map_or(0, |exit| exit.surfaces_top_first().len());
-        let mut terminated_surfaces =
-            Vec::with_capacity(old_overlays.len() + dismissed_overlay_count + removed);
+        let mut terminated_surfaces = Vec::with_capacity(old_overlays.len() + dismissed_overlay_count + removed);
         for overlay in old_overlays.iter().rev() {
             mechanical_batch.destroy(overlay.surface);
             terminated_surfaces.push((overlay.surface, SurfaceTerminationReason::OverlayReplaced));
@@ -1532,8 +1300,7 @@ impl NavigationSurfaceOrchestrator {
                     }
                     OverlayDisposition::Dismiss => {
                         mechanical_batch.destroy(surface);
-                        terminated_surfaces
-                            .push((surface, SurfaceTerminationReason::OverlayClosed));
+                        terminated_surfaces.push((surface, SurfaceTerminationReason::OverlayClosed));
                     }
                 }
             }
@@ -1562,16 +1329,10 @@ impl NavigationSurfaceOrchestrator {
                 }
                 return Err(NavigationSurfacePreparationError::Busy);
             }
-            if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
-                |error| match error {
-                    FrameProjectionPublicationGuardError::Required => {
-                        NavigationSurfacePreparationError::FrameProjectionGuardRequired
-                    }
-                    FrameProjectionPublicationGuardError::Mismatch => {
-                        NavigationSurfacePreparationError::FrameProjectionGuardMismatch
-                    }
-                },
-            )? != frame_projection_participation
+            if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => NavigationSurfacePreparationError::FrameProjectionGuardRequired,
+                FrameProjectionPublicationGuardError::Mismatch => NavigationSurfacePreparationError::FrameProjectionGuardMismatch,
+            })? != frame_projection_participation
             {
                 for surface in staged_surfaces {
                     compositor.destroy_surface(surface);
@@ -1613,11 +1374,7 @@ impl NavigationSurfaceOrchestrator {
 
     /// Classify why surfaces are being terminated, from prefix-diff shape (SPEC-HAL-234).
     /// Mechanically derivable — no guessing.
-    fn classify_termination_reason(
-        removed: usize,
-        added: usize,
-        new_path_len: usize,
-    ) -> SurfaceTerminationReason {
+    fn classify_termination_reason(removed: usize, added: usize, new_path_len: usize) -> SurfaceTerminationReason {
         if removed == 1 && added == 0 {
             SurfaceTerminationReason::StepRetreat
         } else if new_path_len == 1 {
@@ -1630,29 +1387,29 @@ impl NavigationSurfaceOrchestrator {
 
 /// Exclusive prepared ordinary navigation-surface lifecycle transition.
 pub struct PreparedNavigationSurfaceTransition<'a> {
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
-    batch: Option<PreparedSurfaceBatch<'a>>,
-    transition_identity: u64,
-    expected_generation: NavigationOrchestrationGeneration,
-    next_generation: NavigationOrchestrationGeneration,
-    new_map: Option<HashMap<NavigationEntry, NavigationSurfaceRecord>>,
-    new_projection_path: Option<Vec<NavigationEntry>>,
-    new_active: Option<CompositorSurfaceId>,
-    new_focused: Option<CompositorSurfaceId>,
-    new_overlay_stack: Option<Vec<NavigationOverlayRecord>>,
-    staged_surfaces: Vec<CompositorSurfaceId>,
-    step_transition: StepTransition,
-    terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    old_focused: Option<CompositorSurfaceId>,
+    mechanics:                      Rc<RefCell<NavigationSurfaceMechanics>>,
+    batch:                          Option<PreparedSurfaceBatch<'a>>,
+    transition_identity:            u64,
+    expected_generation:            NavigationOrchestrationGeneration,
+    next_generation:                NavigationOrchestrationGeneration,
+    new_map:                        Option<HashMap<NavigationEntry, NavigationSurfaceRecord>>,
+    new_projection_path:            Option<Vec<NavigationEntry>>,
+    new_active:                     Option<CompositorSurfaceId>,
+    new_focused:                    Option<CompositorSurfaceId>,
+    new_overlay_stack:              Option<Vec<NavigationOverlayRecord>>,
+    staged_surfaces:                Vec<CompositorSurfaceId>,
+    step_transition:                StepTransition,
+    terminated_surfaces:            Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    old_focused:                    Option<CompositorSurfaceId>,
     frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
-    completed: bool,
+    completed:                      bool,
 }
 
 impl PreparedNavigationSurfaceTransition<'_> {
     pub fn publication_binding(&self) -> SurfaceTransitionPublicationBinding {
         SurfaceTransitionPublicationBinding {
             transition_identity: self.transition_identity,
-            generation: self.expected_generation,
+            generation:          self.expected_generation,
         }
     }
 
@@ -1661,17 +1418,11 @@ impl PreparedNavigationSurfaceTransition<'_> {
     }
 
     pub fn next_active_surface(&self) -> CompositorSurfaceId {
-        self.new_active
-            .expect("prepared navigation transition must publish one active surface")
+        self.new_active.expect("prepared navigation transition must publish one active surface")
     }
 
-    pub fn staged_surface_visibility(
-        &self,
-        surface: CompositorSurfaceId,
-    ) -> Option<SurfaceVisibility> {
-        self.batch
-            .as_ref()
-            .and_then(|batch| batch.surface_visibility(surface))
+    pub fn staged_surface_visibility(&self, surface: CompositorSurfaceId) -> Option<SurfaceVisibility> {
+        self.batch.as_ref().and_then(|batch| batch.surface_visibility(surface))
     }
 
     pub fn terminating_surfaces(&self) -> &[(CompositorSurfaceId, SurfaceTerminationReason)] {
@@ -1686,51 +1437,22 @@ impl PreparedNavigationSurfaceTransition<'_> {
         self.abort_inner();
     }
 
-    pub(crate) fn commit_guarded(
-        mut self,
-        capability: SurfaceTransitionPublicationCapability,
-    ) -> CommittedNavigationSurfaceTransition {
-        assert_eq!(
-            capability.binding,
-            self.publication_binding(),
-            "surface publication capability does not match prepared transition"
-        );
-        assert_eq!(
-            capability.participation, self.frame_projection_participation,
-            "surface publication capability does not prove frame participation"
-        );
+    pub(crate) fn commit_guarded(mut self, capability: SurfaceTransitionPublicationCapability) -> CommittedNavigationSurfaceTransition {
+        assert_eq!(capability.binding, self.publication_binding(), "surface publication capability does not match prepared transition");
+        assert_eq!(capability.participation, self.frame_projection_participation, "surface publication capability does not prove frame participation");
 
-        let batch = self
-            .batch
-            .take()
-            .expect("prepared surface batch is single-use");
+        let batch = self.batch.take().expect("prepared surface batch is single-use");
         let _ = batch.commit();
 
         let focus_transition = Self::derive_focus_transition(self.old_focused, self.new_focused);
         let mut mechanics = self.mechanics.borrow_mut();
-        assert_eq!(
-            mechanics.live_preparation,
-            Some(self.transition_identity),
-            "prepared surface transition lost its exclusive lease"
-        );
-        assert_eq!(
-            mechanics.generation, self.expected_generation,
-            "prepared surface transition generation changed under lease"
-        );
-        mechanics.entry_surface_map = self
-            .new_map
-            .take()
-            .expect("prepared surface mapping is single-use");
-        mechanics.projection_path = self
-            .new_projection_path
-            .take()
-            .expect("prepared projection path is single-use");
+        assert_eq!(mechanics.live_preparation, Some(self.transition_identity), "prepared surface transition lost its exclusive lease");
+        assert_eq!(mechanics.generation, self.expected_generation, "prepared surface transition generation changed under lease");
+        mechanics.entry_surface_map = self.new_map.take().expect("prepared surface mapping is single-use");
+        mechanics.projection_path = self.new_projection_path.take().expect("prepared projection path is single-use");
         mechanics.active_surface = self.new_active;
         mechanics.focused_surface = self.new_focused;
-        mechanics.overlay_stack = self
-            .new_overlay_stack
-            .take()
-            .expect("prepared overlay result is single-use");
+        mechanics.overlay_stack = self.new_overlay_stack.take().expect("prepared overlay result is single-use");
         mechanics.generation = self.next_generation;
         mechanics.live_preparation = None;
         drop(mechanics);
@@ -1745,10 +1467,7 @@ impl PreparedNavigationSurfaceTransition<'_> {
         }
     }
 
-    fn derive_focus_transition(
-        old: Option<CompositorSurfaceId>,
-        new: Option<CompositorSurfaceId>,
-    ) -> Option<FocusTransition> {
+    fn derive_focus_transition(old: Option<CompositorSurfaceId>, new: Option<CompositorSurfaceId>) -> Option<FocusTransition> {
         match (old, new) {
             (Some(from), Some(to)) if from != to => Some(FocusTransition::Transferred { from, to }),
             (None, Some(surface)) => Some(FocusTransition::Gained { surface }),
@@ -1785,47 +1504,30 @@ impl Drop for PreparedNavigationSurfaceTransition<'_> {
 /// Exclusive prepared mechanical exit for an externally owned overlay stack
 /// when the navigation path itself does not change.
 pub(crate) struct PreparedNavigationOverlaySurfaceExit<'a> {
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
-    batch: Option<PreparedSurfaceBatch<'a>>,
+    mechanics:           Rc<RefCell<NavigationSurfaceMechanics>>,
+    batch:               Option<PreparedSurfaceBatch<'a>>,
     transition_identity: u64,
     expected_generation: NavigationOrchestrationGeneration,
-    next_generation: NavigationOrchestrationGeneration,
+    next_generation:     NavigationOrchestrationGeneration,
     terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    completed: bool,
+    completed:           bool,
 }
 
 impl PreparedNavigationOverlaySurfaceExit<'_> {
     pub(crate) fn publication_binding(&self) -> SurfaceTransitionPublicationBinding {
         SurfaceTransitionPublicationBinding {
             transition_identity: self.transition_identity,
-            generation: self.expected_generation,
+            generation:          self.expected_generation,
         }
     }
 
-    pub(crate) fn commit_guarded(
-        mut self,
-        capability: SurfaceTransitionPublicationCapability,
-    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
-        assert_eq!(
-            capability.binding,
-            self.publication_binding(),
-            "overlay surface publication capability does not match prepared exit"
-        );
-        assert_eq!(
-            capability.participation, None,
-            "overlay-only publication cannot carry frame participation"
-        );
-        let batch = self
-            .batch
-            .take()
-            .expect("prepared overlay surface batch is single-use");
+    pub(crate) fn commit_guarded(mut self, capability: SurfaceTransitionPublicationCapability) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        assert_eq!(capability.binding, self.publication_binding(), "overlay surface publication capability does not match prepared exit");
+        assert_eq!(capability.participation, None, "overlay-only publication cannot carry frame participation");
+        let batch = self.batch.take().expect("prepared overlay surface batch is single-use");
         let _ = batch.commit();
         let mut mechanics = self.mechanics.borrow_mut();
-        assert_eq!(
-            mechanics.live_preparation,
-            Some(self.transition_identity),
-            "prepared overlay exit lost its exclusive lease"
-        );
+        assert_eq!(mechanics.live_preparation, Some(self.transition_identity), "prepared overlay exit lost its exclusive lease");
         assert_eq!(mechanics.generation, self.expected_generation);
         mechanics.generation = self.next_generation;
         mechanics.live_preparation = None;
@@ -1873,12 +1575,12 @@ pub enum NavigationRootPreparationError {
     OverlayExitSurfaceMissing {
         owner_id: OverlayOwnerId,
         stack_id: OverlayStackId,
-        surface: CompositorSurfaceId,
+        surface:  CompositorSurfaceId,
     },
     OverlayExitSurfaceOutsideRoot {
         owner_id: OverlayOwnerId,
         stack_id: OverlayStackId,
-        surface: CompositorSurfaceId,
+        surface:  CompositorSurfaceId,
     },
     OverlayExitOwnershipConflict(CompositorSurfaceId),
     MechanicalBatch(SurfaceBatchPreparationError),
@@ -1893,9 +1595,9 @@ impl From<SurfaceBatchPreparationError> for NavigationRootPreparationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RootAdmissionPublicationBinding {
-    root_id: NavigationRootId,
+    root_id:              NavigationRootId,
     preparation_identity: u64,
-    band_index: i32,
+    band_index:           i32,
 }
 
 #[derive(Debug)]
@@ -1911,30 +1613,23 @@ impl RootAdmissionPublicationCapability {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootSurfaceTeardownPublicationBinding {
-    root_id: NavigationRootId,
+    root_id:              NavigationRootId,
     preparation_identity: u64,
-    generation: NavigationOrchestrationGeneration,
-    surfaces: Vec<CompositorSurfaceId>,
+    generation:           NavigationOrchestrationGeneration,
+    surfaces:             Vec<CompositorSurfaceId>,
 }
 
 #[derive(Debug)]
 pub(crate) struct RootSurfaceTeardownPublicationCapability {
-    binding: RootSurfaceTeardownPublicationBinding,
+    binding:       RootSurfaceTeardownPublicationBinding,
     participation: Option<NavigationCommitParticipationIdentity>,
 }
 
 impl RootSurfaceTeardownPublicationCapability {
-    pub(crate) fn new(
-        prepared: &PreparedRootSurfaceTeardown<'_, '_>,
-        guard: Option<&DomainTransitionGuardToken>,
-    ) -> Self {
+    pub(crate) fn new(prepared: &PreparedRootSurfaceTeardown<'_, '_>, guard: Option<&DomainTransitionGuardToken>) -> Self {
         let participation = prepared.frame_projection_participation;
         if let Some(required) = participation {
-            assert_eq!(
-                guard.map(navigation_commit_participation_identity),
-                Some(required),
-                "root teardown guard does not match frame participation"
-            );
+            assert_eq!(guard.map(navigation_commit_participation_identity), Some(required), "root teardown guard does not match frame participation");
         }
         Self {
             binding: prepared.publication_binding(),
@@ -1945,34 +1640,34 @@ impl RootSurfaceTeardownPublicationCapability {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RootTeardownPeerOverlayExit<'a> {
-    pub root_id: NavigationRootId,
+    pub root_id:             NavigationRootId,
     pub expected_generation: NavigationOrchestrationGeneration,
-    pub testimony: PreparedOverlaySurfaceExitTestimony<'a>,
+    pub testimony:           PreparedOverlaySurfaceExitTestimony<'a>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DomainRootSurfaceTeardownRequest {
-    pub root_id: NavigationRootId,
+    pub root_id:             NavigationRootId,
     pub expected_generation: NavigationOrchestrationGeneration,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DomainSurfaceTeardownOverlayExit<'a> {
-    pub root_id: NavigationRootId,
+    pub root_id:   NavigationRootId,
     pub testimony: PreparedOverlaySurfaceExitTestimony<'a>,
 }
 
 /// Hidden, non-resident navigation root prepared for compound admission.
 pub struct PreparedRegistryRoot<'registry, 'compositor> {
-    registry: &'registry mut NavigationRootRegistry,
-    batch: Option<PreparedSurfaceBatch<'compositor>>,
-    orchestrator: Option<NavigationSurfaceOrchestrator>,
-    root_id: NavigationRootId,
-    preparation_identity: u64,
-    band_index: i32,
-    staged_surfaces: Vec<CompositorSurfaceId>,
+    registry:                  &'registry mut NavigationRootRegistry,
+    batch:                     Option<PreparedSurfaceBatch<'compositor>>,
+    orchestrator:              Option<NavigationSurfaceOrchestrator>,
+    root_id:                   NavigationRootId,
+    preparation_identity:      u64,
+    band_index:                i32,
+    staged_surfaces:           Vec<CompositorSurfaceId>,
     application_participation: Option<(NavigationCommitParticipationGate, u64)>,
-    completed: bool,
+    completed:                 bool,
 }
 
 impl PreparedRegistryRoot<'_, '_> {
@@ -1981,11 +1676,7 @@ impl PreparedRegistryRoot<'_, '_> {
     }
 
     pub fn current_entry(&self) -> NavigationEntry {
-        self.orchestrator
-            .as_ref()
-            .expect("prepared root is live")
-            .nav_host
-            .current_entry()
+        self.orchestrator.as_ref().expect("prepared root is live").nav_host.current_entry()
     }
 
     pub fn current_surface(&self) -> CompositorSurfaceId {
@@ -2002,50 +1693,32 @@ impl PreparedRegistryRoot<'_, '_> {
 
     pub fn current_surface_visibility(&self) -> Option<SurfaceVisibility> {
         let surface = self.current_surface();
-        self.batch
-            .as_ref()
-            .and_then(|batch| batch.surface_visibility(surface))
+        self.batch.as_ref().and_then(|batch| batch.surface_visibility(surface))
     }
 
-    pub(crate) fn prepare_application_participation(
-        &mut self,
-        guard: &DomainTransitionGuardToken,
-    ) -> Result<(), NavigationRootPreparationError> {
+    pub(crate) fn prepare_application_participation(&mut self, guard: &DomainTransitionGuardToken) -> Result<(), NavigationRootPreparationError> {
         if self.application_participation.is_some() {
             return Err(NavigationRootPreparationError::Busy);
         }
-        let preparation_identity = allocate_surface_transition_identity()
-            .ok_or(NavigationRootPreparationError::Exhausted)?;
-        let gate = self
-            .orchestrator
-            .as_ref()
-            .expect("prepared root is live")
-            .nav_host
-            .commit_participation_gate();
-        gate.prepare_add(
-            preparation_identity,
-            navigation_commit_participation_identity(guard),
-        )
-        .map_err(|error| match error {
-            NavigationCommitParticipationError::Busy => NavigationRootPreparationError::Busy,
-            NavigationCommitParticipationError::GuardRequired
-            | NavigationCommitParticipationError::GuardMismatch
-            | NavigationCommitParticipationError::MissingClaim => {
-                NavigationRootPreparationError::FrameProjectionGuardMismatch
-            }
-            NavigationCommitParticipationError::Exhausted => {
-                NavigationRootPreparationError::Exhausted
-            }
-        })?;
+        let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
+        let gate = self.orchestrator.as_ref().expect("prepared root is live").nav_host.commit_participation_gate();
+        gate.prepare_add(preparation_identity, navigation_commit_participation_identity(guard))
+            .map_err(|error| match error {
+                NavigationCommitParticipationError::Busy => NavigationRootPreparationError::Busy,
+                NavigationCommitParticipationError::GuardRequired
+                | NavigationCommitParticipationError::GuardMismatch
+                | NavigationCommitParticipationError::MissingClaim => NavigationRootPreparationError::FrameProjectionGuardMismatch,
+                NavigationCommitParticipationError::Exhausted => NavigationRootPreparationError::Exhausted,
+            })?;
         self.application_participation = Some((gate, preparation_identity));
         Ok(())
     }
 
     pub fn publication_binding(&self) -> RootAdmissionPublicationBinding {
         RootAdmissionPublicationBinding {
-            root_id: self.root_id,
+            root_id:              self.root_id,
             preparation_identity: self.preparation_identity,
-            band_index: self.band_index,
+            band_index:           self.band_index,
         }
     }
 
@@ -2053,24 +1726,11 @@ impl PreparedRegistryRoot<'_, '_> {
         self.abort_inner();
     }
 
-    pub(crate) fn commit_guarded(
-        mut self,
-        capability: RootAdmissionPublicationCapability,
-    ) -> NavigationRootId {
-        assert_eq!(
-            capability.binding,
-            self.publication_binding(),
-            "root admission capability does not match prepared root"
-        );
-        let batch = self
-            .batch
-            .take()
-            .expect("prepared root batch is single-use");
+    pub(crate) fn commit_guarded(mut self, capability: RootAdmissionPublicationCapability) -> NavigationRootId {
+        assert_eq!(capability.binding, self.publication_binding(), "root admission capability does not match prepared root");
+        let batch = self.batch.take().expect("prepared root batch is single-use");
         let _ = batch.commit();
-        let mut orchestrator = self
-            .orchestrator
-            .take()
-            .expect("prepared root orchestrator is single-use");
+        let mut orchestrator = self.orchestrator.take().expect("prepared root orchestrator is single-use");
         if let Some((gate, preparation_identity)) = self.application_participation.take() {
             gate.commit(preparation_identity);
         }
@@ -2114,70 +1774,57 @@ impl Drop for PreparedRegistryRoot<'_, '_> {
 
 /// Prepared destruction of every surface in one externally detached live root.
 pub struct PreparedRootSurfaceTeardown<'registry, 'compositor> {
-    registry: &'registry mut NavigationRootRegistry,
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
-    batch: Option<PreparedSurfaceBatch<'compositor>>,
-    root_id: NavigationRootId,
-    preparation_identity: u64,
-    expected_generation: NavigationOrchestrationGeneration,
-    next_generation: NavigationOrchestrationGeneration,
-    band_index: i32,
-    terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    peer_overlay_exit: Option<PreparedRootTeardownPeerOverlayExit>,
+    registry:                       &'registry mut NavigationRootRegistry,
+    mechanics:                      Rc<RefCell<NavigationSurfaceMechanics>>,
+    batch:                          Option<PreparedSurfaceBatch<'compositor>>,
+    root_id:                        NavigationRootId,
+    preparation_identity:           u64,
+    expected_generation:            NavigationOrchestrationGeneration,
+    next_generation:                NavigationOrchestrationGeneration,
+    band_index:                     i32,
+    terminated_surfaces:            Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    peer_overlay_exit:              Option<PreparedRootTeardownPeerOverlayExit>,
     frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
-    completed: bool,
+    completed:                      bool,
 }
 
 pub(crate) struct PreparedDomainSurfaceTeardown<'registry, 'compositor> {
-    registry: &'registry mut NavigationRootRegistry,
-    batch: Option<PreparedSurfaceBatch<'compositor>>,
-    roots: Vec<PreparedDomainRootSurfaceTeardown>,
-    terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    coordinator_identity: u64,
+    registry:              &'registry mut NavigationRootRegistry,
+    batch:                 Option<PreparedSurfaceBatch<'compositor>>,
+    roots:                 Vec<PreparedDomainRootSurfaceTeardown>,
+    terminated_surfaces:   Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    coordinator_identity:  u64,
     interaction_domain_id: crate::core::event::InteractionDomainId,
-    guard_generation: u64,
-    preparation_identity: u64,
-    completed: bool,
+    guard_generation:      u64,
+    preparation_identity:  u64,
+    completed:             bool,
 }
 
 struct PreparedDomainRootSurfaceTeardown {
-    root_id: NavigationRootId,
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
-    expected_generation: NavigationOrchestrationGeneration,
-    next_generation: NavigationOrchestrationGeneration,
-    band_index: i32,
+    root_id:                        NavigationRootId,
+    mechanics:                      Rc<RefCell<NavigationSurfaceMechanics>>,
+    expected_generation:            NavigationOrchestrationGeneration,
+    next_generation:                NavigationOrchestrationGeneration,
+    band_index:                     i32,
     frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
 }
 
 impl PreparedDomainSurfaceTeardown<'_, '_> {
-    pub(crate) fn commit_guarded(
-        mut self,
-        guard: &DomainTransitionGuardToken,
-    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+    pub(crate) fn commit_guarded(mut self, guard: &DomainTransitionGuardToken) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
         assert_eq!(self.coordinator_identity, guard.coordinator_identity());
         assert_eq!(self.interaction_domain_id, guard.interaction_domain_id());
         assert_eq!(self.guard_generation, guard.generation());
         let participation = navigation_commit_participation_identity(guard);
         for root in &self.roots {
             if let Some(required) = root.frame_projection_participation {
-                assert_eq!(
-                    required, participation,
-                    "domain teardown guard does not match frame participation"
-                );
+                assert_eq!(required, participation, "domain teardown guard does not match frame participation");
             }
         }
-        let batch = self
-            .batch
-            .take()
-            .expect("prepared domain teardown batch is single-use");
+        let batch = self.batch.take().expect("prepared domain teardown batch is single-use");
         let _ = batch.commit();
         for root in &self.roots {
             let mut mechanics = root.mechanics.borrow_mut();
-            assert_eq!(
-                mechanics.live_preparation,
-                Some(self.preparation_identity),
-                "prepared domain root teardown lost its exclusive lease"
-            );
+            assert_eq!(mechanics.live_preparation, Some(self.preparation_identity), "prepared domain root teardown lost its exclusive lease");
             assert_eq!(mechanics.generation, root.expected_generation);
             mechanics.entry_surface_map.clear();
             mechanics.overlay_stack.clear();
@@ -2188,10 +1835,7 @@ impl PreparedDomainSurfaceTeardown<'_, '_> {
         }
         for root in &self.roots {
             let removed = self.registry.roots.remove(&root.root_id);
-            assert!(
-                removed.is_some(),
-                "prepared domain teardown root disappeared"
-            );
+            assert!(removed.is_some(), "prepared domain teardown root disappeared");
             self.registry.release_band(root.band_index);
         }
         self.completed = true;
@@ -2222,22 +1866,18 @@ impl Drop for PreparedDomainSurfaceTeardown<'_, '_> {
 }
 
 struct PreparedRootTeardownPeerOverlayExit {
-    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    mechanics:           Rc<RefCell<NavigationSurfaceMechanics>>,
     expected_generation: NavigationOrchestrationGeneration,
-    next_generation: NavigationOrchestrationGeneration,
+    next_generation:     NavigationOrchestrationGeneration,
 }
 
 impl PreparedRootSurfaceTeardown<'_, '_> {
     pub fn publication_binding(&self) -> RootSurfaceTeardownPublicationBinding {
         RootSurfaceTeardownPublicationBinding {
-            root_id: self.root_id,
+            root_id:              self.root_id,
             preparation_identity: self.preparation_identity,
-            generation: self.expected_generation,
-            surfaces: self
-                .terminated_surfaces
-                .iter()
-                .map(|(surface, _)| *surface)
-                .collect(),
+            generation:           self.expected_generation,
+            surfaces:             self.terminated_surfaces.iter().map(|(surface, _)| *surface).collect(),
         }
     }
 
@@ -2249,46 +1889,22 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
         self.abort_inner();
     }
 
-    pub(crate) fn commit_guarded(
-        mut self,
-        capability: RootSurfaceTeardownPublicationCapability,
-    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
-        assert_eq!(
-            capability.binding,
-            self.publication_binding(),
-            "root teardown capability does not match prepared root"
-        );
-        assert_eq!(
-            capability.participation, self.frame_projection_participation,
-            "root teardown capability does not prove frame participation"
-        );
-        let batch = self
-            .batch
-            .take()
-            .expect("prepared root teardown batch is single-use");
+    pub(crate) fn commit_guarded(mut self, capability: RootSurfaceTeardownPublicationCapability) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        assert_eq!(capability.binding, self.publication_binding(), "root teardown capability does not match prepared root");
+        assert_eq!(capability.participation, self.frame_projection_participation, "root teardown capability does not prove frame participation");
+        let batch = self.batch.take().expect("prepared root teardown batch is single-use");
         let _ = batch.commit();
 
         if let Some(peer_overlay_exit) = self.peer_overlay_exit.take() {
             let mut peer_mechanics = peer_overlay_exit.mechanics.borrow_mut();
-            assert_eq!(
-                peer_mechanics.live_preparation,
-                Some(self.preparation_identity),
-                "prepared peer overlay exit lost its exclusive lease"
-            );
-            assert_eq!(
-                peer_mechanics.generation,
-                peer_overlay_exit.expected_generation
-            );
+            assert_eq!(peer_mechanics.live_preparation, Some(self.preparation_identity), "prepared peer overlay exit lost its exclusive lease");
+            assert_eq!(peer_mechanics.generation, peer_overlay_exit.expected_generation);
             peer_mechanics.generation = peer_overlay_exit.next_generation;
             peer_mechanics.live_preparation = None;
         }
 
         let mut mechanics = self.mechanics.borrow_mut();
-        assert_eq!(
-            mechanics.live_preparation,
-            Some(self.preparation_identity),
-            "prepared root teardown lost its exclusive lease"
-        );
+        assert_eq!(mechanics.live_preparation, Some(self.preparation_identity), "prepared root teardown lost its exclusive lease");
         assert_eq!(mechanics.generation, self.expected_generation);
         mechanics.entry_surface_map.clear();
         mechanics.overlay_stack.clear();
@@ -2336,19 +1952,19 @@ impl Drop for PreparedRootSurfaceTeardown<'_, '_> {
 /// Each root is an authority island: no cross-root surface ownership, focus, or overlay leakage.
 /// Z-index bands are partitioned per-root to prevent cross-root collisions.
 pub struct NavigationRootRegistry {
-    roots: HashMap<NavigationRootId, NavigationSurfaceOrchestrator>,
+    roots:               HashMap<NavigationRootId, NavigationSurfaceOrchestrator>,
     compositor_identity: Option<CompositorIdentity>,
-    next_band_index: i32,
-    free_band_indices: Vec<i32>,
+    next_band_index:     i32,
+    free_band_indices:   Vec<i32>,
 }
 
 impl NavigationRootRegistry {
     pub fn new() -> Self {
         Self {
-            roots: HashMap::new(),
+            roots:               HashMap::new(),
             compositor_identity: None,
-            next_band_index: 0,
-            free_band_indices: Vec::new(),
+            next_band_index:     0,
+            free_band_indices:   Vec::new(),
         }
     }
 
@@ -2361,10 +1977,7 @@ impl NavigationRootRegistry {
             return Ok(index);
         }
         let index = self.next_band_index;
-        self.next_band_index = self
-            .next_band_index
-            .checked_add(1)
-            .ok_or(NavigationRootPreparationError::Exhausted)?;
+        self.next_band_index = self.next_band_index.checked_add(1).ok_or(NavigationRootPreparationError::Exhausted)?;
         Ok(index)
     }
 
@@ -2385,22 +1998,16 @@ impl NavigationRootRegistry {
         if self.roots.contains_key(&root_id) {
             return Err(NavigationRootPreparationError::DuplicateRoot(root_id));
         }
-        if self
-            .compositor_identity
-            .is_some_and(|identity| identity != compositor.identity())
-        {
+        if self.compositor_identity.is_some_and(|identity| identity != compositor.identity()) {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
-        let preparation_identity = allocate_surface_transition_identity()
-            .ok_or(NavigationRootPreparationError::Exhausted)?;
+        let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
         let band_index = self.allocate_band()?;
         let Some(z_base) = band_index.checked_mul(Z_BAND_SIZE) else {
             self.release_band(band_index);
             return Err(NavigationRootPreparationError::Exhausted);
         };
-        let (orchestrator, staged_surfaces) = NavigationSurfaceOrchestrator::new_hidden_with_z_base(
-            host, viewport, compositor, allocator, z_base,
-        );
+        let (orchestrator, staged_surfaces) = NavigationSurfaceOrchestrator::new_hidden_with_z_base(host, viewport, compositor, allocator, z_base);
 
         let path = orchestrator.nav_host.path_entries();
         let mechanics = orchestrator.mechanics.borrow();
@@ -2414,14 +2021,7 @@ impl NavigationRootRegistry {
             let surface = mechanics.entry_surface_map[entry].surface;
             mechanical_batch.set_z_index(surface, z_base + depth as i32);
             mechanical_batch.set_bounds(surface, viewport);
-            mechanical_batch.set_visibility(
-                surface,
-                if surface == current_surface {
-                    SurfaceVisibility::Visible
-                } else {
-                    SurfaceVisibility::Hidden
-                },
-            );
+            mechanical_batch.set_visibility(surface, if surface == current_surface { SurfaceVisibility::Visible } else { SurfaceVisibility::Hidden });
         }
         drop(mechanics);
 
@@ -2470,16 +2070,8 @@ impl NavigationRootRegistry {
         root_id: NavigationRootId,
         expected_generation: NavigationOrchestrationGeneration,
         compositor: &'compositor mut Compositor,
-    ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
-    {
-        self.prepare_root_surface_teardown_inner(
-            root_id,
-            expected_generation,
-            compositor,
-            None,
-            None,
-            None,
-        )
+    ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError> {
+        self.prepare_root_surface_teardown_inner(root_id, expected_generation, compositor, None, None, None)
     }
 
     pub(crate) fn prepare_domain_surface_teardown<'registry, 'compositor>(
@@ -2488,19 +2080,12 @@ impl NavigationRootRegistry {
         compositor: &'compositor mut Compositor,
         active_overlay_exit: Option<DomainSurfaceTeardownOverlayExit<'_>>,
         guard: &DomainTransitionGuardToken,
-    ) -> Result<PreparedDomainSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
-    {
-        if self
-            .compositor_identity
-            .is_some_and(|identity| identity != compositor.identity())
-        {
+    ) -> Result<PreparedDomainSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError> {
+        if self.compositor_identity.is_some_and(|identity| identity != compositor.identity()) {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
         requests.sort_by_key(|request| request.root_id.0);
-        if requests
-            .windows(2)
-            .any(|pair| pair[0].root_id == pair[1].root_id)
-        {
+        if requests.windows(2).any(|pair| pair[0].root_id == pair[1].root_id) {
             return Err(NavigationRootPreparationError::DuplicateRoot(
                 requests
                     .windows(2)
@@ -2511,16 +2096,16 @@ impl NavigationRootRegistry {
         }
 
         struct Candidate {
-            root_id: NavigationRootId,
-            mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
-            commit_participation: NavigationCommitParticipationGate,
+            root_id:                        NavigationRootId,
+            mechanics:                      Rc<RefCell<NavigationSurfaceMechanics>>,
+            commit_participation:           NavigationCommitParticipationGate,
             frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
-            expected_generation: NavigationOrchestrationGeneration,
-            next_generation: NavigationOrchestrationGeneration,
-            band_index: i32,
-            external_overlays: Vec<CompositorSurfaceId>,
-            overlays: Vec<CompositorSurfaceId>,
-            navigation_surfaces: Vec<CompositorSurfaceId>,
+            expected_generation:            NavigationOrchestrationGeneration,
+            next_generation:                NavigationOrchestrationGeneration,
+            band_index:                     i32,
+            external_overlays:              Vec<CompositorSurfaceId>,
+            overlays:                       Vec<CompositorSurfaceId>,
+            navigation_surfaces:            Vec<CompositorSurfaceId>,
         }
 
         let mut candidates = Vec::with_capacity(requests.len());
@@ -2535,15 +2120,10 @@ impl NavigationRootRegistry {
             }
             let commit_participation = orchestrator.nav_host.commit_participation_gate();
             let frame_projection_participation =
-                validate_frame_projection_publication_guard(&commit_participation, Some(guard))
-                    .map_err(|error| match error {
-                        FrameProjectionPublicationGuardError::Required => {
-                            NavigationRootPreparationError::FrameProjectionGuardRequired
-                        }
-                        FrameProjectionPublicationGuardError::Mismatch => {
-                            NavigationRootPreparationError::FrameProjectionGuardMismatch
-                        }
-                    })?;
+                validate_frame_projection_publication_guard(&commit_participation, Some(guard)).map_err(|error| match error {
+                    FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
+                    FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
+                })?;
             let path = orchestrator.nav_host.path_entries();
             let mechanics_ref = Rc::clone(&orchestrator.mechanics);
             let (overlays, navigation_surfaces, next_generation, band_index) = {
@@ -2554,53 +2134,29 @@ impl NavigationRootRegistry {
                 if mechanics.generation != request.expected_generation {
                     return Err(NavigationRootPreparationError::StaleGeneration);
                 }
-                let next_generation = mechanics
-                    .generation
-                    .checked_next()
-                    .ok_or(NavigationRootPreparationError::Exhausted)?;
-                let overlays = mechanics
-                    .overlay_stack
-                    .iter()
-                    .rev()
-                    .map(|record| record.surface)
-                    .collect::<Vec<_>>();
+                let next_generation = mechanics.generation.checked_next().ok_or(NavigationRootPreparationError::Exhausted)?;
+                let overlays = mechanics.overlay_stack.iter().rev().map(|record| record.surface).collect::<Vec<_>>();
                 let navigation_surfaces = path
                     .iter()
                     .rev()
-                    .map(|entry| {
-                        mechanics
-                            .entry_surface_map
-                            .get(entry)
-                            .expect("live root mapping is complete")
-                            .surface
-                    })
+                    .map(|entry| mechanics.entry_surface_map.get(entry).expect("live root mapping is complete").surface)
                     .collect::<Vec<_>>();
-                (
-                    overlays,
-                    navigation_surfaces,
-                    next_generation,
-                    orchestrator.z_base / Z_BAND_SIZE,
-                )
+                (overlays, navigation_surfaces, next_generation, orchestrator.z_base / Z_BAND_SIZE)
             };
-            let navigation_surface_set =
-                navigation_surfaces.iter().copied().collect::<HashSet<_>>();
+            let navigation_surface_set = navigation_surfaces.iter().copied().collect::<HashSet<_>>();
             let compatibility_overlay_set = overlays.iter().copied().collect::<HashSet<_>>();
             let mut authorized_overlays = compatibility_overlay_set.clone();
             let mut external_overlays = Vec::new();
             if let Some(exit) = active_overlay_exit.filter(|exit| exit.root_id == request.root_id) {
                 if exit.testimony.disposition() != OverlayDisposition::Dismiss {
-                    return Err(NavigationRootPreparationError::OverlayExitMustDismiss(
-                        exit.testimony.owner_id(),
-                    ));
+                    return Err(NavigationRootPreparationError::OverlayExitMustDismiss(exit.testimony.owner_id()));
                 }
                 for surface in exit.testimony.surfaces_top_first().iter().copied() {
                     if !authorized_overlays.insert(surface) {
                         if compatibility_overlay_set.contains(&surface) {
                             continue;
                         }
-                        return Err(
-                            NavigationRootPreparationError::OverlayExitOwnershipConflict(surface),
-                        );
+                        return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
                     }
                     if !compositor.has_surface(surface) {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
@@ -2610,22 +2166,18 @@ impl NavigationRootRegistry {
                         });
                     }
                     let Some(parent) = compositor.overlay_parent(surface) else {
-                        return Err(
-                            NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
-                                owner_id: exit.testimony.owner_id(),
-                                stack_id: exit.testimony.stack_id(),
-                                surface,
-                            },
-                        );
+                        return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: exit.testimony.owner_id(),
+                            stack_id: exit.testimony.stack_id(),
+                            surface,
+                        });
                     };
                     if !navigation_surface_set.contains(&parent) {
-                        return Err(
-                            NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
-                                owner_id: exit.testimony.owner_id(),
-                                stack_id: exit.testimony.stack_id(),
-                                surface,
-                            },
-                        );
+                        return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: exit.testimony.owner_id(),
+                            stack_id: exit.testimony.stack_id(),
+                            surface,
+                        });
                     }
                     external_overlays.push(surface);
                 }
@@ -2642,21 +2194,12 @@ impl NavigationRootRegistry {
                     .copied()
                     .find(|overlay| !authorized_overlays.contains(overlay))
                 {
-                    return Err(NavigationRootPreparationError::ExternalOverlayAttached {
-                        surface: *surface,
-                        overlay,
-                    });
+                    return Err(NavigationRootPreparationError::ExternalOverlayAttached { surface: *surface, overlay });
                 }
             }
-            for surface in external_overlays
-                .iter()
-                .chain(&overlays)
-                .chain(&navigation_surfaces)
-            {
+            for surface in external_overlays.iter().chain(&overlays).chain(&navigation_surfaces) {
                 if !all_scheduled_surfaces.insert(*surface) {
-                    return Err(
-                        NavigationRootPreparationError::OverlayExitOwnershipConflict(*surface),
-                    );
+                    return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(*surface));
                 }
             }
             candidates.push(Candidate {
@@ -2672,20 +2215,11 @@ impl NavigationRootRegistry {
                 navigation_surfaces,
             });
         }
-        if active_overlay_exit.is_some_and(|exit| {
-            !candidates
-                .iter()
-                .any(|candidate| candidate.root_id == exit.root_id)
-        }) {
-            return Err(NavigationRootPreparationError::UnknownRoot(
-                active_overlay_exit
-                    .expect("missing active overlay root was detected")
-                    .root_id,
-            ));
+        if active_overlay_exit.is_some_and(|exit| !candidates.iter().any(|candidate| candidate.root_id == exit.root_id)) {
+            return Err(NavigationRootPreparationError::UnknownRoot(active_overlay_exit.expect("missing active overlay root was detected").root_id));
         }
 
-        let preparation_identity = allocate_surface_transition_identity()
-            .ok_or(NavigationRootPreparationError::Exhausted)?;
+        let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
         let mut mechanical_batch = SurfaceMutationBatch::new();
         let mut terminated_surfaces = Vec::new();
         for candidate in &candidates {
@@ -2693,11 +2227,7 @@ impl NavigationRootRegistry {
                 mechanical_batch.destroy(*surface);
                 terminated_surfaces.push((*surface, SurfaceTerminationReason::OverlayClosed));
             }
-            for surface in candidate
-                .overlays
-                .iter()
-                .chain(&candidate.navigation_surfaces)
-            {
+            for surface in candidate.overlays.iter().chain(&candidate.navigation_surfaces) {
                 mechanical_batch.destroy(*surface);
                 terminated_surfaces.push((*surface, SurfaceTerminationReason::HostTeardown));
             }
@@ -2706,25 +2236,16 @@ impl NavigationRootRegistry {
         let mut leased: Vec<Rc<RefCell<NavigationSurfaceMechanics>>> = Vec::new();
         for candidate in &candidates {
             let mut mechanics = candidate.mechanics.borrow_mut();
-            let participation = validate_frame_projection_publication_guard(
-                &candidate.commit_participation,
-                Some(guard),
-            )
-            .map_err(|error| match error {
-                FrameProjectionPublicationGuardError::Required => {
-                    NavigationRootPreparationError::FrameProjectionGuardRequired
-                }
-                FrameProjectionPublicationGuardError::Mismatch => {
-                    NavigationRootPreparationError::FrameProjectionGuardMismatch
-                }
+            let participation = validate_frame_projection_publication_guard(&candidate.commit_participation, Some(guard)).map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
+                FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
             });
             if mechanics.live_preparation.is_some()
                 || mechanics.generation != candidate.expected_generation
                 || participation.as_ref().ok() != Some(&candidate.frame_projection_participation)
             {
                 for mechanics in leased {
-                    let mut mechanics: std::cell::RefMut<'_, NavigationSurfaceMechanics> =
-                        mechanics.borrow_mut();
+                    let mut mechanics: std::cell::RefMut<'_, NavigationSurfaceMechanics> = mechanics.borrow_mut();
                     if mechanics.live_preparation == Some(preparation_identity) {
                         mechanics.live_preparation = None;
                     }
@@ -2746,11 +2267,11 @@ impl NavigationRootRegistry {
             roots: candidates
                 .into_iter()
                 .map(|candidate| PreparedDomainRootSurfaceTeardown {
-                    root_id: candidate.root_id,
-                    mechanics: candidate.mechanics,
-                    expected_generation: candidate.expected_generation,
-                    next_generation: candidate.next_generation,
-                    band_index: candidate.band_index,
+                    root_id:                        candidate.root_id,
+                    mechanics:                      candidate.mechanics,
+                    expected_generation:            candidate.expected_generation,
+                    next_generation:                candidate.next_generation,
+                    band_index:                     candidate.band_index,
                     frame_projection_participation: candidate.frame_projection_participation,
                 })
                 .collect(),
@@ -2771,16 +2292,8 @@ impl NavigationRootRegistry {
         retiring_root_overlay_exit: Option<PreparedOverlaySurfaceExitTestimony<'_>>,
         peer_overlay_exit: Option<RootTeardownPeerOverlayExit<'_>>,
         guard: &DomainTransitionGuardToken,
-    ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
-    {
-        self.prepare_root_surface_teardown_inner(
-            root_id,
-            expected_generation,
-            compositor,
-            retiring_root_overlay_exit,
-            peer_overlay_exit,
-            Some(guard),
-        )
+    ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError> {
+        self.prepare_root_surface_teardown_inner(root_id, expected_generation, compositor, retiring_root_overlay_exit, peer_overlay_exit, Some(guard))
     }
 
     fn prepare_root_surface_teardown_inner<'registry, 'compositor>(
@@ -2791,18 +2304,11 @@ impl NavigationRootRegistry {
         retiring_root_overlay_exit: Option<PreparedOverlaySurfaceExitTestimony<'_>>,
         peer_overlay_exit: Option<RootTeardownPeerOverlayExit<'_>>,
         guard: Option<&DomainTransitionGuardToken>,
-    ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
-    {
-        if self
-            .compositor_identity
-            .is_some_and(|identity| identity != compositor.identity())
-        {
+    ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError> {
+        if self.compositor_identity.is_some_and(|identity| identity != compositor.identity()) {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
-        let orchestrator = self
-            .roots
-            .get(&root_id)
-            .ok_or(NavigationRootPreparationError::UnknownRoot(root_id))?;
+        let orchestrator = self.roots.get(&root_id).ok_or(NavigationRootPreparationError::UnknownRoot(root_id))?;
         if orchestrator.compositor_identity != compositor.identity() {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
@@ -2815,47 +2321,21 @@ impl NavigationRootRegistry {
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationRootPreparationError::Busy);
             }
-            let frame_projection_participation =
-                validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
-                    |error| match error {
-                        FrameProjectionPublicationGuardError::Required => {
-                            NavigationRootPreparationError::FrameProjectionGuardRequired
-                        }
-                        FrameProjectionPublicationGuardError::Mismatch => {
-                            NavigationRootPreparationError::FrameProjectionGuardMismatch
-                        }
-                    },
-                )?;
+            let frame_projection_participation = validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
+                FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
+            })?;
             if mechanics.generation != expected_generation {
                 return Err(NavigationRootPreparationError::StaleGeneration);
             }
-            let next_generation = mechanics
-                .generation
-                .checked_next()
-                .ok_or(NavigationRootPreparationError::Exhausted)?;
-            let overlays = mechanics
-                .overlay_stack
-                .iter()
-                .rev()
-                .map(|record| record.surface)
-                .collect::<Vec<_>>();
+            let next_generation = mechanics.generation.checked_next().ok_or(NavigationRootPreparationError::Exhausted)?;
+            let overlays = mechanics.overlay_stack.iter().rev().map(|record| record.surface).collect::<Vec<_>>();
             let navigation_surfaces = path
                 .iter()
                 .rev()
-                .map(|entry| {
-                    mechanics
-                        .entry_surface_map
-                        .get(entry)
-                        .expect("live root mapping is complete")
-                        .surface
-                })
+                .map(|entry| mechanics.entry_surface_map.get(entry).expect("live root mapping is complete").surface)
                 .collect::<Vec<_>>();
-            (
-                overlays,
-                navigation_surfaces,
-                next_generation,
-                frame_projection_participation,
-            )
+            (overlays, navigation_surfaces, next_generation, frame_projection_participation)
         };
 
         let navigation_surface_set = navigation_surfaces.iter().copied().collect::<HashSet<_>>();
@@ -2864,18 +2344,14 @@ impl NavigationRootRegistry {
         let mut authorized_retiring_overlays = compatibility_overlay_set.clone();
         if let Some(exit) = retiring_root_overlay_exit {
             if exit.disposition() != OverlayDisposition::Dismiss {
-                return Err(NavigationRootPreparationError::OverlayExitMustDismiss(
-                    exit.owner_id(),
-                ));
+                return Err(NavigationRootPreparationError::OverlayExitMustDismiss(exit.owner_id()));
             }
             for surface in exit.surfaces_top_first().iter().copied() {
                 if !authorized_retiring_overlays.insert(surface) {
                     if compatibility_overlay_set.contains(&surface) {
                         continue;
                     }
-                    return Err(
-                        NavigationRootPreparationError::OverlayExitOwnershipConflict(surface),
-                    );
+                    return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
                 }
                 if !compositor.has_surface(surface) {
                     return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
@@ -2885,22 +2361,18 @@ impl NavigationRootRegistry {
                     });
                 }
                 let Some(parent) = compositor.overlay_parent(surface) else {
-                    return Err(
-                        NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
-                            owner_id: exit.owner_id(),
-                            stack_id: exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                        owner_id: exit.owner_id(),
+                        stack_id: exit.stack_id(),
+                        surface,
+                    });
                 };
                 if !navigation_surface_set.contains(&parent) {
-                    return Err(
-                        NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
-                            owner_id: exit.owner_id(),
-                            stack_id: exit.stack_id(),
-                            surface,
-                        },
-                    );
+                    return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                        owner_id: exit.owner_id(),
+                        stack_id: exit.stack_id(),
+                        surface,
+                    });
                 }
                 retiring_external_overlays.push(surface);
             }
@@ -2918,27 +2390,21 @@ impl NavigationRootRegistry {
                 .copied()
                 .find(|overlay| !authorized_retiring_overlays.contains(overlay))
             {
-                return Err(NavigationRootPreparationError::ExternalOverlayAttached {
-                    surface: *surface,
-                    overlay,
-                });
+                return Err(NavigationRootPreparationError::ExternalOverlayAttached { surface: *surface, overlay });
             }
         }
 
         let prepared_peer_overlay_exit = if let Some(peer_exit) = peer_overlay_exit {
             if peer_exit.root_id == root_id {
-                return Err(NavigationRootPreparationError::UnknownRoot(
-                    peer_exit.root_id,
-                ));
+                return Err(NavigationRootPreparationError::UnknownRoot(peer_exit.root_id));
             }
             if peer_exit.testimony.disposition() != OverlayDisposition::Dismiss {
-                return Err(NavigationRootPreparationError::OverlayExitMustDismiss(
-                    peer_exit.testimony.owner_id(),
-                ));
+                return Err(NavigationRootPreparationError::OverlayExitMustDismiss(peer_exit.testimony.owner_id()));
             }
-            let peer_orchestrator = self.roots.get(&peer_exit.root_id).ok_or(
-                NavigationRootPreparationError::UnknownRoot(peer_exit.root_id),
-            )?;
+            let peer_orchestrator = self
+                .roots
+                .get(&peer_exit.root_id)
+                .ok_or(NavigationRootPreparationError::UnknownRoot(peer_exit.root_id))?;
             if peer_orchestrator.compositor_identity != compositor.identity() {
                 return Err(NavigationRootPreparationError::WrongCompositor);
             }
@@ -2951,25 +2417,12 @@ impl NavigationRootRegistry {
                 if mechanics.generation != peer_exit.expected_generation {
                     return Err(NavigationRootPreparationError::StaleGeneration);
                 }
-                let peer_navigation_surfaces = mechanics
-                    .entry_surface_map
-                    .values()
-                    .map(|record| record.surface)
-                    .collect::<HashSet<_>>();
-                let peer_compatibility_overlays = mechanics
-                    .overlay_stack
-                    .iter()
-                    .map(|record| record.surface)
-                    .collect::<HashSet<_>>();
+                let peer_navigation_surfaces = mechanics.entry_surface_map.values().map(|record| record.surface).collect::<HashSet<_>>();
+                let peer_compatibility_overlays = mechanics.overlay_stack.iter().map(|record| record.surface).collect::<HashSet<_>>();
                 let mut seen = HashSet::new();
                 for surface in peer_exit.testimony.surfaces_top_first().iter().copied() {
-                    if !seen.insert(surface)
-                        || peer_compatibility_overlays.contains(&surface)
-                        || authorized_retiring_overlays.contains(&surface)
-                    {
-                        return Err(
-                            NavigationRootPreparationError::OverlayExitOwnershipConflict(surface),
-                        );
+                    if !seen.insert(surface) || peer_compatibility_overlays.contains(&surface) || authorized_retiring_overlays.contains(&surface) {
+                        return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
                     }
                     if !compositor.has_surface(surface) {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
@@ -2979,62 +2432,38 @@ impl NavigationRootRegistry {
                         });
                     }
                     let Some(parent) = compositor.overlay_parent(surface) else {
-                        return Err(
-                            NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
-                                owner_id: peer_exit.testimony.owner_id(),
-                                stack_id: peer_exit.testimony.stack_id(),
-                                surface,
-                            },
-                        );
+                        return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: peer_exit.testimony.owner_id(),
+                            stack_id: peer_exit.testimony.stack_id(),
+                            surface,
+                        });
                     };
                     if !peer_navigation_surfaces.contains(&parent) {
-                        return Err(
-                            NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
-                                owner_id: peer_exit.testimony.owner_id(),
-                                stack_id: peer_exit.testimony.stack_id(),
-                                surface,
-                            },
-                        );
+                        return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: peer_exit.testimony.owner_id(),
+                            stack_id: peer_exit.testimony.stack_id(),
+                            surface,
+                        });
                     }
                 }
-                mechanics
-                    .generation
-                    .checked_next()
-                    .ok_or(NavigationRootPreparationError::Exhausted)?
+                mechanics.generation.checked_next().ok_or(NavigationRootPreparationError::Exhausted)?
             };
-            Some((
-                peer_mechanics,
-                peer_exit.expected_generation,
-                peer_next_generation,
-                peer_exit.testimony.surfaces_top_first().to_vec(),
-            ))
+            Some((peer_mechanics, peer_exit.expected_generation, peer_next_generation, peer_exit.testimony.surfaces_top_first().to_vec()))
         } else {
             None
         };
 
-        let preparation_identity = allocate_surface_transition_identity()
-            .ok_or(NavigationRootPreparationError::Exhausted)?;
+        let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
         let mut mechanical_batch = SurfaceMutationBatch::new();
-        let peer_surface_count = prepared_peer_overlay_exit
-            .as_ref()
-            .map_or(0, |(_, _, _, surfaces)| surfaces.len());
-        let mut terminated_surfaces = Vec::with_capacity(
-            peer_surface_count
-                + retiring_external_overlays.len()
-                + overlays.len()
-                + navigation_surfaces.len(),
-        );
+        let peer_surface_count = prepared_peer_overlay_exit.as_ref().map_or(0, |(_, _, _, surfaces)| surfaces.len());
+        let mut terminated_surfaces = Vec::with_capacity(peer_surface_count + retiring_external_overlays.len() + overlays.len() + navigation_surfaces.len());
         if let Some((_, _, _, surfaces)) = &prepared_peer_overlay_exit {
             for surface in surfaces.iter().copied() {
                 mechanical_batch.destroy(surface);
                 terminated_surfaces.push((surface, SurfaceTerminationReason::OverlayClosed));
             }
         }
-        for surface in retiring_external_overlays
-            .into_iter()
-            .chain(overlays)
-            .chain(navigation_surfaces)
-        {
+        for surface in retiring_external_overlays.into_iter().chain(overlays).chain(navigation_surfaces) {
             mechanical_batch.destroy(surface);
             terminated_surfaces.push((surface, SurfaceTerminationReason::HostTeardown));
         }
@@ -3044,16 +2473,10 @@ impl NavigationRootRegistry {
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationRootPreparationError::Busy);
             }
-            if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
-                |error| match error {
-                    FrameProjectionPublicationGuardError::Required => {
-                        NavigationRootPreparationError::FrameProjectionGuardRequired
-                    }
-                    FrameProjectionPublicationGuardError::Mismatch => {
-                        NavigationRootPreparationError::FrameProjectionGuardMismatch
-                    }
-                },
-            )? != frame_projection_participation
+            if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
+                FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
+            })? != frame_projection_participation
             {
                 return Err(NavigationRootPreparationError::FrameProjectionGuardMismatch);
             }
@@ -3075,15 +2498,11 @@ impl NavigationRootRegistry {
             .prepare_surface_batch(mechanical_batch)
             .expect("root teardown batch changed after validation");
 
-        let peer_overlay_exit = prepared_peer_overlay_exit.map(
-            |(mechanics, expected_generation, next_generation, _)| {
-                PreparedRootTeardownPeerOverlayExit {
-                    mechanics,
-                    expected_generation,
-                    next_generation,
-                }
-            },
-        );
+        let peer_overlay_exit = prepared_peer_overlay_exit.map(|(mechanics, expected_generation, next_generation, _)| PreparedRootTeardownPeerOverlayExit {
+            mechanics,
+            expected_generation,
+            next_generation,
+        });
 
         Ok(PreparedRootSurfaceTeardown {
             registry: self,
@@ -3102,16 +2521,8 @@ impl NavigationRootRegistry {
     }
 
     /// Compatibility teardown lowered through the explicit whole-root path.
-    pub fn destroy_root(
-        &mut self,
-        root_id: NavigationRootId,
-        compositor: &mut Compositor,
-    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
-        let Some(generation) = self
-            .roots
-            .get(&root_id)
-            .map(NavigationSurfaceOrchestrator::orchestration_generation)
-        else {
+    pub fn destroy_root(&mut self, root_id: NavigationRootId, compositor: &mut Compositor) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        let Some(generation) = self.roots.get(&root_id).map(NavigationSurfaceOrchestrator::orchestration_generation) else {
             return Vec::new();
         };
         let prepared = self
@@ -3123,15 +2534,8 @@ impl NavigationRootRegistry {
 
     /// Dispatch a navigation intent to a specific root.
     /// Returns None if root_id is not registered.
-    pub fn dispatch(
-        &mut self,
-        root_id: NavigationRootId,
-        intent: NavigationIntent,
-        compositor: &mut Compositor,
-    ) -> Option<OrchestratedNavigationResult> {
-        self.roots
-            .get_mut(&root_id)
-            .map(|orch| orch.dispatch(intent, compositor))
+    pub fn dispatch(&mut self, root_id: NavigationRootId, intent: NavigationIntent, compositor: &mut Compositor) -> Option<OrchestratedNavigationResult> {
+        self.roots.get_mut(&root_id).map(|orch| orch.dispatch(intent, compositor))
     }
 
     /// Read-only: reference to a root's orchestrator.
@@ -3140,10 +2544,7 @@ impl NavigationRootRegistry {
     }
 
     /// Mutable reference to a root's orchestrator (for overlay operations, guard changes, etc.).
-    pub fn root_mut(
-        &mut self,
-        root_id: NavigationRootId,
-    ) -> Option<&mut NavigationSurfaceOrchestrator> {
+    pub fn root_mut(&mut self, root_id: NavigationRootId) -> Option<&mut NavigationSurfaceOrchestrator> {
         self.roots.get_mut(&root_id)
     }
 

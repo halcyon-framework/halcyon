@@ -3,25 +3,26 @@
 // A counter signal drives three display widgets that auto-update
 // without full screen rebuild.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::appearance::ButtonMaterialPolicy;
-use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::Color;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::form_binder::FormBinder;
-use halcyon::model::signal_store::SignalHandle;
-use halcyon::prelude::*;
-use halcyon::replace_widget;
-use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::button::Button;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        event::{Event, EventPhase, FusedInputEvent, KeyCode},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::Color,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::{form_binder::FormBinder, signal_store::SignalHandle},
+    prelude::*,
+    replace_widget,
+    utils::id::WidgetInternalId,
+    widgets::button::Button,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Signals Demo (SPEC-HAL-031) ===");
     println!("Press Up/Down or click +/- to change counter");
@@ -40,11 +41,11 @@ fn main() {
 // ---------------------------------------------------------------------------
 
 struct SignalLabel {
-    id: WidgetInternalId,
-    signal: SignalHandle<String>,
+    id:          WidgetInternalId,
+    signal:      SignalHandle<String>,
     cached_text: String,
-    font_size: Option<f32>,
-    color: Option<Color>,
+    font_size:   Option<f32>,
+    color:       Option<Color>,
 }
 
 impl SignalLabel {
@@ -74,12 +75,7 @@ impl WidgetDowncast for SignalLabel {
 }
 
 impl Widget for SignalLabel {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Subscribe + get current value
         self.cached_text = cx.watch(self.signal);
 
@@ -88,10 +84,7 @@ impl Widget for SignalLabel {
         let metrics = cx.text_engine.metrics(&self.cached_text, font_size);
         let height = metrics.line_height;
 
-        let constrained = Size::new(
-            width.clamp(constraints.min_width, constraints.max_width),
-            height.clamp(constraints.min_height, constraints.max_height),
-        );
+        let constrained = Size::new(width.clamp(constraints.min_width, constraints.max_width), height.clamp(constraints.min_height, constraints.max_height));
         LayoutResult::new(constrained, Size::new(width, height))
     }
 
@@ -99,14 +92,7 @@ impl Widget for SignalLabel {
         let font_size = self.font_size.unwrap_or(cx.theme.typography.font_size);
         let run = cx.text_engine.shape(&self.cached_text, font_size);
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
-        cx.text_engine.draw(
-            &run,
-            rect.x,
-            rect.y,
-            color,
-            halcyon::core::paint::LAYER_CONTENT,
-            cx.scene,
-        );
+        cx.text_engine.draw(&run, rect.x, rect.y, color, halcyon::core::paint::LAYER_CONTENT, cx.scene);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -131,152 +117,88 @@ impl Widget for SignalLabel {
 // ---------------------------------------------------------------------------
 
 struct DemoModel {
-    counter_signal: SignalHandle<String>,
+    counter_signal:  SignalHandle<String>,
     even_odd_signal: SignalHandle<String>,
     progress_signal: SignalHandle<String>,
-    count: i32,
+    count:           i32,
 }
 
 struct SignalsDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
-    model: Option<DemoModel>,
-    binder: FormBinder,
+    placeholder:   Label,
+    model:         Option<DemoModel>,
+    binder:        FormBinder,
 }
 
 impl SignalsDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            model: None,
-            binder: FormBinder::new(),
+            placeholder:   Label::new(""),
+            model:         None,
+            binder:        FormBinder::new(),
         }
     }
 
     fn update_signals(&self, cx: &mut ScreenContext<'_>) {
         if let Some(model) = &self.model {
+            cx.app.signals.set(model.counter_signal, format!("Count: {}", model.count));
             cx.app
                 .signals
-                .set(model.counter_signal, format!("Count: {}", model.count));
-            cx.app.signals.set(
-                model.even_odd_signal,
-                if model.count % 2 == 0 {
-                    "Even".to_string()
-                } else {
-                    "Odd".to_string()
-                },
-            );
+                .set(model.even_odd_signal, if model.count % 2 == 0 { "Even".to_string() } else { "Odd".to_string() });
             let bar_count = ((model.count.unsigned_abs() % 21) as usize).min(20);
             let bar = "#".repeat(bar_count);
-            cx.app.signals.set(
-                model.progress_signal,
-                format!("[{:<20}] {}/20", bar, bar_count),
-            );
+            cx.app.signals.set(model.progress_signal, format!("[{:<20}] {}/20", bar, bar_count));
         }
     }
 }
 
 impl Screen for SignalsDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let model = self
-            .model
-            .as_ref()
-            .expect("model must be initialized in on_enter");
+        let model = self.model.as_ref().expect("model must be initialized in on_enter");
 
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(12.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
 
         // Title
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("Signals Demo (SPEC-HAL-031)")),
-            None,
-            1,
-        );
+        cx.tree.add_child(root, Box::new(Label::new("Signals Demo (SPEC-HAL-031)")), None, 1);
 
         // Help text
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new(
-                "Up/Down or +/- buttons change counter | Close the window to exit",
-            )),
-            None,
-            2,
-        );
-
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 3);
+            .add_child(root, Box::new(Label::new("Up/Down or +/- buttons change counter | Close the window to exit")), None, 2);
+
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 3);
 
         // Counter display — watches counter_signal
-        cx.tree.add_child(
-            root,
-            Box::new(SignalLabel::new(model.counter_signal).with_size(20.0)),
-            None,
-            4,
-        );
+        cx.tree
+            .add_child(root, Box::new(SignalLabel::new(model.counter_signal).with_size(20.0)), None, 4);
 
         // Even/odd display — watches even_odd_signal
-        cx.tree.add_child(
-            root,
-            Box::new(SignalLabel::new(model.even_odd_signal)),
-            None,
-            5,
-        );
+        cx.tree.add_child(root, Box::new(SignalLabel::new(model.even_odd_signal)), None, 5);
 
         // Progress display — watches progress_signal
-        cx.tree.add_child(
-            root,
-            Box::new(SignalLabel::new(model.progress_signal)),
-            None,
-            6,
-        );
+        cx.tree.add_child(root, Box::new(SignalLabel::new(model.progress_signal)), None, 6);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 7);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 7);
 
         // Button row
-        let btn_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(8.0)), None, 8);
+        let btn_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(8.0)), None, 8);
 
         // Decrement button
         let writer = self.binder.writer();
-        let dec_placeholder =
-            cx.tree
-                .add_child(btn_row, Box::new(Label::new("placeholder")), None, 0);
-        let dec_label = cx
-            .tree
-            .add_child(dec_placeholder, Box::new(Label::new("  -  ")), None, 0);
-        replace_widget!(
-            cx.tree,
-            dec_placeholder,
-            Button::new(dec_label)
-                .with_padding(8.0)
-                .with_binding("decrement", writer.clone())
-        );
+        let dec_placeholder = cx.tree.add_child(btn_row, Box::new(Label::new("placeholder")), None, 0);
+        let dec_label = cx.tree.add_child(dec_placeholder, Box::new(Label::new("  -  ")), None, 0);
+        replace_widget!(cx.tree, dec_placeholder, Button::new(dec_label).with_padding(8.0).with_binding("decrement", writer.clone()));
 
         // Increment button
-        let inc_placeholder =
-            cx.tree
-                .add_child(btn_row, Box::new(Label::new("placeholder")), None, 1);
-        let inc_label = cx
-            .tree
-            .add_child(inc_placeholder, Box::new(Label::new("  +  ")), None, 0);
-        replace_widget!(
-            cx.tree,
-            inc_placeholder,
-            Button::new(inc_label)
-                .with_padding(8.0)
-                .with_binding("increment", writer)
-        );
+        let inc_placeholder = cx.tree.add_child(btn_row, Box::new(Label::new("placeholder")), None, 1);
+        let inc_label = cx.tree.add_child(inc_placeholder, Box::new(Label::new("  +  ")), None, 0);
+        replace_widget!(cx.tree, inc_placeholder, Button::new(inc_label).with_padding(8.0).with_binding("increment", writer));
 
         // Bottom padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 9);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 9);
 
         &mut self.placeholder
     }
@@ -330,10 +252,7 @@ impl Screen for SignalsDemoScreen {
         // Create signals once on screen entry
         let counter_signal = cx.app.signals.create("Count: 0".to_string());
         let even_odd_signal = cx.app.signals.create("Even".to_string());
-        let progress_signal = cx
-            .app
-            .signals
-            .create("[                    ] 0/20".to_string());
+        let progress_signal = cx.app.signals.create("[                    ] 0/20".to_string());
         self.model = Some(DemoModel {
             counter_signal,
             even_odd_signal,

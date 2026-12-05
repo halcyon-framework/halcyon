@@ -124,9 +124,9 @@ impl AnchorId {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollAnchor {
     /// Stable identity of the anchor target
-    pub target_id: AnchorId,
+    pub target_id:       AnchorId,
     /// Offset within the target (Point for axis-agnostic resolution)
-    pub target_offset: Point,
+    pub target_offset:   Point,
     /// Target's desired position in viewport (Point for axis-agnostic resolution)
     pub viewport_offset: Point,
 }
@@ -213,10 +213,10 @@ impl ScrollState {
     /// Create a new scroll state at origin with zero extents.
     pub const fn new() -> Self {
         Self {
-            logical_offset: Point { x: 0.0, y: 0.0 },
-            anchor: None,
-            anchor_dirty: false,
-            content_extent: Size::zero(),
+            logical_offset:  Point { x: 0.0, y: 0.0 },
+            anchor:          None,
+            anchor_dirty:    false,
+            content_extent:  Size::zero(),
             viewport_extent: Size::zero(),
         }
     }
@@ -226,10 +226,7 @@ impl ScrollState {
     /// INV-STATE-2: max = max(0, content - viewport)
     #[inline]
     pub fn max_scroll(&self) -> Point {
-        Point::new(
-            (self.content_extent.width - self.viewport_extent.width).max(0.0),
-            (self.content_extent.height - self.viewport_extent.height).max(0.0),
-        )
+        Point::new((self.content_extent.width - self.viewport_extent.width).max(0.0), (self.content_extent.height - self.viewport_extent.height).max(0.0))
     }
 
     /// Clamp logical_offset to valid range.
@@ -305,11 +302,7 @@ impl ScrollState {
     /// After extension, scrollbar reflects new content extent; viewport stays put.
     #[inline]
     pub fn extend_content_height(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         // INV-SCROLL-EXTEND-2: Only content extent changes.
         // No offset clamping - viewport position must remain unchanged.
         // INV-SCROLL-EXTEND-3: No anchor mutation here.
@@ -325,11 +318,7 @@ impl ScrollState {
     /// INV-SCROLL-EXTEND-2: Viewport position unchanged - no offset clamping.
     #[inline]
     pub fn extend_content_width(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         self.content_extent.width += delta.max(0.0);
     }
 
@@ -374,11 +363,7 @@ impl ScrollState {
     /// After prepend, viewport shows same content; old items shifted down logically.
     #[inline]
     pub fn prepend_content_height(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
 
         // INV-SCROLL-PREPEND-2: Offset compensation for viewport stability.
@@ -399,11 +384,7 @@ impl ScrollState {
     /// INV-SCROLL-PREPEND-2: Viewport stability - offset increased by delta.
     #[inline]
     pub fn prepend_content_width(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
         self.logical_offset.x += delta;
         self.content_extent.width += delta;
@@ -461,11 +442,7 @@ impl ScrollState {
     /// Viewport offset is compensated to maintain visual stability.
     #[inline]
     pub fn trim_content_top(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
 
         // Don't trim more than we have
@@ -495,11 +472,7 @@ impl ScrollState {
     /// Only clamps offset if viewport was viewing the trimmed region.
     #[inline]
     pub fn trim_content_bottom(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
 
         // Don't trim more than we have
@@ -525,11 +498,7 @@ impl ScrollState {
     /// INV-SCROLL-TRIM-2: Offset decreased by delta (clamped to 0).
     #[inline]
     pub fn trim_content_left(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0).min(self.content_extent.width);
         self.logical_offset.x = (self.logical_offset.x - delta).max(0.0);
         self.content_extent.width -= delta;
@@ -541,11 +510,7 @@ impl ScrollState {
     /// INV-SCROLL-TRIM-2: Offset unchanged unless clamped by new max.
     #[inline]
     pub fn trim_content_right(&mut self, delta: f32) {
-        debug_assert!(
-            delta >= 0.0,
-            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
-            delta
-        );
+        debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0).min(self.content_extent.width);
         self.content_extent.width -= delta;
         let max = self.max_scroll();
@@ -766,11 +731,7 @@ impl ScrollState {
     ///
     /// This completes the anchor lifecycle loop: create → resolve → jump → optionally retire.
     #[inline]
-    pub fn resolve_and_jump_anchor(
-        &mut self,
-        resolver: &dyn AnchorResolver,
-        clear_after: bool,
-    ) -> bool {
+    pub fn resolve_and_jump_anchor(&mut self, resolver: &dyn AnchorResolver, clear_after: bool) -> bool {
         // INV-ANCHOR-COMMIT-1: No anchor = no jump (handled by jump_to_anchor)
         if self.anchor.is_none() {
             return false;
@@ -903,8 +864,7 @@ impl ScrollState {
         let new_x = offset.x.clamp(0.0, max.x);
         let new_y = offset.y.clamp(0.0, max.y);
 
-        let changed = (self.logical_offset.x - new_x).abs() > 0.001
-            || (self.logical_offset.y - new_y).abs() > 0.001;
+        let changed = (self.logical_offset.x - new_x).abs() > 0.001 || (self.logical_offset.y - new_y).abs() > 0.001;
 
         if changed {
             self.logical_offset.x = new_x;
@@ -1033,8 +993,7 @@ impl ScrollState {
         // There is NO origin metadata (is_linked, from_link, source, token, etc.).
         // Resolution depends solely on anchor geometry + resolver layout data.
         debug_assert!(
-            std::mem::size_of::<ScrollAnchor>()
-                == std::mem::size_of::<AnchorId>() + 2 * std::mem::size_of::<Point>(),
+            std::mem::size_of::<ScrollAnchor>() == std::mem::size_of::<AnchorId>() + 2 * std::mem::size_of::<Point>(),
             "SPEC-HAL-133: ScrollAnchor must contain only target_id + two Points (no origin metadata)"
         );
 
@@ -1078,19 +1037,13 @@ impl ScrollState {
     #[inline]
     pub fn at_end(&self) -> (bool, bool) {
         let max = self.max_scroll();
-        (
-            self.logical_offset.x >= max.x,
-            self.logical_offset.y >= max.y,
-        )
+        (self.logical_offset.x >= max.x, self.logical_offset.y >= max.y)
     }
 
     /// Check if scrolling is needed (content exceeds viewport).
     #[inline]
     pub fn can_scroll(&self) -> (bool, bool) {
-        (
-            self.content_extent.width > self.viewport_extent.width,
-            self.content_extent.height > self.viewport_extent.height,
-        )
+        (self.content_extent.width > self.viewport_extent.width, self.content_extent.height > self.viewport_extent.height)
     }
 
     /// Get scroll fraction for scrollbar positioning.
@@ -1099,16 +1052,8 @@ impl ScrollState {
     #[inline]
     pub fn scroll_fraction(&self) -> (f32, f32) {
         let max = self.max_scroll();
-        let fx = if max.x > 0.0 {
-            self.logical_offset.x / max.x
-        } else {
-            0.0
-        };
-        let fy = if max.y > 0.0 {
-            self.logical_offset.y / max.y
-        } else {
-            0.0
-        };
+        let fx = if max.x > 0.0 { self.logical_offset.x / max.x } else { 0.0 };
+        let fy = if max.y > 0.0 { self.logical_offset.y / max.y } else { 0.0 };
         (fx, fy)
     }
 
@@ -1141,7 +1086,7 @@ impl ScrollState {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollViewportInfo {
     /// Viewport width available to content
-    pub viewport_width: f32,
+    pub viewport_width:  f32,
     /// Viewport height available to content
     pub viewport_height: f32,
     /// Current horizontal scroll offset
@@ -1151,12 +1096,7 @@ pub struct ScrollViewportInfo {
 }
 
 impl ScrollViewportInfo {
-    pub const fn new(
-        viewport_width: f32,
-        viewport_height: f32,
-        scroll_offset_x: f32,
-        scroll_offset_y: f32,
-    ) -> Self {
+    pub const fn new(viewport_width: f32, viewport_height: f32, scroll_offset_x: f32, scroll_offset_y: f32) -> Self {
         Self {
             viewport_width,
             viewport_height,
@@ -1168,7 +1108,7 @@ impl ScrollViewportInfo {
     /// Create from ScrollState
     pub fn from_scroll_state(state: &ScrollState) -> Self {
         Self {
-            viewport_width: state.viewport_extent.width,
+            viewport_width:  state.viewport_extent.width,
             viewport_height: state.viewport_extent.height,
             scroll_offset_x: state.logical_offset.x,
             scroll_offset_y: state.logical_offset.y,
@@ -1210,7 +1150,7 @@ pub enum GestureLifetime {
 /// Higher priority gesture preempts lower priority on same axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InputGesture {
-    pub source: GestureSource,
+    pub source:   GestureSource,
     pub lifetime: GestureLifetime,
 }
 
@@ -1243,14 +1183,14 @@ pub struct GestureState {
     /// Active gesture on horizontal axis
     pub horizontal: Option<InputGesture>,
     /// Active gesture on vertical axis
-    pub vertical: Option<InputGesture>,
+    pub vertical:   Option<InputGesture>,
 }
 
 impl GestureState {
     pub const fn new() -> Self {
         Self {
             horizontal: None,
-            vertical: None,
+            vertical:   None,
         }
     }
 
@@ -1260,12 +1200,7 @@ impl GestureState {
     ///
     /// Returns (accepted_horizontal, accepted_vertical) for explicit per-axis semantics.
     /// No silent partial acceptance: caller knows exactly which axes were accepted.
-    pub fn try_start(
-        &mut self,
-        gesture: InputGesture,
-        horizontal: bool,
-        vertical: bool,
-    ) -> (bool, bool) {
+    pub fn try_start(&mut self, gesture: InputGesture, horizontal: bool, vertical: bool) -> (bool, bool) {
         let mut accepted_h = false;
         let mut accepted_v = false;
 
@@ -1315,12 +1250,8 @@ impl GestureState {
     /// Returns (horizontal_allowed, vertical_allowed).
     pub fn allows_programmatic(&self) -> (bool, bool) {
         // Programmatic is allowed if no gesture is active, or if the active gesture is also Programmatic
-        let h = self
-            .horizontal
-            .map_or(true, |g| g.source == GestureSource::Programmatic);
-        let v = self
-            .vertical
-            .map_or(true, |g| g.source == GestureSource::Programmatic);
+        let h = self.horizontal.map_or(true, |g| g.source == GestureSource::Programmatic);
+        let v = self.vertical.map_or(true, |g| g.source == GestureSource::Programmatic);
         (h, v)
     }
 
@@ -1389,11 +1320,7 @@ mod tests {
         state.set_viewport_extent(Size::new(200.0, 300.0));
 
         // Set anchor (using Point for axis-agnostic offsets)
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 0.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
         state.set_anchor(anchor);
         assert!(state.anchor.is_some());
 
@@ -1458,7 +1385,7 @@ mod tests {
 
         // Start wheel gesture (vertical only)
         let wheel = InputGesture {
-            source: GestureSource::Wheel,
+            source:   GestureSource::Wheel,
             lifetime: GestureLifetime::Discrete,
         };
         // try_start returns (accepted_h, accepted_v)
@@ -1467,7 +1394,7 @@ mod tests {
 
         // Programmatic should fail (lower priority)
         let prog = InputGesture {
-            source: GestureSource::Programmatic,
+            source:   GestureSource::Programmatic,
             lifetime: GestureLifetime::Discrete,
         };
         assert_eq!(gs.try_start(prog, false, true), (false, false));
@@ -1475,7 +1402,7 @@ mod tests {
 
         // Thumb should succeed (higher priority)
         let thumb = InputGesture {
-            source: GestureSource::Thumb,
+            source:   GestureSource::Thumb,
             lifetime: GestureLifetime::Continuous,
         };
         assert_eq!(gs.try_start(thumb, false, true), (false, true));
@@ -1488,7 +1415,7 @@ mod tests {
         assert_eq!(gs.allows_programmatic(), (true, true));
 
         let wheel = InputGesture {
-            source: GestureSource::Wheel,
+            source:   GestureSource::Wheel,
             lifetime: GestureLifetime::Discrete,
         };
         gs.try_start(wheel, false, true);
@@ -1525,11 +1452,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         state.extend_content_height(500.0);
@@ -1592,11 +1515,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         state.prepend_content_height(500.0);
@@ -1709,11 +1628,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         state.trim_content_top(100.0);
@@ -1729,11 +1644,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(99),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 100.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(99), Point::new(0.0, 0.0), Point::new(0.0, 100.0));
         state.set_anchor(anchor);
 
         state.trim_content_bottom(200.0);
@@ -1772,11 +1683,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
         assert!(state.anchor.is_some());
 
@@ -1791,11 +1698,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         // INV-ANCHOR-INV-2: Predicate returns false → anchor preserved
@@ -1811,11 +1714,7 @@ mod tests {
         state.set_viewport_extent(Size::new(400.0, 200.0));
         state.set_offset_y(300.0);
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let offset_before = state.logical_offset;
@@ -1846,10 +1745,7 @@ mod tests {
             true
         });
 
-        assert!(
-            !predicate_called,
-            "Predicate should not be called when no anchor"
-        );
+        assert!(!predicate_called, "Predicate should not be called when no anchor");
         assert!(state.anchor.is_none());
         assert_eq!(state.logical_offset, offset_before);
         assert_eq!(state.content_extent, content_before);
@@ -1861,11 +1757,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 1000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         // First call clears
@@ -1887,11 +1779,7 @@ mod tests {
         state.set_offset_y(2000.0); // Viewing items 50-55
 
         // Anchor on item 30
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(30),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 0.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(30), Point::new(0.0, 0.0), Point::new(0.0, 0.0));
         state.set_anchor(anchor);
 
         // Trim top 20 items (items 0-19 removed)
@@ -1914,10 +1802,7 @@ mod tests {
 
         // Now anchor at item 30 is in trimmed range (30 < 40)
         state.invalidate_anchor_if(|a| a.target_id.0 < total_trimmed);
-        assert!(
-            state.anchor.is_none(),
-            "Anchor should be cleared when target is trimmed"
-        );
+        assert!(state.anchor.is_none(), "Anchor should be cleared when target is trimmed");
     }
 
     // =========================================================================
@@ -1927,7 +1812,7 @@ mod tests {
     /// Test resolver that tracks call count and returns a fixed position
     struct CountingResolver {
         call_count: std::cell::Cell<usize>,
-        result: Option<Point>,
+        result:     Option<Point>,
     }
 
     impl CountingResolver {
@@ -1960,11 +1845,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
@@ -1985,11 +1866,7 @@ mod tests {
         // INV-ANCHOR-RESOLVE-RO-2: Resolver not called when no anchor
         let result = state.resolve_anchor_position(&resolver);
 
-        assert_eq!(
-            resolver.calls(),
-            0,
-            "Resolver must not be called when no anchor"
-        );
+        assert_eq!(resolver.calls(), 0, "Resolver must not be called when no anchor");
         assert!(result.is_none());
     }
 
@@ -2002,11 +1879,7 @@ mod tests {
 
         let offset_before = state.logical_offset;
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
@@ -2014,10 +1887,7 @@ mod tests {
         // INV-ANCHOR-RESOLVE-RO-1: No offset mutation
         let _ = state.resolve_anchor_position(&resolver);
 
-        assert_eq!(
-            state.logical_offset, offset_before,
-            "Offset must not change"
-        );
+        assert_eq!(state.logical_offset, offset_before, "Offset must not change");
     }
 
     #[test]
@@ -2026,11 +1896,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(10.0, 20.0),
-            Point::new(30.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(10.0, 20.0), Point::new(30.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
@@ -2054,11 +1920,7 @@ mod tests {
         let content_before = state.content_extent;
         let viewport_before = state.viewport_extent;
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
@@ -2066,14 +1928,8 @@ mod tests {
         // INV-ANCHOR-RESOLVE-RO-1: No geometry mutation
         let _ = state.resolve_anchor_position(&resolver);
 
-        assert_eq!(
-            state.content_extent, content_before,
-            "Content extent must not change"
-        );
-        assert_eq!(
-            state.viewport_extent, viewport_before,
-            "Viewport extent must not change"
-        );
+        assert_eq!(state.content_extent, content_before, "Content extent must not change");
+        assert_eq!(state.viewport_extent, viewport_before, "Viewport extent must not change");
     }
 
     #[test]
@@ -2082,11 +1938,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         // Resolver returns None (target not found)
@@ -2096,10 +1948,7 @@ mod tests {
         let result = state.resolve_anchor_position(&resolver);
 
         assert!(result.is_none());
-        assert!(
-            state.anchor.is_some(),
-            "Anchor must not be invalidated on resolution failure"
-        );
+        assert!(state.anchor.is_some(), "Anchor must not be invalidated on resolution failure");
     }
 
     // =========================================================================
@@ -2113,11 +1962,7 @@ mod tests {
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
         // Anchor with viewport_offset = (0, 50) means target should appear 50px from top
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         // Resolver returns target at (0, 500)
@@ -2160,11 +2005,7 @@ mod tests {
         state.set_viewport_extent(Size::new(400.0, 200.0));
         state.set_offset_y(100.0);
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         // Resolver returns None (target not found)
@@ -2251,11 +2092,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(10.0, 20.0),
-            Point::new(30.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(10.0, 20.0), Point::new(30.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
@@ -2263,10 +2100,7 @@ mod tests {
         state.jump_to_anchor(&resolver);
 
         // INV-ANCHOR-JUMP-4: Anchor must still exist with same values
-        assert!(
-            state.anchor.is_some(),
-            "Anchor must be preserved after jump"
-        );
+        assert!(state.anchor.is_some(), "Anchor must be preserved after jump");
         let a = state.anchor.unwrap();
         assert_eq!(a.target_id, AnchorId::new(42));
         assert_eq!(a.target_offset, Point::new(10.0, 20.0));
@@ -2279,11 +2113,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
@@ -2304,11 +2134,7 @@ mod tests {
         let viewport_before = state.viewport_extent;
         let max_before = state.max_scroll();
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
@@ -2331,11 +2157,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
@@ -2344,10 +2166,7 @@ mod tests {
         let result = state.resolve_and_jump_anchor(&resolver, false);
 
         assert!(result, "Jump should succeed");
-        assert!(
-            state.anchor.is_some(),
-            "Anchor must be preserved when clear_after = false"
-        );
+        assert!(state.anchor.is_some(), "Anchor must be preserved when clear_after = false");
         assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42));
     }
 
@@ -2357,11 +2176,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
@@ -2370,10 +2185,7 @@ mod tests {
         let result = state.resolve_and_jump_anchor(&resolver, true);
 
         assert!(result, "Jump should succeed");
-        assert!(
-            state.anchor.is_none(),
-            "Anchor must be cleared when clear_after = true"
-        );
+        assert!(state.anchor.is_none(), "Anchor must be cleared when clear_after = true");
     }
 
     #[test]
@@ -2383,11 +2195,7 @@ mod tests {
         state.set_viewport_extent(Size::new(400.0, 200.0));
         state.set_offset_y(100.0);
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let offset_before = state.logical_offset.y;
@@ -2399,14 +2207,8 @@ mod tests {
         let result = state.resolve_and_jump_anchor(&resolver, true);
 
         assert!(!result, "Jump should fail when resolver returns None");
-        assert!(
-            state.anchor.is_some(),
-            "Anchor must be preserved on resolver failure"
-        );
-        assert_eq!(
-            state.logical_offset.y, offset_before,
-            "Offset must not change on failure"
-        );
+        assert!(state.anchor.is_some(), "Anchor must be preserved on resolver failure");
+        assert_eq!(state.logical_offset.y, offset_before, "Offset must not change on failure");
     }
 
     #[test]
@@ -2425,15 +2227,8 @@ mod tests {
         let result = state.resolve_and_jump_anchor(&resolver, true);
 
         assert!(!result, "Should return false when no anchor");
-        assert_eq!(
-            state.logical_offset.y, offset_before,
-            "Offset must not change"
-        );
-        assert_eq!(
-            resolver.calls(),
-            0,
-            "Resolver must not be called when no anchor"
-        );
+        assert_eq!(state.logical_offset.y, offset_before, "Offset must not change");
+        assert_eq!(resolver.calls(), 0, "Resolver must not be called when no anchor");
     }
 
     #[test]
@@ -2442,11 +2237,7 @@ mod tests {
         state.set_content_extent(Size::new(400.0, 2000.0));
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
@@ -2464,11 +2255,7 @@ mod tests {
         state.set_viewport_extent(Size::new(400.0, 200.0));
 
         // Anchor with viewport_offset = (0, 50) means target should appear 50px from top
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, 50.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 0.0), Point::new(0.0, 50.0));
         state.set_anchor(anchor);
 
         // Resolver returns target at (0, 500)

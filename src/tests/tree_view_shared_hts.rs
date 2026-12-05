@@ -2,37 +2,36 @@
 // INV-337-O1: one substrate instance per topology — handle identity holds
 // through both constructors, and mutations are visible through every path.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::engines::hierarchical::{
-    HierarchicalTabularSubstrate, HtsOwnership, NodeMeta, SharedHts,
+use crate::{
+    engines::hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, NodeMeta, SharedHts},
+    widgets::tree_view::TreeView,
 };
-use crate::widgets::tree_view::TreeView;
 
 /// Three root nodes, no children.
 fn three_roots() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
-            node_id: 10,
+            node_id:      10,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "Root A".to_string(),
+            label:        "Root A".to_string(),
         },
         NodeMeta {
-            node_id: 20,
+            node_id:      20,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "Root B".to_string(),
+            label:        "Root B".to_string(),
         },
         NodeMeta {
-            node_id: 30,
+            node_id:      30,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "Root C".to_string(),
+            label:        "Root C".to_string(),
         },
     ]
 }

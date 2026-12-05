@@ -4,19 +4,19 @@ use std::{fmt, ops::Range, sync::Arc};
 /// Explicit preparation bounds, independent of any application's inference limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MarkdownLimits {
-    pub max_source_bytes: usize,
+    pub max_source_bytes:  usize,
     pub max_reading_bytes: usize,
-    pub max_nodes: usize,
-    pub max_depth: usize,
+    pub max_nodes:         usize,
+    pub max_depth:         usize,
     pub max_table_columns: usize,
 }
 impl Default for MarkdownLimits {
     fn default() -> Self {
         Self {
-            max_source_bytes: 262144,
+            max_source_bytes:  262144,
             max_reading_bytes: 1048576,
-            max_nodes: 32768,
-            max_depth: 64,
+            max_nodes:         32768,
+            max_depth:         64,
             max_table_columns: 64,
         }
     }
@@ -33,8 +33,8 @@ pub enum MarkdownLimitKind {
 pub enum MarkdownPrepareError {
     InvalidLimits,
     LimitExceeded {
-        kind: MarkdownLimitKind,
-        limit: usize,
+        kind:     MarkdownLimitKind,
+        limit:    usize,
         observed: usize,
     },
     InvalidSourceRange,
@@ -50,10 +50,10 @@ impl std::error::Error for MarkdownPrepareError {}
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(super) struct InlineStyle {
-    pub bold: bool,
+    pub bold:   bool,
     pub italic: bool,
     pub strike: bool,
-    pub code: bool,
+    pub code:   bool,
 }
 #[derive(Clone)]
 pub(super) struct InlineSpan {
@@ -68,29 +68,24 @@ pub(super) enum CellAlign {
 }
 #[derive(Clone)]
 pub(super) struct Cell {
-    pub range: Range<usize>,
-    pub spans: Vec<InlineSpan>,
+    pub range:  Range<usize>,
+    pub spans:  Vec<InlineSpan>,
     pub header: bool,
 }
 pub(super) enum BlockKind {
-    Text {
-        heading: u8,
-    },
+    Text { heading: u8 },
     Code,
-    Table {
-        rows: Vec<Vec<Cell>>,
-        align: Vec<CellAlign>,
-    },
+    Table { rows: Vec<Vec<Cell>>, align: Vec<CellAlign> },
     Rule,
 }
 pub(super) struct Block {
-    pub range: Range<usize>,
-    pub spans: Vec<InlineSpan>,
-    pub kind: BlockKind,
-    pub list_depth: usize,
+    pub range:       Range<usize>,
+    pub spans:       Vec<InlineSpan>,
+    pub kind:        BlockKind,
+    pub list_depth:  usize,
     pub quote_depth: usize,
-    pub prefix: Option<Range<usize>>,
-    pub task: Option<(Range<usize>, bool)>,
+    pub prefix:      Option<Range<usize>>,
+    pub task:        Option<(Range<usize>, bool)>,
 }
 enum Kind {
     Root,
@@ -99,13 +94,7 @@ enum Kind {
     Quote,
     List(Option<u64>),
     Item,
-    CodeBlock(
-        #[allow(
-            dead_code,
-            reason = "Retained inert code-fence metadata; HAL-390 does not enable syntax highlighting"
-        )]
-        String,
-    ),
+    CodeBlock(#[allow(dead_code, reason = "Retained inert code-fence metadata; HAL-390 does not enable syntax highlighting")] String),
     HtmlBlock,
     Table(Vec<CellAlign>),
     Row(bool),
@@ -114,28 +103,16 @@ enum Kind {
     Strong,
     Strike,
     Link {
-        #[allow(
-            dead_code,
-            reason = "Retained inert parser metadata under HAL-390 14.3"
-        )]
+        #[allow(dead_code, reason = "Retained inert parser metadata under HAL-390 14.3")]
         destination: String,
-        #[allow(
-            dead_code,
-            reason = "Retained inert parser metadata under HAL-390 14.3"
-        )]
-        title: String,
+        #[allow(dead_code, reason = "Retained inert parser metadata under HAL-390 14.3")]
+        title:       String,
     },
     Image {
-        #[allow(
-            dead_code,
-            reason = "Retained inert parser metadata under HAL-390 14.3"
-        )]
+        #[allow(dead_code, reason = "Retained inert parser metadata under HAL-390 14.3")]
         destination: String,
-        #[allow(
-            dead_code,
-            reason = "Retained inert parser metadata under HAL-390 14.3"
-        )]
-        title: String,
+        #[allow(dead_code, reason = "Retained inert parser metadata under HAL-390 14.3")]
+        title:       String,
     },
     Text(String),
     Code(String),
@@ -146,42 +123,31 @@ enum Kind {
     Rule,
 }
 struct Node {
-    kind: Kind,
-    source: Range<usize>,
+    kind:     Kind,
+    source:   Range<usize>,
     children: Vec<usize>,
 }
 enum Origin {
     Parser(Range<usize>),
-    Structural(
-        #[allow(dead_code, reason = "HAL-390 14.3 requires structural node provenance")] usize,
-    ),
+    Structural(#[allow(dead_code, reason = "HAL-390 14.3 requires structural node provenance")] usize),
 }
 struct Segment {
-    #[allow(
-        dead_code,
-        reason = "HAL-390 14.3 requires complete reading-to-source provenance"
-    )]
+    #[allow(dead_code, reason = "HAL-390 14.3 requires complete reading-to-source provenance")]
     reading: Range<usize>,
-    #[allow(
-        dead_code,
-        reason = "HAL-390 14.3 requires complete reading-to-source provenance"
-    )]
-    origin: Origin,
-    #[allow(
-        dead_code,
-        reason = "HAL-390 14.3 requires complete reading-to-source provenance"
-    )]
-    exact: bool,
+    #[allow(dead_code, reason = "HAL-390 14.3 requires complete reading-to-source provenance")]
+    origin:  Origin,
+    #[allow(dead_code, reason = "HAL-390 14.3 requires complete reading-to-source provenance")]
+    exact:   bool,
 }
 
 /// One exact source revision. Debug deliberately omits all document content.
 pub struct MarkdownDocument {
-    source: Arc<str>,
-    reading: String,
-    nodes: Vec<Node>,
-    segments: Vec<Segment>,
+    source:            Arc<str>,
+    reading:           String,
+    nodes:             Vec<Node>,
+    segments:          Vec<Segment>,
     pub(super) blocks: Vec<Block>,
-    code: Vec<String>,
+    code:              Vec<String>,
 }
 impl fmt::Debug for MarkdownDocument {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -195,20 +161,12 @@ impl fmt::Debug for MarkdownDocument {
 }
 struct Budget {
     limits: MarkdownLimits,
-    nodes: usize,
+    nodes:  usize,
 }
 impl Budget {
-    fn check(
-        kind: MarkdownLimitKind,
-        limit: usize,
-        observed: usize,
-    ) -> Result<(), MarkdownPrepareError> {
+    fn check(kind: MarkdownLimitKind, limit: usize, observed: usize) -> Result<(), MarkdownPrepareError> {
         if observed > limit {
-            Err(MarkdownPrepareError::LimitExceeded {
-                kind,
-                limit,
-                observed,
-            })
+            Err(MarkdownPrepareError::LimitExceeded { kind, limit, observed })
         } else {
             Ok(())
         }
@@ -221,17 +179,10 @@ impl Budget {
     }
 }
 impl MarkdownDocument {
-    pub fn parse(
-        source: Arc<str>,
-        limits: MarkdownLimits,
-    ) -> Result<Arc<Self>, MarkdownPrepareError> {
+    pub fn parse(source: Arc<str>, limits: MarkdownLimits) -> Result<Arc<Self>, MarkdownPrepareError> {
         Self::parse_with_cancel(source, limits, || false)
     }
-    pub fn parse_with_cancel(
-        source: Arc<str>,
-        limits: MarkdownLimits,
-        mut canceled: impl FnMut() -> bool,
-    ) -> Result<Arc<Self>, MarkdownPrepareError> {
+    pub fn parse_with_cancel(source: Arc<str>, limits: MarkdownLimits, mut canceled: impl FnMut() -> bool) -> Result<Arc<Self>, MarkdownPrepareError> {
         if [
             limits.max_source_bytes,
             limits.max_reading_bytes,
@@ -243,16 +194,11 @@ impl MarkdownDocument {
         {
             return Err(MarkdownPrepareError::InvalidLimits);
         }
-        Budget::check(
-            MarkdownLimitKind::SourceBytes,
-            limits.max_source_bytes,
-            source.len(),
-        )?;
+        Budget::check(MarkdownLimitKind::SourceBytes, limits.max_source_bytes, source.len())?;
         if canceled() {
             return Err(MarkdownPrepareError::Canceled);
         }
-        let options =
-            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+        let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
         let parser = Parser::new_ext(&source, options);
         if canceled() {
             return Err(MarkdownPrepareError::Canceled);
@@ -260,8 +206,8 @@ impl MarkdownDocument {
         let mut budget = Budget { limits, nodes: 0 };
         budget.node()?;
         let mut nodes = vec![Node {
-            kind: Kind::Root,
-            source: 0..source.len(),
+            kind:     Kind::Root,
+            source:   0..source.len(),
             children: Vec::new(),
         }];
         let mut stack = vec![0];
@@ -297,11 +243,7 @@ impl MarkdownDocument {
                     }),
                     Tag::HtmlBlock => Kind::HtmlBlock,
                     Tag::Table(align) => {
-                        Budget::check(
-                            MarkdownLimitKind::TableColumns,
-                            limits.max_table_columns,
-                            align.len(),
-                        )?;
+                        Budget::check(MarkdownLimitKind::TableColumns, limits.max_table_columns, align.len())?;
                         Kind::Table(
                             align
                                 .into_iter()
@@ -316,27 +258,19 @@ impl MarkdownDocument {
                     Tag::TableHead => Kind::Row(true),
                     Tag::TableRow => Kind::Row(false),
                     Tag::TableCell => {
-                        Budget::check(
-                            MarkdownLimitKind::TableColumns,
-                            limits.max_table_columns,
-                            nodes[parent].children.len().saturating_add(1),
-                        )?;
+                        Budget::check(MarkdownLimitKind::TableColumns, limits.max_table_columns, nodes[parent].children.len().saturating_add(1))?;
                         Kind::Cell
                     }
                     Tag::Emphasis => Kind::Emphasis,
                     Tag::Strong => Kind::Strong,
                     Tag::Strikethrough => Kind::Strike,
-                    Tag::Link {
-                        dest_url, title, ..
-                    } => Kind::Link {
+                    Tag::Link { dest_url, title, .. } => Kind::Link {
                         destination: dest_url.into_string(),
-                        title: title.into_string(),
+                        title:       title.into_string(),
                     },
-                    Tag::Image {
-                        dest_url, title, ..
-                    } => Kind::Image {
+                    Tag::Image { dest_url, title, .. } => Kind::Image {
                         destination: dest_url.into_string(),
-                        title: title.into_string(),
+                        title:       title.into_string(),
                     },
                     _ => return Err(MarkdownPrepareError::UnsupportedEvent),
                 },
@@ -422,22 +356,9 @@ impl MarkdownDocument {
         self.code.get(ordinal).map(String::as_str)
     }
 
-    fn append(
-        &mut self,
-        value: &str,
-        origin: Origin,
-        budget: &mut Budget,
-    ) -> Result<Range<usize>, MarkdownPrepareError> {
-        let end = self
-            .reading
-            .len()
-            .checked_add(value.len())
-            .unwrap_or(usize::MAX);
-        Budget::check(
-            MarkdownLimitKind::ReadingBytes,
-            budget.limits.max_reading_bytes,
-            end,
-        )?;
+    fn append(&mut self, value: &str, origin: Origin, budget: &mut Budget) -> Result<Range<usize>, MarkdownPrepareError> {
+        let end = self.reading.len().checked_add(value.len()).unwrap_or(usize::MAX);
+        Budget::check(MarkdownLimitKind::ReadingBytes, budget.limits.max_reading_bytes, end)?;
         let range = self.reading.len()..end;
         if !value.is_empty() {
             budget.node()?;
@@ -459,8 +380,7 @@ impl MarkdownDocument {
         root: usize,
         budget: &mut Budget,
         canceled: &mut impl FnMut() -> bool,
-    ) -> Result<(Range<usize>, Vec<InlineSpan>, Option<(Range<usize>, bool)>), MarkdownPrepareError>
-    {
+    ) -> Result<(Range<usize>, Vec<InlineSpan>, Option<(Range<usize>, bool)>), MarkdownPrepareError> {
         enum Action {
             Node(usize, InlineStyle),
             CloseImage(usize, InlineStyle),
@@ -517,11 +437,7 @@ impl MarkdownDocument {
                 _ => None,
             };
             if let Some((value, structural)) = value {
-                let origin = if structural {
-                    Origin::Structural(id)
-                } else {
-                    Origin::Parser(self.nodes[id].source.clone())
-                };
+                let origin = if structural { Origin::Structural(id) } else { Origin::Parser(self.nodes[id].source.clone()) };
                 let range = self.append(&value, origin, budget)?;
                 if let Kind::Task(checked) = self.nodes[id].kind {
                     task = Some((range.clone(), checked));
@@ -540,15 +456,11 @@ impl MarkdownDocument {
         }
         Ok((start..self.reading.len(), spans, task))
     }
-    fn project(
-        &mut self,
-        budget: &mut Budget,
-        canceled: &mut impl FnMut() -> bool,
-    ) -> Result<(), MarkdownPrepareError> {
+    fn project(&mut self, budget: &mut Budget, canceled: &mut impl FnMut() -> bool) -> Result<(), MarkdownPrepareError> {
         #[derive(Clone, Default)]
         struct Context {
-            list: usize,
-            quote: usize,
+            list:   usize,
+            quote:  usize,
             prefix: Option<Range<usize>>,
         }
         enum Work {
@@ -599,19 +511,18 @@ impl MarkdownDocument {
                         context.quote += 1;
                     }
                     if matches!(self.nodes[id].kind, Kind::Item)
-                        && (self.nodes[id].children.is_empty()
-                            || matches!(self.nodes[self.nodes[id].children[0]].kind, Kind::List(_)))
+                        && (self.nodes[id].children.is_empty() || matches!(self.nodes[self.nodes[id].children[0]].kind, Kind::List(_)))
                     {
                         budget.node()?;
                         let offset = self.reading.len();
                         self.blocks.push(Block {
-                            range: offset..offset,
-                            spans: Vec::new(),
-                            kind: BlockKind::Text { heading: 0 },
-                            list_depth: context.list,
+                            range:       offset..offset,
+                            spans:       Vec::new(),
+                            kind:        BlockKind::Text { heading: 0 },
+                            list_depth:  context.list,
                             quote_depth: context.quote,
-                            prefix: context.prefix.take(),
-                            task: None,
+                            prefix:      context.prefix.take(),
+                            task:        None,
                         });
                     }
                     let mut actions = Vec::new();
@@ -638,11 +549,7 @@ impl MarkdownDocument {
                             actions.push(Work::Separate(id, "\n"));
                         }
                         let marker = if let Some(n) = start {
-                            format!(
-                                "{}. ",
-                                n.checked_add(index as u64)
-                                    .ok_or(MarkdownPrepareError::InvalidSourceRange)?
-                            )
+                            format!("{}. ", n.checked_add(index as u64).ok_or(MarkdownPrepareError::InvalidSourceRange)?)
                         } else {
                             "- ".into()
                         };
@@ -671,48 +578,39 @@ impl MarkdownDocument {
                             }
                             let (range, spans, _) = self.inline(cell_id, budget, canceled)?;
                             budget.node()?;
-                            cells.push(Cell {
-                                range,
-                                spans,
-                                header,
-                            });
+                            cells.push(Cell { range, spans, header });
                         }
                         budget.node()?;
                         rows.push(cells);
                     }
                     budget.node()?;
                     self.blocks.push(Block {
-                        range: start..self.reading.len(),
-                        spans: Vec::new(),
-                        kind: BlockKind::Table { rows, align },
-                        list_depth: context.list,
+                        range:       start..self.reading.len(),
+                        spans:       Vec::new(),
+                        kind:        BlockKind::Table { rows, align },
+                        list_depth:  context.list,
                         quote_depth: context.quote,
-                        prefix: context.prefix,
-                        task: None,
+                        prefix:      context.prefix,
+                        task:        None,
                     });
                 }
                 Kind::Rule => {
                     budget.node()?;
                     let offset = self.reading.len();
                     self.blocks.push(Block {
-                        range: offset..offset,
-                        spans: Vec::new(),
-                        kind: BlockKind::Rule,
-                        list_depth: context.list,
+                        range:       offset..offset,
+                        spans:       Vec::new(),
+                        kind:        BlockKind::Rule,
+                        list_depth:  context.list,
                         quote_depth: context.quote,
-                        prefix: context.prefix,
-                        task: None,
+                        prefix:      context.prefix,
+                        task:        None,
                     });
                 }
                 Kind::Paragraph | Kind::Heading(_) | Kind::CodeBlock(_) | Kind::HtmlBlock => {
-                    let heading = if let Kind::Heading(h) = self.nodes[id].kind {
-                        h
-                    } else {
-                        0
-                    };
+                    let heading = if let Kind::Heading(h) = self.nodes[id].kind { h } else { 0 };
                     let code = matches!(self.nodes[id].kind, Kind::CodeBlock(_));
-                    let (range, mut spans, task) = if matches!(self.nodes[id].kind, Kind::HtmlBlock)
-                    {
+                    let (range, mut spans, task) = if matches!(self.nodes[id].kind, Kind::HtmlBlock) {
                         // HTML event chunks can omit the CR of CRLF. Literal
                         // HTML uses the complete parser block source range, not
                         // concatenated normalized chunks or an HTML renderer.
@@ -745,11 +643,7 @@ impl MarkdownDocument {
                     self.blocks.push(Block {
                         range,
                         spans,
-                        kind: if code {
-                            BlockKind::Code
-                        } else {
-                            BlockKind::Text { heading }
-                        },
+                        kind: if code { BlockKind::Code } else { BlockKind::Text { heading } },
                         list_depth: context.list,
                         quote_depth: context.quote,
                         prefix: context.prefix,
@@ -784,11 +678,7 @@ mod provenance_tests {
     use super::*;
     #[test]
     fn markdown_provenance_uses_whole_decoded_ranges_and_structural_origins() {
-        let doc = MarkdownDocument::parse(
-            "A &amp; \\* `two\nwords`\n\n![alt](file:inert)".into(),
-            MarkdownLimits::default(),
-        )
-        .unwrap();
+        let doc = MarkdownDocument::parse("A &amp; \\* `two\nwords`\n\n![alt](file:inert)".into(), MarkdownLimits::default()).unwrap();
         let mut end = 0;
         let mut decoded = false;
         let mut structural = false;
@@ -799,10 +689,7 @@ mod provenance_tests {
                 Origin::Parser(r) => {
                     assert!(doc.source.get(r.clone()).is_some());
                     if segment.exact {
-                        assert_eq!(
-                            doc.source[r.clone()].as_bytes(),
-                            doc.reading[segment.reading.clone()].as_bytes()
-                        );
+                        assert_eq!(doc.source[r.clone()].as_bytes(), doc.reading[segment.reading.clone()].as_bytes());
                     } else {
                         decoded = true;
                     }
@@ -816,6 +703,10 @@ mod provenance_tests {
         }
         assert_eq!(end, doc.reading.len());
         assert!(decoded && structural);
-        assert!(doc.nodes.iter().any(|node|matches!(&node.kind,Kind::Image {destination,title} if destination=="file:inert" && title.is_empty())));
+        assert!(
+            doc.nodes
+                .iter()
+                .any(|node| matches!(&node.kind,Kind::Image {destination,title} if destination=="file:inert" && title.is_empty()))
+        );
     }
 }

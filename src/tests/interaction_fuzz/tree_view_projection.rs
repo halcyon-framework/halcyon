@@ -1,17 +1,20 @@
 //! SPEC-HAL-346 deterministic TreeView projection fixture.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use crate::core::math::RectF;
-use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
-use crate::engines::hierarchical::NodeMeta;
-use crate::widgets::tabular_view::{Column, ColumnId, ColumnModel, ColumnScrollDomain};
-use crate::widgets::tree_view::{
-    TreeView, TreeViewBody, TreeViewColumnProbeEntry, TreeViewDisclosureHitZoneProbeEntry,
-    TreeViewIndentationGeometryProbeEntry, TreeViewRealizedRowProbeEntry,
-    TreeViewStructuralProbeEntry, TreeViewVisibleProjectionProbeEntry,
+use crate::{
+    core::math::RectF,
+    engines::{
+        cell_source::{Cell, CellSource, PropertyValue},
+        hierarchical::NodeMeta,
+    },
+    widgets::{
+        tabular_view::{Column, ColumnId, ColumnModel, ColumnScrollDomain},
+        tree_view::{
+            TreeView, TreeViewBody, TreeViewColumnProbeEntry, TreeViewDisclosureHitZoneProbeEntry, TreeViewIndentationGeometryProbeEntry,
+            TreeViewRealizedRowProbeEntry, TreeViewStructuralProbeEntry, TreeViewVisibleProjectionProbeEntry,
+        },
+    },
 };
 
 pub const TREE_VIEW_PROJECTION_WINDOW_WIDTH: f32 = 640.0;
@@ -25,32 +28,32 @@ const TREE_VIEW_PROJECTION_ROW_HEIGHT: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeViewProjectionFixtureColumns {
-    pub tree: ColumnId,
-    pub value: ColumnId,
+    pub tree:   ColumnId,
+    pub value:  ColumnId,
     pub status: ColumnId,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct TreeViewProjectionProbeSnapshot {
-    pub structure: TreeViewStructuralProbeEntry,
-    pub columns: Vec<TreeViewColumnProbeEntry>,
-    pub realized_rows: Vec<TreeViewRealizedRowProbeEntry>,
-    pub visible_projection: Vec<TreeViewVisibleProjectionProbeEntry>,
+    pub structure:            TreeViewStructuralProbeEntry,
+    pub columns:              Vec<TreeViewColumnProbeEntry>,
+    pub realized_rows:        Vec<TreeViewRealizedRowProbeEntry>,
+    pub visible_projection:   Vec<TreeViewVisibleProjectionProbeEntry>,
     pub disclosure_hit_zones: Vec<TreeViewDisclosureHitZoneProbeEntry>,
     pub indentation_geometry: Vec<TreeViewIndentationGeometryProbeEntry>,
 }
 
 pub(crate) struct TreeViewProjectionFixture {
-    pub tree_view: TreeView,
-    pub body: TreeViewBody,
-    pub columns: TreeViewProjectionFixtureColumns,
-    pub window_width: f32,
+    pub tree_view:     TreeView,
+    pub body:          TreeViewBody,
+    pub columns:       TreeViewProjectionFixtureColumns,
+    pub window_width:  f32,
     pub window_height: f32,
 }
 
 #[derive(Debug, Clone)]
 struct TreeViewProjectionFixtureSource {
-    cells: HashMap<(u64, ColumnId), Cell>,
+    cells:    HashMap<(u64, ColumnId), Cell>,
     revision: u64,
 }
 
@@ -64,14 +67,8 @@ impl TreeViewProjectionFixtureSource {
             (40, "lib.rs", "dirty"),
             (50, "tests", "queued"),
         ] {
-            cells.insert(
-                (node_id, columns.value),
-                Cell::read_only(PropertyValue::String(value.to_string())),
-            );
-            cells.insert(
-                (node_id, columns.status),
-                Cell::read_only(PropertyValue::String(status.to_string())),
-            );
+            cells.insert((node_id, columns.value), Cell::read_only(PropertyValue::String(value.to_string())));
+            cells.insert((node_id, columns.status), Cell::read_only(PropertyValue::String(status.to_string())));
         }
         Self { cells, revision: 1 }
     }
@@ -99,51 +96,50 @@ impl CellSource for TreeViewProjectionFixtureSource {
 fn tree_view_projection_nodes() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
-            node_id: 10,
+            node_id:      10,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: true,
-            label: "Project".to_string(),
+            label:        "Project".to_string(),
         },
         NodeMeta {
-            node_id: 20,
+            node_id:      20,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: true,
-            label: "src".to_string(),
+            label:        "src".to_string(),
         },
         NodeMeta {
-            node_id: 30,
+            node_id:      30,
             parent_index: Some(1),
-            depth: 2,
+            depth:        2,
             has_children: false,
-            label: "main.rs".to_string(),
+            label:        "main.rs".to_string(),
         },
         NodeMeta {
-            node_id: 40,
+            node_id:      40,
             parent_index: Some(1),
-            depth: 2,
+            depth:        2,
             has_children: false,
-            label: "lib.rs".to_string(),
+            label:        "lib.rs".to_string(),
         },
         NodeMeta {
-            node_id: 50,
+            node_id:      50,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: false,
-            label: "tests".to_string(),
+            label:        "tests".to_string(),
         },
     ]
 }
 
 pub(crate) fn tree_view_projection_fixture() -> TreeViewProjectionFixture {
-    let tree_column = Column::new(TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH)
-        .with_scroll_domain(ColumnScrollDomain::PinnedLeft);
+    let tree_column = Column::new(TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH).with_scroll_domain(ColumnScrollDomain::PinnedLeft);
     let value_column = Column::new(TREE_VIEW_PROJECTION_VALUE_COLUMN_WIDTH);
     let status_column = Column::new(TREE_VIEW_PROJECTION_STATUS_COLUMN_WIDTH);
     let columns = TreeViewProjectionFixtureColumns {
-        tree: tree_column.id,
-        value: value_column.id,
+        tree:   tree_column.id,
+        value:  value_column.id,
         status: status_column.id,
     };
 
@@ -152,8 +148,7 @@ pub(crate) fn tree_view_projection_fixture() -> TreeViewProjectionFixture {
     model.push(value_column);
     model.push(status_column);
 
-    let source: Rc<RefCell<dyn CellSource>> =
-        Rc::new(RefCell::new(TreeViewProjectionFixtureSource::new(columns)));
+    let source: Rc<RefCell<dyn CellSource>> = Rc::new(RefCell::new(TreeViewProjectionFixtureSource::new(columns)));
 
     let mut tree_view = TreeView::new();
     tree_view.set_tree_data(tree_view_projection_nodes());
@@ -177,14 +172,18 @@ pub(crate) fn tree_view_projection_fixture() -> TreeViewProjectionFixture {
 }
 
 pub(crate) fn laid_out_tree_view_projection_probe_snapshot() -> TreeViewProjectionProbeSnapshot {
-    use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-    use crate::core::layout::Constraints;
-    use crate::core::math::Size;
-    use crate::core::rect_authority::LayoutAuthorityGuard;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::widgets::scroll_area::ScrollArea;
+    use crate::{
+        core::{
+            app::{layout_tree, test_begin_frame_layout_tracking},
+            layout::Constraints,
+            math::Size,
+            rect_authority::LayoutAuthorityGuard,
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::scroll_area::ScrollArea,
+    };
 
     let _guard = LayoutAuthorityGuard::enter();
     let mut fixture = tree_view_projection_fixture();
@@ -213,35 +212,20 @@ pub(crate) fn laid_out_tree_view_projection_probe_snapshot() -> TreeViewProjecti
     layout_tree(
         &mut tree,
         root,
-        Constraints::tight(Size::new(
-            TREE_VIEW_PROJECTION_WINDOW_WIDTH,
-            TREE_VIEW_PROJECTION_WINDOW_HEIGHT,
-        )),
+        Constraints::tight(Size::new(TREE_VIEW_PROJECTION_WINDOW_WIDTH, TREE_VIEW_PROJECTION_WINDOW_HEIGHT)),
         &theme,
         &mut text_engine,
         None,
     );
 
-    let tree_view = tree
-        .node(root)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<TreeView>()
-        .unwrap();
-    let body = tree
-        .node(body_id)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<TreeViewBody>()
-        .unwrap();
+    let tree_view = tree.node(root).unwrap().widget.as_any().downcast_ref::<TreeView>().unwrap();
+    let body = tree.node(body_id).unwrap().widget.as_any().downcast_ref::<TreeViewBody>().unwrap();
 
     TreeViewProjectionProbeSnapshot {
-        structure: tree_view.test_structural_probe_entry(),
-        columns: tree_view.test_column_probe_entries(),
-        realized_rows: body.test_realized_row_probe_entries(),
-        visible_projection: body.test_visible_projection_probe_entries(),
+        structure:            tree_view.test_structural_probe_entry(),
+        columns:              tree_view.test_column_probe_entries(),
+        realized_rows:        body.test_realized_row_probe_entries(),
+        visible_projection:   body.test_visible_projection_probe_entries(),
         disclosure_hit_zones: body.test_disclosure_hit_zone_probe_entries(),
         indentation_geometry: body.test_indentation_geometry_probe_entries(),
     }
@@ -251,58 +235,25 @@ pub(crate) fn laid_out_tree_view_projection_probe_snapshot() -> TreeViewProjecti
 fn tree_view_basic_projection_probe_exposes_tabular_and_hierarchy_state() {
     let snapshot = laid_out_tree_view_projection_probe_snapshot();
 
-    assert_eq!(
-        snapshot.structure.root_rect,
-        RectF::new(
-            0.0,
-            0.0,
-            TREE_VIEW_PROJECTION_WINDOW_WIDTH,
-            TREE_VIEW_PROJECTION_WINDOW_HEIGHT
-        )
-    );
+    assert_eq!(snapshot.structure.root_rect, RectF::new(0.0, 0.0, TREE_VIEW_PROJECTION_WINDOW_WIDTH, TREE_VIEW_PROJECTION_WINDOW_HEIGHT));
     assert_eq!(snapshot.structure.header_rect.height, 24.0);
-    assert_eq!(
-        snapshot.structure.body_rect.height,
-        TREE_VIEW_PROJECTION_WINDOW_HEIGHT - 24.0 - TREE_VIEW_PROJECTION_FOOTER_HEIGHT
-    );
+    assert_eq!(snapshot.structure.body_rect.height, TREE_VIEW_PROJECTION_WINDOW_HEIGHT - 24.0 - TREE_VIEW_PROJECTION_FOOTER_HEIGHT);
     assert_eq!(snapshot.structure.footer_rect.height, 24.0);
     assert_eq!(snapshot.structure.resize_state, "idle");
 
     assert_eq!(snapshot.columns.len(), 3);
     assert_eq!(snapshot.columns[0].display_index, 0);
-    assert_eq!(
-        snapshot.columns[0].scroll_domain,
-        ColumnScrollDomain::PinnedLeft
-    );
+    assert_eq!(snapshot.columns[0].scroll_domain, ColumnScrollDomain::PinnedLeft);
     assert!(snapshot.columns.iter().all(|column| column.visible));
-    assert!(
-        snapshot
-            .columns
-            .iter()
-            .all(|column| column.resolved_width.is_some())
-    );
+    assert!(snapshot.columns.iter().all(|column| column.resolved_width.is_some()));
 
     assert_eq!(snapshot.realized_rows.len(), 5);
-    assert_eq!(
-        snapshot
-            .visible_projection
-            .iter()
-            .map(|row| row.node_id)
-            .collect::<Vec<_>>(),
-        vec![10, 20, 30, 40, 50]
-    );
+    assert_eq!(snapshot.visible_projection.iter().map(|row| row.node_id).collect::<Vec<_>>(), vec![10, 20, 30, 40, 50]);
     assert_eq!(snapshot.visible_projection[2].depth, 2);
     assert_eq!(snapshot.visible_projection[2].label, "main.rs");
 
     assert_eq!(snapshot.structure.expanded_node_ids, vec![10, 20]);
-    assert_eq!(
-        snapshot
-            .disclosure_hit_zones
-            .iter()
-            .map(|zone| zone.node_id)
-            .collect::<Vec<_>>(),
-        vec![10, 20]
-    );
+    assert_eq!(snapshot.disclosure_hit_zones.iter().map(|zone| zone.node_id).collect::<Vec<_>>(), vec![10, 20]);
 
     let grandchild_indent = snapshot
         .indentation_geometry

@@ -11,11 +11,14 @@
 // NOTE: Full integration testing of anchor resolution requires the render loop
 // to trigger layout. These tests verify the contract and math without that.
 
-use halcyon::core::math::Point;
-use halcyon::core::scroll_state::{AnchorId, ScrollAnchor};
-use halcyon::core::widget::Widget;
-use halcyon::widgets::text_area::TextArea;
-use halcyon::widgets::text_layout_cache::TextLayoutCache;
+use halcyon::{
+    core::{
+        math::Point,
+        scroll_state::{AnchorId, ScrollAnchor},
+        widget::Widget,
+    },
+    widgets::{text_area::TextArea, text_layout_cache::TextLayoutCache},
+};
 
 // ============================================================================
 // TextArea as AnchorResolver: Public Contract
@@ -27,10 +30,7 @@ fn test_text_area_no_resolver_when_layout_dirty() {
     let text_area = TextArea::new().with_text("Line 0\nLine 1\nLine 2");
     let resolver = text_area.as_anchor_resolver();
 
-    assert!(
-        resolver.is_none(),
-        "Should return None when layout cache is not initialized"
-    );
+    assert!(resolver.is_none(), "Should return None when layout cache is not initialized");
 }
 
 #[test]
@@ -38,10 +38,7 @@ fn test_empty_text_area_no_resolver() {
     let text_area = TextArea::new();
     let resolver = text_area.as_anchor_resolver();
 
-    assert!(
-        resolver.is_none(),
-        "Empty TextArea with dirty layout should not provide resolver"
-    );
+    assert!(resolver.is_none(), "Empty TextArea with dirty layout should not provide resolver");
 }
 
 // ============================================================================
@@ -72,11 +69,7 @@ fn test_layout_cache_default_line_y_zero() {
 
 #[test]
 fn test_scroll_anchor_creation() {
-    let anchor = ScrollAnchor::new(
-        AnchorId::new(5),
-        Point::new(0.0, 10.0),
-        Point::new(0.0, 100.0),
-    );
+    let anchor = ScrollAnchor::new(AnchorId::new(5), Point::new(0.0, 10.0), Point::new(0.0, 100.0));
 
     assert_eq!(anchor.target_id.0, 5);
     assert_eq!(anchor.target_offset.y, 10.0);
@@ -176,11 +169,7 @@ fn test_invariant_viewport_offset_preserved_in_clamped_anchor() {
     let clamped_index = (original_anchor.target_id.0 as usize).min(line_count - 1);
 
     // Create the "nearest" anchor as find_nearest_anchor would
-    let new_anchor = ScrollAnchor::new(
-        AnchorId::new(clamped_index as u64),
-        original_anchor.target_offset,
-        original_anchor.viewport_offset,
-    );
+    let new_anchor = ScrollAnchor::new(AnchorId::new(clamped_index as u64), original_anchor.target_offset, original_anchor.viewport_offset);
 
     // Verify viewport_offset is preserved
     assert_eq!(new_anchor.viewport_offset.y, viewport_offset_y);
@@ -219,11 +208,7 @@ fn test_contract_find_nearest_preserves_offsets() {
     let line_count = 10;
     let clamped_id = (original.target_id.0 as usize).min(line_count - 1);
 
-    let nearest = ScrollAnchor::new(
-        AnchorId::new(clamped_id as u64),
-        original.target_offset,
-        original.viewport_offset,
-    );
+    let nearest = ScrollAnchor::new(AnchorId::new(clamped_id as u64), original.target_offset, original.viewport_offset);
 
     // Verify offsets preserved
     assert_eq!(nearest.target_offset, original.target_offset);

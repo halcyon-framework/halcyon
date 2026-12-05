@@ -108,13 +108,14 @@ impl TaskActionSubject {
     pub(super) fn admitted(&self, planner: &Planner, inspected: Option<TaskId>) -> bool {
         match self {
             Self::Focused(id) => planner.current() == Some(*id) && planner.task(*id).is_some(),
-            Self::Captured { ids, completed } =>
+            Self::Captured { ids, completed } => {
                 !ids.is_empty()
                     && ids.len() == completed.len()
                     && ids
                         .iter()
                         .zip(completed.iter())
-                        .all(|(&id, &completed)| planner.task(id).is_some_and(|task| task.completed == completed)),
+                        .all(|(&id, &completed)| planner.task(id).is_some_and(|task| task.completed == completed))
+            }
             Self::Inspected(id) => inspected == Some(*id) && planner.contains_visible(*id),
         }
     }
@@ -702,7 +703,7 @@ impl Screen for NewTask {
                         (self.on_created)(visible);
                         cx.nav_close_modal();
                     }
-                    Err(error) =>
+                    Err(error) => {
                         if let Some(tree) = cx.tree.as_deref_mut() {
                             tree.update_widget(&form.fields.error, |label, effects| {
                                 if label.text != error {
@@ -711,7 +712,8 @@ impl Screen for NewTask {
                                 }
                             })
                             .expect("current new-task validation caption");
-                        },
+                        }
+                    }
                 }
             }
             Some(FormAction::Cancel) => cx.nav_close_modal(),

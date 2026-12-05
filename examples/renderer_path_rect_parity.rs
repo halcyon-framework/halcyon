@@ -8,17 +8,20 @@
 //! Expected: In "Blink Diff" mode, NO flicker should occur (both pipelines identical).
 //! Flicker = bug in path pipeline (blending, clipping, or coordinate mismatch).
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::Label;
-use halcyon::utils::id::WidgetInternalId;
-use std::cell::Cell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent, KeyCode},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, RoundedCorners},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::Label,
+    utils::id::WidgetInternalId,
+};
+use std::{cell::Cell, rc::Rc};
 
 const RECT_SIZE: f32 = 100.0;
 const PADDING: f32 = 30.0;
@@ -67,16 +70,16 @@ fn main() {
 }
 
 struct ParityScreen {
-    placeholder: Label,
-    mode: Rc<Cell<DisplayMode>>,
+    placeholder:   Label,
+    mode:          Rc<Cell<DisplayMode>>,
     frame_counter: Rc<Cell<u64>>,
 }
 
 impl ParityScreen {
     fn new() -> Self {
         Self {
-            placeholder: Label::new(""),
-            mode: Rc::new(Cell::new(DisplayMode::Both)),
+            placeholder:   Label::new(""),
+            mode:          Rc::new(Cell::new(DisplayMode::Both)),
             frame_counter: Rc::new(Cell::new(0)),
         }
     }
@@ -84,10 +87,7 @@ impl ParityScreen {
 
 impl Screen for ParityScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        cx.mount_child(Box::new(ParityWidget::new(
-            self.mode.clone(),
-            self.frame_counter.clone(),
-        )));
+        cx.mount_child(Box::new(ParityWidget::new(self.mode.clone(), self.frame_counter.clone())));
         &mut self.placeholder
     }
 
@@ -106,8 +106,8 @@ impl Screen for ParityScreen {
 }
 
 struct ParityWidget {
-    id: WidgetInternalId,
-    mode: Rc<Cell<DisplayMode>>,
+    id:            WidgetInternalId,
+    mode:          Rc<Cell<DisplayMode>>,
     frame_counter: Rc<Cell<u64>>,
 }
 
@@ -120,16 +120,7 @@ impl ParityWidget {
         }
     }
 
-    fn draw_test_pair(
-        &self,
-        cx: &mut PaintContext,
-        x: f32,
-        y: f32,
-        color: Color,
-        label: &str,
-        show_primitive: bool,
-        show_path: bool,
-    ) {
+    fn draw_test_pair(&self, cx: &mut PaintContext, x: f32, y: f32, color: Color, label: &str, show_primitive: bool, show_path: bool) {
         // Column 1: Primitive rect (or empty)
         if show_primitive {
             let rect = RectF::new(x, y, RECT_SIZE, RECT_SIZE);
@@ -138,22 +129,16 @@ impl ParityWidget {
 
         // Column 2: Path rect as square (radius=0 for parity test)
         if show_path {
-            let path_x = if show_primitive {
-                x + RECT_SIZE + GAP
-            } else {
-                x
-            };
+            let path_x = if show_primitive { x + RECT_SIZE + GAP } else { x };
             let rect = RectF::new(path_x, y, RECT_SIZE, RECT_SIZE);
-            cx.scene
-                .push_rounded_rect(rect, color, RoundedCorners::uniform(0.0), 1, cx.scene_key);
+            cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(0.0), 1, cx.scene_key);
         }
 
         // Label below (probe API per SPEC-HAL-159)
         #[cfg(debug_assertions)]
         {
             let label_y = y + RECT_SIZE + 5.0;
-            cx.scene
-                .push_text_probe((x, label_y), label, 12.0, Color::WHITE, 2, cx.scene_key);
+            cx.scene.push_text_probe((x, label_y), label, 12.0, Color::WHITE, 2, cx.scene_key);
         }
     }
 }
@@ -168,12 +153,7 @@ impl WidgetDowncast for ParityWidget {
 }
 
 impl Widget for ParityWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(800.0, 600.0))
     }
 
@@ -191,22 +171,13 @@ impl Widget for ParityWidget {
             DisplayMode::PathOnly => (false, true),
             DisplayMode::BlinkDiff => {
                 // Alternate every frame
-                if frame % 2 == 0 {
-                    (true, false)
-                } else {
-                    (false, true)
-                }
+                if frame % 2 == 0 { (true, false) } else { (false, true) }
             }
         };
 
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 800.0, 600.0);
-        cx.scene.push_rect(
-            bg_rect,
-            Color::from_srgb(0.1, 0.1, 0.1, 1.0),
-            0,
-            cx.scene_key,
-        );
+        cx.scene.push_rect(bg_rect, Color::from_srgb(0.1, 0.1, 0.1, 1.0), 0, cx.scene_key);
 
         // Test colors - STRAIGHT alpha (shader premultiplies)
         let white_20 = Color::from_srgb(1.0, 1.0, 1.0, 0.20);
@@ -215,71 +186,26 @@ impl Widget for ParityWidget {
         let red_50 = Color::from_srgb(1.0, 0.0, 0.0, 0.50);
 
         // Row 1: Alpha 0.20
-        self.draw_test_pair(
-            cx,
-            PADDING,
-            PADDING,
-            white_20,
-            "alpha=0.20",
-            show_primitive,
-            show_path,
-        );
+        self.draw_test_pair(cx, PADDING, PADDING, white_20, "alpha=0.20", show_primitive, show_path);
 
         // Row 1: Alpha 0.50
-        self.draw_test_pair(
-            cx,
-            PADDING + (RECT_SIZE + GAP) * 2.0 + 40.0,
-            PADDING,
-            white_50,
-            "alpha=0.50",
-            show_primitive,
-            show_path,
-        );
+        self.draw_test_pair(cx, PADDING + (RECT_SIZE + GAP) * 2.0 + 40.0, PADDING, white_50, "alpha=0.50", show_primitive, show_path);
 
         // Row 1: Alpha 1.0
-        self.draw_test_pair(
-            cx,
-            PADDING + (RECT_SIZE + GAP) * 4.0 + 80.0,
-            PADDING,
-            white_100,
-            "alpha=1.0",
-            show_primitive,
-            show_path,
-        );
+        self.draw_test_pair(cx, PADDING + (RECT_SIZE + GAP) * 4.0 + 80.0, PADDING, white_100, "alpha=1.0", show_primitive, show_path);
 
         // Row 2: Red at 0.50 alpha
         let row2_y = PADDING + RECT_SIZE + 40.0;
-        self.draw_test_pair(
-            cx,
-            PADDING,
-            row2_y,
-            red_50,
-            "red alpha=0.50",
-            show_primitive,
-            show_path,
-        );
+        self.draw_test_pair(cx, PADDING, row2_y, red_50, "red alpha=0.50", show_primitive, show_path);
 
         // Mode indicator and instructions (probe API per SPEC-HAL-159)
         #[cfg(debug_assertions)]
         {
             let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
-            cx.scene.push_text_probe(
-                (PADDING, 560.0),
-                &mode_text,
-                14.0,
-                Color::WHITE,
-                3,
-                cx.scene_key,
-            );
+            cx.scene.push_text_probe((PADDING, 560.0), &mode_text, 14.0, Color::WHITE, 3, cx.scene_key);
 
-            cx.scene.push_text_probe(
-                (PADDING, 580.0),
-                "Space=cycle mode",
-                12.0,
-                Color::from_srgb(0.6, 0.6, 0.6, 1.0),
-                3,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_text_probe((PADDING, 580.0), "Space=cycle mode", 12.0, Color::from_srgb(0.6, 0.6, 0.6, 1.0), 3, cx.scene_key);
         }
     }
 

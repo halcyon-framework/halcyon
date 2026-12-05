@@ -4,18 +4,19 @@
 // harness). Coordinate contract: content-space first_y minus scroll_offset
 // = viewport-space y.
 
-use crate::engines::hierarchical::NodeMeta;
-use crate::engines::temporal::hts_rows::hts_rows;
-use crate::widgets::tree_view::TreeView;
+use crate::{
+    engines::{hierarchical::NodeMeta, temporal::hts_rows::hts_rows},
+    widgets::tree_view::TreeView,
+};
 
 fn flat_nodes(n: usize) -> Vec<NodeMeta> {
     (0..n)
         .map(|i| NodeMeta {
-            node_id: (i + 1) as u64,
+            node_id:      (i + 1) as u64,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: format!("N{}", i + 1),
+            label:        format!("N{}", i + 1),
         })
         .collect()
 }
@@ -29,10 +30,7 @@ fn unscrolled_rows_map_to_viewport_space() {
 
     let rows = hts_rows(&h);
 
-    assert!(
-        rows.len() >= 3,
-        "50px viewport at 24px rows shows >= 3 rows"
-    );
+    assert!(rows.len() >= 3, "50px viewport at 24px rows shows >= 3 rows");
     for (i, r) in rows.iter().enumerate() {
         assert_eq!(r.id, (i + 1) as u64);
         assert_eq!(r.y, i as f32 * 24.0);

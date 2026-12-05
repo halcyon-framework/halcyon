@@ -1,128 +1,89 @@
 //! Isolated relative-pointer lease admission and platform ownership.
 
-use crate::core::event::{
-    CaptureMode, GestureCandidate, GestureCandidateId, GestureKind, GestureSessionId,
-    InteractionDomainId, PointerButton, PointerId, WindowId,
-};
-use crate::core::math::Point;
 #[cfg(any(target_os = "macos", test))]
-use crate::core::relative_pointer::{
-    CursorRestorePolicy, PointerMotionPolicy, RelativePointerLeaseIdAllocator,
-};
-use crate::core::relative_pointer::{
-    RelativePointerAdmissionError, RelativePointerIngressGate, RelativePointerLeaseBinding,
-    RelativePointerLeaseId,
-};
-use crate::platform::relative_pointer::RelativePointerPlatformCleanupOutcome;
+use crate::core::relative_pointer::{CursorRestorePolicy, PointerMotionPolicy, RelativePointerLeaseIdAllocator};
 #[cfg(any(target_os = "macos", test))]
-use crate::platform::relative_pointer::{
-    HiddenRelativePointerPlatformState, RelativePointerPlatform, RelativePointerPlatformMediator,
+use crate::platform::relative_pointer::{HiddenRelativePointerPlatformState, RelativePointerPlatform, RelativePointerPlatformMediator};
+use crate::{
+    core::{
+        event::{CaptureMode, GestureCandidate, GestureCandidateId, GestureKind, GestureSessionId, InteractionDomainId, PointerButton, PointerId, WindowId},
+        math::Point,
+        relative_pointer::{RelativePointerAdmissionError, RelativePointerIngressGate, RelativePointerLeaseBinding, RelativePointerLeaseId},
+    },
+    platform::relative_pointer::RelativePointerPlatformCleanupOutcome,
+    utils::id::TreeWidgetId,
 };
-use crate::utils::id::TreeWidgetId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RelativePointerHardCaptureFacts {
     pub pointer_id: PointerId,
-    pub owner: TreeWidgetId,
-    pub button: PointerButton,
-    pub mode: CaptureMode,
+    pub owner:      TreeWidgetId,
+    pub button:     PointerButton,
+    pub mode:       CaptureMode,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RelativePointerAdmissionFacts {
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub window_id: WindowId,
+    pub window_id:              WindowId,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub interaction_domain_id: InteractionDomainId,
+    pub interaction_domain_id:  InteractionDomainId,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub pointer_id: PointerId,
+    pub pointer_id:             PointerId,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub gesture_session_id: GestureSessionId,
+    pub gesture_session_id:     GestureSessionId,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub candidate: GestureCandidate,
+    pub candidate:              GestureCandidate,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
     pub committed_candidate_id: Option<GestureCandidateId>,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub pointer_button: PointerButton,
+    pub pointer_button:         PointerButton,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub down_anchor: Option<Point>,
+    pub down_anchor:            Option<Point>,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub focused_window_id: Option<WindowId>,
+    pub focused_window_id:      Option<WindowId>,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub owner_available: bool,
+    pub owner_available:        bool,
     #[cfg_attr(
         not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
-        )
+        allow(dead_code, reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS")
     )]
-    pub hard_capture: Option<RelativePointerHardCaptureFacts>,
+    pub hard_capture:           Option<RelativePointerHardCaptureFacts>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RelativePointerLeaseActivation {
-    binding: RelativePointerLeaseBinding,
+    binding:      RelativePointerLeaseBinding,
     ingress_gate: RelativePointerIngressGate,
     gesture_kind: GestureKind,
 }
@@ -143,24 +104,21 @@ impl RelativePointerLeaseActivation {
 
 #[cfg(any(target_os = "macos", test))]
 struct ActiveRelativePointerLease {
-    activation: RelativePointerLeaseActivation,
+    activation:     RelativePointerLeaseActivation,
     platform_state: HiddenRelativePointerPlatformState,
 }
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) struct RelativePointerLeaseAuthority<P: RelativePointerPlatform> {
-    window_id: WindowId,
+    window_id:             WindowId,
     interaction_domain_id: InteractionDomainId,
-    allocator: RelativePointerLeaseIdAllocator,
-    platform: RelativePointerPlatformMediator<P>,
-    active: Option<ActiveRelativePointerLease>,
+    allocator:             RelativePointerLeaseIdAllocator,
+    platform:              RelativePointerPlatformMediator<P>,
+    active:                Option<ActiveRelativePointerLease>,
 }
 
 pub(crate) trait RelativePointerLeaseControl {
-    fn admit(
-        &mut self,
-        facts: RelativePointerAdmissionFacts,
-    ) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError>;
+    fn admit(&mut self, facts: RelativePointerAdmissionFacts) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError>;
     fn active(&self) -> Option<RelativePointerLeaseActivation>;
     fn binding_for_motion(
         &self,
@@ -174,19 +132,12 @@ pub(crate) trait RelativePointerLeaseControl {
         &mut self,
         expected_lease_id: RelativePointerLeaseId,
         safe_to_restore_down_anchor: bool,
-    ) -> Option<(
-        RelativePointerLeaseBinding,
-        RelativePointerPlatformCleanupOutcome,
-    )>;
+    ) -> Option<(RelativePointerLeaseBinding, RelativePointerPlatformCleanupOutcome)>;
 }
 
 #[cfg(any(target_os = "macos", test))]
 impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
-    pub(crate) fn new(
-        window_id: WindowId,
-        interaction_domain_id: InteractionDomainId,
-        platform: P,
-    ) -> Self {
+    pub(crate) fn new(window_id: WindowId, interaction_domain_id: InteractionDomainId, platform: P) -> Self {
         Self {
             window_id,
             interaction_domain_id,
@@ -196,10 +147,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
         }
     }
 
-    pub(crate) fn admit(
-        &mut self,
-        facts: RelativePointerAdmissionFacts,
-    ) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError> {
+    pub(crate) fn admit(&mut self, facts: RelativePointerAdmissionFacts) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError> {
         if self.active.is_some() {
             return Err(RelativePointerAdmissionError::ConflictingLease);
         }
@@ -211,10 +159,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
             Ok(lease_id) => lease_id,
             Err(_) => {
                 if let Err(error) = self.platform.release_unhidden(lock) {
-                    tracing::error!(
-                        ?error,
-                        "relative pointer lock release failed after identity exhaustion"
-                    );
+                    tracing::error!(?error, "relative pointer lock release failed after identity exhaustion");
                 }
                 return Err(RelativePointerAdmissionError::IdentityExhausted);
             }
@@ -235,10 +180,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
             Ok(binding) => binding,
             Err(_) => {
                 if let Err(error) = self.platform.release_unhidden(lock) {
-                    tracing::error!(
-                        ?error,
-                        "relative pointer lock release failed after stale binding"
-                    );
+                    tracing::error!(?error, "relative pointer lock release failed after stale binding");
                 }
                 return Err(RelativePointerAdmissionError::StaleBinding);
             }
@@ -259,10 +201,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
             ingress_gate: RelativePointerIngressGate::from_binding(&binding),
             gesture_kind: facts.candidate.kind,
         };
-        self.active = Some(ActiveRelativePointerLease {
-            activation,
-            platform_state,
-        });
+        self.active = Some(ActiveRelativePointerLease { activation, platform_state });
         Ok(activation)
     }
 
@@ -289,30 +228,20 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
         &mut self,
         expected_lease_id: RelativePointerLeaseId,
         safe_to_restore_down_anchor: bool,
-    ) -> Option<(
-        RelativePointerLeaseBinding,
-        RelativePointerPlatformCleanupOutcome,
-    )> {
+    ) -> Option<(RelativePointerLeaseBinding, RelativePointerPlatformCleanupOutcome)> {
         if self.active()?.binding().lease_id() != expected_lease_id {
             return None;
         }
 
         let active = self.active.take()?;
         let binding = active.activation.binding();
-        let safe_anchor = safe_to_restore_down_anchor
-            .then_some(binding.down_anchor())
-            .flatten();
+        let safe_anchor = safe_to_restore_down_anchor.then_some(binding.down_anchor()).flatten();
         let cleanup = self.platform.terminate(active.platform_state, safe_anchor);
         Some((binding, cleanup))
     }
 
-    fn validate(
-        &self,
-        facts: RelativePointerAdmissionFacts,
-    ) -> Result<CursorRestorePolicy, RelativePointerAdmissionError> {
-        if facts.window_id != self.window_id
-            || facts.interaction_domain_id != self.interaction_domain_id
-        {
+    fn validate(&self, facts: RelativePointerAdmissionFacts) -> Result<CursorRestorePolicy, RelativePointerAdmissionError> {
+        if facts.window_id != self.window_id || facts.interaction_domain_id != self.interaction_domain_id {
             return Err(RelativePointerAdmissionError::WindowDomainMismatch);
         }
         if facts.committed_candidate_id != Some(facts.candidate.candidate_id) {
@@ -344,8 +273,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
         }
         match (restore_policy, facts.down_anchor) {
             (CursorRestorePolicy::None, None) => {}
-            (CursorRestorePolicy::DownAnchor, Some(anchor))
-                if anchor.x.is_finite() && anchor.y.is_finite() => {}
+            (CursorRestorePolicy::DownAnchor, Some(anchor)) if anchor.x.is_finite() && anchor.y.is_finite() => {}
             _ => return Err(RelativePointerAdmissionError::StaleBinding),
         }
         Ok(restore_policy)
@@ -366,10 +294,7 @@ impl<P: RelativePointerPlatform> Drop for RelativePointerLeaseAuthority<P> {
 
 #[cfg(any(target_os = "macos", test))]
 impl<P: RelativePointerPlatform> RelativePointerLeaseControl for RelativePointerLeaseAuthority<P> {
-    fn admit(
-        &mut self,
-        facts: RelativePointerAdmissionFacts,
-    ) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError> {
+    fn admit(&mut self, facts: RelativePointerAdmissionFacts) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError> {
         Self::admit(self, facts)
     }
 
@@ -397,10 +322,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseControl for RelativePointer
         &mut self,
         expected_lease_id: RelativePointerLeaseId,
         safe_to_restore_down_anchor: bool,
-    ) -> Option<(
-        RelativePointerLeaseBinding,
-        RelativePointerPlatformCleanupOutcome,
-    )> {
+    ) -> Option<(RelativePointerLeaseBinding, RelativePointerPlatformCleanupOutcome)> {
         Self::terminate(self, expected_lease_id, safe_to_restore_down_anchor)
     }
 }

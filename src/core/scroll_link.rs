@@ -59,15 +59,15 @@ pub enum ScrollSyncMode {
 #[derive(Debug, Clone)]
 pub struct ScrollIntent {
     /// Axis this intent affects
-    pub axis: ScrollAxis,
+    pub axis:   ScrollAxis,
     /// Sync mode (AnchorSync only)
-    pub mode: ScrollSyncMode,
+    pub mode:   ScrollSyncMode,
     /// The anchor to propagate (if any)
     pub anchor: Option<ScrollAnchor>,
     /// Scroll delta that triggered this intent (informational)
-    pub delta: (f32, f32),
+    pub delta:  (f32, f32),
     /// Monotonic token for loop prevention
-    pub token: u64,
+    pub token:  u64,
 }
 
 impl ScrollIntent {
@@ -117,7 +117,7 @@ struct PendingIntent {
     /// Source group
     group_id: ScrollGroupId,
     /// The scroll intent
-    intent: ScrollIntent,
+    intent:   ScrollIntent,
 }
 
 /// Scroll link coordinator for synchronized scrolling.
@@ -133,11 +133,11 @@ struct PendingIntent {
 /// FORBID-LINK-OFFSET-SYNC: No offset-based synchronization (anchor only).
 pub struct ScrollLinkCoordinator {
     /// Monotonically increasing token for loop prevention
-    next_token: u64,
+    next_token:      u64,
     /// Pending intents to process this frame
     pending_intents: Vec<PendingIntent>,
     /// Tokens already seen this frame (for loop detection)
-    seen_tokens: Vec<u64>,
+    seen_tokens:     Vec<u64>,
 }
 
 impl Default for ScrollLinkCoordinator {
@@ -150,9 +150,9 @@ impl ScrollLinkCoordinator {
     /// Create a new coordinator.
     pub const fn new() -> Self {
         Self {
-            next_token: 1, // Start at 1 so 0 can mean "no token"
+            next_token:      1, // Start at 1 so 0 can mean "no token"
             pending_intents: Vec::new(),
-            seen_tokens: Vec::new(),
+            seen_tokens:     Vec::new(),
         }
     }
 
@@ -196,8 +196,7 @@ impl ScrollLinkCoordinator {
         self.seen_tokens.push(intent.token);
 
         // Queue intent for processing
-        self.pending_intents
-            .push(PendingIntent { group_id, intent });
+        self.pending_intents.push(PendingIntent { group_id, intent });
     }
 
     /// Check if a token has already been seen this frame.
@@ -218,10 +217,7 @@ impl ScrollLinkCoordinator {
     /// INV-LINK-ORDER-3: No anchor resolution here.
     /// INV-LINK-ANCHOR-2: Missing anchor target = no-op (handled by consumer).
     pub fn drain_intents(&mut self) -> Vec<(ScrollGroupId, ScrollIntent)> {
-        self.pending_intents
-            .drain(..)
-            .map(|p| (p.group_id, p.intent))
-            .collect()
+        self.pending_intents.drain(..).map(|p| (p.group_id, p.intent)).collect()
     }
 
     /// Get pending intent count (for testing).
@@ -237,8 +233,7 @@ impl ScrollLinkCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::math::Point;
-    use crate::core::scroll_state::AnchorId;
+    use crate::core::{math::Point, scroll_state::AnchorId};
 
     #[test]
     fn test_scroll_group_id_equality() {
@@ -279,11 +274,7 @@ mod tests {
         coord.emit_intent(group, intent2); // Same token, should be dropped
 
         let intents = coord.drain_intents();
-        assert_eq!(
-            intents.len(),
-            1,
-            "Second intent with same token should be dropped"
-        );
+        assert_eq!(intents.len(), 1, "Second intent with same token should be dropped");
     }
 
     #[test]
@@ -313,11 +304,7 @@ mod tests {
         let token = coord.generate_token();
         let group = ScrollGroupId::new(1);
 
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(42),
-            Point::new(0.0, 50.0),
-            Point::new(0.0, 100.0),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(42), Point::new(0.0, 50.0), Point::new(0.0, 100.0));
 
         let intent = ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token);
         coord.emit_intent(group, intent);
@@ -343,14 +330,8 @@ mod tests {
         let token1 = coord.generate_token();
         let token2 = coord.generate_token();
 
-        coord.emit_intent(
-            group1,
-            ScrollIntent::vertical_anchor_sync(None, 10.0, token1),
-        );
-        coord.emit_intent(
-            group2,
-            ScrollIntent::vertical_anchor_sync(None, 20.0, token2),
-        );
+        coord.emit_intent(group1, ScrollIntent::vertical_anchor_sync(None, 10.0, token1));
+        coord.emit_intent(group2, ScrollIntent::vertical_anchor_sync(None, 20.0, token2));
 
         let intents = coord.drain_intents();
         assert_eq!(intents.len(), 2);
@@ -366,10 +347,7 @@ mod tests {
 
         // First frame
         let token = coord.generate_token();
-        coord.emit_intent(
-            ScrollGroupId::new(1),
-            ScrollIntent::anchor_sync(None, (0.0, 0.0), token),
-        );
+        coord.emit_intent(ScrollGroupId::new(1), ScrollIntent::anchor_sync(None, (0.0, 0.0), token));
 
         assert_eq!(coord.pending_count(), 1);
         assert!(coord.has_seen_token(token));
@@ -381,10 +359,7 @@ mod tests {
         assert!(!coord.has_seen_token(token));
 
         // Same token can be used again
-        coord.emit_intent(
-            ScrollGroupId::new(1),
-            ScrollIntent::anchor_sync(None, (0.0, 0.0), token),
-        );
+        coord.emit_intent(ScrollGroupId::new(1), ScrollIntent::anchor_sync(None, (0.0, 0.0), token));
         assert_eq!(coord.pending_count(), 1);
     }
 

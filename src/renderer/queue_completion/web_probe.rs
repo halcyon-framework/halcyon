@@ -1,11 +1,15 @@
 #[path = "../queue_completion.rs"]
 mod queue_completion;
 
-use halcyon::renderer::image_binding::{ImageAdmissionError, ImageBindingFailure};
-use halcyon::renderer::wgpu_renderer::{GpuResources, WgpuRenderer};
+use halcyon::renderer::{
+    image_binding::{ImageAdmissionError, ImageBindingFailure},
+    wgpu_renderer::{GpuResources, WgpuRenderer},
+};
 use queue_completion::on_submitted_work_done;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU32, Ordering},
+};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -61,7 +65,7 @@ extern "C" {
 
 struct HeldWork {
     _buffer: wgpu::Buffer,
-    drops: Arc<AtomicU32>,
+    drops:   Arc<AtomicU32>,
 }
 
 impl Drop for HeldWork {
@@ -72,9 +76,9 @@ impl Drop for HeldWork {
 
 fn submit_work(gpu: &GpuResources, drops: &Arc<AtomicU32>) -> HeldWork {
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("queue completion witness"),
-        size: 64,
-        usage: wgpu::BufferUsages::COPY_DST,
+        label:              Some("queue completion witness"),
+        size:               64,
+        usage:              wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -82,7 +86,7 @@ fn submit_work(gpu: &GpuResources, drops: &Arc<AtomicU32>) -> HeldWork {
     gpu.queue.submit([encoder.finish()]);
     HeldWork {
         _buffer: buffer,
-        drops: drops.clone(),
+        drops:   drops.clone(),
     }
 }
 
@@ -101,9 +105,7 @@ fn property(value: &JsValue, name: &str) -> Result<JsValue, JsValue> {
 }
 
 fn invoke(value: &JsValue, method: &str) -> Result<(), JsValue> {
-    property(value, method)?
-        .dyn_into::<js_sys::Function>()?
-        .call0(value)?;
+    property(value, method)?.dyn_into::<js_sys::Function>()?.call0(value)?;
     Ok(())
 }
 
@@ -144,17 +146,15 @@ pub async fn queue_completion_transport_probe(inject_rejection: bool) -> Result<
             "original_error_observed": true,
             "callbacks": 0,
             "drops": 0,
-        }).to_string())
+        })
+        .to_string())
     } else {
-        wait_for_probe(
-            || drops.load(Ordering::SeqCst) == 1,
-            "real queue completion did not settle",
-        )
-        .await?;
+        wait_for_probe(|| drops.load(Ordering::SeqCst) == 1, "real queue completion did not settle").await?;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         Ok(serde_json::json!({
             "case": "fulfillment", "callbacks": 1, "drops": 1
-        }).to_string())
+        })
+        .to_string())
     }
 }
 
@@ -169,14 +169,18 @@ pub async fn queue_completion_device_loss_probe(delay_observer: bool) -> Result<
     let release = delay_observer.then(|| delay_loss_observation(raw.as_ref(), &genuine_lost));
 
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("queue completion image-admission witness"),
-        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        label:           Some("queue completion image-admission witness"),
+        size:            wgpu::Extent3d {
+            width:                 1,
+            height:                1,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
+        sample_count:    1,
+        dimension:       wgpu::TextureDimension::D2,
+        format:          wgpu::TextureFormat::Rgba8Unorm,
+        usage:           wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats:    &[],
     });
     let texture_id = 42;
     renderer.register_image_texture(texture_id, texture);
@@ -197,11 +201,7 @@ pub async fn queue_completion_device_loss_probe(delay_observer: bool) -> Result<
     });
     assert_eq!(drops.load(Ordering::SeqCst), 0);
     gpu.device.destroy();
-    wait_for_probe(
-        || drops.load(Ordering::SeqCst) == 1,
-        "completion Promise unsettled after actual device destruction",
-    )
-    .await?;
+    wait_for_probe(|| drops.load(Ordering::SeqCst) == 1, "completion Promise unsettled after actual device destruction").await?;
     let lost = JsFuture::from(genuine_lost).await?;
     let loss_reason = property(&lost, "reason")?.as_string().unwrap();
     assert_eq!(loss_reason, "destroyed");
@@ -211,16 +211,10 @@ pub async fn queue_completion_device_loss_probe(delay_observer: bool) -> Result<
         assert_eq!(at_completion, Ok(()), "the fixture holds only delivery of real device loss");
         release.call0(&JsValue::UNDEFINED)?;
     }
-    wait_for_probe(
-        || binding.availability() == Err(ImageBindingFailure::DeviceLost),
-        "Halcyon device lifetime observer did not receive the terminal fact",
-    )
-    .await?;
+    wait_for_probe(|| binding.availability() == Err(ImageBindingFailure::DeviceLost), "Halcyon device lifetime observer did not receive the terminal fact")
+        .await?;
     assert_eq!(binding.availability(), Err(ImageBindingFailure::DeviceLost));
-    assert!(matches!(
-        renderer.admit_image(texture_id),
-        Err(ImageAdmissionError::Unavailable(ImageBindingFailure::DeviceLost))
-    ));
+    assert!(matches!(renderer.admit_image(texture_id), Err(ImageAdmissionError::Unavailable(ImageBindingFailure::DeviceLost))));
     Ok(serde_json::json!({
         "case": "destroyed_device",
         "forced_observer_delay": delay_observer,
@@ -230,5 +224,6 @@ pub async fn queue_completion_device_loss_probe(delay_observer: bool) -> Result<
         "binding_available_after_observer": false,
         "new_admission_after_observer": "DeviceLost",
         "drops": drops.load(Ordering::SeqCst)
-    }).to_string())
+    })
+    .to_string())
 }

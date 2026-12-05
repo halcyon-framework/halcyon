@@ -1,29 +1,18 @@
 use super::*;
 
 pub(super) fn r028_quad(uv_extent: [f32; 2], offset: [f32; 2]) -> Vec<PbrVertexSource3D> {
-    [
-        [-1.0, -1.0],
-        [1.0, -1.0],
-        [1.0, 1.0],
-        [-1.0, -1.0],
-        [1.0, 1.0],
-        [-1.0, 1.0],
-    ]
-    .into_iter()
-    .map(|[x, y]| PbrVertexSource3D {
-        position: point(x, y, 0.0),
-        normal: PbrUnitDirection3D::try_new([0.0, 0.0, 1.0]).unwrap(),
-        uv0: Some(
-            crate::three_d::TextureCoordinate2::try_new(
-                offset[0] + (x + 1.0) * 0.5 * uv_extent[0],
-                offset[1] + (1.0 - y) * 0.5 * uv_extent[1],
-            )
-            .unwrap(),
-        ),
-        color: None,
-        tangent: Some((PbrUnitDirection3D::try_new([1.0, 0.0, 0.0]).unwrap(), -1.0)),
-    })
-    .collect()
+    [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+        .into_iter()
+        .map(|[x, y]| PbrVertexSource3D {
+            position: point(x, y, 0.0),
+            normal:   PbrUnitDirection3D::try_new([0.0, 0.0, 1.0]).unwrap(),
+            uv0:      Some(
+                crate::three_d::TextureCoordinate2::try_new(offset[0] + (x + 1.0) * 0.5 * uv_extent[0], offset[1] + (1.0 - y) * 0.5 * uv_extent[1]).unwrap(),
+            ),
+            color:    None,
+            tangent:  Some((PbrUnitDirection3D::try_new([1.0, 0.0, 0.0]).unwrap(), -1.0)),
+        })
+        .collect()
 }
 
 pub(super) fn r028_role(
@@ -34,34 +23,17 @@ pub(super) fn r028_role(
     mag: crate::three_d::SamplerFilterMode,
     u: crate::three_d::SamplerAddressMode,
     v: crate::three_d::SamplerAddressMode,
-) -> (
-    PbrRoleBinding3D,
-    crate::three_d::mip_sampling::MipChainLease3D,
-    crate::three_d::mip_sampling::MipSamplerLease3D,
-) {
+) -> (PbrRoleBinding3D, crate::three_d::mip_sampling::MipChainLease3D, crate::three_d::mip_sampling::MipSamplerLease3D) {
     let sampler = super::three_d_context::r028_fixture::sampler(&chain, id, min, mag, u, v);
     let th = context.register_mip_chain(chain, None).unwrap();
     let sh = context.register_mip_sampler(sampler, None).unwrap();
     let t = context.lease_mip_chain(&th).unwrap();
     let s = context.lease_mip_sampler(&sh).unwrap();
-    (
-        PbrRoleBinding3D::V2 {
-            texture: th,
-            sampler: sh,
-        },
-        t,
-        s,
-    )
+    (PbrRoleBinding3D::V2 { texture: th, sampler: sh }, t, s)
 }
 
-pub(super) fn r028_observations(
-    viewport: &Viewport3D,
-    surface: SurfaceId,
-    gpu: &crate::renderer::wgpu_renderer::GpuResources,
-) -> Vec<[[f32; 4]; 11]> {
-    let o = viewport
-        .material_observation_for_test(surface)
-        .expect("actual V2 fragment source-stage values");
+pub(super) fn r028_observations(viewport: &Viewport3D, surface: SurfaceId, gpu: &crate::renderer::wgpu_renderer::GpuResources) -> Vec<[[f32; 4]; 11]> {
+    let o = viewport.material_observation_for_test(surface).expect("actual V2 fragment source-stage values");
     let texture = viewport.hdr_front_for_test(surface);
     let size = u64::from(texture.width()) * u64::from(texture.height()) * 176;
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -74,16 +46,11 @@ pub(super) fn r028_observations(
     encoder.copy_buffer_to_buffer(&o.values, 0, &buffer, 0, size);
     gpu.queue.submit([encoder.finish()]);
     let (send, receive) = std::sync::mpsc::channel();
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |v| send.send(v).unwrap());
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |v| send.send(v).unwrap());
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
     let data = buffer.slice(..).get_mapped_range().expect("mapped readback range");
-    let result = data
-        .chunks_exact(176)
-        .map(bytemuck::pod_read_unaligned)
-        .collect();
+    let result = data.chunks_exact(176).map(bytemuck::pod_read_unaligned).collect();
     drop(data);
     buffer.unmap();
     result
@@ -92,69 +59,55 @@ pub(super) fn r028_observations(
 #[test]
 fn r028_certified_negative_blue_metal_n1_n4() {
     use super::three_d_context::{r028_fixture as producer, r028_normal_fixture as normal};
-    use crate::three_d::direct_shadow::{DirectSource3D, Directional3D};
-    use crate::three_d::mip_sampling::*;
-    use crate::three_d::{SamplerAddressMode as Address, SamplerFilterMode::Linear};
-    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
-        .expect("R028 certified normal requires actual Metal Device");
+    use crate::three_d::{
+        SamplerAddressMode as Address,
+        SamplerFilterMode::Linear,
+        direct_shadow::{DirectSource3D, Directional3D},
+        mip_sampling::*,
+    };
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("R028 certified normal requires actual Metal Device");
     let adapter = renderer.headless_adapter_for_test().clone();
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     assert_eq!(adapter.name, "Apple M4 Max");
     let gpu = renderer.gpu_resources();
-    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 certified normal actual {adapter:?}; wgpu30.0.2/Naga30.0.2; same sample_surface/frame/direct/HDR programs\n")).unwrap();
+    std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!("R028 certified normal actual {adapter:?}; wgpu30.0.2/Naga30.0.2; same sample_surface/frame/direct/HDR programs\n"),
+    )
+    .unwrap();
     let captured = |s: &MaterialSceneSource3D| MaterialSceneSource3D {
         snapshot: s.snapshot.clone(),
-        model: s.model.clone(),
-        hdr: crate::three_d::hdr::HdrSource3D {
-            identity: s.hdr.identity,
-            revision: s.hdr.revision,
+        model:    s.model.clone(),
+        hdr:      crate::three_d::hdr::HdrSource3D {
+            identity:    s.hdr.identity,
+            revision:    s.hdr.revision,
             exposure_ev: s.hdr.exposure_ev,
             maximum_rgb: s.hdr.maximum_rgb,
         },
-        samples: s.samples,
-        direct: s.direct.clone(),
+        samples:  s.samples,
+        direct:   s.direct.clone(),
         indirect: None,
-        observe: s.observe,
+        observe:  s.observe,
     };
     // Frozen32x32 target, center pixel(16,16), complete source/sampler for each
     // fixture, and fixed integer/fractional/MAG cases. A has genuinely negative
     // BLUE. The nonconstant fixture's raw A,-A hull contains0; only its REAL
     // shared-UV domain and its complete finite refinement prove nonzero.
-    let cases = [
-        (-2.0f32, [0.25, 0.25]),
-        (0.0, [0.25, 0.25]),
-        (0.5, [0.25, 0.25]),
-        (1.0, [0.375, 0.375]),
-    ];
+    let cases = [(-2.0f32, [0.25, 0.25]), (0.0, [0.25, 0.25]), (0.5, [0.25, 0.25]), (1.0, [0.375, 0.375])];
     let unit = 2.0f64.powi(-24);
     let gamma = |n: f64| n * unit / (1.0 - n * unit);
     for n in [1, 4] {
         for correlated in [false, true] {
             let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
-            let chain = if correlated {
-                normal::correlated(89401)
-            } else {
-                normal::constant(89400, 2, 2)
-            };
-            assert!(
-                chain.validate().is_err(),
-                "old uncaptured negative-BLUE route remains closed"
-            );
+            let chain = if correlated { normal::correlated(89401) } else { normal::constant(89400, 2, 2) };
+            assert!(chain.validate().is_err(), "old uncaptured negative-BLUE route remains closed");
             let policy = producer::sampler(
                 &chain,
                 89402,
                 MipMin3D::LinearMipLinear,
                 Linear,
-                if correlated {
-                    Address::ClampToEdge
-                } else {
-                    Address::Repeat
-                },
-                if correlated {
-                    Address::ClampToEdge
-                } else {
-                    Address::MirrorRepeat
-                },
+                if correlated { Address::ClampToEdge } else { Address::Repeat },
+                if correlated { Address::ClampToEdge } else { Address::MirrorRepeat },
             );
             let sh = context.register_mip_sampler(policy, None).unwrap();
             let certificate = if correlated {
@@ -163,13 +116,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                 normal::certificate(&chain, &sh, policy, 1.0, [1.0, 0.0, 0.0])
             };
             let ch = context
-                .register_certified_normal_chain(
-                    chain.clone(),
-                    &sh,
-                    1.0,
-                    Arc::new(certificate),
-                    None,
-                )
+                .register_certified_normal_chain(chain.clone(), &sh, 1.0, Arc::new(certificate), None)
                 .unwrap();
             let held_chain = context.lease_mip_chain(&ch).unwrap();
             let held_sampler = context.lease_mip_sampler(&sh).unwrap();
@@ -179,9 +126,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
             let rect = RectF::new(0.0, 0.0, 34.0, 34.0);
             let mut compositor = Compositor::new(rect);
             let surface = compositor.create_surface(0, rect, SceneKey::BASE);
-            renderer
-                .register_headless_render_target(surface, (34, 34), 1.0)
-                .unwrap();
+            renderer.register_headless_render_target(surface, (34, 34), 1.0).unwrap();
             let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
             let view = r025_view();
             let mut viewport: Option<Viewport3D> = None;
@@ -196,8 +141,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                     // Old valid A frame: N.face=.8, T.Tuv=.8, N.T=0; negative
                     // UV-u makes its authored Tuv=-X and handedness+1 explicit.
                     vertex.normal = PbrUnitDirection3D::try_new([0.6, 0.0, 0.8]).unwrap();
-                    vertex.tangent =
-                        Some((PbrUnitDirection3D::try_new([-0.8, 0.0, 0.6]).unwrap(), 1.0));
+                    vertex.tangent = Some((PbrUnitDirection3D::try_new([-0.8, 0.0, 0.6]).unwrap(), 1.0));
                 }
                 let mut material = PbrMaterialSource3D::defaults(89403, index as u64 + 1);
                 material.sampling = SamplingFamily3D::V2;
@@ -210,18 +154,9 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                     sampler: sh.clone(),
                 });
                 let revision = 10 * index as u64 + 1;
-                let source = r024_source(
-                    &context,
-                    vertices,
-                    material,
-                    n,
-                    true,
-                    r024_identity(),
-                    revision,
-                );
+                let source = r024_source(&context, vertices, material, n, true, r024_identity(), revision);
                 if let Some(v) = &mut viewport {
-                    v.set_material_source(source.clone(), Viewport3DViewRevision::new(1), view)
-                        .unwrap();
+                    v.set_material_source(source.clone(), Viewport3DViewRevision::new(1), view).unwrap();
                 } else {
                     viewport = Some(r024_viewport(context.clone(), source.clone(), view));
                 }
@@ -238,40 +173,16 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                 }
                 let actual_dx = glam::DVec2::new(f64::from(o[9][0]), f64::from(o[9][1]));
                 let actual_dy = glam::DVec2::new(f64::from(o[9][2]), f64::from(o[9][3]));
-                assert!(
-                    (actual_dx - glam::DVec2::new(-f64::from(span) / 32.0, 0.0)).length()
-                        <= 2.0 * uv_error
-                );
-                assert!(
-                    (actual_dy - glam::DVec2::new(0.0, f64::from(span) / 32.0)).length()
-                        <= 2.0 * uv_error
-                );
+                assert!((actual_dx - glam::DVec2::new(-f64::from(span) / 32.0, 0.0)).length() <= 2.0 * uv_error);
+                assert!((actual_dy - glam::DVec2::new(0.0, f64::from(span) / 32.0)).length() <= 2.0 * uv_error);
                 let footprint = 2.0 * actual_dx.length().max(actual_dy.length());
                 let observed_lod = footprint.log2();
                 let actual_uv = [o[10][0], o[10][1]];
-                let samples = sample_probe_for_test(
-                    &context,
-                    &held_chain,
-                    &held_sampler,
-                    &[[[actual_uv[0], actual_uv[1], 0.0, 1.0], o[9]]],
-                )
-                .unwrap();
-                let ideal = super::three_d_raster::r028_reference_sample(
-                    &chain,
-                    policy,
-                    actual_uv,
-                    observed_lod as f32,
-                );
-                let expected_q = glam::DVec3::new(
-                    2.0 * ideal[0] - 1.0,
-                    2.0 * ideal[1] - 1.0,
-                    2.0 * ideal[2] - 1.0,
-                );
-                let measured_q = glam::DVec3::new(
-                    2.0 * f64::from(samples[0][0]) - 1.0,
-                    2.0 * f64::from(samples[0][1]) - 1.0,
-                    2.0 * f64::from(samples[0][2]) - 1.0,
-                );
+                let samples = sample_probe_for_test(&context, &held_chain, &held_sampler, &[[[actual_uv[0], actual_uv[1], 0.0, 1.0], o[9]]]).unwrap();
+                let ideal = super::three_d_raster::r028_reference_sample(&chain, policy, actual_uv, observed_lod as f32);
+                let expected_q = glam::DVec3::new(2.0 * ideal[0] - 1.0, 2.0 * ideal[1] - 1.0, 2.0 * ideal[2] - 1.0);
+                let measured_q =
+                    glam::DVec3::new(2.0 * f64::from(samples[0][0]) - 1.0, 2.0 * f64::from(samples[0][1]) - 1.0, 2.0 * f64::from(samples[0][2]) - 1.0);
                 // Observed source-stage error is NOT a producer certificate. The
                 // independent full-domain certificate above already exists. This
                 // pointwise Device observation plus IEEE operation bounds qualifies
@@ -281,33 +192,20 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                 maximum_sample_error = maximum_sample_error.max(sampling_error);
                 let decode_error = gamma(3.0) * 3.0f64.sqrt() * 3.0;
                 let epsilon = sampling_error + decode_error;
-                assert!(
-                    epsilon < proof.minimum_projection
-                        && measured_q.length() > proof.minimum_projection - epsilon
-                );
-                let direction_error =
-                    2.0 * epsilon / (proof.minimum_projection - epsilon) + gamma(64.0) * 16.0;
+                assert!(epsilon < proof.minimum_projection && measured_q.length() > proof.minimum_projection - epsilon);
+                let direction_error = 2.0 * epsilon / (proof.minimum_projection - epsilon) + gamma(64.0) * 16.0;
                 let ns = glam::DVec3::new(0.6, 0.0, 0.8);
                 let tangent = glam::DVec3::new(-0.8, 0.0, 0.6);
                 let bitangent = ns.cross(tangent);
-                let expected =
-                    (tangent * expected_q.x + bitangent * expected_q.y + ns * expected_q.z)
-                        .normalize();
-                let observed =
-                    glam::DVec3::new(f64::from(o[2][0]), f64::from(o[2][1]), f64::from(o[2][2]));
+                let expected = (tangent * expected_q.x + bitangent * expected_q.y + ns * expected_q.z).normalize();
+                let observed = glam::DVec3::new(f64::from(o[2][0]), f64::from(o[2][1]), f64::from(o[2][2]));
                 assert!(
                     (observed - expected).length() <= direction_error,
                     "actual material normal{observed:?}, ideal{expected:?}, derived observed-case bound{direction_error}"
                 );
-                assert!(
-                    (f64::from(o[10][2]) - measured_q.z).abs() <= decode_error,
-                    "same production signed-Z source stage"
-                );
+                assert!((f64::from(o[10][2]) - measured_q.z).abs() <= decode_error, "same production signed-Z source stage");
                 if index < 2 {
-                    assert!(
-                        o[10][2] < 0.0,
-                        "the original BLUE127 was neither clamped nor dropped"
-                    );
+                    assert!(o[10][2] < 0.0, "the original BLUE127 was neither clamped nor dropped");
                 }
                 let mut direct = captured(&source);
                 direct.hdr.revision += 1;
@@ -320,8 +218,8 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                     meters_per_scene_unit: 1.0,
                     directional: Some(Directional3D {
                         surface_to_source: [0.0, 0.0, 1.0],
-                        irradiance: [1.0; 3],
-                        shadow_far_m: 8.0,
+                        irradiance:        [1.0; 3],
+                        shadow_far_m:      8.0,
                     }),
                     points: Arc::from([]),
                     spots: Arc::from([]),
@@ -329,27 +227,19 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                     model: direct.model.clone(),
                 }));
                 let direct = Arc::new(direct);
-                v.set_material_source(direct.clone(), Viewport3DViewRevision::new(1), view)
-                    .unwrap();
+                v.set_material_source(direct.clone(), Viewport3DViewRevision::new(1), view).unwrap();
                 r024_prepare(v, &metrics);
                 let d = r025_observation_at(v, surface, &gpu, 16, 16);
-                let actual =
-                    glam::DVec3::new(f64::from(d[1][0]), f64::from(d[1][1]), f64::from(d[1][2]));
+                let actual = glam::DVec3::new(f64::from(d[1][0]), f64::from(d[1][1]), f64::from(d[1][2]));
                 assert!((actual - expected).length() <= direction_error);
                 assert_eq!(d[0], [0.0, 0.0, 1.0, 1.0]);
                 assert_eq!(d[6][3], 1.0);
-                assert!(
-                    d[6][..3]
-                        .iter()
-                        .all(|c| c.is_finite() && *c > 0.0 && *c < 4.0),
-                    "normal-dependent direct material must be lit"
-                );
+                assert!(d[6][..3].iter().all(|c| c.is_finite() && *c > 0.0 && *c < 4.0), "normal-dependent direct material must be lit");
                 let mut production = captured(&direct);
                 production.observe = false;
                 production.hdr.revision += 1;
                 let production = Arc::new(production);
-                v.set_material_source(production.clone(), Viewport3DViewRevision::new(1), view)
-                    .unwrap();
+                v.set_material_source(production.clone(), Viewport3DViewRevision::new(1), view).unwrap();
                 r024_prepare(v, &metrics);
                 assert!(v.material_observation_for_test(surface).is_none());
                 let pixel = read_r027_fp16(v.hdr_front_for_test(surface), &gpu);
@@ -359,20 +249,14 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                     if x == 0.0 {
                         2.0f64.powi(-24)
                     } else {
-                        2.0f64
-                            .powi(x.abs().log2().floor() as i32 - 10)
-                            .max(2.0f64.powi(-24))
+                        2.0f64.powi(x.abs().log2().floor() as i32 - 10).max(2.0f64.powi(-24))
                     }
                 };
                 for k in 0..3 {
                     let rgb = f64::from(d[6][k]);
                     let tone = rgb / (1.0 + rgb);
                     let bound = spacing(rgb) + spacing(tone) + gamma(3.0);
-                    assert!(
-                        (f64::from(pixel[k]) - tone).abs() <= bound,
-                        "FP16 source-derived bound{bound}: {pixel:?} from{:?}",
-                        d[6]
-                    );
+                    assert!((f64::from(pixel[k]) - tone).abs() <= bound, "FP16 source-derived bound{bound}: {pixel:?} from{:?}", d[6]);
                 }
                 assert_eq!(pixel[3], 1.0);
                 let usage = context.resource_usage().unwrap();
@@ -403,13 +287,8 @@ fn r028_certified_negative_blue_metal_n1_n4() {
             let mut failed = captured(&production);
             failed.hdr.revision += 1;
             let bad_view = ViewDescriptor3::new(
-                RigidPose3::new(
-                    WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(),
-                    Orientation3::identity(),
-                ),
-                crate::three_d::OrthographicProjection::try_new(2.0, 0.1, 10.0)
-                    .unwrap()
-                    .into(),
+                RigidPose3::new(WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(), Orientation3::identity()),
+                crate::three_d::OrthographicProjection::try_new(2.0, 0.1, 10.0).unwrap().into(),
             );
             viewport
                 .set_material_source(Arc::new(failed), Viewport3DViewRevision::new(2), bad_view)
@@ -417,42 +296,21 @@ fn r028_certified_negative_blue_metal_n1_n4() {
             viewport.prepare_custom_render(&metrics);
             let status = viewport.status_for(surface).unwrap();
             assert_eq!(status.state(), Viewport3DLifecycleState::FailedWithLastGood);
-            assert!(Arc::ptr_eq(
-                status.committed_material().unwrap().source(),
-                &production
-            ));
+            assert!(Arc::ptr_eq(status.committed_material().unwrap().source(), &production));
             assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
             let resized = active_metrics_for_surface(surface, 34, 34, 1.0);
             let withdrawal = viewport.prepare_custom_render(&resized);
-            assert!(
-                withdrawal.front_publication_changed && withdrawal.presentation_binding().is_none()
-            );
+            assert!(withdrawal.front_publication_changed && withdrawal.presentation_binding().is_none());
             assert!(viewport.target_texture_id_for_test(surface).is_none());
-            assert_eq!(
-                viewport.status_for(surface).unwrap().state(),
-                Viewport3DLifecycleState::ReadyWithoutCommit
-            );
+            assert_eq!(viewport.status_for(surface).unwrap().state(), Viewport3DLifecycleState::ReadyWithoutCommit);
             let mut restored = captured(&production);
             restored.hdr.revision += 3;
-            viewport
-                .set_material_source(Arc::new(restored), Viewport3DViewRevision::new(3), view)
-                .unwrap();
+            viewport.set_material_source(Arc::new(restored), Viewport3DViewRevision::new(3), view).unwrap();
             r024_prepare(&mut viewport, &metrics);
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(
-                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
-                None,
-                0,
-            );
+            let root = tree.create_root(Box::new(Panel::new(crate::core::widget_tree::NodeId(0))), None, 0);
             let child = tree.add_child(root, Box::new(viewport), None, 0);
-            tree.replace_widget_only(
-                root,
-                Box::new(
-                    Panel::new(child)
-                        .with_padding(0.0)
-                        .with_background(crate::core::paint::Color::WHITE),
-                ),
-            );
+            tree.replace_widget_only(root, Box::new(Panel::new(child).with_padding(0.0).with_background(crate::core::paint::Color::WHITE)));
             let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
                 &mut tree,
                 root,
@@ -467,37 +325,26 @@ fn r028_certified_negative_blue_metal_n1_n4() {
             let admission = viewport.custom_render_admission().unwrap();
             let mut bindings = CustomRenderPresentationBindings::default();
             bindings
-                .publish_for_target(
-                    surface,
-                    admission.presentation_id(),
-                    admission.presentation_binding(
-                        viewport.target_texture_id_for_test(surface).unwrap(),
-                    ),
-                )
+                .publish_for_target(surface, admission.presentation_id(), admission.presentation_binding(viewport.target_texture_id_for_test(surface).unwrap()))
                 .unwrap();
             let mut scene = SceneGraph::new();
             scene.root = frame.scene_root;
-            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
-                &std::collections::HashMap::from([(surface, scene)]),
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                &mut bindings.begin_materialization_for_test(0),
-                |_| 1.0,
-                0,
-            ).expect("scene must satisfy DrawPlan Build admission");
+            let plan = DrawPlanBuilder::new()
+                .build_multi_with_presentation_bindings(
+                    &std::collections::HashMap::from([(surface, scene)]),
+                    compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    &mut bindings.begin_materialization_for_test(0),
+                    |_| 1.0,
+                    0,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer
-                .compile_multi(&plan)
-                .unwrap()
-                .expect_ready("native Compile must be ready");
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             let decode = |b: u8| {
                 let x = f64::from(b) / 255.0;
-                if x <= 0.04045 {
-                    x / 12.92
-                } else {
-                    ((x + 0.055) / 1.055).powf(2.4)
-                }
+                if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
             };
             for k in 0..3 {
                 let low = decode(composed[k].saturating_sub(1));
@@ -520,10 +367,10 @@ fn r028_certified_negative_blue_metal_n1_n4() {
 pub(super) fn consumer_pbr_geometry(context: &Context3D) -> crate::three_d::PbrGeometry3D {
     use crate::three_d as api;
     let id = api::PbrOriginalIdentity3D {
-        source: 97000,
-        revision: 1,
-        node: 0,
-        mesh: 0,
+        source:    97000,
+        revision:  1,
+        node:      0,
+        mesh:      0,
         primitive: 0,
     };
     let positions = [
@@ -534,43 +381,36 @@ pub(super) fn consumer_pbr_geometry(context: &Context3D) -> crate::three_d::PbrG
         [1.0, 1.0, 0.0],
         [-1.0, 1.0, 0.0],
     ];
-    let uv = [
-        [0.0, 0.0],
-        [1.0, 0.0],
-        [0.0, 1.0],
-        [1.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-    ];
+    let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     context
         .admit_pbr_geometry(
             api::PbrGeometryDescriptor3D {
-                original: api::PbrOriginalGeometry3D {
-                    identity: id,
-                    vertices: (0..6)
+                original:                   api::PbrOriginalGeometry3D {
+                    identity:           id,
+                    vertices:           (0..6)
                         .map(|j| api::PbrOriginalVertex3D {
                             position: positions[j],
-                            normal: [0.8, 0.0, 0.6],
-                            uv0: Some(uv[j]),
-                            color: Some([255; 4]),
+                            normal:   [0.8, 0.0, 0.6],
+                            uv0:      Some(uv[j]),
+                            color:    Some([255; 4]),
                         })
                         .collect(),
-                    indices: GeometryIndices::Unindexed,
-                    signed_tangents: Arc::from([[-0.6, 0.0, 0.8, 1.0]; 6]),
+                    indices:            GeometryIndices::Unindexed,
+                    signed_tangents:    Arc::from([[-0.6, 0.0, 0.8, 1.0]; 6]),
                     tangent_provenance: api::PbrTangentProvenance3D::Authored,
                 },
-                render: (0..6)
+                render:                     (0..6)
                     .map(|j| api::PbrVertex3D {
                         position: positions[j],
-                        normal: [0.8, 0.0, 0.6],
-                        uv0: uv[j],
-                        color: [255; 4],
-                        tangent: [-0.6, 0.0, 0.8, 1.0],
+                        normal:   [0.8, 0.0, 0.6],
+                        uv0:      uv[j],
+                        color:    [255; 4],
+                        tangent:  [-0.6, 0.0, 0.8, 1.0],
                     })
                     .collect(),
-                render_indices: GeometryIndices::Unindexed,
-                render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
-                triangles: (0..2)
+                render_indices:             GeometryIndices::Unindexed,
+                render_vertex_sources:      Arc::from([0, 1, 2, 3, 4, 5]),
+                triangles:                  (0..2)
                     .map(|triangle| api::PbrTriangleCertificate3D {
                         original: id,
                         triangle,
@@ -578,12 +418,12 @@ pub(super) fn consumer_pbr_geometry(context: &Context3D) -> crate::three_d::PbrG
                         certificate_revision: 1,
                         frame: api::PbrFrameCertificate3D::AuthoredSmooth {
                             separator: [0.0, -1.0, 0.0],
-                            lower: [0.9; 9],
+                            lower:     [0.9; 9],
                         },
                     })
                     .collect(),
-                mapped: true,
-                maximum_certificate_bytes: 65536,
+                mapped:                     true,
+                maximum_certificate_bytes:  65536,
                 maximum_verification_items: 1000,
             },
             None,
@@ -599,30 +439,26 @@ pub(super) fn consumer_pbr_source(
     revision: u64,
 ) -> crate::three_d::PbrScene3D {
     use crate::three_d as api;
-    let pixel = if negative {
-        [255, 128, 127, 255]
-    } else {
-        [128, 128, 255, 255]
-    };
+    let pixel = if negative { [255, 128, 127, 255] } else { [128, 128, 255, 255] };
     let original: Arc<[u8]> = pixel.repeat(4).into();
     let mut bytes = original.to_vec();
     bytes.extend(pixel);
     let bytes: Arc<[u8]> = bytes.into();
     let input = Arc::new(api::PbrMipChainDescriptor3D {
-        role: api::PbrMipRole3D::Normal,
-        format: api::TextureFormat3D::Rgba8Unorm,
-        levels: Arc::from([
+        role:       api::PbrMipRole3D::Normal,
+        format:     api::TextureFormat3D::Rgba8Unorm,
+        levels:     Arc::from([
             api::PbrMipLevel3D {
-                width: 2,
+                width:  2,
                 height: 2,
                 offset: 0,
-                bytes: 16,
+                bytes:  16,
             },
             api::PbrMipLevel3D {
-                width: 1,
+                width:  1,
                 height: 1,
                 offset: 16,
-                bytes: 4,
+                bytes:  4,
             },
         ]),
         provenance: api::PbrMipProvenance3D {
@@ -640,18 +476,18 @@ pub(super) fn consumer_pbr_source(
             original,
             derived: Arc::downgrade(&bytes),
         },
-        texels: bytes,
+        texels:     bytes,
     });
     let policy = api::PbrMipSamplerDescriptor3D {
-        identity: 97120,
-        revision: 1,
+        identity:       97120,
+        revision:       1,
         image_identity: input.provenance.image_identity,
         image_revision: 1,
-        u: api::SamplerAddressMode::ClampToEdge,
-        v: api::SamplerAddressMode::ClampToEdge,
-        mag: api::SamplerFilterMode::Linear,
-        min: api::PbrMipMin3D::LinearMipLinear,
-        extent: [2, 2],
+        u:              api::SamplerAddressMode::ClampToEdge,
+        v:              api::SamplerAddressMode::ClampToEdge,
+        mag:            api::SamplerFilterMode::Linear,
+        min:            api::PbrMipMin3D::LinearMipLinear,
+        extent:         [2, 2],
     };
     let sampler = context.admit_pbr_mip_sampler(policy, None).unwrap();
     let texture = if negative {
@@ -672,7 +508,7 @@ pub(super) fn consumer_pbr_source(
                     maximum_metadata_bytes: 65536,
                     default: api::PbrNormalWitness3D {
                         direction: [1.0, 0.0, 0.0],
-                        lower: 0.9,
+                        lower:     0.9,
                     },
                     exceptions: Arc::from([]),
                 },
@@ -682,8 +518,7 @@ pub(super) fn consumer_pbr_source(
     } else {
         context.admit_pbr_mip_chain(input, None).unwrap()
     };
-    let mut material =
-        api::PbrMaterialDescriptor3D::new(97200, revision, api::PbrSamplingFamily3D::V2);
+    let mut material = api::PbrMaterialDescriptor3D::new(97200, revision, api::PbrSamplingFamily3D::V2);
     material.base_rgba = [0.5, 0.5, 0.5, 1.0];
     material.metallic = 0.0;
     material.roughness = 1.0;
@@ -700,13 +535,7 @@ pub(super) fn consumer_pbr_source(
             }],
         )
         .unwrap();
-    let model = context
-        .admit_pbr_model(
-            &snapshot,
-            ModelRevision::new(revision),
-            vec![r024_identity()],
-        )
-        .unwrap();
+    let model = context.admit_pbr_model(&snapshot, ModelRevision::new(revision), vec![r024_identity()]).unwrap();
     let direct = api::PbrDirectSource3D::capture(
         api::PbrDirectDescriptor3D {
             identity: 97300,
@@ -714,8 +543,8 @@ pub(super) fn consumer_pbr_source(
             meters_per_scene_unit: 1.0,
             directional: Some(api::PbrDirectionalLight3D {
                 surface_to_source: [0.0, 0.0, 1.0],
-                irradiance: [1.0; 3],
-                shadow_far_m: 8.0,
+                irradiance:        [1.0; 3],
+                shadow_far_m:      8.0,
             }),
             points: Arc::from([]),
             spots: Arc::from([]),
@@ -745,9 +574,8 @@ pub(super) fn consumer_pbr_source(
 #[test]
 fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
     use crate::three_d::mip_sampling::{
-        ObjectRelativePacket3D, UvDomainContext3D, UvDomainTiming3D, capture_uv_object_intervals,
-        original_helper_constant_bits_for_test, projection_dot_bits_for_test, qualify_uv_domain,
-        qualify_uv_domain_with_objects, qualify_uv_helper_constants_control_for_test,
+        ObjectRelativePacket3D, UvDomainContext3D, UvDomainTiming3D, capture_uv_object_intervals, original_helper_constant_bits_for_test,
+        projection_dot_bits_for_test, qualify_uv_domain, qualify_uv_domain_with_objects, qualify_uv_helper_constants_control_for_test,
         qualify_uv_projection_control_for_test,
     };
     let coefficients = [
@@ -784,25 +612,11 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
         [[f64::INFINITY; 2]; 4],
     ];
     for coefficient in coefficients {
-        for row in [
-            [coefficient; 4],
-            [coefficient, 1.0, -1.0, -0.0],
-            [0.0, -coefficient, coefficient, 1.0],
-        ] {
+        for row in [[coefficient; 4], [coefficient, 1.0, -1.0, -0.0], [0.0, -coefficient, coefficient, 1.0]] {
             for input in inputs {
                 let [original, scalar, prepared] = projection_dot_bits_for_test(row, input);
-                assert_eq!(
-                    scalar,
-                    original,
-                    "factored scalar row bits {:?}",
-                    row.map(f32::to_bits)
-                );
-                assert_eq!(
-                    prepared,
-                    original,
-                    "prepared row bits {:?}",
-                    row.map(f32::to_bits)
-                );
+                assert_eq!(scalar, original, "factored scalar row bits {:?}", row.map(f32::to_bits));
+                assert_eq!(prepared, original, "prepared row bits {:?}", row.map(f32::to_bits));
             }
         }
     }
@@ -810,8 +624,8 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
     let gpu = renderer.gpu_resources();
     let context = Context3D::new(gpu).unwrap();
     let at = UvDomainContext3D {
-        packet: 2,
-        ordinal: 7,
+        packet:      2,
+        ordinal:     7,
         shadow_face: None,
     };
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
@@ -822,76 +636,25 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
         GeometryIndices::U32(vec![3, 4, 5, 3, 4, 5].into()),
     ] {
         let geometry = context
-            .register_pbr_geometry(
-                PbrGeometrySource3D::try_new(r028_quad([1.0; 2], [0.0; 2]), indices).unwrap(),
-                None,
-            )
+            .register_pbr_geometry(PbrGeometrySource3D::try_new(r028_quad([1.0; 2], [0.0; 2]), indices).unwrap(), None)
             .unwrap();
         let geometry = context.lease_pbr_geometry(&geometry).unwrap();
         let mut memo = ObjectRelativePacket3D::try_new(&geometry, identity, at).unwrap();
         // An allocated but incomplete capture cannot replace any operation.
         let mut record = UvDomainTiming3D::default();
-        let expected = qualify_uv_domain(
-            &geometry.data.source,
-            identity,
-            identity,
-            (192, 128),
-            [1024; 2],
-            at,
-        );
-        assert_eq!(
-            qualify_uv_domain_with_objects(
-                &geometry,
-                identity,
-                identity,
-                (192, 128),
-                [1024; 2],
-                at,
-                Some(&memo),
-                Some(&mut record)
-            ),
-            expected
-        );
+        let expected = qualify_uv_domain(&geometry.data.source, identity, identity, (192, 128), [1024; 2], at);
+        assert_eq!(qualify_uv_domain_with_objects(&geometry, identity, identity, (192, 128), [1024; 2], at, Some(&memo), Some(&mut record)), expected);
         assert_eq!(record.object_dot_calls, 24);
         assert_eq!(record.object_corner_reuses, 0);
-        assert_eq!(
-            capture_uv_object_intervals(
-                &geometry,
-                identity,
-                identity,
-                (192, 128),
-                [1024; 2],
-                at,
-                &mut memo,
-                None
-            ),
-            expected
-        );
+        assert_eq!(capture_uv_object_intervals(&geometry, identity, identity, (192, 128), [1024; 2], at, &mut memo, None), expected);
         assert!(memo.is_complete());
         for extent in [(1, 1), (3, 7), (192, 128), (1024, 1024), (8192, 4096)] {
             let mut old = UvDomainTiming3D::default();
             let mut hoisted = UvDomainTiming3D::default();
-            let reference = qualify_uv_helper_constants_control_for_test::<false>(
-                &geometry,
-                identity,
-                identity,
-                extent,
-                [1024; 2],
-                at,
-                Some(&memo),
-                Some(&mut old),
-            );
+            let reference =
+                qualify_uv_helper_constants_control_for_test::<false>(&geometry, identity, identity, extent, [1024; 2], at, Some(&memo), Some(&mut old));
             assert_eq!(
-                qualify_uv_helper_constants_control_for_test::<true>(
-                    &geometry,
-                    identity,
-                    identity,
-                    extent,
-                    [1024; 2],
-                    at,
-                    Some(&memo),
-                    Some(&mut hoisted)
-                ),
+                qualify_uv_helper_constants_control_for_test::<true>(&geometry, identity, identity, extent, [1024; 2], at, Some(&memo), Some(&mut hoisted)),
                 reference
             );
             assert!(reference.is_ok());
@@ -906,43 +669,17 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
         outside[3][0] = 8.0;
         let mut old = UvDomainTiming3D::default();
         let mut hoisted = UvDomainTiming3D::default();
-        let excluded = qualify_uv_helper_constants_control_for_test::<false>(
-            &geometry,
-            identity,
-            outside,
-            (192, 128),
-            [1024; 2],
-            at,
-            Some(&memo),
-            Some(&mut old),
-        );
+        let excluded =
+            qualify_uv_helper_constants_control_for_test::<false>(&geometry, identity, outside, (192, 128), [1024; 2], at, Some(&memo), Some(&mut old));
         assert_eq!(
-            qualify_uv_helper_constants_control_for_test::<true>(
-                &geometry,
-                identity,
-                outside,
-                (192, 128),
-                [1024; 2],
-                at,
-                Some(&memo),
-                Some(&mut hoisted)
-            ),
+            qualify_uv_helper_constants_control_for_test::<true>(&geometry, identity, outside, (192, 128), [1024; 2], at, Some(&memo), Some(&mut hoisted)),
             excluded
         );
         assert_eq!(excluded.unwrap().excluded, 2);
         assert_eq!(old.counts, hoisted.counts);
         assert_eq!(old.counts[4], 0);
-        assert_eq!(
-            (old.helper_delta_divisions, old.helper_gamma7_evaluations),
-            (0, 0)
-        );
-        assert_eq!(
-            (
-                hoisted.helper_delta_divisions,
-                hoisted.helper_gamma7_evaluations
-            ),
-            (2, 1)
-        );
+        assert_eq!((old.helper_delta_divisions, old.helper_gamma7_evaluations), (0, 0));
+        assert_eq!((hoisted.helper_delta_divisions, hoisted.helper_gamma7_evaluations), (2, 1));
         for coefficient in [
             0.0,
             -0.0,
@@ -953,40 +690,13 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
         ] {
             let mut projection = identity;
             projection[3][0] = coefficient;
-            let reference = qualify_uv_projection_control_for_test::<false>(
-                &geometry,
-                identity,
-                projection,
-                (192, 128),
-                [1024; 2],
-                at,
-                Some(&memo),
-                None,
-            );
+            let reference = qualify_uv_projection_control_for_test::<false>(&geometry, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None);
             assert_eq!(
-                qualify_uv_projection_control_for_test::<true>(
-                    &geometry,
-                    identity,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    at,
-                    Some(&memo),
-                    None
-                ),
+                qualify_uv_projection_control_for_test::<true>(&geometry, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None),
                 reference
             );
             assert_eq!(
-                qualify_uv_helper_constants_control_for_test::<false>(
-                    &geometry,
-                    identity,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    at,
-                    Some(&memo),
-                    None
-                ),
+                qualify_uv_helper_constants_control_for_test::<false>(&geometry, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None),
                 reference
             );
         }
@@ -994,42 +704,11 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             let mut projection = identity;
             projection[0][0] = 1.0 / (0.5 * fov.to_radians()).tan();
             let mut record = UvDomainTiming3D::default();
-            let full = qualify_uv_domain(
-                &geometry.data.source,
-                identity,
-                projection,
-                (192, 128),
-                [1024; 2],
-                at,
-            );
+            let full = qualify_uv_domain(&geometry.data.source, identity, projection, (192, 128), [1024; 2], at);
             let mut original = ObjectRelativePacket3D::try_new(&geometry, identity, at).unwrap();
-            assert_eq!(
-                capture_uv_object_intervals(
-                    &geometry,
-                    identity,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    at,
-                    &mut original,
-                    None
-                ),
-                full
-            );
+            assert_eq!(capture_uv_object_intervals(&geometry, identity, projection, (192, 128), [1024; 2], at, &mut original, None), full);
             assert!(memo.same_corner_bits_for_test(&original));
-            assert_eq!(
-                qualify_uv_domain_with_objects(
-                    &geometry,
-                    identity,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    at,
-                    Some(&memo),
-                    Some(&mut record)
-                ),
-                full
-            );
+            assert_eq!(qualify_uv_domain_with_objects(&geometry, identity, projection, (192, 128), [1024; 2], at, Some(&memo), Some(&mut record)), full);
             assert!(full.is_ok());
             let mut old_helper = UvDomainTiming3D::default();
             assert_eq!(
@@ -1047,25 +726,10 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             );
             assert_eq!(record.counts, old_helper.counts);
             assert_eq!(old_helper.helper_constant_bits, record.helper_constant_bits);
-            assert_eq!(
-                record.helper_constant_bits,
-                Some(original_helper_constant_bits_for_test((192, 128)))
-            );
+            assert_eq!(record.helper_constant_bits, Some(original_helper_constant_bits_for_test((192, 128))));
             assert_eq!(old_helper.counts[5], 2);
-            assert_eq!(
-                (
-                    old_helper.helper_delta_divisions,
-                    old_helper.helper_gamma7_evaluations
-                ),
-                (4, 2)
-            );
-            assert_eq!(
-                (
-                    record.helper_delta_divisions,
-                    record.helper_gamma7_evaluations
-                ),
-                (2, 1)
-            );
+            assert_eq!((old_helper.helper_delta_divisions, old_helper.helper_gamma7_evaluations), (4, 2));
+            assert_eq!((record.helper_delta_divisions, record.helper_gamma7_evaluations), (2, 1));
             let mut helper_samples = [[std::time::Duration::ZERO; 128]; 2];
             for iteration in 0..128 {
                 for mode in [iteration & 1, 1 - (iteration & 1)] {
@@ -1073,27 +737,9 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                     let projection = std::hint::black_box(projection);
                     let start = std::time::Instant::now();
                     let result = if mode == 0 {
-                        qualify_uv_helper_constants_control_for_test::<false>(
-                            input,
-                            identity,
-                            projection,
-                            (192, 128),
-                            [1024; 2],
-                            at,
-                            Some(&memo),
-                            None,
-                        )
+                        qualify_uv_helper_constants_control_for_test::<false>(input, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None)
                     } else {
-                        qualify_uv_helper_constants_control_for_test::<true>(
-                            input,
-                            identity,
-                            projection,
-                            (192, 128),
-                            [1024; 2],
-                            at,
-                            Some(&memo),
-                            None,
-                        )
+                        qualify_uv_helper_constants_control_for_test::<true>(input, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None)
                     };
                     helper_samples[mode][iteration] = start.elapsed();
                     assert_eq!(result, full);
@@ -1134,27 +780,9 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                     let projection = std::hint::black_box(projection);
                     let start = std::time::Instant::now();
                     let result = if mode == 0 {
-                        qualify_uv_projection_control_for_test::<false>(
-                            input,
-                            identity,
-                            projection,
-                            (192, 128),
-                            [1024; 2],
-                            at,
-                            Some(&memo),
-                            None,
-                        )
+                        qualify_uv_projection_control_for_test::<false>(input, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None)
                     } else {
-                        qualify_uv_projection_control_for_test::<true>(
-                            input,
-                            identity,
-                            projection,
-                            (192, 128),
-                            [1024; 2],
-                            at,
-                            Some(&memo),
-                            None,
-                        )
+                        qualify_uv_projection_control_for_test::<true>(input, identity, projection, (192, 128), [1024; 2], at, Some(&memo), None)
                     };
                     samples[mode][iteration] = start.elapsed();
                     assert_eq!(result, full);
@@ -1170,14 +798,7 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                     values.iter().copied().sum::<std::time::Duration>().as_nanos(),
                     if mode == 0 { 96 } else { 16 })).unwrap();
             }
-            assert_eq!(
-                (
-                    record.object_dot_calls,
-                    record.object_corner_reuses,
-                    record.projection_dot_calls
-                ),
-                (0, 6, 24)
-            );
+            assert_eq!((record.object_dot_calls, record.object_corner_reuses, record.projection_dot_calls), (0, 6, 24));
         }
         for case in 0..6 {
             let mut object = identity;
@@ -1191,52 +812,15 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 4 => key.ordinal += 1,
                 _ => key.packet += 1,
             }
-            let full = qualify_uv_domain(
-                &geometry.data.source,
-                object,
-                projection,
-                (192, 128),
-                [1024; 2],
-                key,
-            );
+            let full = qualify_uv_domain(&geometry.data.source, object, projection, (192, 128), [1024; 2], key);
             let mut record = UvDomainTiming3D::default();
             assert_eq!(
-                qualify_uv_helper_constants_control_for_test::<false>(
-                    &geometry,
-                    object,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    key,
-                    Some(&memo),
-                    None
-                ),
+                qualify_uv_helper_constants_control_for_test::<false>(&geometry, object, projection, (192, 128), [1024; 2], key, Some(&memo), None),
                 full
             );
+            assert_eq!(qualify_uv_projection_control_for_test::<false>(&geometry, object, projection, (192, 128), [1024; 2], key, Some(&memo), None), full);
             assert_eq!(
-                qualify_uv_projection_control_for_test::<false>(
-                    &geometry,
-                    object,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    key,
-                    Some(&memo),
-                    None
-                ),
-                full
-            );
-            assert_eq!(
-                qualify_uv_domain_with_objects(
-                    &geometry,
-                    object,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    key,
-                    Some(&memo),
-                    Some(&mut record)
-                ),
+                qualify_uv_domain_with_objects(&geometry, object, projection, (192, 128), [1024; 2], key, Some(&memo), Some(&mut record)),
                 full,
                 "case{case} typed first failure or summary bits"
             );
@@ -1248,85 +832,24 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             }
         }
         let other = context
-            .register_pbr_geometry(
-                PbrGeometrySource3D::try_new(
-                    r028_quad([1.0; 2], [0.0; 2]),
-                    GeometryIndices::Unindexed,
-                )
-                .unwrap(),
-                None,
-            )
+            .register_pbr_geometry(PbrGeometrySource3D::try_new(r028_quad([1.0; 2], [0.0; 2]), GeometryIndices::Unindexed).unwrap(), None)
             .unwrap();
         let other = context.lease_pbr_geometry(&other).unwrap();
         let mut record = UvDomainTiming3D::default();
-        let full = qualify_uv_domain(
-            &other.data.source,
-            identity,
-            identity,
-            (192, 128),
-            [1024; 2],
-            at,
-        );
-        assert_eq!(
-            qualify_uv_domain_with_objects(
-                &other,
-                identity,
-                identity,
-                (192, 128),
-                [1024; 2],
-                at,
-                Some(&memo),
-                Some(&mut record)
-            ),
-            full
-        );
+        let full = qualify_uv_domain(&other.data.source, identity, identity, (192, 128), [1024; 2], at);
+        assert_eq!(qualify_uv_domain_with_objects(&other, identity, identity, (192, 128), [1024; 2], at, Some(&memo), Some(&mut record)), full);
         assert_eq!(record.object_corner_reuses, 0);
         for (extent, role_extent) in [((0, 128), [1024; 2]), ((192, 128), [0, 1024])] {
-            let scalar = qualify_uv_projection_control_for_test::<false>(
-                &geometry,
-                identity,
-                identity,
-                extent,
-                role_extent,
-                at,
-                Some(&memo),
-                None,
-            );
-            let prepared = qualify_uv_projection_control_for_test::<true>(
-                &geometry,
-                identity,
-                identity,
-                extent,
-                role_extent,
-                at,
-                Some(&memo),
-                None,
-            );
+            let scalar = qualify_uv_projection_control_for_test::<false>(&geometry, identity, identity, extent, role_extent, at, Some(&memo), None);
+            let prepared = qualify_uv_projection_control_for_test::<true>(&geometry, identity, identity, extent, role_extent, at, Some(&memo), None);
             assert_eq!(scalar, prepared);
             assert!(prepared.is_err());
             let mut before = UvDomainTiming3D::default();
             let mut after = UvDomainTiming3D::default();
-            let reference = qualify_uv_helper_constants_control_for_test::<false>(
-                &geometry,
-                identity,
-                identity,
-                extent,
-                role_extent,
-                at,
-                Some(&memo),
-                Some(&mut before),
-            );
+            let reference =
+                qualify_uv_helper_constants_control_for_test::<false>(&geometry, identity, identity, extent, role_extent, at, Some(&memo), Some(&mut before));
             assert_eq!(
-                qualify_uv_helper_constants_control_for_test::<true>(
-                    &geometry,
-                    identity,
-                    identity,
-                    extent,
-                    role_extent,
-                    at,
-                    Some(&memo),
-                    Some(&mut after)
-                ),
+                qualify_uv_helper_constants_control_for_test::<true>(&geometry, identity, identity, extent, role_extent, at, Some(&memo), Some(&mut after)),
                 reference
             );
             assert!(reference.is_err());
@@ -1336,19 +859,7 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
         // A failed capture never turns its partially computed corners into proof.
         let mut invalid = identity;
         invalid[0][0] = f32::MAX;
-        assert!(
-            capture_uv_object_intervals(
-                &geometry,
-                identity,
-                invalid,
-                (192, 128),
-                [1024; 2],
-                at,
-                &mut memo,
-                None
-            )
-            .is_err()
-        );
+        assert!(capture_uv_object_intervals(&geometry, identity, invalid, (192, 128), [1024; 2], at, &mut memo, None).is_err());
         assert!(!memo.is_complete());
     }
     for index_kind in [16, 32] {
@@ -1370,58 +881,18 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 GeometryIndices::U32(vec![0, 1, 2, 0, 2, 5].into())
             };
             let geometry = context
-                .register_pbr_geometry(
-                    PbrGeometrySource3D::try_new(vertices, indices).unwrap(),
-                    None,
-                )
+                .register_pbr_geometry(PbrGeometrySource3D::try_new(vertices, indices).unwrap(), None)
                 .unwrap();
             let geometry = context.lease_pbr_geometry(&geometry).unwrap();
-            let reference = qualify_uv_helper_constants_control_for_test::<false>(
-                &geometry,
-                identity,
-                projection,
-                (192, 128),
-                [1024; 2],
-                at,
-                None,
-                None,
-            );
-            let actual = qualify_uv_helper_constants_control_for_test::<true>(
-                &geometry,
-                identity,
-                projection,
-                (192, 128),
-                [1024; 2],
-                at,
-                None,
-                None,
-            );
+            let reference = qualify_uv_helper_constants_control_for_test::<false>(&geometry, identity, projection, (192, 128), [1024; 2], at, None, None);
+            let actual = qualify_uv_helper_constants_control_for_test::<true>(&geometry, identity, projection, (192, 128), [1024; 2], at, None, None);
             assert_eq!(actual, reference);
-            assert_eq!(
-                qualify_uv_projection_control_for_test::<false>(
-                    &geometry,
-                    identity,
-                    projection,
-                    (192, 128),
-                    [1024; 2],
-                    at,
-                    None,
-                    None
-                ),
-                actual
-            );
+            assert_eq!(qualify_uv_projection_control_for_test::<false>(&geometry, identity, projection, (192, 128), [1024; 2], at, None, None), actual);
             let Err(crate::three_d::pbr::PbrError3D::UvGradient(failure)) = actual else {
                 panic!("expected indexed late typed refusal");
             };
             assert_eq!((failure.triangle, failure.corner), (Some(1), Some(2)));
-            assert_eq!(
-                failure.operation,
-                if missing_uv {
-                    "original UV0 available"
-                } else {
-                    "packed clip dot finite and within f32"
-                }
-            );
+            assert_eq!(failure.operation, if missing_uv { "original UV0 available" } else { "packed clip dot finite and within f32" });
             assert_eq!(failure.axis, if missing_uv { None } else { Some(0) });
         }
     }
@@ -1429,26 +900,11 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
 
 pub(super) fn assert_no_runtime_gpu_model(t: &crate::three_d::PbrPreparationTiming3D) {
     assert_eq!((t.vertices, t.main_triangles, t.shadow_triangles), (0, 0, 0));
-    assert_eq!(
-        (
-            t.main_uv_packets,
-            t.main_uv_qualified,
-            t.main_uv_excluded,
-            t.main_uv_conditioned
-        ),
-        (0, 0, 0, 0)
-    );
+    assert_eq!((t.main_uv_packets, t.main_uv_qualified, t.main_uv_excluded, t.main_uv_conditioned), (0, 0, 0, 0));
     assert_eq!(t.main_uv_timed_packets, 0);
     assert_eq!(t.main_uv_substage_counts, [0; 14]);
     assert_eq!(t.main_uv_substages, [std::time::Duration::ZERO; 9]);
-    assert_eq!(
-        (
-            t.main_object_dot_calls,
-            t.main_projection_dot_calls,
-            t.main_object_corner_reuses
-        ),
-        (0, 0, 0)
-    );
+    assert_eq!((t.main_object_dot_calls, t.main_projection_dot_calls, t.main_object_corner_reuses), (0, 0, 0));
     assert_eq!(t.object_interval_bytes, 0);
     for duration in [
         t.vertex_projection,
@@ -1467,19 +923,9 @@ pub(super) fn assert_no_runtime_gpu_model(t: &crate::three_d::PbrPreparationTimi
 #[test]
 fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
-    assert_eq!(
-        renderer.headless_adapter_for_test().backend,
-        wgpu::Backend::Metal
-    );
+    assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
     let gpu = renderer.gpu_resources();
-    let view = |fov: f32| {
-        ViewDescriptor3::new(
-            r025_view().pose(),
-            PerspectiveProjection::try_finite(fov.to_radians(), 0.1, 10.0)
-                .unwrap()
-                .into(),
-        )
-    };
+    let view = |fov: f32| ViewDescriptor3::new(r025_view().pose(), PerspectiveProjection::try_finite(fov.to_radians(), 0.1, 10.0).unwrap().into());
     for n in [1, 4] {
         let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
         let source = r028_presence_scene(&context, n, 1);
@@ -1490,11 +936,7 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
         for (i, fov) in [52.0, 48.0, 44.0, 48.0].into_iter().enumerate() {
             viewport.set_pbr_timing_for_test(true);
             viewport
-                .set_material_source(
-                    source.clone(),
-                    Viewport3DViewRevision::new(2 + i as u64),
-                    view(fov),
-                )
+                .set_material_source(source.clone(), Viewport3DViewRevision::new(2 + i as u64), view(fov))
                 .unwrap();
             r024_prepare(&mut viewport, &metrics);
             let t = viewport.pbr_timing_for_test().unwrap();
@@ -1514,32 +956,20 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
         let t = viewport.pbr_timing_for_test().unwrap();
         assert!(t.raster.capacity_reused);
         assert_no_runtime_gpu_model(&t.raster);
-        let bits =
-            read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu).map(f32::to_bits);
+        let bits = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu).map(f32::to_bits);
         let proof = viewport.direct_proof_for_test(metrics.surface_id).unwrap();
         let mut fresh = r024_viewport(context.clone(), source.clone(), view(40.0));
         let other = active_metrics(82100 + u64::from(n), 32, 32, 1.0);
         r024_prepare(&mut fresh, &other);
-        assert_eq!(
-            bits,
-            read_r027_fp16(fresh.hdr_front_for_test(other.surface_id), &gpu).map(f32::to_bits)
-        );
+        assert_eq!(bits, read_r027_fp16(fresh.hdr_front_for_test(other.surface_id), &gpu).map(f32::to_bits));
         let fresh_proof = fresh.direct_proof_for_test(other.surface_id).unwrap();
         assert_eq!(proof.packed, fresh_proof.packed);
         assert_eq!(proof.witnesses, fresh_proof.witnesses);
         renderer.drain_pending_image_registrations();
         let image = |v: &Viewport3D, surface| {
-            renderer.render_registered_image_pixel_for_test(
-                v.target_texture_id_for_test(surface).unwrap(),
-                [0.5; 2],
-                [1.0; 4],
-                wgpu::Color::WHITE,
-            )
+            renderer.render_registered_image_pixel_for_test(v.target_texture_id_for_test(surface).unwrap(), [0.5; 2], [1.0; 4], wgpu::Color::WHITE)
         };
-        assert_eq!(
-            image(&viewport, metrics.surface_id),
-            image(&fresh, other.surface_id)
-        );
+        assert_eq!(image(&viewport, metrics.surface_id), image(&fresh, other.surface_id));
         // A genuine placement/source change still needs fresh admission and shadows.
         let model = context
             .admit_material_model(
@@ -1558,15 +988,15 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
         let d = source.direct.as_ref().unwrap();
         let changed = Arc::new(MaterialSceneSource3D {
             snapshot: source.snapshot.clone(),
-            model: model.clone(),
-            samples: n,
-            observe: false,
+            model:    model.clone(),
+            samples:  n,
+            observe:  false,
             indirect: None,
-            hdr: crate::three_d::hdr::HdrSource3D {
+            hdr:      crate::three_d::hdr::HdrSource3D {
                 revision: 2,
                 ..source.hdr.clone()
             },
-            direct: Some(Arc::new(crate::three_d::direct_shadow::DirectSource3D {
+            direct:   Some(Arc::new(crate::three_d::direct_shadow::DirectSource3D {
                 identity: d.identity,
                 revision: 2,
                 meters_per_scene_unit: d.meters_per_scene_unit,
@@ -1578,9 +1008,7 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
             })),
         });
         viewport.set_pbr_timing_for_test(true);
-        viewport
-            .set_material_source(changed, Viewport3DViewRevision::new(7), view(44.0))
-            .unwrap();
+        viewport.set_material_source(changed, Viewport3DViewRevision::new(7), view(44.0)).unwrap();
         r024_prepare(&mut viewport, &metrics);
         let changed = viewport.pbr_timing_for_test().unwrap();
         assert_no_runtime_gpu_model(&changed.raster);
@@ -1588,13 +1016,7 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
         fresh.on_unmount();
         renderer.drain_pending_image_registrations();
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        assert_eq!(
-            context
-                .dynamic_state_accounting_for_test()
-                .unwrap()
-                .retained_cpu_bytes,
-            0
-        );
+        assert_eq!(context.dynamic_state_accounting_for_test().unwrap().retained_cpu_bytes, 0);
     }
 }
 
@@ -1604,9 +1026,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
     // library with test-harness enabled. Type-check the actual external API;
     // the closure is compilation proof, not a second renderer or GPU fixture.
     extern crate halcyon as external_halcyon;
-    let _external_api: fn(
-        &mut external_halcyon::three_d::Viewport3D,
-    ) -> Option<external_halcyon::three_d::PbrViewTiming3D> = |viewport| {
+    let _external_api: fn(&mut external_halcyon::three_d::Viewport3D) -> Option<external_halcyon::three_d::PbrViewTiming3D> = |viewport| {
         viewport.set_pbr_timing_for_test(true);
         let receipt = viewport.pbr_timing_for_test();
         if let Some(timing) = receipt {
@@ -1617,25 +1037,20 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         viewport.set_pbr_timing_for_test(false);
         receipt
     };
-    let _external_coarse_api: fn(
-        &mut external_halcyon::three_d::Viewport3D,
-    ) -> Option<std::time::Duration> = |viewport| {
+    let _external_coarse_api: fn(&mut external_halcyon::three_d::Viewport3D) -> Option<std::time::Duration> = |viewport| {
         viewport.set_pbr_coarse_timing_for_test(true);
         let receipt = viewport.pbr_coarse_timing_for_test();
         viewport.set_pbr_coarse_timing_for_test(false);
         receipt.map(|timing| {
             let _: bool = timing.complete;
-            let _: Option<external_halcyon::three_d::Viewport3DRequestSerial> =
-                timing.request_serial;
+            let _: Option<external_halcyon::three_d::Viewport3DRequestSerial> = timing.request_serial;
             timing.raster_total
         })
     };
     // Use the exported test-harness surface, including all copied nested types.
     let enable_timing: fn(&mut Viewport3D, bool) = Viewport3D::set_pbr_timing_for_test;
-    let timing_receipt: fn(&Viewport3D) -> Option<crate::three_d::PbrViewTiming3D> =
-        Viewport3D::pbr_timing_for_test;
-    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
-        .expect("public consumer proof requires real Metal");
+    let timing_receipt: fn(&Viewport3D) -> Option<crate::three_d::PbrViewTiming3D> = Viewport3D::pbr_timing_for_test;
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("public consumer proof requires real Metal");
     let adapter = renderer.headless_adapter_for_test().clone();
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     assert_eq!(adapter.name, "Apple M4 Max");
@@ -1646,28 +1061,16 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         let rect = RectF::new(0.0, 0.0, 34.0, 34.0);
         let mut compositor = Compositor::new(rect);
         let surface = compositor.create_surface(0, rect, SceneKey::BASE);
-        renderer
-            .register_headless_render_target(surface, (34, 34), 1.0)
-            .unwrap();
+        renderer.register_headless_render_target(surface, (34, 34), 1.0).unwrap();
         let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
         let positive = consumer_pbr_source(&context, &geometry, n, false, 1);
         let negative = consumer_pbr_source(&context, &geometry, n, true, 2);
-        let mut viewport = Viewport3D::new_pbr(
-            context.clone(),
-            positive.clone(),
-            Viewport3DViewRevision::new(1),
-            r025_view(),
-        )
-        .unwrap();
+        let mut viewport = Viewport3D::new_pbr(context.clone(), positive.clone(), Viewport3DViewRevision::new(1), r025_view()).unwrap();
         assert_eq!(timing_receipt(&viewport), None);
         r024_prepare(&mut viewport, &metrics);
         let positive_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
         viewport
-            .request_pbr_scene(
-                negative.clone(),
-                Viewport3DViewRevision::new(1),
-                r025_view(),
-            )
+            .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(1), r025_view())
             .unwrap();
         r024_prepare(&mut viewport, &metrics);
         let negative_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
@@ -1675,11 +1078,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         // frame maps negative-BLUE +X toward +Z, giving more sourced direct light.
         // Finite radiance4 implies tone<=4/5; no image/look golden is used.
         for k in 0..3 {
-            assert!(
-                positive_pixel[k] > 0.0
-                    && negative_pixel[k] > positive_pixel[k]
-                    && negative_pixel[k] <= 0.8
-            );
+            assert!(positive_pixel[k] > 0.0 && negative_pixel[k] > positive_pixel[k] && negative_pixel[k] <= 0.8);
         }
         assert_eq!(positive_pixel[3], 1.0);
         assert_eq!(negative_pixel[3], 1.0);
@@ -1688,81 +1087,35 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         let committed = status.pbr_committed().unwrap();
         assert!(committed.source().same_identity(&negative));
         assert_eq!(committed.model_revision(), ModelRevision::new(2));
-        assert_eq!(
-            committed.target_key().color_format(),
-            wgpu::TextureFormat::Rgba16Float
-        );
+        assert_eq!(committed.target_key().color_format(), wgpu::TextureFormat::Rgba16Float);
         let front = viewport.target_texture_id_for_test(surface).unwrap();
         let audit = custom_render_audit::snapshot();
         let usage = context.resource_usage().unwrap();
         assert!(
             !viewport
-                .request_pbr_scene(
-                    negative.clone(),
-                    Viewport3DViewRevision::new(1),
-                    r025_view()
-                )
+                .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(1), r025_view())
                 .unwrap()
         );
-        assert!(
-            !viewport
-                .prepare_custom_render(&metrics)
-                .front_publication_changed
-        );
+        assert!(!viewport.prepare_custom_render(&metrics).front_publication_changed);
         assert_eq!(custom_render_audit::snapshot(), audit);
         assert_eq!(context.resource_usage().unwrap(), usage);
-        assert!(
-            viewport
-                .request_pbr_scene(positive, Viewport3DViewRevision::new(1), r025_view())
-                .is_err()
-        );
+        assert!(viewport.request_pbr_scene(positive, Viewport3DViewRevision::new(1), r025_view()).is_err());
         assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
         let bad_view = ViewDescriptor3::new(
-            RigidPose3::new(
-                WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(),
-                Orientation3::identity(),
-            ),
-            crate::three_d::OrthographicProjection::try_new(2.0, 0.1, 10.0)
-                .unwrap()
-                .into(),
+            RigidPose3::new(WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(), Orientation3::identity()),
+            crate::three_d::OrthographicProjection::try_new(2.0, 0.1, 10.0).unwrap().into(),
         );
-        viewport
-            .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(2), bad_view)
-            .unwrap();
+        viewport.request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(2), bad_view).unwrap();
         viewport.prepare_custom_render(&metrics);
-        assert_eq!(
-            viewport.status_for(surface).unwrap().state(),
-            Viewport3DLifecycleState::FailedWithLastGood
-        );
+        assert_eq!(viewport.status_for(surface).unwrap().state(), Viewport3DLifecycleState::FailedWithLastGood);
         assert!(viewport.pbr_failure(surface).is_some());
-        assert!(
-            viewport
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .unwrap()
-                .source()
-                .same_identity(&negative)
-        );
+        assert!(viewport.status_for(surface).unwrap().pbr_committed().unwrap().source().same_identity(&negative));
         assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
-        let withdrawal =
-            viewport.prepare_custom_render(&active_metrics_for_surface(surface, 34, 34, 1.0));
-        assert!(
-            withdrawal.front_publication_changed && withdrawal.presentation_binding().is_none()
-        );
-        assert!(
-            viewport
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .is_none()
-        );
+        let withdrawal = viewport.prepare_custom_render(&active_metrics_for_surface(surface, 34, 34, 1.0));
+        assert!(withdrawal.front_publication_changed && withdrawal.presentation_binding().is_none());
+        assert!(viewport.status_for(surface).unwrap().pbr_committed().is_none());
         viewport
-            .request_pbr_scene(
-                negative.clone(),
-                Viewport3DViewRevision::new(3),
-                r025_view(),
-            )
+            .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(3), r025_view())
             .unwrap();
         r024_prepare(&mut viewport, &metrics);
         // HAL-PBR-VIEW-ONLY-ZOOM-STAGE-ATTRIBUTION-01. The existing immutable
@@ -1771,48 +1124,24 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         let zoom_view = |degrees: f32| {
             ViewDescriptor3::new(
                 r025_view().pose(),
-                crate::three_d::PerspectiveProjection::try_new(
-                    degrees.to_radians(),
-                    0.1,
-                    crate::three_d::PerspectiveFar::Finite(10.0),
-                )
-                .unwrap()
-                .into(),
+                crate::three_d::PerspectiveProjection::try_new(degrees.to_radians(), 0.1, crate::three_d::PerspectiveFar::Finite(10.0))
+                    .unwrap()
+                    .into(),
             )
         };
         viewport
-            .request_pbr_scene(
-                negative.clone(),
-                Viewport3DViewRevision::new(4),
-                zoom_view(56.0),
-            )
+            .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(4), zoom_view(56.0))
             .unwrap();
         r024_prepare(&mut viewport, &metrics);
-        let zoom_key = viewport
-            .status_for(surface)
-            .unwrap()
-            .pbr_committed()
-            .unwrap()
-            .target_key();
-        let mut zoom_serial = viewport
-            .status_for(surface)
-            .unwrap()
-            .pbr_committed()
-            .unwrap()
-            .request_serial();
+        let zoom_key = viewport.status_for(surface).unwrap().pbr_committed().unwrap().target_key();
+        let mut zoom_serial = viewport.status_for(surface).unwrap().pbr_committed().unwrap().request_serial();
         assert!(!negative.0.observe);
         {
-            let control_view = viewport
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .unwrap()
-                .view();
+            let control_view = viewport.status_for(surface).unwrap().pbr_committed().unwrap().view();
             let control_image = viewport.target_texture_id_for_test(surface);
             let control_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
             use crate::three_d::mip_sampling::{
-                UvDomainContext3D, UvDomainTiming3D, qualify_uv_domain,
-                qualify_uv_domain_with_timing, uv_control_geometry_for_test,
+                UvDomainContext3D, UvDomainTiming3D, qualify_uv_domain, qualify_uv_domain_with_timing, uv_control_geometry_for_test,
             };
             let geometry = uv_control_geometry_for_test(&negative.0);
             let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
@@ -1835,20 +1164,9 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                     let off_elapsed = off_start.elapsed();
                     let mut detail = UvDomainTiming3D::default();
                     let on_start = std::time::Instant::now();
-                    let on = qualify_uv_domain_with_timing(
-                        geometry,
-                        object,
-                        projection,
-                        (32, 32),
-                        [2, 2],
-                        at,
-                        Some(&mut detail),
-                    );
+                    let on = qualify_uv_domain_with_timing(geometry, object, projection, (32, 32), [2, 2], at, Some(&mut detail));
                     let on_elapsed = on_start.elapsed();
-                    assert_eq!(
-                        off, on,
-                        "timing changed summary bits or typed first refusal"
-                    );
+                    assert_eq!(off, on, "timing changed summary bits or typed first refusal");
                     assert_eq!(on.is_ok(), case == 0, "packed-dot control case{case}");
                     if let Ok(summary) = on {
                         assert!(detail.complete);
@@ -1877,8 +1195,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                         );
                     } else {
                         assert!(!detail.complete);
-                        let crate::three_d::pbr::PbrError3D::UvGradient(failure) = on.unwrap_err()
-                        else {
+                        let crate::three_d::pbr::PbrError3D::UvGradient(failure) = on.unwrap_err() else {
                             panic!("expected attributed packed-dot refusal");
                         };
                         assert_eq!(
@@ -1893,8 +1210,8 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 }
             }
             let at = UvDomainContext3D {
-                packet: 0,
-                ordinal: 0,
+                packet:      0,
+                ordinal:     0,
                 shadow_face: None,
             };
             let expected = qualify_uv_domain(geometry, identity, identity, (32, 32), [2, 2], at);
@@ -1905,15 +1222,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                     let input = std::hint::black_box(geometry);
                     let clock = if enabled { Some(&mut record) } else { None };
                     let start = std::time::Instant::now();
-                    let result = qualify_uv_domain_with_timing(
-                        input,
-                        identity,
-                        identity,
-                        (32, 32),
-                        [2, 2],
-                        at,
-                        clock,
-                    );
+                    let result = qualify_uv_domain_with_timing(input, identity, identity, (32, 32), [2, 2], at, clock);
                     *sample = start.elapsed();
                     assert_eq!(result, expected);
                     assert_eq!(record.complete, enabled);
@@ -1933,10 +1242,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(unchanged.view_revision(), Viewport3DViewRevision::new(4));
             assert_eq!(unchanged.view(), control_view);
             assert_eq!(viewport.target_texture_id_for_test(surface), control_image);
-            assert_eq!(
-                read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
-                control_pixel.map(f32::to_bits)
-            );
+            assert_eq!(read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu).map(f32::to_bits), control_pixel.map(f32::to_bits));
             for (enabled, samples) in control.into_iter().enumerate() {
                 let mut ordered = samples;
                 ordered.sort_unstable();
@@ -1963,11 +1269,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(timing_receipt(&viewport), Some(Default::default()));
             let start = std::time::Instant::now();
             let request_start = std::time::Instant::now();
-            assert!(
-                viewport
-                    .request_pbr_scene(negative.clone(), revision, view)
-                    .unwrap()
-            );
+            assert!(viewport.request_pbr_scene(negative.clone(), revision, view).unwrap());
             let request_wall = request_start.elapsed();
             let prepare_start = std::time::Instant::now();
             let outcome = viewport.prepare_custom_render(&metrics);
@@ -1986,25 +1288,13 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let internal = direct.direct_source_validation
                 + direct.direct_source_basis
                 + direct.direct_receiver_clipping
-                + direct
-                    .direct_cascade_fit
-                    .into_iter()
-                    .sum::<std::time::Duration>()
-                + direct
-                    .direct_depth_certification
-                    .into_iter()
-                    .sum::<std::time::Duration>()
-                + direct
-                    .direct_xy_pcf
-                    .into_iter()
-                    .sum::<std::time::Duration>()
+                + direct.direct_cascade_fit.into_iter().sum::<std::time::Duration>()
+                + direct.direct_depth_certification.into_iter().sum::<std::time::Duration>()
+                + direct.direct_xy_pcf.into_iter().sum::<std::time::Duration>()
                 + direct.direct_light_other;
             assert!(direct.direct_projection_partition_complete);
             assert_eq!(direct.direct_projection_body, internal);
-            assert_eq!(
-                direct.direct_projection,
-                internal + direct.direct_projection_wrapper
-            );
+            assert_eq!(direct.direct_projection, internal + direct.direct_projection_wrapper);
             assert_eq!(direct.direct_source_triangles, 2);
             assert_eq!(direct.direct_receiver_triangles, 2);
             assert_eq!(direct.direct_cascades, 3);
@@ -2028,10 +1318,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(tuple.view_revision(), revision);
             assert_eq!(tuple.view(), view);
             assert_eq!(tuple.target_key(), zoom_key);
-            assert_eq!(
-                tuple.target_key().color_format(),
-                wgpu::TextureFormat::Rgba16Float
-            );
+            assert_eq!(tuple.target_key().color_format(), wgpu::TextureFormat::Rgba16Float);
             let serial = tuple.request_serial();
             assert_ne!(serial, zoom_serial);
             zoom_serial = serial;
@@ -2042,69 +1329,37 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             // A fresh participant has no geometry basis to reuse. Its own source
             // admission still precedes identical production FP16 and Image output.
             renderer.drain_pending_image_registrations();
-            let cached_image = renderer.render_registered_image_pixel_for_test(
-                image_id,
-                [16.5 / 32.0; 2],
-                [1.0; 4],
-                wgpu::Color::WHITE,
-            );
+            let cached_image = renderer.render_registered_image_pixel_for_test(image_id, [16.5 / 32.0; 2], [1.0; 4], wgpu::Color::WHITE);
             // Compare settled lifecycle boundaries on both sides. The Image
             // readback submits work too and can finish earlier front retirement.
             renderer.drain_pending_image_registrations();
             gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let charges_before_reference = context.target_charges_for_test();
             let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
-            let direct_checks =
-                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
-            let mut reference =
-                Viewport3D::new_pbr(context.clone(), negative.clone(), revision, view).unwrap();
-            assert_eq!(
-                MaterialSceneSource3D::full_validation_count_for_test(),
-                source_checks + 1
-            );
-            let admitted_checks =
-                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+            let direct_checks = crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+            let mut reference = Viewport3D::new_pbr(context.clone(), negative.clone(), revision, view).unwrap();
+            assert_eq!(MaterialSceneSource3D::full_validation_count_for_test(), source_checks + 1);
+            let admitted_checks = crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
             assert_eq!(admitted_checks.0, direct_checks.0 + 1);
             enable_timing(&mut reference, true);
             r024_prepare(&mut reference, &metrics);
-            assert_eq!(
-                MaterialSceneSource3D::full_validation_count_for_test(),
-                source_checks + 1
-            );
-            assert_eq!(
-                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test(),
-                admitted_checks
-            );
+            assert_eq!(MaterialSceneSource3D::full_validation_count_for_test(), source_checks + 1);
+            assert_eq!(crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test(), admitted_checks);
             let reference_timing = timing_receipt(&reference).unwrap();
             assert!(reference_timing.complete && reference_timing.hdr.complete);
             assert!(!reference_timing.raster.direct_source_qualification_reused);
             assert!(reference_timing.raster.direct_source_validation_reused);
-            let reference_tuple = reference
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .unwrap();
+            let reference_tuple = reference.status_for(surface).unwrap().pbr_committed().unwrap();
             assert!(reference_tuple.source().same_identity(&negative));
             assert_eq!(reference_tuple.view(), view);
             assert_eq!(reference_tuple.view_revision(), revision);
             let reference_key = reference_tuple.target_key();
-            assert_ne!(
-                reference_key, zoom_key,
-                "separate participants own separate keys"
-            );
+            assert_ne!(reference_key, zoom_key, "separate participants own separate keys");
             assert_eq!(reference_key.surface_id(), zoom_key.surface_id());
-            assert_eq!(
-                reference_key.physical_render_extent(),
-                zoom_key.physical_render_extent()
-            );
+            assert_eq!(reference_key.physical_render_extent(), zoom_key.physical_render_extent());
             assert_eq!(reference_key.color_format(), zoom_key.color_format());
             assert_eq!(reference_key.sample_count(), zoom_key.sample_count());
-            let reference_committed = (
-                reference_tuple.request_serial(),
-                reference_tuple.view(),
-                reference_tuple.view_revision(),
-                reference_tuple.target_key(),
-            );
+            let reference_committed = (reference_tuple.request_serial(), reference_tuple.view(), reference_tuple.view_revision(), reference_tuple.target_key());
             let reference_pixel = read_r027_fp16(reference.hdr_front_for_test(surface), &gpu);
             assert_eq!(pixel.map(f32::to_bits), reference_pixel.map(f32::to_bits));
             renderer.drain_pending_image_registrations();
@@ -2117,12 +1372,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(cached_image, reference_image);
             // Source reuse must not admit a new camera that violates R025 near
             // coverage, and refusal must retain the original complete front.
-            let invalid_view = ViewDescriptor3::new(
-                view.pose(),
-                crate::three_d::OrthographicProjection::try_new(2.0, 0.0, 10.0)
-                    .unwrap()
-                    .into(),
-            );
+            let invalid_view = ViewDescriptor3::new(view.pose(), crate::three_d::OrthographicProjection::try_new(2.0, 0.0, 10.0).unwrap().into());
             let expected_error = negative
                 .0
                 .direct
@@ -2134,33 +1384,19 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             enable_timing(&mut reference, true);
             assert!(
                 reference
-                    .request_pbr_scene(
-                        negative.clone(),
-                        revision.checked_next().unwrap(),
-                        invalid_view,
-                    )
+                    .request_pbr_scene(negative.clone(), revision.checked_next().unwrap(), invalid_view,)
                     .unwrap()
             );
             reference.prepare_custom_render(&metrics);
-            assert_eq!(
-                reference.material_failure_for_test(surface),
-                Some(&expected_error)
-            );
+            assert_eq!(reference.material_failure_for_test(surface), Some(&expected_error));
             assert!(!timing_receipt(&reference).unwrap().complete);
-            let retained = reference
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .unwrap();
+            let retained = reference.status_for(surface).unwrap().pbr_committed().unwrap();
             assert_eq!(retained.request_serial(), reference_committed.0);
             assert_eq!(retained.view(), reference_committed.1);
             assert_eq!(retained.view_revision(), reference_committed.2);
             assert_eq!(retained.target_key(), reference_committed.3);
             assert!(retained.source().same_identity(&negative));
-            assert_eq!(
-                read_r027_fp16(reference.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
-                reference_pixel.map(f32::to_bits)
-            );
+            assert_eq!(read_r027_fp16(reference.hdr_front_for_test(surface), &gpu).map(f32::to_bits), reference_pixel.map(f32::to_bits));
             renderer.drain_pending_image_registrations();
             assert_eq!(
                 renderer.render_registered_image_pixel_for_test(
@@ -2179,50 +1415,27 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 "PBR RETAINED DIRECT SOURCE {adapter:?} N{n} view={revision:?}: source_basis_reused=true fresh_source_basis_reused=false FP16={pixel:?} fresh_FP16={reference_pixel:?} Image={cached_image:?} fresh_Image={reference_image:?}; exact outputs, current source/view/target/serial and reference retirement checked\n",
             )).unwrap();
             let remainder = |parent: std::time::Duration, children: &[std::time::Duration]| {
-                parent
-                    .checked_sub(children.iter().copied().sum())
-                    .expect("nonoverlapping nested timing")
+                parent.checked_sub(children.iter().copied().sum()).expect("nonoverlapping nested timing")
             };
             let r = timing.raster;
             let exclusive = [
                 ("set_validation", timing.request_validation),
-                (
-                    "request_other",
-                    remainder(request_wall, &[timing.request_validation]),
-                ),
+                ("request_other", remainder(request_wall, &[timing.request_validation])),
                 ("prepare_validation", timing.prepare_validation),
                 ("frame_validation", r.frame_validation),
                 ("vertex_projection", r.vertex_projection),
-                (
-                    "frame_other",
-                    remainder(r.frame_total, &[r.frame_validation, r.vertex_projection]),
-                ),
+                ("frame_other", remainder(r.frame_total, &[r.frame_validation, r.vertex_projection])),
                 ("main_uv_domain", r.uv_main_domain),
                 ("main_uv_other", remainder(r.uv_main, &[r.uv_main_domain])),
                 ("direct_projection", r.direct_projection),
                 ("shadow_uv_domain", r.uv_shadow_domain),
-                (
-                    "shadow_uv_other",
-                    remainder(r.uv_shadow, &[r.uv_shadow_domain]),
-                ),
-                (
-                    "direct_other",
-                    remainder(r.direct_total, &[r.direct_projection, r.uv_shadow]),
-                ),
-                (
-                    "raster_other",
-                    remainder(r.total, &[r.frame_total, r.uv_main, r.direct_total]),
-                ),
+                ("shadow_uv_other", remainder(r.uv_shadow, &[r.uv_shadow_domain])),
+                ("direct_other", remainder(r.direct_total, &[r.direct_projection, r.uv_shadow])),
+                ("raster_other", remainder(r.total, &[r.frame_total, r.uv_main, r.direct_total])),
                 ("hdr_allocation", timing.hdr_allocation),
                 ("hdr_encode", timing.hdr.encode_cpu),
                 ("hdr_submit_swap_registration", timing.hdr.submit_swap_cpu),
-                (
-                    "hdr_other",
-                    remainder(
-                        timing.hdr_total,
-                        &[timing.hdr.encode_cpu, timing.hdr.submit_swap_cpu],
-                    ),
-                ),
+                ("hdr_other", remainder(timing.hdr_total, &[timing.hdr.encode_cpu, timing.hdr.submit_swap_cpu])),
                 ("material_commit", timing.material_commit),
                 ("front_tuple_publication", timing.publication),
                 (
@@ -2239,24 +1452,11 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                         ],
                     ),
                 ),
-                (
-                    "request_prepare_handoff",
-                    remainder(total, &[request_wall, prepare_wall]),
-                ),
+                ("request_prepare_handoff", remainder(total, &[request_wall, prepare_wall])),
             ];
-            assert_eq!(
-                exclusive
-                    .iter()
-                    .map(|(_, d)| *d)
-                    .sum::<std::time::Duration>(),
-                total
-            );
+            assert_eq!(exclusive.iter().map(|(_, d)| *d).sum::<std::time::Duration>(), total);
             let audit = custom_render_audit::snapshot();
-            assert!(
-                !viewport
-                    .prepare_custom_render(&metrics)
-                    .front_publication_changed
-            );
+            assert!(!viewport.prepare_custom_render(&metrics).front_publication_changed);
             assert_eq!(custom_render_audit::snapshot(), audit);
             assert_eq!(timing_receipt(&viewport), Some(timing));
             assert_eq!(viewport.target_texture_id_for_test(surface), Some(image_id));
@@ -2275,23 +1475,12 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let charges_before = context.target_charges_for_test();
             let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
-            let direct_checks =
-                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
-            let mut control = Viewport3D::new_pbr(
-                context.clone(),
-                negative.clone(),
-                Viewport3DViewRevision::new(1),
-                r025_view(),
-            )
-            .unwrap();
+            let direct_checks = crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+            let mut control = Viewport3D::new_pbr(context.clone(), negative.clone(), Viewport3DViewRevision::new(1), r025_view()).unwrap();
             enable_timing(&mut control, true);
             r024_prepare(&mut control, &metrics);
-            assert_eq!(
-                MaterialSceneSource3D::full_validation_count_for_test(),
-                source_checks + 1
-            );
-            let admitted_checks =
-                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+            assert_eq!(MaterialSceneSource3D::full_validation_count_for_test(), source_checks + 1);
+            let admitted_checks = crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
             assert_eq!(admitted_checks.0, direct_checks.0 + 1);
             let cold = timing_receipt(&control).unwrap();
             assert!(cold.complete && cold.hdr.complete);
@@ -2299,20 +1488,10 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert!(!cold.raster.direct_source_qualification_reused);
             assert_no_runtime_gpu_model(&cold.raster);
             let control_image = control.target_texture_id_for_test(surface).unwrap();
-            let control_serial = control
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .unwrap()
-                .request_serial();
+            let control_serial = control.status_for(surface).unwrap().pbr_committed().unwrap().request_serial();
             let control_pixel = read_r027_fp16(control.hdr_front_for_test(surface), &gpu);
             renderer.drain_pending_image_registrations();
-            let control_rgba = renderer.render_registered_image_pixel_for_test(
-                control_image,
-                [16.5 / 32.0; 2],
-                [1.0; 4],
-                wgpu::Color::WHITE,
-            );
+            let control_rgba = renderer.render_registered_image_pixel_for_test(control_image, [16.5 / 32.0; 2], [1.0; 4], wgpu::Color::WHITE);
             let reheader = |hdr| {
                 crate::three_d::PbrScene3D(Arc::new(MaterialSceneSource3D {
                     snapshot: negative.0.snapshot.clone(),
@@ -2327,49 +1506,15 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let mut invalid_hdr = negative.0.hdr.clone();
             invalid_hdr.maximum_rgb[1] = 0.0;
             let invalid = reheader(invalid_hdr);
-            let expected: crate::three_d::PbrSourceError3D = negative
-                .0
-                .direct
-                .as_ref()
-                .unwrap()
-                .validate(&invalid.0)
-                .unwrap_err()
-                .into();
+            let expected: crate::three_d::PbrSourceError3D = negative.0.direct.as_ref().unwrap().validate(&invalid.0).unwrap_err().into();
             let audit = custom_render_audit::snapshot();
-            assert_eq!(
-                control
-                    .request_pbr_scene(invalid, Viewport3DViewRevision::new(2), r025_view())
-                    .unwrap_err(),
-                expected,
-            );
+            assert_eq!(control.request_pbr_scene(invalid, Viewport3DViewRevision::new(2), r025_view()).unwrap_err(), expected,);
             assert_eq!(custom_render_audit::snapshot(), audit);
-            assert_eq!(
-                control.target_texture_id_for_test(surface),
-                Some(control_image)
-            );
-            assert_eq!(
-                control
-                    .status_for(surface)
-                    .unwrap()
-                    .pbr_committed()
-                    .unwrap()
-                    .request_serial(),
-                control_serial
-            );
-            assert_eq!(
-                read_r027_fp16(control.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
-                control_pixel.map(f32::to_bits)
-            );
+            assert_eq!(control.target_texture_id_for_test(surface), Some(control_image));
+            assert_eq!(control.status_for(surface).unwrap().pbr_committed().unwrap().request_serial(), control_serial);
+            assert_eq!(read_r027_fp16(control.hdr_front_for_test(surface), &gpu).map(f32::to_bits), control_pixel.map(f32::to_bits));
             renderer.drain_pending_image_registrations();
-            assert_eq!(
-                renderer.render_registered_image_pixel_for_test(
-                    control_image,
-                    [16.5 / 32.0; 2],
-                    [1.0; 4],
-                    wgpu::Color::WHITE,
-                ),
-                control_rgba
-            );
+            assert_eq!(renderer.render_registered_image_pixel_for_test(control_image, [16.5 / 32.0; 2], [1.0; 4], wgpu::Color::WHITE,), control_rgba);
 
             let mut corrected_hdr = negative.0.hdr.clone();
             corrected_hdr.revision = 3;
@@ -2379,53 +1524,27 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             // captured by a new complete snapshot/model/direct generation.
             let successor = consumer_pbr_source(&context, &geometry, n, true, 4);
             assert!(!Arc::ptr_eq(&successor.0.snapshot, &negative.0.snapshot));
-            for (source, revision, geometry_reused) in
-                [(corrected, 2, true), (successor.clone(), 3, false)]
-            {
+            for (source, revision, geometry_reused) in [(corrected, 2, true), (successor.clone(), 3, false)] {
                 let changed_view = zoom_view(52.0);
                 enable_timing(&mut control, true);
                 let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
-                let direct_checks =
-                    crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+                let direct_checks = crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
                 control
-                    .request_pbr_scene(
-                        source.clone(),
-                        Viewport3DViewRevision::new(revision),
-                        changed_view,
-                    )
+                    .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(revision), changed_view)
                     .unwrap();
                 r024_prepare(&mut control, &metrics);
                 let timing = timing_receipt(&control).unwrap();
                 assert!(timing.complete);
-                assert_eq!(
-                    timing.raster.direct_source_qualification_reused,
-                    geometry_reused
-                );
+                assert_eq!(timing.raster.direct_source_qualification_reused, geometry_reused);
                 assert!(timing.raster.direct_source_validation_reused);
-                assert_eq!(
-                    MaterialSceneSource3D::full_validation_count_for_test(),
-                    source_checks + 1
-                );
-                assert_eq!(
-                    crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test().0,
-                    direct_checks.0 + 1
-                );
+                assert_eq!(MaterialSceneSource3D::full_validation_count_for_test(), source_checks + 1);
+                assert_eq!(crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test().0, direct_checks.0 + 1);
                 assert_no_runtime_gpu_model(&timing.raster);
-                let tuple = control
-                    .status_for(surface)
-                    .unwrap()
-                    .pbr_committed()
-                    .unwrap();
+                let tuple = control.status_for(surface).unwrap().pbr_committed().unwrap();
                 assert!(tuple.source().same_identity(&source));
                 assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(revision));
                 assert_eq!(tuple.view(), changed_view);
-                let mut fresh = Viewport3D::new_pbr(
-                    context.clone(),
-                    source.clone(),
-                    Viewport3DViewRevision::new(revision),
-                    changed_view,
-                )
-                .unwrap();
+                let mut fresh = Viewport3D::new_pbr(context.clone(), source.clone(), Viewport3DViewRevision::new(revision), changed_view).unwrap();
                 r024_prepare(&mut fresh, &metrics);
                 assert_eq!(
                     read_r027_fp16(control.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
@@ -2452,20 +1571,12 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             }
             enable_timing(&mut control, true);
             control
-                .request_pbr_scene(
-                    successor.clone(),
-                    Viewport3DViewRevision::new(4),
-                    zoom_view(48.0),
-                )
+                .request_pbr_scene(successor.clone(), Viewport3DViewRevision::new(4), zoom_view(48.0))
                 .unwrap();
             r024_prepare(&mut control, &metrics);
             let timing = timing_receipt(&control).unwrap();
             assert!(timing.complete && timing.raster.direct_source_validation_reused);
-            let tuple = control
-                .status_for(surface)
-                .unwrap()
-                .pbr_committed()
-                .unwrap();
+            let tuple = control.status_for(surface).unwrap().pbr_committed().unwrap();
             assert!(tuple.source().same_identity(&successor));
             assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(4));
             drop(control);
@@ -2479,28 +1590,13 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         enable_timing(&mut viewport, false);
         assert_eq!(timing_receipt(&viewport), None);
         viewport
-            .request_pbr_scene(
-                negative.clone(),
-                Viewport3DViewRevision::new(9),
-                r025_view(),
-            )
+            .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(9), r025_view())
             .unwrap();
         r024_prepare(&mut viewport, &metrics);
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(Panel::new(crate::core::widget_tree::NodeId(0))), None, 0);
         let child = tree.add_child(root, Box::new(viewport), None, 0);
-        tree.replace_widget_only(
-            root,
-            Box::new(
-                Panel::new(child)
-                    .with_padding(0.0)
-                    .with_background(crate::core::paint::Color::WHITE),
-            ),
-        );
+        tree.replace_widget_only(root, Box::new(Panel::new(child).with_padding(0.0).with_background(crate::core::paint::Color::WHITE)));
         let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
             &mut tree,
             root,
@@ -2514,42 +1610,29 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         let admission = viewport.custom_render_admission().unwrap();
         let mut bindings = CustomRenderPresentationBindings::default();
         bindings
-            .publish_for_target(
-                surface,
-                admission.presentation_id(),
-                admission
-                    .presentation_binding(viewport.target_texture_id_for_test(surface).unwrap()),
-            )
+            .publish_for_target(surface, admission.presentation_id(), admission.presentation_binding(viewport.target_texture_id_for_test(surface).unwrap()))
             .unwrap();
         let mut scene = SceneGraph::new();
         scene.root = frame.scene_root;
-        let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
-            &std::collections::HashMap::from([(surface, scene)]),
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            &mut bindings.begin_materialization_for_test(0),
-            |_| 1.0,
-            0,
-        ).expect("scene must satisfy DrawPlan Build admission");
+        let plan = DrawPlanBuilder::new()
+            .build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &mut bindings.begin_materialization_for_test(0),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
-        let compiled = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("native Compile must be ready");
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
         let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
         let decode = |b: u8| {
             let x = f64::from(b) / 255.0;
-            if x <= 0.04045 {
-                x / 12.92
-            } else {
-                ((x + 0.055) / 1.055).powf(2.4)
-            }
+            if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
         };
         for k in 0..3 {
-            assert!(
-                (decode(image[k].saturating_sub(1))..=decode(image[k].saturating_add(1)))
-                    .contains(&f64::from(negative_pixel[k]))
-            );
+            assert!((decode(image[k].saturating_sub(1))..=decode(image[k].saturating_add(1))).contains(&f64::from(negative_pixel[k])));
         }
         assert_eq!(image[3], 255);
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("PUBLIC PBR consumer {adapter:?} N{n}: B/original source, old normal FP16{positive_pixel:?}, certified BLUE127 FP16{negative_pixel:?}, ordinary WHITE Image{image:?}; warm=0, typed source2/2, compatible original-front retention and incompatible withdrawal\n")).unwrap();
@@ -2561,20 +1644,17 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
 
         // After retirement, the entire existing CPU staging budget is available:
         // no qualified source or old in-flight target charge leaked.
-        crate::three_d::direct_shadow::QualifiedDirectSource3D::check_retired_cpu_budget_for_test(
-            &context,
-        )
-        .unwrap();
+        crate::three_d::direct_shadow::QualifiedDirectSource3D::check_retired_cpu_budget_for_test(&context).unwrap();
         // HAL-R024-S2-PUBLIC-PRODUCTION-ABSENT-NORMAL-ROLE-DISCRIMINATOR-01:
         // fixed source and comparator selected before execution. The original
         // quad remains unchanged; absence uses an actual normal-only capture,
         // and presence uses the existing B geometry with a real V2 normal role.
         use crate::three_d as api;
         let original_id = api::PbrOriginalIdentity3D {
-            source: 97000,
-            revision: 1,
-            node: 0,
-            mesh: 0,
+            source:    97000,
+            revision:  1,
+            node:      0,
+            mesh:      0,
             primitive: 0,
         };
         let positions = [
@@ -2585,43 +1665,36 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             [1.0, 1.0, 0.0],
             [-1.0, 1.0, 0.0],
         ];
-        let uv = [
-            [0.0, 0.0],
-            [1.0, 0.0],
-            [0.0, 1.0],
-            [1.0, 0.0],
-            [1.0, 1.0],
-            [0.0, 1.0],
-        ];
+        let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let absent_geometry = context
             .admit_pbr_geometry(
                 api::PbrGeometryDescriptor3D {
-                    original: api::PbrOriginalGeometry3D {
-                        identity: original_id,
-                        vertices: (0..6)
+                    original:                   api::PbrOriginalGeometry3D {
+                        identity:           original_id,
+                        vertices:           (0..6)
                             .map(|j| api::PbrOriginalVertex3D {
                                 position: positions[j],
-                                normal: [0.8, 0.0, 0.6],
-                                uv0: Some(uv[j]),
-                                color: Some([255; 4]),
+                                normal:   [0.8, 0.0, 0.6],
+                                uv0:      Some(uv[j]),
+                                color:    Some([255; 4]),
                             })
                             .collect(),
-                        indices: GeometryIndices::Unindexed,
-                        signed_tangents: Arc::from([[-0.6, 0.0, 0.8, 1.0]; 6]),
+                        indices:            GeometryIndices::Unindexed,
+                        signed_tangents:    Arc::from([[-0.6, 0.0, 0.8, 1.0]; 6]),
                         tangent_provenance: api::PbrTangentProvenance3D::Authored,
                     },
-                    render: (0..6)
+                    render:                     (0..6)
                         .map(|j| api::PbrVertex3D {
                             position: positions[j],
-                            normal: [0.8, 0.0, 0.6],
-                            uv0: uv[j],
-                            color: [255; 4],
-                            tangent: [-0.6, 0.0, 0.8, 1.0],
+                            normal:   [0.8, 0.0, 0.6],
+                            uv0:      uv[j],
+                            color:    [255; 4],
+                            tangent:  [-0.6, 0.0, 0.8, 1.0],
                         })
                         .collect(),
-                    render_indices: GeometryIndices::Unindexed,
-                    render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
-                    triangles: (0..2)
+                    render_indices:             GeometryIndices::Unindexed,
+                    render_vertex_sources:      Arc::from([0, 1, 2, 3, 4, 5]),
+                    triangles:                  (0..2)
                         .map(|triangle| api::PbrTriangleCertificate3D {
                             original: original_id,
                             triangle,
@@ -2629,12 +1702,12 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                             certificate_revision: 1,
                             frame: api::PbrFrameCertificate3D::NormalOnly {
                                 separator: [0.0, 0.0, 1.0],
-                                lower: [0.5; 3],
+                                lower:     [0.5; 3],
                             },
                         })
                         .collect(),
-                    mapped: false,
-                    maximum_certificate_bytes: 65536,
+                    mapped:                     false,
+                    maximum_certificate_bytes:  65536,
                     maximum_verification_items: 1000,
                 },
                 None,
@@ -2644,16 +1717,11 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         for (index, present) in [false, true].into_iter().enumerate() {
             let revision = 3 + index as u64;
             let p = 2.0 * 128.0 / 255.0 - 1.0f64;
-            let predicted_n_dot_l = if present {
-                (-0.8 + 0.6 * (0.6 + 0.8 * p)) / (p * p + 2.0).sqrt()
-            } else {
-                0.36
-            };
+            let predicted_n_dot_l = if present { (-0.8 + 0.6 * (0.6 + 0.8 * p)) / (p * p + 2.0).sqrt() } else { 0.36 };
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "PUBLIC PBR NORMAL ROLE PREDECLARED N{n} present={present}: original tilted quad/identity model; L[0,.8,.6] E1; observe=false; ideal_source_predicted_n_dot_l={predicted_n_dot_l}; target32x32 pixel(16,16); ABSENT normal-only red>=1/64/ImageRed>PRESENT, PRESENT V2[128,255,255,255] FP16/ImageRGB0; opaque alpha1/255\n",
             )).unwrap();
-            let mut material =
-                api::PbrMaterialDescriptor3D::new(98200, revision, api::PbrSamplingFamily3D::V2);
+            let mut material = api::PbrMaterialDescriptor3D::new(98200, revision, api::PbrSamplingFamily3D::V2);
             material.base_rgba = [0.5, 0.5, 0.5, 1.0];
             material.metallic = 0.0;
             material.roughness = 1.0;
@@ -2670,20 +1738,20 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 bytes.extend(pixel);
                 let bytes: Arc<[u8]> = bytes.into();
                 let input = Arc::new(api::PbrMipChainDescriptor3D {
-                    role: api::PbrMipRole3D::Normal,
-                    format: api::TextureFormat3D::Rgba8Unorm,
-                    levels: Arc::from([
+                    role:       api::PbrMipRole3D::Normal,
+                    format:     api::TextureFormat3D::Rgba8Unorm,
+                    levels:     Arc::from([
                         api::PbrMipLevel3D {
-                            width: 2,
+                            width:  2,
                             height: 2,
                             offset: 0,
-                            bytes: 16,
+                            bytes:  16,
                         },
                         api::PbrMipLevel3D {
-                            width: 1,
+                            width:  1,
                             height: 1,
                             offset: 16,
-                            bytes: 4,
+                            bytes:  4,
                         },
                     ]),
                     provenance: api::PbrMipProvenance3D {
@@ -2701,20 +1769,20 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                         original,
                         derived: Arc::downgrade(&bytes),
                     },
-                    texels: bytes,
+                    texels:     bytes,
                 });
                 let sampler = context
                     .admit_pbr_mip_sampler(
                         api::PbrMipSamplerDescriptor3D {
-                            identity: 98120,
-                            revision: 1,
+                            identity:       98120,
+                            revision:       1,
                             image_identity: input.provenance.image_identity,
                             image_revision: 1,
-                            u: api::SamplerAddressMode::ClampToEdge,
-                            v: api::SamplerAddressMode::ClampToEdge,
-                            mag: api::SamplerFilterMode::Linear,
-                            min: api::PbrMipMin3D::LinearMipLinear,
-                            extent: [2, 2],
+                            u:              api::SamplerAddressMode::ClampToEdge,
+                            v:              api::SamplerAddressMode::ClampToEdge,
+                            mag:            api::SamplerFilterMode::Linear,
+                            min:            api::PbrMipMin3D::LinearMipLinear,
+                            extent:         [2, 2],
                         },
                         None,
                     )
@@ -2728,24 +1796,14 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 .admit_pbr_snapshot(
                     StructuralRevision::new(revision),
                     vec![api::PbrDrawPacket3D {
-                        geometry: if present {
-                            geometry.clone()
-                        } else {
-                            absent_geometry.clone()
-                        },
+                        geometry: if present { geometry.clone() } else { absent_geometry.clone() },
                         material,
                         raster: RasterMode::SingleSided,
                         stable_ordinal: 0,
                     }],
                 )
                 .unwrap();
-            let model = context
-                .admit_pbr_model(
-                    &snapshot,
-                    ModelRevision::new(revision),
-                    vec![r024_identity()],
-                )
-                .unwrap();
+            let model = context.admit_pbr_model(&snapshot, ModelRevision::new(revision), vec![r024_identity()]).unwrap();
             let direct = api::PbrDirectSource3D::capture(
                 api::PbrDirectDescriptor3D {
                     identity: 98300,
@@ -2753,8 +1811,8 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                     meters_per_scene_unit: 1.0,
                     directional: Some(api::PbrDirectionalLight3D {
                         surface_to_source: [0.0, 0.8, 0.6],
-                        irradiance: [1.0; 3],
-                        shadow_far_m: 8.0,
+                        irradiance:        [1.0; 3],
+                        shadow_far_m:      8.0,
                     }),
                     points: Arc::from([]),
                     spots: Arc::from([]),
@@ -2782,33 +1840,14 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let rect = RectF::new(0.0, 0.0, 34.0, 34.0);
             let mut compositor = Compositor::new(rect);
             let surface = compositor.create_surface(0, rect, SceneKey::BASE);
-            renderer
-                .register_headless_render_target(surface, (34, 34), 1.0)
-                .unwrap();
+            renderer.register_headless_render_target(surface, (34, 34), 1.0).unwrap();
             let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
-            let mut viewport = Viewport3D::new_pbr(
-                context.clone(),
-                source.clone(),
-                Viewport3DViewRevision::new(1),
-                r025_view(),
-            )
-            .unwrap();
+            let mut viewport = Viewport3D::new_pbr(context.clone(), source.clone(), Viewport3DViewRevision::new(1), r025_view()).unwrap();
             r024_prepare(&mut viewport, &metrics);
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(
-                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
-                None,
-                0,
-            );
+            let root = tree.create_root(Box::new(Panel::new(crate::core::widget_tree::NodeId(0))), None, 0);
             let child = tree.add_child(root, Box::new(viewport), None, 0);
-            tree.replace_widget_only(
-                root,
-                Box::new(
-                    Panel::new(child)
-                        .with_padding(0.0)
-                        .with_background(crate::core::paint::Color::WHITE),
-                ),
-            );
+            tree.replace_widget_only(root, Box::new(Panel::new(child).with_padding(0.0).with_background(crate::core::paint::Color::WHITE)));
             let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
                 &mut tree,
                 root,
@@ -2827,10 +1866,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let committed = status.pbr_committed().unwrap();
             assert!(requested.source().same_identity(&source));
             assert!(committed.source().same_identity(&source));
-            assert_eq!(
-                committed.structural_revision(),
-                StructuralRevision::new(revision)
-            );
+            assert_eq!(committed.structural_revision(), StructuralRevision::new(revision));
             assert_eq!(committed.model_revision(), ModelRevision::new(revision));
             assert_eq!(committed.view(), r025_view());
             assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(1));
@@ -2849,60 +1885,37 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let admission = viewport.custom_render_admission().unwrap();
             let mut bindings = CustomRenderPresentationBindings::default();
             bindings
-                .publish_for_target(
-                    surface,
-                    admission.presentation_id(),
-                    admission.presentation_binding(front),
-                )
+                .publish_for_target(surface, admission.presentation_id(), admission.presentation_binding(front))
                 .unwrap();
             let mut scene = SceneGraph::new();
             scene.root = frame.scene_root;
-            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
-                &std::collections::HashMap::from([(surface, scene)]),
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                &mut bindings.begin_materialization_for_test(0),
-                |_| 1.0,
-                0,
-            ).expect("scene must satisfy DrawPlan Build admission");
+            let plan = DrawPlanBuilder::new()
+                .build_multi_with_presentation_bindings(
+                    &std::collections::HashMap::from([(surface, scene)]),
+                    compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    &mut bindings.begin_materialization_for_test(0),
+                    |_| 1.0,
+                    0,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer
-                .compile_multi(&plan)
-                .unwrap()
-                .expect_ready("native Compile must be ready");
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "PUBLIC PBR NORMAL ROLE PRODUCTION device={} backend={:?} N{n} present={present}: observe=false original={original_id:?} structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
                 adapter.name, adapter.backend,
             )).unwrap();
-            assert_eq!(
-                pixel[3], 1.0,
-                "covered opaque normal role N{n} present={present}"
-            );
-            assert_eq!(
-                image[3], 255,
-                "opaque ordinary Image N{n} present={present}"
-            );
+            assert_eq!(pixel[3], 1.0, "covered opaque normal role N{n} present={present}");
+            assert_eq!(image[3], 255, "opaque ordinary Image N{n} present={present}");
             if present {
                 assert_eq!(pixel[..3], [0.0; 3], "present mapped N.L branch N{n}");
                 assert_eq!(image[..3], [0; 3], "present mapped ordinary Image N{n}");
             } else {
-                assert!(
-                    pixel[0] >= 1.0 / 64.0,
-                    "preselected absent normal response N{n}"
-                );
+                assert!(pixel[0] >= 1.0 / 64.0, "preselected absent normal response N{n}");
             }
             assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
-            assert_eq!(
-                viewport
-                    .status_for(surface)
-                    .unwrap()
-                    .pbr_committed()
-                    .unwrap()
-                    .request_serial()
-                    .value(),
-                request
-            );
+            assert_eq!(viewport.status_for(surface).unwrap().pbr_committed().unwrap().request_serial().value(), request);
             role_images[index] = image;
             drop(compiled);
             drop(tree);
@@ -2913,33 +1926,22 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
         }
-        assert!(
-            role_images[0][0] > role_images[1][0],
-            "preselected absent/present ordinary Image separation N{n}: {role_images:?}"
-        );
+        assert!(role_images[0][0] > role_images[1][0], "preselected absent/present ordinary Image separation N{n}: {role_images:?}");
     }
 }
 
 #[test]
 fn pbr_unlinked_material_source_rejects_domain_owner_before_mutation() {
     use crate::three_d::{
-        DomainComposition3Descriptor, DomainContent3Descriptor, DomainContentId3,
-        DomainContentPlacement3, DomainEmbedding3, DomainFrame3Descriptor, DomainState3Descriptor,
-        DomainStateRevision3, LocalDomain3Descriptor, LocalDomainId3, LocalDomainKind3,
-        PbrSourceError3D,
+        DomainComposition3Descriptor, DomainContent3Descriptor, DomainContentId3, DomainContentPlacement3, DomainEmbedding3, DomainFrame3Descriptor,
+        DomainState3Descriptor, DomainStateRevision3, LocalDomain3Descriptor, LocalDomainId3, LocalDomainKind3, PbrSourceError3D,
     };
-    let renderer = pollster::block_on(WgpuRenderer::new_headless())
-        .expect("domain-writer boundary requires the actual Device");
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("domain-writer boundary requires the actual Device");
     let context = Arc::new(Context3D::new(renderer.gpu_resources()).unwrap());
     let geometry = context.register_geometry(geometry(false)).unwrap();
     let appearance = context
         .register_appearance(
-            AppearanceSourceDescriptor::try_new_with_mode(
-                constant_source([1.0, 0.0, 0.0]),
-                GeometrySemantics::NONE,
-                AppearanceMode::Opaque,
-            )
-            .unwrap(),
+            AppearanceSourceDescriptor::try_new_with_mode(constant_source([1.0, 0.0, 0.0]), GeometrySemantics::NONE, AppearanceMode::Opaque).unwrap(),
         )
         .unwrap();
     let domain = LocalDomainId3::new(97600);
@@ -2974,19 +1976,10 @@ fn pbr_unlinked_material_source_rejects_domain_owner_before_mutation() {
         )
         .unwrap();
     let frame = context
-        .admit_domain_frame(
-            &composition,
-            DomainFrame3Descriptor::new(ModelRevision::new(1), vec![state]),
-        )
+        .admit_domain_frame(&composition, DomainFrame3Descriptor::new(ModelRevision::new(1), vec![state]))
         .unwrap();
-    let mut viewport = Viewport3D::new_domain_composition(
-        context.clone(),
-        Viewport3DViewRevision::new(1),
-        r025_view(),
-        frame.clone(),
-        SampleCount3D::ONE,
-    )
-    .unwrap();
+    let mut viewport =
+        Viewport3D::new_domain_composition(context.clone(), Viewport3DViewRevision::new(1), r025_view(), frame.clone(), SampleCount3D::ONE).unwrap();
     let metrics = active_metrics(97602, 32, 32, 1.0);
     viewport.prepare_custom_render(&metrics);
     let old = viewport.status_for(metrics.surface_id).unwrap().clone();
@@ -2996,30 +1989,14 @@ fn pbr_unlinked_material_source_rejects_domain_owner_before_mutation() {
     let before = context.resource_usage().unwrap();
     let audit = custom_render_audit::snapshot();
     for _ in 0..2 {
-        assert!(matches!(
-            viewport
-                .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(1), r025_view(),),
-            Err(PbrSourceError3D::Association(_))
-        ));
+        assert!(matches!(viewport.request_pbr_scene(source.clone(), Viewport3DViewRevision::new(1), r025_view(),), Err(PbrSourceError3D::Association(_))));
     }
     let status = viewport.status_for(metrics.surface_id).unwrap();
     assert_eq!(status.state(), old.state());
     assert!(status.pbr_requested().is_none() && status.pbr_committed().is_none());
-    assert_eq!(
-        status.requested().unwrap().request_serial(),
-        old.requested().unwrap().request_serial(),
-    );
-    assert_eq!(
-        status.committed().unwrap().request_serial(),
-        old.committed().unwrap().request_serial(),
-    );
-    assert!(
-        status
-            .committed()
-            .unwrap()
-            .snapshot()
-            .same_identity(composition.render_snapshot())
-    );
+    assert_eq!(status.requested().unwrap().request_serial(), old.requested().unwrap().request_serial(),);
+    assert_eq!(status.committed().unwrap().request_serial(), old.committed().unwrap().request_serial(),);
+    assert!(status.committed().unwrap().snapshot().same_identity(composition.render_snapshot()));
     assert!(
         viewport
             .current_prepared_target()

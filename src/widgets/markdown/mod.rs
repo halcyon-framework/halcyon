@@ -8,8 +8,8 @@ mod view;
 
 pub use document::{MarkdownDocument, MarkdownLimitKind, MarkdownLimits, MarkdownPrepareError};
 pub use view::{
-    MarkdownLayoutError, MarkdownReadHandoff, MarkdownReadHandoffError, MarkdownReadHandoffStatus,
-    MarkdownSelectionRetention, MarkdownStyle, MarkdownStyleError, MarkdownView,
+    MarkdownLayoutError, MarkdownReadHandoff, MarkdownReadHandoffError, MarkdownReadHandoffStatus, MarkdownSelectionRetention, MarkdownStyle,
+    MarkdownStyleError, MarkdownView,
 };
 
 #[cfg(test)]

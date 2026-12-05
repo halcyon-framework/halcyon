@@ -6,9 +6,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use crate::widgets::tabular_view::{
-    Column, ColumnGeometryTable, ColumnModel, ColumnScrollDomain, GeometryView, HeaderDomain,
-};
+use crate::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel, ColumnScrollDomain, GeometryView, HeaderDomain};
 
 // =============================================================================
 // Geometry Effects

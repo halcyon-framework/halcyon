@@ -1,11 +1,11 @@
-use crate::renderer::wgpu_renderer::WgpuRenderer;
-use crate::three_d::{
-    Appearance3DError, AppearanceSourceDescriptor, CANONICAL_VERTEX_STRIDE, Context3D,
-    Context3DError, DEFAULT_LINEAR_VERTEX_COLOR, DeviceLimits3D, Geometry3DError, GeometryIndices,
-    GeometrySemantics, GeometrySourceDescriptor, HardLimit3D, LimitProfile3D,
-    LinearVertexColorRgba8, LocalPoint3, LocalVector3, PolicyBudget3D, PolicyLimits3D,
-    ResourceKind3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, Texture3D, Texture3DError,
-    TextureCoordinate2, TextureFormat3D,
+use crate::{
+    renderer::wgpu_renderer::WgpuRenderer,
+    three_d::{
+        Appearance3DError, AppearanceSourceDescriptor, CANONICAL_VERTEX_STRIDE, Context3D, Context3DError, DEFAULT_LINEAR_VERTEX_COLOR, DeviceLimits3D,
+        Geometry3DError, GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, HardLimit3D, LimitProfile3D, LinearVertexColorRgba8, LocalPoint3,
+        LocalVector3, PolicyBudget3D, PolicyLimits3D, ResourceKind3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, Texture3D, Texture3DError,
+        TextureCoordinate2, TextureFormat3D,
+    },
 };
 use std::sync::Arc;
 
@@ -19,18 +19,10 @@ pub(super) mod r028_fixture {
     use std::sync::Arc;
     pub fn decode(b: u8) -> f64 {
         let x = f64::from(b) / 255.0;
-        if x <= 0.04045 {
-            x / 12.92
-        } else {
-            ((x + 0.055) / 1.055).powf(2.4)
-        }
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
     }
     fn encode(x: f64) -> f64 {
-        if x <= 0.0031308 {
-            12.92 * x
-        } else {
-            1.055 * x.powf(1.0 / 2.4) - 0.055
-        }
+        if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }
     }
     fn byte(x: f64) -> u8 {
         assert!(x.is_finite() && (0.0..=255.0).contains(&x));
@@ -59,47 +51,24 @@ pub(super) mod r028_fixture {
             q + 1
         }) as u8
     }
-    pub fn produce(
-        role: MipRole3D,
-        w: u32,
-        h: u32,
-        original: Vec<u8>,
-        image: u64,
-        revision: u64,
-        full: bool,
-    ) -> MipChainSource3D {
+    pub fn produce(role: MipRole3D, w: u32, h: u32, original: Vec<u8>, image: u64, revision: u64, full: bool) -> MipChainSource3D {
         let source = produce_bytes(role, w, h, original, image, revision, full);
         source.validate().unwrap();
         source
     }
-    pub fn normal_candidate(
-        w: u32,
-        h: u32,
-        original: Vec<u8>,
-        image: u64,
-        revision: u64,
-        full: bool,
-    ) -> MipChainSource3D {
+    pub fn normal_candidate(w: u32, h: u32, original: Vec<u8>, image: u64, revision: u64, full: bool) -> MipChainSource3D {
         produce_bytes(MipRole3D::Normal, w, h, original, image, revision, full)
     }
-    fn produce_bytes(
-        role: MipRole3D,
-        w: u32,
-        h: u32,
-        original: Vec<u8>,
-        image: u64,
-        revision: u64,
-        full: bool,
-    ) -> MipChainSource3D {
+    fn produce_bytes(role: MipRole3D, w: u32, h: u32, original: Vec<u8>, image: u64, revision: u64, full: bool) -> MipChainSource3D {
         assert_eq!(original.len(), w as usize * h as usize * 4);
         assert!(w > 0 && h > 0);
         let original: Arc<[u8]> = original.into();
         let mut raw = original.to_vec();
         let mut levels = vec![MipLevel3D {
-            width: w,
+            width:  w,
             height: h,
             offset: 0,
-            bytes: raw.len() as u64,
+            bytes:  raw.len() as u64,
         }];
         let (mut pw, mut ph) = (w, h);
         let mut parent = original.to_vec();
@@ -117,19 +86,13 @@ pub(super) mod r028_fixture {
                     // Integer intersection lengths represent the EXACT normalized
                     // area weights dx*dy/(pw*ph), including both odd edge rows.
                     let ix0 = u64::from(x) * u64::from(pw) / u64::from(cw);
-                    let ix1 =
-                        (u64::from(x + 1) * u64::from(pw) + u64::from(cw) - 1) / u64::from(cw);
+                    let ix1 = (u64::from(x + 1) * u64::from(pw) + u64::from(cw) - 1) / u64::from(cw);
                     let iy0 = u64::from(y) * u64::from(ph) / u64::from(ch);
-                    let iy1 =
-                        (u64::from(y + 1) * u64::from(ph) + u64::from(ch) - 1) / u64::from(ch);
+                    let iy1 = (u64::from(y + 1) * u64::from(ph) + u64::from(ch) - 1) / u64::from(ch);
                     for j in iy0..iy1 {
                         for i in ix0..ix1 {
-                            let dx = ((i + 1) * u64::from(cw))
-                                .min(u64::from(x + 1) * u64::from(pw))
-                                - (i * u64::from(cw)).max(u64::from(x) * u64::from(pw));
-                            let dy = ((j + 1) * u64::from(ch))
-                                .min(u64::from(y + 1) * u64::from(ph))
-                                - (j * u64::from(ch)).max(u64::from(y) * u64::from(ph));
+                            let dx = ((i + 1) * u64::from(cw)).min(u64::from(x + 1) * u64::from(pw)) - (i * u64::from(cw)).max(u64::from(x) * u64::from(pw));
+                            let dy = ((j + 1) * u64::from(ch)).min(u64::from(y + 1) * u64::from(ph)) - (j * u64::from(ch)).max(u64::from(y) * u64::from(ph));
                             let weight = u128::from(dx) * u128::from(dy);
                             let p = &parent[(j as usize * pw as usize + i as usize) * 4..][..4];
                             for c in 0..4 {
@@ -137,9 +100,7 @@ pub(super) mod r028_fixture {
                             }
                             for c in 0..3 {
                                 let mask = role == MipRole3D::MaskBase;
-                                linear[c] += decode(p[c])
-                                    * weight as f64
-                                    * if mask { f64::from(p[3]) } else { 1.0 };
+                                linear[c] += decode(p[c]) * weight as f64 * if mask { f64::from(p[3]) } else { 1.0 };
                                 // Signed first moments, without per-parent normalization.
                                 moments[c] += (2 * i128::from(p[c]) - 255) * weight as i128;
                             }
@@ -155,11 +116,7 @@ pub(super) mod r028_fixture {
                     if role.format() == crate::three_d::TextureFormat3D::Rgba8UnormSrgb {
                         for c in 0..3 {
                             let v = if role == MipRole3D::MaskBase {
-                                if alpha_sum == 0 {
-                                    0.0
-                                } else {
-                                    linear[c] / alpha_sum as f64
-                                }
+                                if alpha_sum == 0 { 0.0 } else { linear[c] / alpha_sum as f64 }
                             } else {
                                 linear[c] / den as f64
                             };
@@ -173,10 +130,10 @@ pub(super) mod r028_fixture {
                 }
             }
             levels.push(MipLevel3D {
-                width: cw,
+                width:  cw,
                 height: ch,
                 offset: raw.len() as u64,
-                bytes: child.len() as u64,
+                bytes:  child.len() as u64,
             });
             raw.extend(&child);
             parent = child;
@@ -265,35 +222,18 @@ pub(super) mod r028_fixture {
 }
 
 pub(super) mod r028_normal_fixture {
-    use crate::three_d::mip_sampling::*;
-    use crate::three_d::{SamplerAddressMode as Address, SamplerFilterMode};
+    use crate::three_d::{SamplerAddressMode as Address, SamplerFilterMode, mip_sampling::*};
     use std::sync::Arc;
 
     pub fn constant(image: u64, w: u32, h: u32) -> MipChainSource3D {
-        super::r028_fixture::normal_candidate(
-            w,
-            h,
-            [255, 128, 127, 255].repeat((w * h) as usize),
-            image,
-            1,
-            true,
-        )
+        super::r028_fixture::normal_candidate(w, h, [255, 128, 127, 255].repeat((w * h) as usize), image, 1, true)
     }
     pub fn correlated(image: u64) -> MipChainSource3D {
         // A and -A occupy diagonal corners. C has Y+Z=2. Thus a real
         // bilinear response can vanish in Y+Z only at A/-A, where X=+/-1.
         // The stored1x1 first moment has positive Y+Z as well. This is a
         // complete source argument, not a conclusion from rendered averages.
-        super::r028_fixture::normal_candidate(
-            2,
-            2,
-            vec![
-                255, 128, 127, 255, 128, 255, 255, 255, 128, 255, 255, 255, 0, 127, 128, 255,
-            ],
-            image,
-            1,
-            true,
-        )
+        super::r028_fixture::normal_candidate(2, 2, vec![255, 128, 127, 255, 128, 255, 255, 255, 128, 255, 255, 255, 0, 127, 128, 255], image, 1, true)
     }
     fn address(i: i64, w: u32, a: Address) -> i64 {
         let w = i64::from(w);
@@ -319,12 +259,8 @@ pub(super) mod r028_normal_fixture {
                 }
             }
         }
-        points.sort_by(|x, y| {
-            (u128::from(x.0) * u128::from(y.1)).cmp(&(u128::from(y.0) * u128::from(x.1)))
-        });
-        points.dedup_by(|x, y| {
-            u128::from(x.0) * u128::from(y.1) == u128::from(y.0) * u128::from(x.1)
-        });
+        points.sort_by(|x, y| (u128::from(x.0) * u128::from(y.1)).cmp(&(u128::from(y.0) * u128::from(x.1))));
+        points.dedup_by(|x, y| u128::from(x.0) * u128::from(y.1) == u128::from(y.0) * u128::from(x.1));
         let intervals = (points.len() - 1) as u64;
         if linear {
             return intervals;
@@ -334,33 +270,18 @@ pub(super) mod r028_normal_fixture {
             let choices = |w| {
                 let k = n * u64::from(w);
                 let i = (k / d) as i64;
-                if k % d == 0 && address(i, w, mode) != address(i - 1, w, mode) {
-                    2u64
-                } else {
-                    1
-                }
+                if k % d == 0 && address(i, w, mode) != address(i - 1, w, mode) { 2u64 } else { 1 }
             };
-            total += if same {
-                choices(a)
-            } else {
-                choices(a) * choices(b)
-            };
+            total += if same { choices(a) } else { choices(a) * choices(b) };
         }
         total
     }
     pub fn cells(source: &MipChainSource3D, s: MipSamplerSource3D) -> u64 {
-        let linear = matches!(
-            s.min,
-            MipMin3D::Linear | MipMin3D::LinearMipNearest | MipMin3D::LinearMipLinear
-        );
+        let linear = matches!(s.min, MipMin3D::Linear | MipMin3D::LinearMipNearest | MipMin3D::LinearMipLinear);
         let mut pairs = vec![(0usize, 0usize, s.mag == SamplerFilterMode::Linear)];
         if !s.min.uses_mips() {
             pairs.push((0, 0, linear));
-        } else if matches!(
-            s.min,
-            MipMin3D::NearestMipLinear | MipMin3D::LinearMipLinear
-        ) && source.levels.len() > 1
-        {
+        } else if matches!(s.min, MipMin3D::NearestMipLinear | MipMin3D::LinearMipLinear) && source.levels.len() > 1 {
             for l in 0..source.levels.len() - 1 {
                 pairs.push((l, l + 1, linear));
             }
@@ -374,8 +295,7 @@ pub(super) mod r028_normal_fixture {
             .map(|(l, h, linear)| {
                 let a = source.levels[l];
                 let b = source.levels[h];
-                axes(a.width, b.width, linear, s.u, l == h)
-                    * axes(a.height, b.height, linear, s.v, l == h)
+                axes(a.width, b.width, linear, s.u, l == h) * axes(a.height, b.height, linear, s.v, l == h)
             })
             .sum()
     }
@@ -398,7 +318,7 @@ pub(super) mod r028_normal_fixture {
             maximum_metadata_bytes: 65_536,
             default: NormalWitness3D {
                 direction: default,
-                lower: 0.003,
+                lower:     0.003,
             },
             exceptions: Arc::from([]),
             digest: [0; 32],
@@ -406,11 +326,7 @@ pub(super) mod r028_normal_fixture {
         c.digest = c.computed_digest();
         c
     }
-    pub fn correlated_certificate(
-        source: &MipChainSource3D,
-        sampler: &MipSamplerHandle3D,
-        policy: MipSamplerSource3D,
-    ) -> NormalDomainCertificate3D {
+    pub fn correlated_certificate(source: &MipChainSource3D, sampler: &MipSamplerHandle3D, policy: MipSamplerSource3D) -> NormalDomainCertificate3D {
         assert_eq!(policy.min, MipMin3D::LinearMipLinear);
         assert_eq!(policy.mag, SamplerFilterMode::Linear);
         assert_eq!(policy.u, Address::ClampToEdge);
@@ -418,10 +334,7 @@ pub(super) mod r028_normal_fixture {
         assert_eq!(&source.level_bytes(1).unwrap()[..4], &[128, 191, 191, 255]);
         let mut c = certificate(source, sampler, policy, 1.0, [0.0, 1.0, 1.0]);
         let mut exceptions = Vec::new();
-        for (mag, grid) in [
-            (false, vec![0.0f64, 0.25, 0.5, 0.75, 1.0]),
-            (true, vec![0.0f64, 0.25, 0.75, 1.0]),
-        ] {
+        for (mag, grid) in [(false, vec![0.0f64, 0.25, 0.5, 0.75, 1.0]), (true, vec![0.0f64, 0.25, 0.75, 1.0])] {
             for u in 0..grid.len() - 1 {
                 for v in 0..grid.len() - 1 {
                     let key = NormalCell3D {
@@ -437,18 +350,8 @@ pub(super) mod r028_normal_fixture {
                     let depth = if mag && u == 1 && v == 1 { 1 } else { 0 };
                     let mut leaves = Vec::new();
                     for path in 0..if depth == 0 { 1 } else { 8 } {
-                        let cu = (grid[u] + grid[u + 1]) * 0.5
-                            + if depth == 0 {
-                                0.0
-                            } else {
-                                if path & 1 == 0 { -0.125 } else { 0.125 }
-                            };
-                        let cv = (grid[v] + grid[v + 1]) * 0.5
-                            + if depth == 0 {
-                                0.0
-                            } else {
-                                if path & 2 == 0 { -0.125 } else { 0.125 }
-                            };
+                        let cu = (grid[u] + grid[u + 1]) * 0.5 + if depth == 0 { 0.0 } else { if path & 1 == 0 { -0.125 } else { 0.125 } };
+                        let cv = (grid[v] + grid[v + 1]) * 0.5 + if depth == 0 { 0.0 } else { if path & 2 == 0 { -0.125 } else { 0.125 } };
                         let x = ((cu - 0.25) / 0.5).clamp(0.0, 1.0);
                         let y = ((cv - 0.25) / 0.5).clamp(0.0, 1.0);
                         let weight_a = (1.0 - x) * (1.0 - y);
@@ -459,12 +362,12 @@ pub(super) mod r028_normal_fixture {
                             depth,
                             witness: NormalWitness3D {
                                 direction: [sign, 1.0, 1.0],
-                                lower: 0.1,
+                                lower:     0.1,
                             },
                         });
                     }
                     exceptions.push(NormalException3D {
-                        cell: key,
+                        cell:   key,
                         leaves: leaves.into(),
                     });
                 }
@@ -480,58 +383,27 @@ pub(super) mod r028_normal_fixture {
 
 #[test]
 fn r028_certified_negative_blue_chain_material_boundary() {
-    use crate::three_d::mip_sampling::*;
-    use crate::three_d::pbr::*;
+    use crate::three_d::{mip_sampling::*, pbr::*};
     use r028_normal_fixture as f;
     use std::sync::Arc;
     fn summary_bits(s: NormalDomainSummary3D) -> [u64; 5] {
-        [
-            s.cells,
-            s.leaves,
-            s.work,
-            s.minimum_projection.to_bits(),
-            s.maximum_interval_width.to_bits(),
-        ]
+        [s.cells, s.leaves, s.work, s.minimum_projection.to_bits(), s.maximum_interval_width.to_bits()]
     }
-    fn evaluate<const REUSE: bool>(
-        c: &NormalDomainCertificate3D,
-    ) -> Result<NormalDomainSummary3D, PbrError3D> {
-        verify_normal_domain_for_test::<REUSE, REUSE, REUSE, REUSE>(
-            &c.source,
-            &c.policy,
-            f32::from_bits(c.normal_scale_bits),
-            c,
-        )
+    fn evaluate<const REUSE: bool>(c: &NormalDomainCertificate3D) -> Result<NormalDomainSummary3D, PbrError3D> {
+        verify_normal_domain_for_test::<REUSE, REUSE, REUSE, REUSE>(&c.source, &c.policy, f32::from_bits(c.normal_scale_bits), c)
     }
     fn without_quad(c: &NormalDomainCertificate3D) -> Result<NormalDomainSummary3D, PbrError3D> {
         // Previous production: identical default-corner and byte-table reuse.
-        verify_normal_domain_for_test::<true, true, false, false>(
-            &c.source,
-            &c.policy,
-            f32::from_bits(c.normal_scale_bits),
-            c,
-        )
+        verify_normal_domain_for_test::<true, true, false, false>(&c.source, &c.policy, f32::from_bits(c.normal_scale_bits), c)
     }
     fn without_axis(c: &NormalDomainCertificate3D) -> Result<NormalDomainSummary3D, PbrError3D> {
         // Previous production: default corners, byte tables and local texel quad.
-        verify_normal_domain_for_test::<true, true, true, false>(
-            &c.source,
-            &c.policy,
-            f32::from_bits(c.normal_scale_bits),
-            c,
-        )
+        verify_normal_domain_for_test::<true, true, true, false>(&c.source, &c.policy, f32::from_bits(c.normal_scale_bits), c)
     }
-    fn compare(
-        original: &Result<NormalDomainSummary3D, PbrError3D>,
-        reused: &Result<NormalDomainSummary3D, PbrError3D>,
-    ) -> Option<NormalDomainSummary3D> {
+    fn compare(original: &Result<NormalDomainSummary3D, PbrError3D>, reused: &Result<NormalDomainSummary3D, PbrError3D>) -> Option<NormalDomainSummary3D> {
         match (original, reused) {
             (Ok(a), Ok(b)) => {
-                assert_eq!(
-                    summary_bits(*a),
-                    summary_bits(*b),
-                    "exact normal proof summary"
-                );
+                assert_eq!(summary_bits(*a), summary_bits(*b), "exact normal proof summary");
                 Some(*b)
             }
             (Err(a), Err(b)) => {
@@ -572,8 +444,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     ] {
         check_normal_byte_intervals_for_test(scale);
     }
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let source = f::constant(88010, 2, 2);
     assert!(source.validate().is_err());
     assert!(context.register_mip_chain(source.clone(), None).is_err());
@@ -587,16 +458,8 @@ fn r028_certified_negative_blue_chain_material_boundary() {
         MipMin3D::LinearMipLinear,
     ] {
         for mag in [SamplerFilterMode::Nearest, SamplerFilterMode::Linear] {
-            for u in [
-                SamplerAddressMode::ClampToEdge,
-                SamplerAddressMode::Repeat,
-                SamplerAddressMode::MirrorRepeat,
-            ] {
-                for v in [
-                    SamplerAddressMode::ClampToEdge,
-                    SamplerAddressMode::Repeat,
-                    SamplerAddressMode::MirrorRepeat,
-                ] {
+            for u in [SamplerAddressMode::ClampToEdge, SamplerAddressMode::Repeat, SamplerAddressMode::MirrorRepeat] {
+                for v in [SamplerAddressMode::ClampToEdge, SamplerAddressMode::Repeat, SamplerAddressMode::MirrorRepeat] {
                     ordinal += 1;
                     let policy = r028_fixture::sampler(&source, 88020 + ordinal, min, mag, u, v);
                     let sampler = context.register_mip_sampler(policy, None).unwrap();
@@ -629,10 +492,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
                                     })
                                 ));
                             } else {
-                                assert!(matches!(
-                                    &reused,
-                                    Err(PbrError3D::NormalCertificate { .. })
-                                ));
+                                assert!(matches!(&reused, Err(PbrError3D::NormalCertificate { .. })));
                             }
                             assert!(compare(&evaluate::<false>(&invalid), &reused).is_none());
                             assert!(compare(&without_quad(&invalid), &reused).is_none());
@@ -640,33 +500,16 @@ fn r028_certified_negative_blue_chain_material_boundary() {
                         }
                     }
                     let chain = context
-                        .register_certified_normal_chain(
-                            source.clone(),
-                            &sampler,
-                            1.0,
-                            Arc::new(cert),
-                            None,
-                        )
+                        .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(cert), None)
                         .unwrap();
-                    assert_eq!(
-                        summary_bits(expected),
-                        summary_bits(
-                            context
-                                .lease_mip_chain(&chain)
-                                .unwrap()
-                                .normal_domain_summary()
-                                .unwrap()
-                        )
-                    );
+                    assert_eq!(summary_bits(expected), summary_bits(context.lease_mip_chain(&chain).unwrap().normal_domain_summary().unwrap()));
                     let mut material = PbrMaterialSource3D::defaults(90000 + ordinal, 1);
                     material.sampling = SamplingFamily3D::V2;
                     material.roles[1] = Some(PbrRoleBinding3D::V2 {
                         texture: chain.clone(),
                         sampler: sampler.clone(),
                     });
-                    context
-                        .register_pbr_material(material.clone(), None)
-                        .unwrap();
+                    context.register_pbr_material(material.clone(), None).unwrap();
                     material.normal_scale = 0.0;
                     assert!(context.register_pbr_material(material, None).is_err());
                 }
@@ -687,19 +530,9 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let cert = f::correlated_certificate(&source, &sampler, policy);
     let expected = exact(&cert).unwrap();
     let valid = context
-        .register_certified_normal_chain(
-            source.clone(),
-            &sampler,
-            1.0,
-            Arc::new(cert.clone()),
-            None,
-        )
+        .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(cert.clone()), None)
         .unwrap();
-    let summary = context
-        .lease_mip_chain(&valid)
-        .unwrap()
-        .normal_domain_summary()
-        .unwrap();
+    let summary = context.lease_mip_chain(&valid).unwrap().normal_domain_summary().unwrap();
     assert_eq!(summary.cells, 25);
     assert!(summary.minimum_projection >= 0.1);
     assert_eq!(summary_bits(summary), summary_bits(expected));
@@ -785,11 +618,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
         let mut c = cert.clone();
         c.source = Arc::new(bad.clone());
         c.digest = c.computed_digest();
-        assert!(
-            context
-                .register_certified_normal_chain(bad, &sampler, 1.0, Arc::new(c), None)
-                .is_err()
-        );
+        assert!(context.register_certified_normal_chain(bad, &sampler, 1.0, Arc::new(c), None).is_err());
     }
     let other_sampler = context.register_mip_sampler(policy, None).unwrap();
     let mut m = PbrMaterialSource3D::defaults(91000, 1);
@@ -801,13 +630,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     assert!(context.register_pbr_material(m, None).is_err());
     assert!(
         context
-            .register_certified_normal_chain(
-                source.clone(),
-                &sampler,
-                1.0,
-                Arc::new(cert.clone()),
-                Some(&valid)
-            )
+            .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(cert.clone()), Some(&valid))
             .is_err()
     );
     let mut next = cert.clone();
@@ -816,70 +639,30 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let held = context.lease_mip_chain(&valid).unwrap();
     let before = context.resource_usage().unwrap();
     let successor = context
-        .register_certified_normal_chain(
-            source.clone(),
-            &sampler,
-            1.0,
-            Arc::new(next),
-            Some(&valid),
-        )
+        .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(next), Some(&valid))
         .unwrap();
     assert!(context.lease_mip_chain(&valid).is_err());
-    assert!(
-        context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes
-            > before.retained_cpu_descriptor_bytes
-    );
+    assert!(context.resource_usage().unwrap().retained_cpu_descriptor_bytes > before.retained_cpu_descriptor_bytes);
     drop(held);
     context.retire_mip_chain(&successor).unwrap();
-    let foreign =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let foreign = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     assert!(
         foreign
-            .register_certified_normal_chain(
-                source.clone(),
-                &sampler,
-                1.0,
-                Arc::new(cert.clone()),
-                None
-            )
+            .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(cert.clone()), None)
             .is_err()
     );
     let mut changed = source.clone();
     Arc::make_mut(&mut changed.provenance).content_revision += 1;
-    assert!(
-        context
-            .register_certified_normal_chain(changed, &sampler, 1.0, Arc::new(cert), None)
-            .is_err()
-    );
+    assert!(context.register_certified_normal_chain(changed, &sampler, 1.0, Arc::new(cert), None).is_err());
     // A reachable exact zero, not merely a failed arbitrary raw hull: at
     // scale0,u=.5 the two BLUE127/128 texels have equal linear weights.
-    let zero = r028_fixture::normal_candidate(
-        2,
-        1,
-        vec![128, 128, 127, 255, 128, 128, 128, 255],
-        88200,
-        1,
-        true,
-    );
-    let p = r028_fixture::sampler(
-        &zero,
-        88201,
-        MipMin3D::LinearMipLinear,
-        SamplerFilterMode::Linear,
-        SamplerAddressMode::Repeat,
-        SamplerAddressMode::MirrorRepeat,
-    );
+    let zero = r028_fixture::normal_candidate(2, 1, vec![128, 128, 127, 255, 128, 128, 128, 255], 88200, 1, true);
+    let p =
+        r028_fixture::sampler(&zero, 88201, MipMin3D::LinearMipLinear, SamplerFilterMode::Linear, SamplerAddressMode::Repeat, SamplerAddressMode::MirrorRepeat);
     let s = context.register_mip_sampler(p, None).unwrap();
     let z = f::certificate(&zero, &s, p, 0.0, [0.0, 0.0, 1.0]);
     assert!(exact(&z).is_none());
-    assert!(
-        context
-            .register_certified_normal_chain(zero, &s, 0.0, Arc::new(z), None)
-            .is_err()
-    );
+    assert!(context.register_certified_normal_chain(zero, &s, 0.0, Arc::new(z), None).is_err());
     // Exact signed-zero association remains significant even though either
     // source scale is mathematically0 and this constant negative Z is nonzero.
     let source = f::constant(88300, 3, 5);
@@ -894,30 +677,17 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let s = context.register_mip_sampler(p, None).unwrap();
     let c = f::certificate(&source, &s, p, 0.0, [0.0, 0.0, -1.0]);
     exact(&c).unwrap();
-    let h = context
-        .register_certified_normal_chain(source, &s, 0.0, Arc::new(c), None)
-        .unwrap();
+    let h = context.register_certified_normal_chain(source, &s, 0.0, Arc::new(c), None).unwrap();
     let mut m = PbrMaterialSource3D::defaults(88302, 1);
     m.sampling = SamplingFamily3D::V2;
     m.normal_scale = -0.0;
-    m.roles[1] = Some(PbrRoleBinding3D::V2 {
-        texture: h,
-        sampler: s,
-    });
+    m.roles[1] = Some(PbrRoleBinding3D::V2 { texture: h, sampler: s });
     assert!(context.register_pbr_material(m, None).is_err());
 
     // The original positive-BLUE V2 route needs no certificate, including at
     // signed zero scale. A present V1 negative-BLUE role still cannot hide
     // behind zero scale, and fails before defaults/material publication.
-    let positive = r028_fixture::produce(
-        MipRole3D::Normal,
-        2,
-        2,
-        [255, 128, 128, 255].repeat(4),
-        88310,
-        1,
-        true,
-    );
+    let positive = r028_fixture::produce(MipRole3D::Normal, 2, 2, [255, 128, 128, 255].repeat(4), 88310, 1, true);
     let policy = r028_fixture::sampler(
         &positive,
         88311,
@@ -931,16 +701,10 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let mut material = PbrMaterialSource3D::defaults(88312, 1);
     material.sampling = SamplingFamily3D::V2;
     material.normal_scale = -0.0;
-    material.roles[1] = Some(PbrRoleBinding3D::V2 {
-        texture: chain,
-        sampler,
-    });
+    material.roles[1] = Some(PbrRoleBinding3D::V2 { texture: chain, sampler });
     context.register_pbr_material(material, None).unwrap();
     let texture = context
-        .register_texture(
-            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 128, 127, 255])
-                .unwrap(),
-        )
+        .register_texture(Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 128, 127, 255]).unwrap())
         .unwrap();
     let sampler = context.register_sampler(Sampler3D::default()).unwrap();
     let mut material = PbrMaterialSource3D::defaults(88313, 1);
@@ -955,8 +719,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
 
     // The verified capture owns its concrete sampler lease. Retiring both
     // registry names cannot release their charges while a chain lease survives.
-    let retained =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let retained = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let source = f::constant(88400, 2, 2);
     let policy = r028_fixture::sampler(
         &source,
@@ -980,13 +743,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     assert_eq!(retained.resource_usage().unwrap(), charged);
     drop(held);
     assert_eq!(retained.resource_usage().unwrap().retained_generations, 0);
-    assert_eq!(
-        retained
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes,
-        0
-    );
+    assert_eq!(retained.resource_usage().unwrap().retained_cpu_descriptor_bytes, 0);
 
     let mut policy_limits = PolicyLimits3D::conservative();
     policy_limits.max_cache_residency_bytes = charged.retained_cpu_descriptor_bytes - 1;
@@ -1058,13 +815,7 @@ fn r028_exact_stored_area_roles_npot_moments_and_multiscale_source_bytes() {
     }
     let s = f::produce(MipRole3D::NumericMrAo, 3, 5, rows, 1, 1, true);
     assert_eq!(s.texels.len(), 72);
-    assert_eq!(
-        s.levels
-            .iter()
-            .map(|l| (l.width, l.height))
-            .collect::<Vec<_>>(),
-        [(3, 5), (1, 2), (1, 1)]
-    );
+    assert_eq!(s.levels.iter().map(|l| (l.width, l.height)).collect::<Vec<_>>(), [(3, 5), (1, 2), (1, 1)]);
     assert_eq!(s.level_bytes(1).unwrap()[0], 0);
     assert_eq!(s.level_bytes(1).unwrap()[4], 102);
     assert_eq!(s.level_bytes(2).unwrap()[0], 51);
@@ -1082,116 +833,44 @@ fn r028_exact_stored_area_roles_npot_moments_and_multiscale_source_bytes() {
     assert_eq!(5 * color.texels.len(), 27_962_020);
     assert_eq!(color.levels.len(), 11);
     for level in 1..11 {
-        assert!(
-            color
-                .level_bytes(level)
-                .unwrap()
-                .chunks_exact(4)
-                .all(|p| p == [188, 188, 188, 255])
-        );
+        assert!(color.level_bytes(level).unwrap().chunks_exact(4).all(|p| p == [188, 188, 188, 255]));
     }
     let numeric = f::checker(MipRole3D::NumericMrAo, 4, 5);
     assert_eq!(&numeric.level_bytes(1).unwrap()[..3], &[128; 3]);
-    let mask = f::produce(
-        MipRole3D::MaskBase,
-        2,
-        1,
-        vec![255, 0, 0, 255, 0, 255, 0, 0],
-        6,
-        1,
-        true,
-    );
+    let mask = f::produce(MipRole3D::MaskBase, 2, 1, vec![255, 0, 0, 255, 0, 255, 0, 0], 6, 1, true);
     assert_eq!(mask.level_bytes(1).unwrap(), [255, 0, 0, 128]);
-    let opaque = f::produce(
-        MipRole3D::OpaqueBase,
-        2,
-        1,
-        vec![255, 0, 0, 255, 0, 255, 0, 0],
-        7,
-        1,
-        true,
-    );
+    let opaque = f::produce(MipRole3D::OpaqueBase, 2, 1, vec![255, 0, 0, 255, 0, 255, 0, 0], 7, 1, true);
     assert_eq!(opaque.level_bytes(1).unwrap(), [188, 188, 0, 128]);
-    let normal = f::produce(
-        MipRole3D::Normal,
-        2,
-        1,
-        vec![255, 128, 128, 255, 128, 255, 255, 1],
-        8,
-        1,
-        true,
-    );
+    let normal = f::produce(MipRole3D::Normal, 2, 1, vec![255, 128, 128, 255, 128, 255, 255, 1], 8, 1, true);
     assert_eq!(normal.level_bytes(1).unwrap(), [192, 192, 192, 128]);
     let boundary = f::checker(MipRole3D::Normal, 8, 9);
     assert!(boundary.texels.chunks_exact(4).all(|p| p[2] >= 128));
-    let mr = f::produce(
-        MipRole3D::NumericMrAo,
-        2,
-        1,
-        vec![10, 0, 255, 255, 30, 255, 0, 1],
-        10,
-        1,
-        true,
-    );
+    let mr = f::produce(MipRole3D::NumericMrAo, 2, 1, vec![10, 0, 255, 255, 30, 255, 0, 1], 10, 1, true);
     assert_eq!(mr.level_bytes(1).unwrap(), [20, 128, 128, 128]);
     let m = f::multiscale();
-    for (l, expected) in [168, 147, 132, 115, 127, 144, 136, 125, 129]
-        .into_iter()
-        .enumerate()
-    {
+    for (l, expected) in [168, 147, 132, 115, 127, 144, 136, 125, 129].into_iter().enumerate() {
         let d = m.levels[l];
         let x = 101 >> l;
         let y = 307 >> l;
-        assert_eq!(
-            m.level_bytes(l).unwrap()[(y * d.width as usize + x) * 4],
-            expected,
-            "level{l}"
-        );
+        assert_eq!(m.level_bytes(l).unwrap()[(y * d.width as usize + x) * 4], expected, "level{l}");
     }
 }
 
 #[test]
 fn r028_typed_chain_sampler_and_material_source_refusals_and_old_generation_leases() {
-    use crate::three_d::mip_sampling::*;
-    use crate::three_d::pbr::*;
+    use crate::three_d::{mip_sampling::*, pbr::*};
     use r028_fixture as f;
     use std::sync::Arc;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let source = f::checker(MipRole3D::OpaqueBase, 4, 11);
     let handle = context.register_mip_chain(source.clone(), None).unwrap();
     let held = context.lease_mip_chain(&handle).unwrap();
-    let sample = f::sampler(
-        &source,
-        1,
-        MipMin3D::LinearMipLinear,
-        SamplerFilterMode::Linear,
-        SamplerAddressMode::ClampToEdge,
-        SamplerAddressMode::ClampToEdge,
-    );
+    let sample = f::sampler(&source, 1, MipMin3D::LinearMipLinear, SamplerFilterMode::Linear, SamplerAddressMode::ClampToEdge, SamplerAddressMode::ClampToEdge);
     let sh = context.register_mip_sampler(sample, None).unwrap();
-    assert!(
-        context
-            .register_mip_sampler(
-                MipSamplerSource3D {
-                    extent: [0, 4],
-                    ..sample
-                },
-                None
-            )
-            .is_err()
-    );
+    assert!(context.register_mip_sampler(MipSamplerSource3D { extent: [0, 4], ..sample }, None).is_err());
     let sampler = context.lease_mip_sampler(&sh).unwrap();
     validate_pair(&held, &sampler).unwrap();
-    let base = f::produce(
-        MipRole3D::OpaqueBase,
-        4,
-        4,
-        source.level_bytes(0).unwrap().to_vec(),
-        11,
-        1,
-        false,
-    );
+    let base = f::produce(MipRole3D::OpaqueBase, 4, 4, source.level_bytes(0).unwrap().to_vec(), 11, 1, false);
     let base = context.register_mip_chain(base, None).unwrap();
     assert!(validate_pair(&context.lease_mip_chain(&base).unwrap(), &sampler).is_err());
     for case in 0..5 {
@@ -1225,17 +904,12 @@ fn r028_typed_chain_sampler_and_material_source_refusals_and_old_generation_leas
         texture: handle.clone(),
         sampler: sh.clone(),
     });
-    assert!(
-        context
-            .register_pbr_material(material.clone(), None)
-            .is_err()
-    );
+    assert!(context.register_pbr_material(material.clone(), None).is_err());
     material.sampling = SamplingFamily3D::V2;
     let m = context.register_pbr_material(material, None).unwrap();
     let model = context.lease_pbr_material(&m).unwrap();
     assert_eq!(model.data.source.sampling, SamplingFamily3D::V2);
-    let foreign =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let foreign = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     assert!(foreign.lease_mip_chain(&handle).is_err());
     assert!(foreign.lease_mip_sampler(&sh).is_err());
     let mut next = source.clone();
@@ -1254,9 +928,9 @@ fn r028_typed_chain_sampler_and_material_source_refusals_and_old_generation_leas
     assert!(matches!(
         limited.register_mip_chain(source, None),
         Err(PbrError3D::Context(Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::TextureDimension2D,
+            budget:    PolicyBudget3D::TextureDimension2D,
             requested: 4,
-            maximum: 1
+            maximum:   1,
         }))
     ));
 }
@@ -1266,67 +940,40 @@ fn r026_packed_half_assets_required_roles_context_generations_and_source_evidenc
     use super::three_d_viewport::r026_fixture as f;
     use crate::three_d::indirect::*;
     use std::sync::Arc;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let assets = f::assets(glam::DVec3::X, 0.0, [0.25, 0.5, 0.75]);
     let make_evidence = |bits: &[Arc<[u16]>; 3]| {
         f::evidence(
             26001,
             SourceDerivation3D::Environment {
-                method: Arc::from(
-                    "packed-domain validation of separately derived analytical fixture",
-                ),
-                original_field: vec![0.25, 0.5, 0.75].into(),
+                method:                 Arc::from("packed-domain validation of separately derived analytical fixture"),
+                original_field:         vec![0.25, 0.5, 0.75].into(),
                 reference_observations: vec![std::f64::consts::PI].into(),
-                derived: bits.each_ref().map(Arc::downgrade),
+                derived:                bits.each_ref().map(Arc::downgrade),
             },
             1,
         )
     };
     let evidence = make_evidence(&assets);
-    let roles = [
-        EnvironmentRole3D::Diffuse,
-        EnvironmentRole3D::Specular,
-        EnvironmentRole3D::BrdfLut,
-    ];
+    let roles = [EnvironmentRole3D::Diffuse, EnvironmentRole3D::Specular, EnvironmentRole3D::BrdfLut];
     let handles: Vec<_> = roles
         .into_iter()
         .zip(&assets)
         .map(|(r, b)| {
             context
-                .register_environment_asset(
-                    26010 + r as u64,
-                    1,
-                    r,
-                    evidence.clone(),
-                    b.clone(),
-                    None,
-                )
+                .register_environment_asset(26010 + r as u64, 1, r, evidence.clone(), b.clone(), None)
                 .unwrap()
         })
         .collect();
     let sampler = context.register_sampler(Sampler3D::LINEAR_CLAMP).unwrap();
-    let source = EnvironmentSource3D::from_handles(
-        &context,
-        evidence.clone(),
-        std::array::from_fn(|i| Some(handles[i].clone())),
-        Some(sampler.handle().clone()),
-    )
-    .unwrap();
+    let source =
+        EnvironmentSource3D::from_handles(&context, evidence.clone(), std::array::from_fn(|i| Some(handles[i].clone())), Some(sampler.handle().clone()))
+            .unwrap();
     drop(source);
     for missing in 0..3 {
-        let mut h: [Option<EnvironmentHandle3D>; 3] =
-            std::array::from_fn(|i| Some(handles[i].clone()));
+        let mut h: [Option<EnvironmentHandle3D>; 3] = std::array::from_fn(|i| Some(handles[i].clone()));
         h[missing] = None;
-        assert!(
-            EnvironmentSource3D::from_handles(
-                &context,
-                evidence.clone(),
-                h,
-                Some(sampler.handle().clone())
-            )
-            .is_err()
-        );
+        assert!(EnvironmentSource3D::from_handles(&context, evidence.clone(), h, Some(sampler.handle().clone())).is_err());
     }
     for (role, index, bad) in [
         (EnvironmentRole3D::Diffuse, 0, 0x7e00),
@@ -1343,36 +990,17 @@ fn r026_packed_half_assets_required_roles_context_generations_and_source_evidenc
         }
         bytes[index] = v.into();
         let proof = make_evidence(&bytes);
-        assert!(
-            context
-                .register_environment_asset(26100, 1, role, proof, bytes[index].clone(), None)
-                .is_err(),
-            "bad packed half {bad:x}"
-        );
+        assert!(context.register_environment_asset(26100, 1, role, proof, bytes[index].clone(), None).is_err(), "bad packed half {bad:x}");
     }
-    let foreign =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let foreign = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     assert!(foreign.lease_environment_asset(&handles[0]).is_err());
     let held = context.lease_environment_asset(&handles[0]).unwrap();
     let usage = context.resource_usage().unwrap();
     let next = context
-        .register_environment_asset(
-            26010,
-            2,
-            roles[0],
-            evidence.clone(),
-            assets[0].clone(),
-            Some(&handles[0]),
-        )
+        .register_environment_asset(26010, 2, roles[0], evidence.clone(), assets[0].clone(), Some(&handles[0]))
         .unwrap();
     assert!(context.lease_environment_asset(&handles[0]).is_err());
-    assert!(
-        context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes
-            > usage.retained_cpu_descriptor_bytes
-    );
+    assert!(context.resource_usage().unwrap().retained_cpu_descriptor_bytes > usage.retained_cpu_descriptor_bytes);
     drop(held);
     context.retire_environment_asset(&next).unwrap();
     assert!(context.lease_environment_asset(&next).is_err());
@@ -1395,8 +1023,7 @@ fn r026_packed_half_assets_required_roles_context_generations_and_source_evidenc
 fn r026_complete_bound_stale_world_and_g_dependency_refusals_and_no_registry_cycle() {
     use super::three_d_viewport::r026_fixture as f;
     use std::sync::Arc;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let scene = f::scene(&context, 1, 7);
     scene.validate(&context).unwrap();
     let mut low = f::successor(&scene, 2);
@@ -1416,25 +1043,22 @@ fn r026_complete_bound_stale_world_and_g_dependency_refusals_and_no_registry_cyc
     let mut stale = f::successor(&scene, 2);
     let old = stale.indirect.as_ref().unwrap();
     stale.indirect = Some(Arc::new(crate::three_d::indirect::IndirectSource3D {
-        identity: old.identity,
-        revision: 2,
-        world_identity: 26,
-        environment: Some(e),
-        gi: old.gi.clone(),
+        identity:            old.identity,
+        revision:            2,
+        world_identity:      26,
+        environment:         Some(e),
+        gi:                  old.gi.clone(),
         visibility_revision: 1,
     }));
-    assert!(
-        stale.validate(&context).is_err(),
-        "changed E cannot relabel stale G"
-    );
+    assert!(stale.validate(&context).is_err(), "changed E cannot relabel stale G");
     let old = scene.indirect.as_ref().unwrap();
     let mut wrong = f::successor(&scene, 2);
     wrong.indirect = Some(Arc::new(crate::three_d::indirect::IndirectSource3D {
-        identity: old.identity,
-        revision: 2,
-        world_identity: 27,
-        environment: old.environment.clone(),
-        gi: old.gi.clone(),
+        identity:            old.identity,
+        revision:            2,
+        world_identity:      27,
+        environment:         old.environment.clone(),
+        gi:                  old.gi.clone(),
         visibility_revision: 1,
     }));
     assert!(wrong.validate(&context).is_err());
@@ -1446,10 +1070,7 @@ fn r026_complete_bound_stale_world_and_g_dependency_refusals_and_no_registry_cyc
     drop(scene);
     drop(context);
     assert!(weak_snapshot.upgrade().is_none());
-    assert!(
-        weak_model.upgrade().is_none(),
-        "G registry may not retain context through its own snapshot/model"
-    );
+    assert!(weak_model.upgrade().is_none(), "G registry may not retain context through its own snapshot/model");
 }
 
 #[test]
@@ -1457,19 +1078,15 @@ fn r026_original_to_world_90_degree_producer_reintegration_requires_different_cu
     use super::three_d_viewport::r026_fixture as f;
     use crate::three_d::{Orientation3, indirect::SourceDerivation3D};
     use std::sync::Arc;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let original = f::environment(&context, 31001, glam::DVec3::X, 0.125, [0.5; 3]);
     let h = std::f32::consts::FRAC_1_SQRT_2;
     let q = Orientation3::try_from_xyzw(0.0, 0.0, h, h).unwrap();
     let rotated = f::environment_mapped(&context, 31002, glam::DVec3::X, 0.125, [0.5; 3], q);
-    let SourceDerivation3D::Environment { derived: old, .. } =
-        original.evidence.derivation.as_ref()
-    else {
+    let SourceDerivation3D::Environment { derived: old, .. } = original.evidence.derivation.as_ref() else {
         panic!()
     };
-    let SourceDerivation3D::Environment { derived: new, .. } = rotated.evidence.derivation.as_ref()
-    else {
+    let SourceDerivation3D::Environment { derived: new, .. } = rotated.evidence.derivation.as_ref() else {
         panic!()
     };
     let a = old[0].upgrade().unwrap();
@@ -1480,42 +1097,24 @@ fn r026_original_to_world_90_degree_producer_reintegration_requires_different_cu
     // The shader gets the differently derived WORLD cube, never q.
     let plus_x = (16 * 32 + 16) * 4;
     let plus_y = (2 * 32 * 32 + 16 * 32 + 16) * 4;
-    assert!(
-        crate::three_d::indirect::decode_half(a[plus_x])
-            > crate::three_d::indirect::decode_half(a[plus_y])
-    );
-    assert!(
-        crate::three_d::indirect::decode_half(b[plus_y])
-            > crate::three_d::indirect::decode_half(b[plus_x])
-    );
+    assert!(crate::three_d::indirect::decode_half(a[plus_x]) > crate::three_d::indirect::decode_half(a[plus_y]));
+    assert!(crate::three_d::indirect::decode_half(b[plus_y]) > crate::three_d::indirect::decode_half(b[plus_x]));
 }
 
 #[test]
 fn r025_radiance_certificate_tighter_brdf_bound() {
-    use crate::three_d::direct_shadow::{DirectSource3D, Directional3D, PointLight3D, SpotLight3D};
-    use crate::three_d::hdr::HdrSource3D;
-    use crate::three_d::pbr::{
-        MaterialPacketSource3D, MaterialSceneSource3D, PbrError3D, PbrGeometrySource3D,
-        PbrMaterialSource3D,
-    };
     use crate::three_d::{
-        ModelPlacement3, ModelRevision, Orientation3, PositiveScale3, RasterMode,
-        StructuralRevision, WorldPoint3,
+        ModelPlacement3, ModelRevision, Orientation3, PositiveScale3, RasterMode, StructuralRevision, WorldPoint3,
+        direct_shadow::{DirectSource3D, Directional3D, PointLight3D, SpotLight3D},
+        hdr::HdrSource3D,
+        pbr::{MaterialPacketSource3D, MaterialSceneSource3D, PbrError3D, PbrGeometrySource3D, PbrMaterialSource3D},
     };
     use std::sync::Arc;
 
     for samples in [1, 4] {
-        let context =
-            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+        let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
         let geometry = context
-            .register_pbr_geometry(
-                PbrGeometrySource3D::try_new(
-                    super::three_d_geometry::r024_vertices(),
-                    GeometryIndices::Unindexed,
-                )
-                .unwrap(),
-                None,
-            )
+            .register_pbr_geometry(PbrGeometrySource3D::try_new(super::three_d_geometry::r024_vertices(), GeometryIndices::Unindexed).unwrap(), None)
             .unwrap();
         let mut material = PbrMaterialSource3D::defaults(97500, 1);
         material.roughness = 0.25;
@@ -1536,53 +1135,46 @@ fn r025_radiance_certificate_tighter_brdf_bound() {
             .admit_material_model(
                 snapshot.clone(),
                 ModelRevision::new(1),
-                vec![
-                    ModelPlacement3::try_new(
-                        WorldPoint3::origin(),
-                        Orientation3::identity(),
-                        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
-                    )
-                    .unwrap(),
-                ],
+                vec![ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap()).unwrap()],
             )
             .unwrap();
         let point = PointLight3D {
             // On-receiver emitters keep these one-ULP refusals meaningful when
             // distant receivers may use the tighter geometric certificate.
-            position: WorldPoint3::origin(),
+            position:  WorldPoint3::origin(),
             intensity: [0.75; 3],
-            radius_m: 0.5,
-            range_m: 10.0,
+            radius_m:  0.5,
+            range_m:   10.0,
         };
         let spot = SpotLight3D {
-            point: PointLight3D {
+            point:            PointLight3D {
                 intensity: [2.625; 3],
                 ..point.clone()
             },
             emitter_to_scene: [0.0, 0.0, -1.0],
-            inner_radians: 0.2,
-            outer_radians: 0.7,
+            inner_radians:    0.2,
+            outer_radians:    0.7,
         };
         let mut scene = MaterialSceneSource3D {
             direct: Some(Arc::new(DirectSource3D {
-                identity: 97501,
-                revision: 1,
+                identity:              97501,
+                revision:              1,
                 meters_per_scene_unit: 1.0,
-                directional: Some(Directional3D {
+                directional:           Some(Directional3D {
                     surface_to_source: [0.0, 0.0, 1.0],
-                    irradiance: [3.0; 3],
-                    shadow_far_m: 8.0,
+                    irradiance:        [3.0; 3],
+                    shadow_far_m:      8.0,
                 }),
-                points: Arc::from([point]),
-                spots: vec![spot; 4].into(),
-                snapshot: snapshot.clone(),
-                model: model.clone(),
+                points:                Arc::from([point]),
+                spots:                 vec![spot; 4].into(),
+                snapshot:              snapshot.clone(),
+                model:                 model.clone(),
             })),
             snapshot,
             model,
             hdr: HdrSource3D {
-                identity: 97502,
-                revision: 1,
+                identity:    97502,
+                revision:    1,
                 exposure_ev: 16.0,
                 maximum_rgb: [32816.5; 3],
             },
@@ -1621,66 +1213,41 @@ fn r025_radiance_certificate_tighter_brdf_bound() {
         scene.hdr.maximum_rgb = [60000.0; 3];
         assert_eq!(scene.validate(&context), Ok(()));
         scene.hdr.maximum_rgb[0] = 60000.0f32.next_up();
-        assert_eq!(
-            scene.validate(&context),
-            Err(PbrError3D::Association(
-                "missing/invalid producer radiance certificate or exposure"
-            ))
-        );
+        assert_eq!(scene.validate(&context), Err(PbrError3D::Association("missing/invalid producer radiance certificate or exposure")));
     }
 }
 
 #[test]
 fn r025_geometry_aware_incident_certificate() {
-    use crate::three_d::direct_shadow::{DirectSource3D, PointLight3D, SpotLight3D};
-    use crate::three_d::hdr::HdrSource3D;
-    use crate::three_d::pbr::{
-        MaterialPacketSource3D, MaterialSceneSource3D, PbrError3D, PbrGeometrySource3D,
-        PbrMaterialSource3D,
-    };
     use crate::three_d::{
-        ModelPlacement3, ModelRevision, Orientation3, PositiveScale3, RasterMode,
-        StructuralRevision, WorldPoint3,
+        ModelPlacement3, ModelRevision, Orientation3, PositiveScale3, RasterMode, StructuralRevision, WorldPoint3,
+        direct_shadow::{DirectSource3D, PointLight3D, SpotLight3D},
+        hdr::HdrSource3D,
+        pbr::{MaterialPacketSource3D, MaterialSceneSource3D, PbrError3D, PbrGeometrySource3D, PbrMaterialSource3D},
     };
     use std::sync::Arc;
 
     let spots = |near: bool, intensity: f32| {
-        [
-            [16.0, 0.0, 32.0],
-            [-16.0, 0.0, 32.0],
-            [0.0, 16.0, 32.0],
-            [0.0, -16.0, 32.0],
-        ]
-        .map(|far| {
-            let p = if near { [0.0; 3] } else { far };
-            let axis = if near {
-                -glam::DVec3::Z
-            } else {
-                -glam::DVec3::from_array(p).normalize()
-            };
-            SpotLight3D {
-                point: PointLight3D {
-                    position: WorldPoint3::try_new(p[0], p[1], p[2]).unwrap(),
-                    intensity: [intensity; 3],
-                    radius_m: 0.5,
-                    range_m: 50.0,
-                },
-                emitter_to_scene: axis.to_array(),
-                inner_radians: 0.2,
-                outer_radians: 0.7,
-            }
-        })
-        .to_vec()
+        [[16.0, 0.0, 32.0], [-16.0, 0.0, 32.0], [0.0, 16.0, 32.0], [0.0, -16.0, 32.0]]
+            .map(|far| {
+                let p = if near { [0.0; 3] } else { far };
+                let axis = if near { -glam::DVec3::Z } else { -glam::DVec3::from_array(p).normalize() };
+                SpotLight3D {
+                    point:            PointLight3D {
+                        position:  WorldPoint3::try_new(p[0], p[1], p[2]).unwrap(),
+                        intensity: [intensity; 3],
+                        radius_m:  0.5,
+                        range_m:   50.0,
+                    },
+                    emitter_to_scene: axis.to_array(),
+                    inner_radians:    0.2,
+                    outer_radians:    0.7,
+                }
+            })
+            .to_vec()
     };
-    let fixture = |samples,
-                   placement,
-                   k,
-                   roughness,
-                   emission,
-                   lights: Vec<SpotLight3D>,
-                   unused: Option<[f32; 3]>| {
-        let context =
-            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let fixture = |samples, placement, k, roughness, emission, lights: Vec<SpotLight3D>, unused: Option<[f32; 3]>| {
+        let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
         let mut vertices = super::three_d_geometry::r024_vertices();
         if let Some(p) = unused {
             let mut vertex = vertices[0].clone();
@@ -1688,11 +1255,7 @@ fn r025_geometry_aware_incident_certificate() {
             vertices.push(vertex);
         }
         let geometry = context
-            .register_pbr_geometry(
-                PbrGeometrySource3D::try_new(vertices, GeometryIndices::from_u32(vec![0, 1, 2]))
-                    .unwrap(),
-                None,
-            )
+            .register_pbr_geometry(PbrGeometrySource3D::try_new(vertices, GeometryIndices::from_u32(vec![0, 1, 2])).unwrap(), None)
             .unwrap();
         let mut material = PbrMaterialSource3D::defaults(97600, 1);
         material.roughness = roughness;
@@ -1709,25 +1272,23 @@ fn r025_geometry_aware_incident_certificate() {
                 }],
             )
             .unwrap();
-        let model = context
-            .admit_material_model(snapshot.clone(), ModelRevision::new(1), vec![placement])
-            .unwrap();
+        let model = context.admit_material_model(snapshot.clone(), ModelRevision::new(1), vec![placement]).unwrap();
         let scene = MaterialSceneSource3D {
             direct: Some(Arc::new(DirectSource3D {
-                identity: 97601,
-                revision: 1,
+                identity:              97601,
+                revision:              1,
                 meters_per_scene_unit: k,
-                directional: None,
-                points: Arc::from([]),
-                spots: lights.into(),
-                snapshot: snapshot.clone(),
-                model: model.clone(),
+                directional:           None,
+                points:                Arc::from([]),
+                spots:                 lights.into(),
+                snapshot:              snapshot.clone(),
+                model:                 model.clone(),
             })),
             snapshot,
             model,
             hdr: HdrSource3D {
-                identity: 97602,
-                revision: 1,
+                identity:    97602,
+                revision:    1,
                 exposure_ev: 16.0,
                 maximum_rgb: [59000.0; 3],
             },
@@ -1737,12 +1298,7 @@ fn r025_geometry_aware_incident_certificate() {
         };
         (context, scene)
     };
-    let identity = ModelPlacement3::try_new(
-        WorldPoint3::origin(),
-        Orientation3::identity(),
-        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
-    )
-    .unwrap();
+    let identity = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap()).unwrap();
     let q = glam::Quat::from_rotation_y(0.7);
     let placed = ModelPlacement3::try_new(
         WorldPoint3::try_new(10.0, -7.0, 3.0).unwrap(),
@@ -1768,31 +1324,19 @@ fn r025_geometry_aware_incident_certificate() {
         let intensity = 0.08403114f32;
         let global = (1.0 + 1.0 / (6.0 * 0.045f64.powi(6))) * (16.0 * f64::from(intensity)) + 0.5;
         assert!(global > 59000.0);
-        let (context, mut scene) = fixture(
-            samples,
-            identity,
-            1.0,
-            0.0,
-            [0.5; 3],
-            spots(false, intensity),
-            None,
-        );
-        assert_eq!(
-            scene.validate(&context),
-            Ok(()),
-            "N{samples} four distant spots"
-        );
+        let (context, mut scene) = fixture(samples, identity, 1.0, 0.0, [0.5; 3], spots(false, intensity), None);
+        assert_eq!(scene.validate(&context), Ok(()), "N{samples} four distant spots");
 
         let captured = scene.direct.as_ref().unwrap();
         let other_instance = DirectSource3D {
-            identity: captured.identity,
-            revision: captured.revision,
+            identity:              captured.identity,
+            revision:              captured.revision,
             meters_per_scene_unit: captured.meters_per_scene_unit,
-            directional: captured.directional.clone(),
-            points: captured.points.clone(),
-            spots: captured.spots.clone(),
-            snapshot: captured.snapshot.clone(),
-            model: captured.model.clone(),
+            directional:           captured.directional.clone(),
+            points:                captured.points.clone(),
+            spots:                 captured.spots.clone(),
+            snapshot:              captured.snapshot.clone(),
+            model:                 captured.model.clone(),
         };
         assert!(matches!(
             other_instance.validate(&scene),
@@ -1804,89 +1348,22 @@ fn r025_geometry_aware_incident_certificate() {
         scene.model = context
             .admit_material_model(scene.snapshot.clone(), ModelRevision::new(2), vec![placed])
             .unwrap();
-        assert!(matches!(
-            scene.validate(&context),
-            Err(PbrError3D::Direct {
-                field: "casters",
-                ..
-            })
-        ));
+        assert!(matches!(scene.validate(&context), Err(PbrError3D::Direct { field: "casters", .. })));
 
-        let (context, scene) = fixture(
-            samples,
-            placed,
-            0.5,
-            0.0,
-            [0.5; 3],
-            spots(false, intensity),
-            None,
-        );
-        assert_eq!(
-            scene.validate(&context),
-            Ok(()),
-            "rotated/scaled metric receiver"
-        );
-        let (context, scene) = fixture(
-            samples,
-            identity,
-            1.0,
-            0.0,
-            [0.5; 3],
-            spots(true, intensity),
-            None,
-        );
+        let (context, scene) = fixture(samples, placed, 0.5, 0.0, [0.5; 3], spots(false, intensity), None);
+        assert_eq!(scene.validate(&context), Ok(()), "rotated/scaled metric receiver");
+        let (context, scene) = fixture(samples, identity, 1.0, 0.0, [0.5; 3], spots(true, intensity), None);
         radiance_refusal(scene.validate(&context));
-        let (context, scene) = fixture(
-            samples,
-            identity,
-            1.0,
-            0.0,
-            [0.5; 3],
-            spots(false, intensity),
-            Some([16.0, 0.0, 32.0]),
-        );
+        let (context, scene) = fixture(samples, identity, 1.0, 0.0, [0.5; 3], spots(false, intensity), Some([16.0, 0.0, 32.0]));
         radiance_refusal(scene.validate(&context)); // unused vertex MUST widen the box
 
-        let stretched = ModelPlacement3::try_new(
-            WorldPoint3::origin(),
-            Orientation3::identity(),
-            PositiveScale3::try_new(2.0, 1.0, 1.0).unwrap(),
-        )
-        .unwrap();
-        let (context, scene) = fixture(
-            samples,
-            stretched,
-            1.0,
-            0.0,
-            [0.5; 3],
-            spots(false, intensity),
-            Some([f32::MAX, 0.0, 0.0]),
-        );
+        let stretched = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(2.0, 1.0, 1.0).unwrap()).unwrap();
+        let (context, scene) = fixture(samples, stretched, 1.0, 0.0, [0.5; 3], spots(false, intensity), Some([f32::MAX, 0.0, 0.0]));
         radiance_refusal(scene.validate(&context)); // unprovable box retains generic refusal
-        let (context, scene) = fixture(
-            samples,
-            stretched,
-            1.0,
-            1.0,
-            [0.5; 3],
-            spots(false, 0.001),
-            Some([f32::MAX, 0.0, 0.0]),
-        );
-        assert_eq!(
-            scene.validate(&context),
-            Ok(()),
-            "original positive bypasses geometry"
-        );
+        let (context, scene) = fixture(samples, stretched, 1.0, 1.0, [0.5; 3], spots(false, 0.001), Some([f32::MAX, 0.0, 0.0]));
+        assert_eq!(scene.validate(&context), Ok(()), "original positive bypasses geometry");
 
-        let (context, mut boundary) = fixture(
-            samples,
-            identity,
-            1.0,
-            1.0,
-            [0.5; 3],
-            spots(true, 3.0),
-            None,
-        );
+        let (context, mut boundary) = fixture(samples, identity, 1.0, 1.0, [0.5; 3], spots(true, 3.0), None);
         // On-box emitters retain the original denominator: (7/6)*48+.5=56.5.
         boundary.hdr.maximum_rgb = [56.5; 3];
         assert_eq!(boundary.validate(&context), Ok(()));
@@ -1897,15 +1374,7 @@ fn r025_geometry_aware_incident_certificate() {
             let direct = Arc::get_mut(boundary.direct.as_mut().unwrap()).unwrap();
             Arc::make_mut(&mut direct.spots)[3].point.intensity[c] = 3.0;
         }
-        let (context, mut emission) = fixture(
-            samples,
-            identity,
-            1.0,
-            1.0,
-            [0.5, 0.5f32.next_up(), 0.5],
-            spots(true, 3.0),
-            None,
-        );
+        let (context, mut emission) = fixture(samples, identity, 1.0, 1.0, [0.5, 0.5f32.next_up(), 0.5], spots(true, 3.0), None);
         emission.hdr.maximum_rgb = [56.5; 3];
         radiance_refusal(emission.validate(&context));
     }
@@ -1917,10 +1386,7 @@ fn hal372_extent_scene(
     indices: GeometryIndices,
     unused: bool,
     placements: Vec<crate::three_d::ModelPlacement3>,
-) -> (
-    crate::three_d::PbrScene3D,
-    crate::three_d::pbr::PbrGeometryHandle3D,
-) {
+) -> (crate::three_d::PbrScene3D, crate::three_d::pbr::PbrGeometryHandle3D) {
     use crate::three_d::{hdr::HdrSource3D, pbr::*, *};
     let mut vertices = super::three_d_geometry::r024_vertices();
     if unused {
@@ -1929,10 +1395,7 @@ fn hal372_extent_scene(
         vertices.push(v);
     }
     let geometry = context
-        .register_pbr_geometry(
-            PbrGeometrySource3D::try_new(vertices, indices).unwrap(),
-            None,
-        )
+        .register_pbr_geometry(PbrGeometrySource3D::try_new(vertices, indices).unwrap(), None)
         .unwrap();
     let mut material = PbrMaterialSource3D::defaults(identity + 1, 1);
     material.emissive_rgb = [1.0; 3];
@@ -1942,17 +1405,15 @@ fn hal372_extent_scene(
             StructuralRevision::new(1),
             (0..placements.len())
                 .map(|i| MaterialPacketSource3D::PbrMaterial {
-                    geometry: geometry.clone(),
-                    material: material.clone(),
-                    raster: RasterMode::SingleSided,
+                    geometry:       geometry.clone(),
+                    material:       material.clone(),
+                    raster:         RasterMode::SingleSided,
                     stable_ordinal: i as u64,
                 })
                 .collect(),
         )
         .unwrap();
-    let model = context
-        .admit_material_model(snapshot.clone(), ModelRevision::new(1), placements)
-        .unwrap();
+    let model = context.admit_material_model(snapshot.clone(), ModelRevision::new(1), placements).unwrap();
     let source = MaterialSceneSource3D {
         snapshot,
         model,
@@ -1979,12 +1440,7 @@ fn hal372_cpu_extent_indexed_source_world_and_ticket() {
     cpu::<PbrObjectRevealExtentCpuJob3D>();
     cpu::<PbrObjectRevealExtentCpuResult3D>();
     let placements = vec![
-        ModelPlacement3::try_new(
-            WorldPoint3::origin(),
-            Orientation3::identity(),
-            PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
-        )
-        .unwrap(),
+        ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap()).unwrap(),
         ModelPlacement3::try_new(
             WorldPoint3::try_new(10.0, 20.0, 5.0).unwrap(),
             Orientation3::try_from_xyzw(0.0, 0.0, 1.0, 0.0).unwrap(),
@@ -1997,26 +1453,17 @@ fn hal372_cpu_extent_indexed_source_world_and_ticket() {
         GeometryIndices::from_u16(vec![0, 1, 2]),
         GeometryIndices::from_u32(vec![0, 1, 2]),
     ] {
-        let context =
-            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+        let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
         let indexed = indices.is_indexed();
-        let (source, _) =
-            hal372_extent_scene(&context, 372001, indices, indexed, placements.clone());
+        let (source, _) = hal372_extent_scene(&context, 372001, indices, indexed, placements.clone());
         assert!(context.begin_pbr_object_reveal_extent(&source, 1).is_err());
-        let (job, pending) = context
-            .begin_pbr_object_reveal_extent(&source, 1 << 20)
-            .unwrap();
+        let (job, pending) = context.begin_pbr_object_reveal_extent(&source, 1 << 20).unwrap();
         let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
             .join()
             .unwrap()
             .unwrap();
-        let extent = context
-            .finish_pbr_object_reveal_extent(pending, result, &source)
-            .unwrap();
-        assert_eq!(
-            extent.reference_for_test(),
-            ([-1.0, -1.0, 0.0], [12.0, 23.0, 5.0], 1)
-        );
+        let extent = context.finish_pbr_object_reveal_extent(pending, result, &source).unwrap();
+        assert_eq!(extent.reference_for_test(), ([-1.0, -1.0, 0.0], [12.0, 23.0, 5.0], 1));
         drop(extent);
         assert_eq!(hal373_fixture::settled(&context), 0);
     }
@@ -2026,106 +1473,38 @@ fn hal372_cpu_extent_indexed_source_world_and_ticket() {
 fn hal372_cpu_extent_cancel_escrows_original_retired_capacity() {
     use crate::three_d::*;
     use std::sync::atomic::AtomicBool;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
-    let placement = ModelPlacement3::try_new(
-        WorldPoint3::origin(),
-        Orientation3::identity(),
-        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
-    )
-    .unwrap();
-    let (source, geometry) = hal372_extent_scene(
-        &context,
-        372101,
-        GeometryIndices::Unindexed,
-        false,
-        vec![placement],
-    );
-    let (job, pending) = context
-        .begin_pbr_object_reveal_extent(&source, 1 << 20)
-        .unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let placement = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap()).unwrap();
+    let (source, geometry) = hal372_extent_scene(&context, 372101, GeometryIndices::Unindexed, false, vec![placement]);
+    let (job, pending) = context.begin_pbr_object_reveal_extent(&source, 1 << 20).unwrap();
     drop(pending);
     context.retire_pbr_geometry(&geometry).unwrap();
     drop(source);
-    let held = context
-        .resource_usage()
-        .unwrap()
-        .retained_cpu_descriptor_bytes;
-    assert!(
-        hal373_fixture::settled(&context) > 0,
-        "UI cancellation must not free a live worker's capacity"
-    );
-    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(true))))
-        .join()
-        .unwrap();
-    assert!(matches!(
-        result,
-        Err(PbrObjectRevealExtentCpuError3D::Cancelled)
-    ));
+    let held = context.resource_usage().unwrap().retained_cpu_descriptor_bytes;
+    assert!(hal373_fixture::settled(&context) > 0, "UI cancellation must not free a live worker's capacity");
+    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(true)))).join().unwrap();
+    assert!(matches!(result, Err(PbrObjectRevealExtentCpuError3D::Cancelled)));
     assert_eq!(hal373_fixture::settled(&context), 0);
-    assert!(
-        context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes
-            < held
-    );
+    assert!(context.resource_usage().unwrap().retained_cpu_descriptor_bytes < held);
 }
 
 #[test]
 fn hal372_cpu_extent_source_context_and_result_mismatch() {
     use crate::three_d::*;
     use std::sync::atomic::AtomicBool;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
-    let foreign =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
-    let placement = ModelPlacement3::try_new(
-        WorldPoint3::origin(),
-        Orientation3::identity(),
-        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
-    )
-    .unwrap();
-    let (source, _) = hal372_extent_scene(
-        &context,
-        372201,
-        GeometryIndices::Unindexed,
-        false,
-        vec![placement],
-    );
-    let (replacement, _) = hal372_extent_scene(
-        &context,
-        372203,
-        GeometryIndices::Unindexed,
-        false,
-        vec![placement],
-    );
-    assert!(
-        foreign
-            .begin_pbr_object_reveal_extent(&source, 1 << 20)
-            .is_err()
-    );
-    let (job, pending) = context
-        .begin_pbr_object_reveal_extent(&source, 1 << 20)
-        .unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let foreign = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let placement = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap()).unwrap();
+    let (source, _) = hal372_extent_scene(&context, 372201, GeometryIndices::Unindexed, false, vec![placement]);
+    let (replacement, _) = hal372_extent_scene(&context, 372203, GeometryIndices::Unindexed, false, vec![placement]);
+    assert!(foreign.begin_pbr_object_reveal_extent(&source, 1 << 20).is_err());
+    let (job, pending) = context.begin_pbr_object_reveal_extent(&source, 1 << 20).unwrap();
     let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
-    assert!(
-        context
-            .finish_pbr_object_reveal_extent(pending, result, &replacement)
-            .is_err()
-    );
-    let (a, pending_a) = context
-        .begin_pbr_object_reveal_extent(&source, 1 << 20)
-        .unwrap();
-    let (b, pending_b) = context
-        .begin_pbr_object_reveal_extent(&source, 1 << 20)
-        .unwrap();
+    assert!(context.finish_pbr_object_reveal_extent(pending, result, &replacement).is_err());
+    let (a, pending_a) = context.begin_pbr_object_reveal_extent(&source, 1 << 20).unwrap();
+    let (b, pending_b) = context.begin_pbr_object_reveal_extent(&source, 1 << 20).unwrap();
     let result = a.verify(Arc::new(AtomicBool::new(false))).unwrap();
-    assert!(
-        context
-            .finish_pbr_object_reveal_extent(pending_b, result, &source)
-            .is_err()
-    );
+    assert!(context.finish_pbr_object_reveal_extent(pending_b, result, &source).is_err());
     drop(b);
     drop(pending_a);
     assert_eq!(hal373_fixture::settled(&context), 0);
@@ -2134,42 +1513,18 @@ fn hal372_cpu_extent_source_context_and_result_mismatch() {
 #[test]
 fn hal372_cpu_extent_capacity_deduplicates_allocations_not_values() {
     use crate::three_d::{hdr::HdrSource3D, pbr::*, *};
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
-    let placement = ModelPlacement3::try_new(
-        WorldPoint3::origin(),
-        Orientation3::identity(),
-        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
-    )
-    .unwrap();
-    let (shared, _) = hal372_extent_scene(
-        &context,
-        372401,
-        GeometryIndices::Unindexed,
-        false,
-        vec![placement; 2],
-    );
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let placement = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap()).unwrap();
+    let (shared, _) = hal372_extent_scene(&context, 372401, GeometryIndices::Unindexed, false, vec![placement; 2]);
     let mut packets = shared.0.snapshot.source_packets().to_vec();
     let geometry = context
-        .register_pbr_geometry(
-            PbrGeometrySource3D::try_new(
-                super::three_d_geometry::r024_vertices(),
-                GeometryIndices::Unindexed,
-            )
-            .unwrap(),
-            None,
-        )
+        .register_pbr_geometry(PbrGeometrySource3D::try_new(super::three_d_geometry::r024_vertices(), GeometryIndices::Unindexed).unwrap(), None)
         .unwrap();
-    let MaterialPacketSource3D::PbrMaterial {
-        geometry: second, ..
-    } = &mut packets[1]
-    else {
+    let MaterialPacketSource3D::PbrMaterial { geometry: second, .. } = &mut packets[1] else {
         unreachable!()
     };
     *second = geometry;
-    let snapshot = context
-        .admit_material_snapshot(StructuralRevision::new(2), packets)
-        .unwrap();
+    let snapshot = context.admit_material_snapshot(StructuralRevision::new(2), packets).unwrap();
     let model = context
         .admit_material_model(snapshot.clone(), ModelRevision::new(2), vec![placement; 2])
         .unwrap();
@@ -2177,8 +1532,8 @@ fn hal372_cpu_extent_capacity_deduplicates_allocations_not_values() {
         snapshot,
         model,
         hdr: HdrSource3D {
-            identity: 372403,
-            revision: 1,
+            identity:    372403,
+            revision:    1,
             exposure_ev: 0.0,
             maximum_rgb: [1.0; 3],
         },
@@ -2199,9 +1554,7 @@ fn hal372_cpu_extent_capacity_deduplicates_allocations_not_values() {
                     drop(pending);
                     hi = mid;
                 }
-                Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { .. })) => {
-                    lo = mid + 1
-                }
+                Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { .. })) => lo = mid + 1,
                 Err(error) => panic!("unexpected admission error: {error:?}"),
             }
         }
@@ -2209,10 +1562,7 @@ fn hal372_cpu_extent_capacity_deduplicates_allocations_not_values() {
     };
     let one = minimum(&shared);
     let two = minimum(&distinct);
-    assert_eq!(
-        two - one,
-        3 * std::mem::size_of::<PbrVertexSource3D>() + 2 * std::mem::size_of::<usize>()
-    );
+    assert_eq!(two - one, 3 * std::mem::size_of::<PbrVertexSource3D>() + 2 * std::mem::size_of::<usize>());
     assert_eq!(hal373_fixture::settled(&context), 0);
 }
 
@@ -2225,16 +1575,8 @@ fn hal372_cpu_extent_axis_fallback_and_render_frame_refusal() {
     let q = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
     for (expected, translation, orientation) in [
         (1, WorldPoint3::origin(), Orientation3::identity()),
-        (
-            0,
-            WorldPoint3::try_new(0.0, huge, 0.0).unwrap(),
-            Orientation3::identity(),
-        ),
-        (
-            2,
-            WorldPoint3::try_new(huge, huge, 0.0).unwrap(),
-            Orientation3::try_from_xyzw(q.x, q.y, q.z, q.w).unwrap(),
-        ),
+        (0, WorldPoint3::try_new(0.0, huge, 0.0).unwrap(), Orientation3::identity()),
+        (2, WorldPoint3::try_new(huge, huge, 0.0).unwrap(), Orientation3::try_from_xyzw(q.x, q.y, q.z, q.w).unwrap()),
     ] {
         // Exact f64 source-world additions collapse translated axes at this
         // supported large world coordinate; there is no epsilon axis policy.
@@ -2243,48 +1585,23 @@ fn hal372_cpu_extent_axis_fallback_and_render_frame_refusal() {
             372400 + expected as u64,
             GeometryIndices::Unindexed,
             false,
-            vec![
-                ModelPlacement3::try_new(translation, orientation, PositiveScale3::one()).unwrap(),
-            ],
+            vec![ModelPlacement3::try_new(translation, orientation, PositiveScale3::one()).unwrap()],
         );
-        let (job, pending) = context
-            .begin_pbr_object_reveal_extent(&source, 1 << 20)
-            .unwrap();
+        let (job, pending) = context.begin_pbr_object_reveal_extent(&source, 1 << 20).unwrap();
         let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
-        let extent = context
-            .finish_pbr_object_reveal_extent(pending, result, &source)
-            .unwrap();
+        let extent = context.finish_pbr_object_reveal_extent(pending, result, &source).unwrap();
         assert_eq!(extent.reference_for_test().2, expected);
         assert!(extent.parameters(0.5, translation).is_ok());
-        assert!(
-            extent
-                .parameters(
-                    0.5,
-                    WorldPoint3::try_new(f64::MAX, f64::MAX, f64::MAX).unwrap()
-                )
-                .is_err()
-        );
+        assert!(extent.parameters(0.5, WorldPoint3::try_new(f64::MAX, f64::MAX, f64::MAX).unwrap()).is_err());
     }
     let direct = crate::tests::three_d_viewport::r025_source(&context, 1, 0, 2.0);
     direct.validate(&context).unwrap();
     let direct = PbrScene3D(direct);
-    let (job, pending) = context
-        .begin_pbr_object_reveal_extent(&direct, 1 << 20)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_object_reveal_extent(&direct, 1 << 20).unwrap();
     let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
-    let extent = context
-        .finish_pbr_object_reveal_extent(pending, result, &direct)
-        .unwrap();
-    let tail: [u32; 4] = bytemuck::cast(
-        extent
-            .parameters(0.25, WorldPoint3::try_new(0.0, 4.0, 0.0).unwrap())
-            .unwrap(),
-    );
-    assert_eq!(
-        tail,
-        [0.25f32.to_bits(), (-10.0f32).to_bits(), 4.0f32.to_bits(), 1],
-        "same source-world Y interval in the actual R025 metric/origin frame"
-    );
+    let extent = context.finish_pbr_object_reveal_extent(pending, result, &direct).unwrap();
+    let tail: [u32; 4] = bytemuck::cast(extent.parameters(0.25, WorldPoint3::try_new(0.0, 4.0, 0.0).unwrap()).unwrap());
+    assert_eq!(tail, [0.25f32.to_bits(), (-10.0f32).to_bits(), 4.0f32.to_bits(), 1], "same source-world Y interval in the actual R025 metric/origin frame");
     drop(extent);
     assert_eq!(hal373_fixture::settled(&context), 0);
 }
@@ -2295,65 +1612,40 @@ fn hal372_cpu_extent_context_quota_before_capture_and_mixed_source_refusal() {
     let mut policy = PolicyLimits3D::conservative();
     policy.max_retained_dynamic_cpu_bytes = 1;
     let context = cpu_context(policy, u64::MAX);
-    let identity = ModelPlacement3::try_new(
-        WorldPoint3::origin(),
-        Orientation3::identity(),
-        PositiveScale3::one(),
-    )
-    .unwrap();
-    let (source, _) = hal372_extent_scene(
-        &context,
-        372500,
-        GeometryIndices::Unindexed,
-        false,
-        vec![identity],
-    );
+    let identity = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::one()).unwrap();
+    let (source, _) = hal372_extent_scene(&context, 372500, GeometryIndices::Unindexed, false, vec![identity]);
     let before = Arc::strong_count(&source.0);
     assert!(matches!(
         context.begin_pbr_object_reveal_extent(&source, 1 << 20),
-        Err(PbrSourceError3D::Context(
-            Context3DError::PolicyBudgetExceeded {
-                budget: PolicyBudget3D::RetainedDynamicCpuBytes,
-                maximum: 1,
-                ..
-            }
-        ))
+        Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::RetainedDynamicCpuBytes,
+            maximum: 1,
+            ..
+        }))
     ));
     assert_eq!(Arc::strong_count(&source.0), before);
     assert_eq!(hal373_fixture::settled(&context), 0);
 
     let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
-    let (source, pbr_geometry) = hal372_extent_scene(
-        &context,
-        372501,
-        GeometryIndices::Unindexed,
-        false,
-        vec![identity],
-    );
+    let (source, pbr_geometry) = hal372_extent_scene(&context, 372501, GeometryIndices::Unindexed, false, vec![identity]);
     let geometry = context.register_geometry(triangle(0.0)).unwrap();
     let appearance = context.register_appearance(appearance(r#"
 fn halcyon_appearance(position_render_relative:vec3<f32>, normal_world_interpolated:vec3<f32>, view_direction_world:vec3<f32>, uv:vec2<f32>, vertex_color_linear:vec4<f32>, front_facing:bool, color_factor_linear:vec4<f32>, appearance_texture:texture_2d<f32>, appearance_sampler:sampler)->vec3<f32>{return vec3<f32>(1.0);}
 "#)).unwrap();
-    let pbr_material = context
-        .register_pbr_material(PbrMaterialSource3D::defaults(372502, 1), None)
-        .unwrap();
+    let pbr_material = context.register_pbr_material(PbrMaterialSource3D::defaults(372502, 1), None).unwrap();
     let mut packets = vec![MaterialPacketSource3D::PbrMaterial {
-        geometry: pbr_geometry,
-        material: pbr_material,
-        raster: RasterMode::SingleSided,
+        geometry:       pbr_geometry,
+        material:       pbr_material,
+        raster:         RasterMode::SingleSided,
         stable_ordinal: 0,
     }];
-    packets.push(MaterialPacketSource3D::LegacyAppearance(
-        DrawPacketDescriptor::new(
-            geometry.handle().clone(),
-            appearance.handle().clone(),
-            RasterMode::SingleSided,
-            1,
-        ),
-    ));
-    let snapshot = context
-        .admit_material_snapshot(StructuralRevision::new(2), packets)
-        .unwrap();
+    packets.push(MaterialPacketSource3D::LegacyAppearance(DrawPacketDescriptor::new(
+        geometry.handle().clone(),
+        appearance.handle().clone(),
+        RasterMode::SingleSided,
+        1,
+    )));
+    let snapshot = context.admit_material_snapshot(StructuralRevision::new(2), packets).unwrap();
     let model = context
         .admit_material_model(snapshot.clone(), ModelRevision::new(2), vec![identity; 2])
         .unwrap();
@@ -2369,21 +1661,16 @@ fn halcyon_appearance(position_render_relative:vec3<f32>, normal_world_interpola
     mixed.validate(&context).unwrap(); // Ordinary mixed source remains eligible.
     assert!(matches!(
         context.begin_pbr_object_reveal_extent(&PbrScene3D(Arc::new(mixed)), 1 << 20),
-        Err(PbrSourceError3D::Association(
-            "reveal requires a complete PBR-only source"
-        ))
+        Err(PbrSourceError3D::Association("reveal requires a complete PBR-only source"))
     ));
     assert_eq!(hal373_fixture::settled(&context), 0);
 }
 
 #[test]
 fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refusals_are_pre_gpu() {
-    use crate::three_d::{
-        Orientation3, OrthographicProjection, RigidPose3, ViewDescriptor3, WorldPoint3,
-    };
+    use crate::three_d::{Orientation3, OrthographicProjection, RigidPose3, ViewDescriptor3, WorldPoint3};
     use std::sync::Arc;
-    let context =
-        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     // The production shortcut must imply the complete original predicate. A
     // correlated triangle deliberately defeats the component hull while every
     // original corner still passes, so conservative grouping must fall back.
@@ -2392,38 +1679,14 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         let point = |p: [f32; 3]| p.map(|v| [f64::from(v); 2]);
         let tiny = f32::from_bits(1);
         let cases = [
-            (
-                [0.125, 0.0625, 0.125, 0.5],
-                [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
-                (true, true),
-            ),
-            (
-                [0.25, -0.25, 0.0, 0.5],
-                [[1.0, 1.0, 0.0], [2.0, 2.0, 0.0], [3.0, 3.0, 0.0]],
-                (true, false),
-            ),
-            (
-                [-0.0, 0.0, 0.0, 0.5],
-                [[-tiny, tiny, 0.0], [tiny, -tiny, -0.0], [0.0, 0.0, tiny]],
-                (true, true),
-            ),
-            (
-                [f32::MIN_POSITIVE, 0.0, 0.0, 0.5],
-                [
-                    [-f32::MIN_POSITIVE, 0.0, 0.0],
-                    [0.0, 0.0, 0.0],
-                    [f32::MIN_POSITIVE.next_up(), 0.0, 0.0],
-                ],
-                (true, true),
-            ),
+            ([0.125, 0.0625, 0.125, 0.5], [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]], (true, true)),
+            ([0.25, -0.25, 0.0, 0.5], [[1.0, 1.0, 0.0], [2.0, 2.0, 0.0], [3.0, 3.0, 0.0]], (true, false)),
+            ([-0.0, 0.0, 0.0, 0.5], [[-tiny, tiny, 0.0], [tiny, -tiny, -0.0], [0.0, 0.0, tiny]], (true, true)),
+            ([f32::MIN_POSITIVE, 0.0, 0.0, 0.5], [[-f32::MIN_POSITIVE, 0.0, 0.0], [0.0, 0.0, 0.0], [f32::MIN_POSITIVE.next_up(), 0.0, 0.0]], (true, true)),
             ([0.0, 0.0, 0.0, tiny], [[0.0; 3]; 3], (false, false)),
             ([0.0; 4], [[0.0; 3]; 3], (false, false)),
             ([0.0, 0.0, 0.0, 1.0], [[0.0; 3]; 3], (false, false)),
-            (
-                [f32::MAX, f32::MAX, 0.0, 0.5],
-                [[1.0, 1.0, 0.0]; 3],
-                (false, false),
-            ),
+            ([f32::MAX, f32::MAX, 0.0, 0.5], [[1.0, 1.0, 0.0]; 3], (false, false)),
         ];
         for (case, (row, points, expected)) in cases.into_iter().enumerate() {
             for widened in [false, true] {
@@ -2433,41 +1696,28 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     points.map(point)
                 };
                 let (hull, original, result) = triangle_depth_certificate_for_test(row, inputs);
-                let original_accepts = original
-                    .iter()
-                    .all(|z| z.as_ref().is_ok_and(|z| z[0] > 0.0 && z[1] < 1.0));
+                let original_accepts = original.iter().all(|z| z.as_ref().is_ok_and(|z| z[0] > 0.0 && z[1] < 1.0));
                 assert_eq!(result, expected, "depth hull branch case{case}");
                 assert_eq!(result.0, original_accepts, "depth truth case{case}");
-                assert_eq!(
-                    result.1,
-                    hull.as_ref().is_ok_and(|h| h[0] > 0.0 && h[1] < 1.0),
-                );
+                assert_eq!(result.1, hull.as_ref().is_ok_and(|h| h[0] > 0.0 && h[1] < 1.0),);
                 if let Ok(hull) = &hull {
                     for corner in &original {
-                        let z = corner
-                            .as_ref()
-                            .expect("a successful hull encloses each original operation");
+                        let z = corner.as_ref().expect("a successful hull encloses each original operation");
                         assert!(hull[0] <= z[0] && hull[1] >= z[1]);
                     }
                 } else {
-                    assert_eq!(
-                        hull.as_ref().unwrap_err(),
-                        original[0].as_ref().unwrap_err()
-                    );
+                    assert_eq!(hull.as_ref().unwrap_err(), original[0].as_ref().unwrap_err());
                 }
             }
         }
     }
     {
-        use crate::three_d::direct_shadow::{
-            triangle_depth_certificate_for_test, triangle_groups_depth_certificate_for_test,
-        };
+        use crate::three_d::direct_shadow::{triangle_depth_certificate_for_test, triangle_groups_depth_certificate_for_test};
         let point = |p: [f32; 3]| p.map(|v| [f64::from(v); 2]);
         let good = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]].map(point);
         let check = |row, triangles: &[[[[f64; 2]; 3]; 3]], expected| {
             let endpoints = triangles.iter().flatten().copied().collect::<Vec<_>>();
-            let (result, counts, hulls) =
-                triangle_groups_depth_certificate_for_test(row, &endpoints);
+            let (result, counts, hulls) = triangle_groups_depth_certificate_for_test(row, &endpoints);
             let old = triangles
                 .iter()
                 .map(|triangle| triangle_depth_certificate_for_test(row, *triangle))
@@ -2479,9 +1729,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 if let Ok(hull) = hull {
                     for (_, original, _) in old.iter().skip(group * 16).take(16) {
                         for corner in original {
-                            let z = corner
-                                .as_ref()
-                                .expect("finite group enclosure contains each original dot");
+                            let z = corner.as_ref().expect("finite group enclosure contains each original dot");
                             assert!(hull[0] <= z[0] && hull[1] >= z[1]);
                         }
                     }
@@ -2521,25 +1769,15 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         }
         let tiny = f32::from_bits(1);
         let subnormal = [[-tiny, tiny, -0.0], [0.0, -tiny, tiny], [tiny, 0.0, tiny]].map(point);
-        let (counts, _) = check(
-            [f32::MIN_POSITIVE, -f32::MIN_POSITIVE, tiny, 0.5],
-            &[subnormal; 17],
-            Ok(()),
-        );
+        let (counts, _) = check([f32::MIN_POSITIVE, -f32::MIN_POSITIVE, tiny, 0.5], &[subnormal; 17], Ok(()));
         assert_eq!((counts[4], counts[5], counts[6]), (2, 0, 17));
-        for error_row in [
-            [f32::INFINITY, 0.0, 0.0, 0.5],
-            [f32::MAX, f32::MAX, 0.0, 0.5],
-        ] {
+        for error_row in [[f32::INFINITY, 0.0, 0.0, 0.5], [f32::MAX, f32::MAX, 0.0, 0.5]] {
             let overflow = [point([2.0, 2.0, 0.0]); 3];
             let (counts, hulls) = check(error_row, &[overflow; 17], Err(0));
             assert!(hulls[0].is_err());
             assert_eq!((counts[4], counts[5], counts[1], counts[2]), (0, 1, 0, 1));
             let (_, original, _) = triangle_depth_certificate_for_test(error_row, overflow);
-            assert_eq!(
-                hulls[0].as_ref().unwrap_err(),
-                original[0].as_ref().unwrap_err()
-            );
+            assert_eq!(hulls[0].as_ref().unwrap_err(), original[0].as_ref().unwrap_err());
         }
     }
     for (near, far) in [(0.1, 8.0), (0.01, 50.0), (0.2, 16.0)] {
@@ -2591,10 +1829,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 d.directional = None;
             }
         }
-        assert!(
-            scene.validate(&context).is_err(),
-            "invalid direct source case{case} silently admitted"
-        );
+        assert!(scene.validate(&context).is_err(), "invalid direct source case{case} silently admitted");
     }
     let view = super::three_d_viewport::r025_view();
     let assert_allocating_refusal = |scene: &crate::three_d::pbr::MaterialSceneSource3D, view| {
@@ -2604,15 +1839,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             .err()
             .expect("the original coverage refusal must remain a refusal");
         let original = direct
-            .prepare_frame_with_allocating_clip_for_test(
-                scene,
-                view,
-                WorldPoint3::origin(),
-                32,
-                32,
-                None,
-                None,
-            )
+            .prepare_frame_with_allocating_clip_for_test(scene, view, WorldPoint3::origin(), 32, 32, None, None)
             .err()
             .expect("the allocating reference must refuse the same candidate");
         assert_eq!(current, original);
@@ -2622,11 +1849,9 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         let s = Arc::get_mut(&mut scene).unwrap();
         let d = Arc::get_mut(s.direct.as_mut().unwrap()).unwrap();
         if kind == 1 {
-            Arc::make_mut(&mut d.points)[0].position =
-                WorldPoint3::try_new(0.0, 0.0, 0.005).unwrap();
+            Arc::make_mut(&mut d.points)[0].position = WorldPoint3::try_new(0.0, 0.0, 0.005).unwrap();
         } else {
-            Arc::make_mut(&mut d.spots)[0].point.position =
-                WorldPoint3::try_new(0.0, 0.0, 0.005).unwrap();
+            Arc::make_mut(&mut d.spots)[0].point.position = WorldPoint3::try_new(0.0, 0.0, 0.005).unwrap();
         }
         assert!(
             scene
@@ -2641,13 +1866,8 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
     }
     let scene = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
     let zero_near = ViewDescriptor3::new(
-        RigidPose3::new(
-            WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
-            Orientation3::identity(),
-        ),
-        OrthographicProjection::try_new(2.0, 0.0, 10.0)
-            .unwrap()
-            .into(),
+        RigidPose3::new(WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(), Orientation3::identity()),
+        OrthographicProjection::try_new(2.0, 0.0, 10.0).unwrap().into(),
     );
     assert!(
         scene
@@ -2665,57 +1885,36 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         .as_mut()
         .unwrap()
         .shadow_far_m = 1.0;
-    assert!(
-        far.direct
-            .as_ref()
-            .unwrap()
-            .prepare_frame(&far, view, WorldPoint3::origin(), 32, 32)
-            .is_err()
-    );
+    assert!(far.direct.as_ref().unwrap().prepare_frame(&far, view, WorldPoint3::origin(), 32, 32).is_err());
     assert_allocating_refusal(&far, view);
     let mut spot = super::three_d_viewport::r025_source(&context, 1, 2, 1.0);
     {
-        let s = &mut Arc::make_mut(
-            &mut Arc::get_mut(Arc::get_mut(&mut spot).unwrap().direct.as_mut().unwrap())
-                .unwrap()
-                .spots,
-        )[0];
+        let s = &mut Arc::make_mut(&mut Arc::get_mut(Arc::get_mut(&mut spot).unwrap().direct.as_mut().unwrap()).unwrap().spots)[0];
         s.inner_radians = 0.05;
         s.outer_radians = 0.1;
     }
     assert!(
-        spot.direct
-            .as_ref()
-            .unwrap()
-            .prepare_frame(&spot, view, WorldPoint3::origin(), 32, 32)
-            .is_err(),
+        spot.direct.as_ref().unwrap().prepare_frame(&spot, view, WorldPoint3::origin(), 32, 32).is_err(),
         "clamped sampler cannot certify missing spot PCF footprint"
     );
     assert_allocating_refusal(&spot, view);
     // Retain only source-owned results. Compare a cached path against complete
     // source requalification, including every packed output and depth witness.
     {
-        use crate::three_d::direct_shadow::{DirectFrame3D, DirectSource3D};
-        use crate::three_d::pbr::MaterialSceneSource3D;
+        use crate::three_d::{
+            direct_shadow::{DirectFrame3D, DirectSource3D},
+            pbr::MaterialSceneSource3D,
+        };
         let assert_frame = |fresh: &DirectFrame3D, retained: &DirectFrame3D| {
-            assert_eq!(
-                bytemuck::bytes_of(&fresh.light),
-                bytemuck::bytes_of(&retained.light)
-            );
-            assert_eq!(
-                bytemuck::bytes_of(&fresh.transforms),
-                bytemuck::bytes_of(&retained.transforms)
-            );
+            assert_eq!(bytemuck::bytes_of(&fresh.light), bytemuck::bytes_of(&retained.light));
+            assert_eq!(bytemuck::bytes_of(&fresh.transforms), bytemuck::bytes_of(&retained.transforms));
             assert_eq!(fresh.active_faces, retained.active_faces);
             assert_eq!(fresh.depth_proofs.len(), retained.depth_proofs.len());
             for (a, b) in fresh.depth_proofs.iter().zip(&retained.depth_proofs) {
                 assert_eq!(a.t.to_bits(), b.t.to_bits());
                 assert_eq!(a.row.map(f32::to_bits), b.row.map(f32::to_bits));
                 assert_eq!(a.range.map(f64::to_bits), b.range.map(f64::to_bits));
-                assert_eq!(
-                    a.corners.map(|c| c.map(f64::to_bits)),
-                    b.corners.map(|c| c.map(f64::to_bits))
-                );
+                assert_eq!(a.corners.map(|c| c.map(f64::to_bits)), b.corners.map(|c| c.map(f64::to_bits)));
             }
         };
         let scene = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
@@ -2723,84 +1922,38 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         let origin = WorldPoint3::origin();
         let mut cold_timing = crate::three_d::PbrPreparationTiming3D::default();
         let (initial, qualified) = direct
-            .prepare_frame_with_qualified_source(
-                &scene,
-                view,
-                origin,
-                32,
-                32,
-                None,
-                Some(&mut cold_timing),
-            )
+            .prepare_frame_with_qualified_source(&scene, view, origin, 32, 32, None, Some(&mut cold_timing))
             .unwrap();
         assert!(!cold_timing.direct_source_validation_reused);
         let qualified = qualified.expect("cold source must be fully qualified");
-        assert_frame(
-            &direct.prepare_frame(&scene, view, origin, 32, 32).unwrap(),
-            &initial,
-        );
-        assert_frame(
-            &direct
-                .prepare_frame_without_depth_groups_for_test(&scene, view, origin, 32, 32)
-                .unwrap(),
-            &initial,
-        );
+        assert_frame(&direct.prepare_frame(&scene, view, origin, 32, 32).unwrap(), &initial);
+        assert_frame(&direct.prepare_frame_without_depth_groups_for_test(&scene, view, origin, 32, 32).unwrap(), &initial);
         assert!(qualified.matches(&context, &scene, origin));
         assert!(qualified.matches_validated_radiance(direct, &context, &scene, origin));
         for degrees in [52.0f32, 48.0, 44.0, 48.0] {
             let changed_view = ViewDescriptor3::new(
                 view.pose(),
-                crate::three_d::PerspectiveProjection::try_new(
-                    degrees.to_radians(),
-                    0.1,
-                    crate::three_d::PerspectiveFar::Finite(10.0),
-                )
-                .unwrap()
-                .into(),
+                crate::three_d::PerspectiveProjection::try_new(degrees.to_radians(), 0.1, crate::three_d::PerspectiveFar::Finite(10.0))
+                    .unwrap()
+                    .into(),
             );
-            let fresh = direct
-                .prepare_frame(&scene, changed_view, origin, 32, 32)
-                .unwrap();
+            let fresh = direct.prepare_frame(&scene, changed_view, origin, 32, 32).unwrap();
             assert_frame(
                 &direct
-                    .prepare_frame_without_depth_groups_for_test(
-                        &scene,
-                        changed_view,
-                        origin,
-                        32,
-                        32,
-                    )
+                    .prepare_frame_without_depth_groups_for_test(&scene, changed_view, origin, 32, 32)
                     .unwrap(),
                 &fresh,
             );
             let mut timing = crate::three_d::PbrPreparationTiming3D::default();
             let (retained, replacement) = direct
-                .prepare_frame_with_qualified_source(
-                    &scene,
-                    changed_view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    Some(&mut timing),
-                )
+                .prepare_frame_with_qualified_source(&scene, changed_view, origin, 32, 32, Some(&qualified), Some(&mut timing))
                 .unwrap();
-            assert!(
-                replacement.is_none(),
-                "FOV-only must reuse the exact source basis"
-            );
+            assert!(replacement.is_none(), "FOV-only must reuse the exact source basis");
             assert!(timing.direct_source_validation_reused);
             assert_frame(&fresh, &retained);
             assert_frame(
                 &direct
-                    .prepare_frame_with_full_validation_for_test(
-                        &scene,
-                        changed_view,
-                        origin,
-                        32,
-                        32,
-                        &qualified,
-                    )
+                    .prepare_frame_with_full_validation_for_test(&scene, changed_view, origin, 32, 32, &qualified)
                     .unwrap(),
                 &retained,
             );
@@ -2811,16 +1964,12 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         for kind in 0..3 {
             let source = super::three_d_viewport::r025_source(&context, 1, kind, 1.0);
             let direct = source.direct.as_ref().unwrap();
-            let (initial, basis) = direct
-                .prepare_frame_with_qualified_source(&source, view, origin, 32, 32, None, None)
-                .unwrap();
+            let (initial, basis) = direct.prepare_frame_with_qualified_source(&source, view, origin, 32, 32, None, None).unwrap();
             let basis = basis.unwrap();
             assert_frame(
                 &initial,
                 &direct
-                    .prepare_frame_with_allocating_clip_for_test(
-                        &source, view, origin, 32, 32, None, None,
-                    )
+                    .prepare_frame_with_allocating_clip_for_test(&source, view, origin, 32, 32, None, None)
                     .unwrap(),
             );
             let mut samples = [Vec::new(), Vec::new()];
@@ -2828,13 +1977,9 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 let degrees = [52.0f32, 48.0, 44.0, 48.0][sample % 4];
                 let changed_view = ViewDescriptor3::new(
                     view.pose(),
-                    crate::three_d::PerspectiveProjection::try_new(
-                        degrees.to_radians(),
-                        0.1,
-                        crate::three_d::PerspectiveFar::Finite(10.0),
-                    )
-                    .unwrap()
-                    .into(),
+                    crate::three_d::PerspectiveProjection::try_new(degrees.to_radians(), 0.1, crate::three_d::PerspectiveFar::Finite(10.0))
+                        .unwrap()
+                        .into(),
                 );
                 let mut frames = [None, None];
                 for mode in if sample % 2 == 0 { [0, 1] } else { [1, 0] } {
@@ -2842,27 +1987,11 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     let started = std::time::Instant::now();
                     let frame = if mode == 0 {
                         direct
-                            .prepare_frame_with_allocating_clip_for_test(
-                                &source,
-                                changed_view,
-                                origin,
-                                32,
-                                32,
-                                Some(&basis),
-                                Some(&mut timing),
-                            )
+                            .prepare_frame_with_allocating_clip_for_test(&source, changed_view, origin, 32, 32, Some(&basis), Some(&mut timing))
                             .unwrap()
                     } else {
                         direct
-                            .prepare_frame_with_qualified_source(
-                                &source,
-                                changed_view,
-                                origin,
-                                32,
-                                32,
-                                Some(&basis),
-                                Some(&mut timing),
-                            )
+                            .prepare_frame_with_qualified_source(&source, changed_view, origin, 32, 32, Some(&basis), Some(&mut timing))
                             .map(|(frame, _)| frame)
                             .unwrap()
                     };
@@ -2892,11 +2021,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                         "R025_CLIP_CPU kind={kind} mode={mode} profile={} samples={} \
                      columns=outer_ns,receivers_ns,other_ns,body_ns \
                      rows={rows:?} median_p95={summaries:?}\n",
-                        if cfg!(debug_assertions) {
-                            "debug"
-                        } else {
-                            "release"
-                        },
+                        if cfg!(debug_assertions) { "debug" } else { "release" },
                         rows.len(),
                     ),
                 )
@@ -2937,77 +2062,33 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             assert!(qualified.matches(&context, changed, origin));
             assert!(!qualified.matches_validated_radiance(direct, &context, changed, origin));
             let expected = direct
-                .prepare_frame_with_full_validation_for_test(
-                    changed, view, origin, 32, 32, &qualified,
-                )
+                .prepare_frame_with_full_validation_for_test(changed, view, origin, 32, 32, &qualified)
                 .unwrap();
             let mut timing = crate::three_d::PbrPreparationTiming3D::default();
             let (actual, replacement) = direct
-                .prepare_frame_with_qualified_source(
-                    changed,
-                    view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    Some(&mut timing),
-                )
+                .prepare_frame_with_qualified_source(changed, view, origin, 32, 32, Some(&qualified), Some(&mut timing))
                 .unwrap();
             assert!(!timing.direct_source_validation_reused);
-            assert!(
-                replacement.is_none(),
-                "HDR change retains compatible geometry"
-            );
+            assert!(replacement.is_none(), "HDR change retains compatible geometry");
             assert_frame(&expected, &actual);
             let captured = Arc::new(reheader(changed.hdr.clone(), changed.samples));
-            let proof = crate::three_d::pbr::ValidatedMaterialSceneSource3D::new(
-                &context,
-                captured.clone(),
-            )
-            .unwrap();
+            let proof = crate::three_d::pbr::ValidatedMaterialSceneSource3D::new(&context, captured.clone()).unwrap();
             assert!(proof.matches(&context, &captured));
-            assert!(
-                !proof.matches(&context, changed),
-                "equal headers are not the same scene Arc"
-            );
+            assert!(!proof.matches(&context, changed), "equal headers are not the same scene Arc");
             let counts = DirectSource3D::full_validation_counts_for_test();
             let mut proven_timing = crate::three_d::PbrPreparationTiming3D::default();
             let (proven, replacement) = direct
-                .prepare_frame_with_source_proof(
-                    &captured,
-                    view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    Some(&proof),
-                    Some(&mut proven_timing),
-                )
+                .prepare_frame_with_source_proof(&captured, view, origin, 32, 32, Some(&qualified), Some(&proof), Some(&mut proven_timing))
                 .unwrap();
             assert_eq!(DirectSource3D::full_validation_counts_for_test(), counts);
             assert!(proven_timing.direct_source_validation_reused);
             assert!(replacement.is_none());
-            assert!(
-                !qualified.matches_validated_radiance(direct, &context, &captured, origin),
-                "new proof must not relabel the old HDR witness"
-            );
+            assert!(!qualified.matches_validated_radiance(direct, &context, &captured, origin), "new proof must not relabel the old HDR witness");
             assert_frame(&expected, &proven);
             let (unproven, _) = direct
-                .prepare_frame_with_source_proof(
-                    changed,
-                    view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    Some(&proof),
-                    None,
-                )
+                .prepare_frame_with_source_proof(changed, view, origin, 32, 32, Some(&qualified), Some(&proof), None)
                 .unwrap();
-            assert_eq!(
-                DirectSource3D::full_validation_counts_for_test().0,
-                counts.0 + 1
-            );
+            assert_eq!(DirectSource3D::full_validation_counts_for_test().0, counts.0 + 1);
             assert_frame(&expected, &unproven);
         }
         let mut invalid_hdr = scene.hdr.clone();
@@ -3019,15 +2100,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         assert_eq!(invalid.validate(&context).unwrap_err(), expected);
         assert_eq!(
             direct
-                .prepare_frame_with_qualified_source(
-                    &invalid,
-                    view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    None,
-                )
+                .prepare_frame_with_qualified_source(&invalid, view, origin, 32, 32, Some(&qualified), None,)
                 .err()
                 .unwrap(),
             expected,
@@ -3040,34 +2113,15 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         assert_eq!(
             other_direct.validate(&scene).unwrap_err(),
             other_direct
-                .prepare_frame_with_qualified_source(
-                    &scene,
-                    view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    None,
-                )
+                .prepare_frame_with_qualified_source(&scene, view, origin, 32, 32, Some(&qualified), None,)
                 .err()
                 .unwrap(),
         );
         // A valid source basis never proves new-view receiver/near coverage.
         assert_eq!(
+            direct.prepare_frame(&scene, zero_near, origin, 32, 32).err().unwrap(),
             direct
-                .prepare_frame(&scene, zero_near, origin, 32, 32)
-                .err()
-                .unwrap(),
-            direct
-                .prepare_frame_with_qualified_source(
-                    &scene,
-                    zero_near,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    None,
-                )
+                .prepare_frame_with_qualified_source(&scene, zero_near, origin, 32, 32, Some(&qualified), None,)
                 .err()
                 .unwrap(),
         );
@@ -3084,46 +2138,27 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             });
             Arc::new(MaterialSceneSource3D {
                 snapshot: scene.snapshot.clone(),
-                model: captured.model.clone(),
-                hdr: scene.hdr.clone(),
-                samples: scene.samples,
+                model:    captured.model.clone(),
+                hdr:      scene.hdr.clone(),
+                samples:  scene.samples,
                 indirect: scene.indirect.clone(),
-                direct: Some(captured),
-                observe: false,
+                direct:   Some(captured),
+                observe:  false,
             })
         };
         let mut malformed = recapture(scene.model.clone(), 1.0, 2);
-        Arc::get_mut(
-            Arc::get_mut(&mut malformed)
-                .unwrap()
-                .direct
-                .as_mut()
-                .unwrap(),
-        )
-        .unwrap()
-        .directional
-        .as_mut()
-        .unwrap()
-        .irradiance[0] = -1.0;
+        Arc::get_mut(Arc::get_mut(&mut malformed).unwrap().direct.as_mut().unwrap())
+            .unwrap()
+            .directional
+            .as_mut()
+            .unwrap()
+            .irradiance[0] = -1.0;
         let malformed_direct = malformed.direct.as_ref().unwrap();
-        assert!(!qualified.matches_validated_radiance(
-            malformed_direct,
-            &context,
-            &malformed,
-            origin,
-        ));
+        assert!(!qualified.matches_validated_radiance(malformed_direct, &context, &malformed, origin,));
         assert_eq!(
             malformed_direct.validate(&malformed).unwrap_err(),
             malformed_direct
-                .prepare_frame_with_qualified_source(
-                    &malformed,
-                    view,
-                    origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    None,
-                )
+                .prepare_frame_with_qualified_source(&malformed, view, origin, 32, 32, Some(&qualified), None,)
                 .err()
                 .unwrap(),
         );
@@ -3136,85 +2171,38 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             .unwrap(),
         ];
         let moved_model = context
-            .admit_material_model(
-                scene.snapshot.clone(),
-                crate::three_d::ModelRevision::new(2),
-                placements,
-            )
+            .admit_material_model(scene.snapshot.clone(), crate::three_d::ModelRevision::new(2), placements)
             .unwrap();
-        let foreign_context =
-            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+        let foreign_context = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
         assert!(!qualified.matches(&foreign_context, &scene, origin));
         let foreign_scene = super::three_d_viewport::r025_source(&foreign_context, 1, 0, 1.0);
         for (changed, changed_origin, owner) in [
             (recapture(moved_model, 1.0, 2), origin, &context),
-            (
-                scene.clone(),
-                WorldPoint3::try_new(0.125, 0.25, 0.5).unwrap(),
-                &context,
-            ),
+            (scene.clone(), WorldPoint3::try_new(0.125, 0.25, 0.5).unwrap(), &context),
             (recapture(scene.model.clone(), 2.0, 2), origin, &context),
             (recapture(scene.model.clone(), 1.0, 2), origin, &context),
-            (
-                super::three_d_viewport::r025_source(&context, 1, 0, 1.0),
-                origin,
-                &context,
-            ),
+            (super::three_d_viewport::r025_source(&context, 1, 0, 1.0), origin, &context),
             (foreign_scene, origin, &foreign_context),
         ] {
             assert!(!qualified.matches(owner, &changed, changed_origin));
             let d = changed.direct.as_ref().unwrap();
             assert!(!qualified.matches_validated_radiance(d, owner, &changed, changed_origin));
-            let fresh = d
-                .prepare_frame(&changed, view, changed_origin, 32, 32)
-                .unwrap();
-            assert_frame(
-                &d.prepare_frame_without_depth_groups_for_test(
-                    &changed,
-                    view,
-                    changed_origin,
-                    32,
-                    32,
-                )
-                .unwrap(),
-                &fresh,
-            );
+            let fresh = d.prepare_frame(&changed, view, changed_origin, 32, 32).unwrap();
+            assert_frame(&d.prepare_frame_without_depth_groups_for_test(&changed, view, changed_origin, 32, 32).unwrap(), &fresh);
             let mut timing = crate::three_d::PbrPreparationTiming3D::default();
             let (retained, replacement) = d
-                .prepare_frame_with_qualified_source(
-                    &changed,
-                    view,
-                    changed_origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    Some(&mut timing),
-                )
+                .prepare_frame_with_qualified_source(&changed, view, changed_origin, 32, 32, Some(&qualified), Some(&mut timing))
                 .unwrap();
             assert!(!timing.direct_source_validation_reused);
-            assert!(
-                replacement.is_some(),
-                "changed dependency must requalify complete source"
-            );
+            assert!(replacement.is_some(), "changed dependency must requalify complete source");
             assert_frame(&fresh, &retained);
         }
         // A changed metric representation cannot use a previously finite basis.
         let invalid_origin = WorldPoint3::try_new(f64::MAX, 0.0, 0.0).unwrap();
         assert_eq!(
+            direct.prepare_frame(&scene, view, invalid_origin, 32, 32).err().unwrap(),
             direct
-                .prepare_frame(&scene, view, invalid_origin, 32, 32)
-                .err()
-                .unwrap(),
-            direct
-                .prepare_frame_with_qualified_source(
-                    &scene,
-                    view,
-                    invalid_origin,
-                    32,
-                    32,
-                    Some(&qualified),
-                    None,
-                )
+                .prepare_frame_with_qualified_source(&scene, view, invalid_origin, 32, 32, Some(&qualified), None,)
                 .err()
                 .unwrap(),
         );
@@ -3228,84 +2216,79 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
 
 fn hal380_descriptor(mode: u8) -> crate::three_d::PbrGeometryDescriptor3D {
     use crate::three_d as a;
-    let (render, input) =
-        super::three_d_geometry::r024_abc_fixture::packet(if mode == 3 { 0 } else { mode }, false);
+    let (render, input) = super::three_d_geometry::r024_abc_fixture::packet(if mode == 3 { 0 } else { mode }, false);
     let o = input.original;
     let identity = a::PbrOriginalIdentity3D {
-        source: o.identity.source,
-        revision: o.identity.revision,
-        node: o.identity.node,
-        mesh: o.identity.mesh,
+        source:    o.identity.source,
+        revision:  o.identity.revision,
+        node:      o.identity.node,
+        mesh:      o.identity.mesh,
         primitive: o.identity.primitive,
     };
     let frame = match &input.triangles[0].frame {
         crate::three_d::pbr::PbrFrameCertificate3D::OldCone => a::PbrFrameCertificate3D::OldCone,
-        crate::three_d::pbr::PbrFrameCertificate3D::AuthoredSmooth { separator, lower } => {
-            a::PbrFrameCertificate3D::AuthoredSmooth {
-                separator: *separator,
-                lower: *lower,
-            }
-        }
-        crate::three_d::pbr::PbrFrameCertificate3D::SourceGeometric {
-            separator, lower, ..
-        } => a::PbrFrameCertificate3D::SourceGeometric {
+        crate::three_d::pbr::PbrFrameCertificate3D::AuthoredSmooth { separator, lower } => a::PbrFrameCertificate3D::AuthoredSmooth {
             separator: *separator,
-            lower: *lower,
+            lower:     *lower,
+        },
+        crate::three_d::pbr::PbrFrameCertificate3D::SourceGeometric { separator, lower, .. } => a::PbrFrameCertificate3D::SourceGeometric {
+            separator:   *separator,
+            lower:       *lower,
             singularity: a::PbrSmoothSingularity3D::VertexInCone {
                 normal_vertex: true,
-                vertex: 1,
-                basis: [0, 1, 0],
-                count: 2,
-                antiparallel: false,
+                vertex:        1,
+                basis:         [0, 1, 0],
+                count:         2,
+                antiparallel:  false,
             },
         },
         _ => unreachable!(),
     };
     a::PbrGeometryDescriptor3D {
-        original: a::PbrOriginalGeometry3D {
+        original:                   a::PbrOriginalGeometry3D {
             identity,
             vertices: o
                 .vertices
                 .iter()
                 .map(|v| a::PbrOriginalVertex3D {
                     position: v.position,
-                    normal: v.normal,
-                    uv0: if mode == 3 { None } else { v.uv0 },
-                    color: v.color,
+                    normal:   v.normal,
+                    uv0:      if mode == 3 { None } else { v.uv0 },
+                    color:    v.color,
                 })
                 .collect(),
             indices: o.indices,
             signed_tangents: o.signed_tangents,
             tangent_provenance: a::PbrTangentProvenance3D::Authored,
         },
-        render: render
+        render:                     render
             .into_iter()
             .map(|v| a::PbrVertex3D {
                 position: v.position,
-                normal: v.normal,
-                uv0: if mode == 3 { [0.0; 2] } else { v.uv0 },
-                color: v.color,
-                tangent: v.tangent,
+                normal:   v.normal,
+                uv0:      if mode == 3 { [0.0; 2] } else { v.uv0 },
+                color:    v.color,
+                tangent:  v.tangent,
             })
             .collect(),
-        render_indices: GeometryIndices::Unindexed,
-        render_vertex_sources: input.render_vertex_sources,
-        triangles: Arc::from([a::PbrTriangleCertificate3D {
-            original: identity,
-            triangle: 0,
+        render_indices:             GeometryIndices::Unindexed,
+        render_vertex_sources:      input.render_vertex_sources,
+        triangles:                  Arc::from([a::PbrTriangleCertificate3D {
+            original:             identity,
+            triangle:             0,
             certificate_identity: 901,
             certificate_revision: 1,
-            frame: if mode == 3 {
+            frame:                if mode == 3 {
                 a::PbrFrameCertificate3D::NormalOnly {
                     separator: [0.0, 0.0, 1.0],
-                    lower: [0.5; 3],
+                    lower:     [0.5; 3],
                 }
             } else {
                 frame
             },
         }]),
-        mapped: mode != 3,
-        maximum_certificate_bytes: 4096,
+        mapped:                     mode != 3,
+        maximum_certificate_bytes:  4096,
         maximum_verification_items: 16,
     }
 }
@@ -3317,15 +2300,11 @@ fn hal380_run(
 ) -> crate::three_d::PbrSourceResult3D<crate::three_d::PbrGeometry3D> {
     use crate::three_d::*;
     use std::sync::atomic::AtomicBool;
-    let prepared = std::thread::spawn(move || {
-        PbrGeometryCpuPrepared3D::prepare(input, 128 << 20, Arc::new(AtomicBool::new(false)))
-    })
-    .join()
-    .unwrap()?;
-    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, previous)?;
-    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
+    let prepared = std::thread::spawn(move || PbrGeometryCpuPrepared3D::prepare(input, 128 << 20, Arc::new(AtomicBool::new(false))))
         .join()
         .unwrap()?;
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, previous)?;
+    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false)))).join().unwrap()?;
     context.finish_pbr_geometry_cpu_admission(pending, result, previous)
 }
 
@@ -3351,28 +2330,18 @@ mod hal380_escrow {
     fn prepare() -> PbrGeometryCpuPrepared3D {
         let input = hal380_descriptor(0);
         let cost = PbrGeometryCpuPrepared3D::cost_for_input(&input).unwrap();
-        let limit = cost
-            .input_cpu_bytes()
-            .checked_add(cost.additional_peak_cpu_bytes())
-            .unwrap();
+        let limit = cost.input_cpu_bytes().checked_add(cost.additional_peak_cpu_bytes()).unwrap();
         let visits = crate::three_d::cpu_geometry_visits_for_test();
         let prepared = PbrGeometryCpuPrepared3D::prepare(input, limit, cancel_token()).unwrap();
         assert_eq!(prepared.cpu_cost(), cost);
-        assert_eq!(
-            crate::three_d::cpu_geometry_visits_for_test(),
-            [visits[0] + 1, visits[1] + 1, visits[2]]
-        );
+        assert_eq!(crate::three_d::cpu_geometry_visits_for_test(), [visits[0] + 1, visits[1] + 1, visits[2]]);
         prepared
     }
 
     fn admit(context: &Context3D, previous: Option<&PbrGeometry3D>) -> PbrGeometry3D {
-        let (job, pending) = context
-            .begin_pbr_geometry_cpu_admission(prepare(), previous)
-            .unwrap();
+        let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepare(), previous).unwrap();
         let result = job.verify(cancel_token()).unwrap();
-        let geometry = context
-            .finish_pbr_geometry_cpu_admission(pending, result, previous)
-            .unwrap();
+        let geometry = context.finish_pbr_geometry_cpu_admission(pending, result, previous).unwrap();
         let lease = context.lease_pbr_geometry(&geometry.0).unwrap();
         assert_eq!(lease.data.source.certified_frames().unwrap().len(), 1);
         geometry
@@ -3381,44 +2350,23 @@ mod hal380_escrow {
     fn exercise(with_predecessor: bool, worker: WorkerState, lifetime: ContextLifetime) {
         let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
         let previous = with_predecessor.then(|| admit(&context, None));
-        let (core, record, accounting) = context
-            .geometry_cpu_escrow_witness_for_test(previous.as_ref())
-            .unwrap();
+        let (core, record, accounting) = context.geometry_cpu_escrow_witness_for_test(previous.as_ref()).unwrap();
         let original_usage = context.resource_usage().unwrap();
-        assert_eq!(
-            original_usage.retained_generations,
-            u32::from(with_predecessor)
-        );
-        assert_eq!(
-            record.as_ref().map(Weak::strong_count),
-            with_predecessor.then_some(1)
-        );
+        assert_eq!(original_usage.retained_generations, u32::from(with_predecessor));
+        assert_eq!(record.as_ref().map(Weak::strong_count), with_predecessor.then_some(1));
         let (slots, bytes, release_revision) = accounting().unwrap();
         assert_eq!((slots, bytes), (0, 0));
 
-        let (job, pending) = context
-            .begin_pbr_geometry_cpu_admission(prepare(), previous.as_ref())
-            .unwrap();
+        let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepare(), previous.as_ref()).unwrap();
         let (ticket, candidate, prior, bound_predecessor) = job.escrow_witness_for_test();
-        assert_eq!(
-            bound_predecessor,
-            previous.as_ref().map(PbrGeometry3D::resource_generation)
-        );
+        assert_eq!(bound_predecessor, previous.as_ref().map(PbrGeometry3D::resource_generation));
         assert_eq!(core.strong_count(), 2);
         assert_eq!(candidate.strong_count(), 1);
         assert_eq!(ticket.strong_count(), 1);
-        assert_eq!(
-            prior.as_ref().map(Weak::strong_count),
-            with_predecessor.then_some(2)
-        );
-        assert_eq!(
-            record.as_ref().map(Weak::strong_count),
-            with_predecessor.then_some(2)
-        );
+        assert_eq!(prior.as_ref().map(Weak::strong_count), with_predecessor.then_some(2));
+        assert_eq!(record.as_ref().map(Weak::strong_count), with_predecessor.then_some(2));
         let candidate_vertex = candidate.upgrade().unwrap()[0].clone();
-        let prior_vertex = prior
-            .as_ref()
-            .map(|source| source.upgrade().unwrap()[0].clone());
+        let prior_vertex = prior.as_ref().map(|source| source.upgrade().unwrap()[0].clone());
         let charged = accounting().unwrap();
         assert_eq!((charged.0, charged.2), (1, release_revision));
         assert!(charged.1 > 0);
@@ -3429,10 +2377,7 @@ mod hal380_escrow {
             WorkerState::Job => (Some(job), None),
             WorkerState::Result => (None, Some(job.verify(cancel_token()).unwrap())),
         };
-        assert_eq!(
-            prior.as_ref().map(Weak::strong_count),
-            with_predecessor.then_some(if verified { 1 } else { 2 })
-        );
+        assert_eq!(prior.as_ref().map(Weak::strong_count), with_predecessor.then_some(if verified { 1 } else { 2 }));
 
         // Dropping Pending consumes the matching token. FINISH has no entry for a bare Result.
         match lifetime {
@@ -3443,10 +2388,7 @@ mod hal380_escrow {
                 assert_eq!(accounting(), Some(charged));
                 assert_eq!(ticket.strong_count(), 1);
                 assert_eq!(candidate.strong_count(), 1);
-                assert_eq!(
-                    record.as_ref().map(Weak::strong_count),
-                    with_predecessor.then_some(2)
-                );
+                assert_eq!(record.as_ref().map(Weak::strong_count), with_predecessor.then_some(2));
                 if let Some(previous) = &previous {
                     assert!(context.lease_pbr_geometry(&previous.0).is_ok());
                 }
@@ -3455,28 +2397,19 @@ mod hal380_escrow {
                 drop(result);
                 assert!(ticket.upgrade().is_none());
                 assert!(candidate.upgrade().is_none());
-                assert_eq!(
-                    prior.as_ref().map(Weak::strong_count),
-                    with_predecessor.then_some(1)
-                );
+                assert_eq!(prior.as_ref().map(Weak::strong_count), with_predecessor.then_some(1));
                 assert_eq!(accounting(), Some(charged));
                 assert_eq!(context.resource_usage().unwrap(), original_usage);
                 assert_eq!(accounting(), Some(released));
-                assert_eq!(
-                    record.as_ref().map(Weak::strong_count),
-                    with_predecessor.then_some(1)
-                );
+                assert_eq!(record.as_ref().map(Weak::strong_count), with_predecessor.then_some(1));
                 assert_eq!(context.resource_usage().unwrap(), original_usage);
                 assert_eq!(accounting(), Some(released));
             }
             ContextLifetime::Final => {
                 let sibling = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
                 assert!(!context.same_resource_family(&sibling));
-                let (_sibling_job, _sibling_pending) = sibling
-                    .begin_pbr_geometry_cpu_admission(prepare(), None)
-                    .unwrap();
-                let (_, _, sibling_accounting) =
-                    sibling.geometry_cpu_escrow_witness_for_test(None).unwrap();
+                let (_sibling_job, _sibling_pending) = sibling.begin_pbr_geometry_cpu_admission(prepare(), None).unwrap();
+                let (_, _, sibling_accounting) = sibling.geometry_cpu_escrow_witness_for_test(None).unwrap();
                 let sibling_usage = sibling.resource_usage().unwrap();
                 let sibling_charge = sibling_accounting().unwrap();
                 assert_eq!(sibling_charge.0, 1);
@@ -3493,10 +2426,7 @@ mod hal380_escrow {
                 assert_eq!(ticket.strong_count(), 1);
                 assert_eq!(candidate.strong_count(), 1);
                 assert_eq!(candidate.upgrade().unwrap()[0], candidate_vertex);
-                assert_eq!(
-                    record.as_ref().map(Weak::strong_count),
-                    with_predecessor.then_some(0)
-                );
+                assert_eq!(record.as_ref().map(Weak::strong_count), with_predecessor.then_some(0));
                 if let Some(prior) = &prior {
                     if verified {
                         assert!(prior.upgrade().is_none());
@@ -3570,20 +2500,13 @@ mod hal380_escrow {
         let foreign = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
         let previous = admit(&origin, None);
         let foreign_previous = admit(&foreign, None);
-        assert_eq!(
-            previous.resource_generation(),
-            foreign_previous.resource_generation()
-        );
+        assert_eq!(previous.resource_generation(), foreign_previous.resource_generation());
         let origin_usage = origin.resource_usage().unwrap();
         let foreign_usage = foreign.resource_usage().unwrap();
-        let (job, pending) = origin
-            .begin_pbr_geometry_cpu_admission(prepare(), Some(&previous))
-            .unwrap();
+        let (job, pending) = origin.begin_pbr_geometry_cpu_admission(prepare(), Some(&previous)).unwrap();
         let result = job.verify(cancel_token()).unwrap();
         assert_eq!(
-            foreign
-                .finish_pbr_geometry_cpu_admission(pending, result, Some(&previous))
-                .unwrap_err(),
+            foreign.finish_pbr_geometry_cpu_admission(pending, result, Some(&previous)).unwrap_err(),
             PbrSourceError3D::Association("geometry CPU pending/result/predecessor mismatch")
         );
         assert_eq!(origin.resource_usage().unwrap(), origin_usage);
@@ -3626,31 +2549,14 @@ fn hal380_public_cpu_geometry_differential_frames_indices_and_refusals() {
                 s.certified_frames()
                     .unwrap()
                     .iter()
-                    .map(|f| {
-                        [
-                            f.normal_lower,
-                            f.tangent_lower,
-                            f.cross_lower,
-                            f.local_g_lower,
-                            f.maximum_direction_pack_error,
-                        ]
-                        .map(f64::to_bits)
-                    })
+                    .map(|f| [f.normal_lower, f.tangent_lower, f.cross_lower, f.local_g_lower, f.maximum_direction_pack_error].map(f64::to_bits))
                     .collect::<Vec<_>>()
             };
             assert_eq!(bits(&a.data.source), bits(&b.data.source));
-            assert_eq!(
-                old.resource_usage().unwrap().retained_cpu_descriptor_bytes,
-                new.resource_usage().unwrap().retained_cpu_descriptor_bytes
-            );
-            let next_a = old
-                .admit_pbr_geometry(input.clone(), Some(&original))
-                .unwrap();
+            assert_eq!(old.resource_usage().unwrap().retained_cpu_descriptor_bytes, new.resource_usage().unwrap().retained_cpu_descriptor_bytes);
+            let next_a = old.admit_pbr_geometry(input.clone(), Some(&original)).unwrap();
             let next_b = hal380_run(&new, input.clone(), Some(&split)).unwrap();
-            assert_eq!(
-                old.lease_pbr_geometry(&next_a.0).unwrap().data.source,
-                new.lease_pbr_geometry(&next_b.0).unwrap().data.source
-            );
+            assert_eq!(old.lease_pbr_geometry(&next_a.0).unwrap().data.source, new.lease_pbr_geometry(&next_b.0).unwrap().data.source);
             assert_eq!(hal373_fixture::settled(&new), 0);
             for corruption in 0..4 {
                 let mut bad = input.clone();
@@ -3661,11 +2567,7 @@ fn hal380_public_cpu_geometry_differential_frames_indices_and_refusals() {
                     _ => Arc::make_mut(&mut bad.render_vertex_sources)[0] = 99,
                 }
                 let expected = old.admit_pbr_geometry(bad.clone(), None).unwrap_err();
-                assert_eq!(
-                    hal380_run(&new, bad, None).unwrap_err(),
-                    expected,
-                    "mode{mode}/corruption{corruption}"
-                );
+                assert_eq!(hal380_run(&new, bad, None).unwrap_err(), expected, "mode{mode}/corruption{corruption}");
             }
         }
     }
@@ -3707,11 +2609,10 @@ fn hal380_successor_source_revision_and_certificate_identity() {
                 }
             }
             3 => {
-                Arc::make_mut(&mut next.triangles)[0].frame =
-                    PbrFrameCertificate3D::AuthoredSmooth {
-                        separator: [0.0, 1.0, 0.0],
-                        lower: [0.5; 9],
-                    };
+                Arc::make_mut(&mut next.triangles)[0].frame = PbrFrameCertificate3D::AuthoredSmooth {
+                    separator: [0.0, 1.0, 0.0],
+                    lower:     [0.5; 9],
+                };
             }
             4 => {
                 next.original.identity.source += 1;
@@ -3721,7 +2622,7 @@ fn hal380_successor_source_revision_and_certificate_identity() {
                 next.original.tangent_provenance = PbrTangentProvenance3D::DefaultMikk {
                     producer: 1,
                     revision: 1,
-                    version: [1, 0, 0],
+                    version:  [1, 0, 0],
                 };
             }
             _ => {
@@ -3732,10 +2633,7 @@ fn hal380_successor_source_revision_and_certificate_identity() {
         let expected = old.admit_pbr_geometry(next.clone(), Some(&a));
         let actual = hal380_run(&new, next, Some(&b));
         match (expected, actual) {
-            (Ok(a), Ok(b)) => assert_eq!(
-                old.lease_pbr_geometry(&a.0).unwrap().data.source,
-                new.lease_pbr_geometry(&b.0).unwrap().data.source
-            ),
+            (Ok(a), Ok(b)) => assert_eq!(old.lease_pbr_geometry(&a.0).unwrap().data.source, new.lease_pbr_geometry(&b.0).unwrap().data.source),
             (Err(a), Err(b)) => assert_eq!(a, b),
             (a, b) => panic!("case{case}: old{a:?}/new{b:?}"),
         }
@@ -3755,68 +2653,35 @@ fn hal380_quota_shared_allocations_cancel_and_retention_escrow() {
     separate.original.indices = GeometryIndices::from_u32(vec![0, 1, 2]);
     separate.render_indices = GeometryIndices::from_u32(vec![0, 1, 2]);
     separate.render_vertex_sources = Arc::from([0, 1, 2]);
-    let a = PbrGeometryCpuPrepared3D::prepare(shared, 1 << 20, Arc::new(AtomicBool::new(false)))
-        .unwrap();
-    let b = PbrGeometryCpuPrepared3D::prepare(separate, 1 << 20, Arc::new(AtomicBool::new(false)))
-        .unwrap();
-    assert_eq!(
-        b.peak_for_test() - a.peak_for_test(),
-        2 * (3 * 4 + 2 * std::mem::size_of::<usize>())
-    );
+    let a = PbrGeometryCpuPrepared3D::prepare(shared, 1 << 20, Arc::new(AtomicBool::new(false))).unwrap();
+    let b = PbrGeometryCpuPrepared3D::prepare(separate, 1 << 20, Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!(b.peak_for_test() - a.peak_for_test(), 2 * (3 * 4 + 2 * std::mem::size_of::<usize>()));
     let mut policy = PolicyLimits3D::conservative();
     policy.max_retained_dynamic_cpu_bytes = 1;
     let tiny = cpu_context(policy, u64::MAX);
     assert!(matches!(
         tiny.begin_pbr_geometry_cpu_admission(a, None),
-        Err(PbrSourceError3D::Context(
-            Context3DError::PolicyBudgetExceeded {
-                budget: PolicyBudget3D::RetainedDynamicCpuBytes,
-                ..
-            }
-        ))
+        Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::RetainedDynamicCpuBytes,
+            ..
+        }))
     ));
     assert_eq!(hal373_fixture::settled(&tiny), 0);
     let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
-    let old = context
-        .admit_pbr_geometry(hal380_descriptor(0), None)
-        .unwrap();
+    let old = context.admit_pbr_geometry(hal380_descriptor(0), None).unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
-    let (job, pending) = context
-        .begin_pbr_geometry_cpu_admission(b, Some(&old))
-        .unwrap();
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(b, Some(&old)).unwrap();
     drop(pending);
     context.retire_pbr_geometry_source(&old).unwrap();
     assert!(hal373_fixture::settled(&context) > 0);
-    let retained = context
-        .resource_usage()
-        .unwrap()
-        .retained_cpu_descriptor_bytes;
+    let retained = context.resource_usage().unwrap().retained_cpu_descriptor_bytes;
     cancel.store(true, Ordering::Release);
-    assert!(matches!(
-        std::thread::spawn(move || job.verify(cancel))
-            .join()
-            .unwrap(),
-        Err(PbrSourceError3D::Association(
-            "geometry CPU operation cancelled"
-        ))
-    ));
+    assert!(matches!(std::thread::spawn(move || job.verify(cancel)).join().unwrap(), Err(PbrSourceError3D::Association("geometry CPU operation cancelled"))));
     assert_eq!(hal373_fixture::settled(&context), 0);
-    assert!(
-        context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes
-            < retained
-    );
+    assert!(context.resource_usage().unwrap().retained_cpu_descriptor_bytes < retained);
     assert!(matches!(
-        PbrGeometryCpuPrepared3D::prepare(
-            hal380_descriptor(0),
-            1,
-            Arc::new(AtomicBool::new(false))
-        ),
-        Err(PbrSourceError3D::Context(
-            Context3DError::PolicyBudgetExceeded { .. }
-        ))
+        PbrGeometryCpuPrepared3D::prepare(hal380_descriptor(0), 1, Arc::new(AtomicBool::new(false))),
+        Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { .. }))
     ));
 }
 
@@ -3826,72 +2691,32 @@ fn hal380_binding_liveness_one_use_cancel_and_generation_exhaustion() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let context = cpu_context(PolicyLimits3D::conservative(), 2);
     let foreign = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
-    let old = context
-        .admit_pbr_geometry(hal380_descriptor(0), None)
-        .unwrap();
-    let prepare = || {
-        PbrGeometryCpuPrepared3D::prepare(
-            hal380_descriptor(0),
-            1 << 20,
-            Arc::new(AtomicBool::new(false)),
-        )
-        .unwrap()
-    };
+    let old = context.admit_pbr_geometry(hal380_descriptor(0), None).unwrap();
+    let prepare = || PbrGeometryCpuPrepared3D::prepare(hal380_descriptor(0), 1 << 20, Arc::new(AtomicBool::new(false))).unwrap();
     let selected = Arc::new(AtomicBool::new(false));
-    let obsolete =
-        PbrGeometryCpuPrepared3D::prepare(hal380_descriptor(0), 1 << 20, selected.clone()).unwrap();
+    let obsolete = PbrGeometryCpuPrepared3D::prepare(hal380_descriptor(0), 1 << 20, selected.clone()).unwrap();
     selected.store(true, Ordering::Release);
-    assert!(matches!(
-        context.begin_pbr_geometry_cpu_admission(obsolete, None),
-        Err(PbrSourceError3D::Association(
-            "geometry CPU operation cancelled"
-        ))
-    ));
-    assert!(foreign
-        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
-        .is_err());
-    let (a, pa) = context
-        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
-        .unwrap();
-    let (b, pb) = context
-        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
-        .unwrap();
+    assert!(matches!(context.begin_pbr_geometry_cpu_admission(obsolete, None), Err(PbrSourceError3D::Association("geometry CPU operation cancelled"))));
+    assert!(foreign.begin_pbr_geometry_cpu_admission(prepare(), Some(&old)).is_err());
+    let (a, pa) = context.begin_pbr_geometry_cpu_admission(prepare(), Some(&old)).unwrap();
+    let (b, pb) = context.begin_pbr_geometry_cpu_admission(prepare(), Some(&old)).unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let ra = a.verify(cancel.clone()).unwrap();
-    assert!(context
-        .finish_pbr_geometry_cpu_admission(pb, ra, Some(&old))
-        .is_err());
+    assert!(context.finish_pbr_geometry_cpu_admission(pb, ra, Some(&old)).is_err());
     let rb = b.verify(cancel.clone()).unwrap();
-    assert!(foreign
-        .finish_pbr_geometry_cpu_admission(pa, rb, Some(&old))
-        .is_err());
-    let (job, pending) = context
-        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
-        .unwrap();
+    assert!(foreign.finish_pbr_geometry_cpu_admission(pa, rb, Some(&old)).is_err());
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepare(), Some(&old)).unwrap();
     let result = job.verify(cancel.clone()).unwrap();
     cancel.store(true, Ordering::Release);
     assert!(matches!(
         context.finish_pbr_geometry_cpu_admission(pending, result, Some(&old)),
-        Err(PbrSourceError3D::Association(
-            "geometry CPU operation cancelled"
-        ))
+        Err(PbrSourceError3D::Association("geometry CPU operation cancelled"))
     ));
-    let (job, pending) = context
-        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
-        .unwrap();
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepare(), Some(&old)).unwrap();
     let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
-    let next = context
-        .admit_pbr_geometry(hal380_descriptor(0), Some(&old))
-        .unwrap();
-    assert!(context
-        .finish_pbr_geometry_cpu_admission(pending, result, Some(&old))
-        .is_err());
-    assert!(matches!(
-        hal380_run(&context, hal380_descriptor(0), Some(&next)),
-        Err(PbrSourceError3D::Context(
-            Context3DError::GenerationExhausted { .. }
-        ))
-    ));
+    let next = context.admit_pbr_geometry(hal380_descriptor(0), Some(&old)).unwrap();
+    assert!(context.finish_pbr_geometry_cpu_admission(pending, result, Some(&old)).is_err());
+    assert!(matches!(hal380_run(&context, hal380_descriptor(0), Some(&next)), Err(PbrSourceError3D::Context(Context3DError::GenerationExhausted { .. }))));
     assert!(context.lease_pbr_geometry(&next.0).is_ok());
     assert_eq!(hal373_fixture::settled(&context), 0);
 }
@@ -3899,20 +2724,15 @@ fn hal380_binding_liveness_one_use_cancel_and_generation_exhaustion() {
 #[test]
 fn hal380_large_geometry_math_runs_on_cpu_and_ui_has_zero_source_visits() {
     use crate::three_d::*;
-    use std::sync::atomic::AtomicBool;
-    use std::time::Instant;
+    use std::{sync::atomic::AtomicBool, time::Instant};
     let mut input = hal380_descriptor(3);
     let triangles = 12000usize;
     let vertices = input.original.vertices.to_vec();
     let render = input.render.to_vec();
     let certificate = input.triangles[0].clone();
-    input.original.vertices = (0..triangles)
-        .flat_map(|_| vertices.iter().cloned())
-        .collect();
+    input.original.vertices = (0..triangles).flat_map(|_| vertices.iter().cloned()).collect();
     input.original.signed_tangents = Arc::from([]);
-    input.render = (0..triangles)
-        .flat_map(|_| render.iter().copied())
-        .collect();
+    input.render = (0..triangles).flat_map(|_| render.iter().copied()).collect();
     input.render_vertex_sources = (0..triangles * 3).map(|i| i as u32).collect();
     input.triangles = (0..triangles)
         .map(|i| {
@@ -3930,16 +2750,9 @@ fn hal380_large_geometry_math_runs_on_cpu_and_ui_has_zero_source_visits() {
     let (prepared, worker, work, prepare_ms) = std::thread::spawn(move || {
         let before = crate::three_d::cpu_geometry_visits_for_test();
         let start = Instant::now();
-        let p =
-            PbrGeometryCpuPrepared3D::prepare(input, 128 << 20, Arc::new(AtomicBool::new(false)))
-                .unwrap();
+        let p = PbrGeometryCpuPrepared3D::prepare(input, 128 << 20, Arc::new(AtomicBool::new(false))).unwrap();
         let after = crate::three_d::cpu_geometry_visits_for_test();
-        (
-            p,
-            std::thread::current().id(),
-            [after[0] - before[0], after[1] - before[1]],
-            start.elapsed().as_secs_f64() * 1000.0,
-        )
+        (p, std::thread::current().id(), [after[0] - before[0], after[1] - before[1]], start.elapsed().as_secs_f64() * 1000.0)
     })
     .join()
     .unwrap();
@@ -3947,31 +2760,17 @@ fn hal380_large_geometry_math_runs_on_cpu_and_ui_has_zero_source_visits() {
     assert_eq!(work, [1, 1]);
     let bytes = prepared.peak_for_test();
     let start = Instant::now();
-    let (job, pending) = context
-        .begin_pbr_geometry_cpu_admission(prepared, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, None).unwrap();
     let begin_ms = start.elapsed().as_secs_f64() * 1000.0;
     let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))).unwrap())
         .join()
         .unwrap();
     let start = Instant::now();
-    let geometry = context
-        .finish_pbr_geometry_cpu_admission(pending, result, None)
-        .unwrap();
+    let geometry = context.finish_pbr_geometry_cpu_admission(pending, result, None).unwrap();
     let finish_ms = start.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(crate::three_d::cpu_geometry_visits_for_test(), begin_visits);
     assert_eq!(hal373_fixture::settled(&context), 0);
-    assert_eq!(
-        context
-            .lease_pbr_geometry(&geometry.0)
-            .unwrap()
-            .data
-            .source
-            .certified_frames()
-            .unwrap()
-            .len(),
-        triangles
-    );
+    assert_eq!(context.lease_pbr_geometry(&geometry.0).unwrap().data.source.certified_frames().unwrap().len(), triangles);
     std::io::Write::write_fmt(&mut std::io::stdout(),format_args!("HAL380 measured fixture triangles={triangles} ui={ui:?} worker={worker:?} kernel_calls={work:?} peak_cpu_bytes={bytes} prepare_ms={prepare_ms:.6} begin_ms={begin_ms:.6} finish_ms={finish_ms:.6} ui_geometry_visits=0; source-only CPU fixture, not native external consumer latency\n")).unwrap();
 }
 
@@ -4001,12 +2800,7 @@ fn hal380_actual_context_n1_n4_source_admission_and_device_failure() {
         .admit_pbr_model(
             &snapshot,
             ModelRevision::new(1),
-            vec![ModelPlacement3::try_new(
-                WorldPoint3::origin(),
-                Orientation3::identity(),
-                PositiveScale3::one(),
-            )
-            .unwrap()],
+            vec![ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::one()).unwrap()],
         )
         .unwrap();
     for samples in [SampleCount3D::ONE, SampleCount3D::FOUR] {
@@ -4016,10 +2810,10 @@ fn hal380_actual_context_n1_n4_source_admission_and_device_failure() {
                     snapshot: snapshot.clone(),
                     model: model.clone(),
                     hdr: PbrHdrSource3D {
-                        identity: 380,
-                        revision: 1,
+                        identity:    380,
+                        revision:    1,
                         exposure_ev: 0.0,
-                        maximum_rgb: [1.0; 3]
+                        maximum_rgb: [1.0; 3],
                     },
                     samples,
                     direct: None,
@@ -4030,21 +2824,12 @@ fn hal380_actual_context_n1_n4_source_admission_and_device_failure() {
             samples.value()
         );
     }
-    let prepared = PbrGeometryCpuPrepared3D::prepare(
-        hal380_descriptor(3),
-        1 << 20,
-        Arc::new(AtomicBool::new(false)),
-    )
-    .unwrap();
-    let (job, pending) = context
-        .begin_pbr_geometry_cpu_admission(prepared, Some(&geometry))
-        .unwrap();
+    let prepared = PbrGeometryCpuPrepared3D::prepare(hal380_descriptor(3), 1 << 20, Arc::new(AtomicBool::new(false))).unwrap();
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, Some(&geometry)).unwrap();
     let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
     gpu.device.destroy();
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-    assert!(context
-        .finish_pbr_geometry_cpu_admission(pending, result, Some(&geometry))
-        .is_err());
+    assert!(context.finish_pbr_geometry_cpu_admission(pending, result, Some(&geometry)).is_err());
     assert_eq!(hal373_fixture::settled(&context), 0);
 }
 
@@ -4066,56 +2851,28 @@ fn hal380_public_cpu_cost_preflight_matches_receipt_and_excludes_input() {
     let visits = crate::three_d::cpu_geometry_visits_for_test();
     let cost = PbrGeometryCpuPrepared3D::cost_for_input(&input).unwrap();
     let other = PbrGeometryCpuPrepared3D::cost_for_input(&distinct).unwrap();
-    assert_eq!(
-        crate::three_d::cpu_geometry_visits_for_test(),
-        visits,
-        "accounting is not source verification"
-    );
-    assert_eq!(
-        other.input_cpu_bytes() - cost.input_cpu_bytes(),
-        2 * (3 * 4 + 2 * std::mem::size_of::<usize>())
-    );
-    assert_eq!(
-        other.additional_peak_cpu_bytes(),
-        cost.additional_peak_cpu_bytes()
-    );
-    assert_eq!(
-        other.additional_retained_cpu_bytes(),
-        cost.additional_retained_cpu_bytes()
-    );
+    assert_eq!(crate::three_d::cpu_geometry_visits_for_test(), visits, "accounting is not source verification");
+    assert_eq!(other.input_cpu_bytes() - cost.input_cpu_bytes(), 2 * (3 * 4 + 2 * std::mem::size_of::<usize>()));
+    assert_eq!(other.additional_peak_cpu_bytes(), cost.additional_peak_cpu_bytes());
+    assert_eq!(other.additional_retained_cpu_bytes(), cost.additional_retained_cpu_bytes());
     assert!(cost.additional_retained_cpu_bytes() <= cost.additional_peak_cpu_bytes());
-    let total = cost
-        .input_cpu_bytes()
-        .checked_add(cost.additional_peak_cpu_bytes())
-        .unwrap();
+    let total = cost.input_cpu_bytes().checked_add(cost.additional_peak_cpu_bytes()).unwrap();
     assert!(
         matches!(PbrGeometryCpuPrepared3D::prepare(input.clone(), total - 1, Arc::new(AtomicBool::new(false))), Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { requested, maximum, .. })) if requested == total as u64 && maximum == total as u64 - 1)
     );
-    assert_eq!(
-        crate::three_d::cpu_geometry_visits_for_test(),
-        visits,
-        "total refusal precedes conversion/checking"
-    );
+    assert_eq!(crate::three_d::cpu_geometry_visits_for_test(), visits, "total refusal precedes conversion/checking");
     let cancel = Arc::new(AtomicBool::new(false));
     let prepared = PbrGeometryCpuPrepared3D::prepare(input, total, cancel.clone()).unwrap();
     assert_eq!(prepared.cpu_cost(), cost);
     assert_eq!(prepared.peak_for_test(), total);
     cancel.store(true, Ordering::Release);
     let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
-    assert!(matches!(
-        context.begin_pbr_geometry_cpu_admission(prepared, None),
-        Err(PbrSourceError3D::Association(
-            "geometry CPU operation cancelled"
-        ))
-    ));
+    assert!(matches!(context.begin_pbr_geometry_cpu_admission(prepared, None), Err(PbrSourceError3D::Association("geometry CPU operation cancelled"))));
     assert_eq!(hal373_fixture::settled(&context), 0);
     let mut invalid = distinct;
     Arc::make_mut(&mut invalid.triangles)[0].original.source += 1;
     assert!(PbrGeometryCpuPrepared3D::cost_for_input(&invalid).is_ok());
-    assert!(matches!(
-        PbrGeometryCpuPrepared3D::prepare(invalid, 1 << 20, Arc::new(AtomicBool::new(false))),
-        Err(PbrSourceError3D::Frame { .. })
-    ));
+    assert!(matches!(PbrGeometryCpuPrepared3D::prepare(invalid, 1 << 20, Arc::new(AtomicBool::new(false))), Err(PbrSourceError3D::Frame { .. })));
 }
 
 #[test]
@@ -4228,48 +2985,32 @@ fn hal380_one_request_budget_multiple_geometry_then_original_normal_proof() {
         .join()
         .unwrap();
         assert_eq!(prepared.len(), count);
-        assert_eq!(
-            prepared
-                .iter()
-                .map(|p| p.cpu_cost().additional_retained_cpu_bytes())
-                .sum::<usize>(),
-            retained
-        );
+        assert_eq!(prepared.iter().map(|p| p.cpu_cost().additional_retained_cpu_bytes()).sum::<usize>(), retained);
         assert!(remaining > 0);
         let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
         let policy = PbrMipSamplerDescriptor3D {
-            identity: 380_901 + count as u64,
-            revision: 1,
+            identity:       380_901 + count as u64,
+            revision:       1,
             image_identity: 380_900 + count as u64,
             image_revision: 1,
-            u: SamplerAddressMode::ClampToEdge,
-            v: SamplerAddressMode::ClampToEdge,
-            mag: SamplerFilterMode::Linear,
-            min: PbrMipMin3D::LinearMipLinear,
-            extent: [2, 2],
+            u:              SamplerAddressMode::ClampToEdge,
+            v:              SamplerAddressMode::ClampToEdge,
+            mag:            SamplerFilterMode::Linear,
+            min:            PbrMipMin3D::LinearMipLinear,
+            extent:         [2, 2],
         };
         let sampler = context.admit_pbr_mip_sampler(policy, None).unwrap();
-        let (job, pending) = context
-            .begin_pbr_normal_cpu_proof(&normal, &sampler, 1.0, None)
-            .unwrap();
+        let (job, pending) = context.begin_pbr_normal_cpu_proof(&normal, &sampler, 1.0, None).unwrap();
         let result = hal373_fixture::verify(job);
-        let _normal = context
-            .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
-            .unwrap();
+        let _normal = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, None).unwrap();
         let mut geometry = Vec::new();
         for prepared in prepared {
-            let (job, pending) = context
-                .begin_pbr_geometry_cpu_admission(prepared, None)
-                .unwrap();
+            let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, None).unwrap();
             let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
                 .join()
                 .unwrap()
                 .unwrap();
-            geometry.push(
-                context
-                    .finish_pbr_geometry_cpu_admission(pending, result, None)
-                    .unwrap(),
-            );
+            geometry.push(context.finish_pbr_geometry_cpu_admission(pending, result, None).unwrap());
         }
         assert_eq!(geometry.len(), count);
         assert_eq!(hal373_fixture::settled(&context), 0);
@@ -4311,15 +3052,15 @@ mod hal373_fixture {
     pub fn input(image: u64) -> PbrNormalCpuProofSource3D {
         let source = super::r028_normal_fixture::constant(image, 2, 2);
         let policy = PbrMipSamplerDescriptor3D {
-            identity: image + 1,
-            revision: 1,
+            identity:       image + 1,
+            revision:       1,
             image_identity: image,
             image_revision: 1,
-            u: SamplerAddressMode::ClampToEdge,
-            v: SamplerAddressMode::ClampToEdge,
-            mag: SamplerFilterMode::Linear,
-            min: PbrMipMin3D::LinearMipLinear,
-            extent: [2, 2],
+            u:              SamplerAddressMode::ClampToEdge,
+            v:              SamplerAddressMode::ClampToEdge,
+            mag:            SamplerFilterMode::Linear,
+            min:            PbrMipMin3D::LinearMipLinear,
+            extent:         [2, 2],
         };
         let cells = super::r028_normal_fixture::cells(&source, policy.into());
         let provenance = &source.provenance;
@@ -4327,34 +3068,34 @@ mod hal373_fixture {
             identity: image + 2,
             revision: 1,
             source: Arc::new(PbrMipChainDescriptor3D {
-                role: PbrMipRole3D::Normal,
-                format: source.format,
-                levels: source
+                role:       PbrMipRole3D::Normal,
+                format:     source.format,
+                levels:     source
                     .levels
                     .iter()
                     .map(|l| PbrMipLevel3D {
-                        width: l.width,
+                        width:  l.width,
                         height: l.height,
                         offset: l.offset,
-                        bytes: l.bytes,
+                        bytes:  l.bytes,
                     })
                     .collect::<Vec<_>>()
                     .into(),
-                texels: source.texels.clone(),
+                texels:     source.texels.clone(),
                 provenance: PbrMipProvenance3D {
-                    image_identity: provenance.image_identity,
-                    content_revision: provenance.content_revision,
-                    producer_identity: provenance.producer_identity,
-                    producer_revision: provenance.producer_revision,
+                    image_identity:     provenance.image_identity,
+                    content_revision:   provenance.content_revision,
+                    producer_identity:  provenance.producer_identity,
+                    producer_revision:  provenance.producer_revision,
                     generator_identity: provenance.generator_identity,
                     generator_revision: provenance.generator_revision,
-                    generator: PbrMipGenerator3D::RecursiveStoredAreaR028V1,
-                    origin: PbrImageOrigin3D::TopLeft,
-                    uv_set: provenance.uv_set,
-                    work: provenance.work,
-                    error_bound: provenance.error_bound,
-                    original: provenance.original.clone(),
-                    derived: provenance.derived.clone(),
+                    generator:          PbrMipGenerator3D::RecursiveStoredAreaR028V1,
+                    origin:             PbrImageOrigin3D::TopLeft,
+                    uv_set:             provenance.uv_set,
+                    work:               provenance.work,
+                    error_bound:        provenance.error_bound,
+                    original:           provenance.original.clone(),
+                    derived:            provenance.derived.clone(),
                 },
             }),
             policy,
@@ -4364,27 +3105,24 @@ mod hal373_fixture {
             maximum_metadata_bytes: 65_536,
             default: PbrNormalWitness3D {
                 direction: [1.0, 0.0, 0.0],
-                lower: 0.003,
+                lower:     0.003,
             },
             exceptions: Arc::from([]),
         }
     }
-    pub fn legacy(
-        raw: &PbrNormalCpuProofSource3D,
-        sampler: &PbrMipSampler3D,
-    ) -> PbrNormalCertificate3D {
+    pub fn legacy(raw: &PbrNormalCpuProofSource3D, sampler: &PbrMipSampler3D) -> PbrNormalCertificate3D {
         PbrNormalCertificate3D {
-            identity: raw.identity,
-            revision: raw.revision,
-            source: raw.source.clone(),
-            sampler: sampler.clone(),
-            policy: raw.policy,
-            normal_scale_bits: raw.normal_scale_bits,
-            cells: raw.cells,
-            maximum_work: raw.maximum_work,
+            identity:               raw.identity,
+            revision:               raw.revision,
+            source:                 raw.source.clone(),
+            sampler:                sampler.clone(),
+            policy:                 raw.policy,
+            normal_scale_bits:      raw.normal_scale_bits,
+            cells:                  raw.cells,
+            maximum_work:           raw.maximum_work,
             maximum_metadata_bytes: raw.maximum_metadata_bytes,
-            default: raw.default,
-            exceptions: raw.exceptions.clone(),
+            default:                raw.default,
+            exceptions:             raw.exceptions.clone(),
         }
     }
     // Independent copy of the pre-refactor canonical byte ordering. This is an
@@ -4427,12 +3165,7 @@ mod hal373_fixture {
             h.update(n.to_le_bytes());
         }
         for level in raw.source.levels.iter() {
-            for n in [
-                u64::from(level.width),
-                u64::from(level.height),
-                level.offset,
-                level.bytes,
-            ] {
+            for n in [u64::from(level.width), u64::from(level.height), level.offset, level.bytes] {
                 h.update(n.to_le_bytes());
             }
         }
@@ -4469,12 +3202,7 @@ mod hal373_fixture {
         h.finalize().into()
     }
     pub fn prepared(raw: PbrNormalCpuProofSource3D) -> PbrNormalCpuProofPrepared3D {
-        PbrNormalCpuProofPrepared3D::prepare(
-            raw,
-            8 * 1024 * 1024,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .unwrap()
+        PbrNormalCpuProofPrepared3D::prepare(raw, 8 * 1024 * 1024, &std::sync::atomic::AtomicBool::new(false)).unwrap()
     }
     pub fn verify(job: PbrNormalCpuProofJob3D) -> PbrNormalCpuProofResult3D {
         std::thread::spawn(move || job.verify(Arc::new(std::sync::atomic::AtomicBool::new(false))))
@@ -4484,10 +3212,7 @@ mod hal373_fixture {
     }
     pub fn settled(context: &Context3D) -> u64 {
         context.resource_usage().unwrap(); // Existing owner collects settled retirements.
-        context
-            .dynamic_state_accounting_for_test()
-            .unwrap()
-            .retained_cpu_bytes
+        context.dynamic_state_accounting_for_test().unwrap().retained_cpu_bytes
     }
 }
 
@@ -4505,13 +3230,7 @@ fn hal373_cpu_normal_source_full_handoff_matches_original() {
     let raw = f::input(373001);
     let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
     let original = context
-        .admit_pbr_certified_normal_chain(
-            raw.source.clone(),
-            &sampler,
-            1.0,
-            f::legacy(&raw, &sampler),
-            None,
-        )
+        .admit_pbr_certified_normal_chain(raw.source.clone(), &sampler, 1.0, f::legacy(&raw, &sampler), None)
         .unwrap();
     let expected = context.normal_cpu_chain_for_test(&original);
     let golden = f::original_digest(&raw, &sampler);
@@ -4520,41 +3239,22 @@ fn hal373_cpu_normal_source_full_handoff_matches_original() {
     let prepared = f::prepared(raw);
     let before = context.resource_usage().unwrap();
     let started = std::time::Instant::now();
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
     let begin_time = started.elapsed();
-    assert_eq!(
-        before,
-        context.resource_usage().unwrap(),
-        "pending is not a registered source"
-    );
+    assert_eq!(before, context.resource_usage().unwrap(), "pending is not a registered source");
     assert!(f::settled(&context) >= prepared.storage_for_test().1);
     let result = f::verify(job);
     let observed = result.observation_for_test();
-    assert_eq!(
-        observed.0, expected.0,
-        "all integer/f64 summary bits and work"
-    );
+    assert_eq!(observed.0, expected.0, "all integer/f64 summary bits and work");
     assert_eq!(observed.1, golden, "original canonical byte stream");
     let started = std::time::Instant::now();
-    let chain = context
-        .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
-        .unwrap();
+    let chain = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, None).unwrap();
     let finish_time = started.elapsed();
     let admitted = context.normal_cpu_chain_for_test(&chain);
-    assert_eq!(
-        (admitted.0, admitted.1, admitted.3),
-        (expected.0, expected.1, expected.3)
-    );
-    assert_eq!(
-        admitted.2, observed.2,
-        "the actual private captures survived finish"
-    );
+    assert_eq!((admitted.0, admitted.1, admitted.3), (expected.0, expected.1, expected.3));
+    assert_eq!(admitted.2, observed.2, "the actual private captures survived finish");
     assert_eq!(f::settled(&context), 0);
-    eprintln!(
-        "HAL373 CPU fixture UI begin={begin_time:?} finish={finish_time:?}; no native responsiveness inference"
-    );
+    eprintln!("HAL373 CPU fixture UI begin={begin_time:?} finish={finish_time:?}; no native responsiveness inference");
 }
 
 #[test]
@@ -4565,39 +3265,30 @@ fn hal373_cpu_normal_source_nested_size_seal_and_quota() {
     let mut raw = f::input(373010);
     raw.maximum_metadata_bytes = 0; // Untrusted claim is NOT the size seal.
     let leaf = PbrNormalBox3D {
-        path: 0,
-        depth: 0,
+        path:    0,
+        depth:   0,
         witness: raw.default,
     };
     let cell = PbrNormalCell3D {
-        mag: true,
-        linear: true,
-        lower: 0,
-        upper: 0,
-        u: 0,
-        v: 0,
+        mag:      true,
+        linear:   true,
+        lower:    0,
+        upper:    0,
+        u:        0,
+        v:        0,
         u_choice: 0,
         v_choice: 0,
     };
     let shared: Arc<[PbrNormalBox3D]> = vec![leaf; 8].into();
     raw.exceptions = vec![
-        PbrNormalException3D {
-            cell,
-            leaves: shared.clone(),
-        },
-        PbrNormalException3D {
-            cell,
-            leaves: shared.clone(),
-        },
+        PbrNormalException3D { cell, leaves: shared.clone() },
+        PbrNormalException3D { cell, leaves: shared.clone() },
     ]
     .into();
     let same = f::prepared(raw.clone());
     let mut distinct = raw.clone();
     distinct.exceptions = vec![
-        PbrNormalException3D {
-            cell,
-            leaves: shared.clone(),
-        },
+        PbrNormalException3D { cell, leaves: shared.clone() },
         PbrNormalException3D {
             cell,
             leaves: vec![leaf; 8].into(),
@@ -4606,34 +3297,17 @@ fn hal373_cpu_normal_source_nested_size_seal_and_quota() {
     .into();
     let different = f::prepared(distinct);
     let allocation = 8 * std::mem::size_of::<PbrNormalBox3D>() + 2 * std::mem::size_of::<usize>();
-    assert_eq!(
-        different.storage_for_test().0 - same.storage_for_test().0,
-        allocation as u64
-    );
-    assert_eq!(
-        different.storage_for_test().1 - same.storage_for_test().1,
-        allocation as u64
-    );
+    assert_eq!(different.storage_for_test().0 - same.storage_for_test().0, allocation as u64);
+    assert_eq!(different.storage_for_test().1 - same.storage_for_test().1, allocation as u64);
     let limit = different.storage_for_test().1 * 2;
     let mut expanded = raw;
     let huge = vec![leaf; limit as usize / std::mem::size_of::<PbrNormalBox3D>() + 1];
     expanded.exceptions = vec![
-        PbrNormalException3D {
-            cell,
-            leaves: shared,
-        },
-        PbrNormalException3D {
-            cell,
-            leaves: huge.into(),
-        },
+        PbrNormalException3D { cell, leaves: shared },
+        PbrNormalException3D { cell, leaves: huge.into() },
     ]
     .into();
-    let error = PbrNormalCpuProofPrepared3D::prepare(
-        expanded,
-        limit,
-        &std::sync::atomic::AtomicBool::new(false),
-    )
-    .unwrap_err();
+    let error = PbrNormalCpuProofPrepared3D::prepare(expanded, limit, &std::sync::atomic::AtomicBool::new(false)).unwrap_err();
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Capacity);
     assert_eq!(error.work(), 0);
     // A malformed producer Weak still holds its allocation after the last
@@ -4646,16 +3320,8 @@ fn hal373_cpu_normal_source_nested_size_seal_and_quota() {
     weak_raw.source = Arc::new(source);
     drop(foreign);
     let foreign_weak = f::prepared(weak_raw.clone());
-    assert_eq!(
-        foreign_weak.storage_for_test().0 - ordinary.storage_for_test().0,
-        4096 + (2 * std::mem::size_of::<usize>()) as u64
-    );
-    let error = PbrNormalCpuProofPrepared3D::prepare(
-        weak_raw,
-        ordinary.storage_for_test().1,
-        &std::sync::atomic::AtomicBool::new(false),
-    )
-    .unwrap_err();
+    assert_eq!(foreign_weak.storage_for_test().0 - ordinary.storage_for_test().0, 4096 + (2 * std::mem::size_of::<usize>()) as u64);
+    let error = PbrNormalCpuProofPrepared3D::prepare(weak_raw, ordinary.storage_for_test().1, &std::sync::atomic::AtomicBool::new(false)).unwrap_err();
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Capacity);
     let mut policy = PolicyLimits3D::conservative();
     policy.max_retained_dynamic_cpu_bytes = 1;
@@ -4669,11 +3335,7 @@ fn hal373_cpu_normal_source_nested_size_seal_and_quota() {
         Ok(_) => panic!("unqualified source custody"),
     };
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Capacity);
-    assert_eq!(
-        prepared.storage_for_test().2,
-        captures,
-        "refusal did not capture/destruct input"
-    );
+    assert_eq!(prepared.storage_for_test().2, captures, "refusal did not capture/destruct input");
     assert_eq!(f::settled(&context), 0);
 }
 
@@ -4716,29 +3378,25 @@ fn hal373_cpu_normal_source_first_refusals_and_work() {
             }
             10 | 11 => {
                 let cell = PbrNormalCell3D {
-                    mag: false,
-                    linear: true,
-                    lower: 0,
-                    upper: 1,
-                    u: 0,
-                    v: 0,
+                    mag:      false,
+                    linear:   true,
+                    lower:    0,
+                    upper:    1,
+                    u:        0,
+                    v:        0,
                     u_choice: 0,
                     v_choice: 0,
                 };
                 let leaf = PbrNormalBox3D {
-                    path: 0,
-                    depth: if case == 11 { 1 } else { 0 },
+                    path:    0,
+                    depth:   if case == 11 { 1 } else { 0 },
                     witness: raw.default,
                 };
                 let exception = PbrNormalException3D {
                     cell,
                     leaves: vec![leaf].into(),
                 };
-                raw.exceptions = if case == 10 {
-                    vec![exception.clone(), exception].into()
-                } else {
-                    vec![exception].into()
-                };
+                raw.exceptions = if case == 10 { vec![exception.clone(), exception].into() } else { vec![exception].into() };
             }
             12 => {
                 let mut source = raw.source.as_ref().clone();
@@ -4760,27 +3418,15 @@ fn hal373_cpu_normal_source_first_refusals_and_work() {
         }
         let sampler = context.admit_pbr_mip_sampler(actual_policy, None).unwrap();
         let expected = context
-            .admit_pbr_certified_normal_chain(
-                raw.source.clone(),
-                &sampler,
-                1.0,
-                f::legacy(&raw, &sampler),
-                None,
-            )
+            .admit_pbr_certified_normal_chain(raw.source.clone(), &sampler, 1.0, f::legacy(&raw, &sampler), None)
             .unwrap_err();
         let prepared = f::prepared(raw);
-        let (job, pending) = context
-            .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-            .unwrap();
+        let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
         let error = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
             .join()
             .unwrap()
             .unwrap_err();
-        assert_eq!(
-            error.source_error(),
-            Some(&expected),
-            "first refusal case{case}"
-        );
+        assert_eq!(error.source_error(), Some(&expected), "first refusal case{case}");
         if case == 0 || case == 7 {
             assert_eq!(error.work(), 20, "original failing first debit");
         }
@@ -4797,54 +3443,26 @@ fn hal373_cpu_normal_source_predecessor_and_stale_binding() {
     let raw = f::input(373040);
     let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
     let prepared = f::prepared(raw.clone());
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
-    let first = context
-        .finish_pbr_normal_cpu_proof(pending, f::verify(job), &sampler, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
+    let first = context.finish_pbr_normal_cpu_proof(pending, f::verify(job), &sampler, None).unwrap();
     let old = context.normal_cpu_chain_for_test(&first);
     let mut next_raw = raw;
     next_raw.revision += 1;
     let next = f::prepared(next_raw.clone());
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&next, &sampler, 1.0, Some(&first))
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&next, &sampler, 1.0, Some(&first)).unwrap();
     let result = f::verify(job);
-    assert_eq!(
-        result.observation_for_test().2,
-        old.2,
-        "unchanged source reuses exact private levels/provenance"
-    );
-    let second = context
-        .finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&first))
-        .unwrap();
-    assert_eq!(
-        second.resource_generation(),
-        (
-            first.resource_generation().0,
-            first.resource_generation().1 + 1
-        )
-    );
+    assert_eq!(result.observation_for_test().2, old.2, "unchanged source reuses exact private levels/provenance");
+    let second = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&first)).unwrap();
+    assert_eq!(second.resource_generation(), (first.resource_generation().0, first.resource_generation().1 + 1));
     next_raw.revision += 1;
     let next = f::prepared(next_raw);
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&next, &sampler, 1.0, Some(&second))
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&next, &sampler, 1.0, Some(&second)).unwrap();
     let result = f::verify(job);
     context.retire_pbr_mip_chain(&second).unwrap();
-    let error = context
-        .finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&second))
-        .unwrap_err();
+    let error = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&second)).unwrap_err();
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Binding);
-    assert!(matches!(
-        error.source_error(),
-        Some(PbrSourceError3D::Stale { .. })
-    ));
-    assert!(
-        f::settled(&context) > 0,
-        "failed ready payload remains charged until CPU cleanup"
-    );
+    assert!(matches!(error.source_error(), Some(PbrSourceError3D::Stale { .. })));
+    assert!(f::settled(&context) > 0, "failed ready payload remains charged until CPU cleanup");
     std::thread::spawn(move || drop(error)).join().unwrap();
     assert_eq!(f::settled(&context), 0);
 }
@@ -4868,9 +3486,7 @@ fn hal373_cpu_normal_source_cancellation_and_pending_lifetime() {
     let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
     let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
     let prepared = f::prepared(raw);
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
     let charged = f::settled(&context);
     drop(pending); // Actual unmount/cancel custodian drop while CPU job is live.
     assert_eq!(f::settled(&context), charged, "no early charge release");
@@ -4880,16 +3496,12 @@ fn hal373_cpu_normal_source_cancellation_and_pending_lifetime() {
         .unwrap_err();
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Cancelled);
     assert_eq!(f::settled(&context), 0);
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
     let flag = Arc::new(AtomicBool::new(false));
     let result = job.verify(flag.clone()).unwrap();
     flag.store(true, Ordering::Release); // New selection after READY, before finish.
     let before = context.resource_usage().unwrap();
-    let error = context
-        .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
-        .unwrap_err();
+    let error = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, None).unwrap_err();
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Cancelled);
     assert_eq!(context.resource_usage().unwrap(), before);
     assert!(f::settled(&context) > 0);
@@ -4906,32 +3518,19 @@ fn hal373_cpu_normal_source_foreign_and_mismatched_pair() {
     let raw = f::input(373060);
     let sampler = a.admit_pbr_mip_sampler(raw.policy, None).unwrap();
     let foreign = b.admit_pbr_mip_sampler(raw.policy, None).unwrap();
-    assert_eq!(
-        sampler.resource_generation(),
-        foreign.resource_generation(),
-        "same scalar key is insufficient"
-    );
+    assert_eq!(sampler.resource_generation(), foreign.resource_generation(), "same scalar key is insufficient");
     let prepared = f::prepared(raw);
     let error = match a.begin_pbr_normal_cpu_proof(&prepared, &foreign, 1.0, None) {
         Err(e) => e,
         Ok(_) => panic!("foreign Context accepted"),
     };
-    assert!(matches!(
-        error.source_error(),
-        Some(PbrSourceError3D::Context(Context3DError::ContextMismatch))
-    ));
-    let (job_a, pending_a) = a
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
-    let (job_b, pending_b) = a
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
+    assert!(matches!(error.source_error(), Some(PbrSourceError3D::Context(Context3DError::ContextMismatch))));
+    let (job_a, pending_a) = a.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
+    let (job_b, pending_b) = a.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
     let result_a = f::verify(job_a);
     let result_b = f::verify(job_b);
     let before = a.resource_usage().unwrap();
-    let error = a
-        .finish_pbr_normal_cpu_proof(pending_a, result_b, &sampler, None)
-        .unwrap_err();
+    let error = a.finish_pbr_normal_cpu_proof(pending_a, result_b, &sampler, None).unwrap_err();
     assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Binding);
     assert_eq!(a.resource_usage().unwrap(), before);
     drop(pending_b);
@@ -4953,12 +3552,8 @@ fn hal373_cpu_normal_source_changed_capture_and_retired_sampler() {
     let raw = f::input(373070);
     let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
     let prepared = f::prepared(raw.clone());
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
-    let first = context
-        .finish_pbr_normal_cpu_proof(pending, f::verify(job), &sampler, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
+    let first = context.finish_pbr_normal_cpu_proof(pending, f::verify(job), &sampler, None).unwrap();
     let old = context.normal_cpu_chain_for_test(&first);
 
     let mut changed = raw.clone();
@@ -4968,31 +3563,17 @@ fn hal373_cpu_normal_source_changed_capture_and_retired_sampler() {
     source.provenance.derived = Arc::downgrade(&source.texels);
     changed.source = Arc::new(source);
     let expected = context
-        .admit_pbr_certified_normal_chain(
-            changed.source.clone(),
-            &sampler,
-            1.0,
-            f::legacy(&changed, &sampler),
-            Some(&first),
-        )
+        .admit_pbr_certified_normal_chain(changed.source.clone(), &sampler, 1.0, f::legacy(&changed, &sampler), Some(&first))
         .unwrap_err();
     let prepared_changed = f::prepared(changed.clone());
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared_changed, &sampler, 1.0, Some(&first))
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared_changed, &sampler, 1.0, Some(&first)).unwrap();
     let result = f::verify(job);
     assert_ne!(result.observation_for_test().2[0], old.2[0]);
     assert_ne!(result.observation_for_test().2[2], old.2[2]);
     let before = context.resource_usage().unwrap();
-    let error = context
-        .finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&first))
-        .unwrap_err();
+    let error = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&first)).unwrap_err();
     assert_eq!(error.source_error(), Some(&expected));
-    assert_eq!(
-        context.resource_usage().unwrap(),
-        before,
-        "refusal leaves current generation intact"
-    );
+    assert_eq!(context.resource_usage().unwrap(), before, "refusal leaves current generation intact");
     std::thread::spawn(move || drop(error)).join().unwrap();
     assert_eq!(f::settled(&context), 0);
 
@@ -5004,33 +3585,16 @@ fn hal373_cpu_normal_source_changed_capture_and_retired_sampler() {
     changed.policy.image_revision = 2;
     let next_sampler = context.admit_pbr_mip_sampler(changed.policy, None).unwrap();
     let next = f::prepared(changed);
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&next, &next_sampler, 1.0, Some(&first))
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&next, &next_sampler, 1.0, Some(&first)).unwrap();
     let result = f::verify(job);
-    let next_chain = context
-        .finish_pbr_normal_cpu_proof(pending, result, &next_sampler, Some(&first))
-        .unwrap();
-    assert_eq!(
-        next_chain.resource_generation(),
-        (
-            first.resource_generation().0,
-            first.resource_generation().1 + 1
-        )
-    );
+    let next_chain = context.finish_pbr_normal_cpu_proof(pending, result, &next_sampler, Some(&first)).unwrap();
+    assert_eq!(next_chain.resource_generation(), (first.resource_generation().0, first.resource_generation().1 + 1));
 
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&next, &next_sampler, 1.0, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&next, &next_sampler, 1.0, None).unwrap();
     let result = f::verify(job);
     context.retire_pbr_mip_sampler(&next_sampler).unwrap();
-    let error = context
-        .finish_pbr_normal_cpu_proof(pending, result, &next_sampler, None)
-        .unwrap_err();
-    assert!(matches!(
-        error.source_error(),
-        Some(PbrSourceError3D::Stale { .. })
-    ));
+    let error = context.finish_pbr_normal_cpu_proof(pending, result, &next_sampler, None).unwrap_err();
+    assert!(matches!(error.source_error(), Some(PbrSourceError3D::Stale { .. })));
     std::thread::spawn(move || drop(error)).join().unwrap();
     assert_eq!(f::settled(&context), 0);
 }
@@ -5041,31 +3605,20 @@ fn hal373_cpu_normal_source_device_failure_is_live_at_finish() {
     use hal373_fixture as f;
     // A dedicated real Device, never a shared test Device or simulated loss.
     // This is a headless owner test, not App::run/native presentation evidence.
-    let renderer = pollster::block_on(WgpuRenderer::new_headless())
-        .expect("HAL373 Device qualification requires an actual supported Device");
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("HAL373 Device qualification requires an actual supported Device");
     let gpu = renderer.gpu_resources();
     let context = Context3D::new(gpu.clone()).unwrap();
     let raw = f::input(373080);
     let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
     let prepared = f::prepared(raw);
-    let (job, pending) = context
-        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
-        .unwrap();
+    let (job, pending) = context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None).unwrap();
     let result = f::verify(job);
     gpu.device.destroy();
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-    assert!(
-        context.device_failure().is_some(),
-        "actual renderer-owned callback observed loss"
-    );
+    assert!(context.device_failure().is_some(), "actual renderer-owned callback observed loss");
     let before = context.resource_usage().unwrap();
-    let error = context
-        .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
-        .unwrap_err();
-    assert!(matches!(
-        error.source_error(),
-        Some(PbrSourceError3D::Gpu(_))
-    ));
+    let error = context.finish_pbr_normal_cpu_proof(pending, result, &sampler, None).unwrap_err();
+    assert!(matches!(error.source_error(), Some(PbrSourceError3D::Gpu(_))));
     assert_eq!(context.resource_usage().unwrap(), before);
     std::thread::spawn(move || drop(error)).join().unwrap();
     assert_eq!(f::settled(&context), 0);
@@ -5074,10 +3627,7 @@ fn hal373_cpu_normal_source_device_failure_is_live_at_finish() {
         Err(e) => e,
         Ok(_) => panic!("failed Device accepted a new source job"),
     };
-    assert!(matches!(
-        error.source_error(),
-        Some(PbrSourceError3D::Gpu(_))
-    ));
+    assert!(matches!(error.source_error(), Some(PbrSourceError3D::Gpu(_))));
     assert_eq!(prepared.storage_for_test().2, captures);
 }
 
@@ -5089,15 +3639,10 @@ fn r024_typed_material_roles_defaults_generations_and_shared_slots_are_qualified
     for role in ROLES {
         let mut m = PbrMaterialSource3D::defaults(1, 1);
         m.required[role as usize] = true;
-        assert_eq!(
-            context.register_pbr_material(m, None).unwrap_err(),
-            PbrError3D::RequiredRole(role)
-        );
+        assert_eq!(context.register_pbr_material(m, None).unwrap_err(), PbrError3D::RequiredRole(role));
     }
     assert_eq!(context.resource_usage().unwrap(), Default::default());
-    let mat = context
-        .register_pbr_material(PbrMaterialSource3D::defaults(1, 1), None)
-        .unwrap();
+    let mat = context.register_pbr_material(PbrMaterialSource3D::defaults(1, 1), None).unwrap();
     let held = context.lease_pbr_material(&mat).unwrap();
     assert_eq!(held.data.source.block().role_mode, [0, 0, 0, 0]);
     assert_eq!(held.data.source.metallic, 1.0);
@@ -5116,49 +3661,22 @@ fn r024_typed_material_roles_defaults_generations_and_shared_slots_are_qualified
     let mut next = PbrMaterialSource3D::defaults(1, 2);
     next.roughness = 0.0;
     let next = context.register_pbr_material(next, Some(&mat)).unwrap();
-    assert_eq!(
-        context
-            .lease_pbr_material(&next)
-            .unwrap()
-            .data
-            .source
-            .block()
-            .mr_ao_cutoff[1],
-        0.0
-    );
+    assert_eq!(context.lease_pbr_material(&next).unwrap().data.source.block().mr_ao_cutoff[1], 0.0);
     let mut near = PbrMaterialSource3D::defaults(4, 1);
     near.roughness = 0.045;
     let near = context.register_pbr_material(near, None).unwrap();
     assert_ne!(near, next);
-    assert_eq!(
-        context
-            .lease_pbr_material(&near)
-            .unwrap()
-            .data
-            .source
-            .block()
-            .mr_ao_cutoff[1],
-        0.045
-    );
+    assert_eq!(context.lease_pbr_material(&near).unwrap().data.source.block().mr_ao_cutoff[1], 0.045);
     context.retire_pbr_material(&near).unwrap();
     assert!(context.lease_pbr_material(&mat).is_err());
     assert_eq!(held.data.source.roughness, 1.0);
     let mut third = PbrMaterialSource3D::defaults(1, 3);
     third.roughness = 0.045;
-    assert!(matches!(
-        context.register_pbr_material(third, Some(&next)),
-        Err(PbrError3D::Resource(_))
-    ));
+    assert!(matches!(context.register_pbr_material(third, Some(&next)), Err(PbrError3D::Resource(_))));
     let foreign = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
-    assert!(matches!(
-        foreign.lease_pbr_material(&next),
-        Err(PbrError3D::Resource(_))
-    ));
+    assert!(matches!(foreign.lease_pbr_material(&next), Err(PbrError3D::Resource(_))));
     let numeric = context
-        .register_texture(
-            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![128, 128, 127, 255])
-                .unwrap(),
-        )
+        .register_texture(Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![128, 128, 127, 255]).unwrap())
         .unwrap();
     let sampler = context.register_sampler(Sampler3D::default()).unwrap();
     for role in [PbrRole3D::Base, PbrRole3D::Normal, PbrRole3D::Emissive] {
@@ -5167,10 +3685,7 @@ fn r024_typed_material_roles_defaults_generations_and_shared_slots_are_qualified
             texture: numeric.handle().clone(),
             sampler: sampler.handle().clone(),
         });
-        assert!(matches!(
-            context.register_pbr_material(m, None),
-            Err(PbrError3D::Role { .. })
-        ));
+        assert!(matches!(context.register_pbr_material(m, None), Err(PbrError3D::Role { .. })));
     }
     for x in [f32::NAN, -1024.01, 1024.01] {
         let mut m = PbrMaterialSource3D::defaults(3, 1);
@@ -5183,11 +3698,7 @@ fn r024_typed_material_roles_defaults_generations_and_shared_slots_are_qualified
     let mut policy = PolicyLimits3D::conservative();
     policy.max_resource_slots = 1;
     let c = cpu_context(policy, u64::MAX);
-    let geometry = PbrGeometrySource3D::try_new(
-        super::three_d_geometry::r024_vertices(),
-        GeometryIndices::Unindexed,
-    )
-    .unwrap();
+    let geometry = PbrGeometrySource3D::try_new(super::three_d_geometry::r024_vertices(), GeometryIndices::Unindexed).unwrap();
     let pbr = c.register_pbr_geometry(geometry, None).unwrap();
     assert!(matches!(
         c.register_geometry(triangle(0.0)),
@@ -5207,32 +3718,25 @@ fn hdr_complete_target_charge_splits_without_gap_or_duplicate_and_refuses_old_pl
     let mut policy = PolicyLimits3D::conservative();
     policy.max_total_attachment_bytes = 98_304;
     let context = cpu_context(policy, u64::MAX);
-    let [active, scene, finals] = context
-        .split_hdr_charges_for_test(1024, 81_920, 16_384)
-        .unwrap();
+    let [active, scene, finals] = context.split_hdr_charges_for_test(1024, 81_920, 16_384).unwrap();
     assert_eq!(context.target_charges_for_test(), (1024, 98_304));
     drop(active);
     assert_eq!(context.target_charges_for_test(), (0, 98_304));
     drop(scene);
     assert_eq!(context.target_charges_for_test(), (0, 16_384));
-    let error = context
-        .split_hdr_charges_for_test(1024, 81_920, 16_384)
-        .err()
-        .unwrap();
+    let error = context.split_hdr_charges_for_test(1024, 81_920, 16_384).err().unwrap();
     assert_eq!(
         error,
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::TotalAttachmentBytes,
+            budget:    PolicyBudget3D::TotalAttachmentBytes,
             requested: 114_688,
-            maximum: 98_304
+            maximum:   98_304,
         }
     );
     assert_eq!(context.target_charges_for_test(), (0, 16_384));
     drop(finals);
     assert_eq!(context.target_charges_for_test(), (0, 0));
-    let successor = context
-        .split_hdr_charges_for_test(1024, 81_920, 16_384)
-        .unwrap();
+    let successor = context.split_hdr_charges_for_test(1024, 81_920, 16_384).unwrap();
     assert_eq!(context.target_charges_for_test(), (1024, 98_304));
     drop(successor);
     assert_eq!(context.target_charges_for_test(), (0, 0));
@@ -5247,23 +3751,16 @@ fn r027_mrt4_aggregate_accounting_refuses_overlap_without_releasing_old_custody(
     // Accounting-only oracle: two independently bounded old/retiring liabilities.
     // No giant GPU textures are allocated, nor is the independently oversized
     // candidate asserted to have passed the single-target admission check.
-    let old_a = context
-        .split_hdr_charges_for_test(0, 295_763_968, 0)
-        .unwrap();
-    let old_b = context
-        .split_hdr_charges_for_test(0, 295_763_968, 0)
-        .unwrap();
+    let old_a = context.split_hdr_charges_for_test(0, 295_763_968, 0).unwrap();
+    let old_b = context.split_hdr_charges_for_test(0, 295_763_968, 0).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 591_527_936));
-    let error = context
-        .split_hdr_charges_for_test(4097 * 2048, 860_028_928, 0)
-        .err()
-        .unwrap();
+    let error = context.split_hdr_charges_for_test(4097 * 2048, 860_028_928, 0).err().unwrap();
     assert_eq!(
         error,
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::TotalAttachmentBytes,
+            budget:    PolicyBudget3D::TotalAttachmentBytes,
             requested: 1_451_556_864,
-            maximum: 1_073_741_824,
+            maximum:   1_073_741_824,
         }
     );
     assert_eq!(context.target_charges_for_test(), (0, 591_527_936));
@@ -5274,11 +3771,7 @@ fn r027_mrt4_aggregate_accounting_refuses_overlap_without_releasing_old_custody(
 #[test]
 fn geometry_source_is_canonical_checked_and_keeps_semantic_presence() {
     let descriptor = GeometrySourceDescriptor::try_new(
-        vec![
-            local_point(0.0, 0.0, 0.0),
-            local_point(1.0, 0.0, 0.0),
-            local_point(0.0, 1.0, 0.0),
-        ],
+        vec![local_point(0.0, 0.0, 0.0), local_point(1.0, 0.0, 0.0), local_point(0.0, 1.0, 0.0)],
         Some(vec![local_vector(0.0, 0.0, 2.0); 3]),
         Some(vec![
             TextureCoordinate2::try_new(0.0, 0.0).unwrap(),
@@ -5296,21 +3789,11 @@ fn geometry_source_is_canonical_checked_and_keeps_semantic_presence() {
 
     assert_eq!(descriptor.vertex_count(), 3);
     assert_eq!(descriptor.index_count(), 3);
-    assert_eq!(
-        descriptor.canonical_vertex_bytes(),
-        3 * CANONICAL_VERTEX_STRIDE
-    );
+    assert_eq!(descriptor.canonical_vertex_bytes(), 3 * CANONICAL_VERTEX_STRIDE);
     assert_eq!(descriptor.canonical_index_bytes(), 6);
     assert_eq!(descriptor.canonical_total_bytes(), 114);
-    assert_eq!(
-        descriptor.normals().unwrap()[0],
-        local_vector(0.0, 0.0, 1.0)
-    );
-    assert!(
-        descriptor
-            .semantics()
-            .contains(GeometrySemantics::new(true, true, true))
-    );
+    assert_eq!(descriptor.normals().unwrap()[0], local_vector(0.0, 0.0, 1.0));
+    assert!(descriptor.semantics().contains(GeometrySemantics::new(true, true, true)));
     assert_eq!(descriptor.uvs().unwrap()[2].v(), 1.0);
     assert_eq!(descriptor.colors().unwrap()[1].to_array(), [0, 255, 0, 255]);
     assert_eq!(DEFAULT_LINEAR_VERTEX_COLOR.to_array(), [255, 255, 255, 255]);
@@ -5318,10 +3801,7 @@ fn geometry_source_is_canonical_checked_and_keeps_semantic_presence() {
 
 #[test]
 fn geometry_source_rejects_every_invalid_cpu_boundary() {
-    assert_eq!(
-        GeometrySourceDescriptor::try_new(Vec::new(), None, None, None, GeometryIndices::Unindexed,),
-        Err(Geometry3DError::EmptyGeometry)
-    );
+    assert_eq!(GeometrySourceDescriptor::try_new(Vec::new(), None, None, None, GeometryIndices::Unindexed,), Err(Geometry3DError::EmptyGeometry));
     assert_eq!(
         GeometrySourceDescriptor::try_new(
             vec![local_point(0.0, 0.0, 0.0); 3],
@@ -5331,9 +3811,9 @@ fn geometry_source_rejects_every_invalid_cpu_boundary() {
             GeometryIndices::Unindexed,
         ),
         Err(Geometry3DError::SemanticLengthMismatch {
-            semantic: "normal",
+            semantic:  "normal",
             positions: 3,
-            actual: 2,
+            actual:    2,
         })
     );
     assert_eq!(
@@ -5346,31 +3826,16 @@ fn geometry_source_rejects_every_invalid_cpu_boundary() {
         ),
         Err(Geometry3DError::InvalidNormal { vertex: 0 })
     );
+    assert_eq!(TextureCoordinate2::try_new(f32::NAN, 0.0), Err(Geometry3DError::NonFiniteTextureCoordinate));
     assert_eq!(
-        TextureCoordinate2::try_new(f32::NAN, 0.0),
-        Err(Geometry3DError::NonFiniteTextureCoordinate)
-    );
-    assert_eq!(
-        GeometrySourceDescriptor::try_new(
-            vec![local_point(0.0, 0.0, 0.0); 4],
-            None,
-            None,
-            None,
-            GeometryIndices::Unindexed,
-        ),
+        GeometrySourceDescriptor::try_new(vec![local_point(0.0, 0.0, 0.0); 4], None, None, None, GeometryIndices::Unindexed,),
         Err(Geometry3DError::InvalidTriangleListCount { count: 4 })
     );
     assert_eq!(
-        GeometrySourceDescriptor::try_new(
-            vec![local_point(0.0, 0.0, 0.0); 3],
-            None,
-            None,
-            None,
-            GeometryIndices::from_u32(vec![0, 1, 3]),
-        ),
+        GeometrySourceDescriptor::try_new(vec![local_point(0.0, 0.0, 0.0); 3], None, None, None, GeometryIndices::from_u32(vec![0, 1, 3]),),
         Err(Geometry3DError::IndexOutOfRange {
-            element: 2,
-            index: 3,
+            element:  2,
+            index:    3,
             vertices: 3,
         })
     );
@@ -5378,19 +3843,9 @@ fn geometry_source_rejects_every_invalid_cpu_boundary() {
 
 #[test]
 fn appearance_source_registration_is_metadata_retention_not_shader_admission() {
-    assert_eq!(
-        AppearanceSourceDescriptor::try_new("  ", GeometrySemantics::NONE),
-        Err(Appearance3DError::EmptySource)
-    );
-    let descriptor = AppearanceSourceDescriptor::try_new(
-        "this is intentionally not admitted WGSL",
-        GeometrySemantics::new(true, false, true),
-    )
-    .unwrap();
-    assert_eq!(
-        descriptor.source(),
-        "this is intentionally not admitted WGSL"
-    );
+    assert_eq!(AppearanceSourceDescriptor::try_new("  ", GeometrySemantics::NONE), Err(Appearance3DError::EmptySource));
+    let descriptor = AppearanceSourceDescriptor::try_new("this is intentionally not admitted WGSL", GeometrySemantics::new(true, false, true)).unwrap();
+    assert_eq!(descriptor.source(), "this is intentionally not admitted WGSL");
     assert_eq!(descriptor.source_byte_len(), 39);
     assert!(descriptor.required_semantics().has_normal());
     assert!(descriptor.required_semantics().has_color());
@@ -5416,18 +3871,9 @@ fn context_identity_is_private_isolated_and_bound_to_exact_gpu_arcs() {
     assert_eq!(first.surface_format(), gpu.format);
     assert_eq!(first.limits().profile, LimitProfile3D::Conservative);
     assert!(first.limits().policy.max_mesh_bytes <= first.limits().hard.max_buffer_size);
-    assert!(
-        first.limits().policy.max_target_dimension_2d
-            <= first.limits().hard.max_texture_dimension_2d
-    );
-    assert_eq!(
-        gpu.pending_registrations.lock().unwrap().len(),
-        registrations_before
-    );
-    assert_eq!(
-        gpu.pending_unregistrations.lock().unwrap().len(),
-        unregistrations_before
-    );
+    assert!(first.limits().policy.max_target_dimension_2d <= first.limits().hard.max_texture_dimension_2d);
+    assert_eq!(gpu.pending_registrations.lock().unwrap().len(), registrations_before);
+    assert_eq!(gpu.pending_unregistrations.lock().unwrap().len(), unregistrations_before);
     assert_eq!(first.resource_usage().unwrap().retained_generations, 0);
 }
 
@@ -5443,12 +3889,7 @@ fn every_context_limit_is_finite_nonzero_and_custom_hard_limits_fail_distinctly(
 
     let mut invalid = PolicyLimits3D::conservative();
     invalid.max_resource_slots = 0;
-    assert_eq!(
-        Context3D::new_cpu_only_for_test(invalid, u64::MAX).unwrap_err(),
-        Context3DError::InvalidConfiguration {
-            field: "max_resource_slots",
-        }
-    );
+    assert_eq!(Context3D::new_cpu_only_for_test(invalid, u64::MAX).unwrap_err(), Context3DError::InvalidConfiguration { field: "max_resource_slots" });
 
     let hard = context.limits().hard;
     let mut above_hard = PolicyLimits3D::conservative();
@@ -5456,9 +3897,9 @@ fn every_context_limit_is_finite_nonzero_and_custom_hard_limits_fail_distinctly(
     assert_eq!(
         Context3D::new_cpu_only_for_test(above_hard, u64::MAX).unwrap_err(),
         Context3DError::HardDeviceLimitExceeded {
-            limit: HardLimit3D::BufferSize,
+            limit:     HardLimit3D::BufferSize,
             requested: hard.max_buffer_size + 1,
-            maximum: hard.max_buffer_size,
+            maximum:   hard.max_buffer_size,
         }
     );
 }
@@ -5468,57 +3909,32 @@ fn typed_handles_reject_cross_context_wrong_kind_and_missing_slot() {
     let first = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
     let second = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
     let geometry = first.register_geometry(triangle(0.0)).unwrap();
-    let appearance = first
-        .register_appearance(appearance("appearance source"))
-        .unwrap();
+    let appearance = first.register_appearance(appearance("appearance source")).unwrap();
 
-    assert_eq!(
-        second.lease_geometry(geometry.handle()).unwrap_err(),
-        Context3DError::ContextMismatch
-    );
+    assert_eq!(second.lease_geometry(geometry.handle()).unwrap_err(), Context3DError::ContextMismatch);
     let wrong_kind = Context3D::wrong_kind_geometry_handle_for_test(appearance.handle());
     assert_eq!(
         first.lease_geometry(&wrong_kind).unwrap_err(),
         Context3DError::WrongResourceKind {
             expected: ResourceKind3D::Geometry,
-            actual: ResourceKind3D::Appearance,
+            actual:   ResourceKind3D::Appearance,
         }
     );
     let missing = Context3D::geometry_handle_with_slot_for_test(geometry.handle(), u32::MAX);
-    assert_eq!(
-        first.lease_geometry(&missing).unwrap_err(),
-        Context3DError::SlotOutOfRange { slot: u32::MAX }
-    );
+    assert_eq!(first.lease_geometry(&missing).unwrap_err(), Context3DError::SlotOutOfRange { slot: u32::MAX });
 }
 
 #[test]
 fn texture_and_sampler_descriptors_are_exact_immutable_cpu_values() {
-    assert_eq!(
-        Texture3D::try_new(0, 1, TextureFormat3D::Rgba8Unorm, Vec::new()),
-        Err(Texture3DError::EmptyExtent {
-            width: 0,
-            height: 1,
-        })
-    );
-    assert_eq!(
-        Texture3D::try_new(2, 1, TextureFormat3D::Rgba8UnormSrgb, vec![0; 7]),
-        Err(Texture3DError::TexelByteLengthMismatch {
-            expected: 8,
-            actual: 7,
-        })
-    );
+    assert_eq!(Texture3D::try_new(0, 1, TextureFormat3D::Rgba8Unorm, Vec::new()), Err(Texture3DError::EmptyExtent { width: 0, height: 1 }));
+    assert_eq!(Texture3D::try_new(2, 1, TextureFormat3D::Rgba8UnormSrgb, vec![0; 7]), Err(Texture3DError::TexelByteLengthMismatch { expected: 8, actual: 7 }));
     let texture = Texture3D::try_new(2, 1, TextureFormat3D::Rgba8UnormSrgb, vec![1; 8]).unwrap();
     assert_eq!((texture.width(), texture.height()), (2, 1));
     assert_eq!(texture.format(), TextureFormat3D::Rgba8UnormSrgb);
     assert_eq!(texture.texel_byte_len(), 8);
     assert_eq!(texture.texels(), &[1; 8]);
 
-    let sampler = Sampler3D::new(
-        SamplerAddressMode::Repeat,
-        SamplerAddressMode::MirrorRepeat,
-        SamplerFilterMode::Nearest,
-        SamplerFilterMode::Linear,
-    );
+    let sampler = Sampler3D::new(SamplerAddressMode::Repeat, SamplerAddressMode::MirrorRepeat, SamplerFilterMode::Nearest, SamplerFilterMode::Linear);
     assert_eq!(sampler.address_mode_u(), SamplerAddressMode::Repeat);
     assert_eq!(sampler.address_mode_v(), SamplerAddressMode::MirrorRepeat);
     assert_eq!(sampler.mag_filter(), SamplerFilterMode::Nearest);
@@ -5531,53 +3947,41 @@ fn texture_sampler_handles_enforce_context_kind_generation_and_finite_source_bud
     let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
     let other = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
     let texture = context
-        .register_texture(
-            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 0, 0, 255]).unwrap(),
-        )
+        .register_texture(Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 0, 0, 255]).unwrap())
         .unwrap();
     let sampler = context.register_sampler(Sampler3D::LINEAR_CLAMP).unwrap();
 
-    assert_eq!(
-        other.lease_texture(texture.handle()).unwrap_err(),
-        Context3DError::ContextMismatch
-    );
+    assert_eq!(other.lease_texture(texture.handle()).unwrap_err(), Context3DError::ContextMismatch);
     assert_eq!(
         context
-            .lease_texture(&Context3D::wrong_kind_texture_handle_for_test(
-                sampler.handle()
-            ))
+            .lease_texture(&Context3D::wrong_kind_texture_handle_for_test(sampler.handle()))
             .unwrap_err(),
         Context3DError::WrongResourceKind {
             expected: ResourceKind3D::Texture,
-            actual: ResourceKind3D::Sampler,
+            actual:   ResourceKind3D::Sampler,
         }
     );
     assert_eq!(
         context
-            .lease_sampler(&Context3D::wrong_kind_sampler_handle_for_test(
-                texture.handle()
-            ))
+            .lease_sampler(&Context3D::wrong_kind_sampler_handle_for_test(texture.handle()))
             .unwrap_err(),
         Context3DError::WrongResourceKind {
             expected: ResourceKind3D::Sampler,
-            actual: ResourceKind3D::Texture,
+            actual:   ResourceKind3D::Texture,
         }
     );
 
     let texture_handle = texture.handle().clone();
     let replacement = context
-        .replace_texture(
-            &texture_handle,
-            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0, 0, 255, 255]).unwrap(),
-        )
+        .replace_texture(&texture_handle, Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0, 0, 255, 255]).unwrap())
         .unwrap();
     assert_eq!(replacement.handle().generation(), 2);
     assert_eq!(
         context.lease_texture(&texture_handle).unwrap_err(),
         Context3DError::StaleGeneration {
-            slot: texture_handle.slot(),
+            slot:      texture_handle.slot(),
             requested: 1,
-            live: Some(2),
+            live:      Some(2),
         }
     );
 
@@ -5586,14 +3990,12 @@ fn texture_sampler_handles_enforce_context_kind_generation_and_finite_source_bud
     let dimension_context = cpu_context(dimension_policy, u64::MAX);
     assert_eq!(
         dimension_context
-            .register_texture(
-                Texture3D::try_new(2, 1, TextureFormat3D::Rgba8Unorm, vec![0; 8],).unwrap()
-            )
+            .register_texture(Texture3D::try_new(2, 1, TextureFormat3D::Rgba8Unorm, vec![0; 8],).unwrap())
             .unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::TextureDimension2D,
+            budget:    PolicyBudget3D::TextureDimension2D,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
 
@@ -5602,14 +4004,12 @@ fn texture_sampler_handles_enforce_context_kind_generation_and_finite_source_bud
     let byte_context = cpu_context(byte_policy, u64::MAX);
     assert_eq!(
         byte_context
-            .register_texture(
-                Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0; 4],).unwrap()
-            )
+            .register_texture(Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0; 4],).unwrap())
             .unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::TextureBytes,
+            budget:    PolicyBudget3D::TextureBytes,
             requested: 4,
-            maximum: 3,
+            maximum:   3,
         }
     );
 }
@@ -5630,9 +4030,9 @@ fn pending_request_and_publication_budgets_reserve_and_release_transactionally()
     assert_eq!(
         request_error,
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::PendingRequests,
+            budget:    PolicyBudget3D::PendingRequests,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
     assert_eq!(context.resource_usage().unwrap().pending_requests, 1);
@@ -5646,9 +4046,9 @@ fn pending_request_and_publication_budgets_reserve_and_release_transactionally()
     assert_eq!(
         publication_error,
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::PendingPublications,
+            budget:    PolicyBudget3D::PendingPublications,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
     assert_eq!(context.resource_usage().unwrap().pending_publications, 1);
@@ -5665,27 +4065,19 @@ fn replacement_is_immutable_and_old_generation_remains_only_through_its_lease() 
     let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
     let first = context.register_geometry(triangle(0.0)).unwrap();
     let first_handle = first.handle().clone();
-    let second = context
-        .replace_geometry(&first_handle, triangle(10.0))
-        .unwrap();
+    let second = context.replace_geometry(&first_handle, triangle(10.0)).unwrap();
 
     assert_eq!(first.handle().slot(), second.handle().slot());
     assert_eq!(first.handle().generation(), 1);
     assert_eq!(second.handle().generation(), 2);
-    assert_eq!(
-        first.descriptor().positions()[0],
-        local_point(0.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        second.descriptor().positions()[0],
-        local_point(10.0, 0.0, 0.0)
-    );
+    assert_eq!(first.descriptor().positions()[0], local_point(0.0, 0.0, 0.0));
+    assert_eq!(second.descriptor().positions()[0], local_point(10.0, 0.0, 0.0));
     assert_eq!(
         context.lease_geometry(&first_handle).unwrap_err(),
         Context3DError::StaleGeneration {
-            slot: first_handle.slot(),
+            slot:      first_handle.slot(),
             requested: 1,
-            live: Some(2),
+            live:      Some(2),
         }
     );
     assert_eq!(context.resource_usage().unwrap().retained_generations, 2);
@@ -5702,19 +4094,13 @@ fn retirement_blocks_reuse_until_final_lease_then_reuses_with_next_generation() 
     let first_handle = first.handle().clone();
     context.retire_geometry(&first_handle).unwrap();
 
-    assert_eq!(
-        context.lease_geometry(&first_handle).unwrap_err(),
-        Context3DError::FreedSlot {
-            slot: 0,
-            generation: 1,
-        }
-    );
+    assert_eq!(context.lease_geometry(&first_handle).unwrap_err(), Context3DError::FreedSlot { slot: 0, generation: 1 });
     assert_eq!(
         context.register_geometry(triangle(1.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::ResourceSlots,
+            budget:    PolicyBudget3D::ResourceSlots,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
     drop(first);
@@ -5725,9 +4111,9 @@ fn retirement_blocks_reuse_until_final_lease_then_reuses_with_next_generation() 
     assert_eq!(
         context.lease_geometry(&first_handle).unwrap_err(),
         Context3DError::StaleGeneration {
-            slot: 0,
+            slot:      0,
             requested: 1,
-            live: Some(2),
+            live:      Some(2),
         }
     );
 }
@@ -5749,10 +4135,7 @@ fn non_wrapping_generation_exhaustion_permanently_removes_the_slot() {
     context.retire_geometry(&second_handle).unwrap();
     drop(second);
 
-    assert_eq!(
-        context.register_geometry(triangle(2.0)).unwrap_err(),
-        Context3DError::GenerationExhausted { slot: 0 }
-    );
+    assert_eq!(context.register_geometry(triangle(2.0)).unwrap_err(), Context3DError::GenerationExhausted { slot: 0 });
     assert_eq!(context.resource_usage().unwrap().live_resource_slots, 0);
 }
 
@@ -5766,58 +4149,30 @@ fn replacement_generation_budget_tracks_explicit_leases_and_is_atomic() {
     let second_lease = retained_context.lease_geometry(&first_handle).unwrap();
 
     assert_eq!(
-        retained_context
-            .replace_geometry(&first_handle, triangle(1.0))
-            .unwrap_err(),
+        retained_context.replace_geometry(&first_handle, triangle(1.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::RetainedGenerations,
+            budget:    PolicyBudget3D::RetainedGenerations,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
-    assert_eq!(
-        retained_context
-            .resource_usage()
-            .unwrap()
-            .retained_generations,
-        1
-    );
-    assert_eq!(
-        retained_context
-            .lease_geometry(&first_handle)
-            .unwrap()
-            .descriptor()
-            .positions()[0],
-        local_point(0.0, 0.0, 0.0)
-    );
+    assert_eq!(retained_context.resource_usage().unwrap().retained_generations, 1);
+    assert_eq!(retained_context.lease_geometry(&first_handle).unwrap().descriptor().positions()[0], local_point(0.0, 0.0, 0.0));
 
     drop(second_lease);
     assert_eq!(
-        retained_context
-            .replace_geometry(&first_handle, triangle(2.0))
-            .unwrap_err(),
+        retained_context.replace_geometry(&first_handle, triangle(2.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::RetainedGenerations,
+            budget:    PolicyBudget3D::RetainedGenerations,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
     drop(first);
-    let replacement = retained_context
-        .replace_geometry(&first_handle, triangle(3.0))
-        .unwrap();
+    let replacement = retained_context.replace_geometry(&first_handle, triangle(3.0)).unwrap();
     assert_eq!(replacement.handle().generation(), 2);
-    assert_eq!(
-        replacement.descriptor().positions()[0],
-        local_point(3.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        retained_context
-            .resource_usage()
-            .unwrap()
-            .retained_generations,
-        1
-    );
+    assert_eq!(replacement.descriptor().positions()[0], local_point(3.0, 0.0, 0.0));
+    assert_eq!(retained_context.resource_usage().unwrap().retained_generations, 1);
 }
 
 #[test]
@@ -5830,46 +4185,27 @@ fn replacement_cache_budget_tracks_explicit_leases_and_is_atomic() {
     let second_lease = context.lease_geometry(&first_handle).unwrap();
 
     assert_eq!(
-        context
-            .replace_geometry(&first_handle, triangle(1.0))
-            .unwrap_err(),
+        context.replace_geometry(&first_handle, triangle(1.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::CacheResidencyBytes,
+            budget:    PolicyBudget3D::CacheResidencyBytes,
             requested: 216,
-            maximum: 108,
+            maximum:   108,
         }
     );
-    assert_eq!(
-        context
-            .lease_geometry(&first_handle)
-            .unwrap()
-            .descriptor()
-            .positions()[0],
-        local_point(0.0, 0.0, 0.0)
-    );
+    assert_eq!(context.lease_geometry(&first_handle).unwrap().descriptor().positions()[0], local_point(0.0, 0.0, 0.0));
     drop(second_lease);
     assert_eq!(
-        context
-            .replace_geometry(&first_handle, triangle(2.0))
-            .unwrap_err(),
+        context.replace_geometry(&first_handle, triangle(2.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::CacheResidencyBytes,
+            budget:    PolicyBudget3D::CacheResidencyBytes,
             requested: 216,
-            maximum: 108,
+            maximum:   108,
         }
     );
     drop(first);
-    let replacement = context
-        .replace_geometry(&first_handle, triangle(3.0))
-        .unwrap();
+    let replacement = context.replace_geometry(&first_handle, triangle(3.0)).unwrap();
     assert_eq!(replacement.handle().generation(), 2);
-    assert_eq!(
-        context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes,
-        108
-    );
+    assert_eq!(context.resource_usage().unwrap().retained_cpu_descriptor_bytes, 108);
 }
 
 #[test]
@@ -5880,9 +4216,7 @@ fn cpu_geometry_generations_do_not_claim_gpu_residency() {
     let first = context.register_geometry(triangle(0.0)).unwrap();
     let first_handle = first.handle().clone();
     drop(first);
-    let replacement = context
-        .replace_geometry(&first_handle, triangle(1.0))
-        .unwrap();
+    let replacement = context.replace_geometry(&first_handle, triangle(1.0)).unwrap();
     assert_eq!(replacement.handle().generation(), 2);
     assert_eq!(context.resource_usage().unwrap().resident_geometry_bytes, 0);
 }
@@ -5895,27 +4229,22 @@ fn resource_payload_budgets_fail_without_partial_commit() {
     assert_eq!(
         mesh_context.register_geometry(triangle(0.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::MeshBytes,
+            budget:    PolicyBudget3D::MeshBytes,
             requested: 108,
-            maximum: 100,
+            maximum:   100,
         }
     );
-    assert_eq!(
-        mesh_context.resource_usage().unwrap().retained_generations,
-        0
-    );
+    assert_eq!(mesh_context.resource_usage().unwrap().retained_generations, 0);
 
     let mut appearance_policy = PolicyLimits3D::conservative();
     appearance_policy.max_appearance_source_bytes = 4;
     let appearance_context = cpu_context(appearance_policy, u64::MAX);
     assert_eq!(
-        appearance_context
-            .register_appearance(appearance("12345"))
-            .unwrap_err(),
+        appearance_context.register_appearance(appearance("12345")).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::AppearanceSourceBytes,
+            budget:    PolicyBudget3D::AppearanceSourceBytes,
             requested: 5,
-            maximum: 4,
+            maximum:   4,
         }
     );
 }
@@ -5933,9 +4262,9 @@ fn registration_distinguishes_hard_buffer_ceiling_from_policy_budgets() {
     assert_eq!(
         context.register_geometry(triangle(0.0)).unwrap_err(),
         Context3DError::HardDeviceLimitExceeded {
-            limit: HardLimit3D::BufferSize,
+            limit:     HardLimit3D::BufferSize,
             requested: 108,
-            maximum: 100,
+            maximum:   100,
         }
     );
     assert_eq!(context.resource_usage().unwrap().retained_generations, 0);
@@ -5949,18 +4278,14 @@ fn each_live_registry_budget_is_checked_and_failure_is_atomic() {
     assert_eq!(
         vertex_context.register_geometry(triangle(0.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::MeshVertices,
+            budget:    PolicyBudget3D::MeshVertices,
             requested: 3,
-            maximum: 2,
+            maximum:   2,
         }
     );
 
     let indexed = GeometrySourceDescriptor::try_new(
-        vec![
-            local_point(0.0, 0.0, 0.0),
-            local_point(1.0, 0.0, 0.0),
-            local_point(0.0, 1.0, 0.0),
-        ],
+        vec![local_point(0.0, 0.0, 0.0), local_point(1.0, 0.0, 0.0), local_point(0.0, 1.0, 0.0)],
         None,
         None,
         None,
@@ -5973,35 +4298,25 @@ fn each_live_registry_budget_is_checked_and_failure_is_atomic() {
     assert_eq!(
         index_context.register_geometry(indexed).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::MeshIndices,
+            budget:    PolicyBudget3D::MeshIndices,
             requested: 3,
-            maximum: 2,
+            maximum:   2,
         }
     );
 
     let mut descriptor_cache_policy = PolicyLimits3D::conservative();
     descriptor_cache_policy.max_cache_residency_bytes = 150;
     let descriptor_cache_context = cpu_context(descriptor_cache_policy, u64::MAX);
-    let retained_descriptor = descriptor_cache_context
-        .register_geometry(triangle(0.0))
-        .unwrap();
+    let retained_descriptor = descriptor_cache_context.register_geometry(triangle(0.0)).unwrap();
     assert_eq!(
-        descriptor_cache_context
-            .register_geometry(triangle(1.0))
-            .unwrap_err(),
+        descriptor_cache_context.register_geometry(triangle(1.0)).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::CacheResidencyBytes,
+            budget:    PolicyBudget3D::CacheResidencyBytes,
             requested: 216,
-            maximum: 150,
+            maximum:   150,
         }
     );
-    assert_eq!(
-        descriptor_cache_context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes,
-        108
-    );
+    assert_eq!(descriptor_cache_context.resource_usage().unwrap().retained_cpu_descriptor_bytes, 108);
     drop(retained_descriptor);
 
     let mut count_policy = PolicyLimits3D::conservative();
@@ -6009,22 +4324,14 @@ fn each_live_registry_budget_is_checked_and_failure_is_atomic() {
     let count_context = cpu_context(count_policy, u64::MAX);
     let registered = count_context.register_appearance(appearance("a")).unwrap();
     assert_eq!(
-        count_context
-            .register_appearance(appearance("b"))
-            .unwrap_err(),
+        count_context.register_appearance(appearance("b")).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::RegisteredAppearances,
+            budget:    PolicyBudget3D::RegisteredAppearances,
             requested: 2,
-            maximum: 1,
+            maximum:   1,
         }
     );
-    assert_eq!(
-        count_context
-            .resource_usage()
-            .unwrap()
-            .registered_appearances,
-        1
-    );
+    assert_eq!(count_context.resource_usage().unwrap().registered_appearances, 1);
     drop(registered);
 
     let mut cache_policy = PolicyLimits3D::conservative();
@@ -6032,22 +4339,14 @@ fn each_live_registry_budget_is_checked_and_failure_is_atomic() {
     let cache_context = cpu_context(cache_policy, u64::MAX);
     let geometry = cache_context.register_geometry(triangle(0.0)).unwrap();
     assert_eq!(
-        cache_context
-            .register_appearance(appearance("12345"))
-            .unwrap_err(),
+        cache_context.register_appearance(appearance("12345")).unwrap_err(),
         Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::CacheResidencyBytes,
+            budget:    PolicyBudget3D::CacheResidencyBytes,
             requested: 113,
-            maximum: 110,
+            maximum:   110,
         }
     );
-    assert_eq!(
-        cache_context
-            .resource_usage()
-            .unwrap()
-            .retained_cpu_descriptor_bytes,
-        108
-    );
+    assert_eq!(cache_context.resource_usage().unwrap().retained_cpu_descriptor_bytes, 108);
     drop(geometry);
 }
 
@@ -6059,9 +4358,7 @@ fn registered_appearance_budget_counts_only_current_lookup_generations() {
     let first = context.register_appearance(appearance("a")).unwrap();
     let first_handle = first.handle().clone();
 
-    let second = context
-        .replace_appearance(&first_handle, appearance("bb"))
-        .unwrap();
+    let second = context.replace_appearance(&first_handle, appearance("bb")).unwrap();
     let second_handle = second.handle().clone();
     let usage = context.resource_usage().unwrap();
     assert_eq!(usage.registered_appearances, 1);

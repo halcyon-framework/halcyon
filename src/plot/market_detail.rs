@@ -1,22 +1,26 @@
 // SPEC-HAL-296 §15.2: Optional Plot/order-book market-detail alignment.
 
 use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
-use crate::core::paint::Color;
-use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
-use crate::plot::price_level::PriceLevelLine;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use crate::{
+    core::paint::Color,
+    model::order_book::{BookLevel, BookSide, BookSideKind},
+    plot::price_level::PriceLevelLine,
+};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MarketDetailReferenceLine {
-    pub price: f64,
-    pub color: Color,
+    pub price:      f64,
+    pub color:      Color,
     pub line_style: PriceLevelLine,
 }
 
 struct MarketDetailPresentation {
-    price_axis: AxisAuthority,
-    reference_line: Option<MarketDetailReferenceLine>,
+    price_axis:           AxisAuthority,
+    reference_line:       Option<MarketDetailReferenceLine>,
     reference_generation: u64,
 }
 
@@ -29,20 +33,20 @@ const MAX_PENDING_PRICE_PAN_VIEWPORTS: f64 = 8.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MarketDetailPresentedSnapshot {
-    pub axis_generation: u64,
-    pub price_min: f64,
-    pub price_max: f64,
+    pub axis_generation:      u64,
+    pub price_min:            f64,
+    pub price_max:            f64,
     pub reference_generation: u64,
-    pub reference_line: Option<MarketDetailReferenceLine>,
+    pub reference_line:       Option<MarketDetailReferenceLine>,
 }
 
 /// Pure-data opt-in link between a price-owning Plot and aligned projections.
 #[derive(Clone)]
 pub struct MarketDetailLink {
-    price_axis: Arc<Mutex<AxisAuthority>>,
-    probe: Arc<Mutex<Probe>>,
-    presentation: Arc<Mutex<MarketDetailPresentation>>,
-    navigation: Arc<Mutex<MarketDetailNavigation>>,
+    price_axis:      Arc<Mutex<AxisAuthority>>,
+    probe:           Arc<Mutex<Probe>>,
+    presentation:    Arc<Mutex<MarketDetailPresentation>>,
+    navigation:      Arc<Mutex<MarketDetailNavigation>>,
     price_axis_kind: AxisKind,
 }
 
@@ -56,8 +60,8 @@ impl MarketDetailLink {
             price_axis: Arc::new(Mutex::new(AxisAuthority::new(price_min, price_max))),
             probe: Arc::new(Mutex::new(Probe::new())),
             presentation: Arc::new(Mutex::new(MarketDetailPresentation {
-                price_axis: AxisAuthority::new(price_min, price_max),
-                reference_line: None,
+                price_axis:           AxisAuthority::new(price_min, price_max),
+                reference_line:       None,
                 reference_generation: 0,
             })),
             navigation: Arc::new(Mutex::new(MarketDetailNavigation::default())),
@@ -85,20 +89,13 @@ impl MarketDetailLink {
     }
 
     pub(crate) fn request_price_pan(&self, delta_y: f32, viewport_height: f32) -> bool {
-        if !delta_y.is_finite()
-            || delta_y == 0.0
-            || !viewport_height.is_finite()
-            || viewport_height <= 0.0
-        {
+        if !delta_y.is_finite() || delta_y == 0.0 || !viewport_height.is_finite() || viewport_height <= 0.0 {
             return false;
         }
         let fraction = delta_y as f64 / viewport_height as f64;
         if let Ok(mut navigation) = self.navigation.lock() {
             navigation.pending_price_pan_viewports =
-                (navigation.pending_price_pan_viewports + fraction).clamp(
-                    -MAX_PENDING_PRICE_PAN_VIEWPORTS,
-                    MAX_PENDING_PRICE_PAN_VIEWPORTS,
-                );
+                (navigation.pending_price_pan_viewports + fraction).clamp(-MAX_PENDING_PRICE_PAN_VIEWPORTS, MAX_PENDING_PRICE_PAN_VIEWPORTS);
             true
         } else {
             false
@@ -114,10 +111,7 @@ impl MarketDetailLink {
 
     #[cfg(test)]
     pub(crate) fn reference_line(&self) -> Option<MarketDetailReferenceLine> {
-        self.presentation
-            .lock()
-            .ok()
-            .and_then(|presentation| presentation.reference_line)
+        self.presentation.lock().ok().and_then(|presentation| presentation.reference_line)
     }
 
     pub(crate) fn set_reference_line(&self, reference: Option<MarketDetailReferenceLine>) {
@@ -130,10 +124,7 @@ impl MarketDetailLink {
     }
 
     pub(crate) fn reference_generation(&self) -> u64 {
-        self.presentation
-            .lock()
-            .map(|presentation| presentation.reference_generation)
-            .unwrap_or(0)
+        self.presentation.lock().map(|presentation| presentation.reference_generation).unwrap_or(0)
     }
 
     pub(crate) fn presented_axis_snapshot(&self) -> Option<(u64, f64, f64)> {
@@ -162,18 +153,12 @@ impl MarketDetailLink {
         }
     }
 
-    pub(crate) fn set_presented_frame(
-        &self,
-        min: f64,
-        max: f64,
-        reference: Option<MarketDetailReferenceLine>,
-    ) {
+    pub(crate) fn set_presented_frame(&self, min: f64, max: f64, reference: Option<MarketDetailReferenceLine>) {
         if let Ok(mut presentation) = self.presentation.lock() {
             presentation.price_axis.set_range(min, max);
             if presentation.reference_line != reference {
                 presentation.reference_line = reference;
-                presentation.reference_generation =
-                    presentation.reference_generation.wrapping_add(1);
+                presentation.reference_generation = presentation.reference_generation.wrapping_add(1);
             }
         }
     }
@@ -191,25 +176,25 @@ impl MarketDetailLink {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarketDetailConfig {
     /// Price grouping policy for aligned rows.
-    pub grouping: MarketDetailGrouping,
+    pub grouping:          MarketDetailGrouping,
     /// Minimum vertical bucket height. Output rows are bounded by viewport pixels.
     pub min_bucket_height: f32,
     /// Robust visible-depth percentile used as the horizontal scale target.
-    pub depth_percentile: f32,
+    pub depth_percentile:  f32,
     /// Rate used when visible depth grows.
-    pub scale_attack: f32,
+    pub scale_attack:      f32,
     /// Rate used when visible depth falls.
-    pub scale_release: f32,
+    pub scale_release:     f32,
 }
 
 impl Default for MarketDetailConfig {
     fn default() -> Self {
         Self {
-            grouping: MarketDetailGrouping::AutoPixel,
+            grouping:          MarketDetailGrouping::AutoPixel,
             min_bucket_height: 10.0,
-            depth_percentile: 0.90,
-            scale_attack: 64.0 / 3.0,
-            scale_release: 16.0 / 3.0,
+            depth_percentile:  0.90,
+            scale_attack:      64.0 / 3.0,
+            scale_release:     16.0 / 3.0,
         }
     }
 }
@@ -243,14 +228,14 @@ impl MarketDetailPriceStep {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiquiditySummary {
     pub level_count: usize,
-    pub quantity: f64,
+    pub quantity:    f64,
 }
 
 impl Default for LiquiditySummary {
     fn default() -> Self {
         Self {
             level_count: 0,
-            quantity: 0.0,
+            quantity:    0.0,
         }
     }
 }
@@ -265,27 +250,27 @@ pub struct ProjectedPriceRange {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectedBookLevel {
-    pub side: BookSideKind,
+    pub side:               BookSideKind,
     /// Single operator-facing grouped price at the row's axis-coordinate midpoint.
-    pub price: f64,
+    pub price:              f64,
     /// Internal aggregation bounds retained for projection evidence and interaction.
-    pub price_range: ProjectedPriceRange,
-    pub quantity: f64,
+    pub price_range:        ProjectedPriceRange,
+    pub quantity:           f64,
     pub source_level_count: usize,
-    pub y: f32,
-    pub height: f32,
+    pub y:                  f32,
+    pub height:             f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MarketDetailProjection {
     pub levels: Vec<ProjectedBookLevel>,
-    pub above: LiquiditySummary,
-    pub below: LiquiditySummary,
+    pub above:  LiquiditySummary,
+    pub below:  LiquiditySummary,
 }
 
 #[derive(Default)]
 struct SideIndex {
-    levels: Vec<BookLevel>,
+    levels:          Vec<BookLevel>,
     prefix_quantity: Vec<f64>,
 }
 
@@ -301,8 +286,7 @@ impl SideIndex {
         self.prefix_quantity.reserve(self.levels.len() + 1);
         self.prefix_quantity.push(0.0);
         for level in &self.levels {
-            let next =
-                self.prefix_quantity.last().copied().unwrap_or(0.0) + level.quantity.max(0.0);
+            let next = self.prefix_quantity.last().copied().unwrap_or(0.0) + level.quantity.max(0.0);
             self.prefix_quantity.push(next);
         }
         true
@@ -323,7 +307,7 @@ impl SideIndex {
     fn summary(&self, start: usize, end: usize) -> LiquiditySummary {
         LiquiditySummary {
             level_count: end.saturating_sub(start),
-            quantity: self.quantity(start, end),
+            quantity:    self.quantity(start, end),
         }
     }
 
@@ -333,12 +317,8 @@ impl SideIndex {
         if start >= end {
             return None;
         }
-        let insertion =
-            self.levels[start..end].partition_point(|level| level.price < price) + start;
-        let upper = self
-            .levels
-            .get(insertion)
-            .filter(|level| level.price <= max);
+        let insertion = self.levels[start..end].partition_point(|level| level.price < price) + start;
+        let upper = self.levels.get(insertion).filter(|level| level.price <= max);
         let lower = insertion
             .checked_sub(1)
             .and_then(|index| self.levels.get(index))
@@ -358,19 +338,17 @@ impl SideIndex {
 
     fn exact(&self, price: f64) -> Option<&BookLevel> {
         let index = self.lower_bound(price);
-        self.levels
-            .get(index)
-            .filter(|level| level.price.to_bits() == price.to_bits())
+        self.levels.get(index).filter(|level| level.price.to_bits() == price.to_bits())
     }
 }
 
 /// Indexed exact book snapshot plus bounded viewport projection.
 #[derive(Default)]
 pub struct MarketDetailProjector {
-    bids: SideIndex,
-    asks: SideIndex,
+    bids:              SideIndex,
+    asks:              SideIndex,
     source_generation: u64,
-    projection_count: AtomicU64,
+    projection_count:  AtomicU64,
 }
 
 impl MarketDetailProjector {
@@ -406,11 +384,7 @@ impl MarketDetailProjector {
         self.projection_count.load(Ordering::Relaxed)
     }
 
-    pub fn project(
-        &self,
-        transform: PriceTransform,
-        config: MarketDetailConfig,
-    ) -> MarketDetailProjection {
+    pub fn project(&self, transform: PriceTransform, config: MarketDetailConfig) -> MarketDetailProjection {
         self.project_with_reference_anchor(transform, config, None)
     }
 
@@ -425,34 +399,15 @@ impl MarketDetailProjector {
         let Some(bucket_grid) = PriceBucketGrid::new(transform, config, reference_price) else {
             return projection;
         };
-        project_side(
-            &self.bids,
-            BookSideKind::Bid,
-            transform,
-            &bucket_grid,
-            &mut projection,
-        );
-        project_side(
-            &self.asks,
-            BookSideKind::Ask,
-            transform,
-            &bucket_grid,
-            &mut projection,
-        );
-        projection.levels.sort_by(|a, b| {
-            a.y.total_cmp(&b.y)
-                .then_with(|| side_rank(a.side).cmp(&side_rank(b.side)))
-        });
+        project_side(&self.bids, BookSideKind::Bid, transform, &bucket_grid, &mut projection);
+        project_side(&self.asks, BookSideKind::Ask, transform, &bucket_grid, &mut projection);
+        projection
+            .levels
+            .sort_by(|a, b| a.y.total_cmp(&b.y).then_with(|| side_rank(a.side).cmp(&side_rank(b.side))));
         projection
     }
 
-    pub fn nearest_exact(
-        &self,
-        side: BookSideKind,
-        price: f64,
-        visible_min: f64,
-        visible_max: f64,
-    ) -> Option<&BookLevel> {
+    pub fn nearest_exact(&self, side: BookSideKind, price: f64, visible_min: f64, visible_max: f64) -> Option<&BookLevel> {
         match side {
             BookSideKind::Bid => &self.bids,
             BookSideKind::Ask => &self.asks,
@@ -483,7 +438,7 @@ fn add_summary(target: &mut LiquiditySummary, source: LiquiditySummary) {
 
 #[derive(Clone, Copy)]
 struct PriceBucket {
-    price_low: f64,
+    price_low:  f64,
     price_high: f64,
 }
 
@@ -492,11 +447,7 @@ struct PriceBucketGrid {
 }
 
 impl PriceBucketGrid {
-    fn new(
-        transform: PriceTransform,
-        config: MarketDetailConfig,
-        reference_price: Option<f64>,
-    ) -> Option<Self> {
+    fn new(transform: PriceTransform, config: MarketDetailConfig, reference_price: Option<f64>) -> Option<Self> {
         if transform.height_px <= 0.0 {
             return None;
         }
@@ -507,50 +458,18 @@ impl PriceBucketGrid {
             return None;
         }
 
-        let bucket_height = if config.min_bucket_height.is_finite() {
-            config.min_bucket_height.max(1.0)
-        } else {
-            1.0
-        };
+        let bucket_height = if config.min_bucket_height.is_finite() { config.min_bucket_height.max(1.0) } else { 1.0 };
         match config.grouping {
-            MarketDetailGrouping::AutoPixel => Self::automatic(
-                transform,
-                axis_min,
-                axis_max,
-                axis_span,
-                bucket_height,
-                reference_price,
-            ),
+            MarketDetailGrouping::AutoPixel => Self::automatic(transform, axis_min, axis_max, axis_span, bucket_height, reference_price),
             MarketDetailGrouping::DecimalPlaces(decimal_places) => {
                 let step = 10_f64.powi(-(decimal_places as i32));
-                Self::semantic(
-                    transform,
-                    axis_max,
-                    axis_span,
-                    bucket_height,
-                    step,
-                    reference_price,
-                )
+                Self::semantic(transform, axis_max, axis_span, bucket_height, step, reference_price)
             }
-            MarketDetailGrouping::PriceStep(step) => Self::semantic(
-                transform,
-                axis_max,
-                axis_span,
-                bucket_height,
-                step.get(),
-                reference_price,
-            ),
+            MarketDetailGrouping::PriceStep(step) => Self::semantic(transform, axis_max, axis_span, bucket_height, step.get(), reference_price),
         }
     }
 
-    fn automatic(
-        transform: PriceTransform,
-        axis_min: f64,
-        axis_max: f64,
-        axis_span: f64,
-        bucket_height: f32,
-        reference_price: Option<f64>,
-    ) -> Option<Self> {
+    fn automatic(transform: PriceTransform, axis_min: f64, axis_max: f64, axis_span: f64, bucket_height: f32, reference_price: Option<f64>) -> Option<Self> {
         let step = axis_span * bucket_height as f64 / transform.height_px as f64;
         if !step.is_finite() || step <= 0.0 {
             return None;
@@ -558,17 +477,14 @@ impl PriceBucketGrid {
         let reference_axis = reference_price
             .and_then(|price| transform.price_to_axis_coordinate(price))
             .filter(|axis| axis.is_finite());
-        let first_axis = reference_axis.map_or_else(
-            || (axis_min / step).floor() * step,
-            |reference_axis| reference_axis + ((axis_min - reference_axis) / step).floor() * step,
-        );
+        let first_axis = reference_axis
+            .map_or_else(|| (axis_min / step).floor() * step, |reference_axis| reference_axis + ((axis_min - reference_axis) / step).floor() * step);
         if !first_axis.is_finite() {
             return None;
         }
 
         let pixel_bound = (transform.height_px / bucket_height).ceil().max(1.0) as usize + 2;
-        let bucket_count =
-            (((axis_max - first_axis) / step).ceil().max(1.0) as usize).min(pixel_bound);
+        let bucket_count = (((axis_max - first_axis) / step).ceil().max(1.0) as usize).min(pixel_bound);
         let mut buckets = Vec::with_capacity(bucket_count);
         let mut axis_low = first_axis;
         for _ in 0..bucket_count {
@@ -585,34 +501,21 @@ impl PriceBucketGrid {
                 continue;
             };
             if price_high > price_low {
-                buckets.push(PriceBucket {
-                    price_low,
-                    price_high,
-                });
+                buckets.push(PriceBucket { price_low, price_high });
             }
             axis_low = axis_high;
         }
         Some(Self { buckets })
     }
 
-    fn semantic(
-        transform: PriceTransform,
-        axis_max: f64,
-        axis_span: f64,
-        bucket_height: f32,
-        base_step: f64,
-        reference_price: Option<f64>,
-    ) -> Option<Self> {
+    fn semantic(transform: PriceTransform, axis_max: f64, axis_span: f64, bucket_height: f32, base_step: f64, reference_price: Option<f64>) -> Option<Self> {
         if !base_step.is_finite() || base_step <= 0.0 {
             return None;
         }
         let collision_axis_span = axis_span * bucket_height as f64 / transform.height_px as f64;
         let collision_price_span = match transform.kind {
             AxisKind::Time | AxisKind::Linear => collision_axis_span,
-            AxisKind::Log => {
-                transform.max
-                    - transform.axis_coordinate_to_price(axis_max - collision_axis_span)?
-            }
+            AxisKind::Log => transform.max - transform.axis_coordinate_to_price(axis_max - collision_axis_span)?,
         };
         if !collision_price_span.is_finite() || collision_price_span <= 0.0 {
             return None;
@@ -623,12 +526,7 @@ impl PriceBucketGrid {
         }
         let nearest = ratio.round();
         let tolerance = f64::EPSILON * 16.0 * ratio.abs().max(1.0);
-        let merge_count = if (ratio - nearest).abs() <= tolerance {
-            nearest
-        } else {
-            ratio.ceil()
-        }
-        .max(1.0);
+        let merge_count = if (ratio - nearest).abs() <= tolerance { nearest } else { ratio.ceil() }.max(1.0);
         let step = base_step * merge_count;
         if !step.is_finite() || step <= 0.0 {
             return None;
@@ -654,8 +552,7 @@ impl PriceBucketGrid {
         }
 
         let pixel_bound = (transform.height_px / bucket_height).ceil().max(1.0) as usize + 3;
-        let reference_price = reference_price
-            .filter(|price| price.is_finite() && *price > transform.min && *price < transform.max);
+        let reference_price = reference_price.filter(|price| price.is_finite() && *price > transform.min && *price < transform.max);
         let mut buckets = Vec::with_capacity(pixel_bound);
         for _ in 0..pixel_bound {
             let price_high = price_low + step;
@@ -675,10 +572,7 @@ impl PriceBucketGrid {
                     price_high,
                 });
             } else {
-                buckets.push(PriceBucket {
-                    price_low,
-                    price_high,
-                });
+                buckets.push(PriceBucket { price_low, price_high });
             }
             if price_high >= transform.max {
                 break;
@@ -689,13 +583,7 @@ impl PriceBucketGrid {
     }
 }
 
-fn project_side(
-    side: &SideIndex,
-    side_kind: BookSideKind,
-    transform: PriceTransform,
-    bucket_grid: &PriceBucketGrid,
-    output: &mut MarketDetailProjection,
-) {
+fn project_side(side: &SideIndex, side_kind: BookSideKind, transform: PriceTransform, bucket_grid: &PriceBucketGrid, output: &mut MarketDetailProjection) {
     if side.levels.is_empty() || transform.height_px <= 0.0 {
         return;
     }
@@ -703,10 +591,7 @@ fn project_side(
     let visible_start = side.lower_bound(transform.min);
     let visible_end = side.upper_bound(transform.max);
     add_summary(&mut output.below, side.summary(0, visible_start));
-    add_summary(
-        &mut output.above,
-        side.summary(visible_end, side.levels.len()),
-    );
+    add_summary(&mut output.above, side.summary(visible_end, side.levels.len()));
     if visible_start >= visible_end {
         return;
     }
@@ -748,8 +633,7 @@ fn project_side(
         let Some(axis_high) = transform.price_to_axis_coordinate(price_high) else {
             continue;
         };
-        let Some(anchor_price) = transform.axis_coordinate_to_price((axis_low + axis_high) * 0.5)
-        else {
+        let Some(anchor_price) = transform.axis_coordinate_to_price((axis_low + axis_high) * 0.5) else {
             continue;
         };
         output.levels.push(ProjectedBookLevel {
@@ -771,15 +655,12 @@ fn project_side(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VisibleDepthScale {
     current: f64,
-    target: f64,
+    target:  f64,
 }
 
 impl Default for VisibleDepthScale {
     fn default() -> Self {
-        Self {
-            current: 1.0,
-            target: 1.0,
-        }
+        Self { current: 1.0, target: 1.0 }
     }
 }
 
@@ -788,11 +669,7 @@ impl VisibleDepthScale {
         self.current.max(f64::EPSILON)
     }
 
-    pub fn set_visible_levels(
-        &mut self,
-        levels: &[ProjectedBookLevel],
-        config: MarketDetailConfig,
-    ) {
+    pub fn set_visible_levels(&mut self, levels: &[ProjectedBookLevel], config: MarketDetailConfig) {
         let mut quantities: Vec<f64> = levels
             .iter()
             .map(|level| level.quantity)
@@ -813,12 +690,7 @@ impl VisibleDepthScale {
     }
 
     pub fn advance(&mut self, dt: f32, config: MarketDetailConfig) -> bool {
-        let rate = if self.target > self.current {
-            config.scale_attack
-        } else {
-            config.scale_release
-        }
-        .max(0.0);
+        let rate = if self.target > self.current { config.scale_attack } else { config.scale_release }.max(0.0);
         let alpha = 1.0 - (-rate * dt.max(0.0)).exp();
         let previous = self.current;
         self.current += (self.target - self.current) * alpha as f64;

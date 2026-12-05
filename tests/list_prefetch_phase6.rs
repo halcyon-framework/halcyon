@@ -11,11 +11,7 @@ use std::ops::Range;
 
 /// Mirror of the pure helper from list.rs for testing.
 /// This must match the implementation exactly.
-fn compute_realized_range_from_visible(
-    visible_range: &Range<usize>,
-    item_count: usize,
-    prefetch: usize,
-) -> Range<usize> {
+fn compute_realized_range_from_visible(visible_range: &Range<usize>, item_count: usize, prefetch: usize) -> Range<usize> {
     let start = visible_range.start.saturating_sub(prefetch);
     let end = (visible_range.end + prefetch).min(item_count);
     start..end
@@ -172,10 +168,7 @@ fn test_determinism_different_inputs_may_differ() {
     let result1 = compute_realized_range_from_visible(&(10..15), item_count, prefetch);
     let result2 = compute_realized_range_from_visible(&(20..25), item_count, prefetch);
 
-    assert_ne!(
-        result1, result2,
-        "Different inputs should produce different outputs"
-    );
+    assert_ne!(result1, result2, "Different inputs should produce different outputs");
 }
 
 // =============================================================================
@@ -247,8 +240,7 @@ fn test_range_always_well_formed() {
                     let visible_end = (visible_start + visible_len).min(item_count);
                     let visible = visible_start.min(item_count)..visible_end;
 
-                    let realized =
-                        compute_realized_range_from_visible(&visible, item_count, prefetch);
+                    let realized = compute_realized_range_from_visible(&visible, item_count, prefetch);
 
                     assert!(
                         realized.start <= realized.end,
@@ -258,12 +250,7 @@ fn test_range_always_well_formed() {
                         item_count,
                         prefetch
                     );
-                    assert!(
-                        realized.end <= item_count,
-                        "End must not exceed item_count: {:?} > {}",
-                        realized.end,
-                        item_count
-                    );
+                    assert!(realized.end <= item_count, "End must not exceed item_count: {:?} > {}", realized.end, item_count);
                 }
             }
         }

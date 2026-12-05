@@ -27,11 +27,11 @@ impl Default for MatchMode {
 
 /// Output of a search projection query.
 pub struct ProjectionOutput {
-    pub items: Vec<(OptionId, String)>,
+    pub items:            Vec<(OptionId, String)>,
     /// Per-item match range: (byte_offset, byte_len) parallel to items.
     /// Empty when query is empty (no highlighting needed).
-    pub match_ranges: Vec<(usize, usize)>,
-    pub highlight_hint: Option<OptionId>,
+    pub match_ranges:     Vec<(usize, usize)>,
+    pub highlight_hint:   Option<OptionId>,
     pub min_visible_rows: usize,
     pub max_visible_rows: usize,
 }
@@ -42,8 +42,8 @@ pub struct ProjectionOutput {
 /// Receives a query string, produces a projection.
 /// Reusable by combo_box_demo and future ComboBox tests.
 pub struct SearchProjectionHarness {
-    options: Vec<(OptionId, String)>,
-    options_lower: Vec<String>,
+    options:          Vec<(OptionId, String)>,
+    options_lower:    Vec<String>,
     min_visible_rows: usize,
     max_visible_rows: usize,
 }
@@ -51,14 +51,8 @@ pub struct SearchProjectionHarness {
 impl SearchProjectionHarness {
     pub fn new(options: &[(OptionId, &str)]) -> Self {
         Self {
-            options: options
-                .iter()
-                .map(|(id, label)| (*id, label.to_string()))
-                .collect(),
-            options_lower: options
-                .iter()
-                .map(|(_, label)| label.to_lowercase())
-                .collect(),
+            options:          options.iter().map(|(id, label)| (*id, label.to_string())).collect(),
+            options_lower:    options.iter().map(|(_, label)| label.to_lowercase()).collect(),
             min_visible_rows: 0,
             max_visible_rows: 8,
         }
@@ -72,9 +66,9 @@ impl SearchProjectionHarness {
     pub fn query(&self, text: &str, match_mode: MatchMode) -> ProjectionOutput {
         if text.is_empty() {
             return ProjectionOutput {
-                items: self.options.clone(),
-                match_ranges: Vec::new(),
-                highlight_hint: None,
+                items:            self.options.clone(),
+                match_ranges:     Vec::new(),
+                highlight_hint:   None,
                 min_visible_rows: self.min_visible_rows,
                 max_visible_rows: self.max_visible_rows,
             };
@@ -126,18 +120,14 @@ impl SearchProjectionHarness {
 ///
 /// Duration parameters are accepted for API compatibility but ignored.
 pub struct DebouncedSearchHarness {
-    inner: SearchProjectionHarness,
+    inner:   SearchProjectionHarness,
     pending: Option<ProjectionOutput>,
 }
 
 impl DebouncedSearchHarness {
-    pub fn new(
-        options: &[(OptionId, &str)],
-        _debounce: std::time::Duration,
-        _delay: std::time::Duration,
-    ) -> Self {
+    pub fn new(options: &[(OptionId, &str)], _debounce: std::time::Duration, _delay: std::time::Duration) -> Self {
         Self {
-            inner: SearchProjectionHarness::new(options),
+            inner:   SearchProjectionHarness::new(options),
             pending: None,
         }
     }

@@ -1,10 +1,9 @@
 //! Fakeable platform contract for relative pointer locking (SPEC-HAL-362).
 
-use crate::core::event::WindowId;
-use crate::core::math::Point;
-use crate::core::relative_pointer::{
-    CursorRestoreOutcome, CursorRestorePolicy, RelativePointerAdmissionError,
-    RelativePointerLeaseId, RelativePointerNormalizationEpoch,
+use crate::core::{
+    event::WindowId,
+    math::Point,
+    relative_pointer::{CursorRestoreOutcome, CursorRestorePolicy, RelativePointerAdmissionError, RelativePointerLeaseId, RelativePointerNormalizationEpoch},
 };
 
 /// Read-only capability result for one live window.
@@ -44,11 +43,7 @@ pub trait RelativePointerPlatform {
 
     fn show_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError>;
 
-    fn restore_cursor(
-        &mut self,
-        window_id: WindowId,
-        anchor: Point,
-    ) -> Result<(), RelativePointerPlatformError>;
+    fn restore_cursor(&mut self, window_id: WindowId, anchor: Point) -> Result<(), RelativePointerPlatformError>;
 }
 
 /// Acquired platform lock. The engine may publish its closed-ingress lease
@@ -56,8 +51,8 @@ pub trait RelativePointerPlatform {
 #[derive(Debug)]
 #[must_use = "a relative-pointer platform lock must be hidden or explicitly released"]
 pub struct RelativePointerPlatformLock {
-    window_id: WindowId,
-    restore_policy: CursorRestorePolicy,
+    window_id:           WindowId,
+    restore_policy:      CursorRestorePolicy,
     normalization_epoch: RelativePointerNormalizationEpoch,
 }
 
@@ -79,9 +74,9 @@ impl RelativePointerPlatformLock {
 #[derive(Debug)]
 #[must_use = "a hidden relative-pointer platform state must be terminated"]
 pub struct HiddenRelativePointerPlatformState {
-    lease_id: RelativePointerLeaseId,
-    window_id: WindowId,
-    restore_policy: CursorRestorePolicy,
+    lease_id:            RelativePointerLeaseId,
+    window_id:           WindowId,
+    restore_policy:      CursorRestorePolicy,
     normalization_epoch: RelativePointerNormalizationEpoch,
 }
 
@@ -105,8 +100,8 @@ impl HiddenRelativePointerPlatformState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelativePointerPlatformActivationError {
-    reason: RelativePointerAdmissionError,
-    show_result: Result<(), RelativePointerPlatformError>,
+    reason:         RelativePointerAdmissionError,
+    show_result:    Result<(), RelativePointerPlatformError>,
     release_result: Result<(), RelativePointerPlatformError>,
 }
 
@@ -126,9 +121,9 @@ impl RelativePointerPlatformActivationError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelativePointerPlatformCleanupOutcome {
-    restore: CursorRestoreOutcome,
+    restore:        CursorRestoreOutcome,
     release_result: Result<(), RelativePointerPlatformError>,
-    show_result: Result<(), RelativePointerPlatformError>,
+    show_result:    Result<(), RelativePointerPlatformError>,
 }
 
 impl RelativePointerPlatformCleanupOutcome {
@@ -173,12 +168,8 @@ impl<P: RelativePointerPlatform> RelativePointerPlatformMediator<P> {
         restore_policy: CursorRestorePolicy,
     ) -> Result<RelativePointerNormalizationEpoch, RelativePointerAdmissionError> {
         match self.platform.support(window_id) {
-            RelativePointerPlatformSupport::Unsupported => {
-                Err(RelativePointerAdmissionError::CapabilityUnsupported)
-            }
-            RelativePointerPlatformSupport::NormalizationUnavailable => {
-                Err(RelativePointerAdmissionError::NormalizationUnavailable)
-            }
+            RelativePointerPlatformSupport::Unsupported => Err(RelativePointerAdmissionError::CapabilityUnsupported),
+            RelativePointerPlatformSupport::NormalizationUnavailable => Err(RelativePointerAdmissionError::NormalizationUnavailable),
             RelativePointerPlatformSupport::Supported {
                 normalization_epoch,
                 restore_down_anchor,
@@ -192,11 +183,7 @@ impl<P: RelativePointerPlatform> RelativePointerPlatformMediator<P> {
         }
     }
 
-    pub fn acquire(
-        &mut self,
-        window_id: WindowId,
-        restore_policy: CursorRestorePolicy,
-    ) -> Result<RelativePointerPlatformLock, RelativePointerAdmissionError> {
+    pub fn acquire(&mut self, window_id: WindowId, restore_policy: CursorRestorePolicy) -> Result<RelativePointerPlatformLock, RelativePointerAdmissionError> {
         let normalization_epoch = self.support(window_id, restore_policy)?;
         self.platform.acquire(window_id).map_err(map_lock_error)?;
 
@@ -207,10 +194,7 @@ impl<P: RelativePointerPlatform> RelativePointerPlatformMediator<P> {
         })
     }
 
-    pub fn release_unhidden(
-        &mut self,
-        lock: RelativePointerPlatformLock,
-    ) -> Result<(), RelativePointerPlatformError> {
+    pub fn release_unhidden(&mut self, lock: RelativePointerPlatformLock) -> Result<(), RelativePointerPlatformError> {
         self.platform.release(lock.window_id)
     }
 
@@ -239,16 +223,10 @@ impl<P: RelativePointerPlatform> RelativePointerPlatformMediator<P> {
 
     /// Restore when requested and safe, then release the lock and show the
     /// cursor. Cleanup continues after every platform failure.
-    pub fn terminate(
-        &mut self,
-        hidden: HiddenRelativePointerPlatformState,
-        safe_down_anchor: Option<Point>,
-    ) -> RelativePointerPlatformCleanupOutcome {
+    pub fn terminate(&mut self, hidden: HiddenRelativePointerPlatformState, safe_down_anchor: Option<Point>) -> RelativePointerPlatformCleanupOutcome {
         let restore = match (hidden.restore_policy, safe_down_anchor) {
             (CursorRestorePolicy::None, _) => CursorRestoreOutcome::NotRequested,
-            (CursorRestorePolicy::DownAnchor, Some(anchor))
-                if anchor.x.is_finite() && anchor.y.is_finite() =>
-            {
+            (CursorRestorePolicy::DownAnchor, Some(anchor)) if anchor.x.is_finite() && anchor.y.is_finite() => {
                 match self.platform.restore_cursor(hidden.window_id, anchor) {
                     Ok(()) => CursorRestoreOutcome::Restored,
                     Err(_) => CursorRestoreOutcome::FailedPlatformOperation,
@@ -270,30 +248,17 @@ impl<P: RelativePointerPlatform> RelativePointerPlatformMediator<P> {
 
 fn map_lock_error(error: RelativePointerPlatformError) -> RelativePointerAdmissionError {
     match error {
-        RelativePointerPlatformError::Unsupported => {
-            RelativePointerAdmissionError::CapabilityUnsupported
-        }
-        RelativePointerPlatformError::NormalizationUnavailable => {
-            RelativePointerAdmissionError::NormalizationUnavailable
-        }
-        RelativePointerPlatformError::RestorationUnsupported => {
-            RelativePointerAdmissionError::RestorationUnsupported
-        }
-        RelativePointerPlatformError::SecurityDenied => {
-            RelativePointerAdmissionError::SecurityDenied
-        }
-        RelativePointerPlatformError::Denied
-        | RelativePointerPlatformError::FailedPlatformOperation => {
-            RelativePointerAdmissionError::PlatformLockDenied
-        }
+        RelativePointerPlatformError::Unsupported => RelativePointerAdmissionError::CapabilityUnsupported,
+        RelativePointerPlatformError::NormalizationUnavailable => RelativePointerAdmissionError::NormalizationUnavailable,
+        RelativePointerPlatformError::RestorationUnsupported => RelativePointerAdmissionError::RestorationUnsupported,
+        RelativePointerPlatformError::SecurityDenied => RelativePointerAdmissionError::SecurityDenied,
+        RelativePointerPlatformError::Denied | RelativePointerPlatformError::FailedPlatformOperation => RelativePointerAdmissionError::PlatformLockDenied,
     }
 }
 
 fn map_hide_error(error: RelativePointerPlatformError) -> RelativePointerAdmissionError {
     match error {
-        RelativePointerPlatformError::SecurityDenied => {
-            RelativePointerAdmissionError::SecurityDenied
-        }
+        RelativePointerPlatformError::SecurityDenied => RelativePointerAdmissionError::SecurityDenied,
         _ => RelativePointerAdmissionError::CursorHideDenied,
     }
 }

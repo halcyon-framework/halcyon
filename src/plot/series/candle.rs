@@ -5,8 +5,7 @@
 // behind bodies via the overlay pipeline.
 
 use super::{PhysicalRect, Series};
-use crate::core::scene::Color;
-use crate::plot::transform::Transform;
+use crate::{core::scene::Color, plot::transform::Transform};
 
 // ========================================================================
 // Data Types
@@ -17,21 +16,21 @@ use crate::plot::transform::Transform;
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderCandle {
     /// X-axis start (time, index, or arbitrary f64).
-    pub x_open: f64,
+    pub x_open:              f64,
     /// X-axis end.
-    pub x_close: f64,
+    pub x_close:             f64,
     /// Highest Y value (wick top).
-    pub high: f64,
+    pub high:                f64,
     /// Lowest Y value (wick bottom).
-    pub low: f64,
+    pub low:                 f64,
     /// Body top = max(open_price, close_price). Consumer computes this.
-    pub body_top: f64,
+    pub body_top:            f64,
     /// Body bottom = min(open_price, close_price). Consumer computes this.
-    pub body_bottom: f64,
+    pub body_bottom:         f64,
     /// True if bullish (close >= open). Drives color selection.
-    pub is_up: bool,
+    pub is_up:               bool,
     /// Volume (optional — 0.0 if unavailable).
-    pub volume: f64,
+    pub volume:              f64,
     /// Optional body color override. When Some, replaces the
     /// default up/down color for this candle's body fill.
     /// Wicks still use the standard color. Consumer uses this
@@ -42,13 +41,13 @@ pub struct RenderCandle {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CandleInstance {
-    pub body_rect: [f32; 4],    // x1, y1, x2, y2 in screen pixels
-    pub wick_x: f32,            // wick center x in pixels
-    pub wick_top: f32,          // wick top y in pixels
-    pub wick_bottom: f32,       // wick bottom y in pixels
-    pub body_color: [f32; 4],   // candle body RGBA
+    pub body_rect:    [f32; 4], // x1, y1, x2, y2 in screen pixels
+    pub wick_x:       f32,      // wick center x in pixels
+    pub wick_top:     f32,      // wick top y in pixels
+    pub wick_bottom:  f32,      // wick bottom y in pixels
+    pub body_color:   [f32; 4], // candle body RGBA
     pub border_color: [f32; 4], // border RGBA (alpha 0 = no border)
-    pub border_px: f32,         // border width in pixels (0 = no border)
+    pub border_px:    f32,      // border width in pixels (0 = no border)
 }
 
 impl CandleInstance {
@@ -56,40 +55,40 @@ impl CandleInstance {
         static ATTRS: &[wgpu::VertexAttribute] = &[
             // location 2: body_rect (vec4<f32>)
             wgpu::VertexAttribute {
-                offset: 0,
+                offset:          0,
                 shader_location: 2,
-                format: wgpu::VertexFormat::Float32x4,
+                format:          wgpu::VertexFormat::Float32x4,
             },
             // location 3: wick_data (vec3<f32>) — wick_x, wick_top, wick_bottom
             wgpu::VertexAttribute {
-                offset: 16,
+                offset:          16,
                 shader_location: 3,
-                format: wgpu::VertexFormat::Float32x3,
+                format:          wgpu::VertexFormat::Float32x3,
             },
             // location 4: body_color (vec4<f32>)
             wgpu::VertexAttribute {
-                offset: 28,
+                offset:          28,
                 shader_location: 4,
-                format: wgpu::VertexFormat::Float32x4,
+                format:          wgpu::VertexFormat::Float32x4,
             },
             // location 5: border_color (vec4<f32>)
             wgpu::VertexAttribute {
-                offset: 44,
+                offset:          44,
                 shader_location: 5,
-                format: wgpu::VertexFormat::Float32x4,
+                format:          wgpu::VertexFormat::Float32x4,
             },
             // location 6: border_px (f32)
             wgpu::VertexAttribute {
-                offset: 60,
+                offset:          60,
                 shader_location: 6,
-                format: wgpu::VertexFormat::Float32,
+                format:          wgpu::VertexFormat::Float32,
             },
         ];
 
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<CandleInstance>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: ATTRS,
+            step_mode:    wgpu::VertexStepMode::Instance,
+            attributes:   ATTRS,
         }
     }
 }
@@ -98,28 +97,28 @@ impl CandleInstance {
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub position: [f32; 2], // screen-space pixels
-    pub color: [f32; 4],    // RGBA
+    pub color:    [f32; 4], // RGBA
 }
 
 impl Vertex {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         static ATTRS: &[wgpu::VertexAttribute] = &[
             wgpu::VertexAttribute {
-                offset: 0,
+                offset:          0,
                 shader_location: 0,
-                format: wgpu::VertexFormat::Float32x2,
+                format:          wgpu::VertexFormat::Float32x2,
             },
             wgpu::VertexAttribute {
-                offset: 8,
+                offset:          8,
                 shader_location: 1,
-                format: wgpu::VertexFormat::Float32x4,
+                format:          wgpu::VertexFormat::Float32x4,
             },
         ];
 
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: ATTRS,
+            step_mode:    wgpu::VertexStepMode::Vertex,
+            attributes:   ATTRS,
         }
     }
 }
@@ -312,43 +311,39 @@ pub struct CandleSeries {
     candles: Vec<RenderCandle>,
 
     // GPU resources (created in init)
-    candle_pipeline: Option<wgpu::RenderPipeline>,
-    overlay_pipeline: Option<wgpu::RenderPipeline>,
-    uniform_buffer: Option<wgpu::Buffer>,
+    candle_pipeline:    Option<wgpu::RenderPipeline>,
+    overlay_pipeline:   Option<wgpu::RenderPipeline>,
+    uniform_buffer:     Option<wgpu::Buffer>,
     uniform_bind_group: Option<wgpu::BindGroup>,
 
     // Per-frame buffers (recreated/resized in prepare)
     instance_buffer: Option<wgpu::Buffer>,
-    instance_count: u32,
+    instance_count:  u32,
 
     // Colors
-    up_color: [f32; 4],
-    down_color: [f32; 4],
+    up_color:     [f32; 4],
+    down_color:   [f32; 4],
     theme_colors: bool,
 }
 
 impl CandleSeries {
     pub fn new() -> Self {
         Self {
-            candles: Vec::new(),
-            candle_pipeline: None,
-            overlay_pipeline: None,
-            uniform_buffer: None,
+            candles:            Vec::new(),
+            candle_pipeline:    None,
+            overlay_pipeline:   None,
+            uniform_buffer:     None,
             uniform_bind_group: None,
-            instance_buffer: None,
-            instance_count: 0,
-            up_color: [0.0, 1.0, 0.0, 1.0],   // green
-            down_color: [1.0, 0.0, 0.0, 1.0], // red
-            theme_colors: true,
+            instance_buffer:    None,
+            instance_count:     0,
+            up_color:           [0.0, 1.0, 0.0, 1.0], // green
+            down_color:         [1.0, 0.0, 0.0, 1.0], // red
+            theme_colors:       true,
         }
     }
 
     /// Override the default theme-derived candle colors.
-    pub fn with_colors(
-        mut self,
-        up: crate::core::paint::Color,
-        down: crate::core::paint::Color,
-    ) -> Self {
+    pub fn with_colors(mut self, up: crate::core::paint::Color, down: crate::core::paint::Color) -> Self {
         self.up_color = up.to_array();
         self.down_color = down.to_array();
         self.theme_colors = false;
@@ -400,10 +395,7 @@ impl CandleSeries {
                 continue;
             }
 
-            let (Some(x1), Some(x2)) = (
-                transform.x_to_px_checked(c.x_open),
-                transform.x_to_px_checked(c.x_close),
-            ) else {
+            let (Some(x1), Some(x2)) = (transform.x_to_px_checked(c.x_open), transform.x_to_px_checked(c.x_close)) else {
                 continue;
             };
             let (Some(body_top_px), Some(body_bottom_px), Some(wick_top_px), Some(wick_bottom_px)) = (
@@ -424,11 +416,7 @@ impl CandleSeries {
                 (body_top_px, body_bottom_px)
             };
 
-            let base_color = if c.is_up {
-                self.up_color
-            } else {
-                self.down_color
-            };
+            let base_color = if c.is_up { self.up_color } else { self.down_color };
             let color = match c.body_color_override {
                 Some(ov) => [ov.r, ov.g, ov.b, ov.a],
                 None => base_color,
@@ -479,43 +467,41 @@ impl Series for CandleSeries {
         use wgpu::util::DeviceExt;
 
         // Uniform buffer
-        let uniform_data = Uniforms {
-            viewport_size: [1.0, 1.0],
-        };
+        let uniform_data = Uniforms { viewport_size: [1.0, 1.0] };
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("CandleSeries Uniforms"),
+            label:    Some("CandleSeries Uniforms"),
             contents: bytemuck::bytes_of(&uniform_data),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage:    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
         // Bind group layout
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("CandleSeries BGL"),
+            label:   Some("CandleSeries BGL"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+                binding:    0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                ty:         wgpu::BindingType::Buffer {
+                    ty:                 wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: None,
+                    min_binding_size:   None,
                 },
-                count: None,
+                count:      None,
             }],
         });
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("CandleSeries BG"),
-            layout: &bind_group_layout,
+            label:   Some("CandleSeries BG"),
+            layout:  &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("CandleSeries Pipeline Layout"),
+            label:              Some("CandleSeries Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
+            immediate_size:     0,
         });
 
         // Alpha blend state (shared)
@@ -523,12 +509,12 @@ impl Series for CandleSeries {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::SrcAlpha,
                 dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
+                operation:  wgpu::BlendOperation::Add,
             },
             alpha: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::One,
                 dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
+                operation:  wgpu::BlendOperation::Add,
             },
         };
 
@@ -540,74 +526,74 @@ impl Series for CandleSeries {
 
         // Candle body pipeline (instanced, no vertex buffer)
         let candle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Candle Body Shader"),
+            label:  Some("Candle Body Shader"),
             source: wgpu::ShaderSource::Wgsl(CANDLE_BODY_SHADER.into()),
         });
 
         let candle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Candle Body Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &candle_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(CandleInstance::desc())],
+            label:          Some("Candle Body Pipeline"),
+            layout:         Some(&pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &candle_shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(CandleInstance::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &candle_shader,
-                entry_point: Some("fs_main"),
-                targets: &color_target,
+            fragment:       Some(wgpu::FragmentState {
+                module:              &candle_shader,
+                entry_point:         Some("fs_main"),
+                targets:             &color_target,
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
+            primitive:      wgpu::PrimitiveState {
+                topology:           wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
+                front_face:         wgpu::FrontFace::Ccw,
+                cull_mode:          None,
+                unclipped_depth:    false,
+                polygon_mode:       wgpu::PolygonMode::Fill,
+                conservative:       false,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache:          None,
         });
 
         // Overlay pipeline (vertex-based, for wicks)
         let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Overlay Shader"),
+            label:  Some("Overlay Shader"),
             source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
         });
 
         let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Overlay Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &overlay_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(Vertex::desc())],
+            label:          Some("Overlay Pipeline"),
+            layout:         Some(&pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &overlay_shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(Vertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &overlay_shader,
-                entry_point: Some("fs_main"),
-                targets: &color_target,
+            fragment:       Some(wgpu::FragmentState {
+                module:              &overlay_shader,
+                entry_point:         Some("fs_main"),
+                targets:             &color_target,
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
+            primitive:      wgpu::PrimitiveState {
+                topology:           wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
+                front_face:         wgpu::FrontFace::Ccw,
+                cull_mode:          None,
+                unclipped_depth:    false,
+                polygon_mode:       wgpu::PolygonMode::Fill,
+                conservative:       false,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache:          None,
         });
 
         self.candle_pipeline = Some(candle_pipeline);
@@ -616,13 +602,7 @@ impl Series for CandleSeries {
         self.uniform_bind_group = Some(bind_group);
     }
 
-    fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        transform: &Transform,
-        viewport: PhysicalRect,
-    ) {
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, transform: &Transform, viewport: PhysicalRect) {
         use wgpu::util::DeviceExt;
 
         // Update uniforms
@@ -646,13 +626,11 @@ impl Series for CandleSeries {
                     queue.write_buffer(buf, 0, data);
                 }
                 _ => {
-                    self.instance_buffer = Some(device.create_buffer_init(
-                        &wgpu::util::BufferInitDescriptor {
-                            label: Some("Candle Instance Buffer"),
-                            contents: data,
-                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                        },
-                    ));
+                    self.instance_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label:    Some("Candle Instance Buffer"),
+                        contents: data,
+                        usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    }));
                 }
             }
         } else {
@@ -662,11 +640,7 @@ impl Series for CandleSeries {
 
     fn render<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>, _viewport: PhysicalRect) {
         // Single draw call: 18 vertices per instance (body + top wick + bottom wick)
-        if let (Some(pipeline), Some(bind_group), Some(buffer)) = (
-            &self.candle_pipeline,
-            &self.uniform_bind_group,
-            &self.instance_buffer,
-        ) {
+        if let (Some(pipeline), Some(bind_group), Some(buffer)) = (&self.candle_pipeline, &self.uniform_bind_group, &self.instance_buffer) {
             if self.instance_count > 0 {
                 render_pass.set_pipeline(pipeline);
                 render_pass.set_bind_group(0, bind_group, &[]);
@@ -719,13 +693,7 @@ impl Series for CandleSeries {
         Some([x1, y_top, x2, y_bot])
     }
 
-    fn objects_in_range(
-        &self,
-        x_min: f64,
-        x_max: f64,
-        y_min: f64,
-        y_max: f64,
-    ) -> Vec<Box<dyn std::any::Any>> {
+    fn objects_in_range(&self, x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Vec<Box<dyn std::any::Any>> {
         let mut results: Vec<Box<dyn std::any::Any>> = Vec::new();
         for (i, c) in self.candles.iter().enumerate() {
             // Candle overlaps range if its X span intersects and its
@@ -746,9 +714,7 @@ impl Series for CandleSeries {
     }
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
-        crate::plot::hit_proxy::HitProxy::Candle {
-            candles: self.candles.clone(),
-        }
+        crate::plot::hit_proxy::HitProxy::Candle { candles: self.candles.clone() }
     }
 
     fn apply_data(&mut self, data: &super::SeriesData) -> bool {

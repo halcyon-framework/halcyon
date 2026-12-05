@@ -5,7 +5,7 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptionGroupBoundary<'a> {
     pub start_index: usize,
-    pub title: &'a str,
+    pub title:       &'a str,
 }
 
 /// A grouped ComboBox projection was rejected without replacing the current one.
@@ -36,16 +36,13 @@ pub(crate) enum ChoiceDisplayRow {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ChoiceGroups {
-    boundaries: Vec<(usize, String)>,
+    boundaries:   Vec<(usize, String)>,
     display_rows: Vec<ChoiceDisplayRow>,
-    item_rows: Vec<usize>,
+    item_rows:    Vec<usize>,
 }
 
 impl ChoiceGroups {
-    pub(super) fn new(
-        items: &[(OptionId, &str)],
-        boundaries: &[OptionGroupBoundary<'_>],
-    ) -> Result<Self, GroupedProjectionError> {
+    pub(super) fn new(items: &[(OptionId, &str)], boundaries: &[OptionGroupBoundary<'_>]) -> Result<Self, GroupedProjectionError> {
         use GroupedProjectionError::*;
         if items.is_empty() {
             return Err(EmptyItems);
@@ -88,10 +85,7 @@ impl ChoiceGroups {
             display_rows.push(ChoiceDisplayRow::Item(item));
         }
         Ok(Self {
-            boundaries: boundaries
-                .iter()
-                .map(|boundary| (boundary.start_index, boundary.title.to_owned()))
-                .collect(),
+            boundaries: boundaries.iter().map(|boundary| (boundary.start_index, boundary.title.to_owned())).collect(),
             display_rows,
             item_rows,
         })
@@ -109,15 +103,10 @@ impl ChoiceGroups {
     pub(super) fn context_at(&self, first_row: usize) -> Option<(&str, usize)> {
         let heading = match self.row(first_row)? {
             ChoiceDisplayRow::Header(heading) => heading,
-            ChoiceDisplayRow::Item(item) => {
-                self.boundaries.partition_point(|(start, _)| *start <= item) - 1
-            }
+            ChoiceDisplayRow::Item(item) => self.boundaries.partition_point(|(start, _)| *start <= item) - 1,
         };
         let (start, title) = &self.boundaries[heading];
-        let end = self
-            .boundaries
-            .get(heading + 1)
-            .map_or(self.item_rows.len(), |(start, _)| *start);
+        let end = self.boundaries.get(heading + 1).map_or(self.item_rows.len(), |(start, _)| *start);
         Some((title, end - start))
     }
 

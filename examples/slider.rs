@@ -3,19 +3,20 @@
 // FormBinder binding, and disabled state.
 // SPEC-HAL-018: Uses App + Screen pattern
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::model::form_binder::FormBinder;
-use halcyon::prelude::*;
-use halcyon::widgets::slider::Slider;
-use std::cell::RefCell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    model::form_binder::FormBinder,
+    prelude::*,
+    widgets::slider::Slider,
+};
+use std::{cell::RefCell, rc::Rc};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Slider Demo ===");
     println!("Features:");
@@ -31,18 +32,18 @@ fn main() {
 
 struct SliderDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
-    change_count: Rc<RefCell<u32>>,
-    binder: FormBinder,
+    placeholder:   Label,
+    change_count:  Rc<RefCell<u32>>,
+    binder:        FormBinder,
 }
 
 impl SliderDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            change_count: Rc::new(RefCell::new(0)),
-            binder: FormBinder::new(),
+            placeholder:   Label::new(""),
+            change_count:  Rc::new(RefCell::new(0)),
+            binder:        FormBinder::new(),
         }
     }
 }
@@ -52,20 +53,15 @@ impl Screen for SliderDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
 
         // Title
-        cx.tree
-            .add_child(root, Box::new(Label::new("Slider Demo")), None, 1);
+        cx.tree.add_child(root, Box::new(Label::new("Slider Demo")), None, 1);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
 
         // Content column
-        let content_col =
-            cx.tree
-                .add_child(root, Box::new(Flex::column().with_spacing(12.0)), None, 3);
+        let content_col = cx.tree.add_child(root, Box::new(Flex::column().with_spacing(12.0)), None, 3);
 
         // Slider 1: basic continuous
         let count = self.change_count.clone();
@@ -111,29 +107,18 @@ impl Screen for SliderDemoScreen {
         cx.tree.add_child(content_col, Box::new(slider3), None, 2);
 
         // Slider 4: disabled
-        let mut slider4 = Slider::new(0.0, 100.0)
-            .with_label("Locked")
-            .with_value(30.0)
-            .with_value_display();
+        let mut slider4 = Slider::new(0.0, 100.0).with_label("Locked").with_value(30.0).with_value_display();
         slider4.set_disabled(true);
         cx.tree.add_child(content_col, Box::new(slider4), None, 3);
 
         // Spacer
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
 
         // Help text
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new(
-                "Click/drag to set value | Arrow keys to adjust | Close the window to exit",
-            )),
-            None,
-            5,
-        );
-
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
+            .add_child(root, Box::new(Label::new("Click/drag to set value | Arrow keys to adjust | Close the window to exit")), None, 5);
+
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
 
         &mut self.placeholder
     }

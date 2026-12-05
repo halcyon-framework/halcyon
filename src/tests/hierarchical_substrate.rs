@@ -13,9 +13,10 @@
 // - Tree metadata decoupled from RowHeights (no identity recreation)
 // =============================================================================
 
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
-use crate::model::tabular::column::Column;
-use crate::model::tabular::row_heights::RowHeights;
+use crate::{
+    engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow},
+    model::tabular::{column::Column, row_heights::RowHeights},
+};
 
 // =============================================================================
 // Helpers
@@ -30,39 +31,39 @@ use crate::model::tabular::row_heights::RowHeights;
 fn simple_tree() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
-            node_id: 0,
+            node_id:      0,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: true,
-            label: "Node 0".to_string(),
+            label:        "Node 0".to_string(),
         },
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: true,
-            label: "Node 1".to_string(),
+            label:        "Node 1".to_string(),
         },
         NodeMeta {
-            node_id: 2,
+            node_id:      2,
             parent_index: Some(1),
-            depth: 2,
+            depth:        2,
             has_children: false,
-            label: "Node 2".to_string(),
+            label:        "Node 2".to_string(),
         },
         NodeMeta {
-            node_id: 3,
+            node_id:      3,
             parent_index: Some(1),
-            depth: 2,
+            depth:        2,
             has_children: false,
-            label: "Node 3".to_string(),
+            label:        "Node 3".to_string(),
         },
         NodeMeta {
-            node_id: 4,
+            node_id:      4,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: false,
-            label: "Node 4".to_string(),
+            label:        "Node 4".to_string(),
         },
     ]
 }
@@ -416,18 +417,18 @@ fn set_tree_data_does_not_recreate_row_heights() {
     // Set tree data — should NOT destroy the RowHeights.
     hts.set_tree_data(vec![
         NodeMeta {
-            node_id: 0,
+            node_id:      0,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: true,
-            label: "Root".to_string(),
+            label:        "Root".to_string(),
         },
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: Some(0),
-            depth: 1,
+            depth:        1,
             has_children: false,
-            label: "Child".to_string(),
+            label:        "Child".to_string(),
         },
     ]);
 
@@ -461,11 +462,11 @@ fn set_row_height_changes_row_height() {
 #[test]
 fn single_root_no_children() {
     let mut hts = make_hts_with_tree(vec![NodeMeta {
-        node_id: 0,
+        node_id:      0,
         parent_index: None,
-        depth: 0,
+        depth:        0,
         has_children: false,
-        label: "Root".to_string(),
+        label:        "Root".to_string(),
     }]);
 
     let rows = hts.visible_rows();
@@ -484,11 +485,11 @@ fn deep_tree_all_visible_when_expanded() {
     // Chain: 0 → 1 → 2 → ... → 99
     let nodes: Vec<NodeMeta> = (0..100)
         .map(|i| NodeMeta {
-            node_id: i as u64,
+            node_id:      i as u64,
             parent_index: if i == 0 { None } else { Some(i - 1) },
-            depth: i as u32,
+            depth:        i as u32,
             has_children: i < 99,
-            label: format!("Node {}", i),
+            label:        format!("Node {}", i),
         })
         .collect();
 
@@ -504,11 +505,11 @@ fn deep_tree_all_visible_when_expanded() {
 fn deep_tree_collapse_root_hides_all() {
     let nodes: Vec<NodeMeta> = (0..100)
         .map(|i| NodeMeta {
-            node_id: i as u64,
+            node_id:      i as u64,
             parent_index: if i == 0 { None } else { Some(i - 1) },
-            depth: i as u32,
+            depth:        i as u32,
             has_children: i < 99,
-            label: format!("Node {}", i),
+            label:        format!("Node {}", i),
         })
         .collect();
 
@@ -528,25 +529,25 @@ fn deep_tree_collapse_root_hides_all() {
 fn multiple_roots() {
     let nodes = vec![
         NodeMeta {
-            node_id: 0,
+            node_id:      0,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "Root A".to_string(),
+            label:        "Root A".to_string(),
         },
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "Root B".to_string(),
+            label:        "Root B".to_string(),
         },
         NodeMeta {
-            node_id: 2,
+            node_id:      2,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "Root C".to_string(),
+            label:        "Root C".to_string(),
         },
     ];
 
@@ -605,18 +606,18 @@ fn replace_tree_data_resets_projection() {
     // Replace with a smaller tree.
     hts.set_tree_data(vec![
         NodeMeta {
-            node_id: 0,
+            node_id:      0,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "New A".to_string(),
+            label:        "New A".to_string(),
         },
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "New B".to_string(),
+            label:        "New B".to_string(),
         },
     ]);
 
@@ -676,18 +677,18 @@ fn fixed_height_zero_len_allowed() {
 fn duplicate_node_id_panics_in_debug() {
     let nodes = vec![
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "A".into(),
+            label:        "A".into(),
         },
         NodeMeta {
-            node_id: 1,
+            node_id:      1,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: "B".into(),
+            label:        "B".into(),
         },
     ];
     let mut hts = HierarchicalTabularSubstrate::new();
@@ -767,10 +768,7 @@ fn add_column_invalidates_geometry_and_bumps_revision() {
     // Establish a resolved-geometry baseline so the invalidation
     // assertion below has a real before/after contrast.
     hts.resolve_geometry(800.0, 1.0);
-    assert!(
-        hts.try_column_layout().is_some(),
-        "geometry should be resolved before add_column"
-    );
+    assert!(hts.try_column_layout().is_some(), "geometry should be resolved before add_column");
 
     let revision_before = hts.revision();
     let column = Column::new(120.0);
@@ -781,17 +779,11 @@ fn add_column_invalidates_geometry_and_bumps_revision() {
     assert_eq!(returned_id, column_id, "add_column returns the column's ID");
 
     // Contract: revision counter advanced (observers re-read).
-    assert!(
-        hts.revision() > revision_before,
-        "add_column bumps the revision counter"
-    );
+    assert!(hts.revision() > revision_before, "add_column bumps the revision counter");
 
     // Contract: cached geometry was invalidated (next layout
     // pass must re-resolve).
-    assert!(
-        hts.try_column_layout().is_none(),
-        "add_column invalidates cached geometry"
-    );
+    assert!(hts.try_column_layout().is_none(), "add_column invalidates cached geometry");
 }
 
 // =============================================================================
@@ -802,11 +794,11 @@ fn add_column_invalidates_geometry_and_bumps_revision() {
 fn flat_nodes(n: usize) -> Vec<NodeMeta> {
     (0..n)
         .map(|i| NodeMeta {
-            node_id: i as u64,
+            node_id:      i as u64,
             parent_index: None,
-            depth: 0,
+            depth:        0,
             has_children: false,
-            label: format!("Row {i}"),
+            label:        format!("Row {i}"),
         })
         .collect()
 }

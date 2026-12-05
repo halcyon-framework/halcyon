@@ -1,32 +1,39 @@
 // Production scene construction needs the engine's private frame bookkeeping.
-use crate::core::app::{build_scene_with_appearance, test_begin_frame_layout_tracking};
-use crate::core::event::{
-    Event, EventPhase, InteractionDomains, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers,
-    PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType, TextInputEvent,
-    WindowId,
+use crate::{
+    core::{
+        app::{build_scene_with_appearance, test_begin_frame_layout_tracking},
+        event::{
+            Event, EventPhase, InteractionDomains, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+            PointerId, PointerType, TextInputEvent, WindowId,
+        },
+        icon::IconRegistry,
+        layout::{Alignment, Constraints},
+        layout_transition::ActiveLayoutTransitions,
+        math::{Point, RectF, Size},
+        paint::TrackDisplayStyle,
+        scene::{Color, SceneNode},
+        text_engine::TextEngine,
+        theme::Theme,
+        transition::TransitionLayer,
+        widget::{EventContext, Widget},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{
+        flex::Flex,
+        range_slider::RangeSlider,
+        slider::{Slider, ValueFieldSide},
+        tooltip_host::TooltipHost,
+    },
 };
-use crate::core::icon::IconRegistry;
-use crate::core::layout::{Alignment, Constraints};
-use crate::core::layout_transition::ActiveLayoutTransitions;
-use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::TrackDisplayStyle;
-use crate::core::scene::{Color, SceneNode};
-use crate::core::text_engine::TextEngine;
-use crate::core::theme::Theme;
-use crate::core::transition::TransitionLayer;
-use crate::core::widget::{EventContext, Widget};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::slider::{Slider, ValueFieldSide};
-use crate::widgets::{flex::Flex, range_slider::RangeSlider, tooltip_host::TooltipHost};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
 struct Geometry {
-    body: Option<RectF>,
-    field: Option<RectF>,
-    label: Option<RectF>,
-    thumb: Option<RectF>,
+    body:    Option<RectF>,
+    field:   Option<RectF>,
+    label:   Option<RectF>,
+    thumb:   Option<RectF>,
     handles: Vec<RectF>,
 }
 
@@ -40,22 +47,8 @@ fn collect_geometry(
 ) {
     for node in nodes {
         match node {
-            SceneNode::RetainedFragment(fragment) => collect_geometry(
-                &fragment.children,
-                geometry,
-                style,
-                bounds,
-                field_color,
-                text_engine,
-            ),
-            SceneNode::Clip(clip) => collect_geometry(
-                &clip.children,
-                geometry,
-                style,
-                bounds,
-                field_color,
-                text_engine,
-            ),
+            SceneNode::RetainedFragment(fragment) => collect_geometry(&fragment.children, geometry, style, bounds, field_color, text_engine),
+            SceneNode::Clip(clip) => collect_geometry(&clip.children, geometry, style, bounds, field_color, text_engine),
             SceneNode::RadialGauge(gauge) => geometry.body = Some(gauge.rect),
             SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
                 geometry.thumb = Some(thumb.rect);
@@ -64,9 +57,7 @@ fn collect_geometry(
             SceneNode::RoundedRect(thumb) if thumb.z_index == 4 => {
                 geometry.handles.push(thumb.rect);
             }
-            SceneNode::RoundedRect(field)
-                if matches!(field.z_index, 2 | 3) && field.rect.height == bounds.height =>
-            {
+            SceneNode::RoundedRect(field) if matches!(field.z_index, 2 | 3) && field.rect.height == bounds.height => {
                 assert!(geometry.field.replace(field.rect).is_none());
             }
             SceneNode::RoundedRect(track) if track.z_index == 2 => {
@@ -76,9 +67,7 @@ fn collect_geometry(
                 geometry.body = Some(track.rect);
             }
             SceneNode::GradientRect(thumb)
-                if matches!(thumb.z_index, 4..=6 | 8 | 9)
-                    && thumb.rect.width == thumb.rect.height
-                    && thumb.radius > 0.0 && thumb.gradient.stops.len() == 2 =>
+                if matches!(thumb.z_index, 4..=6 | 8 | 9) && thumb.rect.width == thumb.rect.height && thumb.radius > 0.0 && thumb.gradient.stops.len() == 2 =>
             {
                 geometry.thumb.get_or_insert(thumb.rect);
                 geometry.handles.push(thumb.rect);
@@ -90,8 +79,7 @@ fn collect_geometry(
                 if rect.z_index == 3 && rect.rect.height == bounds.height {
                     assert!(geometry.field.replace(rect.rect).is_none());
                 } else if (style == TrackDisplayStyle::Track && rect.z_index == 2)
-                    || (matches!(style, TrackDisplayStyle::Bar | TrackDisplayStyle::Pill)
-                        && rect.z_index == 1)
+                    || (matches!(style, TrackDisplayStyle::Bar | TrackDisplayStyle::Pill) && rect.z_index == 1)
                 {
                     geometry.body = Some(rect.rect);
                 }
@@ -99,12 +87,7 @@ fn collect_geometry(
             SceneNode::Text(text) if matches!(text.text.as_str(), "Alpha" | "Longer caption") => {
                 let (width, _) = text_engine.measure(&text.text, text.font_size);
                 let metrics = text_engine.font_metrics(text.font_size);
-                geometry.label = Some(RectF::new(
-                    text.position.x,
-                    text.position.y,
-                    width,
-                    metrics.ascent + metrics.descent,
-                ));
+                geometry.label = Some(RectF::new(text.position.x, text.position.y, width, metrics.ascent + metrics.descent));
             }
             _ => {}
         }
@@ -112,24 +95,21 @@ fn collect_geometry(
 }
 
 struct Fixture {
-    tree: WidgetTree,
-    root: NodeId,
-    control: NodeId,
+    tree:        WidgetTree,
+    root:        NodeId,
+    control:     NodeId,
     text_engine: FontManagerTextEngine,
 }
 
 struct Requests {
-    handled: bool,
-    pointer: Option<PointerButton>,
+    handled:  bool,
+    pointer:  Option<PointerButton>,
     keyboard: bool,
 }
 
 impl Fixture {
     fn new(style: TrackDisplayStyle, side: ValueFieldSide, label: bool, field: bool) -> Self {
-        let mut slider = Slider::new(0.0, 100.0)
-            .with_value(42.0)
-            .with_display_style(style)
-            .with_value_field_side(side);
+        let mut slider = Slider::new(0.0, 100.0).with_value(42.0).with_display_style(style).with_value_field_side(side);
         if label {
             slider = slider.with_label("Alpha");
         }
@@ -142,11 +122,7 @@ impl Fixture {
     fn from_widget(widget: Box<dyn Widget>, host_alignment: Option<Alignment>) -> Self {
         let mut tree = WidgetTree::new();
         let (root, control) = if let Some(alignment) = host_alignment {
-            let root = tree.create_root(
-                Box::new(Flex::column().with_align_items(alignment)),
-                None,
-                0,
-            );
+            let root = tree.create_root(Box::new(Flex::column().with_align_items(alignment)), None, 0);
             let host = tree.add_child(root, Box::new(TooltipHost::new("Value")), None, 0);
             let control = tree.add_child(host, widget, None, 0);
             (root, control)
@@ -166,12 +142,7 @@ impl Fixture {
         self.scene_with_constraints(theme, style, Constraints::tight(Size::new(320.0, 32.0)))
     }
 
-    fn scene_with_constraints(
-        &mut self,
-        theme: &Theme,
-        style: TrackDisplayStyle,
-        constraints: Constraints,
-    ) -> (Geometry, RectF) {
+    fn scene_with_constraints(&mut self, theme: &Theme, style: TrackDisplayStyle, constraints: Constraints) -> (Geometry, RectF) {
         let owner = self.tree.widget_id_for_node(self.control).unwrap();
         let value = self.values();
         let domains = InteractionDomains::new();
@@ -202,14 +173,7 @@ impl Fixture {
         assert_eq!(domains.primary_state().focus_manager.focused(), None);
         let bounds = self.tree.get_absolute_paint_rect(self.control).unwrap();
         let mut geometry = Geometry::default();
-        collect_geometry(
-            &scene.root,
-            &mut geometry,
-            style,
-            bounds,
-            theme.colors.surfaces.content.into(),
-            &mut self.text_engine,
-        );
+        collect_geometry(&scene.root, &mut geometry, style, bounds, theme.colors.surfaces.content.into(), &mut self.text_engine);
         (geometry, bounds)
     }
 
@@ -243,17 +207,7 @@ impl Fixture {
         let owner = self.tree.widget_id_for_node(self.control).unwrap();
         let bounds = self.tree.get_absolute_paint_rect(self.control).unwrap();
         let tree_ptr = &mut self.tree as *mut WidgetTree;
-        let mut cx = EventContext::new(
-            owner,
-            tree_ptr,
-            0,
-            std::ptr::null_mut(),
-            Some(&mut self.text_engine),
-            None,
-            captured,
-            false,
-            mode,
-        );
+        let mut cx = EventContext::new(owner, tree_ptr, 0, std::ptr::null_mut(), Some(&mut self.text_engine), None, captured, false, mode);
         let handled = self
             .tree
             .node_mut(self.control)
@@ -266,10 +220,7 @@ impl Fixture {
             keyboard: cx.is_keyboard_capture_requested(),
         };
         assert_eq!(self.tree.widget_id_for_node(self.control), Some(owner));
-        assert_eq!(
-            self.tree.get_absolute_paint_rect(self.control),
-            Some(bounds)
-        );
+        assert_eq!(self.tree.get_absolute_paint_rect(self.control), Some(bounds));
         requests
     }
 
@@ -292,10 +243,10 @@ impl Fixture {
 
 fn modifiers() -> Modifiers {
     Modifiers {
-        ctrl: false,
-        alt: false,
+        ctrl:  false,
+        alt:   false,
         shift: false,
-        meta: false,
+        meta:  false,
     }
 }
 
@@ -325,19 +276,11 @@ fn assert_placement(geometry: &Geometry, bounds: RectF, side: ValueFieldSide, ga
         let right_clearance = slot_right - painted_body.x - painted_body.width;
         assert!(left_clearance > 0.0 && right_clearance > 0.0);
         assert!((left_clearance - right_clearance).abs() <= 1.0);
-        RectF::new(
-            slot_left,
-            painted_body.y,
-            slot_right - slot_left,
-            painted_body.height,
-        )
+        RectF::new(slot_left, painted_body.y, slot_right - slot_left, painted_body.height)
     } else {
         painted_body
     };
-    assert!(
-        body.intersection(&field).is_none(),
-        "body {body:?} overlaps field {field:?}"
-    );
+    assert!(body.intersection(&field).is_none(), "body {body:?} overlaps field {field:?}");
     assert_inside(body, bounds);
     assert_inside(field, bounds);
     let after_body = if let Some(label) = geometry.label {
@@ -374,53 +317,25 @@ fn slider_label_pointer_click_does_not_change_value_or_start_drag() {
         let mut fixture = Fixture::new(style, side, true, true);
         let (geometry, _) = fixture.scene(&theme, style);
         let label = geometry.label.unwrap();
-        let requests = fixture.pointer(
-            PointerEventKind::Down,
-            label.x + label.width * 0.5,
-            label.y + label.height * 0.5,
-            false,
-        );
+        let requests = fixture.pointer(PointerEventKind::Down, label.x + label.width * 0.5, label.y + label.height * 0.5, false);
         assert!(requests.handled, "{style:?}: label remains hit-testable");
         assert!(fixture.focused(), "{style:?}: label did not focus Slider");
-        assert_eq!(
-            fixture.value(),
-            42.0,
-            "{style:?}: label click changed value"
-        );
+        assert_eq!(fixture.value(), 42.0, "{style:?}: label click changed value");
         assert_eq!(requests.pointer, None, "{style:?}: label started capture");
         assert!(!requests.keyboard);
         let body = geometry.body.unwrap();
-        let moved = fixture.pointer(
-            PointerEventKind::Move,
-            body.x + body.width * 0.75,
-            body.y + body.height * 0.5,
-            false,
-        );
+        let moved = fixture.pointer(PointerEventKind::Move, body.x + body.width * 0.75, body.y + body.height * 0.5, false);
         assert!(!moved.handled, "{style:?}: label click started a drag");
         assert_eq!(fixture.value(), 42.0);
 
-        let down = fixture.pointer(
-            PointerEventKind::Down,
-            body.x + body.width * 0.25,
-            body.y + body.height * 0.5,
-            false,
-        );
+        let down = fixture.pointer(PointerEventKind::Down, body.x + body.width * 0.25, body.y + body.height * 0.5, false);
         assert!(down.handled);
         assert_eq!(down.pointer, Some(PointerButton::Primary));
         let initial = fixture.value();
         assert_ne!(initial, 42.0, "{style:?}: body click did not change value");
-        let moved = fixture.pointer(
-            PointerEventKind::Move,
-            body.x + body.width * 0.75,
-            body.y + body.height * 0.5,
-            true,
-        );
+        let moved = fixture.pointer(PointerEventKind::Move, body.x + body.width * 0.75, body.y + body.height * 0.5, true);
         assert!(moved.handled);
-        assert_ne!(
-            fixture.value(),
-            initial,
-            "{style:?}: body drag did not move"
-        );
+        assert_ne!(fixture.value(), initial, "{style:?}: body drag did not move");
     }
 }
 
@@ -435,10 +350,7 @@ fn slider_label_pointer_outside_actual_label_preserves_slider_input() {
         let body = geometry.body.unwrap();
         let label = geometry.label.unwrap();
         let (x, y) = match style {
-            TrackDisplayStyle::Track => (
-                (body.x + body.width + label.x) * 0.5,
-                label.y + label.height * 0.5,
-            ),
+            TrackDisplayStyle::Track => ((body.x + body.width + label.x) * 0.5, label.y + label.height * 0.5),
             _ => (label.x + label.width * 0.5, bounds.y + bounds.height - 1.0),
         };
         let point = Point::new(x, y);
@@ -449,11 +361,7 @@ fn slider_label_pointer_outside_actual_label_preserves_slider_input() {
         let down = fixture.pointer(PointerEventKind::Down, x, y, false);
         assert!(down.handled && fixture.focused());
         assert_eq!(down.pointer, Some(PointerButton::Primary));
-        assert_ne!(
-            fixture.value(),
-            42.0,
-            "{style:?}: non-label click was swallowed"
-        );
+        assert_ne!(fixture.value(), 42.0, "{style:?}: non-label click was swallowed");
     }
 }
 
@@ -464,21 +372,11 @@ fn slider_label_pointer_absence_preserves_track_drag() {
     let (geometry, _) = fixture.scene(&Theme::light(), style);
     assert!(geometry.label.is_none());
     let body = geometry.body.unwrap();
-    let down = fixture.pointer(
-        PointerEventKind::Down,
-        body.x + body.width * 0.25,
-        body.y + body.height * 0.5,
-        false,
-    );
+    let down = fixture.pointer(PointerEventKind::Down, body.x + body.width * 0.25, body.y + body.height * 0.5, false);
     assert!(down.handled);
     assert_eq!(down.pointer, Some(PointerButton::Primary));
     let initial = fixture.value();
-    let moved = fixture.pointer(
-        PointerEventKind::Move,
-        body.x + body.width * 0.75,
-        body.y + body.height * 0.5,
-        true,
-    );
+    let moved = fixture.pointer(PointerEventKind::Move, body.x + body.width * 0.75, body.y + body.height * 0.5, true);
     assert!(moved.handled);
     assert!(initial > 0.0 && fixture.value() > initial && fixture.value() < 100.0);
 }
@@ -510,29 +408,16 @@ fn radial_pointer_mapping_uses_the_painted_dial_origin() {
             let x = dial.x + dial.width * 0.5;
             let y = dial.y + dial.height * 0.5;
             let radius = dial.width * 0.35;
-            let positions = [
-                (x, y - radius, 0.0),
-                (x + radius, y, 25.0),
-                (x, y + radius, 50.0),
-                (x - radius, y, 75.0),
-            ];
+            let positions = [(x, y - radius, 0.0), (x + radius, y, 25.0), (x, y + radius, 50.0), (x - radius, y, 75.0)];
             for (index, (px, py, expected)) in positions.into_iter().enumerate() {
-                let kind = if index == 0 {
-                    PointerEventKind::Down
-                } else {
-                    PointerEventKind::Move
-                };
+                let kind = if index == 0 { PointerEventKind::Down } else { PointerEventKind::Move };
                 let requests = fixture.pointer(kind, px, py, index != 0);
                 assert!(requests.handled);
                 assert!(!requests.keyboard);
                 if index == 0 {
                     assert_eq!(requests.pointer, Some(PointerButton::Primary));
                 }
-                assert!(
-                    (fixture.value() - expected).abs() < 0.001,
-                    "{side:?}: painted point ({px}, {py}) mapped to {}, expected {expected}",
-                    fixture.value()
-                );
+                assert!((fixture.value() - expected).abs() < 0.001, "{side:?}: painted point ({px}, {py}) mapped to {}, expected {expected}", fixture.value());
             }
         }
     }
@@ -555,7 +440,7 @@ fn radial_value_field_hit_region_enters_the_existing_editor() {
             assert!(fixture.pointer(PointerEventKind::Up, x, y, false).handled);
             let text = fixture.event(
                 Event::Text(TextInputEvent {
-                    text: "73".into(),
+                    text:      "73".into(),
                     modifiers: modifiers(),
                 }),
                 false,
@@ -568,10 +453,10 @@ fn radial_value_field_hit_region_enters_the_existing_editor() {
                     key_code: KeyCode::Enter,
 
                     physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-                    is_down: true,
-                    is_repeat: false,
-                    modifiers: modifiers(),
-                    text: None,
+                    is_down:      true,
+                    is_repeat:    false,
+                    modifiers:    modifiers(),
+                    text:         None,
                 }),
                 false,
                 KeyboardAuthorityMode::Capture,
@@ -594,17 +479,8 @@ fn slider_label_edges_keep_logical_hits_when_the_track_origin_is_snapped() {
             let mut fixture = Fixture::new(style, ValueFieldSide::Left, true, true);
             let (geometry, _) = fixture.scene(&Theme::light(), style);
             let label = geometry.label.unwrap();
-            let x = if edge > 0.0 {
-                label.x + edge
-            } else {
-                label.right() + edge
-            };
-            let down = fixture.pointer(
-                PointerEventKind::Down,
-                x,
-                label.y + label.height * 0.5,
-                false,
-            );
+            let x = if edge > 0.0 { label.x + edge } else { label.right() + edge };
+            let down = fixture.pointer(PointerEventKind::Down, x, label.y + label.height * 0.5, false);
             assert!(down.handled);
             assert_eq!(down.pointer, None, "{style:?}: label edge starts a drag");
             assert!(!down.keyboard);
@@ -635,18 +511,9 @@ fn slider_track_thumb_centers_map_to_exact_endpoints_with_cue_clearance() {
             } else {
                 assert!((thumb.right() - track.right()).abs() < 0.001);
             }
-            let down = fixture.pointer(
-                PointerEventKind::Down,
-                thumb.x + thumb.width * 0.5,
-                thumb.y + thumb.height * 0.5,
-                false,
-            );
+            let down = fixture.pointer(PointerEventKind::Down, thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5, false);
             assert!(down.handled && down.pointer == Some(PointerButton::Primary));
-            assert_eq!(
-                fixture.value(),
-                value,
-                "{side:?}: endpoint moved on its thumb"
-            );
+            assert_eq!(fixture.value(), value, "{side:?}: endpoint moved on its thumb");
         }
     }
 }
@@ -669,30 +536,17 @@ fn radial_left_without_value_field_preserves_the_right_origin() {
 #[test]
 fn track_bar_pill_value_field_side_preserves_geometry_and_pointer_mapping() {
     for theme in [Theme::light(), Theme::dark()] {
-        for style in [
-            TrackDisplayStyle::Track,
-            TrackDisplayStyle::Bar,
-            TrackDisplayStyle::Pill,
-        ] {
+        for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Bar, TrackDisplayStyle::Pill] {
             for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
                 let mut fixture = Fixture::new(style, side, true, true);
                 let (geometry, bounds) = fixture.scene(&theme, style);
                 assert_placement(&geometry, bounds, side, theme.geometry.slider.label_gap);
                 let body = geometry.body.unwrap();
-                let requests = fixture.pointer(
-                    PointerEventKind::Down,
-                    body.x + body.width * 0.5,
-                    body.y + body.height * 0.5,
-                    false,
-                );
+                let requests = fixture.pointer(PointerEventKind::Down, body.x + body.width * 0.5, body.y + body.height * 0.5, false);
                 assert!(requests.handled && !requests.keyboard);
                 assert_eq!(requests.pointer, Some(PointerButton::Primary));
                 // The scene body is pixel-snapped; input retains logical geometry.
-                assert!(
-                    (fixture.value() - 50.0).abs() <= 100.0 / body.width,
-                    "{style:?}/{side:?}: midpoint mapped to {}",
-                    fixture.value()
-                );
+                assert!((fixture.value() - 50.0).abs() <= 100.0 / body.width, "{style:?}/{side:?}: midpoint mapped to {}", fixture.value());
             }
         }
     }
@@ -702,12 +556,7 @@ fn track_bar_pill_value_field_side_preserves_geometry_and_pointer_mapping() {
 fn slider_explicit_width_propagates_through_stretched_tooltip_and_resize() {
     let theme = Theme::light();
     let style = TrackDisplayStyle::Track;
-    let make = || {
-        Slider::new(0.0, 100.0)
-            .with_value(42.0)
-            .with_label("Alpha")
-            .with_value_display()
-    };
+    let make = || Slider::new(0.0, 100.0).with_value(42.0).with_label("Alpha").with_value_display();
     let loose = Constraints::new(0.0, 384.0, 0.0, f32::INFINITY);
     let mut direct = Fixture::from_widget(Box::new(make()), None);
     let (_, natural) = direct.scene_with_constraints(&theme, style, loose);
@@ -718,16 +567,9 @@ fn slider_explicit_width_propagates_through_stretched_tooltip_and_resize() {
 
     let changes = Rc::new(Cell::new(0));
     let observed = changes.clone();
-    let mut hosted = Fixture::from_widget(
-        Box::new(make().on_value_changed(move |_| observed.set(observed.get() + 1))),
-        Some(Alignment::Stretch),
-    );
+    let mut hosted = Fixture::from_widget(Box::new(make().on_value_changed(move |_| observed.set(observed.get() + 1))), Some(Alignment::Stretch));
     let (before, bounds) = hosted.scene_with_constraints(&theme, style, loose);
-    let (direct_geometry, direct_bounds) = direct.scene_with_constraints(
-        &theme,
-        style,
-        Constraints::new(384.0, 384.0, 0.0, f32::INFINITY),
-    );
+    let (direct_geometry, direct_bounds) = direct.scene_with_constraints(&theme, style, Constraints::new(384.0, 384.0, 0.0, f32::INFINITY));
     assert_eq!(bounds.width, loose.max_width);
     assert_eq!(direct_bounds, bounds);
     assert_eq!(direct_geometry.body, before.body);
@@ -735,22 +577,13 @@ fn slider_explicit_width_propagates_through_stretched_tooltip_and_resize() {
     let (after, resized) = hosted.scene_with_constraints(&theme, style, wider);
     assert_eq!(resized.width, wider.max_width);
     assert_eq!(resized.height, bounds.height);
-    assert!(
-        (after.body.unwrap().width - before.body.unwrap().width - (resized.width - bounds.width))
-            .abs()
-            <= 1.0
-    );
+    assert!((after.body.unwrap().width - before.body.unwrap().width - (resized.width - bounds.width)).abs() <= 1.0);
     assert_eq!(after.field.unwrap().width, before.field.unwrap().width);
     assert_eq!(after.label.unwrap().width, before.label.unwrap().width);
     assert!((after.field.unwrap().right() - resized.right()).abs() <= 1.0);
     assert_eq!(changes.get(), 0, "allocation must not emit a value");
     let body = after.body.unwrap();
-    let down = hosted.pointer(
-        PointerEventKind::Down,
-        body.x + body.width * 0.5,
-        body.y + body.height * 0.5,
-        false,
-    );
+    let down = hosted.pointer(PointerEventKind::Down, body.x + body.width * 0.5, body.y + body.height * 0.5, false);
     assert_eq!(down.pointer, Some(PointerButton::Primary));
     assert!((hosted.value() - 50.0).abs() <= 100.0 / body.width);
     assert_eq!(changes.get(), 1);
@@ -760,34 +593,15 @@ fn slider_explicit_width_propagates_through_stretched_tooltip_and_resize() {
 fn range_slider_allocated_track_matches_both_pointer_handles() {
     let theme = Theme::light();
     for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Bar] {
-        let make = || {
-            RangeSlider::new(0.0, 100.0, 0.0, 100.0)
-                .with_label("Alpha")
-                .with_display_style(style)
-        };
+        let make = || RangeSlider::new(0.0, 100.0, 0.0, 100.0).with_label("Alpha").with_display_style(style);
         let mut direct = Fixture::from_widget(Box::new(make()), None);
-        let (_, natural) = direct.scene_with_constraints(
-            &theme,
-            style,
-            Constraints::new(0.0, 384.0, 0.0, f32::INFINITY),
-        );
+        let (_, natural) = direct.scene_with_constraints(&theme, style, Constraints::new(0.0, 384.0, 0.0, f32::INFINITY));
         assert!(natural.width < 384.0);
         let changes = Rc::new(Cell::new(0));
         let observed = changes.clone();
-        let mut fixture = Fixture::from_widget(
-            Box::new(make().on_change(move |_| observed.set(observed.get() + 1))),
-            Some(Alignment::Stretch),
-        );
-        let (before, _) = fixture.scene_with_constraints(
-            &theme,
-            style,
-            Constraints::new(0.0, 384.0, 0.0, f32::INFINITY),
-        );
-        let (mut after, bounds) = fixture.scene_with_constraints(
-            &theme,
-            style,
-            Constraints::new(0.0, 512.0, 0.0, f32::INFINITY),
-        );
+        let mut fixture = Fixture::from_widget(Box::new(make().on_change(move |_| observed.set(observed.get() + 1))), Some(Alignment::Stretch));
+        let (before, _) = fixture.scene_with_constraints(&theme, style, Constraints::new(0.0, 384.0, 0.0, f32::INFINITY));
+        let (mut after, bounds) = fixture.scene_with_constraints(&theme, style, Constraints::new(0.0, 512.0, 0.0, f32::INFINITY));
         assert_eq!(bounds.width, 512.0);
         let body = after.body.unwrap();
         assert!((body.width - before.body.unwrap().width - 128.0).abs() <= 1.0);
@@ -795,12 +609,7 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
         assert_eq!(fixture.values(), (0.0, Some(100.0)));
         assert_eq!(changes.get(), 0);
         let label = after.label.unwrap();
-        let label_down = fixture.pointer(
-            PointerEventKind::Down,
-            label.x + label.width * 0.5,
-            label.y + label.height * 0.5,
-            false,
-        );
+        let label_down = fixture.pointer(PointerEventKind::Down, label.x + label.width * 0.5, label.y + label.height * 0.5, false);
         assert_eq!(label_down.pointer, None);
         assert_eq!(changes.get(), 0);
         after.handles.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -834,50 +643,27 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
         assert_eq!(fixture.values().0, 0.0);
         assert!((fixture.values().1.unwrap() - 50.0).abs() < 0.001);
         fixture.pointer(PointerEventKind::Down, low_x, y, false);
-        fixture.pointer(
-            PointerEventKind::Move,
-            axis_left + axis_width * 0.25,
-            y,
-            true,
-        );
+        fixture.pointer(PointerEventKind::Move, axis_left + axis_width * 0.25, y, true);
         assert!((fixture.values().0 - 25.0).abs() < 0.001);
         assert!((fixture.values().1.unwrap() - 50.0).abs() < 0.001);
         assert_eq!(changes.get(), 2);
         let current = fixture.values();
-        fixture.scene_with_constraints(
-            &theme,
-            style,
-            Constraints::new(0.0, label.width, 0.0, f32::INFINITY),
-        );
+        fixture.scene_with_constraints(&theme, style, Constraints::new(0.0, label.width, 0.0, f32::INFINITY));
         let collapsed = fixture.pointer(PointerEventKind::Move, 0.0, y, true);
         assert!(!collapsed.handled);
         fixture.pointer(PointerEventKind::Up, 0.0, y, true);
         let down = fixture.pointer(PointerEventKind::Down, 0.0, y, false);
         assert_eq!(down.pointer, None);
         assert_eq!(fixture.values(), current);
-        assert_eq!(
-            changes.get(),
-            2,
-            "collapsed track must not manufacture a value"
-        );
-        let (restored, _) = fixture.scene_with_constraints(
-            &theme,
-            style,
-            Constraints::new(0.0, 512.0, 0.0, f32::INFINITY),
-        );
+        assert_eq!(changes.get(), 2, "collapsed track must not manufacture a value");
+        let (restored, _) = fixture.scene_with_constraints(&theme, style, Constraints::new(0.0, 512.0, 0.0, f32::INFINITY));
         assert_eq!(restored.body.unwrap().width, body.width);
         assert_eq!(fixture.values(), current);
     }
 
     let changes = Rc::new(Cell::new(0));
     let observed = changes.clone();
-    let mut fixture = Fixture::from_widget(
-        Box::new(
-            RangeSlider::new(0.0, 100.0, 25.0, 75.0)
-                .on_change(move |_| observed.set(observed.get() + 1)),
-        ),
-        None,
-    );
+    let mut fixture = Fixture::from_widget(Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).on_change(move |_| observed.set(observed.get() + 1))), None);
     let style = TrackDisplayStyle::Track;
     let full = Constraints::new(384.0, 384.0, 0.0, f32::INFINITY);
     let diameter = theme.geometry.slider.thumb_diameter;
@@ -892,11 +678,7 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
         let down = fixture.pointer(PointerEventKind::Down, x, y, false);
         assert_eq!(down.pointer, Some(PointerButton::Primary));
         assert_eq!(fixture.values(), (25.0, Some(75.0)));
-        let (collapsed, collapsed_bounds) = fixture.scene_with_constraints(
-            &theme,
-            style,
-            Constraints::new(diameter, diameter, 0.0, f32::INFINITY),
-        );
+        let (collapsed, collapsed_bounds) = fixture.scene_with_constraints(&theme, style, Constraints::new(diameter, diameter, 0.0, f32::INFINITY));
         assert_eq!(collapsed_bounds.width, diameter);
         let thumb = collapsed.handles[0];
         let center = thumb.x + thumb.width * 0.5;
@@ -904,30 +686,20 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
         assert!(!moved.handled);
         assert_eq!(fixture.values(), (25.0, Some(75.0)));
         assert_eq!(changes.get(), 0, "no travel must not emit a value");
-        assert!(
-            fixture
-                .pointer(PointerEventKind::Up, center, y, true)
-                .handled
-        );
+        assert!(fixture.pointer(PointerEventKind::Up, center, y, true).handled);
         let down = fixture.pointer(PointerEventKind::Down, center, y, false);
         assert!(!down.handled);
         assert_eq!(down.pointer, None);
         fixture.scene_with_constraints(&theme, style, full);
         assert_eq!(fixture.values(), (25.0, Some(75.0)));
         assert_eq!(changes.get(), 0);
-        assert!(
-            !fixture.pointer(PointerEventKind::Move, x, y, false).handled,
-            "Up must retire the old drag"
-        );
+        assert!(!fixture.pointer(PointerEventKind::Move, x, y, false).handled, "Up must retire the old drag");
         assert_eq!(fixture.values(), (25.0, Some(75.0)));
         assert_eq!(changes.get(), 0);
     }
 
     let style = TrackDisplayStyle::Bar;
-    let mut bar = Fixture::from_widget(
-        Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_display_style(style)),
-        None,
-    );
+    let mut bar = Fixture::from_widget(Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_display_style(style)), None);
     let (geometry, _) = bar.scene_with_constraints(&theme, style, full);
     let body = geometry.body.unwrap();
     let center = body.center();
@@ -944,8 +716,10 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
 // input before Paint; the older fixture covers only individual allocations.
 #[test]
 fn slider_alignment_owned_parts_are_current_before_paint() {
-    use crate::core::app::{RetainedSceneTestHarness, layout_tree};
-    use crate::widgets::ControlAlignmentGroup;
+    use crate::{
+        core::app::{RetainedSceneTestHarness, layout_tree},
+        widgets::ControlAlignmentGroup,
+    };
     let theme = Theme::light();
     let changes = Rc::new(Cell::new(0));
     let mut tree = WidgetTree::new();
@@ -976,12 +750,7 @@ fn slider_alignment_owned_parts_are_current_before_paint() {
         None,
         1,
     );
-    let range = tree.add_child(
-        root,
-        Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("Range")),
-        None,
-        2,
-    );
+    let range = tree.add_child(root, Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("Range")), None, 2);
     for row in [host, second, range] {
         tree.set_control_alignment_member(row, true);
     }
@@ -994,62 +763,36 @@ fn slider_alignment_owned_parts_are_current_before_paint() {
     let layout_only = |fixture: &mut Fixture, constraints| {
         test_begin_frame_layout_tracking();
         let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
-        layout_tree(
-            &mut fixture.tree,
-            root,
-            constraints,
-            &theme,
-            &mut fixture.text_engine,
-            None,
-        );
+        layout_tree(&mut fixture.tree, root, constraints, &theme, &mut fixture.text_engine, None);
     };
     let constraints = Constraints::new(420.0, 420.0, 0.0, f32::INFINITY);
     layout_only(&mut fixture, constraints);
     // Numeric entry works on the first input even though no Paint has populated legacy caches.
     let right_x = 419.0;
-    let entry = fixture.pointer(
-        PointerEventKind::Down,
-        right_x,
-        theme.geometry.text_field.height * 0.5,
-        false,
-    );
+    let entry = fixture.pointer(PointerEventKind::Down, right_x, theme.geometry.text_field.height * 0.5, false);
     assert!(entry.keyboard && entry.handled);
     assert_eq!(fixture.value(), 42.0);
     fixture.event(
         Event::Key(KeyEvent {
-            key_code: KeyCode::Escape,
+            key_code:     KeyCode::Escape,
             physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-            is_down: true,
-            is_repeat: false,
-            modifiers: modifiers(),
-            text: None,
+            is_down:      true,
+            is_repeat:    false,
+            modifiers:    modifiers(),
+            text:         None,
         }),
         false,
         KeyboardAuthorityMode::Capture,
     );
     let mut harness = RetainedSceneTestHarness::new();
-    harness.frame(
-        &mut fixture.tree,
-        root,
-        constraints,
-        &theme,
-        &mut fixture.text_engine,
-        &IconRegistry::new(&[]),
-    );
+    harness.frame(&mut fixture.tree, root, constraints, &theme, &mut fixture.text_engine, &IconRegistry::new(&[]));
     let mut bodies = Vec::new();
     for control in [first, second, range] {
         let owner = fixture.tree.widget_id_for_node(control).unwrap();
         let fragment = harness.local_fragment(owner).unwrap();
         let bounds = fixture.tree.get_absolute_paint_rect(control).unwrap();
         let mut geometry = Geometry::default();
-        collect_geometry(
-            &fragment,
-            &mut geometry,
-            TrackDisplayStyle::Track,
-            bounds,
-            theme.colors.surfaces.content.into(),
-            &mut fixture.text_engine,
-        );
+        collect_geometry(&fragment, &mut geometry, TrackDisplayStyle::Track, bounds, theme.colors.surfaces.content.into(), &mut fixture.text_engine);
         if control == range {
             // BorderStyle emits the outer border and its inset fill; compare the
             // visible envelope, not the last (inner) fill observed by the legacy helper.
@@ -1059,14 +802,7 @@ fn slider_alignment_owned_parts_are_current_before_paint() {
                     SceneNode::RoundedRect(r) if r.z_index == 2 => Some(r.rect),
                     _ => None,
                 })
-                .reduce(|a, b| {
-                    RectF::new(
-                        a.x.min(b.x),
-                        a.y.min(b.y),
-                        a.right().max(b.right()) - a.x.min(b.x),
-                        a.bottom().max(b.bottom()) - a.y.min(b.y),
-                    )
-                });
+                .reduce(|a, b| RectF::new(a.x.min(b.x), a.y.min(b.y), a.right().max(b.right()) - a.x.min(b.x), a.bottom().max(b.bottom()) - a.y.min(b.y)));
         }
         bodies.push(geometry.body.unwrap());
     }
@@ -1079,71 +815,38 @@ fn slider_alignment_owned_parts_are_current_before_paint() {
     let wider = Constraints::new(560.0, 560.0, 0.0, f32::INFINITY);
     fixture.tree.mark_layout_dirty(root);
     layout_only(&mut fixture, wider);
-    let midpoint =
-        (bodies[0].x + bodies[0].right() + wider.min_width - constraints.min_width) * 0.5;
+    let midpoint = (bodies[0].x + bodies[0].right() + wider.min_width - constraints.min_width) * 0.5;
     fixture.control = range;
     let range_end = bodies[0].right() + wider.min_width - constraints.min_width - 1.0;
     assert_eq!(
         fixture
-            .pointer(
-                PointerEventKind::Down,
-                range_end,
-                theme.geometry.slider.thumb_diameter * 0.5,
-                false
-            )
+            .pointer(PointerEventKind::Down, range_end, theme.geometry.slider.thumb_diameter * 0.5, false)
             .pointer,
         Some(PointerButton::Primary)
     );
     assert_eq!(fixture.values(), (25.0, Some(100.0)));
     fixture.pointer(PointerEventKind::Up, range_end, 0.0, true);
     fixture.control = first;
-    let down = fixture.pointer(
-        PointerEventKind::Down,
-        midpoint,
-        theme.geometry.text_field.height * 0.5,
-        false,
-    );
+    let down = fixture.pointer(PointerEventKind::Down, midpoint, theme.geometry.text_field.height * 0.5, false);
     assert_eq!(down.pointer, Some(PointerButton::Primary));
-    assert!(
-        (fixture.value() - 50.0).abs()
-            <= 100.0 / (bodies[0].width + wider.min_width - constraints.min_width)
-    );
+    assert!((fixture.value() - 50.0).abs() <= 100.0 / (bodies[0].width + wider.min_width - constraints.min_width));
     fixture.pointer(PointerEventKind::Up, midpoint, 0.0, true);
     let value = fixture.value();
     let emissions = changes.get();
     // Collapse with a live gesture, then retire it through Up without fabricating a value.
-    fixture.pointer(
-        PointerEventKind::Down,
-        midpoint,
-        theme.geometry.text_field.height * 0.5,
-        false,
-    );
+    fixture.pointer(PointerEventKind::Down, midpoint, theme.geometry.text_field.height * 0.5, false);
     assert_eq!(fixture.value(), value);
-    let no_travel_width =
-        constraints.min_width - bodies[0].width + theme.geometry.slider.thumb_diameter * 0.5;
-    layout_only(
-        &mut fixture,
-        Constraints::tight(Size::new(no_travel_width, 1.0)),
-    );
+    let no_travel_width = constraints.min_width - bodies[0].width + theme.geometry.slider.thumb_diameter * 0.5;
+    layout_only(&mut fixture, Constraints::tight(Size::new(no_travel_width, 1.0)));
     fixture.pointer(PointerEventKind::Move, 0.0, 0.0, true);
     assert_eq!(fixture.value(), value);
     fixture.pointer(PointerEventKind::Up, 0.0, 0.0, true);
-    assert_eq!(
-        fixture
-            .pointer(PointerEventKind::Down, 0.0, 0.0, false)
-            .pointer,
-        None
-    );
+    assert_eq!(fixture.pointer(PointerEventKind::Down, 0.0, 0.0, false).pointer, None);
     assert_eq!(changes.get(), emissions);
     layout_only(&mut fixture, Constraints::tight(Size::new(1.0, 1.0)));
     // The second row has logical content outside the allocated height, but tree routing clips it.
     let second_bounds = fixture.tree.get_absolute_paint_rect(second).unwrap();
-    assert!(
-        fixture
-            .tree
-            .hit_test(0.5, second_bounds.y + second_bounds.height * 0.5)
-            .is_none()
-    );
+    assert!(fixture.tree.hit_test(0.5, second_bounds.y + second_bounds.height * 0.5).is_none());
     let content = fixture.tree.get_content_size(root).unwrap();
     assert!(content.width > 1.0 && content.height > 1.0);
     layout_only(&mut fixture, wider);
@@ -1155,30 +858,14 @@ fn slider_alignment_owned_parts_are_current_before_paint() {
 // refresh affected rows while an independent group and settled frames reuse.
 #[test]
 fn slider_alignment_local_dependencies_preserve_retained_peers() {
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::widgets::ControlAlignmentGroup;
+    use crate::{core::app::RetainedSceneTestHarness, widgets::ControlAlignmentGroup};
     let theme = Theme::light();
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(ControlAlignmentGroup::column()), None, 0);
     let independent = tree.add_child(root, Box::new(ControlAlignmentGroup::column()), None, 0);
-    let peer = tree.add_child(
-        independent,
-        Box::new(Slider::new(0.0, 100.0).with_label("Independent")),
-        None,
-        0,
-    );
-    let a = tree.add_child(
-        root,
-        Box::new(Slider::new(0.0, 100.0).with_label("Alpha").with_value(42.0)),
-        None,
-        1,
-    );
-    let longest = tree.add_child(
-        root,
-        Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("The longest local label")),
-        None,
-        2,
-    );
+    let peer = tree.add_child(independent, Box::new(Slider::new(0.0, 100.0).with_label("Independent")), None, 0);
+    let a = tree.add_child(root, Box::new(Slider::new(0.0, 100.0).with_label("Alpha").with_value(42.0)), None, 1);
+    let longest = tree.add_child(root, Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("The longest local label")), None, 2);
     for member in [a, longest, peer] {
         tree.set_control_alignment_member(member, true);
     }
@@ -1186,14 +873,10 @@ fn slider_alignment_local_dependencies_preserve_retained_peers() {
     let icons = IconRegistry::new(&[]);
     let constraints = Constraints::new(480.0, 480.0, 0.0, f32::INFINITY);
     let mut harness = RetainedSceneTestHarness::new();
-    let body = |harness: &RetainedSceneTestHarness,
-                tree: &WidgetTree,
-                text: &mut FontManagerTextEngine| {
+    let body = |harness: &RetainedSceneTestHarness, tree: &WidgetTree, text: &mut FontManagerTextEngine| {
         let mut geometry = Geometry::default();
         collect_geometry(
-            &harness
-                .local_fragment(tree.widget_id_for_node(a).unwrap())
-                .unwrap(),
+            &harness.local_fragment(tree.widget_id_for_node(a).unwrap()).unwrap(),
             &mut geometry,
             TrackDisplayStyle::Track,
             tree.get_absolute_paint_rect(a).unwrap(),
@@ -1208,24 +891,14 @@ fn slider_alignment_local_dependencies_preserve_retained_peers() {
     let old = harness.local_fragment(owner).unwrap();
     let old_peer = harness.local_fragment(peer_owner).unwrap();
     let before = body(&harness, &tree, &mut text);
-    tree.replace_widget_only(
-        longest,
-        Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("Still widest")),
-    );
+    tree.replace_widget_only(longest, Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("Still widest")));
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     let updated = harness.local_fragment(owner).unwrap();
     assert!(body(&harness, &tree, &mut text).right() > before.right());
     assert!(!std::sync::Arc::ptr_eq(&old, &updated));
-    assert!(std::sync::Arc::ptr_eq(
-        &old_peer,
-        &harness.local_fragment(peer_owner).unwrap()
-    ));
+    assert!(std::sync::Arc::ptr_eq(&old_peer, &harness.local_fragment(peer_owner).unwrap()));
     tree.set_control_alignment_member(a, true);
-    assert!(
-        !harness
-            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
-            .scene_built
-    );
+    assert!(!harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons).scene_built);
     let before_removal = body(&harness, &tree, &mut text);
     tree.remove_node(longest);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
@@ -1237,21 +910,11 @@ fn slider_alignment_local_dependencies_preserve_retained_peers() {
     tree.set_control_alignment_member(a, false);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert!(body(&harness, &tree, &mut text).x > aligned.x);
-    tree.replace_widget_only(
-        a,
-        Box::new(
-            Slider::new(0.0, 100.0)
-                .with_label("Changed label and metrics")
-                .with_value(42.0),
-        ),
-    );
+    tree.replace_widget_only(a, Box::new(Slider::new(0.0, 100.0).with_label("Changed label and metrics").with_value(42.0)));
     tree.set_control_alignment_member(a, true);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(body(&harness, &tree, &mut text).x, aligned.x);
-    assert!(std::sync::Arc::ptr_eq(
-        &current_peer,
-        &harness.local_fragment(peer_owner).unwrap()
-    ));
+    assert!(std::sync::Arc::ptr_eq(&current_peer, &harness.local_fragment(peer_owner).unwrap()));
     let before_font = body(&harness, &tree, &mut text);
     let mut larger = theme.clone();
     larger.typography.font_size *= 1.5;
@@ -1260,29 +923,11 @@ fn slider_alignment_local_dependencies_preserve_retained_peers() {
     }
     harness.frame(&mut tree, root, constraints, &larger, &mut text, &icons);
     assert!(body(&harness, &tree, &mut text).width < before_font.width);
-    assert_eq!(
-        tree.node(a)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<Slider>()
-            .unwrap()
-            .value(),
-        42.0
-    );
-    assert!(
-        !harness
-            .frame(&mut tree, root, constraints, &larger, &mut text, &icons)
-            .scene_built
-    );
+    assert_eq!(tree.node(a).unwrap().widget.as_any().downcast_ref::<Slider>().unwrap().value(), 42.0);
+    assert!(!harness.frame(&mut tree, root, constraints, &larger, &mut text, &icons).scene_built);
     // Insertion into a settled root must reach Layout even for a fresh dirty subtree.
     let added_group = tree.add_child(root, Box::new(ControlAlignmentGroup::column()), None, 3);
-    let added = tree.add_child(
-        added_group,
-        Box::new(Slider::new(0.0, 100.0).with_label("New local group")),
-        None,
-        0,
-    );
+    let added = tree.add_child(added_group, Box::new(Slider::new(0.0, 100.0).with_label("New local group")), None, 0);
     tree.set_control_alignment_member(added, true);
     harness.frame(&mut tree, root, constraints, &larger, &mut text, &icons);
     assert!(tree.get_rect(added).unwrap().height > 0.0);
@@ -1292,17 +937,19 @@ fn slider_alignment_local_dependencies_preserve_retained_peers() {
 // input; slider-only proofs cannot detect a caption host rebasing input incorrectly.
 #[test]
 fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
-    use crate::core::app::{RetainedSceneTestHarness, layout_tree};
-    use crate::core::event::{
-        CursorIcon, FusedInputEvent, InteractionDomainState, PointerButtonsState, PointerDevice,
-        ScrollSource,
+    use crate::{
+        core::{
+            app::{RetainedSceneTestHarness, layout_tree},
+            event::{CursorIcon, FusedInputEvent, InteractionDomainState, PointerButtonsState, PointerDevice, ScrollSource},
+            event_router::EventRouter,
+        },
+        runtime::binding_registry::BindingRegistry,
+        widgets::{
+            ComboBox, ControlAlignmentGroup, ControlCaption,
+            text_field::TextField,
+            text_widget_test_harness::{TextWidgetTestHarness, TextWidgetTestHarnessRead},
+        },
     };
-    use crate::core::event_router::EventRouter;
-    use crate::runtime::binding_registry::BindingRegistry;
-    use crate::widgets::text_widget_test_harness::{
-        TextWidgetTestHarness, TextWidgetTestHarnessRead,
-    };
-    use crate::widgets::{ComboBox, ControlAlignmentGroup, ControlCaption, text_field::TextField};
     use std::time::Instant;
 
     let theme = Theme::light();
@@ -1335,14 +982,7 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     editor.set_on_cancel(move || calls.set(calls.get() + 1));
     let field = tree.add_child(caption, Box::new(editor), None, 0);
     let combo_row = tree.add_child(root, Box::new(ControlCaption::new("Target fleet")), None, 2);
-    let combo = tree.add_child(
-        combo_row,
-        Box::new(ComboBox::simple(
-            (0..20).map(|i| format!("Fleet {i}")).collect(),
-        )),
-        None,
-        0,
-    );
+    let combo = tree.add_child(combo_row, Box::new(ComboBox::simple((0..20).map(|i| format!("Fleet {i}")).collect())), None, 0);
     for row in [slider, tip, combo_row] {
         tree.set_control_alignment_member(row, true);
     }
@@ -1356,17 +996,11 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     let field_rect = tree.get_absolute_paint_rect(field).unwrap();
     let combo_rect = tree.get_absolute_paint_rect(combo).unwrap();
     assert!(field_rect.x > 0.0);
-    assert_eq!(
-        (field_rect.x, field_rect.right()),
-        (combo_rect.x, combo_rect.right())
-    );
+    assert_eq!((field_rect.x, field_rect.right()), (combo_rect.x, combo_rect.right()));
     let mut router = EventRouter::new();
     let mut domains = InteractionDomainState::new();
     let mut bindings = BindingRegistry::new();
-    let mut send = |tree: &mut WidgetTree,
-                    text: &mut FontManagerTextEngine,
-                    domains: &mut InteractionDomainState,
-                    event| {
+    let mut send = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &mut InteractionDomainState, event| {
         router.route_input_event(tree, event, Some(root), text, None, domains, &mut bindings);
         router.take_requested_cursor()
     };
@@ -1394,33 +1028,18 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
         button: PointerButton::Primary,
     };
     let point = Point::new(
-        field_rect.x
-            + theme.geometry.text_field.padding_x
-            + text.measure("no", theme.typography.font_size).0,
+        field_rect.x + theme.geometry.text_field.padding_x + text.measure("no", theme.typography.font_size).0,
         field_rect.y + field_rect.height * 0.5,
     );
-    assert_eq!(
-        send(&mut tree, &mut text, &mut domains, move_to(point)),
-        Some(CursorIcon::Text)
-    );
+    assert_eq!(send(&mut tree, &mut text, &mut domains, move_to(point)), Some(CursorIcon::Text));
     for event in [down(point), up(point)] {
         send(&mut tree, &mut text, &mut domains, event);
     }
     let field_owner = tree.widget_id_for_node(field).unwrap();
     assert_eq!(domains.focus_manager.focused(), Some(field_owner));
     assert_eq!(domains.keyboard_mode, KeyboardAuthorityMode::Capture);
-    let editor = tree
-        .node(field)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<TextField>()
-        .unwrap();
-    assert_eq!(
-        editor.cursor_pos(),
-        2,
-        "first click before Paint must use child-local coordinates"
-    );
+    let editor = tree.node(field).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap();
+    assert_eq!(editor.cursor_pos(), 2, "first click before Paint must use child-local coordinates");
     assert_eq!((editor.selection().anchor, editor.selection().head), (2, 2));
     send(
         &mut tree,
@@ -1428,35 +1047,17 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
         &mut domains,
         FusedInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            text: "X".into(),
+            time:      Instant::now(),
+            text:      "X".into(),
             modifiers: modifiers(),
         },
     );
-    assert_eq!(
-        tree.node(field)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<TextField>()
-            .unwrap()
-            .text(),
-        "noXde"
-    );
+    assert_eq!(tree.node(field).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap().text(), "noXde");
     assert_eq!((changes.get(), submits.get(), cancels.get()), (1, 0, 0));
     let (cursor, selection) = {
-        let editor = tree
-            .node_mut(field)
-            .unwrap()
-            .widget
-            .as_any_mut()
-            .downcast_mut::<TextField>()
-            .unwrap();
+        let editor = tree.node_mut(field).unwrap().widget.as_any_mut().downcast_mut::<TextField>().unwrap();
         editor.set_cursor_pos_for_test(editor.text().len());
-        (
-            (editor.cursor_ref().pos, editor.cursor_ref().preferred_x),
-            (editor.selection().anchor, editor.selection().head),
-        )
+        ((editor.cursor_ref().pos, editor.cursor_ref().preferred_x), (editor.selection().anchor, editor.selection().head))
     };
     let reserved_width = constraints.max_width - field_rect.width;
     let padding_width = theme.geometry.text_field.padding_x * 2.0;
@@ -1477,44 +1078,21 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
             test_begin_frame_layout_tracking();
             {
                 let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
-                layout_tree(
-                    &mut tree,
-                    root,
-                    Constraints::new(width, width, 0.0, f32::INFINITY),
-                    &theme,
-                    &mut text,
-                    None,
-                );
+                layout_tree(&mut tree, root, Constraints::new(width, width, 0.0, f32::INFINITY), &theme, &mut text, None);
             }
             let actual = tree.get_absolute_paint_rect(field).unwrap();
             let viewport = (actual.width - padding_width).max(0.0);
-            let editor = tree
-                .node_mut(field)
-                .unwrap()
-                .widget
-                .as_any_mut()
-                .downcast_mut::<TextField>()
-                .unwrap();
+            let editor = tree.node_mut(field).unwrap().widget.as_any_mut().downcast_mut::<TextField>().unwrap();
             assert_eq!(editor.text(), "noXde");
-            assert_eq!(
-                (editor.cursor_ref().pos, editor.cursor_ref().preferred_x),
-                cursor
-            );
-            assert_eq!(
-                (editor.selection().anchor, editor.selection().head),
-                selection
-            );
+            assert_eq!((editor.cursor_ref().pos, editor.cursor_ref().preferred_x), cursor);
+            assert_eq!((editor.selection().anchor, editor.selection().head), selection);
             let scroll = editor.scroll_x_for_test();
             let cache = editor.layout_cache_mut();
             let target = cache.boundaries().last().unwrap().x_logical;
             let extent = cache.content_width();
             let caret = cache.caret_thickness();
             match stage {
-                1 => assert!(
-                    viewport >= caret
-                        && viewport < theme.typography.caret_margin * 2.0 + caret
-                        && viewport < extent
-                ),
+                1 => assert!(viewport >= caret && viewport < theme.typography.caret_margin * 2.0 + caret && viewport < extent),
                 2 => assert!(viewport > 0.0 && viewport < caret),
                 3 => assert_eq!(actual.width, 0.0),
                 _ => assert!(viewport >= extent),
@@ -1540,9 +1118,7 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     let mut geometry = Geometry::default();
     collect_geometry(
-        &harness
-            .local_fragment(tree.widget_id_for_node(slider).unwrap())
-            .unwrap(),
+        &harness.local_fragment(tree.widget_id_for_node(slider).unwrap()).unwrap(),
         &mut geometry,
         TrackDisplayStyle::Track,
         tree.get_absolute_paint_rect(slider).unwrap(),
@@ -1553,38 +1129,15 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     // Compare visible edges after the existing paint projection, not logical floats to snapped pixels.
     assert_eq!(
         (track.x, track.right()),
-        (
-            crate::core::math::snap_to_physical(field_rect.x, 1.0),
-            crate::core::math::snap_to_physical(field_rect.right(), 1.0)
-        ),
+        (crate::core::math::snap_to_physical(field_rect.x, 1.0), crate::core::math::snap_to_physical(field_rect.right(), 1.0)),
     );
-    assert_eq!(
-        tree.get_absolute_paint_rect(field).unwrap(),
-        field_rect,
-        "editing must not resize the shared body"
-    );
-    let caption_point = Point::new(
-        field_rect.right() + theme.geometry.slider.label_gap,
-        point.y,
-    );
-    assert_ne!(
-        tree.hit_test(caption_point.x, caption_point.y)
-            .map(|h| h.widget_id),
-        Some(field_owner)
-    );
-    assert_ne!(
-        send(&mut tree, &mut text, &mut domains, move_to(caption_point)),
-        Some(CursorIcon::Text)
-    );
+    assert_eq!(tree.get_absolute_paint_rect(field).unwrap(), field_rect, "editing must not resize the shared body");
+    let caption_point = Point::new(field_rect.right() + theme.geometry.slider.label_gap, point.y);
+    assert_ne!(tree.hit_test(caption_point.x, caption_point.y).map(|h| h.widget_id), Some(field_owner));
+    assert_ne!(send(&mut tree, &mut text, &mut domains, move_to(caption_point)), Some(CursorIcon::Text));
 
-    let combo_point = Point::new(
-        combo_rect.x + theme.geometry.text_field.padding_x,
-        combo_rect.y + combo_rect.height * 0.5,
-    );
-    assert_eq!(
-        send(&mut tree, &mut text, &mut domains, move_to(combo_point)),
-        Some(CursorIcon::Text)
-    );
+    let combo_point = Point::new(combo_rect.x + theme.geometry.text_field.padding_x, combo_rect.y + combo_rect.height * 0.5);
+    assert_eq!(send(&mut tree, &mut text, &mut domains, move_to(combo_point)), Some(CursorIcon::Text));
     for event in [down(combo_point), up(combo_point)] {
         send(&mut tree, &mut text, &mut domains, event);
     }
@@ -1596,34 +1149,17 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
         &mut domains,
         FusedInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            text: "F".into(),
+            time:      Instant::now(),
+            text:      "F".into(),
             modifiers: modifiers(),
         },
     );
-    assert_eq!(
-        tree.node(combo)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ComboBox>()
-            .unwrap()
-            .input_text(),
-        "F"
-    );
+    assert_eq!(tree.node(combo).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().input_text(), "F");
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(tree.get_absolute_paint_rect(combo).unwrap(), combo_rect);
     let popup = ComboBox::test_popup_local_rect(&tree, combo);
-    let popup_point = Point::new(
-        combo_rect.x + popup.x + popup.width * 0.5,
-        combo_rect.y + popup.y + popup.height * 0.25,
-    );
-    assert_eq!(
-        tree.hit_test(popup_point.x, popup_point.y)
-            .unwrap()
-            .widget_id,
-        combo_owner
-    );
+    let popup_point = Point::new(combo_rect.x + popup.x + popup.width * 0.5, combo_rect.y + popup.y + popup.height * 0.25);
+    assert_eq!(tree.hit_test(popup_point.x, popup_point.y).unwrap().widget_id, combo_owner);
     send(&mut tree, &mut text, &mut domains, move_to(popup_point));
     let before_scroll = tree
         .node(combo)
@@ -1641,10 +1177,10 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
         &mut domains,
         FusedInputEvent::Scroll {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos: popup_point,
-            delta: (0.0, -theme.typography.line_height),
-            source: ScrollSource::Wheel,
+            time:      Instant::now(),
+            pos:       popup_point,
+            delta:     (0.0, -theme.typography.line_height),
+            source:    ScrollSource::Wheel,
         },
     );
     send(&mut tree, &mut text, &mut domains, move_to(popup_point));
@@ -1658,10 +1194,7 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
         .test_highlighted_label()
         .unwrap()
         .to_owned();
-    assert_ne!(
-        selected, before_scroll,
-        "wheel must reach the actual popup owner"
-    );
+    assert_ne!(selected, before_scroll, "wheel must reach the actual popup owner");
     for event in [down(popup_point), up(popup_point)] {
         send(&mut tree, &mut text, &mut domains, event);
     }
@@ -1675,28 +1208,23 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
             .committed_value_string(),
         Some(selected)
     );
-    assert_eq!(
-        tree.node(slider)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<Slider>()
-            .unwrap()
-            .value(),
-        42.0
-    );
+    assert_eq!(tree.node(slider).unwrap().widget.as_any().downcast_ref::<Slider>().unwrap().value(), 42.0);
 }
 
 // Explicit composition contract: named assignments must reach real numeric entry
 // before Paint. Existing proofs exercise the default order, not these two opt-ins.
 #[test]
 fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
-    use crate::core::app::{RetainedSceneTestHarness, layout_tree};
-    use crate::core::event::{FusedInputEvent, InteractionDomainState, PhysicalKeyCode, PointerDevice};
-    use crate::core::event_router::EventRouter;
-    use crate::core::layout::ControlTrailingOrder;
-    use crate::runtime::binding_registry::BindingRegistry;
-    use crate::widgets::{ControlAlignmentGroup, slider::SliderLabelSide};
+    use crate::{
+        core::{
+            app::{RetainedSceneTestHarness, layout_tree},
+            event::{FusedInputEvent, InteractionDomainState, PhysicalKeyCode, PointerDevice},
+            event_router::EventRouter,
+            layout::ControlTrailingOrder,
+        },
+        runtime::binding_registry::BindingRegistry,
+        widgets::{ControlAlignmentGroup, slider::SliderLabelSide},
+    };
     use std::time::Instant;
     let theme = Theme::light();
     for (order, side) in [
@@ -1705,11 +1233,7 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
     ] {
         let changes = Rc::new(Cell::new(0));
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(ControlAlignmentGroup::column().with_trailing_order(order)),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(ControlAlignmentGroup::column().with_trailing_order(order)), None, 0);
         let mut rows = Vec::new();
         for (label, value) in [("Alpha", 42.0), ("Longer caption", 75.0)] {
             let count = changes.clone();
@@ -1737,21 +1261,12 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
         };
         let mut harness = RetainedSceneTestHarness::new();
         let initial = Constraints::new(480.0, 480.0, 0.0, f32::INFINITY);
-        harness.frame(
-            &mut fixture.tree,
-            root,
-            initial,
-            &theme,
-            &mut fixture.text_engine,
-            &IconRegistry::new(&[]),
-        );
+        harness.frame(&mut fixture.tree, root, initial, &theme, &mut fixture.text_engine, &IconRegistry::new(&[]));
         let mut parts = Vec::new();
         for &row in &rows {
             let mut geometry = Geometry::default();
             collect_geometry(
-                &harness
-                    .local_fragment(fixture.tree.widget_id_for_node(row).unwrap())
-                    .unwrap(),
+                &harness.local_fragment(fixture.tree.widget_id_for_node(row).unwrap()).unwrap(),
                 &mut geometry,
                 TrackDisplayStyle::Track,
                 fixture.tree.get_absolute_paint_rect(row).unwrap(),
@@ -1763,14 +1278,8 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
         let body = parts[0].body.unwrap();
         let field = parts[0].field.unwrap();
         let label = parts[0].label.unwrap();
-        assert_eq!(
-            (body.x, body.right()),
-            (parts[1].body.unwrap().x, parts[1].body.unwrap().right())
-        );
-        assert_eq!(
-            (field.x, field.right()),
-            (parts[1].field.unwrap().x, parts[1].field.unwrap().right())
-        );
+        assert_eq!((body.x, body.right()), (parts[1].body.unwrap().x, parts[1].body.unwrap().right()));
+        assert_eq!((field.x, field.right()), (parts[1].field.unwrap().x, parts[1].field.unwrap().right()));
         assert_eq!(label.x, parts[1].label.unwrap().x);
         assert!(label.width < parts[1].label.unwrap().width);
         match side {
@@ -1784,14 +1293,7 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
         test_begin_frame_layout_tracking();
         {
             let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
-            layout_tree(
-                &mut fixture.tree,
-                root,
-                wider,
-                &theme,
-                &mut fixture.text_engine,
-                None,
-            );
+            layout_tree(&mut fixture.tree, root, wider, &theme, &mut fixture.text_engine, None);
         }
         let label_point = label.center();
         let caption = fixture.pointer(PointerEventKind::Down, label_point.x, label_point.y, false);
@@ -1804,59 +1306,75 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
             assert_eq!(reserve.pointer, None);
         }
         assert_eq!(fixture.value(), 42.0);
-        let point = Point::new(
-            field.x + wider.min_width - initial.min_width + field.width * 0.9,
-            field.y + field.height * 0.5,
-        );
+        let point = Point::new(field.x + wider.min_width - initial.min_width + field.width * 0.9, field.y + field.height * 0.5);
         let owner = fixture.tree.widget_id_for_node(rows[0]).unwrap();
         let mut router = EventRouter::new();
         let mut domain = InteractionDomainState::new();
         let mut bindings = BindingRegistry::new();
         let mut route = |fixture: &mut Fixture, domain: &mut InteractionDomainState, event| {
-            router.route_input_event(
-                &mut fixture.tree, event, Some(root), &mut fixture.text_engine, None, domain, &mut bindings,
-            );
+            router.route_input_event(&mut fixture.tree, event, Some(root), &mut fixture.text_engine, None, domain, &mut bindings);
         };
         let down = || FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY, time: Instant::now(), pos: point,
-            device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pos:         point,
+            device:      PointerDevice::Mouse,
+            button:      PointerButton::Primary,
+            click_count: 1,
         };
         let up = || FusedInputEvent::PointerUp {
-            window_id: WindowId::PRIMARY, time: Instant::now(), pos: point,
-            device: PointerDevice::Mouse, button: PointerButton::Primary,
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            pos:       point,
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
         };
         route(&mut fixture, &mut domain, down());
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
-        assert!(!fixture.tree.node(rows[0]).unwrap().widget.as_any()
-            .downcast_ref::<Slider>().unwrap().state().active, "numeric entry must not start a track drag");
+        assert!(
+            !fixture
+                .tree
+                .node(rows[0])
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<Slider>()
+                .unwrap()
+                .state()
+                .active,
+            "numeric entry must not start a track drag"
+        );
         route(&mut fixture, &mut domain, up());
         assert_eq!(fixture.value(), 42.0);
         assert_eq!(changes.get(), 0);
         let text = |value: &str| FusedInputEvent::TextInput {
-            window_id: WindowId::PRIMARY, time: Instant::now(), text: value.into(), modifiers: modifiers(),
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            text:      value.into(),
+            modifiers: modifiers(),
         };
         route(&mut fixture, &mut domain, text("63.0"));
         // A second click places a caret at the end instead of reselecting the number.
         route(&mut fixture, &mut domain, down());
         route(&mut fixture, &mut domain, up());
         route(&mut fixture, &mut domain, text("0"));
-        route(&mut fixture, &mut domain, FusedInputEvent::KeyDown {
-            window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Enter,
-            physical_key: PhysicalKeyCode::Unknown, modifiers: modifiers(),
-            repeat: false, reservation: None,
-        });
-        assert_eq!(
-            fixture.value(),
-            63.0,
-            "first entry selects all and the next click preserves caret editing"
+        route(
+            &mut fixture,
+            &mut domain,
+            FusedInputEvent::KeyDown {
+                window_id:    WindowId::PRIMARY,
+                time:         Instant::now(),
+                key_code:     KeyCode::Enter,
+                physical_key: PhysicalKeyCode::Unknown,
+                modifiers:    modifiers(),
+                repeat:       false,
+                reservation:  None,
+            },
         );
+        assert_eq!(fixture.value(), 63.0, "first entry selects all and the next click preserves caret editing");
         assert_eq!(changes.get(), 1);
         fixture.control = rows[1];
-        assert_eq!(
-            fixture.value(),
-            75.0,
-            "independent peer value is not synchronized"
-        );
+        assert_eq!(fixture.value(), 75.0, "independent peer value is not synchronized");
     }
 }

@@ -32,7 +32,7 @@ use crate::core::math::RectF;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CellContentProjection {
     /// Cell identity (same as corresponding CellProjection).
-    pub cell_id: CellId,
+    pub cell_id:      CellId,
     /// Content rect — copied directly from CellProjection.rect.
     pub content_rect: RectF,
 }
@@ -43,7 +43,7 @@ pub struct CellContentProjection {
 /// No independent geometry derivation. No additional inputs.
 pub fn project_from_cell(cell: &CellProjection) -> CellContentProjection {
     CellContentProjection {
-        cell_id: cell.cell_id,
+        cell_id:      cell.cell_id,
         content_rect: cell.rect,
     }
 }

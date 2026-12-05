@@ -1,6 +1,7 @@
-use crate::core::icon::*;
-use crate::core::scene::Color;
-use crate::renderer::path::Path;
+use crate::{
+    core::{icon::*, scene::Color},
+    renderer::path::Path,
+};
 
 #[test]
 fn test_icon_id_copy_eq() {
@@ -83,19 +84,19 @@ fn test_icon_definition_path_hash() {
     let expected_hash = path.content_hash();
 
     let def = IconDefinition {
-        id: IconId(1),
-        name: "hash-test",
-        layers: vec![IconLayer {
+        id:             IconId(1),
+        name:           "hash-test",
+        layers:         vec![IconLayer {
             role: LayerRole::Base,
             path,
             fill_rule: FillRule::EvenOdd,
             skip_precision: false,
         }],
-        viewbox_width: 10.0,
+        viewbox_width:  10.0,
         viewbox_height: 10.0,
-        default_mode: IconRenderMode::Stroke,
-        role: IconRole::Status,
-        path_hash: expected_hash,
+        default_mode:   IconRenderMode::Stroke,
+        role:           IconRole::Status,
+        path_hash:      expected_hash,
     };
 
     assert_eq!(def.path_hash, def.layers[0].path.content_hash());

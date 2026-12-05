@@ -6,53 +6,57 @@
 // INV-308-0: No interaction, no events.
 // INV-308-3: No GPU pipeline overhead.
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::renderer::path::Path;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    renderer::path::Path,
+    utils::id::WidgetInternalId,
+};
 
 pub struct SparklineConfig {
     /// Widget width in logical pixels. Default: 60.0.
-    pub width: f32,
+    pub width:  f32,
     /// Widget height in logical pixels. Default: 16.0.
     pub height: f32,
     /// Fill/line color. None = use theme accent at paint time.
-    pub color: Option<Color>,
+    pub color:  Option<Color>,
     /// True = filled area below line. False = line only.
     /// Phase 1: fill mode only. Line mode in Phase 2.
-    pub fill: bool,
+    pub fill:   bool,
     /// If true, widget signals needs_animation() to drive continuous frames.
     /// Use for live/real-time data displays. Default: false.
-    pub live: bool,
+    pub live:   bool,
 }
 
 impl Default for SparklineConfig {
     fn default() -> Self {
         Self {
-            width: 60.0,
+            width:  60.0,
             height: 16.0,
-            color: None,
-            fill: true,
-            live: false,
+            color:  None,
+            fill:   true,
+            live:   false,
         }
     }
 }
 
 pub struct Sparkline {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     config: SparklineConfig,
-    data: Vec<f64>,
+    data:   Vec<f64>,
 }
 
 impl Sparkline {
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
+            id:     WidgetInternalId::new(),
             config: SparklineConfig::default(),
-            data: Vec::new(),
+            data:   Vec::new(),
         }
     }
 
@@ -87,12 +91,7 @@ impl WidgetDowncast for Sparkline {
 }
 
 impl Widget for Sparkline {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(self.config.width, self.config.height))
     }
 

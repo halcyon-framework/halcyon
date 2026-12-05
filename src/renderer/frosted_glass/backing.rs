@@ -1,10 +1,11 @@
-use super::graph::{Filter, PhysicalRole, ScratchExtent};
 use super::{
-    FrostedGlassCompileRefusal as Refusal, FrostedGlassParams, FrostedSurfacePlan,
-    RendererCompileError,
+    FrostedGlassCompileRefusal as Refusal, FrostedGlassParams, FrostedSurfacePlan, RendererCompileError,
+    graph::{Filter, PhysicalRole, ScratchExtent},
 };
-use crate::compositor::SurfaceId;
-use crate::renderer::render_graph::{AttachmentHandle, BufferHandle};
+use crate::{
+    compositor::SurfaceId,
+    renderer::render_graph::{AttachmentHandle, BufferHandle},
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -26,7 +27,7 @@ const SUBMISSION_UNCERTAIN: u8 = 7;
 /// Only the queue callback can certify submitted completion. In particular,
 /// automatic output Drop cannot certify disposal of a moved-out raw command.
 pub(crate) struct FrostUse {
-    state: Arc<AtomicU8>,
+    state:      Arc<AtomicU8>,
     additional: Vec<Arc<AtomicU8>>,
 }
 impl FrostUse {
@@ -39,46 +40,42 @@ impl FrostUse {
         }
     }
     fn begin_submission(&self) {
-        for state in self.states() { assert_eq!(
-            state.swap(SUBMISSION_UNCERTAIN, Ordering::AcqRel),
-            ENCODED,
-            "INV-385-CUSTODY: exact encoded command must be submitted once"
-        ); }
+        for state in self.states() {
+            assert_eq!(state.swap(SUBMISSION_UNCERTAIN, Ordering::AcqRel), ENCODED, "INV-385-CUSTODY: exact encoded command must be submitted once");
+        }
     }
     fn submitted(self, queue: &wgpu::Queue) {
-        for state in self.states() { assert_eq!(
-            state.swap(SUBMITTED, Ordering::AcqRel),
-            SUBMISSION_UNCERTAIN,
-            "INV-385-CUSTODY: completion belongs to the actual queue handoff"
-        ); }
+        for state in self.states() {
+            assert_eq!(state.swap(SUBMITTED, Ordering::AcqRel), SUBMISSION_UNCERTAIN, "INV-385-CUSTODY: completion belongs to the actual queue handoff");
+        }
         let states: Vec<_> = self.states().cloned().collect();
         crate::renderer::on_submitted_work_done(queue, move || {
-            for state in states { state.store(COMPLETE, Ordering::Release); }
+            for state in states {
+                state.store(COMPLETE, Ordering::Release);
+            }
         });
     }
     fn export(self) {
-        for state in self.states() { state.store(UNCONFIRMED, Ordering::Release); }
+        for state in self.states() {
+            state.store(UNCONFIRMED, Ordering::Release);
+        }
     }
 }
 
 /// HAL385 §9: the original executable and its exact use never separate while
 /// reusable custody exists. No raw borrow, replacement slot, Clone or Deref.
 pub(crate) struct EncodedTargetCommands {
-    command: Option<wgpu::CommandBuffer>,
+    command:   Option<wgpu::CommandBuffer>,
     frost_use: Option<FrostUse>,
-    origin: Option<Arc<wgpu::Queue>>,
+    origin:    Option<Arc<wgpu::Queue>>,
 }
 struct QueueHandoff {
     command: wgpu::CommandBuffer,
-    usage: Option<FrostUse>,
+    usage:   Option<FrostUse>,
 }
 impl EncodedTargetCommands {
     /// The only custody-bearing constructor consumes the actual target encoder.
-    pub(crate) fn finish(
-        encoder: wgpu::CommandEncoder,
-        frost_use: Option<FrostUse>,
-        origin: Arc<wgpu::Queue>,
-    ) -> Self {
+    pub(crate) fn finish(encoder: wgpu::CommandEncoder, frost_use: Option<FrostUse>, origin: Arc<wgpu::Queue>) -> Self {
         Self {
             command: Some(encoder.finish()),
             frost_use,
@@ -88,9 +85,9 @@ impl EncodedTargetCommands {
     /// Explicit ordinary/custom raw capability. No use can be attached later.
     pub(crate) fn unmanaged(command: wgpu::CommandBuffer) -> Self {
         Self {
-            command: Some(command),
+            command:   Some(command),
             frost_use: None,
-            origin: None,
+            origin:    None,
         }
     }
     pub(crate) fn cancel_encoding(encoder: wgpu::CommandEncoder, usage: Option<FrostUse>) {
@@ -103,24 +100,15 @@ impl EncodedTargetCommands {
         &self,
         queue: &Arc<wgpu::Queue>,
     ) -> Result<(), crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
-        if self
-            .origin
-            .as_ref()
-            .is_some_and(|origin| !Arc::ptr_eq(origin, queue))
-        {
-            return Err(
-                crate::renderer::sdf_image_generation_custody::SdfImageCustodyError::QueueMismatch,
-            );
+        if self.origin.as_ref().is_some_and(|origin| !Arc::ptr_eq(origin, queue)) {
+            return Err(crate::renderer::sdf_image_generation_custody::SdfImageCustodyError::QueueMismatch);
         }
         Ok(())
     }
     pub(in crate::renderer) fn submit(
         self,
         queue: &Arc<wgpu::Queue>,
-    ) -> Result<
-        wgpu::SubmissionIndex,
-        crate::renderer::sdf_image_generation_custody::SdfImageCustodyError,
-    > {
+    ) -> Result<wgpu::SubmissionIndex, crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
         self.validate_submission(queue)?;
         let QueueHandoff { command, usage } = self.begin_handoff();
         // Unwinding or lost callback registration can never cancel/reclaim this
@@ -132,10 +120,7 @@ impl EncodedTargetCommands {
         Ok(index)
     }
     fn begin_handoff(mut self) -> QueueHandoff {
-        let command = self
-            .command
-            .take()
-            .expect("INV-385-CUSTODY: owned original command");
+        let command = self.command.take().expect("INV-385-CUSTODY: owned original command");
         let usage = self.frost_use.take();
         if let Some(usage) = &usage {
             usage.begin_submission();
@@ -146,9 +131,7 @@ impl EncodedTargetCommands {
         if let Some(usage) = self.frost_use.take() {
             usage.export();
         }
-        self.command
-            .take()
-            .expect("INV-385-CUSTODY: owned raw export")
+        self.command.take().expect("INV-385-CUSTODY: owned raw export")
     }
 }
 impl Drop for EncodedTargetCommands {
@@ -171,138 +154,112 @@ impl Drop for FrostUse {
 
 pub(crate) struct FrostedPipelines {
     pub horizontal: wgpu::RenderPipeline,
-    pub vertical: wgpu::RenderPipeline,
-    pub replace: wgpu::RenderPipeline,
-    pub terminal: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
+    pub vertical:   wgpu::RenderPipeline,
+    pub replace:    wgpu::RenderPipeline,
+    pub terminal:   wgpu::RenderPipeline,
+    layout:         wgpu::BindGroupLayout,
 }
 impl FrostedPipelines {
-    fn group(
-        &self,
-        device: &wgpu::Device,
-        uniform: &wgpu::Buffer,
-        one: &wgpu::TextureView,
-        two: &wgpu::TextureView,
-    ) -> wgpu::BindGroup {
+    fn group(&self, device: &wgpu::Device, uniform: &wgpu::Buffer, one: &wgpu::TextureView, two: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("HAL385 declared reads"),
-            layout: &self.layout,
+            label:   Some("HAL385 declared reads"),
+            layout:  &self.layout,
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 0,
+                    binding:  0,
                     resource: uniform.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
+                    binding:  1,
                     resource: wgpu::BindingResource::TextureView(one),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 2,
+                    binding:  2,
                     resource: wgpu::BindingResource::TextureView(two),
                 },
             ],
         })
     }
-    fn new(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        globals: &wgpu::BindGroupLayout,
-    ) -> Self {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, globals: &wgpu::BindGroupLayout) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("HAL385 frozen inputs"),
+            label:   Some("HAL385 frozen inputs"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
-                    binding: 0,
+                    binding:    0,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
+                    ty:         wgpu::BindingType::Buffer {
+                        ty:                 wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<super::FrostedGlassParams>() as u64),
+                        min_binding_size:   std::num::NonZeroU64::new(std::mem::size_of::<super::FrostedGlassParams>() as u64),
                     },
-                    count: None,
+                    count:      None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 1,
+                    binding:    1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    ty:         wgpu::BindingType::Texture {
+                        sample_type:    wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                        multisampled:   false,
                     },
-                    count: None,
+                    count:      None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 2,
+                    binding:    2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    ty:         wgpu::BindingType::Texture {
+                        sample_type:    wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                        multisampled:   false,
                     },
-                    count: None,
+                    count:      None,
                 },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("HAL385 direct filter ABI"),
+            label:              Some("HAL385 direct filter ABI"),
             bind_group_layouts: &[Some(globals), Some(&layout)],
-            immediate_size: 0,
+            immediate_size:     0,
         });
         let make = |label, source: String, target| {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
+                label:  Some(label),
                 source: wgpu::ShaderSource::Wgsl(super::shader_source(&source).into()),
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
+                label:          Some(label),
+                layout:         Some(&pipeline_layout),
+                vertex:         wgpu::VertexState {
+                    module:              &shader,
+                    entry_point:         Some("vs_main"),
+                    buffers:             &[],
                     compilation_options: Default::default(),
                 },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target,
-                        blend: None,
+                fragment:       Some(wgpu::FragmentState {
+                    module:              &shader,
+                    entry_point:         Some("fs_main"),
+                    targets:             &[Some(wgpu::ColorTargetState {
+                        format:     target,
+                        blend:      None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
                 }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
+                primitive:      Default::default(),
+                depth_stencil:  None,
+                multisample:    Default::default(),
                 multiview_mask: None,
-                cache: None,
+                cache:          None,
             })
         };
-        let horizontal = make(
-            "HAL385 horizontal",
-            include_str!("../shaders/frosted_glass_horizontal.wgsl").into(),
-            wgpu::TextureFormat::Rgba16Float,
-        );
-        let vertical = make(
-            "HAL385 vertical",
-            include_str!("../shaders/frosted_glass_vertical.wgsl").into(),
-            wgpu::TextureFormat::Rgba16Float,
-        );
+        let horizontal = make("HAL385 horizontal", include_str!("../shaders/frosted_glass_horizontal.wgsl").into(), wgpu::TextureFormat::Rgba16Float);
+        let vertical = make("HAL385 vertical", include_str!("../shaders/frosted_glass_vertical.wgsl").into(), wgpu::TextureFormat::Rgba16Float);
         let replace = make(
             "HAL385 replacement",
-            format!(
-                "{}\n{}",
-                include_str!("../shaders/micrograin.wgsl"),
-                include_str!("../shaders/frosted_glass_replace.wgsl")
-            ),
+            format!("{}\n{}", include_str!("../shaders/micrograin.wgsl"), include_str!("../shaders/frosted_glass_replace.wgsl")),
             format,
         );
-        let terminal = make(
-            "HAL385 terminal",
-            include_str!("../shaders/frosted_glass_terminal.wgsl").into(),
-            format,
-        );
+        let terminal = make("HAL385 terminal", include_str!("../shaders/frosted_glass_terminal.wgsl").into(), format);
         Self {
             horizontal,
             vertical,
@@ -315,52 +272,46 @@ impl FrostedPipelines {
 /// Frozen Compile bindings, exposed only to constrained pass execution.
 pub(crate) struct FrostedPassResources {
     pub pipelines: Arc<FrostedPipelines>,
-    pub bloom: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
-    pub textures: HashMap<AttachmentHandle, wgpu::Texture>,
-    pub views: HashMap<AttachmentHandle, wgpu::TextureView>,
-    pub uniforms: HashMap<BufferHandle, wgpu::Buffer>,
-    pub groups: HashMap<BufferHandle, wgpu::BindGroup>,
+    pub bloom:     Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
+    pub textures:  HashMap<AttachmentHandle, wgpu::Texture>,
+    pub views:     HashMap<AttachmentHandle, wgpu::TextureView>,
+    pub uniforms:  HashMap<BufferHandle, wgpu::Buffer>,
+    pub groups:    HashMap<BufferHandle, wgpu::BindGroup>,
 }
 struct Backing {
-    key: Key,
-    bytes: u64,
-    state: Arc<AtomicU8>,
-    accumulator: wgpu::Texture,
-    accumulator_view: wgpu::TextureView,
-    scratch_capacity: Vec<ScratchExtent>,
-    scratch: Vec<[wgpu::Texture; 3]>,
-    scratch_views: Vec<[wgpu::TextureView; 3]>,
-    occurrence_slots: Vec<usize>,
+    key:               Key,
+    bytes:             u64,
+    state:             Arc<AtomicU8>,
+    accumulator:       wgpu::Texture,
+    accumulator_view:  wgpu::TextureView,
+    scratch_capacity:  Vec<ScratchExtent>,
+    scratch:           Vec<[wgpu::Texture; 3]>,
+    scratch_views:     Vec<[wgpu::TextureView; 3]>,
+    occurrence_slots:  Vec<usize>,
     occurrence_groups: Vec<[wgpu::BindGroup; 3]>,
-    terminal_group: wgpu::BindGroup,
-    uniforms: Vec<wgpu::Buffer>,
-    pipelines: Arc<FrostedPipelines>,
-    bloom_pipelines: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
-    bloom: Option<crate::renderer::bloom::pipelines::BloomBacking>,
-    frozen: Option<FrostedPassResources>,
+    terminal_group:    wgpu::BindGroup,
+    uniforms:          Vec<wgpu::Buffer>,
+    pipelines:         Arc<FrostedPipelines>,
+    bloom_pipelines:   Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
+    bloom:             Option<crate::renderer::bloom::pipelines::BloomBacking>,
+    frozen:            Option<FrostedPassResources>,
     // This allocation may be used only after its own error scope completes.
-    qualification: Arc<AtomicU8>,
+    qualification:     Arc<AtomicU8>,
 }
 const SCOPE_PENDING: u8 = 0;
 const SCOPE_READY: u8 = 1;
 const SCOPE_OOM: u8 = 2;
 #[derive(PartialEq, Eq)]
 struct Key {
-    size: (u32, u32),
+    size:   (u32, u32),
     format: wgpu::TextureFormat,
-    bloom: Option<([(u32, u32); 3], u64)>,
+    bloom:  Option<([(u32, u32); 3], u64)>,
 }
 
 /// Find an injective assignment over the bounded Frosted group list. When a
 /// slot is occupied, move its group along an augmenting path if possible.
 fn match_scratch_slots(required: &[ScratchExtent], capacity: &[ScratchExtent]) -> Option<Vec<usize>> {
-    fn place(
-        group: usize,
-        required: &[ScratchExtent],
-        capacity: &[ScratchExtent],
-        owners: &mut [Option<usize>],
-        visited: &mut [bool],
-    ) -> bool {
+    fn place(group: usize, required: &[ScratchExtent], capacity: &[ScratchExtent], owners: &mut [Option<usize>], visited: &mut [bool]) -> bool {
         for (slot, extent) in capacity.iter().enumerate() {
             if visited[slot] || !extent.contains(required[group]) {
                 continue;
@@ -394,11 +345,7 @@ fn match_scratch_slots(required: &[ScratchExtent], capacity: &[ScratchExtent]) -
     Some(slots)
 }
 
-fn allocation_capacity(
-    plan: &FrostedSurfacePlan,
-    dimension_limit: u32,
-    budget: u64,
-) -> (Vec<ScratchExtent>, u64) {
+fn allocation_capacity(plan: &FrostedSurfacePlan, dimension_limit: u32, budget: u64) -> (Vec<ScratchExtent>, u64) {
     let rounded = plan.scratch.iter().map(|extent| extent.rounded(dimension_limit)).collect::<Vec<_>>();
     if let Some(bytes) = plan.allocation_bytes(&rounded).filter(|&bytes| bytes <= budget) {
         (rounded, bytes)
@@ -408,43 +355,44 @@ fn allocation_capacity(
 }
 
 fn resident_charge<'a>(entries: impl Iterator<Item = &'a Backing>) -> u64 {
-    entries.map(|entry| entry.bytes).try_fold(0u64, u64::checked_add)
+    entries
+        .map(|entry| entry.bytes)
+        .try_fold(0u64, u64::checked_add)
         .expect("HAL385 resident entries were admitted within budget")
 }
 
 #[derive(Default)]
 pub(crate) struct FrostPool {
-    entries: Vec<Backing>,
-    prepared: HashMap<SurfaceId, usize>,
-    pipelines: Option<Arc<FrostedPipelines>>,
-    bloom_pipelines: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
-    pipeline_fault: Arc<std::sync::atomic::AtomicBool>,
-    retained: Vec<retained::RetainedPrefix>,
-    prepared_prefix: HashMap<SurfaceId, retained::PreparedPrefix>,
-    observations: HashMap<SurfaceId, (Arc<super::prefix::PrefixWitness>, u8)>,
+    entries:              Vec<Backing>,
+    prepared:             HashMap<SurfaceId, usize>,
+    pipelines:            Option<Arc<FrostedPipelines>>,
+    bloom_pipelines:      Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
+    pipeline_fault:       Arc<std::sync::atomic::AtomicBool>,
+    retained:             Vec<retained::RetainedPrefix>,
+    prepared_prefix:      HashMap<SurfaceId, retained::PreparedPrefix>,
+    observations:         HashMap<SurfaceId, (Arc<super::prefix::PrefixWitness>, u8)>,
     current_observations: HashMap<SurfaceId, (Arc<super::prefix::PrefixWitness>, bool)>,
-    unavailable_prefix: HashMap<SurfaceId, Arc<super::prefix::PrefixWitness>>,
-    device_lifetime: Option<crate::renderer::wgpu_renderer::DeviceLifetimeObservation>,
-    pub allocations: u64,
+    unavailable_prefix:   HashMap<SurfaceId, Arc<super::prefix::PrefixWitness>>,
+    device_lifetime:      Option<crate::renderer::wgpu_renderer::DeviceLifetimeObservation>,
+    pub allocations:      u64,
 }
 impl FrostPool {
     pub fn begin_preparation(&mut self) {
         self.cancel_prefix_preparation();
         // A superseded browser scope cannot qualify new bindings for another
         // generation. Ready entries retain the pipelines that built their groups.
-        if self.prepared.values().any(|&index|
-            self.entries[index].qualification.load(Ordering::Acquire) == SCOPE_PENDING
-        ) {
+        if self
+            .prepared
+            .values()
+            .any(|&index| self.entries[index].qualification.load(Ordering::Acquire) == SCOPE_PENDING)
+        {
             self.pipelines = None;
             self.bloom_pipelines = None;
         }
         for &index in self.prepared.values() {
-            let _ = self.entries[index].state.compare_exchange(
-                PREPARED,
-                CANCELLED,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
+            let _ = self.entries[index]
+                .state
+                .compare_exchange(PREPARED, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
         }
         self.prepared.clear();
         self.maintain();
@@ -464,7 +412,8 @@ impl FrostPool {
         }
     }
     pub fn resident_bytes(&self) -> u64 {
-        resident_charge(self.entries.iter()).checked_add(self.prefix_resident_bytes())
+        resident_charge(self.entries.iter())
+            .checked_add(self.prefix_resident_bytes())
             .expect("HAL385 retained storage is admitted within resident budget")
     }
     #[cfg(test)]
@@ -480,28 +429,25 @@ impl FrostPool {
         self.entries[*self.prepared.get(&surface)?].bloom.as_ref().map(|b| b.textures.clone())
     }
     #[cfg(test)]
-    pub(crate) fn bound_scratch_textures(
-        &self,
-        surface: SurfaceId,
-        plan: &FrostedSurfacePlan,
-    ) -> Option<Vec<[wgpu::Texture; 3]>> {
+    pub(crate) fn bound_scratch_textures(&self, surface: SurfaceId, plan: &FrostedSurfacePlan) -> Option<Vec<[wgpu::Texture; 3]>> {
         let frozen = self.entries[*self.prepared.get(&surface)?].frozen.as_ref()?;
-        Some((0..plan.occurrences.len()).map(|i| {
-            [PhysicalRole::Snapshot(i), PhysicalRole::Horizontal(i), PhysicalRole::Filtered(i)].map(|role| {
-                let handle = plan.roles.iter().find_map(|(handle, &kind)| (kind == role).then_some(handle)).unwrap();
-                frozen.textures[handle].clone()
-            })
-        }).collect())
+        Some(
+            (0..plan.occurrences.len())
+                .map(|i| {
+                    [PhysicalRole::Snapshot(i), PhysicalRole::Horizontal(i), PhysicalRole::Filtered(i)].map(|role| {
+                        let handle = plan.roles.iter().find_map(|(handle, &kind)| (kind == role).then_some(handle)).unwrap();
+                        frozen.textures[handle].clone()
+                    })
+                })
+                .collect(),
+        )
     }
     pub fn retire_surface(&mut self, surface: SurfaceId) {
         self.retire_prefix(surface);
         if let Some(index) = self.prepared.remove(&surface) {
-            let _ = self.entries[index].state.compare_exchange(
-                PREPARED,
-                CANCELLED,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
+            let _ = self.entries[index]
+                .state
+                .compare_exchange(PREPARED, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
         }
         self.maintain();
     }
@@ -523,24 +469,20 @@ impl FrostPool {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-        let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let result = self.prepare_inner(
-            device, queue, globals, surface, plan, max_charge, remaining_minimum, preparation,
-        );
-        if pollster::block_on(allocation_scope.pop()).is_some() {
-            self.pipelines = None;
-            self.bloom_pipelines = None;
-            if let Some(&index) = self.prepared.get(&surface) {
-                self.entries[index].qualification.store(SCOPE_OOM, Ordering::Release);
+            let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let result = self.prepare_inner(device, queue, globals, surface, plan, max_charge, remaining_minimum, preparation);
+            if pollster::block_on(allocation_scope.pop()).is_some() {
+                self.pipelines = None;
+                self.bloom_pipelines = None;
+                if let Some(&index) = self.prepared.get(&surface) {
+                    self.entries[index].qualification.store(SCOPE_OOM, Ordering::Release);
+                }
+                return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
             }
-            return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
-        }
-        result
+            result
         }
         #[cfg(target_arch = "wasm32")]
-        self.prepare_inner(
-            device, queue, globals, surface, plan, max_charge, remaining_minimum, preparation,
-        )
+        self.prepare_inner(device, queue, globals, surface, plan, max_charge, remaining_minimum, preparation)
     }
     fn prepare_inner(
         &mut self,
@@ -553,14 +495,14 @@ impl FrostPool {
         remaining_minimum: u64,
         _preparation: Option<&super::RendererPreparationIdentity>,
     ) -> Result<u64, RendererCompileError> {
-        use crate::renderer::bloom::pipelines::{BloomBacking, BloomPipelines};
-        use crate::renderer::BloomCompileRefusal;
+        use crate::renderer::{
+            BloomCompileRefusal,
+            bloom::pipelines::{BloomBacking, BloomPipelines},
+        };
         let key = Key {
-            size: plan.size,
+            size:   plan.size,
             format: plan.format,
-            bloom: plan.bloom.as_ref().map(|b| {
-                (b.regions().map(|[_, _, w, h]| (w, h)), b.source_stride)
-            }),
+            bloom:  plan.bloom.as_ref().map(|b| (b.regions().map(|[_, _, w, h]| (w, h)), b.source_stride)),
         };
         let limit = device.limits();
         let dimension_limit = limit.max_texture_dimension_2d;
@@ -574,7 +516,11 @@ impl FrostPool {
             || (limit.max_uniform_buffer_binding_size as usize) < std::mem::size_of::<super::FrostedGlassParams>()
         {
             return Err(if let Some(bloom) = &plan.bloom {
-                RendererCompileError::Bloom { surface_id: surface, node_key: bloom.node_key, reason: BloomCompileRefusal::InvalidTarget }
+                RendererCompileError::Bloom {
+                    surface_id: surface,
+                    node_key:   bloom.node_key,
+                    reason:     BloomCompileRefusal::InvalidTarget,
+                }
             } else {
                 super::error(surface, None, Refusal::InvalidTarget)
             });
@@ -592,14 +538,14 @@ impl FrostPool {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.state.load(Ordering::Acquire) == FREE
-                && b.qualification.load(Ordering::Acquire) == SCOPE_READY
-                && b.key == key
-                && b.uniforms.len() > plan.occurrences.len()
-                && b.bytes <= capacity_limit)
-            .filter_map(|(i, b)| {
-                match_scratch_slots(&plan.scratch, &b.scratch_capacity).map(|slots| (i, slots))
+            .filter(|(_, b)| {
+                b.state.load(Ordering::Acquire) == FREE
+                    && b.qualification.load(Ordering::Acquire) == SCOPE_READY
+                    && b.key == key
+                    && b.uniforms.len() > plan.occurrences.len()
+                    && b.bytes <= capacity_limit
             })
+            .filter_map(|(i, b)| match_scratch_slots(&plan.scratch, &b.scratch_capacity).map(|slots| (i, slots)))
             .min_by_key(|(i, _)| (self.entries[*i].bytes, *i));
         let (index, group_slots, allocation) = if let Some((index, slots)) = matching {
             (index, slots, None)
@@ -625,48 +571,44 @@ impl FrostPool {
                 let limit_bytes = super::RESIDENT_BUDGET;
                 return Err(if let Some(bloom) = &plan.bloom {
                     RendererCompileError::Bloom {
-                        surface_id: surface, node_key: bloom.node_key,
-                        reason: BloomCompileRefusal::ResourceBudget { required_bytes, limit_bytes },
+                        surface_id: surface,
+                        node_key:   bloom.node_key,
+                        reason:     BloomCompileRefusal::ResourceBudget { required_bytes, limit_bytes },
                     }
                 } else {
                     super::error(surface, None, Refusal::ResourceBudget { required_bytes, limit_bytes })
                 });
             }
-            let slots = match_scratch_slots(&plan.scratch, &capacity)
-                .expect("new scratch capacity covers each required group");
+            let slots = match_scratch_slots(&plan.scratch, &capacity).expect("new scratch capacity covers each required group");
             (self.entries.len(), slots, Some((capacity, bytes)))
         };
-        let capacity = allocation.as_ref().map_or_else(
-            || self.entries[index].scratch_capacity.as_slice(),
-            |(capacity, _)| capacity.as_slice(),
-        );
-        let occurrence_slots = plan.validate_scratch_slots(capacity, &group_slots).map_err(|reason| {
-            match (&plan.bloom, reason) {
+        let capacity = allocation
+            .as_ref()
+            .map_or_else(|| self.entries[index].scratch_capacity.as_slice(), |(capacity, _)| capacity.as_slice());
+        let occurrence_slots = plan
+            .validate_scratch_slots(capacity, &group_slots)
+            .map_err(|reason| match (&plan.bloom, reason) {
                 (Some(bloom), Refusal::Graph(error)) => RendererCompileError::Bloom {
-                    surface_id: surface, node_key: bloom.node_key, reason: BloomCompileRefusal::Graph(error),
+                    surface_id: surface,
+                    node_key:   bloom.node_key,
+                    reason:     BloomCompileRefusal::Graph(error),
                 },
                 (_, reason) => super::error(surface, None, reason),
-            }
-        })?;
+            })?;
         #[cfg(target_arch = "wasm32")]
-        let allocation_scope = (allocation.is_some()
-            || (!occurrence_slots.is_empty() && self.entries[index].occurrence_slots != occurrence_slots))
+        let allocation_scope = (allocation.is_some() || (!occurrence_slots.is_empty() && self.entries[index].occurrence_slots != occurrence_slots))
             .then(|| device.push_error_scope(wgpu::ErrorFilter::OutOfMemory));
 
         if let Some((scratch_capacity, bytes)) = allocation {
             if self.pipelines.is_none() {
-                self.pipelines = Some(Arc::new(FrostedPipelines::new(
-                    device,
-                    plan.format,
-                    globals,
-                )));
+                self.pipelines = Some(Arc::new(FrostedPipelines::new(device, plan.format, globals)));
             }
             let texture = |size: (u32, u32), format, usage| {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("HAL385 bounded backing"),
                     size: wgpu::Extent3d {
-                        width: size.0,
-                        height: size.1,
+                        width:                 size.0,
+                        height:                size.1,
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
@@ -680,38 +622,32 @@ impl FrostPool {
             let accumulator = texture(
                 plan.size,
                 plan.format,
-                wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             );
-            let scratch = scratch_capacity.iter().map(|extent| {
-                [
-                    texture(
-                        extent.snapshot,
-                        plan.format,
-                        wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-                    ),
-                    texture(
-                        extent.snapshot,
-                        wgpu::TextureFormat::Rgba16Float,
-                        wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                    ),
-                    texture(
-                        extent.filtered,
-                        wgpu::TextureFormat::Rgba16Float,
-                        wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                    ),
-                ]
-            }).collect::<Vec<_>>();
+            let scratch = scratch_capacity
+                .iter()
+                .map(|extent| {
+                    [
+                        texture(extent.snapshot, plan.format, wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING),
+                        texture(
+                            extent.snapshot,
+                            wgpu::TextureFormat::Rgba16Float,
+                            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                        ),
+                        texture(
+                            extent.filtered,
+                            wgpu::TextureFormat::Rgba16Float,
+                            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                        ),
+                    ]
+                })
+                .collect::<Vec<_>>();
             let uniforms: Vec<wgpu::Buffer> = (0..=plan.occurrences.len())
                 .map(|_| {
                     device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("HAL385 immutable uniform"),
-                        size: std::mem::size_of::<super::FrostedGlassParams>() as u64,
-                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        label:              Some("HAL385 immutable uniform"),
+                        size:               std::mem::size_of::<super::FrostedGlassParams>() as u64,
+                        usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                         mapped_at_creation: false,
                     })
                 })
@@ -722,18 +658,16 @@ impl FrostPool {
                 .map(|textures| textures.each_ref().map(|texture| texture.create_view(&Default::default())))
                 .collect();
             let pipelines = self.pipelines.as_ref().unwrap().clone();
-            let terminal_group = pipelines.group(
-                device,
-                uniforms.last().unwrap(),
-                &accumulator_view,
-                &accumulator_view,
-            );
+            let terminal_group = pipelines.group(device, uniforms.last().unwrap(), &accumulator_view, &accumulator_view);
             let bloom_pipelines = plan.bloom.as_ref().map(|_| {
-                self.bloom_pipelines.get_or_insert_with(|| {
-                    Arc::new(BloomPipelines::new(device, globals, plan.format))
-                }).clone()
+                self.bloom_pipelines
+                    .get_or_insert_with(|| Arc::new(BloomPipelines::new(device, globals, plan.format)))
+                    .clone()
             });
-            let bloom = plan.bloom.as_ref().zip(bloom_pipelines.as_deref())
+            let bloom = plan
+                .bloom
+                .as_ref()
+                .zip(bloom_pipelines.as_deref())
                 .map(|(plan, pipelines)| BloomBacking::new(device, pipelines, plan, &texture));
             self.entries.push(Backing {
                 key,
@@ -758,15 +692,19 @@ impl FrostPool {
         }
         let b = &mut self.entries[index];
         if b.occurrence_slots != occurrence_slots {
-            b.occurrence_groups = occurrence_slots.iter().enumerate().map(|(i, &slot)| {
-                let uniform = &b.uniforms[i];
-                let [snapshot, horizontal, filtered] = &b.scratch_views[slot];
-                [
-                    b.pipelines.group(device, uniform, snapshot, snapshot),
-                    b.pipelines.group(device, uniform, horizontal, horizontal),
-                    b.pipelines.group(device, uniform, snapshot, filtered),
-                ]
-            }).collect();
+            b.occurrence_groups = occurrence_slots
+                .iter()
+                .enumerate()
+                .map(|(i, &slot)| {
+                    let uniform = &b.uniforms[i];
+                    let [snapshot, horizontal, filtered] = &b.scratch_views[slot];
+                    [
+                        b.pipelines.group(device, uniform, snapshot, snapshot),
+                        b.pipelines.group(device, uniform, horizontal, horizontal),
+                        b.pipelines.group(device, uniform, snapshot, filtered),
+                    ]
+                })
+                .collect();
             b.occurrence_slots = occurrence_slots;
         }
         b.state = Arc::new(AtomicU8::new(PREPARED));
@@ -776,11 +714,7 @@ impl FrostPool {
         for (i, o) in plan.occurrences.iter().enumerate() {
             queue.write_buffer(&b.uniforms[i], 0, bytemuck::bytes_of(&o.params));
         }
-        queue.write_buffer(
-            b.uniforms.last().unwrap(),
-            0,
-            bytemuck::bytes_of(&FrostedGlassParams::terminal(plan.size)),
-        );
+        queue.write_buffer(b.uniforms.last().unwrap(), 0, bytemuck::bytes_of(&FrostedGlassParams::terminal(plan.size)));
         let mut textures = HashMap::new();
         let mut views = HashMap::new();
         for (&handle, role) in &plan.roles {
@@ -839,7 +773,9 @@ impl FrostPool {
             let pipeline_fault = self.pipeline_fault.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let out_of_memory = scope.await.is_some();
-                if out_of_memory { pipeline_fault.store(true, Ordering::Release); }
+                if out_of_memory {
+                    pipeline_fault.store(true, Ordering::Release);
+                }
                 qualification.store(if out_of_memory { SCOPE_OOM } else { SCOPE_READY }, Ordering::Release);
                 preparation.finish_scope(out_of_memory);
             });
@@ -847,12 +783,7 @@ impl FrostPool {
         self.prepared.insert(surface, index);
         Ok(b.bytes)
     }
-    pub fn bind(
-        &self,
-        surface: SurfaceId,
-        plan: &FrostedSurfacePlan,
-        resources: &mut crate::renderer::render_graph::BoundResources,
-    ) -> Option<FrostUse> {
+    pub fn bind(&self, surface: SurfaceId, plan: &FrostedSurfacePlan, resources: &mut crate::renderer::render_graph::BoundResources) -> Option<FrostUse> {
         if let Some(direct) = &plan.direct {
             let selected = self.prepared_prefix.get(&surface)?;
             let binding = selected.terminal.as_ref().filter(|_| self.healthy())?;
@@ -861,38 +792,43 @@ impl FrostPool {
             resources.buffers.insert(direct.uniform, binding.uniform.clone());
             resources.frosted = Some(FrostedPassResources {
                 pipelines: binding.pipelines.clone(),
-                bloom: None,
-                textures: HashMap::new(),
-                views: HashMap::from([(direct.source, selected.view.clone())]),
-                uniforms: HashMap::from([(direct.uniform, binding.uniform.clone())]),
-                groups: HashMap::from([(direct.uniform, binding.group.clone())]),
+                bloom:     None,
+                textures:  HashMap::new(),
+                views:     HashMap::from([(direct.source, selected.view.clone())]),
+                uniforms:  HashMap::from([(direct.uniform, binding.uniform.clone())]),
+                groups:    HashMap::from([(direct.uniform, binding.group.clone())]),
             });
-            return Some(FrostUse { state: selected.state.clone(), additional: Vec::new() });
+            return Some(FrostUse {
+                state:      selected.state.clone(),
+                additional: Vec::new(),
+            });
         }
         let b = &self.entries[*self.prepared.get(&surface)?];
         if b.qualification.load(Ordering::Acquire) != SCOPE_READY {
             return None;
         }
         let frozen = b.frozen.as_ref()?;
-        if self.prepared_prefix.contains_key(&surface) && !self.healthy() { return None; }
-        if b.state.load(Ordering::Acquire) != PREPARED { return None; }
+        if self.prepared_prefix.contains_key(&surface) && !self.healthy() {
+            return None;
+        }
+        if b.state.load(Ordering::Acquire) != PREPARED {
+            return None;
+        }
         let mut additional = Vec::new();
         if let Some(prefix) = self.prepared_prefix.get(&surface) {
             prefix.state.compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire).ok()?;
             additional.push(prefix.state.clone());
         }
-        b.state
-            .compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire)
-            .ok()?;
+        b.state.compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire).ok()?;
         resources.attachments.extend(frozen.views.clone());
         resources.buffers.extend(frozen.uniforms.clone());
         resources.frosted = Some(FrostedPassResources {
             pipelines: frozen.pipelines.clone(),
-            bloom: frozen.bloom.clone(),
-            textures: frozen.textures.clone(),
-            views: frozen.views.clone(),
-            uniforms: frozen.uniforms.clone(),
-            groups: frozen.groups.clone(),
+            bloom:     frozen.bloom.clone(),
+            textures:  frozen.textures.clone(),
+            views:     frozen.views.clone(),
+            uniforms:  frozen.uniforms.clone(),
+            groups:    frozen.groups.clone(),
         });
         Some(FrostUse {
             state: b.state.clone(),
@@ -907,69 +843,70 @@ mod tests {
 
     #[test]
     fn frosted_glass_scratch_matching_uses_distinct_slots_and_bounded_rounding() {
-        let extent = |size| ScratchExtent { snapshot: size, filtered: size };
+        let extent = |size| ScratchExtent {
+            snapshot: size,
+            filtered: size,
+        };
         let wide = extent((60, 20));
         let tall = extent((20, 60));
         let both = extent((64, 64));
         assert_eq!(match_scratch_slots(&[wide, tall], &[both, wide]), Some(vec![1, 0]));
         assert_eq!(match_scratch_slots(&[wide, tall], &[both]), None);
         assert_eq!(match_scratch_slots(&[wide, tall], &[tall, tall]), None);
-        let required = ScratchExtent { snapshot: (97, 65), filtered: (64, 33) };
-        assert_eq!(required.rounded(100), ScratchExtent {
-            snapshot: (100, 96), filtered: (64, 64),
-        });
+        let required = ScratchExtent {
+            snapshot: (97, 65),
+            filtered: (64, 33),
+        };
+        assert_eq!(
+            required.rounded(100),
+            ScratchExtent {
+                snapshot: (100, 96),
+                filtered: (64, 64),
+            }
+        );
     }
     #[test]
     fn frosted_glass_custody_drop_is_not_completion_or_raw_command_disposal() {
         let state = Arc::new(AtomicU8::new(ENCODED));
         drop(FrostUse {
-            state: state.clone(),
+            state:      state.clone(),
             additional: Vec::new(),
         });
         assert_eq!(state.load(Ordering::Acquire), UNCONFIRMED);
         let state = Arc::new(AtomicU8::new(ENCODED));
         FrostUse {
-            state: state.clone(),
+            state:      state.clone(),
             additional: Vec::new(),
         }
         .cancel_encoded();
         assert_eq!(state.load(Ordering::Acquire), CANCELLED);
         let state = Arc::new(AtomicU8::new(SUBMITTED));
         drop(FrostUse {
-            state: state.clone(),
+            state:      state.clone(),
             additional: Vec::new(),
         });
-        assert_eq!(
-            state.load(Ordering::Acquire),
-            SUBMITTED,
-            "Drop cannot manufacture queue completion"
-        );
+        assert_eq!(state.load(Ordering::Acquire), SUBMITTED, "Drop cannot manufacture queue completion");
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn frosted_glass_sealed_wrong_queue_uncertain_cancel_and_completion_metal() {
-        use crate::compositor::{Compositor, SceneKey};
-        use crate::core::{
-            math::RectF,
-            paint::{Color as PaintColor, FrostedGlassAppearance, RoundedCorners},
-            scene::{Color, SceneBuilder},
-        };
-        use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
-        use crate::renderer::{
-            DrawPlanBuilder, mesh_cache::MeshCache, wgpu_renderer::WgpuRenderer,
+        use crate::{
+            compositor::{Compositor, SceneKey},
+            core::{
+                math::RectF,
+                paint::{Color as PaintColor, FrostedGlassAppearance, RoundedCorners},
+                scene::{Color, SceneBuilder},
+            },
+            renderer::{DrawPlanBuilder, mesh_cache::MeshCache, sdf_image_generation_custody::SdfImageCustodyError, wgpu_renderer::WgpuRenderer},
         };
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("real Metal");
-        let other =
-            pollster::block_on(WgpuRenderer::new_headless()).expect("second real queue owner");
+        let other = pollster::block_on(WgpuRenderer::new_headless()).expect("second real queue owner");
         let gpu = renderer.gpu_resources();
         assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 40.0, 32.0));
-        let surface =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 40.0, 32.0), SceneKey::BASE);
-        renderer
-            .register_headless_render_target(surface, (40, 32), 1.0)
-            .unwrap();
+        let surface = compositor.create_surface(0, RectF::new(0.0, 0.0, 40.0, 32.0), SceneKey::BASE);
+        renderer.register_headless_render_target(surface, (40, 32), 1.0).unwrap();
         let mut scene = SceneBuilder::new();
         scene.push_rect(RectF::new(0.0, 0.0, 40.0, 32.0), Color::WHITE, 0, None);
         scene
@@ -991,24 +928,21 @@ mod tests {
             )
             .unwrap();
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("HAL385 real sealed owner"),
-            size: wgpu::Extent3d {
-                width: 40,
-                height: 32,
+            label:           Some("HAL385 real sealed owner"),
+            size:            wgpu::Extent3d {
+                width:                 40,
+                height:                32,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: gpu.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
+            sample_count:    1,
+            dimension:       wgpu::TextureDimension::D2,
+            format:          gpu.format,
+            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:    &[],
         });
         let view = target.create_view(&Default::default());
-        let compiled = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("native Compile must be ready");
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
         let surface_plan = &compiled.frosted_surfaces[&surface];
         let dimension_limit = gpu.device.limits().max_texture_dimension_2d;
         let (rounded, rounded_bytes) = allocation_capacity(surface_plan, dimension_limit, super::super::PLAN_BUDGET);
@@ -1020,74 +954,51 @@ mod tests {
             (surface_plan.scratch.clone(), surface_plan.minimum_bytes),
             "optional rounded bytes cannot displace otherwise admissible exact scratch"
         );
-        let original = renderer
-            .encode_compiled_target_for_test(&compiled, surface, &view)
-            .unwrap();
+        let original = renderer.encode_compiled_target_for_test(&compiled, surface, &view).unwrap();
         let state = original.frost_use.as_ref().unwrap().state.clone();
-        assert!(matches!(
-            original.submit(&other.gpu_resources().queue),
-            Err(SdfImageCustodyError::QueueMismatch)
-        ));
-        assert_eq!(
-            state.load(Ordering::Acquire),
-            CANCELLED,
-            "wrong queue disposes only the held original without submission"
-        );
+        assert!(matches!(original.submit(&other.gpu_resources().queue), Err(SdfImageCustodyError::QueueMismatch)));
+        assert_eq!(state.load(Ordering::Acquire), CANCELLED, "wrong queue disposes only the held original without submission");
         let mut warm = renderer.frosted_pool_for_test();
         assert_eq!(warm.0, 1);
         for frame in 0..8 {
-            let compiled = renderer
-                .compile_multi(&plan)
-                .unwrap()
-                .expect_ready("native Compile must be ready");
-            let command = renderer
-                .encode_compiled_target_for_test(&compiled, surface, &view)
-                .unwrap();
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
+            let command = renderer.encode_compiled_target_for_test(&compiled, surface, &view).unwrap();
             let state = command.frost_use.as_ref().unwrap().state.clone();
             let retained_uses = command.frost_use.as_ref().unwrap().additional.clone();
             if frame == 2 {
                 assert_eq!(retained_uses.len(), 1, "actual checkpoint producer");
                 drop(command);
                 assert_eq!(state.load(Ordering::Acquire), CANCELLED);
-                for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), CANCELLED); }
+                for usage in retained_uses {
+                    assert_eq!(usage.load(Ordering::Acquire), CANCELLED);
+                }
                 continue;
             }
             renderer.submit_compiled_target_for_test(command);
             gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            assert_eq!(
-                state.load(Ordering::Acquire),
-                COMPLETE,
-                "only actual original queue completion"
-            );
-            for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), COMPLETE); }
+            assert_eq!(state.load(Ordering::Acquire), COMPLETE, "only actual original queue completion");
+            for usage in retained_uses {
+                assert_eq!(usage.load(Ordering::Acquire), COMPLETE);
+            }
             let current = renderer.frosted_pool_for_test();
-            if frame < 5 { warm = current; }
-            else { assert_eq!(current, warm, "completed scratch and retained content stabilize"); }
+            if frame < 5 {
+                warm = current;
+            } else {
+                assert_eq!(current, warm, "completed scratch and retained content stabilize");
+            }
         }
-        let compiled = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("native Compile must be ready");
-        let command = renderer
-            .encode_compiled_target_for_test(&compiled, surface, &view)
-            .unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
+        let command = renderer.encode_compiled_target_for_test(&compiled, surface, &view).unwrap();
         let state = command.frost_use.as_ref().unwrap().state.clone();
         let retained_uses = command.frost_use.as_ref().unwrap().additional.clone();
         drop(command);
-        assert_eq!(
-            state.load(Ordering::Acquire),
-            CANCELLED,
-            "sealed abandonment disposes the original before cancellation"
-        );
-        for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), CANCELLED); }
+        assert_eq!(state.load(Ordering::Acquire), CANCELLED, "sealed abandonment disposes the original before cancellation");
+        for usage in retained_uses {
+            assert_eq!(usage.load(Ordering::Acquire), CANCELLED);
+        }
         renderer.frosted_pool_for_test();
-        let compiled = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("native Compile must be ready");
-        let command = renderer
-            .encode_compiled_target_for_test(&compiled, surface, &view)
-            .unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
+        let command = renderer.encode_compiled_target_for_test(&compiled, surface, &view).unwrap();
         let state = command.frost_use.as_ref().unwrap().state.clone();
         let retained_uses = command.frost_use.as_ref().unwrap().additional.clone();
         // Exercise the exact production handoff transition without inventing a
@@ -1097,15 +1008,11 @@ mod tests {
         assert_eq!(state.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
         drop(uncertain);
         assert_eq!(state.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
-        for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), SUBMISSION_UNCERTAIN); }
-        let next = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("native Compile must be ready");
-        assert!(
-            renderer.frosted_pool_for_test().0 > warm.0,
-            "real uncertain backing cannot become reusable"
-        );
+        for usage in retained_uses {
+            assert_eq!(usage.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
+        }
+        let next = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
+        assert!(renderer.frosted_pool_for_test().0 > warm.0, "real uncertain backing cannot become reusable");
         drop(next);
     }
 }

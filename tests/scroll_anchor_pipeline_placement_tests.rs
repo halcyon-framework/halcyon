@@ -8,10 +8,14 @@
 //   - Resolution only occurs when pipeline hook is explicitly called
 //   - Hook delegates to resolve_anchor_if_needed (no new behavior)
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorResolver, ScrollAnchor};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{
+        math::{Point, Size},
+        scroll_state::{AnchorResolver, ScrollAnchor},
+        widget_tree::NodeId,
+    },
+    widgets::scroll_area::ScrollArea,
+};
 use std::cell::Cell;
 
 // =============================================================================
@@ -19,7 +23,7 @@ use std::cell::Cell;
 // =============================================================================
 
 struct TestResolver {
-    position: Point,
+    position:   Point,
     call_count: Cell<usize>,
 }
 
@@ -71,20 +75,9 @@ fn resolution_does_not_occur_automatically() {
     // (In real code, this would be the frame loop NOT calling the hook)
 
     // Verify: resolver never called, offset unchanged, anchor still dirty
-    assert_eq!(
-        resolver.call_count(),
-        0,
-        "Resolution must NOT occur automatically"
-    );
-    assert_eq!(
-        scroll_area.logical_offset(),
-        offset_before,
-        "Offset must be unchanged"
-    );
-    assert!(
-        scroll_area.is_anchor_dirty(),
-        "Anchor must remain dirty until hook is called"
-    );
+    assert_eq!(resolver.call_count(), 0, "Resolution must NOT occur automatically");
+    assert_eq!(scroll_area.logical_offset(), offset_before, "Offset must be unchanged");
+    assert!(scroll_area.is_anchor_dirty(), "Anchor must remain dirty until hook is called");
     assert!(scroll_area.has_anchor(), "Anchor must still exist");
 }
 
@@ -110,19 +103,9 @@ fn resolution_occurs_when_hook_called() {
 
     // Verify: resolver called, offset updated, anchor clean
     assert_eq!(resolver.call_count(), 1, "Resolver must be called once");
-    assert_eq!(
-        scroll_area.logical_offset().y,
-        450.0,
-        "Offset must be anchor_y - viewport_y (500 - 50)"
-    );
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "Anchor must be clean after resolution"
-    );
-    assert!(
-        scroll_area.has_anchor(),
-        "Anchor must be preserved after resolution"
-    );
+    assert_eq!(scroll_area.logical_offset().y, 450.0, "Offset must be anchor_y - viewport_y (500 - 50)");
+    assert!(!scroll_area.is_anchor_dirty(), "Anchor must be clean after resolution");
+    assert!(scroll_area.has_anchor(), "Anchor must be preserved after resolution");
 }
 
 // =============================================================================
@@ -150,16 +133,8 @@ fn hook_delegates_to_resolve_anchor_if_needed() {
     scroll_area.post_layout_resolve_anchors(&resolver);
     scroll_area.post_layout_resolve_anchors(&resolver);
 
-    assert_eq!(
-        resolver.call_count(),
-        count_after_hook,
-        "Multiple hook calls must be idempotent"
-    );
-    assert_eq!(
-        scroll_area.logical_offset(),
-        offset_after_hook,
-        "Offset must be unchanged after idempotent calls"
-    );
+    assert_eq!(resolver.call_count(), count_after_hook, "Multiple hook calls must be idempotent");
+    assert_eq!(scroll_area.logical_offset(), offset_after_hook, "Offset must be unchanged after idempotent calls");
 }
 
 // =============================================================================
@@ -183,11 +158,7 @@ fn hook_noop_without_anchor() {
     scroll_area.post_layout_resolve_anchors(&resolver);
 
     assert_eq!(resolver.call_count(), 0, "Resolver must not be called");
-    assert_eq!(
-        scroll_area.logical_offset(),
-        offset_before,
-        "Offset must be unchanged"
-    );
+    assert_eq!(scroll_area.logical_offset(), offset_before, "Offset must be unchanged");
 }
 
 // =============================================================================
@@ -214,16 +185,8 @@ fn hook_noop_with_clean_anchor() {
     // Second call: no-op (anchor is clean)
     scroll_area.post_layout_resolve_anchors(&resolver);
 
-    assert_eq!(
-        resolver.call_count(),
-        1,
-        "Resolver must not be called again"
-    );
-    assert_eq!(
-        scroll_area.logical_offset(),
-        offset_after_first,
-        "Offset must be unchanged"
-    );
+    assert_eq!(resolver.call_count(), 1, "Resolver must not be called again");
+    assert_eq!(scroll_area.logical_offset(), offset_after_first, "Offset must be unchanged");
 }
 
 // =============================================================================

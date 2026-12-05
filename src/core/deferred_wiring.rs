@@ -29,7 +29,7 @@ use std::fmt;
 /// Avoids repeating "placeholder NodeId + sealed flag" everywhere.
 /// This is the reusable primitive for composite widget wiring.
 pub(crate) struct Deferred<T> {
-    value: Option<T>,
+    value:  Option<T>,
     sealed: bool,
 }
 
@@ -41,10 +41,7 @@ impl<T> Deferred<T> {
 
     /// Canonical constructor for an unset, unsealed deferred value holder.
     pub fn new_unset() -> Self {
-        Self {
-            value: None,
-            sealed: false,
-        }
+        Self { value: None, sealed: false }
     }
 
     /// Set the deferred value (single-assignment).
@@ -53,14 +50,8 @@ impl<T> Deferred<T> {
     /// - Panics if called after seal() (SPEC-HAL-154: wiring phase violation).
     /// - Panics if already set (SPEC-HAL-154: single-assignment).
     pub fn set(&mut self, v: T) {
-        assert!(
-            !self.is_sealed(),
-            "Deferred::set called after seal (SPEC-HAL-154: wiring phase violation)"
-        );
-        assert!(
-            self.value.is_none(),
-            "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)"
-        );
+        assert!(!self.is_sealed(), "Deferred::set called after seal (SPEC-HAL-154: wiring phase violation)");
+        assert!(self.value.is_none(), "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)");
         self.value = Some(v);
     }
 
@@ -72,8 +63,7 @@ impl<T> Deferred<T> {
     where
         T: Copy,
     {
-        self.value
-            .expect("Deferred::get called before value set (wiring incomplete)")
+        self.value.expect("Deferred::get called before value set (wiring incomplete)")
     }
 
     /// Check if a value has been set.
@@ -87,14 +77,8 @@ impl<T> Deferred<T> {
     /// - Panics if called without a value set (SPEC-HAL-154: wiring incomplete).
     /// - Panics if already sealed (SPEC-HAL-154: double-seal).
     pub fn seal(&mut self) {
-        assert!(
-            !self.is_sealed(),
-            "Deferred::seal called twice (SPEC-HAL-154: double-seal violation)"
-        );
-        assert!(
-            self.value.is_some(),
-            "Deferred::seal called before value set (SPEC-HAL-154: wiring incomplete)"
-        );
+        assert!(!self.is_sealed(), "Deferred::seal called twice (SPEC-HAL-154: double-seal violation)");
+        assert!(self.value.is_some(), "Deferred::seal called before value set (SPEC-HAL-154: wiring incomplete)");
         self.sealed = true;
     }
 
@@ -112,17 +96,14 @@ impl<T> Default for Deferred<T> {
 
 impl<T: fmt::Debug> fmt::Debug for Deferred<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Deferred")
-            .field("value", &self.value)
-            .field("sealed", &self.sealed)
-            .finish()
+        f.debug_struct("Deferred").field("value", &self.value).field("sealed", &self.sealed).finish()
     }
 }
 
 impl<T: Clone> Clone for Deferred<T> {
     fn clone(&self) -> Self {
         Self {
-            value: self.value.clone(),
+            value:  self.value.clone(),
             sealed: self.sealed,
         }
     }
@@ -182,10 +163,7 @@ pub trait DeferredWiring {
 #[inline]
 pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
     // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
-    assert!(
-        dw.is_fully_wired(),
-        "Layout called before deferred wiring complete (SPEC-HAL-154: INV-SEAL-ENG-1)"
-    );
+    assert!(dw.is_fully_wired(), "Layout called before deferred wiring complete (SPEC-HAL-154: INV-SEAL-ENG-1)");
 
     // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
     if !dw.is_sealed() {
@@ -207,17 +185,10 @@ pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
 /// This assertion is debug-only. In release builds, the invariant is
 /// structurally guaranteed by layout enforcement.
 #[inline]
-pub(crate) fn assert_sealed_for_phase(
-    _widget: &dyn crate::core::widget::Widget,
-    _phase: &'static str,
-) {
+pub(crate) fn assert_sealed_for_phase(_widget: &dyn crate::core::widget::Widget, _phase: &'static str) {
     #[cfg(debug_assertions)]
     if let Some(dw) = _widget.deferred_wiring() {
-        debug_assert!(
-            dw.is_sealed(),
-            "SPEC-HAL-154 VIOLATION: {} before seal. Widget has DeferredWiring but is not sealed.",
-            _phase
-        );
+        debug_assert!(dw.is_sealed(), "SPEC-HAL-154 VIOLATION: {} before seal. Widget has DeferredWiring but is not sealed.", _phase);
     }
 }
 
@@ -269,9 +240,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)"
-    )]
+    #[should_panic(expected = "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)")]
     fn test_deferred_set_twice_panics() {
         let mut d: Deferred<u32> = Deferred::new();
         d.set(42);

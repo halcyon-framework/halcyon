@@ -1,18 +1,20 @@
 use std::sync::Arc;
 
-use crate::core::math::{Point, RectF};
-use crate::core::scene::SceneNode;
-use crate::core::text_engine::TextGenerationLease;
+use crate::core::{
+    math::{Point, RectF},
+    scene::SceneNode,
+    text_engine::TextGenerationLease,
+};
 
 use super::*;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedOccurrence {
-    pub source: Arc<CertifiedSource>,
-    pub id: OccurrenceId,
-    pub role: SourceRole,
+    pub source:      Arc<CertifiedSource>,
+    pub id:          OccurrenceId,
+    pub role:        SourceRole,
     pub translation: Point,
-    pub mask: Option<RectF>,
+    pub mask:        Option<RectF>,
 }
 
 impl PreparedOccurrence {
@@ -30,22 +32,22 @@ impl PreparedOccurrence {
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedGroup {
     #[allow(dead_code, reason = "Retained prepared-group identity attribution")]
-    pub ticket: PresentationTicket,
-    pub occurrences: Vec<PreparedOccurrence>,
+    pub ticket:                PresentationTicket,
+    pub occurrences:           Vec<PreparedOccurrence>,
     pub canonical_generations: Vec<SourceGenerationId>,
-    pub retained_generations: Vec<SourceGenerationId>,
-    pub boundary: Option<f32>,
-    pub terminal: bool,
-    pub charge: PresentationCharge,
-    pub exchange: Option<ExchangePath>,
+    pub retained_generations:  Vec<SourceGenerationId>,
+    pub boundary:              Option<f32>,
+    pub terminal:              bool,
+    pub charge:                PresentationCharge,
+    pub exchange:              Option<ExchangePath>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ExchangePath {
-    pub before: Vec<Arc<CertifiedSource>>,
-    pub after: Vec<Arc<CertifiedSource>>,
+    pub before:   Vec<Arc<CertifiedSource>>,
+    pub after:    Vec<Arc<CertifiedSource>>,
     pub position: f32,
-    pub axis: PresentationAxis,
+    pub axis:     PresentationAxis,
 }
 
 fn coordinate(point: Point, axis: PresentationAxis) -> f32 {
@@ -81,10 +83,7 @@ fn mask_interval(host: RectF, low: f32, high: f32, axis: PresentationAxis) -> Re
         PresentationAxis::Vertical => RectF::new(host.x, low, host.width, high - low),
     }
 }
-fn validate_text_generation(
-    source: &CertifiedSource,
-    font: Option<&TextGenerationLease>,
-) -> Result<(), PresentationFailure> {
+fn validate_text_generation(source: &CertifiedSource, font: Option<&TextGenerationLease>) -> Result<(), PresentationFailure> {
     if let Some(required) = &source.font {
         if !font.is_some_and(|current| required.same_generation(current)) {
             return Err(PresentationFailure::UnavailableResource);
@@ -111,14 +110,8 @@ pub(crate) fn prepare_group(
         .historical
         .iter()
         .map(|previous| {
-            let source = current
-                .get(&previous.address)
-                .ok_or(PresentationFailure::RefusedSource)?
-                .clone()?;
-            if source.host_path != previous.host_path
-                || source.members != previous.members
-                || source.scale_bits != previous.scale_bits
-            {
+            let source = current.get(&previous.address).ok_or(PresentationFailure::RefusedSource)?.clone()?;
+            if source.host_path != previous.host_path || source.members != previous.members || source.scale_bits != previous.scale_bits {
                 return Err(PresentationFailure::RefusedCoverage);
             }
             validate_text_generation(previous, font)?;
@@ -145,21 +138,14 @@ pub(crate) fn prepare_group(
     };
     if !prepared.terminal {
         match &publication.request.composition {
-            PresentationComposition::Exchange(recipe) => {
-                prepare_exchange(publication, &sources, recipe, host, &mut prepared)?
-            }
+            PresentationComposition::Exchange(recipe) => prepare_exchange(publication, &sources, recipe, host, &mut prepared)?,
             PresentationComposition::Projections(projections) => {
                 for (index, (projection, source)) in projections.iter().zip(&sources).enumerate() {
                     let translation = match projection.transform {
                         PresentationTransform::Identity => Point::zero(),
-                        PresentationTransform::Translation { from, to } => Point::new(
-                            interpolate(from.x, to.x, progress),
-                            interpolate(from.y, to.y, progress),
-                        ),
+                        PresentationTransform::Translation { from, to } => Point::new(interpolate(from.x, to.x, progress), interpolate(from.y, to.y, progress)),
                         PresentationTransform::Affine { .. } => {
-                            return Err(PresentationFailure::PendingCapability(
-                                PendingPresentationCapability::Affine,
-                            ));
+                            return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::Affine));
                         }
                     };
                     let mask = match projection.mask {
@@ -178,18 +164,14 @@ pub(crate) fn prepare_group(
                             ))
                         }
                         PresentationMask::RoundedRect { .. } => {
-                            return Err(PresentationFailure::PendingCapability(
-                                PendingPresentationCapability::SoftMask,
-                            ));
+                            return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SoftMask));
                         }
                     };
                     if let Some(mask) = mask {
                         valid_rect(mask)?;
                     }
                     if projection.isolated_opacity.is_some() {
-                        return Err(PresentationFailure::PendingCapability(
-                            PendingPresentationCapability::IsolatedOpacity,
-                        ));
+                        return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::IsolatedOpacity));
                     }
                     prepared.occurrences.push(PreparedOccurrence {
                         source: source.clone(),
@@ -211,24 +193,19 @@ pub(crate) fn prepare_group(
         .iter()
         .chain(sources.iter())
         .chain(prepared.occurrences.iter().map(|value| &value.source))
-        .chain(
-            prepared
-                .exchange
-                .iter()
-                .flat_map(|path| path.before.iter().chain(&path.after)),
-        )
+        .chain(prepared.exchange.iter().flat_map(|path| path.before.iter().chain(&path.after)))
         .chain(
             publication
                 .continuation
                 .iter()
                 .flat_map(|group| group.occurrences.iter().map(|value| &value.source)),
         )
-        .chain(publication.continuation.iter().flat_map(|group| {
-            group
-                .exchange
+        .chain(
+            publication
+                .continuation
                 .iter()
-                .flat_map(|path| path.before.iter().chain(&path.after))
-        }))
+                .flat_map(|group| group.exchange.iter().flat_map(|path| path.before.iter().chain(&path.after))),
+        )
     {
         if !generations.contains(&source.generation) {
             validate_text_generation(source, font)?;
@@ -250,22 +227,13 @@ pub(crate) fn prepare_group(
             .charge
             .depth
             .checked_add(wrappers)
-            .and_then(|value| {
-                occurrence
-                    .source
-                    .host_path
-                    .len()
-                    .checked_mul(3)
-                    .and_then(|host| value.checked_add(host))
-            })
+            .and_then(|value| occurrence.source.host_path.len().checked_mul(3).and_then(|host| value.checked_add(host)))
             .ok_or(PresentationFailure::RefusedBudget)?;
         prepared.charge.add(PresentationCharge {
             nodes: wrappers,
             depth,
             edges: 4,
-            cpu_bytes: std::mem::size_of::<PreparedOccurrence>()
-                + wrappers * std::mem::size_of::<SceneNode>()
-                + 64,
+            cpu_bytes: std::mem::size_of::<PreparedOccurrence>() + wrappers * std::mem::size_of::<SceneNode>() + 64,
             ..Default::default()
         })?;
     }
@@ -273,9 +241,7 @@ pub(crate) fn prepare_group(
         return Err(PresentationFailure::RefusedBudget);
     }
     prepared.charge.add(PresentationCharge {
-        cpu_bytes: std::mem::size_of::<PreparedGroup>()
-            + 3 * std::mem::size_of::<GroupPublication>()
-            + 512 * publication.historical.len(),
+        cpu_bytes: std::mem::size_of::<PreparedGroup>() + 3 * std::mem::size_of::<GroupPublication>() + 512 * publication.historical.len(),
         edges: publication.historical.len() * 6,
         ..Default::default()
     })?;
@@ -293,19 +259,8 @@ fn prepare_exchange(
     host: RectF,
     prepared: &mut PreparedGroup,
 ) -> Result<(), PresentationFailure> {
-    if let Some(previous) = publication
-        .continuation
-        .as_ref()
-        .and_then(|value| value.exchange.as_ref())
-    {
-        return prepare_exchange_continuation(
-            publication,
-            current,
-            recipe,
-            host,
-            previous,
-            prepared,
-        );
+    if let Some(previous) = publication.continuation.as_ref().and_then(|value| value.exchange.as_ref()) {
+        return prepare_exchange_continuation(publication, current, recipe, host, previous, prepared);
     }
     let old = &publication.historical[0];
     let new = &current[0];
@@ -336,17 +291,8 @@ fn prepare_exchange(
     } else {
         trailing(new.bounds, axis) - leading(new.bounds, axis)
     };
-    let split = leading(new.bounds, axis)
-        + if delta > 0.0 {
-            travel * (1.0 - p)
-        } else {
-            travel * p
-        };
-    let incoming_offset = if delta > 0.0 {
-        travel * (1.0 - p)
-    } else {
-        -travel * (1.0 - p)
-    };
+    let split = leading(new.bounds, axis) + if delta > 0.0 { travel * (1.0 - p) } else { travel * p };
+    let incoming_offset = if delta > 0.0 { travel * (1.0 - p) } else { -travel * (1.0 - p) };
     let outgoing_offset = if delta > 0.0 { -travel * p } else { travel * p };
     let incoming_mask = if delta > 0.0 {
         mask_interval(host, split, boundary, axis)
@@ -360,18 +306,18 @@ fn prepare_exchange(
     };
 
     prepared.occurrences.push(PreparedOccurrence {
-        source: old.clone(),
-        id: publication.occurrences[0],
-        role: SourceRole::Historical,
+        source:      old.clone(),
+        id:          publication.occurrences[0],
+        role:        SourceRole::Historical,
         translation: along(outgoing_offset, axis),
-        mask: Some(outgoing_mask),
+        mask:        Some(outgoing_mask),
     });
     prepared.occurrences.push(PreparedOccurrence {
-        source: new.clone(),
-        id: *publication.occurrences.last().unwrap(),
-        role: SourceRole::Current,
+        source:      new.clone(),
+        id:          *publication.occurrences.last().unwrap(),
+        role:        SourceRole::Current,
         translation: along(incoming_offset, axis),
-        mask: Some(incoming_mask),
+        mask:        Some(incoming_mask),
     });
 
     for index in 1..current.len() {
@@ -389,12 +335,7 @@ fn prepare_exchange(
         let from = publication
             .continuation
             .as_ref()
-            .and_then(|previous| {
-                previous
-                    .occurrences
-                    .iter()
-                    .find(|value| value.source.address == new.address)
-            })
+            .and_then(|previous| previous.occurrences.iter().find(|value| value.source.address == new.address))
             .map_or_else(
                 || Point::new(-canonical_delta.x, -canonical_delta.y),
                 |previous| {
@@ -405,11 +346,11 @@ fn prepare_exchange(
                 },
             );
         prepared.occurrences.push(PreparedOccurrence {
-            source: new.clone(),
-            id: publication.occurrences[index],
-            role: SourceRole::Current,
+            source:      new.clone(),
+            id:          publication.occurrences[index],
+            role:        SourceRole::Current,
             translation: Point::new(from.x * (1.0 - p), from.y * (1.0 - p)),
-            mask: Some(mask_interval(host, boundary, trailing(host, axis), axis)),
+            mask:        Some(mask_interval(host, boundary, trailing(host, axis), axis)),
         });
     }
     Ok(())
@@ -425,19 +366,10 @@ fn prepare_exchange_continuation(
     previous: &ExchangePath,
     prepared: &mut PreparedGroup,
 ) -> Result<(), PresentationFailure> {
-    if previous.axis != recipe.axis
-        || current.len() != previous.before.len()
-        || current
-            .iter()
-            .zip(&previous.before)
-            .any(|(a, b)| a.address != b.address)
-    {
+    if previous.axis != recipe.axis || current.len() != previous.before.len() || current.iter().zip(&previous.before).any(|(a, b)| a.address != b.address) {
         return Err(PresentationFailure::RefusedOwnership);
     }
-    let matches = |candidate: &CertifiedSource| {
-        current[0].bounds == candidate.bounds
-            && paint_values_equal(&current[0].paint, &candidate.paint)
-    };
+    let matches = |candidate: &CertifiedSource| current[0].bounds == candidate.bounds && paint_values_equal(&current[0].paint, &candidate.paint);
     let target = if matches(&previous.before[0]) {
         0.0
     } else if matches(&previous.after[0]) {
@@ -451,11 +383,7 @@ fn prepare_exchange_continuation(
     path_publication.progress = q;
     path_publication.continuation = None;
     prepare_exchange(&path_publication, &previous.after, recipe, host, prepared)?;
-    let endpoint = if target == 0.0 {
-        &previous.before
-    } else {
-        &previous.after
-    };
+    let endpoint = if target == 0.0 { &previous.before } else { &previous.after };
     for occurrence in &mut prepared.occurrences {
         let index = current
             .iter()
@@ -469,19 +397,13 @@ fn prepare_exchange_continuation(
                 occurrence.role = SourceRole::Historical;
             }
         } else {
-            let desired = Point::new(
-                occurrence.source.bounds.x + occurrence.translation.x,
-                occurrence.source.bounds.y + occurrence.translation.y,
-            );
+            let desired = Point::new(occurrence.source.bounds.x + occurrence.translation.x, occurrence.source.bounds.y + occurrence.translation.y);
             if current[index].bounds != endpoint[index].bounds {
                 return Err(PresentationFailure::RefusedCoverage);
             }
             occurrence.source = current[index].clone();
             occurrence.role = SourceRole::Current;
-            occurrence.translation = Point::new(
-                desired.x - current[index].bounds.x,
-                desired.y - current[index].bounds.y,
-            );
+            occurrence.translation = Point::new(desired.x - current[index].bounds.x, desired.y - current[index].bounds.y);
         }
     }
     Ok(())

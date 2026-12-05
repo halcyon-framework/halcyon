@@ -3,18 +3,20 @@
 
 use std::cell::Cell;
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{
-    Color, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan,
-};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::ControlChromeState;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
 pub use crate::model::time_value::{TimeDisplayMode, TimeValue};
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan},
+        text_engine::compute_control_text_baseline_y,
+        theme::ControlChromeState,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TimeColumn {
@@ -36,31 +38,31 @@ pub enum TimeEditPolicy {
 /// Time domain: bounds and step configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct TimeDomain {
-    pub min: TimeValue,
-    pub max: TimeValue,
+    pub min:          TimeValue,
+    pub max:          TimeValue,
     pub step_minutes: u8,
     pub step_seconds: u8,
-    pub wrap: bool,
+    pub wrap:         bool,
 }
 
 impl TimeDomain {
     pub fn full() -> Self {
         Self {
-            min: TimeValue::new(0, 0, None),
-            max: TimeValue::new(23, 59, Some(59)),
+            min:          TimeValue::new(0, 0, None),
+            max:          TimeValue::new(23, 59, Some(59)),
             step_minutes: 1,
             step_seconds: 1,
-            wrap: true,
+            wrap:         true,
         }
     }
 
     pub fn working_hours() -> Self {
         Self {
-            min: TimeValue::new(9, 0, None),
-            max: TimeValue::new(17, 0, None),
+            min:          TimeValue::new(9, 0, None),
+            max:          TimeValue::new(17, 0, None),
             step_minutes: 15,
             step_seconds: 1,
-            wrap: false,
+            wrap:         false,
         }
     }
 
@@ -82,37 +84,37 @@ impl Default for TimeDomain {
 }
 
 pub struct TimePicker {
-    id: WidgetInternalId,
+    id:                     WidgetInternalId,
     /// Committed value.
-    value: TimeValue,
+    value:                  TimeValue,
     /// Working value (uncommitted, modified by user interaction).
-    working: TimeValue,
+    working:                TimeValue,
     /// Display mode.
-    display_mode: TimeDisplayMode,
+    display_mode:           TimeDisplayMode,
     /// Whether to show the seconds column.
-    show_seconds: bool,
+    show_seconds:           bool,
     /// Which column has focus.
-    focused_column: TimeColumn,
+    focused_column:         TimeColumn,
     /// Whether the widget has keyboard focus.
-    focused: bool,
+    focused:                bool,
     /// Whether in capture (editing) mode.
-    in_capture: bool,
+    in_capture:             bool,
     /// Whether in embedded mode (inside a popup).
-    embedded: bool,
+    embedded:               bool,
     /// Domain: bounds and step configuration.
-    domain: TimeDomain,
+    domain:                 TimeDomain,
     /// Editing policy.
-    edit_policy: TimeEditPolicy,
+    edit_policy:            TimeEditPolicy,
     /// Callback fired on commit.
-    on_commit: Option<Box<dyn FnMut(TimeValue)>>,
+    on_commit:              Option<Box<dyn FnMut(TimeValue)>>,
     /// Digit entry buffer for direct typing.
-    digit_buffer: Option<u8>,
+    digit_buffer:           Option<u8>,
     /// Cached layout width for event handling.
-    cached_width: Cell<f32>,
+    cached_width:           Cell<f32>,
     /// Cached column geometry for column_at_x (EventContext has no theme).
-    cached_column_width: Cell<f32>,
+    cached_column_width:    Cell<f32>,
     cached_separator_width: Cell<f32>,
-    cached_ampm_width: Cell<f32>,
+    cached_ampm_width:      Cell<f32>,
 }
 
 impl TimePicker {
@@ -194,11 +196,7 @@ impl TimePicker {
     /// Base z-layer offset. When embedded in a popup overlay, uses LAYER_OVERLAY + 2
     /// to render above the backdrop (LAYER_OVERLAY) and popup background (LAYER_OVERLAY + 1).
     fn base_layer(&self) -> u32 {
-        if self.embedded {
-            LAYER_OVERLAY + 2
-        } else {
-            LAYER_CONTENT
-        }
+        if self.embedded { LAYER_OVERLAY + 2 } else { LAYER_CONTENT }
     }
 
     /// Returns the ordered list of active columns based on configuration.
@@ -225,19 +223,13 @@ impl TimePicker {
         } else {
             ControlChromeState::Idle
         };
-        let standalone = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::Standalone;
+        let standalone = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
         let style = t.time_picker_chrome(state, standalone);
         let chrome = style.chrome;
-        let radius = geom
-            .radius
-            .min(rect.width * 0.5)
-            .min(rect.height * 0.5)
-            .max(0.0);
+        let radius = geom.radius.min(rect.width * 0.5).min(rect.height * 0.5).max(0.0);
         if standalone && let Some(recipe) = t.input_surface_recipe(&style) {
-            let (face, _) = crate::widgets::text_field::paint_input_surface_impl(
-                cx, rect, &style, captured || cx.has_focus_cue(), Some(radius), true, Some(&recipe),
-            );
+            let (face, _) =
+                crate::widgets::text_field::paint_input_surface_impl(cx, rect, &style, captured || cx.has_focus_cue(), Some(radius), true, Some(&recipe));
             if captured && let Some(highlight) = self.highlight_rect(rect, geom).intersection(&face) {
                 cx.scene.push_rect(highlight, style.affordance, LAYER_CONTENT + 4, None);
             }
@@ -245,33 +237,16 @@ impl TimePicker {
             return;
         }
         let edge = chrome.border_width;
-        let inner = RectF::new(
-            rect.x + edge,
-            rect.y + edge,
-            (rect.width - edge * 2.0).max(0.0),
-            (rect.height - edge * 2.0).max(0.0),
-        );
+        let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - edge * 2.0).max(0.0), (rect.height - edge * 2.0).max(0.0));
         let inset = edge + t.borders.b1;
-        let face = RectF::new(
-            rect.x + inset,
-            rect.y + inset,
-            (rect.width - inset * 2.0).max(0.0),
-            (rect.height - inset * 2.0).max(0.0),
-        );
+        let face = RectF::new(rect.x + inset, rect.y + inset, (rect.width - inset * 2.0).max(0.0), (rect.height - inset * 2.0).max(0.0));
+        cx.scene.push_rect(rect, chrome.border_color, LAYER_CONTENT, None);
+        cx.scene.push_rect(inner, style.inner_edge, LAYER_CONTENT + 1, None);
         cx.scene
-            .push_rect(rect, chrome.border_color, LAYER_CONTENT, None);
-        cx.scene
-            .push_rect(inner, style.inner_edge, LAYER_CONTENT + 1, None);
-        cx.scene.push_rect(
-            face,
-            chrome.fill.unwrap_or(t.colors.surfaces.content),
-            LAYER_CONTENT + 2,
-            None,
-        );
+            .push_rect(face, chrome.fill.unwrap_or(t.colors.surfaces.content), LAYER_CONTENT + 2, None);
         if captured {
             if let Some(highlight) = self.highlight_rect(rect, geom).intersection(&face) {
-                cx.scene
-                    .push_rect(highlight, style.affordance, LAYER_CONTENT + 3, None);
+                cx.scene.push_rect(highlight, style.affordance, LAYER_CONTENT + 3, None);
             }
         }
         self.paint_text_content(cx, rect, LAYER_CONTENT + 4);
@@ -308,9 +283,9 @@ impl TimePicker {
                 vec![TextBackgroundSpan {
                     x_offset: 0.0,
                     y_offset: 0.0,
-                    width: hr.width,
-                    height: hr.height,
-                    color: style.affordance,
+                    width:    hr.width,
+                    height:   hr.height,
+                    color:    style.affordance,
                 }],
                 base + 1,
                 None,
@@ -323,18 +298,8 @@ impl TimePicker {
     fn highlight_rect(&self, rect: RectF, geom: &crate::core::theme::TimePickerGeometry) -> RectF {
         match self.focused_column {
             TimeColumn::Hour => RectF::new(rect.x, rect.y, geom.column_width, rect.height),
-            TimeColumn::Minute => RectF::new(
-                rect.x + geom.column_width + geom.separator_width,
-                rect.y,
-                geom.column_width,
-                rect.height,
-            ),
-            TimeColumn::Second => RectF::new(
-                rect.x + geom.column_width * 2.0 + geom.separator_width * 2.0,
-                rect.y,
-                geom.column_width,
-                rect.height,
-            ),
+            TimeColumn::Minute => RectF::new(rect.x + geom.column_width + geom.separator_width, rect.y, geom.column_width, rect.height),
+            TimeColumn::Second => RectF::new(rect.x + geom.column_width * 2.0 + geom.separator_width * 2.0, rect.y, geom.column_width, rect.height),
             TimeColumn::AmPm => {
                 let base_x = if self.show_seconds {
                     rect.x + geom.column_width * 3.0 + geom.separator_width * 2.0
@@ -351,58 +316,28 @@ impl TimePicker {
         let geom = &t.geometry.time_picker;
         let font_size = t.typography.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y
-            + compute_control_text_baseline_y(
-                rect.height,
-                metrics.ascent,
-                metrics.descent,
-                t.typography.baseline_offset,
-            );
+        let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
         let label_y = baseline_y - metrics.ascent;
 
         // Hour column text
         let hour_text = self.display_hour();
         let hour_run = cx.text_engine.shape(&hour_text, font_size);
         let hour_x = rect.x + (geom.column_width - hour_run.width) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &hour_run,
-            hour_x,
-            label_y,
-            t.colors.typography.primary,
-            vec![],
-            text_z,
-            None,
-        );
+        cx.scene
+            .push_text_with_backgrounds(&hour_run, hour_x, label_y, t.colors.typography.primary, vec![], text_z, None);
 
         // Colon separator (hour:minute)
         let colon_run = cx.text_engine.shape(":", font_size);
         let colon_x = rect.x + geom.column_width + (geom.separator_width - colon_run.width) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &colon_run,
-            colon_x,
-            label_y,
-            t.colors.typography.secondary,
-            vec![],
-            text_z,
-            None,
-        );
+        cx.scene
+            .push_text_with_backgrounds(&colon_run, colon_x, label_y, t.colors.typography.secondary, vec![], text_z, None);
 
         // Minute column text
         let minute_text = self.display_minute();
         let minute_run = cx.text_engine.shape(&minute_text, font_size);
-        let minute_x = rect.x
-            + geom.column_width
-            + geom.separator_width
-            + (geom.column_width - minute_run.width) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &minute_run,
-            minute_x,
-            label_y,
-            t.colors.typography.primary,
-            vec![],
-            text_z,
-            None,
-        );
+        let minute_x = rect.x + geom.column_width + geom.separator_width + (geom.column_width - minute_run.width) * 0.5;
+        cx.scene
+            .push_text_with_backgrounds(&minute_run, minute_x, label_y, t.colors.typography.primary, vec![], text_z, None);
 
         // Track x offset after minute column
         let mut after_minute_x = rect.x + geom.column_width * 2.0 + geom.separator_width;
@@ -411,31 +346,15 @@ impl TimePicker {
         if self.show_seconds {
             // Second colon separator
             let colon2_x = after_minute_x + (geom.separator_width - colon_run.width) * 0.5;
-            cx.scene.push_text_with_backgrounds(
-                &colon_run,
-                colon2_x,
-                label_y,
-                t.colors.typography.secondary,
-                vec![],
-                text_z,
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&colon_run, colon2_x, label_y, t.colors.typography.secondary, vec![], text_z, None);
 
             // Second column text
             let second_text = self.display_second();
             let second_run = cx.text_engine.shape(&second_text, font_size);
-            let second_x = after_minute_x
-                + geom.separator_width
-                + (geom.column_width - second_run.width) * 0.5;
-            cx.scene.push_text_with_backgrounds(
-                &second_run,
-                second_x,
-                label_y,
-                t.colors.typography.primary,
-                vec![],
-                text_z,
-                None,
-            );
+            let second_x = after_minute_x + geom.separator_width + (geom.column_width - second_run.width) * 0.5;
+            cx.scene
+                .push_text_with_backgrounds(&second_run, second_x, label_y, t.colors.typography.primary, vec![], text_z, None);
 
             after_minute_x += geom.separator_width + geom.column_width;
         }
@@ -445,22 +364,13 @@ impl TimePicker {
             let ampm_text = self.display_ampm();
             let ampm_run = cx.text_engine.shape(ampm_text, font_size);
             let ampm_x = after_minute_x + (geom.ampm_width - ampm_run.width) * 0.5;
-            let ampm_color = if (cx.has_focus_cue() || cx.has_capture())
-                && self.focused_column == TimeColumn::AmPm
-            {
+            let ampm_color = if (cx.has_focus_cue() || cx.has_capture()) && self.focused_column == TimeColumn::AmPm {
                 t.colors.typography.primary
             } else {
                 t.colors.typography.secondary
             };
-            cx.scene.push_text_with_backgrounds(
-                &ampm_run,
-                ampm_x,
-                label_y,
-                ampm_color,
-                vec![],
-                text_z,
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&ampm_run, ampm_x, label_y, ampm_color, vec![], text_z, None);
         }
     }
 
@@ -505,11 +415,7 @@ impl TimePicker {
         match self.focused_column {
             TimeColumn::Hour => {
                 if self.domain.wrap {
-                    self.working.hour = if self.working.hour >= 23 {
-                        0
-                    } else {
-                        self.working.hour + 1
-                    };
+                    self.working.hour = if self.working.hour >= 23 { 0 } else { self.working.hour + 1 };
                 } else {
                     self.working.hour = (self.working.hour + 1).min(self.domain.max.hour);
                 }
@@ -543,27 +449,15 @@ impl TimePicker {
         match self.focused_column {
             TimeColumn::Hour => {
                 if self.domain.wrap {
-                    self.working.hour = if self.working.hour == 0 {
-                        23
-                    } else {
-                        self.working.hour - 1
-                    };
+                    self.working.hour = if self.working.hour == 0 { 23 } else { self.working.hour - 1 };
                 } else {
-                    self.working.hour = if self.working.hour > self.domain.min.hour {
-                        self.working.hour - 1
-                    } else {
-                        self.working.hour
-                    };
+                    self.working.hour = if self.working.hour > self.domain.min.hour { self.working.hour - 1 } else { self.working.hour };
                 }
             }
             TimeColumn::Minute => {
                 let step = self.domain.step_minutes.max(1);
                 if self.domain.wrap {
-                    self.working.minute = if self.working.minute < step {
-                        60 - step
-                    } else {
-                        self.working.minute - step
-                    };
+                    self.working.minute = if self.working.minute < step { 60 - step } else { self.working.minute - step };
                 } else {
                     self.working.minute = self.working.minute.saturating_sub(step);
                 }
@@ -800,12 +694,7 @@ impl WidgetDowncast for TimePicker {
 }
 
 impl Widget for TimePicker {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.time_picker;
         let mut w = geom.column_width * 2.0 + geom.separator_width;
         if self.show_seconds {
@@ -961,9 +850,7 @@ impl Widget for TimePicker {
                 if !self.in_capture {
                     return false;
                 }
-                if self.edit_policy == TimeEditPolicy::AdjustOnly
-                    || self.edit_policy == TimeEditPolicy::ReadOnly
-                {
+                if self.edit_policy == TimeEditPolicy::AdjustOnly || self.edit_policy == TimeEditPolicy::ReadOnly {
                     return false;
                 }
                 if te.modifiers.ctrl || te.modifiers.alt || te.modifiers.meta {
@@ -1084,21 +971,13 @@ impl Widget for TimePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::event::{KeyEvent, KeyboardAuthorityMode, Modifiers, TextInputEvent};
-    use crate::utils::id::TreeWidgetId;
+    use crate::{
+        core::event::{KeyEvent, KeyboardAuthorityMode, Modifiers, TextInputEvent},
+        utils::id::TreeWidgetId,
+    };
 
     fn event_context() -> EventContext<'static> {
-        EventContext::new(
-            TreeWidgetId(1),
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            None,
-            None,
-            false,
-            false,
-            KeyboardAuthorityMode::Capture,
-        )
+        EventContext::new(TreeWidgetId(1), std::ptr::null_mut(), 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Capture)
     }
 
     fn key_down(key_code: KeyCode) -> Event {
@@ -1115,7 +994,7 @@ mod tests {
 
     fn text_input(text: &str) -> Event {
         Event::Text(TextInputEvent {
-            text: text.to_string(),
+            text:      text.to_string(),
             modifiers: Modifiers::default(),
         })
     }
@@ -1129,11 +1008,7 @@ mod tests {
         assert!(picker.handle_event(&mut cx, &text_input("1"), EventPhase::Target));
 
         let mut cx = event_context();
-        assert!(!picker.handle_event(
-            &mut cx,
-            &key_down(KeyCode::Character('2')),
-            EventPhase::Target
-        ));
+        assert!(!picker.handle_event(&mut cx, &key_down(KeyCode::Character('2')), EventPhase::Target));
 
         let mut cx = event_context();
         assert!(picker.handle_event(&mut cx, &text_input("2"), EventPhase::Target));
@@ -1154,34 +1029,14 @@ mod tests {
                 DensityMode::Intermediate30,
                 DensityMode::Comfortable,
             ] {
-                let mut theme = if dark {
-                    Theme::dark_with_density(density)
-                } else {
-                    Theme::light_with_density(density)
-                };
+                let mut theme = if dark { Theme::dark_with_density(density) } else { Theme::light_with_density(density) };
                 assert_eq!(
-                    theme
-                        .time_picker_chrome(ControlChromeState::Captured, true)
-                        .chrome
-                        .focus_color,
-                    theme
-                        .ordinary_input_chrome(ControlChromeState::Captured)
-                        .chrome
-                        .focus_color,
+                    theme.time_picker_chrome(ControlChromeState::Captured, true).chrome.focus_color,
+                    theme.ordinary_input_chrome(ControlChromeState::Captured).chrome.focus_color,
                 );
-                let other_default = if dark {
-                    Theme::light_with_density(density)
-                } else {
-                    Theme::dark_with_density(density)
-                };
+                let other_default = if dark { Theme::light_with_density(density) } else { Theme::dark_with_density(density) };
                 theme.focus_ring.capture_color = other_default.focus_ring.capture_color;
-                assert_eq!(
-                    theme
-                        .time_picker_chrome(ControlChromeState::Captured, true)
-                        .chrome
-                        .focus_color,
-                    theme.focus_ring.capture_color,
-                );
+                assert_eq!(theme.time_picker_chrome(ControlChromeState::Captured, true).chrome.focus_color, theme.focus_ring.capture_color,);
                 let geometry = theme.geometry.time_picker;
                 theme.colors.surfaces.content = theme.colors.semantic.info;
                 theme.colors.surfaces.level2 = theme.colors.semantic.warning;
@@ -1189,11 +1044,7 @@ mod tests {
                 theme.colors.borders.focus = theme.colors.semantic.success;
                 theme.focus_ring.capture_color = theme.colors.icons.folder;
 
-                for state in [
-                    ControlChromeState::Idle,
-                    ControlChromeState::Focused,
-                    ControlChromeState::Captured,
-                ] {
+                for state in [ControlChromeState::Idle, ControlChromeState::Focused, ControlChromeState::Captured] {
                     let style = theme.time_picker_chrome(state, true);
                     assert_eq!(style.chrome.fill, Some(theme.colors.surfaces.content));
                     assert_eq!(style.affordance, theme.colors.surfaces.level2);
@@ -1207,18 +1058,9 @@ mod tests {
                         assert_eq!(style.chrome.focus_color, theme.focus_ring.capture_color);
                     }
                 }
-                assert_eq!(
-                    theme.geometry.time_picker.column_width,
-                    geometry.column_width
-                );
-                assert_eq!(
-                    theme.geometry.time_picker.column_height,
-                    geometry.column_height
-                );
-                assert_eq!(
-                    theme.geometry.time_picker.separator_width,
-                    geometry.separator_width
-                );
+                assert_eq!(theme.geometry.time_picker.column_width, geometry.column_width);
+                assert_eq!(theme.geometry.time_picker.column_height, geometry.column_height);
+                assert_eq!(theme.geometry.time_picker.separator_width, geometry.separator_width);
                 assert_eq!(theme.geometry.time_picker.radius, geometry.radius);
             }
         }

@@ -11,69 +11,27 @@ fn engine_record(frame: u64, kind: &str, detail: serde_json::Value) -> serde_jso
 }
 
 fn engine_active(records: &mut Vec<serde_json::Value>, frame: u64) {
-    records.push(engine_record(
-        frame,
-        "engine_platform",
-        json!({"operation": "acquire", "result": "Ok(())"}),
-    ));
-    records.push(engine_record(
-        frame,
-        "engine_platform",
-        json!({"operation": "hide", "result": "Ok(())"}),
-    ));
+    records.push(engine_record(frame, "engine_platform", json!({"operation": "acquire", "result": "Ok(())"})));
+    records.push(engine_record(frame, "engine_platform", json!({"operation": "hide", "result": "Ok(())"})));
     records.push(engine_record(frame, "gesture_commit", json!({})));
-    records.push(engine_record(
-        frame,
-        "engine_state",
-        json!({"trigger": "route", "active_lease": true, "capture": true, "session": true}),
-    ));
+    records.push(engine_record(frame, "engine_state", json!({"trigger": "route", "active_lease": true, "capture": true, "session": true})));
 }
 
-fn engine_clear(
-    records: &mut Vec<serde_json::Value>,
-    frame: u64,
-    trigger: &str,
-    restore: bool,
-    terminal: Option<(&str, Option<&str>)>,
-) {
+fn engine_clear(records: &mut Vec<serde_json::Value>, frame: u64, trigger: &str, restore: bool, terminal: Option<(&str, Option<&str>)>) {
     if restore {
-        records.push(engine_record(
-            frame,
-            "engine_platform",
-            json!({"operation": "restore", "result": "Ok(())"}),
-        ));
+        records.push(engine_record(frame, "engine_platform", json!({"operation": "restore", "result": "Ok(())"})));
     }
-    records.push(engine_record(
-        frame,
-        "engine_platform",
-        json!({"operation": "release", "result": "Ok(())"}),
-    ));
-    records.push(engine_record(
-        frame,
-        "engine_platform",
-        json!({"operation": "show", "result": "Ok(())"}),
-    ));
+    records.push(engine_record(frame, "engine_platform", json!({"operation": "release", "result": "Ok(())"})));
+    records.push(engine_record(frame, "engine_platform", json!({"operation": "show", "result": "Ok(())"})));
     if let Some((outcome, reason)) = terminal {
-        records.push(engine_record(
-            frame,
-            "engine_terminal",
-            json!({"terminal": outcome, "reason": reason}),
-        ));
+        records.push(engine_record(frame, "engine_terminal", json!({"terminal": outcome, "reason": reason})));
     }
-    records.push(engine_record(
-        frame,
-        "engine_state",
-        json!({"trigger": trigger, "active_lease": false, "capture": false, "session": false}),
-    ));
+    records.push(engine_record(frame, "engine_state", json!({"trigger": trigger, "active_lease": false, "capture": false, "session": false})));
 }
 
 fn complete_engine_capture() -> Vec<serde_json::Value> {
     let mut records = vec![
-        engine_record(
-            0,
-            "engine_start",
-            json!({"diagnostic_support_only": true, "production_capability_enabled": false}),
-        ),
+        engine_record(0, "engine_start", json!({"diagnostic_support_only": true, "production_capability_enabled": false})),
         engine_record(
             1,
             "engine_diagnostic_support",
@@ -89,65 +47,25 @@ fn complete_engine_capture() -> Vec<serde_json::Value> {
     records.push(engine_record(1, "relative_motion", json!({"lease_id": 1})));
     records.push(engine_record(1, "up", json!({})));
     records.push(engine_record(1, "semantic_complete", json!({})));
-    engine_clear(
-        &mut records,
-        1,
-        "relative_route",
-        true,
-        Some(("completed", None)),
-    );
+    engine_clear(&mut records, 1, "relative_route", true, Some(("completed", None)));
 
     engine_active(&mut records, 2);
-    records.push(engine_record(
-        2,
-        "engine_trigger",
-        json!({"trigger": "owner_unmount"}),
-    ));
+    records.push(engine_record(2, "engine_trigger", json!({"trigger": "owner_unmount"})));
     records.push(engine_record(2, "screen_build", json!({"mounted": false})));
     engine_clear(&mut records, 2, "owner_unmount", false, None);
 
     engine_active(&mut records, 3);
-    records.push(engine_record(
-        3,
-        "engine_trigger",
-        json!({"trigger": "semantic_cancel"}),
-    ));
+    records.push(engine_record(3, "engine_trigger", json!({"trigger": "semantic_cancel"})));
     records.push(engine_record(3, "semantic_cancel_intent", json!({})));
-    engine_clear(
-        &mut records,
-        3,
-        "semantic_cancel",
-        true,
-        Some(("cancelled", Some("ExplicitSemanticCancel"))),
-    );
+    engine_clear(&mut records, 3, "semantic_cancel", true, Some(("cancelled", Some("ExplicitSemanticCancel"))));
 
     engine_active(&mut records, 4);
-    records.push(engine_record(
-        4,
-        "engine_trigger",
-        json!({"trigger": "focus_loss"}),
-    ));
-    engine_clear(
-        &mut records,
-        4,
-        "focus_loss",
-        false,
-        Some(("cancelled", Some("FocusLost"))),
-    );
+    records.push(engine_record(4, "engine_trigger", json!({"trigger": "focus_loss"})));
+    engine_clear(&mut records, 4, "focus_loss", false, Some(("cancelled", Some("FocusLost"))));
 
     engine_active(&mut records, 5);
-    records.push(engine_record(
-        5,
-        "engine_trigger",
-        json!({"trigger": "application_shutdown"}),
-    ));
-    engine_clear(
-        &mut records,
-        5,
-        "application_shutdown",
-        false,
-        Some(("cancelled", Some("ApplicationShutdown"))),
-    );
+    records.push(engine_record(5, "engine_trigger", json!({"trigger": "application_shutdown"})));
+    engine_clear(&mut records, 5, "application_shutdown", false, Some(("cancelled", Some("ApplicationShutdown"))));
     records.push(engine_record(5, "engine_run_return", json!({})));
     records
 }
@@ -156,10 +74,7 @@ fn complete_engine_capture() -> Vec<serde_json::Value> {
 fn real_engine_capture_reports_lifecycle_only_and_keeps_support_unproven() {
     let verdicts = analyze_engine(&complete_engine_capture());
     assert_eq!(verdicts.len(), 7);
-    assert!(
-        verdicts[..6].iter().all(|result| result.status == "PASS"),
-        "{verdicts:?}"
-    );
+    assert!(verdicts[..6].iter().all(|result| result.status == "PASS"), "{verdicts:?}");
     assert_eq!(verdicts[6].status, "UNPROVEN");
 }
 
@@ -184,23 +99,12 @@ fn real_engine_capture_rejects_owner_warp_and_late_focus_cleanup() {
     let mut records = complete_engine_capture();
     let unmount = records
         .iter()
-        .position(|record| {
-            kind(record) == Some("engine_trigger") && detail(record)["trigger"] == "owner_unmount"
-        })
+        .position(|record| kind(record) == Some("engine_trigger") && detail(record)["trigger"] == "owner_unmount")
         .unwrap();
-    records.insert(
-        unmount + 2,
-        engine_record(
-            2,
-            "engine_platform",
-            json!({"operation": "restore", "result": "Ok(())"}),
-        ),
-    );
+    records.insert(unmount + 2, engine_record(2, "engine_platform", json!({"operation": "restore", "result": "Ok(())"})));
     let semantic = records
         .iter()
-        .position(|record| {
-            kind(record) == Some("engine_trigger") && detail(record)["trigger"] == "semantic_cancel"
-        })
+        .position(|record| kind(record) == Some("engine_trigger") && detail(record)["trigger"] == "semantic_cancel")
         .unwrap();
     let terminal = records[semantic + 1..]
         .iter()
@@ -210,18 +114,14 @@ fn real_engine_capture_rejects_owner_warp_and_late_focus_cleanup() {
         + 1;
     let show = records[semantic + 1..]
         .iter()
-        .position(|record| {
-            kind(record) == Some("engine_platform") && detail(record)["operation"] == "show"
-        })
+        .position(|record| kind(record) == Some("engine_platform") && detail(record)["operation"] == "show")
         .unwrap()
         + semantic
         + 1;
     records.swap(terminal, show);
     let focus_state = records
         .iter()
-        .position(|record| {
-            kind(record) == Some("engine_state") && detail(record)["trigger"] == "focus_loss"
-        })
+        .position(|record| kind(record) == Some("engine_state") && detail(record)["trigger"] == "focus_loss")
         .unwrap();
     records[focus_state]["frame"] = json!(5);
     let verdicts = analyze_engine(&records);
@@ -317,8 +217,7 @@ fn one_real_scale_proves_point_unit_identity_without_claiming_multidisplay() {
     assert_eq!(
         verdicts
             .iter()
-            .find(|verdict| verdict.requirement
-                == "12.2.7 multi-display no-stranding and unsafe no-warp")
+            .find(|verdict| verdict.requirement == "12.2.7 multi-display no-stranding and unsafe no-warp")
             .unwrap()
             .status,
         "UNPROVEN"
@@ -433,10 +332,7 @@ fn edge_proof_requires_numeric_crossing_and_three_later_samples_from_one_lease()
 fn guided_capture_requires_real_locked_absolute_callback_at_the_chosen_scale() {
     let mut progress = CaptureProgress::default();
     for record in scale_motion(2.0, 2) {
-        if kind(&record) == Some("cursor_moved")
-            && detail(&record)["locked"] == true
-            && detail(&record)["window_scale"] == 2.0
-        {
+        if kind(&record) == Some("cursor_moved") && detail(&record)["locked"] == true && detail(&record)["window_scale"] == 2.0 {
             continue;
         }
         progress.observe(&record);
@@ -469,18 +365,8 @@ fn real_monitor_and_scale_invalidation_can_prove_no_unsafe_warp() {
         )
     };
     let verdicts = analyze(&[clean("monitor_changed"), clean("scale_changed")]);
-    for requirement in [
-        "12.2.7 unsafe no-warp on monitor invalidation",
-        "12.2.7 unsafe no-warp on scale invalidation",
-    ] {
-        assert_eq!(
-            verdicts
-                .iter()
-                .find(|v| v.requirement == requirement)
-                .unwrap()
-                .status,
-            "PASS"
-        );
+    for requirement in ["12.2.7 unsafe no-warp on monitor invalidation", "12.2.7 unsafe no-warp on scale invalidation"] {
+        assert_eq!(verdicts.iter().find(|v| v.requirement == requirement).unwrap().status, "PASS");
     }
     assert_eq!(
         verdicts

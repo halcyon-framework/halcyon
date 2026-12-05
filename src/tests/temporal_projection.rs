@@ -1,12 +1,13 @@
 // SPEC-HAL-335 §5–§6 invariant tests: descriptors, IntervalSource, IntervalProjection.
 
-use crate::core::paint::Color;
-use crate::engines::temporal::{
-    ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer,
-    IntervalProjection, IntervalSource, IntervalStyle, MarkerDescriptor, MarkerStyle,
-    RowBandDescriptor, TemporalDescriptors, TemporalInvalidationEvent,
+use crate::{
+    core::paint::Color,
+    engines::temporal::{
+        ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalProjection, IntervalSource, IntervalStyle, MarkerDescriptor,
+        MarkerStyle, RowBandDescriptor, TemporalDescriptors, TemporalInvalidationEvent,
+    },
+    model::time::{TimeRange, Timestamp},
 };
-use crate::model::time::{TimeRange, Timestamp};
 
 fn c() -> Color {
     Color {
@@ -33,18 +34,18 @@ fn iv(id: u64, row: u64, s: i64, e: i64) -> IntervalDescriptor {
 
 fn arrow(from: u64, to: u64) -> ArrowDescriptor {
     ArrowDescriptor {
-        from: IntervalId(from),
+        from:      IntervalId(from),
         from_edge: IntervalEdge::End,
-        to: IntervalId(to),
-        to_edge: IntervalEdge::Start,
-        critical: false,
-        color: None,
+        to:        IntervalId(to),
+        to_edge:   IntervalEdge::Start,
+        critical:  false,
+        color:     None,
     }
 }
 
 fn marker(ts: i64) -> MarkerDescriptor {
     MarkerDescriptor {
-        ts: Timestamp(ts),
+        ts:    Timestamp(ts),
         color: c(),
         label: None,
         style: MarkerStyle::VerticalLine,
@@ -62,7 +63,7 @@ fn band(row: u64, s: i64, e: i64) -> RowBandDescriptor {
 /// Deliberately over-returns: ignores rows and range entirely.
 /// The projection must cull precisely (INV-335-D2).
 struct VecSource {
-    data: TemporalDescriptors,
+    data:   TemporalDescriptors,
     events: Vec<TemporalInvalidationEvent>,
 }
 
@@ -84,10 +85,7 @@ impl IntervalSource for VecSource {
 }
 
 fn source(data: TemporalDescriptors) -> VecSource {
-    VecSource {
-        data,
-        events: Vec::new(),
-    }
+    VecSource { data, events: Vec::new() }
 }
 
 fn window() -> TimeRange {
@@ -154,10 +152,7 @@ fn arrows_drop_hidden_endpoints() {
     let mut p = IntervalProjection::new();
     let snap = p.collect_frame(&s, Some(&[10]), window());
     assert_eq!(snap.arrows.len(), 1);
-    assert_eq!(
-        (snap.arrows[0].from, snap.arrows[0].to),
-        (IntervalId(1), IntervalId(2))
-    );
+    assert_eq!((snap.arrows[0].from, snap.arrows[0].to), (IntervalId(1), IntervalId(2)));
 }
 
 #[test]
@@ -220,10 +215,7 @@ fn identity_lookup_and_buffer_reuse() {
 
     let snap = p.collect_frame(&s, None, window());
     assert!(snap.contains(IntervalId(2)));
-    assert_eq!(
-        snap.interval(IntervalId(2)).unwrap().range.start,
-        Timestamp(160)
-    );
+    assert_eq!(snap.interval(IntervalId(2)).unwrap().range.start, Timestamp(160));
 
     // Second frame with a window that excludes id 2: no stale leakage.
     let snap = p.collect_frame(&s, None, TimeRange::new(Timestamp(100), Timestamp(155)));

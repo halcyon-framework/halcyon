@@ -3,11 +3,13 @@
 
 use super::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
 use crate::core::widget::Widget;
-use std::any::{TypeId, type_name};
-use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::marker::PhantomData;
-use std::sync::Arc;
+use std::{
+    any::{TypeId, type_name},
+    fmt,
+    hash::{Hash, Hasher},
+    marker::PhantomData,
+    sync::Arc,
+};
 
 /// Identity of one concrete tree-owned widget installation (HAL-407).
 ///
@@ -119,7 +121,7 @@ use std::sync::Arc;
 /// hal407_copy::<WidgetHandle<Label>>();
 /// ```
 pub struct WidgetHandle<W: Widget + ?Sized> {
-    mount: WidgetMountToken,
+    mount:       WidgetMountToken,
     // INV-407-MOUNT: invariant, without inheriting W's Send/Sync requirements.
     widget_type: PhantomData<fn(*mut W) -> *mut W>,
 }
@@ -130,7 +132,7 @@ impl<W: Widget + ?Sized> WidgetHandle<W> {
     /// changes neither mount validation nor operation-owner restrictions.
     pub fn erase(&self) -> WidgetHandle<dyn Widget> {
         WidgetHandle {
-            mount: self.mount.clone(),
+            mount:       self.mount.clone(),
             widget_type: PhantomData,
         }
     }
@@ -139,7 +141,7 @@ impl<W: Widget + ?Sized> WidgetHandle<W> {
 impl<W: Widget + ?Sized> Clone for WidgetHandle<W> {
     fn clone(&self) -> Self {
         Self {
-            mount: self.mount.clone(),
+            mount:       self.mount.clone(),
             widget_type: PhantomData,
         }
     }
@@ -187,10 +189,7 @@ pub enum WidgetAccessError {
     TemporarilyUnavailable,
     /// Checked concrete identity or WidgetDowncast recovery failed.
     /// These names are diagnostic, never type or mount authority.
-    TypeMismatch {
-        expected: &'static str,
-        actual: &'static str,
-    },
+    TypeMismatch { expected: &'static str, actual: &'static str },
     /// A registered internal editor requires CompositeEditorOwnerContext.
     OwnerContextRequired,
     /// Mutable application access was attempted during Layout or Paint.
@@ -204,7 +203,9 @@ impl fmt::Display for WidgetAccessError {
             Self::WrongTree => f.write_str("widget handle belongs to another WidgetTree lifetime"),
             Self::RetiredMount => f.write_str("widget handle names a retired concrete mount; capture a new handle only after deliberate installation"),
             Self::TemporarilyUnavailable => f.write_str("widget access is unavailable during the engine's temporary layout lease"),
-            Self::TypeMismatch { expected, actual } => write!(f, "widget access expected {expected}, found {actual}; WidgetDowncast must return the actual widget"),
+            Self::TypeMismatch { expected, actual } => {
+                write!(f, "widget access expected {expected}, found {actual}; WidgetDowncast must return the actual widget")
+            }
             Self::OwnerContextRequired => f.write_str("internal editor state requires CompositeEditorOwnerContext"),
             Self::WrongPhase => f.write_str("widget mutation requires construction, deferred settlement or retained update, outside Layout and Paint"),
         }
@@ -220,18 +221,18 @@ impl std::error::Error for WidgetAccessError {}
 /// frame demand. Report only the dependencies actually changed by this owner.
 /// This collector has no public constructor and cannot be retained or cloned.
 pub struct WidgetInvalidation {
-    paint: bool,
-    layout: bool,
-    paint_subtree: bool,
+    paint:          bool,
+    layout:         bool,
+    paint_subtree:  bool,
     layout_subtree: bool,
 }
 
 impl WidgetInvalidation {
     fn empty() -> Self {
         Self {
-            paint: false,
-            layout: false,
-            paint_subtree: false,
+            paint:          false,
+            layout:         false,
+            paint_subtree:  false,
             layout_subtree: false,
         }
     }
@@ -257,8 +258,8 @@ impl WidgetInvalidation {
 
 /// Owns bookkeeping across normal return and unwind without catching user code.
 struct WidgetUpdate<'a> {
-    tree: &'a mut WidgetTree,
-    node: NodeId,
+    tree:    &'a mut WidgetTree,
+    node:    NodeId,
     effects: WidgetInvalidation,
 }
 
@@ -290,14 +291,11 @@ impl WidgetTree {
     ///
     /// Returns NodeMissing, TemporarilyUnavailable or TypeMismatch, in that
     /// order. Capturing identity does not grant internal-editor state access.
-    pub fn widget_handle<W: Widget>(
-        &self,
-        node: NodeId,
-    ) -> Result<WidgetHandle<W>, WidgetAccessError> {
+    pub fn widget_handle<W: Widget>(&self, node: NodeId) -> Result<WidgetHandle<W>, WidgetAccessError> {
         let current = self.capture_widget_node(node)?;
         Self::check_widget_type::<W>(current)?;
         self.any_widget_handle(node).map(|handle| WidgetHandle {
-            mount: handle.mount,
+            mount:       handle.mount,
             widget_type: PhantomData,
         })
     }
@@ -305,14 +303,9 @@ impl WidgetTree {
     /// Capture the current installation without a requested concrete type.
     /// Intended for heterogeneous identities, not unqualified state access.
     /// Has the same mount/lease and allocation contract as `widget_handle`.
-    pub fn any_widget_handle(
-        &self,
-        node: NodeId,
-    ) -> Result<WidgetHandle<dyn Widget>, WidgetAccessError> {
+    pub fn any_widget_handle(&self, node: NodeId) -> Result<WidgetHandle<dyn Widget>, WidgetAccessError> {
         let current = self.capture_widget_node(node)?;
-        let mount = self
-            .concrete_mount(current.id)
-            .ok_or(WidgetAccessError::RetiredMount)?;
+        let mount = self.concrete_mount(current.id).ok_or(WidgetAccessError::RetiredMount)?;
         Ok(WidgetHandle {
             mount,
             widget_type: PhantomData,
@@ -322,14 +315,11 @@ impl WidgetTree {
     /// Recover a concrete type from the same erased mount, using checked Any.
     /// Never searches by type/key or rebinds a retired handle. Validates tree,
     /// mount and lease before type; identity recovery grants no editor access.
-    pub fn typed_widget_handle<W: Widget>(
-        &self,
-        handle: &WidgetHandle<dyn Widget>,
-    ) -> Result<WidgetHandle<W>, WidgetAccessError> {
+    pub fn typed_widget_handle<W: Widget>(&self, handle: &WidgetHandle<dyn Widget>) -> Result<WidgetHandle<W>, WidgetAccessError> {
         let node = self.resolve_widget(handle)?;
         Self::check_widget_type::<W>(self.node(node).expect("validated widget node"))?;
         Ok(WidgetHandle {
-            mount: handle.mount.clone(),
+            mount:       handle.mount.clone(),
             widget_type: PhantomData,
         })
     }
@@ -341,10 +331,7 @@ impl WidgetTree {
     /// Keep the handle, not this recyclable slot, across structural changes,
     /// callback reentry or asynchronous work. Receiving legacy owners retain
     /// their own phase, role and authorization checks.
-    pub fn resolve_widget<W: Widget + ?Sized>(
-        &self,
-        handle: &WidgetHandle<W>,
-    ) -> Result<NodeId, WidgetAccessError> {
+    pub fn resolve_widget<W: Widget + ?Sized>(&self, handle: &WidgetHandle<W>) -> Result<NodeId, WidgetAccessError> {
         let mount = &handle.mount;
         if !self.owns_mount_tree(mount) {
             return Err(WidgetAccessError::WrongTree);
@@ -352,17 +339,11 @@ impl WidgetTree {
         if !mount.is_live() {
             return Err(WidgetAccessError::RetiredMount);
         }
-        let node = self
-            .find_by_id(mount.owner())
-            .ok_or(WidgetAccessError::RetiredMount)?;
+        let node = self.find_by_id(mount.owner()).ok_or(WidgetAccessError::RetiredMount)?;
         if self.concrete_mount(mount.owner()).as_ref() != Some(mount) {
             return Err(WidgetAccessError::RetiredMount);
         }
-        if self
-            .node(node)
-            .expect("validated concrete mount")
-            .widget_layout_lease
-        {
+        if self.node(node).expect("validated concrete mount").widget_layout_lease {
             return Err(WidgetAccessError::TemporarilyUnavailable);
         }
         Ok(node)
@@ -375,11 +356,7 @@ impl WidgetTree {
     /// After mount/lease validation, registered internal editors refuse with
     /// OwnerContextRequired before the concrete type is checked. Use their
     /// normal qualified CompositeEditorOwnerContext instead.
-    pub fn read_widget<W: Widget, R>(
-        &self,
-        handle: &WidgetHandle<W>,
-        read: impl FnOnce(&W) -> R,
-    ) -> Result<R, WidgetAccessError> {
+    pub fn read_widget<W: Widget, R>(&self, handle: &WidgetHandle<W>, read: impl FnOnce(&W) -> R) -> Result<R, WidgetAccessError> {
         let node = self.resolve_widget(handle)?;
         let current = self.node(node).expect("validated widget node");
         Self::check_widget_access::<W>(current)?;
@@ -408,9 +385,7 @@ impl WidgetTree {
         handle: &WidgetHandle<W>,
         update: impl FnOnce(&mut W, &mut WidgetInvalidation) -> R,
     ) -> Result<R, WidgetAccessError> {
-        if crate::core::rect_authority::is_layout_authority_active()
-            || crate::core::rect_authority::is_paint_phase_active()
-        {
+        if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
             return Err(WidgetAccessError::WrongPhase);
         }
         let node = self.resolve_widget(handle)?;
@@ -423,14 +398,8 @@ impl WidgetTree {
             effects: WidgetInvalidation::empty(),
         };
         // Direct owner access avoids node_mut's unconditional hit-test eviction.
-        let current = operation.tree.nodes[node.0]
-            .as_mut()
-            .expect("validated widget node");
-        let widget = current
-            .widget
-            .as_any_mut()
-            .downcast_mut::<W>()
-            .ok_or(mismatch)?;
+        let current = operation.tree.nodes[node.0].as_mut().expect("validated widget node");
+        let widget = current.widget.as_any_mut().downcast_mut::<W>().ok_or(mismatch)?;
         let result = update(widget, &mut operation.effects);
         drop(operation);
         Ok(result)
@@ -447,15 +416,13 @@ impl WidgetTree {
     fn widget_type_error<W: Widget>(node: &WidgetNode) -> WidgetAccessError {
         WidgetAccessError::TypeMismatch {
             expected: type_name::<W>(),
-            actual: node.widget.debug_type_name(),
+            actual:   node.widget.debug_type_name(),
         }
     }
 
     fn check_widget_type<W: Widget>(node: &WidgetNode) -> Result<(), WidgetAccessError> {
         // Check actual concrete identity as well as a potentially custom adapter.
-        if node.widget.as_ref().type_id() != TypeId::of::<W>()
-            || node.widget.as_any().downcast_ref::<W>().is_none()
-        {
+        if node.widget.as_ref().type_id() != TypeId::of::<W>() || node.widget.as_any().downcast_ref::<W>().is_none() {
             return Err(Self::widget_type_error::<W>(node));
         }
         Ok(())

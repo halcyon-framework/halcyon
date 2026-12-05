@@ -24,19 +24,16 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::time::TimeRange;
 
-use super::descriptors::{
-    ArrowDescriptor, IntervalDescriptor, IntervalId, IntervalSource, MarkerDescriptor,
-    RowBandDescriptor, TemporalDescriptors,
-};
+use super::descriptors::{ArrowDescriptor, IntervalDescriptor, IntervalId, IntervalSource, MarkerDescriptor, RowBandDescriptor, TemporalDescriptors};
 
 /// Culled, canonically ordered, identity-indexed descriptor set for one frame.
 #[derive(Debug, Clone, Default)]
 pub struct TemporalFrameSnapshot {
     pub intervals: Vec<IntervalDescriptor>,
-    pub bands: Vec<RowBandDescriptor>,
-    pub arrows: Vec<ArrowDescriptor>,
-    pub markers: Vec<MarkerDescriptor>,
-    index: HashMap<IntervalId, usize>,
+    pub bands:     Vec<RowBandDescriptor>,
+    pub arrows:    Vec<ArrowDescriptor>,
+    pub markers:   Vec<MarkerDescriptor>,
+    index:         HashMap<IntervalId, usize>,
 }
 
 impl TemporalFrameSnapshot {
@@ -65,9 +62,9 @@ impl TemporalFrameSnapshot {
 
 #[derive(Debug, Default)]
 pub struct IntervalProjection {
-    scratch: TemporalDescriptors,
+    scratch:  TemporalDescriptors,
     snapshot: TemporalFrameSnapshot,
-    row_set: HashSet<u64>,
+    row_set:  HashSet<u64>,
 }
 
 impl IntervalProjection {
@@ -77,12 +74,7 @@ impl IntervalProjection {
 
     /// Build the per-frame snapshot. `rows = None` is free mode (no row
     /// filtering); `Some` filters to the given row projection.
-    pub fn collect_frame(
-        &mut self,
-        source: &dyn IntervalSource,
-        rows: Option<&[u64]>,
-        visible: TimeRange,
-    ) -> &TemporalFrameSnapshot {
+    pub fn collect_frame(&mut self, source: &dyn IntervalSource, rows: Option<&[u64]>, visible: TimeRange) -> &TemporalFrameSnapshot {
         self.scratch.clear();
         self.snapshot.clear();
         source.collect(rows, visible, &mut self.scratch);
@@ -109,11 +101,7 @@ impl IntervalProjection {
                 continue;
             }
             if self.snapshot.index.insert(d.id, 0).is_some() {
-                debug_assert!(
-                    false,
-                    "INV-335-ID1: duplicate IntervalId {:?} in one frame",
-                    d.id
-                );
+                debug_assert!(false, "INV-335-ID1: duplicate IntervalId {:?} in one frame", d.id);
                 continue;
             }
             self.snapshot.intervals.push(d);
@@ -140,21 +128,15 @@ impl IntervalProjection {
 
         // Arrows: both endpoints must have survived. INV-335-D4.
         for a in self.scratch.arrows.drain(..) {
-            if !(self.snapshot.index.contains_key(&a.from)
-                && self.snapshot.index.contains_key(&a.to))
-            {
+            if !(self.snapshot.index.contains_key(&a.from) && self.snapshot.index.contains_key(&a.to)) {
                 continue;
             }
             self.snapshot.arrows.push(a);
         }
 
         // Canonical deterministic ordering.
-        self.snapshot
-            .intervals
-            .sort_by_key(|d| (d.layer, d.row, d.range.start, d.id));
-        self.snapshot
-            .bands
-            .sort_by_key(|b| (b.row, b.range.start, b.range.end));
+        self.snapshot.intervals.sort_by_key(|d| (d.layer, d.row, d.range.start, d.id));
+        self.snapshot.bands.sort_by_key(|b| (b.row, b.range.start, b.range.end));
         self.snapshot.markers.sort_by_key(|m| m.ts);
         self.snapshot.arrows.sort_by_key(|a| (a.from, a.to));
 

@@ -53,24 +53,28 @@
 //! cargo run --release --example signal_dialog
 //! ```
 
-use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
-use halcyon::core::event::WindowId;
-use halcyon::core::lifecycle::LifecycleRegistry;
-use halcyon::core::math::RectF;
-use halcyon::core::resize_settling::ResizeSettlingManager;
-use halcyon::core::scene::SceneGraph;
-use halcyon::core::signal_bus::{SignalBus, SignalEnvelope, SignalKind, SignalPayload};
-use halcyon::core::theme::Theme;
-use halcyon::platform::window::Window;
-use halcyon::renderer::DrawPlanBuilder;
-use halcyon::renderer::wgpu_renderer::WgpuRenderer;
-use halcyon::winit;
-use std::collections::HashMap;
-use std::sync::Arc;
-use winit::event::{ElementState, Event as WinitEvent, WindowEvent as WinitWindowEvent};
-use winit::event_loop::{ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::WindowId as WinitWindowId;
+use halcyon::{
+    compositor::{Compositor, MultiSurfaceContract, SceneKey},
+    core::{
+        event::WindowId,
+        lifecycle::LifecycleRegistry,
+        math::RectF,
+        resize_settling::ResizeSettlingManager,
+        scene::SceneGraph,
+        signal_bus::{SignalBus, SignalEnvelope, SignalKind, SignalPayload},
+        theme::Theme,
+    },
+    platform::window::Window,
+    renderer::{DrawPlanBuilder, wgpu_renderer::WgpuRenderer},
+    winit,
+};
+use std::{collections::HashMap, sync::Arc};
+use winit::{
+    event::{ElementState, Event as WinitEvent, WindowEvent as WinitWindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::WindowId as WinitWindowId,
+};
 
 /// Application state — the record being edited
 struct Record {
@@ -80,7 +84,7 @@ struct Record {
 /// Child window state (when dialog is logically open)
 struct ChildWindowState {
     /// Current text being edited
-    edit_buffer: String,
+    edit_buffer:      String,
     /// Parent's WindowId for sending signals
     parent_window_id: WindowId,
 }
@@ -146,50 +150,27 @@ fn main() {
     lifecycle.activate_window(child_window_id);
 
     // Create renderer
-    let mut renderer = pollster::block_on(WgpuRenderer::new(
-        parent_window.clone(),
-        physical_size_parent.width,
-        physical_size_parent.height,
-    ));
+    let mut renderer = pollster::block_on(WgpuRenderer::new(parent_window.clone(), physical_size_parent.width, physical_size_parent.height));
 
     // Create wgpu surfaces for both windows
     let parent_wgpu_surface = renderer.create_surface_for_window(parent_window.clone());
     let child_wgpu_surface = renderer.create_surface_for_window(child_window.clone());
 
     // Compositor with both surfaces
-    let viewport_parent = RectF::new(
-        0.0,
-        0.0,
-        physical_size_parent.width as f32 / scale_factor_parent,
-        physical_size_parent.height as f32 / scale_factor_parent,
-    );
+    let viewport_parent =
+        RectF::new(0.0, 0.0, physical_size_parent.width as f32 / scale_factor_parent, physical_size_parent.height as f32 / scale_factor_parent);
     let mut compositor = Compositor::new(viewport_parent);
     let parent_surface_id = compositor.create_surface(0, viewport_parent, SceneKey::new(1));
 
-    let viewport_child = RectF::new(
-        0.0,
-        0.0,
-        physical_size_child.width as f32 / scale_factor_child,
-        physical_size_child.height as f32 / scale_factor_child,
-    );
+    let viewport_child = RectF::new(0.0, 0.0, physical_size_child.width as f32 / scale_factor_child, physical_size_child.height as f32 / scale_factor_child);
     let child_surface_id = compositor.create_surface(1, viewport_child, SceneKey::new(2));
 
     // Register render targets
     renderer
-        .register_render_target(
-            parent_surface_id,
-            parent_wgpu_surface,
-            (physical_size_parent.width, physical_size_parent.height),
-            scale_factor_parent,
-        )
+        .register_render_target(parent_surface_id, parent_wgpu_surface, (physical_size_parent.width, physical_size_parent.height), scale_factor_parent)
         .expect("Failed to register parent surface");
     renderer
-        .register_render_target(
-            child_surface_id,
-            child_wgpu_surface,
-            (physical_size_child.width, physical_size_child.height),
-            scale_factor_child,
-        )
+        .register_render_target(child_surface_id, child_wgpu_surface, (physical_size_child.width, physical_size_child.height), scale_factor_child)
         .expect("Failed to register child surface");
 
     // Dialog state - child window always exists but is only "logically open" when this is Some
@@ -197,18 +178,11 @@ fn main() {
 
     // Resize settling manager — coalesces resize events per surface
     let mut resize_manager = ResizeSettlingManager::new();
-    resize_manager.register(
-        parent_surface_id,
-        (physical_size_parent.width, physical_size_parent.height),
-    );
-    resize_manager.register(
-        child_surface_id,
-        (physical_size_child.width, physical_size_child.height),
-    );
+    resize_manager.register(parent_surface_id, (physical_size_parent.width, physical_size_parent.height));
+    resize_manager.register(child_surface_id, (physical_size_child.width, physical_size_child.height));
 
     // Map winit window ID to surface ID for resize routing
-    let mut winit_to_surface: HashMap<WinitWindowId, halcyon::compositor::SurfaceId> =
-        HashMap::new();
+    let mut winit_to_surface: HashMap<WinitWindowId, halcyon::compositor::SurfaceId> = HashMap::new();
     winit_to_surface.insert(parent_winit_id, parent_surface_id);
     winit_to_surface.insert(child_winit_id, child_surface_id);
 
@@ -257,8 +231,7 @@ fn main() {
                             if size.width > 0 && size.height > 0 {
                                 // Route resize to appropriate surface via resize settling manager
                                 if let Some(&surface_id) = winit_to_surface.get(&window_id) {
-                                    let immediate =
-                                        resize_manager.record_pending(surface_id, (size.width, size.height));
+                                    let immediate = resize_manager.record_pending(surface_id, (size.width, size.height));
 
                                     // If threshold exceeded, apply immediately
                                     if immediate {
@@ -267,10 +240,7 @@ fn main() {
                                         let logical_h = size.height as f32 / sf;
 
                                         let _ = renderer.resize_render_target(surface_id, (size.width, size.height));
-                                        compositor.set_surface_bounds(
-                                            surface_id,
-                                            RectF::new(0.0, 0.0, logical_w, logical_h),
-                                        );
+                                        compositor.set_surface_bounds(surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));
                                         resize_manager.mark_applied(surface_id);
                                     }
                                 }
@@ -316,10 +286,7 @@ fn main() {
                                         }
                                         PhysicalKey::Code(KeyCode::Enter) => {
                                             println!();
-                                            println!(
-                                                "[Child] Save → sending DialogConfirm with: '{}'",
-                                                state.edit_buffer
-                                            );
+                                            println!("[Child] Save → sending DialogConfirm with: '{}'", state.edit_buffer);
                                             signal_bus.enqueue(SignalEnvelope::window_to_window(
                                                 child_window_id,
                                                 state.parent_window_id,
@@ -435,10 +402,7 @@ fn main() {
                             let snapshot = compositor.snapshot_multi();
 
                             // SPEC-HAL-163: Create per-surface scenes (INV-SCENE-001)
-                            let mut surface_scenes: HashMap<
-                                halcyon::compositor::SurfaceId,
-                                SceneGraph,
-                            > = HashMap::new();
+                            let mut surface_scenes: HashMap<halcyon::compositor::SurfaceId, SceneGraph> = HashMap::new();
 
                             // Parent surface scene
                             let mut parent_scene = SceneGraph::new();
@@ -451,22 +415,16 @@ fn main() {
                             surface_scenes.insert(child_surface_id, child_scene);
 
                             let fc = renderer.frame_counter();
-                            let surface_scale_factors: HashMap<_, _> = snapshot
-                                .iter()
-                                .map(|surface| (surface.id, renderer.scale_factor(surface.id)))
-                                .collect();
-                            let draw_plan = draw_plan_builder.build_multi(
-                                &surface_scenes,
-                                snapshot,
-                                renderer.mesh_cache(),
-                                |surface_id| {
-                                    surface_scale_factors
-                                        .get(&surface_id)
-                                        .copied()
-                                        .unwrap_or(1.0)
-                                },
-                                fc,
-                            ).expect("scene must satisfy DrawPlan Build admission");
+                            let surface_scale_factors: HashMap<_, _> = snapshot.iter().map(|surface| (surface.id, renderer.scale_factor(surface.id))).collect();
+                            let draw_plan = draw_plan_builder
+                                .build_multi(
+                                    &surface_scenes,
+                                    snapshot,
+                                    renderer.mesh_cache(),
+                                    |surface_id| surface_scale_factors.get(&surface_id).copied().unwrap_or(1.0),
+                                    fc,
+                                )
+                                .expect("scene must satisfy DrawPlan Build admission");
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {
@@ -517,11 +475,7 @@ fn main() {
                     // Apply any pending resizes (settling point)
                     for (surface_id, size) in resize_manager.drain_pending() {
                         let _ = renderer.resize_render_target(surface_id, size);
-                        let sf = if surface_id == parent_surface_id {
-                            scale_factor_parent
-                        } else {
-                            scale_factor_child
-                        };
+                        let sf = if surface_id == parent_surface_id { scale_factor_parent } else { scale_factor_child };
                         let logical_w = size.0 as f32 / sf;
                         let logical_h = size.1 as f32 / sf;
                         compositor.set_surface_bounds(surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));

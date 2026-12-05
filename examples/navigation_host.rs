@@ -8,17 +8,19 @@
 // - Deterministic: same intent sequence → same state sequence
 // - No widgets modified — Breadcrumbs/TabBar remain untouched
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
-use halcyon::prelude::*;
-use halcyon::widgets::divider::Divider;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId},
+    prelude::*,
+    widgets::divider::Divider,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== NavigationHost Demo (SPEC-HAL-228) ===");
     println!("1-4   — NavigateTo node 1-4");
@@ -42,18 +44,18 @@ fn label_for_node(id: u32) -> &'static str {
 
 struct NavigationHostDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
-    host: NavigationHost,
-    last_intent: Option<String>,
+    placeholder:   Label,
+    host:          NavigationHost,
+    last_intent:   Option<String>,
 }
 
 impl NavigationHostDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
-            host: NavigationHost::new(NavigationNodeId(1)),
-            last_intent: None,
+            placeholder:   Label::new(""),
+            host:          NavigationHost::new(NavigationNodeId(1)),
+            last_intent:   None,
         }
     }
 }
@@ -62,61 +64,33 @@ impl Screen for NavigationHostDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Flex::column()));
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("NavigationHost Demo (SPEC-HAL-228)")),
-            None,
-            1,
-        );
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 2);
-        cx.tree
-            .add_child(root, Box::new(Divider::horizontal()), None, 3);
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
+        cx.tree.add_child(root, Box::new(Label::new("NavigationHost Demo (SPEC-HAL-228)")), None, 1);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 2);
+        cx.tree.add_child(root, Box::new(Divider::horizontal()), None, 3);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
 
         // Path projection (what Breadcrumbs would read)
-        let path_labels: Vec<&str> = self
-            .host
-            .path()
-            .iter()
-            .map(|n| label_for_node(n.0))
-            .collect();
+        let path_labels: Vec<&str> = self.host.path().iter().map(|n| label_for_node(n.0)).collect();
         let path_str = format!("Path: {}", path_labels.join(" > "));
-        cx.tree
-            .add_child(root, Box::new(Label::new(&path_str)), None, 5);
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 6);
+        cx.tree.add_child(root, Box::new(Label::new(&path_str)), None, 5);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 6);
 
         // Current node
-        let current_str = format!(
-            "Current: {} (id={})",
-            label_for_node(self.host.current().0),
-            self.host.current().0
-        );
-        cx.tree
-            .add_child(root, Box::new(Label::new(&current_str)), None, 7);
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
+        let current_str = format!("Current: {} (id={})", label_for_node(self.host.current().0), self.host.current().0);
+        cx.tree.add_child(root, Box::new(Label::new(&current_str)), None, 7);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
 
         // Last intent
         let intent_str = match &self.last_intent {
             Some(msg) => msg.clone(),
             None => "No intent yet".to_string(),
         };
-        cx.tree
-            .add_child(root, Box::new(Label::new(&intent_str)), None, 9);
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 10);
+        cx.tree.add_child(root, Box::new(Label::new(&intent_str)), None, 9);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 10);
 
-        cx.tree.add_child(
-            root,
-            Box::new(Label::new("1-4=NavigateTo, B=Back. Close the window to exit")),
-            None,
-            11,
-        );
+        cx.tree
+            .add_child(root, Box::new(Label::new("1-4=NavigateTo, B=Back. Close the window to exit")), None, 11);
 
         &mut self.placeholder
     }
@@ -139,9 +113,7 @@ impl Screen for NavigationHostDemoScreen {
                             format!("NavigateTo({} id={})", label_for_node(id.0), id.0)
                         }
                         NavigationIntent::NavigateUp => "NavigateUp".to_string(),
-                        NavigationIntent::NavigatePath(_)
-                        | NavigationIntent::HistoryBack
-                        | NavigationIntent::HistoryForward => unreachable!(),
+                        NavigationIntent::NavigatePath(_) | NavigationIntent::HistoryBack | NavigationIntent::HistoryForward => unreachable!(),
                         #[allow(deprecated)]
                         NavigationIntent::NavigateBack => "NavigateUp".to_string(),
                     };
@@ -150,11 +122,7 @@ impl Screen for NavigationHostDemoScreen {
                         "Intent: {} → Current: {} Path: {:?}",
                         desc,
                         label_for_node(state.current().node_id().0),
-                        state
-                            .path()
-                            .iter()
-                            .map(|entry| entry.node_id().0)
-                            .collect::<Vec<_>>()
+                        state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>()
                     );
                     self.last_intent = Some(desc);
                     self.needs_rebuild = true;

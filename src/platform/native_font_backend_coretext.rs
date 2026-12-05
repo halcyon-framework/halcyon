@@ -5,39 +5,37 @@
 //!
 //! Uses core-text crate for safe CoreText bindings.
 
-use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
-use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
+use crate::{
+    core::text_engine::TextMetrics,
+    platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend},
+    renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
+};
 
 use core_foundation::base::TCFType;
-use core_graphics::context::CGContext;
-use core_graphics::data_provider::CGDataProvider;
-use core_graphics::font::{CGFont, CGGlyph};
-use core_graphics::geometry::{CGAffineTransform, CGPoint, CGRect, CGSize};
-use core_graphics::path::SysCGPathRef;
-use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType, new_from_CGFont, new_from_name};
-use core_text::font_descriptor::kCTFontOrientationHorizontal;
+use core_graphics::{
+    context::CGContext,
+    data_provider::CGDataProvider,
+    font::{CGFont, CGGlyph},
+    geometry::{CGAffineTransform, CGPoint, CGRect, CGSize},
+    path::SysCGPathRef,
+};
+use core_text::{
+    font::{CTFont, CTFontRef, kCTFontSystemFontType, new_from_CGFont, new_from_name},
+    font_descriptor::kCTFontOrientationHorizontal,
+};
 use foreign_types::ForeignTypeRef;
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 // CoreText and Core Graphics operations missing from the Rust bindings.
 unsafe extern "C" {
-    fn CTFontDrawGlyphs(
-        font: CTFontRef,
-        glyphs: *const CGGlyph,
-        positions: *const CGPoint,
-        count: usize,
-        context: *mut std::ffi::c_void,
-    );
+    fn CTFontDrawGlyphs(font: CTFontRef, glyphs: *const CGGlyph, positions: *const CGPoint, count: usize, context: *mut std::ffi::c_void);
 
-    fn CTFontCreateUIFontForLanguage(
-        ui_type: u32,
-        size: f64,
-        language: *const std::ffi::c_void,
-    ) -> CTFontRef;
+    fn CTFontCreateUIFontForLanguage(ui_type: u32, size: f64, language: *const std::ffi::c_void) -> CTFontRef;
 
     fn CGPathIsEmpty(path: SysCGPathRef) -> bool;
     fn CGPathGetPathBoundingBox(path: SysCGPathRef) -> CGRect;
@@ -71,10 +69,10 @@ impl CoreTextOutlineReader {
 
 /// macOS CoreText implementation of `NativeFontBackend`.
 pub struct CoreTextBackend {
-    font_id: u64,
+    font_id:                 u64,
     /// Optional embedded font data for SPEC-HAL-065 unified shaping.
     /// When present, create_font() uses this instead of the system font.
-    font_data: Option<Arc<Vec<u8>>>,
+    font_data:               Option<Arc<Vec<u8>>>,
     #[cfg(test)]
     font_metrics_call_count: usize,
 }
@@ -83,13 +81,7 @@ impl std::fmt::Debug for CoreTextBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CoreTextBackend")
             .field("font_id", &self.font_id)
-            .field(
-                "font_data",
-                &self
-                    .font_data
-                    .as_ref()
-                    .map(|d| format!("{} bytes", d.len())),
-            )
+            .field("font_data", &self.font_data.as_ref().map(|d| format!("{} bytes", d.len())))
             .finish()
     }
 }
@@ -99,10 +91,10 @@ impl CoreTextBackend {
     /// NOTE: This should NOT be used with rustybuzz shaping as glyph IDs won't match.
     pub fn new() -> Self {
         Self {
-            font_id: Self::hash_font_name("system-ui"),
-            font_data: None,
+            font_id:                              Self::hash_font_name("system-ui"),
+            font_data:                            None,
             #[cfg(test)]
-            font_metrics_call_count: 0,
+            font_metrics_call_count:              0,
         }
     }
 
@@ -140,16 +132,10 @@ impl CoreTextBackend {
 
         // Fallback to macOS system UI font
         unsafe {
-            let font_ref = CTFontCreateUIFontForLanguage(
-                kCTFontSystemFontType,
-                font_size as f64,
-                std::ptr::null(),
-            );
+            let font_ref = CTFontCreateUIFontForLanguage(kCTFontSystemFontType, font_size as f64, std::ptr::null());
             if font_ref.is_null() {
                 // Fallback to Helvetica Neue if system font unavailable
-                new_from_name("Helvetica Neue", font_size as f64).unwrap_or_else(|_| {
-                    new_from_name("Helvetica", font_size as f64).expect("No fallback font")
-                })
+                new_from_name("Helvetica Neue", font_size as f64).unwrap_or_else(|_| new_from_name("Helvetica", font_size as f64).expect("No fallback font"))
             } else {
                 CTFont::wrap_under_create_rule(font_ref)
             }
@@ -228,12 +214,7 @@ impl NativeFontBackend for CoreTextBackend {
         // Get advance (unsafe in core-text 21.0.0)
         let mut advances = [CGSize::new(0.0, 0.0)];
         unsafe {
-            font.get_advances_for_glyphs(
-                kCTFontOrientationHorizontal,
-                glyphs.as_ptr(),
-                advances.as_mut_ptr(),
-                1,
-            );
+            font.get_advances_for_glyphs(kCTFontOrientationHorizontal, glyphs.as_ptr(), advances.as_mut_ptr(), 1);
         }
 
         let advance_raw = advances[0].width as f32;
@@ -243,13 +224,13 @@ impl NativeFontBackend for CoreTextBackend {
             // Normalize metrics to canonical physical size (divide by oversample)
             // EXCEPTION: bearing_x/y remain in OVERSAMPLE resolution (glyph_quad normalizes)
             let metrics = GlyphMetrics {
-                advance: advance_raw / oversample,
-                bearing_x: 0.0,
-                bearing_y: ascent_px, // OVERSAMPLE resolution - glyph_quad will normalize
-                width: 0,
-                height: 0,
-                ascender: ascent / oversample,
-                descender: descent / oversample,
+                advance:     advance_raw / oversample,
+                bearing_x:   0.0,
+                bearing_y:   ascent_px, // OVERSAMPLE resolution - glyph_quad will normalize
+                width:       0,
+                height:      0,
+                ascender:    ascent / oversample,
+                descender:   descent / oversample,
                 line_height: line_height / oversample,
             };
             return Some(GlyphBitmap {
@@ -293,10 +274,7 @@ impl NativeFontBackend for CoreTextBackend {
         // Grayscale rasterization: BLACK text on WHITE background
         // Fill background with white first
         context.set_gray_fill_color(1.0, 1.0); // white
-        let bg_rect = CGRect::new(
-            &CGPoint::new(0.0, 0.0),
-            &CGSize::new(width as f64, height as f64),
-        );
+        let bg_rect = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(width as f64, height as f64));
         context.fill_rect(bg_rect);
 
         // Set fill color to BLACK for glyph
@@ -312,20 +290,12 @@ impl NativeFontBackend for CoreTextBackend {
         let position = CGPoint::new(draw_x as f64, baseline_y as f64);
         let ct_font_ref: CTFontRef = font.as_concrete_TypeRef();
         unsafe {
-            CTFontDrawGlyphs(
-                ct_font_ref,
-                glyphs.as_ptr(),
-                &position,
-                1,
-                context.as_ptr() as *mut std::ffi::c_void,
-            );
+            CTFontDrawGlyphs(ct_font_ref, glyphs.as_ptr(), &position, 1, context.as_ptr() as *mut std::ffi::c_void);
         }
 
         // Extract grayscale pixel data (1 byte per pixel)
         let data = context.data();
-        let mut pixels: Vec<u8> = unsafe {
-            std::slice::from_raw_parts(data.as_ptr(), (width * height) as usize).to_vec()
-        };
+        let mut pixels: Vec<u8> = unsafe { std::slice::from_raw_parts(data.as_ptr(), (width * height) as usize).to_vec() };
 
         // Invert coverage: black-on-white → coverage mask
         // White (255) = no glyph, Black (0) = full glyph

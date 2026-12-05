@@ -3,10 +3,10 @@
 //! Constructs `IconDefinition` values from geometric primitives
 //! instead of raw path commands.
 
-use crate::core::icon::{
-    FillRule, IconDefinition, IconId, IconLayer, IconRenderMode, IconRole, LayerRole,
+use crate::{
+    core::icon::{FillRule, IconDefinition, IconId, IconLayer, IconRenderMode, IconRole, LayerRole},
+    renderer::path::Path,
 };
-use crate::renderer::path::Path;
 
 /// Circle approximation constant: 4 * (sqrt(2) - 1) / 3
 const KAPPA: f32 = 0.5522847498;
@@ -18,10 +18,10 @@ const KAPPA: f32 = 0.5522847498;
 ///
 /// All drawing methods consume and return `Self` for chaining.
 pub struct IconBuilder {
-    viewbox: f32,
-    layers: Vec<(LayerRole, Path, bool)>,
-    current_role: LayerRole,
-    current_path: Path,
+    viewbox:              f32,
+    layers:               Vec<(LayerRole, Path, bool)>,
+    current_role:         LayerRole,
+    current_path:         Path,
     current_has_computed: bool,
 }
 
@@ -41,11 +41,8 @@ impl IconBuilder {
     /// If the current path is empty, just switches the role without creating an empty layer.
     pub fn layer(mut self, role: LayerRole) -> Self {
         if !self.current_path.commands.is_empty() {
-            self.layers.push((
-                self.current_role,
-                std::mem::replace(&mut self.current_path, Path::new()),
-                self.current_has_computed,
-            ));
+            self.layers
+                .push((self.current_role, std::mem::replace(&mut self.current_path, Path::new()), self.current_has_computed));
         }
         self.current_role = role;
         self.current_has_computed = false;
@@ -131,20 +128,16 @@ impl IconBuilder {
         self.current_path.move_to(x + r, y);
         // Top edge → top-right corner
         self.current_path.line_to(x + w - r, y);
-        self.current_path
-            .cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+        self.current_path.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
         // Right edge → bottom-right corner
         self.current_path.line_to(x + w, y + h - r);
-        self.current_path
-            .cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+        self.current_path.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
         // Bottom edge → bottom-left corner
         self.current_path.line_to(x + r, y + h);
-        self.current_path
-            .cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+        self.current_path.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
         // Left edge → top-left corner
         self.current_path.line_to(x, y + r);
-        self.current_path
-            .cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+        self.current_path.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
         self.current_path.close();
         self
     }
@@ -154,14 +147,10 @@ impl IconBuilder {
         self.current_has_computed = true;
         let k = KAPPA * r;
         self.current_path.move_to(cx + r, cy);
-        self.current_path
-            .cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
-        self.current_path
-            .cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
-        self.current_path
-            .cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
-        self.current_path
-            .cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
+        self.current_path.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
+        self.current_path.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
+        self.current_path.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
+        self.current_path.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
         self.current_path.close();
         self
     }
@@ -173,75 +162,19 @@ impl IconBuilder {
         // Outer circle (clockwise in screen coords)
         let ko = KAPPA * r_outer;
         self.current_path.move_to(cx + r_outer, cy);
-        self.current_path.cubic_to(
-            cx + r_outer,
-            cy + ko,
-            cx + ko,
-            cy + r_outer,
-            cx,
-            cy + r_outer,
-        );
-        self.current_path.cubic_to(
-            cx - ko,
-            cy + r_outer,
-            cx - r_outer,
-            cy + ko,
-            cx - r_outer,
-            cy,
-        );
-        self.current_path.cubic_to(
-            cx - r_outer,
-            cy - ko,
-            cx - ko,
-            cy - r_outer,
-            cx,
-            cy - r_outer,
-        );
-        self.current_path.cubic_to(
-            cx + ko,
-            cy - r_outer,
-            cx + r_outer,
-            cy - ko,
-            cx + r_outer,
-            cy,
-        );
+        self.current_path.cubic_to(cx + r_outer, cy + ko, cx + ko, cy + r_outer, cx, cy + r_outer);
+        self.current_path.cubic_to(cx - ko, cy + r_outer, cx - r_outer, cy + ko, cx - r_outer, cy);
+        self.current_path.cubic_to(cx - r_outer, cy - ko, cx - ko, cy - r_outer, cx, cy - r_outer);
+        self.current_path.cubic_to(cx + ko, cy - r_outer, cx + r_outer, cy - ko, cx + r_outer, cy);
         self.current_path.close();
 
         // Inner circle (counter-clockwise for NonZero cutout)
         let ki = KAPPA * r_inner;
         self.current_path.move_to(cx + r_inner, cy);
-        self.current_path.cubic_to(
-            cx + r_inner,
-            cy - ki,
-            cx + ki,
-            cy - r_inner,
-            cx,
-            cy - r_inner,
-        );
-        self.current_path.cubic_to(
-            cx - ki,
-            cy - r_inner,
-            cx - r_inner,
-            cy - ki,
-            cx - r_inner,
-            cy,
-        );
-        self.current_path.cubic_to(
-            cx - r_inner,
-            cy + ki,
-            cx - ki,
-            cy + r_inner,
-            cx,
-            cy + r_inner,
-        );
-        self.current_path.cubic_to(
-            cx + ki,
-            cy + r_inner,
-            cx + r_inner,
-            cy + ki,
-            cx + r_inner,
-            cy,
-        );
+        self.current_path.cubic_to(cx + r_inner, cy - ki, cx + ki, cy - r_inner, cx, cy - r_inner);
+        self.current_path.cubic_to(cx - ki, cy - r_inner, cx - r_inner, cy - ki, cx - r_inner, cy);
+        self.current_path.cubic_to(cx - r_inner, cy + ki, cx - ki, cy + r_inner, cx, cy + r_inner);
+        self.current_path.cubic_to(cx + ki, cy + r_inner, cx + r_inner, cy + ki, cx + r_inner, cy);
         self.current_path.close();
 
         self
@@ -250,15 +183,7 @@ impl IconBuilder {
     /// Stroked arc as filled shape. Outer arc at `r + width/2`, inner arc
     /// at `r - width/2`, connected at endpoints. Uses cubic bezier approximation.
     /// For arcs > 90°, splits into ≤90° segments.
-    pub fn arc_stroke(
-        mut self,
-        cx: f32,
-        cy: f32,
-        r: f32,
-        start_deg: f32,
-        end_deg: f32,
-        width: f32,
-    ) -> Self {
+    pub fn arc_stroke(mut self, cx: f32, cy: f32, r: f32, start_deg: f32, end_deg: f32, width: f32) -> Self {
         self.current_has_computed = true;
         let hw = width / 2.0;
         let r_outer = r + hw;
@@ -289,8 +214,7 @@ impl IconBuilder {
         let first = outer_segs[0];
         self.current_path.move_to(first.0, first.1);
         for seg in &outer_segs {
-            self.current_path
-                .cubic_to(seg.2, seg.3, seg.4, seg.5, seg.6, seg.7);
+            self.current_path.cubic_to(seg.2, seg.3, seg.4, seg.5, seg.6, seg.7);
         }
 
         // Connect to inner arc end
@@ -299,8 +223,7 @@ impl IconBuilder {
 
         // Inner arc backward (reverse cubic: swap control points, reverse direction)
         for seg in inner_segs.iter().rev() {
-            self.current_path
-                .cubic_to(seg.4, seg.5, seg.2, seg.3, seg.0, seg.1);
+            self.current_path.cubic_to(seg.4, seg.5, seg.2, seg.3, seg.0, seg.1);
         }
         self.current_path.close();
 
@@ -311,20 +234,10 @@ impl IconBuilder {
     ///
     /// Computes `path_hash` from the accumulated layers, constructs `IconDefinition`
     /// with `fill_rule: FillRule::NonZero` per layer and `viewbox_width/height` from the builder's viewbox.
-    pub fn build(
-        mut self,
-        id: IconId,
-        name: &'static str,
-        role: IconRole,
-        mode: IconRenderMode,
-    ) -> IconDefinition {
+    pub fn build(mut self, id: IconId, name: &'static str, role: IconRole, mode: IconRenderMode) -> IconDefinition {
         // Finalize last layer
         if !self.current_path.commands.is_empty() {
-            self.layers.push((
-                self.current_role,
-                self.current_path,
-                self.current_has_computed,
-            ));
+            self.layers.push((self.current_role, self.current_path, self.current_has_computed));
         }
 
         // Compute combined path_hash: ordered fold over (role, layer_hash)
@@ -359,13 +272,7 @@ impl IconBuilder {
 
 /// Cubic bezier approximation of a single circular arc segment.
 /// Returns (start_x, start_y, c1x, c1y, c2x, c2y, end_x, end_y).
-fn arc_cubic_segment(
-    cx: f32,
-    cy: f32,
-    r: f32,
-    a0: f32,
-    a1: f32,
-) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
+fn arc_cubic_segment(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
     let sweep = a1 - a0;
     let k = (4.0 / 3.0) * (sweep / 4.0).tan();
 

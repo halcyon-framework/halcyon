@@ -2,10 +2,14 @@
 // Demonstrates text wrapping, paragraphs, and alignment
 // SPEC-HAL-018: Migrated to App + Screen pattern
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::paint::Color;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        paint::Color,
+        widget::Widget,
+    },
+    prelude::*,
+};
 
 fn main() {
     tracing_subscriber::fmt::init();
@@ -16,14 +20,14 @@ fn main() {
 
 struct TextBlockShowcaseScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl TextBlockShowcaseScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -70,12 +74,10 @@ impl Screen for TextBlockShowcaseScreen {
         cx.tree.add_child(
             root,
             Box::new(
-                TextBlock::new(
-                    "Center aligned text\nwith multiple lines\nthat should be centered.",
-                )
-                .with_size(24.0)
-                .with_color(Color::from_hex(0xff9f43))
-                .with_align(TextAlign::Center),
+                TextBlock::new("Center aligned text\nwith multiple lines\nthat should be centered.")
+                    .with_size(24.0)
+                    .with_color(Color::from_hex(0xff9f43))
+                    .with_align(TextAlign::Center),
             ),
             None,
             0,
@@ -98,12 +100,10 @@ impl Screen for TextBlockShowcaseScreen {
         cx.tree.add_child(
             root,
             Box::new(
-                TextBlock::new(
-                    "This text has wrapping disabled. It will extend beyond its container if necessary.",
-                )
-                .with_size(16.0)
-                .with_color(Color::from_hex(0xee5a24))
-                .with_wrap(false),
+                TextBlock::new("This text has wrapping disabled. It will extend beyond its container if necessary.")
+                    .with_size(16.0)
+                    .with_color(Color::from_hex(0xee5a24))
+                    .with_wrap(false),
             ),
             None,
             0,

@@ -1,22 +1,18 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::event::{
-    CaptureMode, GestureCandidate, GestureCandidateId, GestureKind, GestureSessionId,
-    InteractionDomainId, PointerButton, PointerId, WindowId,
+use crate::{
+    core::{
+        event::{CaptureMode, GestureCandidate, GestureCandidateId, GestureKind, GestureSessionId, InteractionDomainId, PointerButton, PointerId, WindowId},
+        math::Point,
+        relative_pointer::{
+            CursorRestoreOutcome, CursorRestorePolicy, PointerMotionPolicy, RelativePointerAdmissionError, RelativePointerLeaseIdAllocator,
+            RelativePointerNormalizationEpoch,
+        },
+        relative_pointer_authority::{RelativePointerAdmissionFacts, RelativePointerHardCaptureFacts, RelativePointerLeaseAuthority},
+    },
+    platform::relative_pointer::{RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport},
+    utils::id::TreeWidgetId,
 };
-use crate::core::math::Point;
-use crate::core::relative_pointer::{
-    CursorRestoreOutcome, CursorRestorePolicy, PointerMotionPolicy, RelativePointerAdmissionError,
-    RelativePointerLeaseIdAllocator, RelativePointerNormalizationEpoch,
-};
-use crate::core::relative_pointer_authority::{
-    RelativePointerAdmissionFacts, RelativePointerHardCaptureFacts, RelativePointerLeaseAuthority,
-};
-use crate::platform::relative_pointer::{
-    RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport,
-};
-use crate::utils::id::TreeWidgetId;
 
 const WINDOW: WindowId = WindowId(17);
 const DOMAIN: InteractionDomainId = InteractionDomainId(23);
@@ -61,9 +57,7 @@ impl FakePlatform {
 
 impl RelativePointerPlatform for FakePlatform {
     fn support(&self, window_id: WindowId) -> RelativePointerPlatformSupport {
-        self.operations
-            .borrow_mut()
-            .push(PlatformOperation::Support(window_id));
+        self.operations.borrow_mut().push(PlatformOperation::Support(window_id));
         RelativePointerPlatformSupport::Supported {
             normalization_epoch: RelativePointerNormalizationEpoch::new(67).unwrap(),
             restore_down_anchor: true,
@@ -71,54 +65,33 @@ impl RelativePointerPlatform for FakePlatform {
     }
 
     fn acquire(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(PlatformOperation::Acquire(window_id));
+        self.operations.borrow_mut().push(PlatformOperation::Acquire(window_id));
         Ok(())
     }
 
     fn release(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(PlatformOperation::Release(window_id));
+        self.operations.borrow_mut().push(PlatformOperation::Release(window_id));
         Ok(())
     }
 
     fn hide_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(PlatformOperation::Hide(window_id));
+        self.operations.borrow_mut().push(PlatformOperation::Hide(window_id));
         self.hide_error.map_or(Ok(()), Err)
     }
 
     fn show_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(PlatformOperation::Show(window_id));
+        self.operations.borrow_mut().push(PlatformOperation::Show(window_id));
         Ok(())
     }
 
-    fn restore_cursor(
-        &mut self,
-        window_id: WindowId,
-        anchor: Point,
-    ) -> Result<(), RelativePointerPlatformError> {
-        self.operations
-            .borrow_mut()
-            .push(PlatformOperation::Restore(window_id, anchor));
+    fn restore_cursor(&mut self, window_id: WindowId, anchor: Point) -> Result<(), RelativePointerPlatformError> {
+        self.operations.borrow_mut().push(PlatformOperation::Restore(window_id, anchor));
         Ok(())
     }
 }
 
 fn relative_candidate() -> GestureCandidate {
-    let mut candidate = GestureCandidate::new_with_id(
-        GestureCandidateId {
-            session: SESSION,
-            local: 0,
-        },
-        OWNER,
-        GestureKind::Drag,
-    );
+    let mut candidate = GestureCandidate::new_with_id(GestureCandidateId { session: SESSION, local: 0 }, OWNER, GestureKind::Drag);
     candidate.motion_policy = PointerMotionPolicy::RelativeLocked {
         restore: CursorRestorePolicy::DownAnchor,
     };
@@ -140,9 +113,9 @@ fn valid_facts() -> RelativePointerAdmissionFacts {
         owner_available: true,
         hard_capture: Some(RelativePointerHardCaptureFacts {
             pointer_id: POINTER,
-            owner: OWNER,
-            button: PointerButton::Primary,
-            mode: CaptureMode::Hard,
+            owner:      OWNER,
+            button:     PointerButton::Primary,
+            mode:       CaptureMode::Hard,
         }),
     }
 }
@@ -166,10 +139,7 @@ fn admission_preconditions_reject_before_any_platform_call() {
     let mut not_committed = valid;
     not_committed.committed_candidate_id = None;
     let mut wrong_commit = valid;
-    wrong_commit.committed_candidate_id = Some(GestureCandidateId {
-        session: SESSION,
-        local: 1,
-    });
+    wrong_commit.committed_candidate_id = Some(GestureCandidateId { session: SESSION, local: 1 });
     let mut wrong_session = valid;
     wrong_session.gesture_session_id = GestureSessionId(SESSION.0 + 1);
     let mut wrong_scope = valid;
@@ -180,11 +150,7 @@ fn admission_preconditions_reject_before_any_platform_call() {
     let mut no_capture = valid;
     no_capture.hard_capture = None;
     let mut wrong_capture_pointer = valid;
-    wrong_capture_pointer
-        .hard_capture
-        .as_mut()
-        .unwrap()
-        .pointer_id = PointerId(POINTER.0 + 1);
+    wrong_capture_pointer.hard_capture.as_mut().unwrap().pointer_id = PointerId(POINTER.0 + 1);
     let mut wrong_capture_owner = valid;
     wrong_capture_owner.hard_capture.as_mut().unwrap().owner = TreeWidgetId(OWNER.0 + 1);
     let mut wrong_capture_button = valid;
@@ -199,44 +165,17 @@ fn admission_preconditions_reject_before_any_platform_call() {
     missing_anchor.down_anchor = None;
 
     for (facts, expected) in [
-        (
-            not_committed,
-            RelativePointerAdmissionError::GestureNotCommitted,
-        ),
-        (
-            wrong_commit,
-            RelativePointerAdmissionError::GestureNotCommitted,
-        ),
+        (not_committed, RelativePointerAdmissionError::GestureNotCommitted),
+        (wrong_commit, RelativePointerAdmissionError::GestureNotCommitted),
         (wrong_session, RelativePointerAdmissionError::StaleBinding),
-        (
-            wrong_scope,
-            RelativePointerAdmissionError::WindowDomainMismatch,
-        ),
+        (wrong_scope, RelativePointerAdmissionError::WindowDomainMismatch),
         (absolute, RelativePointerAdmissionError::StaleBinding),
-        (
-            no_capture,
-            RelativePointerAdmissionError::HardCaptureNotOwned,
-        ),
-        (
-            wrong_capture_pointer,
-            RelativePointerAdmissionError::HardCaptureNotOwned,
-        ),
-        (
-            wrong_capture_owner,
-            RelativePointerAdmissionError::HardCaptureNotOwned,
-        ),
-        (
-            wrong_capture_button,
-            RelativePointerAdmissionError::HardCaptureNotOwned,
-        ),
-        (
-            soft_capture,
-            RelativePointerAdmissionError::HardCaptureNotOwned,
-        ),
-        (
-            owner_missing,
-            RelativePointerAdmissionError::OwnerUnavailable,
-        ),
+        (no_capture, RelativePointerAdmissionError::HardCaptureNotOwned),
+        (wrong_capture_pointer, RelativePointerAdmissionError::HardCaptureNotOwned),
+        (wrong_capture_owner, RelativePointerAdmissionError::HardCaptureNotOwned),
+        (wrong_capture_button, RelativePointerAdmissionError::HardCaptureNotOwned),
+        (soft_capture, RelativePointerAdmissionError::HardCaptureNotOwned),
+        (owner_missing, RelativePointerAdmissionError::OwnerUnavailable),
         (unfocused, RelativePointerAdmissionError::WindowNotFocused),
         (missing_anchor, RelativePointerAdmissionError::StaleBinding),
     ] {
@@ -258,10 +197,7 @@ fn successful_admission_locks_then_hides_and_publishes_binding_and_gate() {
     assert_eq!(binding.interaction_domain_id(), DOMAIN);
     assert_eq!(binding.pointer_id(), POINTER);
     assert_eq!(binding.gesture_session_id(), SESSION);
-    assert_eq!(
-        binding.winning_candidate_id(),
-        relative_candidate().candidate_id
-    );
+    assert_eq!(binding.winning_candidate_id(), relative_candidate().candidate_id);
     assert_eq!(binding.capture_owner(), OWNER);
     assert_eq!(binding.pointer_button(), PointerButton::Primary);
     assert_eq!(binding.down_anchor(), Some(ANCHOR));
@@ -284,10 +220,7 @@ fn hide_denial_rolls_back_platform_state_and_publishes_no_lease() {
     let (platform, operations) = FakePlatform::denying_hide();
     let mut authority = RelativePointerLeaseAuthority::new(WINDOW, DOMAIN, platform);
 
-    assert_eq!(
-        authority.admit(valid_facts()),
-        Err(RelativePointerAdmissionError::CursorHideDenied)
-    );
+    assert_eq!(authority.admit(valid_facts()), Err(RelativePointerAdmissionError::CursorHideDenied));
     assert!(authority.active().is_none());
     assert_eq!(
         operations.borrow().as_slice(),
@@ -308,10 +241,7 @@ fn active_lease_rejects_conflict_without_additional_platform_work() {
     let activation = authority.admit(valid_facts()).unwrap();
     let operation_count = operations.borrow().len();
 
-    assert_eq!(
-        authority.admit(valid_facts()),
-        Err(RelativePointerAdmissionError::ConflictingLease)
-    );
+    assert_eq!(authority.admit(valid_facts()), Err(RelativePointerAdmissionError::ConflictingLease));
     assert_eq!(operations.borrow().len(), operation_count);
     assert_eq!(authority.active(), Some(activation));
 }
@@ -327,20 +257,13 @@ fn stale_motion_identity_is_ignored_without_disturbing_active_lease() {
     let stale_lease_id = ids.mint().unwrap();
     let operation_count = operations.borrow().len();
 
-    assert!(
-        authority
-            .binding_for_motion(stale_lease_id, WINDOW, DOMAIN, POINTER)
-            .is_none()
-    );
+    assert!(authority.binding_for_motion(stale_lease_id, WINDOW, DOMAIN, POINTER).is_none());
     assert!(
         authority
             .binding_for_motion(binding.lease_id(), WindowId(WINDOW.0 + 1), DOMAIN, POINTER,)
             .is_none()
     );
-    assert_eq!(
-        authority.binding_for_motion(binding.lease_id(), WINDOW, DOMAIN, POINTER),
-        Some(binding)
-    );
+    assert_eq!(authority.binding_for_motion(binding.lease_id(), WINDOW, DOMAIN, POINTER), Some(binding));
     assert_eq!(authority.active(), Some(activation));
     assert_eq!(operations.borrow().len(), operation_count);
 }
@@ -351,26 +274,15 @@ fn termination_restores_only_in_safe_context_and_is_idempotent() {
     let mut authority = RelativePointerLeaseAuthority::new(WINDOW, DOMAIN, platform);
 
     let first = authority.admit(valid_facts()).unwrap();
-    let (_, safe_cleanup) = authority
-        .terminate(first.binding().lease_id(), true)
-        .unwrap();
+    let (_, safe_cleanup) = authority.terminate(first.binding().lease_id(), true).unwrap();
     assert_eq!(safe_cleanup.restore(), CursorRestoreOutcome::Restored);
     let operation_count = operations.borrow().len();
-    assert!(
-        authority
-            .terminate(first.binding().lease_id(), true)
-            .is_none()
-    );
+    assert!(authority.terminate(first.binding().lease_id(), true).is_none());
     assert_eq!(operations.borrow().len(), operation_count);
 
     let second = authority.admit(valid_facts()).unwrap();
-    let (_, unsafe_cleanup) = authority
-        .terminate(second.binding().lease_id(), false)
-        .unwrap();
-    assert_eq!(
-        unsafe_cleanup.restore(),
-        CursorRestoreOutcome::SkippedUnsafeContext
-    );
+    let (_, unsafe_cleanup) = authority.terminate(second.binding().lease_id(), false).unwrap();
+    assert_eq!(unsafe_cleanup.restore(), CursorRestoreOutcome::SkippedUnsafeContext);
     assert!(authority.active().is_none());
     assert_eq!(
         operations.borrow().as_slice(),

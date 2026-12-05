@@ -4,32 +4,28 @@
 //! one Viewport3D depth world. The camera and cube remain fixed while only the
 //! plane domain's embedding moves and rotates.
 
-use std::f64::consts::TAU;
-use std::sync::Arc;
+use std::{f64::consts::TAU, sync::Arc};
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenFrameContext};
-use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
-use halcyon::core::math::RectF;
-use halcyon::core::paint::Color;
-use halcyon::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::*;
-use halcyon::renderer::wgpu_renderer::GpuResources;
-use halcyon::renderer::{
-    CustomRenderAdmission, CustomRenderParticipant, CustomRenderPreparationOutcome,
-    CustomRenderTargetMetrics,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenFrameContext},
+        layout::{Constraints, EdgeInsets, FlexParams, LayoutResult},
+        math::RectF,
+        paint::Color,
+        widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::*,
+    renderer::{CustomRenderAdmission, CustomRenderParticipant, CustomRenderPreparationOutcome, CustomRenderTargetMetrics, wgpu_renderer::GpuResources},
+    three_d::{
+        AppearanceSourceDescriptor, CameraState3, Context3D, DomainComposition3, DomainComposition3Descriptor, DomainContent3Descriptor, DomainContentId3,
+        DomainContentPlacement3, DomainEmbedding3, DomainFrame3Descriptor, DomainState3, DomainState3Descriptor, DomainStateRevision3, DrawPacketDescriptor,
+        GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalDomain3Descriptor, LocalDomainId3, LocalDomainKind3,
+        LocalPoint3, LocalVector3, ModelRevision, Orientation3, PerspectiveProjection, RasterMode, SampleCount3D, StructuralRevision, TextureCoordinate2,
+        ViewDescriptor3, Viewport3D, Viewport3DViewRevision, WorldPoint3,
+    },
+    utils::id::WidgetInternalId,
 };
-use halcyon::three_d::{
-    AppearanceSourceDescriptor, CameraState3, Context3D, DomainComposition3,
-    DomainComposition3Descriptor, DomainContent3Descriptor, DomainContentId3,
-    DomainContentPlacement3, DomainEmbedding3, DomainFrame3Descriptor, DomainState3,
-    DomainState3Descriptor, DomainStateRevision3, DrawPacketDescriptor, GeometryIndices,
-    GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalDomain3Descriptor,
-    LocalDomainId3, LocalDomainKind3, LocalPoint3, LocalVector3, ModelRevision, Orientation3,
-    PerspectiveProjection, RasterMode, SampleCount3D, StructuralRevision, TextureCoordinate2,
-    ViewDescriptor3, Viewport3D, Viewport3DViewRevision, WorldPoint3,
-};
-use halcyon::utils::id::WidgetInternalId;
 
 const PLANAR_DOMAIN: LocalDomainId3 = LocalDomainId3::new(1);
 const SPATIAL_DOMAIN: LocalDomainId3 = LocalDomainId3::new(2);
@@ -80,25 +76,23 @@ fn halcyon_appearance(
 "#;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     let app = App::new(AppConfig::new("Shared 3D Spatial Domains").with_size(1100.0, 760.0));
     app.run(SharedSpatialDomainsScreen::new());
 }
 
 struct SharedSpatialDomainsDemo {
-    id: WidgetInternalId,
-    viewport: Viewport3D,
-    context: Arc<Context3D>,
-    composition: DomainComposition3,
+    id:                  WidgetInternalId,
+    viewport:            Viewport3D,
+    context:             Arc<Context3D>,
+    composition:         DomainComposition3,
     fixed_spatial_state: DomainState3,
-    view: ViewDescriptor3,
-    planar_revision: DomainStateRevision3,
-    model_revision: ModelRevision,
-    phase: f64,
-    running: bool,
+    view:                ViewDescriptor3,
+    planar_revision:     DomainStateRevision3,
+    model_revision:      ModelRevision,
+    phase:               f64,
+    running:             bool,
 }
 
 impl SharedSpatialDomainsDemo {
@@ -107,40 +101,15 @@ impl SharedSpatialDomainsDemo {
         let composition = build_composition(&context)?;
         let planar_revision = DomainStateRevision3::new(1);
         let model_revision = ModelRevision::new(1);
-        let planar_state = admit_state(
-            &context,
-            &composition,
-            PLANAR_DOMAIN,
-            PLANAR_CONTENT,
-            planar_revision,
-            moving_planar_embedding(0.0)?,
-        )?;
-        let fixed_spatial_state = admit_state(
-            &context,
-            &composition,
-            SPATIAL_DOMAIN,
-            SPATIAL_CONTENT,
-            DomainStateRevision3::new(1),
-            fixed_spatial_embedding()?,
-        )?;
+        let planar_state = admit_state(&context, &composition, PLANAR_DOMAIN, PLANAR_CONTENT, planar_revision, moving_planar_embedding(0.0)?)?;
+        let fixed_spatial_state =
+            admit_state(&context, &composition, SPATIAL_DOMAIN, SPATIAL_CONTENT, DomainStateRevision3::new(1), fixed_spatial_embedding()?)?;
         let frame = context
-            .admit_domain_frame(
-                &composition,
-                DomainFrame3Descriptor::new(
-                    model_revision,
-                    vec![planar_state, fixed_spatial_state.clone()],
-                ),
-            )
+            .admit_domain_frame(&composition, DomainFrame3Descriptor::new(model_revision, vec![planar_state, fixed_spatial_state.clone()]))
             .map_err(|error| error.to_string())?;
         let view = fixed_view()?;
-        let viewport = Viewport3D::new_domain_composition(
-            context.clone(),
-            Viewport3DViewRevision::new(1),
-            view,
-            frame,
-            SampleCount3D::FOUR,
-        )
-        .map_err(|error| error.to_string())?;
+        let viewport = Viewport3D::new_domain_composition(context.clone(), Viewport3DViewRevision::new(1), view, frame, SampleCount3D::FOUR)
+            .map_err(|error| error.to_string())?;
 
         Ok(Self {
             id: WidgetInternalId::new(),
@@ -161,39 +130,19 @@ impl SharedSpatialDomainsDemo {
             return Ok(false);
         }
         let next_phase = (self.phase + f64::from(dt.min(0.05)) * 0.62).rem_euclid(TAU);
-        let next_planar_revision = self
-            .planar_revision
-            .checked_next()
-            .map_err(|error| error.to_string())?;
-        let next_model_revision = self
-            .model_revision
-            .checked_next()
-            .map_err(|error| error.to_string())?;
-        let moving_planar_state = admit_state(
-            &self.context,
-            &self.composition,
-            PLANAR_DOMAIN,
-            PLANAR_CONTENT,
-            next_planar_revision,
-            moving_planar_embedding(next_phase)?,
-        )?;
+        let next_planar_revision = self.planar_revision.checked_next().map_err(|error| error.to_string())?;
+        let next_model_revision = self.model_revision.checked_next().map_err(|error| error.to_string())?;
+        let moving_planar_state =
+            admit_state(&self.context, &self.composition, PLANAR_DOMAIN, PLANAR_CONTENT, next_planar_revision, moving_planar_embedding(next_phase)?)?;
         let frame = self
             .context
             .admit_domain_frame(
                 &self.composition,
-                DomainFrame3Descriptor::new(
-                    next_model_revision,
-                    vec![moving_planar_state, self.fixed_spatial_state.clone()],
-                ),
+                DomainFrame3Descriptor::new(next_model_revision, vec![moving_planar_state, self.fixed_spatial_state.clone()]),
             )
             .map_err(|error| error.to_string())?;
         self.viewport
-            .set_domain_composition_request(
-                Viewport3DViewRevision::new(1),
-                self.view,
-                frame,
-                SampleCount3D::FOUR,
-            )
+            .set_domain_composition_request(Viewport3DViewRevision::new(1), self.view, frame, SampleCount3D::FOUR)
             .map_err(|error| error.to_string())?;
         self.phase = next_phase;
         self.planar_revision = next_planar_revision;
@@ -213,10 +162,7 @@ impl WidgetDowncast for SharedSpatialDomainsDemo {
 }
 
 impl CustomRenderParticipant for SharedSpatialDomainsDemo {
-    fn prepare_custom_render(
-        &mut self,
-        metrics: &CustomRenderTargetMetrics,
-    ) -> CustomRenderPreparationOutcome {
+    fn prepare_custom_render(&mut self, metrics: &CustomRenderTargetMetrics) -> CustomRenderPreparationOutcome {
         CustomRenderParticipant::prepare_custom_render(&mut self.viewport, metrics)
     }
 }
@@ -240,18 +186,12 @@ impl Widget for SharedSpatialDomainsDemo {
         self.running
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         self.viewport.layout(cx, constraints, children)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
-        cx.scene
-            .push_rect(rect, Color::from_hex(0x070B10), 1, cx.scene_key);
+        cx.scene.push_rect(rect, Color::from_hex(0x070B10), 1, cx.scene_key);
         self.viewport.paint(cx, rect, children);
     }
 
@@ -279,16 +219,16 @@ impl Widget for SharedSpatialDomainsDemo {
 
 struct SharedSpatialDomainsScreen {
     needs_rebuild: bool,
-    built: bool,
-    placeholder: Label,
+    built:         bool,
+    placeholder:   Label,
 }
 
 impl SharedSpatialDomainsScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            built: false,
-            placeholder: Label::new(""),
+            built:         false,
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -306,24 +246,14 @@ impl Screen for SharedSpatialDomainsScreen {
                 .with_padding(EdgeInsets::all(16.0))
                 .with_background(Color::from_hex(0x070B10)),
         ));
+        cx.tree
+            .add_child(root, Box::new(Label::new("Shared 3D spatial domains").with_size(22.0).with_color(Color::from_hex(0xD7E2EC))), None, 0);
         cx.tree.add_child(
             root,
             Box::new(
-                Label::new("Shared 3D spatial domains")
-                    .with_size(22.0)
-                    .with_color(Color::from_hex(0xD7E2EC)),
-            ),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            root,
-            Box::new(
-                Label::new(
-                    "Amber Cartesian X/Y carrier: Planar2. Cool blue volume: an independent Spatial3 domain.",
-                )
-                .with_size(12.0)
-                .with_color(Color::from_hex(0x8FA3B5)),
+                Label::new("Amber Cartesian X/Y carrier: Planar2. Cool blue volume: an independent Spatial3 domain.")
+                    .with_size(12.0)
+                    .with_color(Color::from_hex(0x8FA3B5)),
             ),
             None,
             1,
@@ -337,25 +267,18 @@ impl Screen for SharedSpatialDomainsScreen {
             .and_then(SharedSpatialDomainsDemo::new);
         let demo_node = match demo {
             Ok(demo) => cx.tree.add_child(root, Box::new(demo), None, 2),
-            Err(error) => cx.tree.add_child(
-                root,
-                Box::new(Label::new(format!(
-                    "Shared spatial-domain initialization failed: {error}"
-                ))),
-                None,
-                2,
-            ),
+            Err(error) => cx
+                .tree
+                .add_child(root, Box::new(Label::new(format!("Shared spatial-domain initialization failed: {error}"))), None, 2),
         };
         cx.tree.set_flex(demo_node, FlexParams::flexible(1.0));
 
         cx.tree.add_child(
             root,
             Box::new(
-                Label::new(
-                    "Only the amber Planar2 embedding moves through the fixed cube. Shared occlusion proves one depth field; the camera stays fixed.",
-                )
-                .with_size(11.0)
-                .with_color(Color::from_hex(0x788C9D)),
+                Label::new("Only the amber Planar2 embedding moves through the fixed cube. Shared occlusion proves one depth field; the camera stays fixed.")
+                    .with_size(11.0)
+                    .with_color(Color::from_hex(0x788C9D)),
             ),
             None,
             3,
@@ -373,28 +296,16 @@ impl Screen for SharedSpatialDomainsScreen {
 }
 
 fn build_composition(context: &Context3D) -> Result<DomainComposition3, String> {
-    let planar_geometry = context
-        .register_geometry(planar_carrier_geometry())
-        .map_err(|error| error.to_string())?;
-    let spatial_geometry = context
-        .register_geometry(cube_geometry())
-        .map_err(|error| error.to_string())?;
+    let planar_geometry = context.register_geometry(planar_carrier_geometry()).map_err(|error| error.to_string())?;
+    let spatial_geometry = context.register_geometry(cube_geometry()).map_err(|error| error.to_string())?;
     let planar_appearance = context
         .register_appearance(
-            AppearanceSourceDescriptor::try_new(
-                PLANAR_APPEARANCE,
-                GeometrySemantics::new(false, false, true),
-            )
-            .map_err(|error| error.to_string())?,
+            AppearanceSourceDescriptor::try_new(PLANAR_APPEARANCE, GeometrySemantics::new(false, false, true)).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())?;
     let spatial_appearance = context
         .register_appearance(
-            AppearanceSourceDescriptor::try_new(
-                SPATIAL_APPEARANCE,
-                GeometrySemantics::new(true, true, true),
-            )
-            .map_err(|error| error.to_string())?,
+            AppearanceSourceDescriptor::try_new(SPATIAL_APPEARANCE, GeometrySemantics::new(true, true, true)).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())?;
 
@@ -442,25 +353,12 @@ fn admit_state(
     embedding: DomainEmbedding3,
 ) -> Result<DomainState3, String> {
     context
-        .admit_domain_state(
-            composition,
-            DomainState3Descriptor::new(
-                domain_id,
-                revision,
-                embedding,
-                vec![(content_id, DomainContentPlacement3::identity())],
-            ),
-        )
+        .admit_domain_state(composition, DomainState3Descriptor::new(domain_id, revision, embedding, vec![(content_id, DomainContentPlacement3::identity())]))
         .map_err(|error| error.to_string())
 }
 
 fn moving_planar_embedding(phase: f64) -> Result<DomainEmbedding3, String> {
-    let origin = WorldPoint3::try_new(
-        -0.18 + phase.cos() * 0.20,
-        (phase * 2.0).sin() * 0.08,
-        -3.25 + phase.sin() * 0.92,
-    )
-    .map_err(|error| error.to_string())?;
+    let origin = WorldPoint3::try_new(-0.18 + phase.cos() * 0.20, (phase * 2.0).sin() * 0.08, -3.25 + phase.sin() * 0.92).map_err(|error| error.to_string())?;
     let yaw = orientation_y((phase.sin() * 0.72) as f32)?;
     let pitch = orientation_x((0.18 + (phase * 2.0).cos() * 0.10) as f32)?;
     let roll = orientation_z(((phase * 2.0).sin() * 0.22) as f32)?;
@@ -474,15 +372,8 @@ fn moving_planar_embedding(phase: f64) -> Result<DomainEmbedding3, String> {
 fn fixed_spatial_embedding() -> Result<DomainEmbedding3, String> {
     let yaw = orientation_y(-0.52)?;
     let pitch = orientation_x(0.34)?;
-    let orientation = yaw
-        .compose_local(pitch)
-        .map_err(|error| error.to_string())?;
-    DomainEmbedding3::try_new(
-        WorldPoint3::try_new(0.95, 0.0, -3.25).map_err(|error| error.to_string())?,
-        orientation,
-        1.12,
-    )
-    .map_err(|error| error.to_string())
+    let orientation = yaw.compose_local(pitch).map_err(|error| error.to_string())?;
+    DomainEmbedding3::try_new(WorldPoint3::try_new(0.95, 0.0, -3.25).map_err(|error| error.to_string())?, orientation, 1.12).map_err(|error| error.to_string())
 }
 
 fn fixed_view() -> Result<ViewDescriptor3, String> {
@@ -525,142 +416,42 @@ fn planar_carrier_geometry() -> GeometrySourceDescriptor {
     let edge_core = color(142, 73, 12);
 
     for x in [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25] {
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [x - 0.0012, -1.12],
-            [x + 0.0012, 1.12],
-            0.0,
-            minor_grid,
-        );
+        push_planar_rect(&mut positions, &mut colors, [x - 0.0012, -1.12], [x + 0.0012, 1.12], 0.0, minor_grid);
     }
     for y in [-0.75, -0.25, 0.25, 0.75] {
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [-1.62, y - 0.0012],
-            [1.62, y + 0.0012],
-            0.0,
-            minor_grid,
-        );
+        push_planar_rect(&mut positions, &mut colors, [-1.62, y - 0.0012], [1.62, y + 0.0012], 0.0, minor_grid);
     }
 
     for x in [-1.50, -1.00, -0.50, 0.50, 1.00, 1.50] {
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [x - 0.0018, -1.12],
-            [x + 0.0018, 1.12],
-            0.001,
-            major_grid,
-        );
+        push_planar_rect(&mut positions, &mut colors, [x - 0.0018, -1.12], [x + 0.0018, 1.12], 0.001, major_grid);
     }
     for y in [-1.00, -0.50, 0.50, 1.00] {
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [-1.62, y - 0.0018],
-            [1.62, y + 0.0018],
-            0.001,
-            major_grid,
-        );
+        push_planar_rect(&mut positions, &mut colors, [-1.62, y - 0.0018], [1.62, y + 0.0018], 0.001, major_grid);
     }
 
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.72, -0.003],
-        [1.72, 0.003],
-        0.002,
-        axis_x,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-0.003, -1.22],
-        [0.003, 1.22],
-        0.002,
-        axis_y,
-    );
+    push_planar_rect(&mut positions, &mut colors, [-1.72, -0.003], [1.72, 0.003], 0.002, axis_x);
+    push_planar_rect(&mut positions, &mut colors, [-0.003, -1.22], [0.003, 1.22], 0.002, axis_y);
 
     for (half_width, z, fill) in [(0.007, 0.001, edge_halo), (0.0025, 0.004, edge_core)] {
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [-1.72, -1.22 - half_width],
-            [1.72, -1.22 + half_width],
-            z,
-            fill,
-        );
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [-1.72, 1.22 - half_width],
-            [1.72, 1.22 + half_width],
-            z,
-            fill,
-        );
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [-1.72 - half_width, -1.22],
-            [-1.72 + half_width, 1.22],
-            z,
-            fill,
-        );
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [1.72 - half_width, -1.22],
-            [1.72 + half_width, 1.22],
-            z,
-            fill,
-        );
+        push_planar_rect(&mut positions, &mut colors, [-1.72, -1.22 - half_width], [1.72, -1.22 + half_width], z, fill);
+        push_planar_rect(&mut positions, &mut colors, [-1.72, 1.22 - half_width], [1.72, 1.22 + half_width], z, fill);
+        push_planar_rect(&mut positions, &mut colors, [-1.72 - half_width, -1.22], [-1.72 + half_width, 1.22], z, fill);
+        push_planar_rect(&mut positions, &mut colors, [1.72 - half_width, -1.22], [1.72 + half_width, 1.22], z, fill);
     }
 
     push_local_basis_cue(&mut positions, &mut colors);
 
-    GeometrySourceDescriptor::try_new(
-        positions,
-        None,
-        None,
-        Some(colors),
-        GeometryIndices::Unindexed,
-    )
-    .expect("valid Planar2 carrier geometry")
+    GeometrySourceDescriptor::try_new(positions, None, None, Some(colors), GeometryIndices::Unindexed).expect("valid Planar2 carrier geometry")
 }
 
-fn push_local_basis_cue(
-    positions: &mut Vec<LocalPoint3>,
-    colors: &mut Vec<LinearVertexColorRgba8>,
-) {
+fn push_local_basis_cue(positions: &mut Vec<LocalPoint3>, colors: &mut Vec<LinearVertexColorRgba8>) {
     let x_color = color(156, 28, 20);
     let y_color = color(30, 164, 48);
     let z_color = color(24, 88, 178);
     let origin_color = color(128, 74, 18);
 
-    push_planar_arrow(
-        positions,
-        colors,
-        [0.035, 0.0],
-        [0.60, 0.0],
-        0.012,
-        0.008,
-        0.12,
-        0.045,
-        x_color,
-    );
-    push_planar_arrow(
-        positions,
-        colors,
-        [0.0, 0.035],
-        [0.0, 0.60],
-        0.013,
-        0.008,
-        0.12,
-        0.045,
-        y_color,
-    );
+    push_planar_arrow(positions, colors, [0.035, 0.0], [0.60, 0.0], 0.012, 0.008, 0.12, 0.045, x_color);
+    push_planar_arrow(positions, colors, [0.0, 0.035], [0.0, 0.60], 0.013, 0.008, 0.12, 0.045, y_color);
 
     let shaft_half_width = 0.008;
     push_quad(
@@ -691,20 +482,9 @@ fn push_local_basis_cue(
         [point(0.032, 0.032, 0.48), point(-0.032, 0.032, 0.48)],
         [point(-0.032, 0.032, 0.48), point(-0.032, -0.032, 0.48)],
     ] {
-        push_triangle(
-            positions,
-            colors,
-            [base[0], base[1], point(0.0, 0.0, 0.62)],
-            z_color,
-        );
+        push_triangle(positions, colors, [base[0], base[1], point(0.0, 0.0, 0.62)], z_color);
     }
-    push_box(
-        positions,
-        colors,
-        [-0.035, -0.035, -0.035],
-        [0.035, 0.035, 0.035],
-        origin_color,
-    );
+    push_box(positions, colors, [-0.035, -0.035, -0.035], [0.035, 0.035, 0.035], origin_color);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -735,17 +515,8 @@ fn push_planar_arrow(
 
     let direction = [delta[0] / length, delta[1] / length];
     let normal = [-direction[1], direction[0]];
-    let neck = [
-        tip[0] - direction[0] * head_length,
-        tip[1] - direction[1] * head_length,
-    ];
-    let offset_point = |center: [f32; 2], offset: f32| {
-        point(
-            center[0] + normal[0] * offset,
-            center[1] + normal[1] * offset,
-            z,
-        )
-    };
+    let neck = [tip[0] - direction[0] * head_length, tip[1] - direction[1] * head_length];
+    let offset_point = |center: [f32; 2], offset: f32| point(center[0] + normal[0] * offset, center[1] + normal[1] * offset, z);
 
     let tail_left = offset_point(tail, shaft_half_width);
     let tail_right = offset_point(tail, -shaft_half_width);
@@ -766,35 +537,17 @@ fn push_planar_arrow(
     }
 }
 
-fn push_quad(
-    positions: &mut Vec<LocalPoint3>,
-    colors: &mut Vec<LinearVertexColorRgba8>,
-    corners: [LocalPoint3; 4],
-    fill: LinearVertexColorRgba8,
-) {
-    positions.extend([
-        corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
-    ]);
+fn push_quad(positions: &mut Vec<LocalPoint3>, colors: &mut Vec<LinearVertexColorRgba8>, corners: [LocalPoint3; 4], fill: LinearVertexColorRgba8) {
+    positions.extend([corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]);
     colors.extend([fill; 6]);
 }
 
-fn push_triangle(
-    positions: &mut Vec<LocalPoint3>,
-    colors: &mut Vec<LinearVertexColorRgba8>,
-    vertices: [LocalPoint3; 3],
-    fill: LinearVertexColorRgba8,
-) {
+fn push_triangle(positions: &mut Vec<LocalPoint3>, colors: &mut Vec<LinearVertexColorRgba8>, vertices: [LocalPoint3; 3], fill: LinearVertexColorRgba8) {
     positions.extend(vertices);
     colors.extend([fill; 3]);
 }
 
-fn push_box(
-    positions: &mut Vec<LocalPoint3>,
-    colors: &mut Vec<LinearVertexColorRgba8>,
-    min: [f32; 3],
-    max: [f32; 3],
-    fill: LinearVertexColorRgba8,
-) {
+fn push_box(positions: &mut Vec<LocalPoint3>, colors: &mut Vec<LinearVertexColorRgba8>, min: [f32; 3], max: [f32; 3], fill: LinearVertexColorRgba8) {
     let corners = [
         point(min[0], min[1], min[2]),
         point(max[0], min[1], min[2]),
@@ -805,25 +558,8 @@ fn push_box(
         point(max[0], max[1], max[2]),
         point(min[0], max[1], max[2]),
     ];
-    for face in [
-        [0, 3, 2, 1],
-        [4, 5, 6, 7],
-        [0, 1, 5, 4],
-        [1, 2, 6, 5],
-        [2, 3, 7, 6],
-        [3, 0, 4, 7],
-    ] {
-        push_quad(
-            positions,
-            colors,
-            [
-                corners[face[0]],
-                corners[face[1]],
-                corners[face[2]],
-                corners[face[3]],
-            ],
-            fill,
-        );
+    for face in [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]] {
+        push_quad(positions, colors, [corners[face[0]], corners[face[1]], corners[face[2]], corners[face[3]]], fill);
     }
 }
 
@@ -910,8 +646,7 @@ fn cube_geometry() -> GeometrySourceDescriptor {
         Some(uvs),
         Some(colors),
         GeometryIndices::from_u16(vec![
-            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16,
-            17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23,
+            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23,
         ]),
     )
     .expect("valid Spatial3 cube geometry")

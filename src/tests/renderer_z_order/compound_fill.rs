@@ -1,8 +1,12 @@
-use crate::core::icon::IconId;
-use crate::core::icons::builtin_registry;
-use crate::core::math::RectF;
-use crate::core::paint::{Color, PaintSink};
-use crate::renderer::path::{FillRule, Path, StrokeCap, StrokeJoin, StrokeParams};
+use crate::{
+    core::{
+        icon::IconId,
+        icons::builtin_registry,
+        math::RectF,
+        paint::{Color, PaintSink},
+    },
+    renderer::path::{FillRule, Path, StrokeCap, StrokeJoin, StrokeParams},
+};
 
 pub(super) const WIDTH: u32 = 160;
 pub(super) const HEIGHT: u32 = 80;
@@ -50,12 +54,7 @@ fn rectangle(path: &mut Path, rect: RectF, reverse: bool) {
 
 pub(super) fn paint_fixture(scene: &mut dyn PaintSink) {
     let tint = Color::from_linear(1.0, 0.0, 0.0, 0.5);
-    scene.push_rect(
-        RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
-        Color::BLACK,
-        0,
-        None,
-    );
+    scene.push_rect(RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32), Color::BLACK, 0, None);
     let registry = builtin_registry();
     let check = registry.get(IconId::CHECK).expect("registered CHECK");
     scene.push_icon(check, 0.0, 0.0, 72.0, tint, 10);
@@ -64,9 +63,7 @@ pub(super) fn paint_fixture(scene: &mut dyn PaintSink) {
         let mut path = Path::new();
         rectangle(&mut path, RectF::new(x, 6.0, 24.0, 20.0), false);
         rectangle(&mut path, RectF::new(x + 14.0, 14.0, 24.0, 20.0), false);
-        scene
-            .push_path_with_fill_rule(path, rule, tint, 10, None)
-            .unwrap();
+        scene.push_path_with_fill_rule(path, rule, tint, 10, None).unwrap();
     }
 
     let mut ring = Path::new();
@@ -74,19 +71,9 @@ pub(super) fn paint_fixture(scene: &mut dyn PaintSink) {
     rectangle(&mut ring, RectF::new(76.0, 49.0, 19.0, 14.0), true);
     scene.push_path(ring, tint, 10, None);
 
-    scene.push_rect(
-        RectF::new(131.0, 51.0, 10.0, 9.0),
-        Color::from_linear(0.0, 0.0, 1.0, 1.0),
-        20,
-        None,
-    );
+    scene.push_rect(RectF::new(131.0, 51.0, 10.0, 9.0), Color::from_linear(0.0, 0.0, 1.0, 1.0), 20, None);
     scene.begin_clip(RectF::new(119.0, 43.0, 30.0, 25.0), None);
-    scene.push_path(
-        Path::rounded_rect(112.0, 44.0, 36.0, 22.0, 5.0),
-        tint,
-        10,
-        None,
-    );
+    scene.push_path(Path::rounded_rect(112.0, 44.0, 36.0, 22.0, 5.0), tint, 10, None);
     scene.end_clip();
 
     let mut stroke = Path::new();
@@ -114,8 +101,7 @@ fn compound_fill_metal_pixels_use_the_ordinary_renderer() {
     use crate::core::scene::{SceneBuilder, SceneNode};
 
     for scale in SCALES {
-        let (mut renderer, compositor, surface) =
-            setup_with_size_and_scale(WIDTH, HEIGHT, scale).expect("Metal renderer is required");
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(WIDTH, HEIGHT, scale).expect("Metal renderer is required");
         let adapter = renderer.gpu_resources().adapter.get_info();
         assert_eq!(adapter.backend, wgpu::Backend::Metal);
         let mut builder = SceneBuilder::with_scale_factor(scale);
@@ -131,13 +117,7 @@ fn compound_fill_metal_pixels_use_the_ordinary_renderer() {
         let width = (WIDTH as f32 * scale) as u32;
         for &(name, [x, y], expected) in SAMPLES {
             let actual = pixel_at(&pixels, width, (x * scale) as u32, (y * scale) as u32);
-            assert!(
-                actual
-                    .into_iter()
-                    .zip(expected)
-                    .all(|(a, b)| a.abs_diff(b) <= 2),
-                "{name} at {scale}x: expected {expected:?}, got {actual:?}",
-            );
+            assert!(actual.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2), "{name} at {scale}x: expected {expected:?}, got {actual:?}",);
             println!("Metal {scale}x {name}: {actual:?}");
         }
     }

@@ -82,36 +82,20 @@ fn test_enter_middle_of_first_line() {
 
     // Assert document text becomes: "Welcome\n to TextArea!\nSecond line\nThird line"
     let expected = "Welcome\n to TextArea!\nSecond line\nThird line";
-    assert_eq!(
-        text, expected,
-        "Text after Enter should have newline inserted at position 7"
-    );
+    assert_eq!(text, expected, "Text after Enter should have newline inserted at position 7");
 
     // Assert cursor.pos == 8 (after the inserted newline)
-    assert_eq!(
-        cursor.pos, 8,
-        "Cursor should advance by 1 after inserting newline"
-    );
+    assert_eq!(cursor.pos, 8, "Cursor should advance by 1 after inserting newline");
 
     // Assert selection collapsed at cursor.pos
-    assert_eq!(
-        selection.anchor, cursor.pos,
-        "Selection anchor should equal cursor.pos"
-    );
-    assert_eq!(
-        selection.head, cursor.pos,
-        "Selection head should equal cursor.pos"
-    );
+    assert_eq!(selection.anchor, cursor.pos, "Selection anchor should equal cursor.pos");
+    assert_eq!(selection.head, cursor.pos, "Selection head should equal cursor.pos");
 
     // Note: After text mutation, boundaries are STALE.
     // TextArea rebuilds boundaries on next layout pass.
     // We verify cursor.pos will be valid in NEW boundaries.
     let new_boundaries = make_multiline_ascii_boundaries(&text);
-    assert_valid_boundary(
-        &new_boundaries,
-        cursor.pos,
-        "Cursor position after Enter in new boundaries",
-    );
+    assert_valid_boundary(&new_boundaries, cursor.pos, "Cursor position after Enter in new boundaries");
 }
 
 // ============================================================================
@@ -271,10 +255,7 @@ fn test_enter_replaces_selection() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "\n");
 
     // "Hell" + "\n" + "rld" = "Hell\nrld"
-    assert_eq!(
-        text, "Hell\nrld",
-        "Enter should replace selection with newline"
-    );
+    assert_eq!(text, "Hell\nrld", "Enter should replace selection with newline");
     assert_eq!(cursor.pos, 5, "Cursor should be after inserted newline");
     assert_eq!(selection.anchor, 5, "Selection should collapse to cursor");
     assert_eq!(selection.head, 5, "Selection should collapse to cursor");

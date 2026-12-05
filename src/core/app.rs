@@ -1,89 +1,76 @@
-use crate::compositor::{Compositor, SceneKey, SurfaceId};
-use crate::core::appearance::FrameworkAppearanceSnapshot;
-use crate::core::event::{
-    FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent,
-    SessionQualifiedInput, WindowId,
-};
 #[cfg(any(target_arch = "wasm32", test))]
-use crate::core::event_router::browser_text::{
-    BrowserTextAction, BrowserTextReport, BrowserTextSession, BrowserTextSource,
-};
-use crate::core::event_router::{EventRouter, RelativePointerWindowFacts};
-use crate::core::focus_authority::FocusResolver;
-use crate::core::frame_projection_binding_registry::{
-    FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry,
-    FrameProjectionRuntimeAccess, FrameProjectionWindowAccess, NavigationProjectionSource,
-    ScreenHostProjectionKey, pull_navigation_frame_projection,
-};
-use crate::core::frame_realization::{
-    AppFrameAttempts, AppFrameCompileOutcome, AppFrameObserver, AppFrameRecorder,
-    RequiredTextFaultGuard,
-};
-use crate::core::input_fusion::InputFusion;
-use crate::core::layout::Constraints;
-use crate::core::layout_transition::{
-    ActiveLayoutTransitions, AuthorizationContext, InterpolatedVisualRects,
-    compute_current_layout_interpolated_visual_rects, resolve_layout_transition_candidates,
-};
+use crate::core::event_router::browser_text::{BrowserTextAction, BrowserTextReport, BrowserTextSession, BrowserTextSource};
 #[cfg(test)]
 use crate::core::layout_transition::compute_interpolated_visual_rects;
-use crate::core::math::{Point, RectF, Size};
-use crate::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SceneKeyAllocator,
-};
-use crate::core::overlay_domain_coordinator::OverlayDomainCoordinator;
-use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
-use crate::core::rect_authority::{
-    LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
-};
-use crate::core::relative_pointer::RelativePointerCancellationReason;
-use crate::core::scene::{
-    RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneNode, SceneSwapchain,
-};
-use crate::core::scene_diff::{
-    BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
-    compute_scene_diff_for_cache, dispatch_cache_operations,
-};
 #[cfg(debug_assertions)]
 use crate::core::scene_diff::{assert_identity_stability, trace_identity_changes};
-use crate::core::scene_identity::SceneNodeKey;
-use crate::core::scheduler::HighFreqScheduler;
-use crate::core::scroll_link::ScrollLinkCoordinator;
-use crate::core::text_engine::TextEngine;
-use crate::core::theme::Theme;
-use crate::core::transition::TransitionLayer;
-use crate::core::widget::{
-    LayoutContext, OverlayHitOutput, PaintContext, ScrollSyncInvalidation, UpdateContext,
+use crate::{
+    compositor::{Compositor, SceneKey, SurfaceId},
+    core::{
+        appearance::FrameworkAppearanceSnapshot,
+        event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, SessionQualifiedInput, WindowId},
+        event_router::{EventRouter, RelativePointerWindowFacts},
+        focus_authority::FocusResolver,
+        frame_projection_binding_registry::{
+            FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry, FrameProjectionRuntimeAccess, FrameProjectionWindowAccess,
+            NavigationProjectionSource, ScreenHostProjectionKey, pull_navigation_frame_projection,
+        },
+        frame_realization::{AppFrameAttempts, AppFrameCompileOutcome, AppFrameObserver, AppFrameRecorder, RequiredTextFaultGuard},
+        input_fusion::InputFusion,
+        layout::Constraints,
+        layout_transition::{
+            ActiveLayoutTransitions, AuthorizationContext, InterpolatedVisualRects, compute_current_layout_interpolated_visual_rects,
+            resolve_layout_transition_candidates,
+        },
+        math::{Point, RectF, Size},
+        navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SceneKeyAllocator},
+        overlay_domain_coordinator::OverlayDomainCoordinator,
+        overlay_root::{DismissPolicy, OverlayRoot},
+        rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard},
+        relative_pointer::RelativePointerCancellationReason,
+        scene::{RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneNode, SceneSwapchain},
+        scene_diff::{BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode, compute_scene_diff_for_cache, dispatch_cache_operations},
+        scene_identity::SceneNodeKey,
+        scheduler::HighFreqScheduler,
+        scroll_link::ScrollLinkCoordinator,
+        text_engine::TextEngine,
+        theme::Theme,
+        transition::TransitionLayer,
+        widget::{LayoutContext, OverlayHitOutput, PaintContext, ScrollSyncInvalidation, UpdateContext},
+        widget_tree::{NodeId, OverflowMode, OverlayHitEntry, WidgetDirty, WidgetTree},
+    },
+    model::{
+        navigation_host::{NavigationHost, NavigationNodeId},
+        notification::{NotificationAction, NotificationHandle, NotificationLevel, NotificationManager},
+        signal_store::SignalStore,
+        toast::{ToastAction, ToastHandle, ToastManager},
+    },
+    prelude::ScrollArea,
+    renderer::{
+        custom_render_prepare::{CustomRenderPresentationBindings, CustomRenderTargetSnapshot},
+        image_binding::{ImageBinding, ImageBindingIdentity, ImageBindingInvalidations},
+        sdf_frame_custody::{SdfFramePlan, SdfSceneCustody},
+        sdf_material_status::SdfMaterialPublication,
+        wgpu_renderer::WgpuRenderer,
+    },
+    runtime::ActionRegistry,
 };
-use crate::core::widget_tree::{NodeId, OverflowMode, OverlayHitEntry, WidgetDirty, WidgetTree};
-use crate::model::navigation_host::{NavigationHost, NavigationNodeId};
-use crate::model::notification::{
-    NotificationAction, NotificationHandle, NotificationLevel, NotificationManager,
-};
-use crate::model::signal_store::SignalStore;
-use crate::model::toast::{ToastAction, ToastHandle, ToastManager};
-use crate::prelude::ScrollArea;
-use crate::renderer::custom_render_prepare::{
-    CustomRenderPresentationBindings, CustomRenderTargetSnapshot,
-};
-use crate::renderer::image_binding::{
-    ImageBinding, ImageBindingIdentity, ImageBindingInvalidations,
-};
-use crate::renderer::sdf_frame_custody::{SdfFramePlan, SdfSceneCustody};
-use crate::renderer::sdf_material_status::SdfMaterialPublication;
-use crate::renderer::wgpu_renderer::WgpuRenderer;
-use crate::runtime::ActionRegistry;
 mod semantic_actions;
+use crate::{
+    platform::window::AppLoopEvent,
+    utils::id::TreeWidgetId,
+    widgets::{screen_host::ScreenHost, toast::ToastWidget},
+};
 use semantic_actions::SemanticActions;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::screen_host::ScreenHost;
-use crate::widgets::toast::ToastWidget;
-use crate::platform::window::AppLoopEvent;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
+};
 use web_time::{Duration, Instant};
 
 mod cursor_output;
@@ -92,18 +79,14 @@ mod ui_scale;
 mod web_navigation;
 #[cfg(test)]
 mod web_navigation_tests;
-#[cfg(target_arch = "wasm32")]
-pub use web_navigation::{
-    WebContextMenuPolicyError, WebNavigation, WebNavigationIntentSink, WebNavigationRequestError,
-    WebRouteError,
-};
 pub use cursor_output::UiThreadCursorOutput;
 use ui_scale::UiScaleState;
 pub use ui_scale::{
-    UiScale, UiScaleEffectiveSnapshot, UiScaleReceipt, UiScaleRejection, UiScaleRequestOutcome,
-    UiScaleRequestStatus, UiScaleStatus, UiScaleTargetFailure, UiScaleTargetOutput,
-    UiScaleTargetStatus, UiScaleValueError,
+    UiScale, UiScaleEffectiveSnapshot, UiScaleReceipt, UiScaleRejection, UiScaleRequestOutcome, UiScaleRequestStatus, UiScaleStatus, UiScaleTargetFailure,
+    UiScaleTargetOutput, UiScaleTargetStatus, UiScaleValueError,
 };
+#[cfg(target_arch = "wasm32")]
+pub use web_navigation::{WebContextMenuPolicyError, WebNavigation, WebNavigationIntentSink, WebNavigationRequestError, WebRouteError};
 
 // ============================================================================
 // SPEC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
@@ -200,25 +183,15 @@ fn frame_critical_section_exit() {
     IN_FRAME_CRITICAL_SECTION.with(|c| c.set(false));
 }
 
-fn apply_window_cursor(
-    window: &winit::window::Window,
-    event_router: &mut EventRouter,
-    apply_default: bool,
-    relative_locked: bool,
-) {
-    apply_event_router_cursor(
-        event_router,
-        apply_default,
-        relative_locked,
-        |visible, icon| {
-            if let Some(visible) = visible {
-                window.set_cursor_visible(visible);
-            }
-            if let Some(icon) = icon {
-                window.set_cursor(crate::core::event::cursor_to_winit(icon));
-            }
-        },
-    );
+fn apply_window_cursor(window: &winit::window::Window, event_router: &mut EventRouter, apply_default: bool, relative_locked: bool) {
+    apply_event_router_cursor(event_router, apply_default, relative_locked, |visible, icon| {
+        if let Some(visible) = visible {
+            window.set_cursor_visible(visible);
+        }
+        if let Some(icon) = icon {
+            window.set_cursor(crate::core::event::cursor_to_winit(icon));
+        }
+    });
 }
 
 fn apply_event_router_cursor(
@@ -262,21 +235,11 @@ fn cursor_default_event(event: &FusedInputEvent, pointer_captured: bool) -> bool
         }
 }
 
-fn publish_ui_cursor(
-    output: Option<&cursor_output::CursorOutputSender>,
-    event_router: &mut EventRouter,
-    apply_default: bool,
-    relative_locked: bool,
-) {
+fn publish_ui_cursor(output: Option<&cursor_output::CursorOutputSender>, event_router: &mut EventRouter, apply_default: bool, relative_locked: bool) {
     if let Some(output) = output {
-        apply_event_router_cursor(
-            event_router,
-            apply_default,
-            relative_locked,
-            |visible, icon| {
-                output.publish(visible, icon);
-            },
-        );
+        apply_event_router_cursor(event_router, apply_default, relative_locked, |visible, icon| {
+            output.publish(visible, icon);
+        });
     }
 }
 
@@ -356,32 +319,32 @@ mod resize_profiler {
 
     #[derive(Default)]
     pub struct ResizeCounters {
-        pub resize_events: u32,
-        pub mouse_move_events: u32,
-        pub layout_passes: u32,
-        pub layout_wrap_calls: u32,
-        pub layout_child_calls: u32,
-        pub relayout_child_calls: u32,
-        pub text_measure_calls: u32,
-        pub layout_time_us: u64,
-        pub text_time_us: u64,
-        pub frames: u32,
-        pub local_paints: u32,
+        pub resize_events:              u32,
+        pub mouse_move_events:          u32,
+        pub layout_passes:              u32,
+        pub layout_wrap_calls:          u32,
+        pub layout_child_calls:         u32,
+        pub relayout_child_calls:       u32,
+        pub text_measure_calls:         u32,
+        pub layout_time_us:             u64,
+        pub text_time_us:               u64,
+        pub frames:                     u32,
+        pub local_paints:               u32,
         /// HAL_AUDIT_INVALIDATION: count of mark_layout_dirty calls
-        pub invalidation_count: u32,
+        pub invalidation_count:         u32,
         /// HAL_AUDIT_INVALIDATION: count of invalidations while LayoutAuthorityGuard held
         pub invalidation_during_layout: u32,
         /// Pipeline stage: build_scene (layout + paint)
-        pub build_scene_time_us: u64,
+        pub build_scene_time_us:        u64,
         /// Pipeline stage: draw_plan_builder.build_multi
-        pub draw_plan_time_us: u64,
+        pub draw_plan_time_us:          u64,
         /// Pipeline stage: renderer.compile_multi (GPU buffer build)
-        pub compile_time_us: u64,
+        pub compile_time_us:            u64,
         /// Pipeline stage: renderer.render_multi (command encoding)
-        pub render_time_us: u64,
+        pub render_time_us:             u64,
         /// Pipeline stage: queue.submit + present
-        pub submit_time_us: u64,
-        last_report: Option<Instant>,
+        pub submit_time_us:             u64,
+        last_report:                    Option<Instant>,
     }
 
     impl ResizeCounters {
@@ -591,19 +554,12 @@ mod resize_profiler {
 }
 
 pub use resize_profiler::{
-    add_build_scene_time_us as profiler_add_build_scene_time_us,
-    add_compile_time_us as profiler_add_compile_time_us,
-    add_draw_plan_time_us as profiler_add_draw_plan_time_us,
-    add_layout_time_us as profiler_add_layout_time_us,
-    add_render_time_us as profiler_add_render_time_us,
-    add_submit_time_us as profiler_add_submit_time_us,
-    add_text_time_us as profiler_add_text_time_us, inc_invalidation as profiler_inc_invalidation,
-    inc_layout_child_call as profiler_inc_layout_child_call,
-    inc_layout_pass as profiler_inc_layout_pass,
-    inc_layout_wrap_call as profiler_inc_layout_wrap_call,
-    inc_mouse_move_event as profiler_inc_mouse_move_event,
-    inc_relayout_child_call as profiler_inc_relayout_child_call,
-    inc_resize_event as profiler_inc_resize_event,
+    add_build_scene_time_us as profiler_add_build_scene_time_us, add_compile_time_us as profiler_add_compile_time_us,
+    add_draw_plan_time_us as profiler_add_draw_plan_time_us, add_layout_time_us as profiler_add_layout_time_us,
+    add_render_time_us as profiler_add_render_time_us, add_submit_time_us as profiler_add_submit_time_us, add_text_time_us as profiler_add_text_time_us,
+    inc_invalidation as profiler_inc_invalidation, inc_layout_child_call as profiler_inc_layout_child_call, inc_layout_pass as profiler_inc_layout_pass,
+    inc_layout_wrap_call as profiler_inc_layout_wrap_call, inc_mouse_move_event as profiler_inc_mouse_move_event,
+    inc_relayout_child_call as profiler_inc_relayout_child_call, inc_resize_event as profiler_inc_resize_event,
     inc_text_measure_call as profiler_inc_text_measure_call,
 };
 
@@ -649,22 +605,10 @@ fn dump_node_recursive(tree: &WidgetTree, node_id: NodeId, depth: usize) {
     if let Some(node) = tree.node(node_id) {
         let type_name = node.widget.debug_type_name();
         if let Some(rect) = tree.get_rect(node_id) {
-            let abs_rect = tree
-                .get_absolute_paint_rect(node_id)
-                .unwrap_or(RectF::zero());
+            let abs_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
             eprintln!(
                 "[HAL_DUMP_LAYOUT] {}{} {:?} rect=({:.1},{:.1},{:.1},{:.1}) abs=({:.1},{:.1},{:.1},{:.1})",
-                indent,
-                type_name,
-                node_id,
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-                abs_rect.x,
-                abs_rect.y,
-                abs_rect.width,
-                abs_rect.height
+                indent, type_name, node_id, rect.x, rect.y, rect.width, rect.height, abs_rect.x, abs_rect.y, abs_rect.width, abs_rect.height
             );
         }
     }
@@ -688,32 +632,20 @@ fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
         Some(r) => r,
         None => return,
     };
-    let parent_type = tree
-        .node(node_id)
-        .map(|n| n.widget.debug_type_name())
-        .unwrap_or("Unknown");
+    let parent_type = tree.node(node_id).map(|n| n.widget.debug_type_name()).unwrap_or("Unknown");
 
     const EPSILON: f32 = 0.5;
 
     for child_id in tree.children(node_id) {
         if let Some(child_rect) = tree.get_rect(child_id) {
-            let child_type = tree
-                .node(child_id)
-                .map(|n| n.widget.debug_type_name())
-                .unwrap_or("Unknown");
+            let child_type = tree.node(child_id).map(|n| n.widget.debug_type_name()).unwrap_or("Unknown");
 
             // Check each edge
             let violations = [
                 (child_rect.x < -EPSILON, "left"),
                 (child_rect.y < -EPSILON, "top"),
-                (
-                    child_rect.x + child_rect.width > parent_rect.width + EPSILON,
-                    "right",
-                ),
-                (
-                    child_rect.y + child_rect.height > parent_rect.height + EPSILON,
-                    "bottom",
-                ),
+                (child_rect.x + child_rect.width > parent_rect.width + EPSILON, "right"),
+                (child_rect.y + child_rect.height > parent_rect.height + EPSILON, "bottom"),
             ];
 
             for (violated, edge) in violations {
@@ -803,7 +735,7 @@ fn frame_interval_for_refresh_rate(refresh_rate_millihertz: Option<u32>) -> Dura
 /// bypasses `WaitUntil` and permits an update-only widget to spin the loop.
 #[derive(Debug)]
 pub(crate) struct ContinuousFramePacer {
-    next_tick: Option<Instant>,
+    next_tick:      Option<Instant>,
     frame_interval: Duration,
 }
 
@@ -816,7 +748,7 @@ impl Default for ContinuousFramePacer {
 impl ContinuousFramePacer {
     pub(crate) fn new(refresh_rate_millihertz: Option<u32>) -> Self {
         Self {
-            next_tick: None,
+            next_tick:      None,
             frame_interval: frame_interval_for_refresh_rate(refresh_rate_millihertz),
         }
     }
@@ -850,11 +782,7 @@ impl ContinuousFramePacer {
         // not accumulate into a slower cadence. A real stall skips every elapsed
         // period in one step, so no catch-up redraw burst is emitted.
         let elapsed = now.saturating_duration_since(deadline);
-        let periods = elapsed
-            .as_nanos()
-            .checked_div(self.frame_interval.as_nanos())
-            .unwrap_or(0)
-            .saturating_add(1);
+        let periods = elapsed.as_nanos().checked_div(self.frame_interval.as_nanos()).unwrap_or(0).saturating_add(1);
         self.next_tick = u32::try_from(periods)
             .ok()
             .and_then(|periods| self.frame_interval.checked_mul(periods))
@@ -870,13 +798,13 @@ impl ContinuousFramePacer {
 #[derive(Debug, Clone, Copy)]
 pub struct FrameTime {
     /// Current frame timestamp
-    pub now: Instant,
+    pub now:         Instant,
     /// Time since previous frame (clamped to 0 if negative)
-    pub dt: Duration,
+    pub dt:          Duration,
     /// Monotonic frame counter
     pub frame_index: u64,
     /// SPEC-HAL-043: Why this frame was triggered
-    pub reason: FrameReason,
+    pub reason:      FrameReason,
 }
 
 /// SPEC-HAL-042: Centralized frame timing for the engine.
@@ -884,17 +812,17 @@ pub struct FrameTime {
 /// Ensures all subsystems use the same `now` and `dt`.
 pub struct EngineTicker {
     /// SPEC-HAL-101 Stage-4: Engine start time for frame_time_ms computation
-    start_time: Instant,
-    last_frame_time: Instant,
-    frame_index: u64,
+    start_time:        Instant,
+    last_frame_time:   Instant,
+    frame_index:       u64,
     /// SPEC-HAL-043: Pending reason for the next frame
-    pending_reason: FrameReason,
+    pending_reason:    FrameReason,
     /// SPEC-HAL-043 Phase 2: Previous frame's reason (for Forced→Forced detection)
     last_frame_reason: FrameReason,
     /// SPEC-HAL-043 Phase 2: Current engine activity state
-    activity: EngineActivity,
+    activity:          EngineActivity,
     /// SPEC-HAL-043 Phase 3: Last time we actually rendered (for throttling)
-    last_render_time: Instant,
+    last_render_time:  Instant,
 }
 
 impl EngineTicker {
@@ -902,13 +830,13 @@ impl EngineTicker {
     /// Note: last_render_time is initialized in the past so the first frame always renders.
     pub fn new(start: Instant) -> Self {
         Self {
-            start_time: start,
-            last_frame_time: start,
-            frame_index: 0,
-            pending_reason: FrameReason::Forced,
+            start_time:        start,
+            last_frame_time:   start,
+            frame_index:       0,
+            pending_reason:    FrameReason::Forced,
             last_frame_reason: FrameReason::Forced,
-            activity: EngineActivity::Active, // Start active, settle to idle if no work
-            last_render_time: start - IDLE_FRAME_INTERVAL, // Ensure first frame renders
+            activity:          EngineActivity::Active,      // Start active, settle to idle if no work
+            last_render_time:  start - IDLE_FRAME_INTERVAL, // Ensure first frame renders
         }
     }
 
@@ -1026,12 +954,7 @@ impl EngineTicker {
     }
 }
 
-fn should_throttle_native_frame(
-    ticker: &EngineTicker,
-    now: Instant,
-    tree: &WidgetTree,
-    root: NodeId,
-) -> bool {
+fn should_throttle_native_frame(ticker: &EngineTicker, now: Instant, tree: &WidgetTree, root: NodeId) -> bool {
     // HAL354: a settled paint/composition dependency is work for this already
     // delivered frame. Only authoritative Paint clears it. Do not require a
     // second wake, queue a future reason, or relax throttling for a clean Tick.
@@ -1071,10 +994,7 @@ pub struct EngineFrameContext {
 ///
 /// Note: `pub(crate)` for internal engine-path tests only (src/tests/).
 /// NOT exposed to external crates (not in prelude, not re-exported).
-pub(crate) fn process_linked_scroll_intents(
-    coordinator: &mut ScrollLinkCoordinator,
-    tree: &mut WidgetTree,
-) {
+pub(crate) fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordinator, tree: &mut WidgetTree) {
     // Drain all pending intents
     let intents = coordinator.drain_intents();
 
@@ -1142,8 +1062,7 @@ fn frame_node_admitted(tree: &WidgetTree, node: NodeId, roots: Option<&[NodeId]>
 }
 
 fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
-    use crate::widgets::list::List;
-    use crate::widgets::scroll_area::LayoutScrollAnchorResolution;
+    use crate::widgets::{list::List, scroll_area::LayoutScrollAnchorResolution};
 
     // SPEC-HAL-131A Stage 16: Set anchor resolution phase flag
     // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
@@ -1154,20 +1073,16 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     let mut work = Vec::new();
 
     for &scroll_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, scroll_id, roots) { continue; }
+        if !frame_node_admitted(tree, scroll_id, roots) {
+            continue;
+        }
         let scroll = tree
             .node(scroll_id)
             .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
             .expect("post-layout anchors: indexed ScrollArea is missing or stale");
         let content_id = scroll.content();
-        let content = tree
-            .node(content_id)
-            .expect("post-layout anchors: invalid ScrollArea content pair");
-        assert_eq!(
-            content.parent(),
-            Some(scroll_id),
-            "post-layout anchors: wired content is not a child of its ScrollArea"
-        );
+        let content = tree.node(content_id).expect("post-layout anchors: invalid ScrollArea content pair");
+        assert_eq!(content.parent(), Some(scroll_id), "post-layout anchors: wired content is not a child of its ScrollArea");
         work.push((scroll_id, content_id));
     }
 
@@ -1208,9 +1123,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     for (scroll_id, content_id) in work {
         // Read final layout geometry before taking the disjoint tree borrows.
         #[cfg(debug_assertions)]
-        let content_rect = tree
-            .get_rect(content_id)
-            .expect("post-layout anchors: invalid ScrollArea content pair");
+        let content_rect = tree.get_rect(content_id).expect("post-layout anchors: invalid ScrollArea content pair");
         let (content_node, scroll_node) = tree
             .node_and_node_mut(content_id, scroll_id)
             .expect("post-layout anchors: invalid ScrollArea content pair");
@@ -1239,7 +1152,9 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     // the sole mutation owner.
     let mut layout_anchor_work: Vec<(NodeId, Option<LayoutScrollAnchorResolution>)> = Vec::new();
     for &scroll_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, scroll_id, roots) { continue; }
+        if !frame_node_admitted(tree, scroll_id, roots) {
+            continue;
+        }
         let Some(transaction) = tree
             .node(scroll_id)
             .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
@@ -1258,7 +1173,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
                 let anchor_rect = tree.layout_anchor_content_rect(scroll_id, anchor_id)?;
                 let region_rect = tree.layout_anchor_content_rect(scroll_id, region_id)?;
                 Some(LayoutScrollAnchorResolution {
-                    anchor_content_y: anchor_rect.y,
+                    anchor_content_y:         anchor_rect.y,
                     affected_region_bottom_y: region_rect.y + region_rect.height,
                 })
             });
@@ -1266,10 +1181,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     }
 
     for (scroll_id, resolution) in layout_anchor_work {
-        let Some(scroll) = tree
-            .node_mut(scroll_id)
-            .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
-        else {
+        let Some(scroll) = tree.node_mut(scroll_id).and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>()) else {
             continue;
         };
         if let Some(resolution) = resolution {
@@ -1315,7 +1227,9 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, node_id, roots) { continue; }
+        if !frame_node_admitted(tree, node_id, roots) {
+            continue;
+        }
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                 // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
@@ -1340,11 +1254,7 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue;
                 }
-                if node.widget.sync_scroll(scroll_y) {
-                    Some(node.widget.scroll_sync_invalidation())
-                } else {
-                    None
-                }
+                if node.widget.sync_scroll(scroll_y) { Some(node.widget.scroll_sync_invalidation()) } else { None }
             } else {
                 None
             };
@@ -1381,7 +1291,9 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, node_id, roots) { continue; }
+        if !frame_node_admitted(tree, node_id, roots) {
+            continue;
+        }
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                 // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
@@ -1404,11 +1316,7 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue;
                 }
-                if node.widget.sync_scroll(scroll_y) {
-                    Some(node.widget.scroll_sync_invalidation())
-                } else {
-                    None
-                }
+                if node.widget.sync_scroll(scroll_y) { Some(node.widget.scroll_sync_invalidation()) } else { None }
             } else {
                 None
             };
@@ -1432,9 +1340,7 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
         // Phase 5: Copy the content widget's separator centerlines into ScrollArea's
         // compatibility cache in content coordinates. Ancestors own resize admission
         // using their current geometry.
-        let separator_bands: Option<Vec<f32>> = tree
-            .node(content_id)
-            .and_then(|node| node.widget.separator_hit_bands());
+        let separator_bands: Option<Vec<f32>> = tree.node(content_id).and_then(|node| node.widget.separator_hit_bands());
 
         if let Some(bands) = separator_bands {
             if let Some(node) = tree.node_mut(scroll_id) {
@@ -1456,10 +1362,8 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
 /// INV-UPDATE-1: Runs once per frame, before layout.
 /// INV-UPDATE-2: Widgets receive real dt (seconds since last frame).
 /// INV-UPDATE-3: This is the only place for time-based scroll mutation.
-type FlatViewport3DFrameTransfer<'a> = Option<(
-    &'a mut crate::three_d::transfer::FlatViewport3DTransfers,
-    Option<crate::core::frame_realization::AppFrameAttemptId>,
-)>;
+type FlatViewport3DFrameTransfer<'a> =
+    Option<(&'a mut crate::three_d::transfer::FlatViewport3DTransfers, Option<crate::core::frame_realization::AppFrameAttemptId>)>;
 
 #[cfg(test)]
 fn pre_layout_update_widgets(
@@ -1471,17 +1375,7 @@ fn pre_layout_update_widgets(
     appearance: Option<&FrameworkAppearanceSnapshot>,
     flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
 ) {
-    pre_layout_update_widgets_with_geometry(
-        tree,
-        root,
-        dt,
-        transition_layer,
-        theme,
-        appearance,
-        flat_viewport3d,
-        None,
-        1.0,
-    );
+    pre_layout_update_widgets_with_geometry(tree, root, dt, transition_layer, theme, appearance, flat_viewport3d, None, 1.0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1496,10 +1390,7 @@ fn pre_layout_update_widgets_with_geometry(
     layout_transitions: Option<&ActiveLayoutTransitions>,
     scale_factor: f32,
 ) {
-    pre_layout_update_widgets_for_allocations(
-        tree, root, dt, transition_layer, theme, appearance, flat_viewport3d,
-        layout_transitions, scale_factor, &[],
-    );
+    pre_layout_update_widgets_for_allocations(tree, root, dt, transition_layer, theme, appearance, flat_viewport3d, layout_transitions, scale_factor, &[]);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1515,8 +1406,9 @@ fn pre_layout_update_widgets_for_allocations(
     scale_factor: f32,
     allocations: &[(NodeId, Option<FrameworkAppearanceSnapshot>, f32)],
 ) {
-    if allocations.is_empty() { tree.sync_linked_horizontal_scroll_projections(); }
-    else {
+    if allocations.is_empty() {
+        tree.sync_linked_horizontal_scroll_projections();
+    } else {
         let roots: Vec<_> = allocations.iter().map(|(root, _, _)| *root).collect();
         tree.sync_linked_horizontal_scroll_projections_in_roots(Some(&roots));
     }
@@ -1526,21 +1418,10 @@ fn pre_layout_update_widgets_for_allocations(
     };
     // HAL-021/101: settle retired concrete owners before any successor Update.
     // The existing single Timeline advance and terminal observation window remain.
-    transition_layer
-        .animation_context()
-        .cancel_retired_widget_owners();
+    transition_layer.animation_context().cancel_retired_widget_owners();
     let mut cx = UpdateContext::with_theme(Some(transition_layer.animation_context()), theme);
     cx.set_flat_viewport3d_transfers(transfers.as_deref_mut());
-    update_widget_recursive(
-        tree,
-        root,
-        dt,
-        &mut cx,
-        appearance,
-        layout_transitions,
-        scale_factor,
-        allocations,
-    );
+    update_widget_recursive(tree, root, dt, &mut cx, appearance, layout_transitions, scale_factor, allocations);
     // INV-354-G1-CUTOFF: the entire timed traversal and all producer borrows end
     // before the sole owner transfer, still inside the caller's Update authority.
     drop(cx);
@@ -1575,22 +1456,16 @@ fn update_widget_recursive(
         cx.begin_widget_update_for_owner(owner);
         cx.prepare_flat_viewport3d_source(tree, owner);
         cx.set_appearance_facts(appearance.map(|snapshot| snapshot.for_owner(owner)));
-        cx.set_composite_delegation(
-            appearance.and_then(|snapshot| tree.composite_delegation(owner, snapshot)),
-        );
+        cx.set_composite_delegation(appearance.and_then(|snapshot| tree.composite_delegation(owner, snapshot)));
         let mut geometry = tree.own_presentation_geometry(node_id, scale_factor);
-        if let Some(transitions) = layout_transitions.filter(|transitions| transitions.has_active())
-        {
+        if let Some(transitions) = layout_transitions.filter(|transitions| transitions.has_active()) {
             let mut ancestor = Some(node_id);
             while let Some(id) = ancestor {
                 let Some(node) = tree.node(id) else {
                     geometry = None;
                     break;
                 };
-                if transitions
-                    .get(node.id)
-                    .is_some_and(|state| cx.animation_is_active(state.handle))
-                {
+                if transitions.get(node.id).is_some_and(|state| cx.animation_is_active(state.handle)) {
                     geometry = None;
                     break;
                 }
@@ -1617,16 +1492,7 @@ fn update_widget_recursive(
         tree.mark_paint_dirty(node_id);
     }
     for child_id in children {
-        update_widget_recursive(
-            tree,
-            child_id,
-            dt,
-            cx,
-            appearance,
-            layout_transitions,
-            scale_factor,
-            allocations,
-        );
+        update_widget_recursive(tree, child_id, dt, cx, appearance, layout_transitions, scale_factor, allocations);
     }
 }
 
@@ -1667,7 +1533,9 @@ fn run_deferred_mutation_phase_in_roots(tree: &mut WidgetTree, roots: Option<&[N
         if let Some(node_id) = tree.find_by_id(owner_id) {
             // Closing retains widgets for ordered cleanup, not execution of
             // queued ordinary mutations. Drain and discard ineligible work.
-            if !tree.node_is_in_frame_roots(node_id, roots) { continue; }
+            if !tree.node_is_in_frame_roots(node_id, roots) {
+                continue;
+            }
             // Get mutable access to the widget
             if let Some(node) = tree.node_mut(node_id) {
                 // INV-AUTH-OWNER-MECHANICAL: Only call process_intents on AuthorityOwner.
@@ -1727,8 +1595,11 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
     use crate::core::input_projection::{InputProjection, InputProjectionEntry};
 
     // Clear existing projections
-    if let Some(roots) = roots { tree.clear_input_projections_in_roots(roots); }
-    else { tree.clear_input_projections(); }
+    if let Some(roots) = roots {
+        tree.clear_input_projections_in_roots(roots);
+    } else {
+        tree.clear_input_projections();
+    }
 
     // Collect all nodes first (avoid borrow conflicts)
     let mut all_nodes = Vec::new();
@@ -1738,7 +1609,9 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 
     // Find widgets that provide input projections
     for node_id in all_nodes {
-        if !frame_node_admitted(tree, node_id, roots) { continue; }
+        if !frame_node_admitted(tree, node_id, roots) {
+            continue;
+        }
         let Some(node) = tree.node(node_id) else {
             continue;
         };
@@ -1755,9 +1628,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 
         let mut projection = InputProjection::new();
         // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
-        let abs_rect = tree
-            .get_absolute_paint_rect(node_id)
-            .unwrap_or(RectF::zero());
+        let abs_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
         projection.set_container(node.id, abs_rect);
         projection.set_content_extent(provider.content_width(), {
             // Get total content height from last item bounds
@@ -1798,15 +1669,9 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
         );
 
         for i in 0..item_count {
-            if let (Some(bounds), Some(id)) =
-                (provider.logical_item_bounds(i), provider.logical_item_id(i))
-            {
+            if let (Some(bounds), Some(id)) = (provider.logical_item_bounds(i), provider.logical_item_id(i)) {
                 // Check if this item is realized
-                let realized_widget = if realized_range.contains(&i) {
-                    provider.realized_widget_for_item(i)
-                } else {
-                    None
-                };
+                let realized_widget = if realized_range.contains(&i) { provider.realized_widget_for_item(i) } else { None };
 
                 projection.add_entry(InputProjectionEntry {
                     logical_id: id,
@@ -1836,8 +1701,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 /// - If the ScrollArea is in drag mode (active scroll gesture), skip reveal
 /// - If the ScrollArea has a pending anchor this frame, skip reveal
 pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id: TreeWidgetId) {
-    use crate::core::event::ScrollAlign;
-    use crate::core::scroll_container::ScrollInputMode;
+    use crate::core::{event::ScrollAlign, scroll_container::ScrollInputMode};
 
     let Some(focus_node_id) = tree.find_node_by_widget_id(focus_widget_id) else {
         return;
@@ -1911,12 +1775,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     //
     // Content-relative position = focus_rect - scroll_abs_rect
     // (No need to add scroll offset - that's only relevant during paint)
-    let content_rect = RectF::new(
-        focus_rect.x - scroll_abs_rect.x,
-        focus_rect.y - scroll_abs_rect.y,
-        focus_rect.width,
-        focus_rect.height,
-    );
+    let content_rect = RectF::new(focus_rect.x - scroll_abs_rect.x, focus_rect.y - scroll_abs_rect.y, focus_rect.width, focus_rect.height);
 
     // Call resolve_reveal_rect on the ScrollArea
     if let Some(scroll_node) = tree.node_mut(scroll_node_id) {
@@ -1947,7 +1806,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 /// SPEC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
 #[derive(Clone, PartialEq)]
 pub struct TooltipRenderState {
-    pub anchor: crate::core::math::Point,
+    pub anchor:  crate::core::math::Point,
     pub content: crate::model::tooltip::TooltipPayload,
 }
 
@@ -1956,22 +1815,20 @@ enum TooltipSceneInput<'a> {
     Explicit(Option<&'a TooltipRenderState>),
     Managed {
         visible_target: Option<&'a crate::model::tooltip::TooltipTrigger>,
-        pointer: Point,
-        viewport: RectF,
+        pointer:        Point,
+        viewport:       RectF,
     },
 }
 
 impl TooltipSceneInput<'_> {
     fn owner(self) -> Option<TreeWidgetId> {
-        match self { Self::Managed { visible_target, .. } => visible_target.map(|target| target.widget_id), Self::Explicit(_) => None }
+        match self {
+            Self::Managed { visible_target, .. } => visible_target.map(|target| target.widget_id),
+            Self::Explicit(_) => None,
+        }
     }
 
-    fn resolve(
-        self,
-        triggers: &[crate::model::tooltip::TooltipTrigger],
-        theme: &Theme,
-        text_engine: &mut dyn TextEngine,
-    ) -> Option<TooltipRenderState> {
+    fn resolve(self, triggers: &[crate::model::tooltip::TooltipTrigger], theme: &Theme, text_engine: &mut dyn TextEngine) -> Option<TooltipRenderState> {
         let (visible_target, pointer, viewport) = match self {
             Self::Explicit(explicit) => return explicit.cloned(),
             Self::Managed {
@@ -1981,9 +1838,7 @@ impl TooltipSceneInput<'_> {
             } => (visible_target, pointer, viewport),
         };
         let target = visible_target?;
-        let current = triggers
-            .iter()
-            .find(|trigger| trigger.trigger_rect.contains(pointer))?;
+        let current = triggers.iter().find(|trigger| trigger.trigger_rect.contains(pointer))?;
         // Preserve the manager's widget+region dwell identity. Paint only derives
         // current output; a changed region settles at the next legal Update.
         if current.widget_id != target.widget_id || current.trigger_rect != target.trigger_rect {
@@ -1996,13 +1851,7 @@ impl TooltipSceneInput<'_> {
             run.height + crate::widgets::tooltip_surface::TOOLTIP_PADDING_Y * 2.0,
         );
         Some(TooltipRenderState {
-            anchor: crate::model::tooltip::compute_tooltip_anchor(
-                current.trigger_rect,
-                size,
-                viewport,
-                theme.tooltip.gap,
-                current.placement,
-            ),
+            anchor:  crate::model::tooltip::compute_tooltip_anchor(current.trigger_rect, size, viewport, theme.tooltip.gap, current.placement),
             content: current.content.clone(),
         })
     }
@@ -2021,25 +1870,15 @@ fn advance_tooltip_manager(
         manager.tick(dt, frame_time_ms);
         manager.update_from_pointer(pointer.x, pointer.y, frame_time_ms);
     }
-    manager
-        .is_visible()
-        .then(|| manager.hover_target_snapshot())
-        .flatten()
+    manager.is_visible().then(|| manager.hover_target_snapshot()).flatten()
 }
 
-fn publish_tooltip_triggers(
-    manager: &mut crate::model::tooltip::TooltipManager,
-    triggers: Vec<crate::model::tooltip::TooltipTrigger>,
-    pointer: Point,
-) -> bool {
+fn publish_tooltip_triggers(manager: &mut crate::model::tooltip::TooltipManager, triggers: Vec<crate::model::tooltip::TooltipTrigger>, pointer: Point) -> bool {
     let previous = manager.hover_target_snapshot();
     // A completed empty snapshot retires the last declaration. This publication
     // is consumed by the manager at the next pre-layout checkpoint.
     *manager.triggers_mut() = triggers;
-    match (
-        previous.as_ref(),
-        manager.find_trigger_at(pointer.x, pointer.y),
-    ) {
+    match (previous.as_ref(), manager.find_trigger_at(pointer.x, pointer.y)) {
         (None, None) => false,
         (Some(previous), Some(current)) => {
             previous.widget_id != current.widget_id
@@ -2051,16 +1890,8 @@ fn publish_tooltip_triggers(
     }
 }
 
-fn should_suppress_tooltips(
-    widget_tree: &WidgetTree,
-    keyboard_mode: KeyboardAuthorityMode,
-    any_pointer_captured: bool,
-    active_drag: bool,
-) -> bool {
-    keyboard_mode == KeyboardAuthorityMode::Capture
-        || any_pointer_captured
-        || active_drag
-        || widget_tree.has_blocking_overlay_hit_region()
+fn should_suppress_tooltips(widget_tree: &WidgetTree, keyboard_mode: KeyboardAuthorityMode, any_pointer_captured: bool, active_drag: bool) -> bool {
+    keyboard_mode == KeyboardAuthorityMode::Capture || any_pointer_captured || active_drag || widget_tree.has_blocking_overlay_hit_region()
 }
 
 /// Legacy scene entry without domain-qualified appearance facts. Use
@@ -2126,11 +1957,11 @@ pub fn build_scene(
 }
 
 struct SceneBuildOutcome {
-    scene: Option<SceneGraph>,
-    visual_changed: bool,
+    scene:            Option<SceneGraph>,
+    visual_changed:   bool,
     needs_next_frame: bool,
     material_pending: bool,
-    plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
+    plot_evidence:    Vec<crate::plot::PlotPreparationEvidence>,
 }
 
 #[must_use]
@@ -2141,30 +1972,26 @@ enum SceneBuildContinuation {
 
 /// Same-attempt owned paint inputs; no Widget, tree or text-engine borrow escapes.
 struct ScenePaintContinuation {
-    tree_lifetime: crate::core::widget_tree::WidgetTreeLifetimeToken,
-    root: NodeId,
-    root_owner: Option<TreeWidgetId>,
-    frame_time_ms: u64,
-    scale_factor: f32,
-    custom_render_target: Option<CustomRenderTargetSnapshot>,
-    appearance: Option<FrameworkAppearanceSnapshot>,
-    focused_widget: Option<TreeWidgetId>,
-    keyboard_mode: KeyboardAuthorityMode,
-    active_drag: Option<RetainedDragState>,
-    interpolated_rects: InterpolatedVisualRects,
+    tree_lifetime:             crate::core::widget_tree::WidgetTreeLifetimeToken,
+    root:                      NodeId,
+    root_owner:                Option<TreeWidgetId>,
+    frame_time_ms:             u64,
+    scale_factor:              f32,
+    custom_render_target:      Option<CustomRenderTargetSnapshot>,
+    appearance:                Option<FrameworkAppearanceSnapshot>,
+    focused_widget:            Option<TreeWidgetId>,
+    keyboard_mode:             KeyboardAuthorityMode,
+    active_drag:               Option<RetainedDragState>,
+    interpolated_rects:        InterpolatedVisualRects,
     front_publication_changed: bool,
-    plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
-    force_scene: bool,
+    plot_evidence:             Vec<crate::plot::PlotPreparationEvidence>,
+    force_scene:               bool,
 }
 
 // Resource-only engine hook. It cannot mutate the tree or rerun Widget Update.
 type CanonicalPrePaintHook = fn(&mut WgpuRenderer, &WidgetTree, &mut RetainedSceneCache);
 
-fn prepare_canonical_sdf_materials(
-    renderer: &mut WgpuRenderer,
-    tree: &WidgetTree,
-    cache: &mut RetainedSceneCache,
-) {
+fn prepare_canonical_sdf_materials(renderer: &mut WgpuRenderer, tree: &WidgetTree, cache: &mut RetainedSceneCache) {
     if cache.qualified_sdf_requests.is_none() && cache.sdf_material_staging.is_none() {
         return;
     }
@@ -2188,9 +2015,7 @@ fn prepare_canonical_sdf_materials(
         })
         .map(|publication| publication.key().clone())
         .collect::<Vec<_>>();
-    let staging = cache
-        .sdf_material_staging
-        .get_or_insert_with(Default::default);
+    let staging = cache.sdf_material_staging.get_or_insert_with(Default::default);
     if eligible.is_empty() {
         staging.prepare_before_paint(renderer, &current, &selected);
     } else {
@@ -2273,9 +2098,9 @@ use transient_presentation::PresentationRuntime;
 
 struct GestureSceneAccess<'a> {
     domains: &'a mut InteractionDomains,
-    window: WindowId,
-    router: &'a mut EventRouter,
-    fusion: &'a mut InputFusion,
+    window:  WindowId,
+    router:  &'a mut EventRouter,
+    fusion:  &'a mut InputFusion,
 }
 
 struct SessionInputDelivery<'a>(&'a crate::core::event::SessionQualifiedInput);
@@ -2322,19 +2147,16 @@ fn fuse_deferred_raw_prefix(
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Default)]
 struct AppBrowserEditor {
-    session: Option<BrowserTextSession>,
-    pending_paste: Option<crate::core::event_router::browser_paste::BrowserPaste>,
-    visible_size: Option<Size>,
-    geometry_pending: bool,
+    session:              Option<BrowserTextSession>,
+    pending_paste:        Option<crate::core::event_router::browser_paste::BrowserPaste>,
+    visible_size:         Option<Size>,
+    geometry_pending:     bool,
     restore_canvas_focus: bool,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl AppBrowserEditor {
-    fn retire_session(
-        &mut self,
-        #[cfg(target_arch = "wasm32")] browser_text: Option<&crate::platform::web::BrowserTextBridge>,
-    ) {
+    fn retire_session(&mut self, #[cfg(target_arch = "wasm32")] browser_text: Option<&crate::platform::web::BrowserTextBridge>) {
         #[cfg(target_arch = "wasm32")]
         if let Some(text) = browser_text {
             let restore_focus = self.restore_canvas_focus && text.has_proxy_focus();
@@ -2355,9 +2177,7 @@ impl AppBrowserEditor {
     }
 
     fn proxy_paste_pending(deferred: &VecDeque<DeferredAppInput>) -> bool {
-        deferred
-            .iter()
-            .any(|input| matches!(input, DeferredAppInput::ProxyPaste))
+        deferred.iter().any(|input| matches!(input, DeferredAppInput::ProxyPaste))
     }
 }
 
@@ -2370,27 +2190,26 @@ enum AppInputDrain {
 }
 
 struct AppInputDelivery<'a> {
-    app_root: &'a mut AppRoot,
-    widget_tree: &'a mut WidgetTree,
-    event_router: &'a mut EventRouter,
-    interaction_domains: &'a mut InteractionDomains,
-    input_fusion: &'a mut InputFusion,
-    text_engine: &'a mut dyn TextEngine,
-    transition_layer: &'a mut TransitionLayer,
+    app_root:                  &'a mut AppRoot,
+    widget_tree:               &'a mut WidgetTree,
+    event_router:              &'a mut EventRouter,
+    interaction_domains:       &'a mut InteractionDomains,
+    input_fusion:              &'a mut InputFusion,
+    text_engine:               &'a mut dyn TextEngine,
+    transition_layer:          &'a mut TransitionLayer,
     active_layout_transitions: &'a ActiveLayoutTransitions,
-    tooltip_manager: &'a mut crate::model::tooltip::TooltipManager,
-    last_pointer_pos: &'a mut Point,
-    window: Option<&'a winit::window::Window>,
-    viewport: RectF,
+    tooltip_manager:           &'a mut crate::model::tooltip::TooltipManager,
+    last_pointer_pos:          &'a mut Point,
+    window:                    Option<&'a winit::window::Window>,
+    viewport:                  RectF,
     #[cfg(any(target_arch = "wasm32", test))]
-    browser: &'a mut AppBrowserEditor,
+    browser:                   &'a mut AppBrowserEditor,
     #[cfg(target_arch = "wasm32")]
-    browser_text: Option<&'a crate::platform::web::BrowserTextBridge>,
+    browser_text:              Option<&'a crate::platform::web::BrowserTextBridge>,
     #[cfg(target_os = "ios")]
-    ios_choice: &'a mut crate::platform::native_choice_ios::NativeChoiceHost,
+    ios_choice:                &'a mut crate::platform::native_choice_ios::NativeChoiceHost,
     #[cfg(all(target_os = "macos", debug_assertions))]
-    engine_conformance:
-        Option<&'a crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
+    engine_conformance:        Option<&'a crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
 }
 
 impl AppInputDelivery<'_> {
@@ -2404,19 +2223,12 @@ impl AppInputDelivery<'_> {
         let status = self.drain_ready(fused, default_cursor_event);
         #[cfg(any(target_arch = "wasm32", test))]
         if status == AppInputDrain::Drained {
-            return self.drain_browser_input(
-                fused,
-                _deferred,
-                _geometry_pending,
-                default_cursor_event,
-            );
+            return self.drain_browser_input(fused, _deferred, _geometry_pending, default_cursor_event);
         }
         #[cfg(all(target_os = "ios", not(test)))]
         if status == AppInputDrain::Drained && !_geometry_pending {
             while !self.widget_tree.has_pending_widget_availability() {
-                fuse_deferred_raw_prefix(
-                    _deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains,
-                );
+                fuse_deferred_raw_prefix(_deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains);
                 self.input_fusion.flush_with_gesture_sessions(fused);
                 let status = self.drain_ready(fused, default_cursor_event);
                 if status != AppInputDrain::Drained {
@@ -2434,11 +2246,7 @@ impl AppInputDelivery<'_> {
 
     /// Settle the ordinary qualified input lane. Taking the batch gives each
     /// event one terminal delivery and preserves its unread suffix at a cutoff.
-    fn drain_ready(
-        &mut self,
-        fused_events: &mut Vec<SessionQualifiedInput>,
-        default_cursor_event: &mut bool,
-    ) -> AppInputDrain {
+    fn drain_ready(&mut self, fused_events: &mut Vec<SessionQualifiedInput>, default_cursor_event: &mut bool) -> AppInputDrain {
         let Self {
             app_root,
             widget_tree,
@@ -2471,17 +2279,24 @@ impl AppInputDelivery<'_> {
             app_root.observe_action_window(interaction_domains.active_window());
             if app_root.has_pending_semantic_actions(widget_tree) {
                 app_root.flush_pending_actions_with_composite_editors(
-                    widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), text_engine,
+                    widget_tree,
+                    event_router,
+                    interaction_domains.state_mut(target_domain).expect("admitted input domain"),
+                    text_engine,
                 );
                 app_root.process_nav_queue_with_actions(
-                    widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), text_engine,
+                    widget_tree,
+                    event_router,
+                    interaction_domains.state_mut(target_domain).expect("admitted input domain"),
+                    text_engine,
                 );
             }
             app_root.observe_action_route(widget_tree, interaction_domains.state(target_domain).expect("admitted input domain"));
             app_root.publish_action_exposures(widget_tree);
-            let Some(qualified) =
-                next_qualified_widget_input_in_root(widget_tree, &mut availability_intake, fused_events, Some(app_root.active_root_node()))
-            else { break; };
+            let Some(qualified) = next_qualified_widget_input_in_root(widget_tree, &mut availability_intake, fused_events, Some(app_root.active_root_node()))
+            else {
+                break;
+            };
             #[cfg(any(target_arch = "wasm32", test))]
             if browser.pending_paste.as_ref().is_some_and(|paste| {
                 app_root
@@ -2497,8 +2312,7 @@ impl AppInputDelivery<'_> {
                     window,
                     event_router,
                     *default_cursor_event,
-                    EventRouter::relative_ingress_gate(interaction_domains.state(target_domain).expect("admitted input domain"))
-                        .is_some(),
+                    EventRouter::relative_ingress_gate(interaction_domains.state(target_domain).expect("admitted input domain")).is_some(),
                 );
             }
             *default_cursor_event = false;
@@ -2510,9 +2324,9 @@ impl AppInputDelivery<'_> {
                     && matches!(&event, FusedInputEvent::TouchUp { .. })
                 {
                     text.choice().map(|choice| {
-                        choice.offer(window.id(), motion.native_contact).unwrap_or(
-                            crate::core::event_router::host_choice::HostOffer::MissingTrustedSelect,
-                        )
+                        choice
+                            .offer(window.id(), motion.native_contact)
+                            .unwrap_or(crate::core::event_router::host_choice::HostOffer::MissingTrustedSelect)
                     })
                 } else {
                     None
@@ -2520,15 +2334,15 @@ impl AppInputDelivery<'_> {
             );
             #[cfg(target_os = "ios")]
             event_router.set_host_choice_offer(
-                window.as_ref().filter(|_| matches!(&event, FusedInputEvent::TouchUp { .. }))
+                window
+                    .as_ref()
+                    .filter(|_| matches!(&event, FusedInputEvent::TouchUp { .. }))
                     .filter(|window| ios_choice.available(window))
                     .map(|_| crate::core::event_router::host_choice::HostOffer::Native(event.window_id())),
             );
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
-                FusedInputEvent::PointerMove { pos, .. }
-                | FusedInputEvent::PointerDown { pos, .. }
-                | FusedInputEvent::PointerUp { pos, .. } => {
+                FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::PointerDown { pos, .. } | FusedInputEvent::PointerUp { pos, .. } => {
                     **last_pointer_pos = *pos;
                 }
                 _ => {}
@@ -2543,13 +2357,7 @@ impl AppInputDelivery<'_> {
                 }
             }
 
-            if let Some(snapshot) = app_root.capture_blueprint_shortcut(
-                &event,
-                widget_tree,
-                interaction_domains,
-                event_router,
-                text_engine,
-            ) {
+            if let Some(snapshot) = app_root.capture_blueprint_shortcut(&event, widget_tree, interaction_domains, event_router, text_engine) {
                 write_blueprint_shortcut_snapshot(&snapshot);
                 qualified.finish_delivery(true);
                 continue;
@@ -2558,10 +2366,7 @@ impl AppInputDelivery<'_> {
             // SPEC-HAL-151: Active-window gate - drop events from non-active windows
             // except FocusChanged, Resize, and Tick which are always routed
             if !interaction_domains.should_route_event(&event) {
-                tracing::debug!(
-                    "SPEC-HAL-151: Dropped event from non-active window {:?}",
-                    event.window_id().0
-                );
+                tracing::debug!("SPEC-HAL-151: Dropped event from non-active window {:?}", event.window_id().0);
                 continue;
             }
 
@@ -2571,34 +2376,21 @@ impl AppInputDelivery<'_> {
                 // existing host, rather than whichever window was created last.
                 app_root.context.menu_model_installed = false;
             }
-            let relative_facts = interaction_domains.domain_for_window(event_window_id).map(
-                |interaction_domain_id| RelativePointerWindowFacts {
+            let relative_facts = interaction_domains
+                .domain_for_window(event_window_id)
+                .map(|interaction_domain_id| RelativePointerWindowFacts {
                     window_id: event_window_id,
                     interaction_domain_id,
                     focused_window_id: interaction_domains.active_window(),
                     client_bounds: *viewport,
-                },
-            );
-            if let FusedInputEvent::FocusChanged {
-                window_id,
-                focused: false,
-                ..
-            } = &event
-            {
+                });
+            if let FusedInputEvent::FocusChanged { window_id, focused: false, .. } = &event {
                 if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
                     #[cfg(all(target_os = "macos", debug_assertions))]
                     if let Some(recorder) = engine_conformance {
-                        recorder.record(
-                            "engine_trigger",
-                            serde_json::json!({"trigger": "focus_loss"}),
-                        );
+                        recorder.record("engine_trigger", serde_json::json!({"trigger": "focus_loss"}));
                     }
-                    event_router.cancel_active_relative_with_tree(
-                        widget_tree,
-                        state,
-                        RelativePointerCancellationReason::FocusLost,
-                        None,
-                    );
+                    event_router.cancel_active_relative_with_tree(widget_tree, state, RelativePointerCancellationReason::FocusLost, None);
                     input_fusion.discard_pending_relative_pointer();
                     #[cfg(all(target_os = "macos", debug_assertions))]
                     if let Some(recorder) = engine_conformance {
@@ -2608,24 +2400,11 @@ impl AppInputDelivery<'_> {
             }
 
             // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
-            let domain_state = if let FusedInputEvent::FocusChanged {
-                window_id, focused, ..
-            } = &event
-            {
-                match handle_window_focus_changed(
-                    interaction_domains,
-                    event_router,
-                    widget_tree,
-                    *window_id,
-                    *focused,
-                    text_engine,
-                ) {
+            let domain_state = if let FusedInputEvent::FocusChanged { window_id, focused, .. } = &event {
+                match handle_window_focus_changed(interaction_domains, event_router, widget_tree, *window_id, *focused, text_engine) {
                     Some(state) => state,
                     None => {
-                        tracing::debug!(
-                            "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
-                            window_id.0
-                        );
+                        tracing::debug!("SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged", window_id.0);
                         continue;
                     }
                 }
@@ -2635,10 +2414,7 @@ impl AppInputDelivery<'_> {
                 match interaction_domains.resolve_window_mut(window_id) {
                     Some(state) => state,
                     None => {
-                        tracing::debug!(
-                            "SPEC-HAL-151: No domain for window {:?}, dropping event",
-                            window_id.0
-                        );
+                        tracing::debug!("SPEC-HAL-151: No domain for window {:?}, dropping event", window_id.0);
                         continue;
                     }
                 }
@@ -2647,12 +2423,7 @@ impl AppInputDelivery<'_> {
             if !prepare_session_input_for_app(widget_tree, event_router, domain_state, &qualified) {
                 continue;
             }
-            *default_cursor_event = cursor_default_event(
-                &event,
-                domain_state
-                    .pointer_capture_manager
-                    .is_captured(crate::core::event::PointerId::MOUSE),
-            );
+            *default_cursor_event = cursor_default_event(&event, domain_state.pointer_capture_manager.is_captured(crate::core::event::PointerId::MOUSE));
             if matches!(
                 &event,
                 FusedInputEvent::KeyDown {
@@ -2720,17 +2491,9 @@ impl AppInputDelivery<'_> {
                 browser.pending_paste = None;
             }
             if app_dispatch.handled {
-                if app_dispatch.captured_key
-                    != crate::core::event_router::CapturedAppKeyOutcome::NotEligible
-                {
+                if app_dispatch.captured_key != crate::core::event_router::CapturedAppKeyOutcome::NotEligible {
                     let pending_focus = event_router.geometry_pending_focus_reveal();
-                    geometry_effect_checkpoint(
-                        widget_tree,
-                        event_router,
-                        domain_state,
-                        Some((active_layout_transitions, transition_layer)),
-                        pending_focus,
-                    );
+                    geometry_effect_checkpoint(widget_tree, event_router, domain_state, Some((active_layout_transitions, transition_layer)), pending_focus);
                     let gate = EventRouter::relative_ingress_gate(domain_state);
                     input_fusion.reconcile_relative_ingress(gate.as_ref());
                 }
@@ -2789,40 +2552,30 @@ impl AppInputDelivery<'_> {
                 );
             }
             let pending_focus = event_router.geometry_pending_focus_reveal();
-            geometry_effect_checkpoint(
-                widget_tree,
-                event_router,
-                domain_state,
-                Some((active_layout_transitions, transition_layer)),
-                pending_focus,
-            );
+            geometry_effect_checkpoint(widget_tree, event_router, domain_state, Some((active_layout_transitions, transition_layer)), pending_focus);
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
             #[cfg(target_arch = "wasm32")]
             if let Some(choice) = browser_text.and_then(|text| text.choice()) {
                 if let Some(request) = event_router.take_host_choice_request()
-                    && (event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id())
-                        != Some(&request.lease) || !choice.arm(&request))
+                    && (event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id()) != Some(&request.lease)
+                        || !choice.arm(&request))
                 {
                     event_router.retire_host_choice(&request.lease);
                 }
-                choice.retain(event_router.current_host_choice(
-                    widget_tree, input_root, domain_state, event.window_id(),
-                ));
+                choice.retain(event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id()));
             }
             #[cfg(target_os = "ios")]
             if let Some(window) = *window {
                 if let Some(request) = event_router.take_host_choice_request() {
                     let lease = request.lease.clone();
-                    if event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id())
-                        != Some(&lease) || !ios_choice.present(window, request)
+                    if event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id()) != Some(&lease)
+                        || !ios_choice.present(window, request)
                     {
                         event_router.retire_host_choice(&lease);
                     }
                 }
-                ios_choice.retain(event_router.current_host_choice(
-                    widget_tree, input_root, domain_state, event.window_id(),
-                ));
+                ios_choice.retain(event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id()));
             }
             #[cfg(target_arch = "wasm32")]
             if let (Some(text), Some(window)) = (*browser_text, *window)
@@ -2830,20 +2583,11 @@ impl AppInputDelivery<'_> {
                 && text.trusted_touch_up(window.id(), motion.native_contact)
                 && let Some(root) = app_root.browser_paste_root()
                 && let Some((target, projection)) =
-                    crate::core::event_router::browser_text::BrowserTextTarget::qualify(
-                        widget_tree,
-                        interaction_domains,
-                        WindowId::PRIMARY,
-                        root,
-                    )
+                    crate::core::event_router::browser_text::BrowserTextTarget::qualify(widget_tree, interaction_domains, WindowId::PRIMARY, root)
                 && target.owner() == owner
                 && text.activate(window.id(), motion.native_contact, &projection)
             {
-                browser.session = Some(
-                    crate::core::event_router::browser_text::BrowserTextSession::new(
-                        target, projection,
-                    ),
-                );
+                browser.session = Some(crate::core::event_router::browser_text::BrowserTextSession::new(target, projection));
             }
             #[cfg(all(target_os = "macos", debug_assertions))]
             if let Some(recorder) = engine_conformance {
@@ -2863,16 +2607,10 @@ impl AppInputDelivery<'_> {
             return;
         };
         let root = self.app_root.active_input_root_node();
-        self.event_router.route_host_choice(
-            self.widget_tree, root, state, reply, self.text_engine,
-            Some(self.transition_layer.animation_context()),
-        );
+        self.event_router
+            .route_host_choice(self.widget_tree, root, state, reply, self.text_engine, Some(self.transition_layer.animation_context()));
         let pending_focus = self.event_router.geometry_pending_focus_reveal();
-        geometry_effect_checkpoint(
-            self.widget_tree, self.event_router, state,
-            Some((self.active_layout_transitions, self.transition_layer)),
-            pending_focus,
-        );
+        geometry_effect_checkpoint(self.widget_tree, self.event_router, state, Some((self.active_layout_transitions, self.transition_layer)), pending_focus);
     }
 }
 
@@ -2903,10 +2641,7 @@ impl AppInputDelivery<'_> {
         default_cursor_event: &mut bool,
     ) -> AppInputDrain {
         loop {
-            if geometry_pending
-                || self.browser.geometry_pending
-                || self.app_root.context.ui_scale.pending().is_some()
-            {
+            if geometry_pending || self.browser.geometry_pending || self.app_root.context.ui_scale.pending().is_some() {
                 return AppInputDrain::GeometryPending;
             }
             self.input_fusion.flush_with_gesture_sessions(fused);
@@ -2919,22 +2654,14 @@ impl AppInputDelivery<'_> {
             }
             // A canvas paste keeps the ordinary frame intake. A proxy paste
             // also waits for earlier browser reports, including its shortcut.
-            if self.browser.pending_paste.is_some()
-                && !AppBrowserEditor::proxy_paste_pending(deferred)
-            {
+            if self.browser.pending_paste.is_some() && !AppBrowserEditor::proxy_paste_pending(deferred) {
                 self.settle_browser_paste();
                 if self.widget_tree.has_pending_widget_availability() {
                     return AppInputDrain::AvailabilityPending;
                 }
             }
             if matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
-                fuse_deferred_raw_prefix(
-                    deferred,
-                    fused,
-                    self.input_fusion,
-                    self.widget_tree,
-                    self.interaction_domains,
-                );
+                fuse_deferred_raw_prefix(deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains);
                 continue;
             }
             match deferred.pop_front() {
@@ -2946,11 +2673,7 @@ impl AppInputDelivery<'_> {
                 Some(DeferredAppInput::Raw(_)) => unreachable!("the raw prefix was just drained"),
                 None => {
                     self.refresh_browser_projection();
-                    return if self.browser.geometry_pending {
-                        AppInputDrain::GeometryPending
-                    } else {
-                        AppInputDrain::Drained
-                    };
+                    return if self.browser.geometry_pending { AppInputDrain::GeometryPending } else { AppInputDrain::Drained };
                 }
             }
         }
@@ -2979,25 +2702,14 @@ impl AppInputDelivery<'_> {
         }
     }
 
-    fn current_browser_projection(
-        &self,
-    ) -> Option<(
-        NodeId,
-        crate::core::event_router::browser_text::BrowserTextProjection,
-    )> {
+    fn current_browser_projection(&self) -> Option<(NodeId, crate::core::event_router::browser_text::BrowserTextProjection)> {
         let session = self.browser.session.as_ref()?;
         let root = self.app_root.browser_paste_root()?;
-        let projection =
-            session
-                .target
-                .current_projection(self.widget_tree, self.interaction_domains, root)?;
+        let projection = session.target.current_projection(self.widget_tree, self.interaction_domains, root)?;
         Some((root, projection))
     }
 
-    fn publish_browser_projection(
-        &mut self,
-        projection: crate::core::event_router::browser_text::BrowserTextProjection,
-    ) {
+    fn publish_browser_projection(&mut self, projection: crate::core::event_router::browser_text::BrowserTextProjection) {
         if let Some(session) = self.browser.session.as_mut() {
             #[cfg(target_arch = "wasm32")]
             if let Some(text) = self.browser_text {
@@ -3026,34 +2738,17 @@ impl AppInputDelivery<'_> {
         );
     }
 
-    fn apply_browser_report(
-        &mut self,
-        source: BrowserTextSource,
-        report: BrowserTextReport,
-        fused: &mut Vec<SessionQualifiedInput>,
-    ) {
-        if !self
-            .browser
-            .session
-            .as_ref()
-            .is_some_and(|session| session.owns_source(&source))
-        {
+    fn apply_browser_report(&mut self, source: BrowserTextSource, report: BrowserTextReport, fused: &mut Vec<SessionQualifiedInput>) {
+        if !self.browser.session.as_ref().is_some_and(|session| session.owns_source(&source)) {
             return;
         }
         let Some((root, current)) = self.current_browser_projection() else {
             self.retire_browser_session();
             return;
         };
-        let session = self
-            .browser
-            .session
-            .as_mut()
-            .expect("qualified editor lease");
+        let session = self.browser.session.as_mut().expect("qualified editor lease");
         match report {
-            BrowserTextReport::Key {
-                mut key,
-                shortcut_text,
-            } => {
+            BrowserTextReport::Key { mut key, shortcut_text } => {
                 use crate::core::event::{KeyCode, KeyState, KeyboardKeyReservation};
                 if let RawInputEvent::Key {
                     key_code,
@@ -3064,14 +2759,8 @@ impl AppInputDelivery<'_> {
                     ..
                 } = &mut key
                 {
-                    *reservation = KeyboardKeyReservation::from_observed_key(
-                        *key_code,
-                        *modifiers,
-                        *state == KeyState::Down,
-                        *repeat,
-                    );
-                    self.browser.restore_canvas_focus |=
-                        matches!(key_code, KeyCode::Escape | KeyCode::Tab);
+                    *reservation = KeyboardKeyReservation::from_observed_key(*key_code, *modifiers, *state == KeyState::Down, *repeat);
+                    self.browser.restore_canvas_focus |= matches!(key_code, KeyCode::Escape | KeyCode::Tab);
                 }
                 let state = self.interaction_domains.primary_state_mut();
                 let gate = EventRouter::relative_ingress_gate(state);
@@ -3091,8 +2780,7 @@ impl AppInputDelivery<'_> {
             BrowserTextReport::Viewport(visible_size) => {
                 self.browser.geometry_pending |= self.browser.visible_size != visible_size;
                 self.browser.visible_size = visible_size;
-                self.event_router
-                    .request_browser_caret_reveal(&session.target);
+                self.event_router.request_browser_caret_reveal(&session.target);
             }
             BrowserTextReport::Blur => {
                 if current.composing {
@@ -3108,17 +2796,14 @@ impl AppInputDelivery<'_> {
                 }
                 let state = self.interaction_domains.primary_state_mut();
                 state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                self.event_router
-                    .notify_capture_leave(self.widget_tree, state, self.text_engine);
+                self.event_router.notify_capture_leave(self.widget_tree, state, self.text_engine);
                 self.retire_browser_session();
             }
             edit => {
                 let source_is_current = source.matches_projection(&current);
                 session.projection = current;
                 let action = match edit {
-                    BrowserTextReport::Commit(_) if !source_is_current => {
-                        session.end_composition(String::new())
-                    }
+                    BrowserTextReport::Commit(_) if !source_is_current => session.end_composition(String::new()),
                     _ if !source_is_current => None,
                     BrowserTextReport::BeforeInput => {
                         session.before_input();
@@ -3132,9 +2817,7 @@ impl AppInputDelivery<'_> {
                     } => session.after_input(&value, &kind, composing, selection),
                     BrowserTextReport::PreEdit(value) => Some(session.update_composition(value)),
                     BrowserTextReport::Commit(value) => session.end_composition(value),
-                    BrowserTextReport::Select(anchor, head) => {
-                        session.projection.select(anchor, head)
-                    }
+                    BrowserTextReport::Select(anchor, head) => session.projection.select(anchor, head),
                     _ => unreachable!("non-edit reports were already handled"),
                 };
                 if let Some(action) = action
@@ -3155,18 +2838,9 @@ impl AppInputDelivery<'_> {
     }
 }
 
-fn observe_raw_geometry_allocation(
-    tree: &mut WidgetTree,
-    root: NodeId,
-    raw: &RawInputEvent,
-    scale: f32,
-) {
+fn observe_raw_geometry_allocation(tree: &mut WidgetTree, root: NodeId, raw: &RawInputEvent, scale: f32) {
     if let RawInputEvent::Resize { width, height, .. } = raw {
-        tree.observe_geometry_allocation(
-            root,
-            Constraints::loose(Size::new(*width, *height)),
-            scale,
-        );
+        tree.observe_geometry_allocation(root, Constraints::loose(Size::new(*width, *height)), scale);
     }
     if let RawInputEvent::ScaleFactorChanged { scale_factor, .. } = raw {
         tree.observe_geometry_scale(root, *scale_factor);
@@ -3179,30 +2853,12 @@ impl Drop for SessionInputDelivery<'_> {
     }
 }
 
-fn touch_contact_identity(
-    event: &FusedInputEvent,
-) -> Option<(WindowId, crate::core::event::PointerId)> {
+fn touch_contact_identity(event: &FusedInputEvent) -> Option<(WindowId, crate::core::event::PointerId)> {
     match event {
-        FusedInputEvent::TouchDown {
-            window_id,
-            pointer_id,
-            ..
-        }
-        | FusedInputEvent::TouchMove {
-            window_id,
-            pointer_id,
-            ..
-        }
-        | FusedInputEvent::TouchUp {
-            window_id,
-            pointer_id,
-            ..
-        }
-        | FusedInputEvent::TouchCancel {
-            window_id,
-            pointer_id,
-            ..
-        } => Some((*window_id, *pointer_id)),
+        FusedInputEvent::TouchDown { window_id, pointer_id, .. }
+        | FusedInputEvent::TouchMove { window_id, pointer_id, .. }
+        | FusedInputEvent::TouchUp { window_id, pointer_id, .. }
+        | FusedInputEvent::TouchCancel { window_id, pointer_id, .. } => Some((*window_id, *pointer_id)),
         _ => None,
     }
 }
@@ -3235,28 +2891,21 @@ fn cancel_window_touch_input(
             .gesture_registry
             .active_pointers()
             .into_iter()
-            .filter(|pointer| {
-                state.gesture_registry.session_pointer_type(*pointer)
-                    == Some(crate::core::event::PointerType::Touch)
-            }),
+            .filter(|pointer| state.gesture_registry.session_pointer_type(*pointer) == Some(crate::core::event::PointerType::Touch)),
     );
     pointers.sort_unstable_by_key(|pointer| pointer.0);
     pointers.dedup();
     for pointer in pointers {
-        router.cancel_pointer_session_with_tree(
-            tree,
-            pointer,
-            crate::core::event::CancellationReason::SystemCancel,
-            state,
-        );
+        router.cancel_pointer_session_with_tree(tree, pointer, crate::core::event::CancellationReason::SystemCancel, state);
     }
-    deferred.retain(|input| !matches!(
-        input,
-        DeferredAppInput::Raw(RawInputEvent::Touch { window_id: window, .. })
-            if *window == window_id
-    ));
-    app.modal_dismiss_touch_sequences
-        .retain(|(window, _)| *window != window_id);
+    deferred.retain(|input| {
+        !matches!(
+            input,
+            DeferredAppInput::Raw(RawInputEvent::Touch { window_id: window, .. })
+                if *window == window_id
+        )
+    });
+    app.modal_dismiss_touch_sequences.retain(|(window, _)| *window != window_id);
 }
 
 fn prepare_session_input_for_app(
@@ -3282,29 +2931,17 @@ pub(crate) fn dispatch_session_input_to_app_root(
     input: &crate::core::event::SessionQualifiedInput,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> bool {
-    dispatch_session_input_to_app_root_with_reserved_action(
-        app,
-        tree,
-        router,
-        state,
-        input,
-        text_engine,
-        None,
-    )
+    dispatch_session_input_to_app_root_with_reserved_action(app, tree, router, state, input, text_engine, None)
 }
 
 struct SessionAppInputDispatch {
-    handled: bool,
+    handled:      bool,
     captured_key: crate::core::event_router::CapturedAppKeyOutcome,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl SessionAppInputDispatch {
-    fn blocks_browser_paste(
-        &self,
-        input: &crate::core::event::SessionQualifiedInput,
-        state: &crate::core::event::InteractionDomainState,
-    ) -> bool {
+    fn blocks_browser_paste(&self, input: &crate::core::event::SessionQualifiedInput, state: &crate::core::event::InteractionDomainState) -> bool {
         use crate::core::event_router::CapturedAppKeyOutcome;
         if input.registered_global_shortcut().is_some() {
             return true;
@@ -3355,18 +2992,7 @@ fn dispatch_session_input_to_app_root_with_reserved_action(
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
     reserved_action: Option<&mut dyn FnMut(crate::core::event::KeyboardKeyReservation)>,
 ) -> bool {
-    dispatch_session_input_to_app_root_with_captured_routing(
-        app,
-        tree,
-        router,
-        state,
-        input,
-        text_engine,
-        reserved_action,
-        None,
-        None,
-    )
-    .handled
+    dispatch_session_input_to_app_root_with_captured_routing(app, tree, router, state, input, text_engine, reserved_action, None, None).handled
 }
 
 fn dispatch_session_input_to_app_root_with_captured_routing(
@@ -3388,25 +3014,14 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             app.modal_dismiss_touch_sequences.remove(&identity);
         }
         let input_root = app.active_input_root_node();
-        router.route_session_input_event(
-            tree,
-            input.clone(),
-            Some(input_root),
-            text_engine,
-            None,
-            state,
-            &mut app.context.registry.binding_registry,
-        );
+        router.route_session_input_event(tree, input.clone(), Some(input_root), text_engine, None, state, &mut app.context.registry.binding_registry);
         return true.into();
     }
-    if matches!(
-        input.event(),
-        FusedInputEvent::TouchMove { .. } | FusedInputEvent::TouchUp { .. }
-    ) && state.touch_scroll_source().is_some_and(|source| {
-        input
-            .touch_motion()
-            .is_some_and(|motion| motion.press == source.press)
-    }) {
+    if matches!(input.event(), FusedInputEvent::TouchMove { .. } | FusedInputEvent::TouchUp { .. })
+        && state
+            .touch_scroll_source()
+            .is_some_and(|source| input.touch_motion().is_some_and(|motion| motion.press == source.press))
+    {
         // HAL-396: subsequent samples and final Up belong to the qualified
         // capture. The ordinary router still checks the current input root.
         return false.into();
@@ -3417,14 +3032,11 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             return true.into();
         }
     }
-    use crate::core::event::{
-        KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason, KeyboardKeyReservation,
-    };
+    use crate::core::event::{KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason, KeyboardKeyReservation};
     let physical_owner = EventRouter::physical_keyboard_capture_owner(tree, state);
     if let Some(key) = input.event().key_event() {
         let reservation = match input.event() {
-            FusedInputEvent::KeyDown { reservation, .. }
-            | FusedInputEvent::KeyUp { reservation, .. } => *reservation,
+            FusedInputEvent::KeyDown { reservation, .. } | FusedInputEvent::KeyUp { reservation, .. } => *reservation,
             _ => None,
         };
         if let Some(reservation) = reservation {
@@ -3440,7 +3052,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                     state,
                     KeyboardCaptureInterruption {
                         reason: KeyboardCaptureInterruptionReason::Reserved(reservation),
-                        key: Some(key),
+                        key:    Some(key),
                     },
                     text_engine,
                 );
@@ -3463,7 +3075,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                     state,
                     KeyboardCaptureInterruption {
                         reason: KeyboardCaptureInterruptionReason::Escape,
-                        key: Some(key),
+                        key:    Some(key),
                     },
                     text_engine,
                 );
@@ -3483,7 +3095,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 state,
                 KeyboardCaptureInterruption {
                     reason: KeyboardCaptureInterruptionReason::AppConsumed,
-                    key: Some(key),
+                    key:    Some(key),
                 },
                 text_engine,
             );
@@ -3497,8 +3109,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 }
             }
         }
-    } else if physical_owner.is_some() && matches!(input.event(), FusedInputEvent::TextInput { .. })
-    {
+    } else if physical_owner.is_some() && matches!(input.event(), FusedInputEvent::TextInput { .. }) {
         return false.into();
     }
     if matches!(
@@ -3508,14 +3119,10 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             ..
         }
     ) {
-        let active_capture = state.keyboard_mode
-            == crate::core::event::KeyboardAuthorityMode::Capture
-            && app.active_modal_input_root_node().is_none_or(|modal_root| {
-                state
-                    .focus_manager
-                    .focused()
-                    .is_some_and(|owner| tree.is_descendant_of_node(owner, modal_root))
-            });
+        let active_capture = state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
+            && app
+                .active_modal_input_root_node()
+                .is_none_or(|modal_root| state.focus_manager.focused().is_some_and(|owner| tree.is_descendant_of_node(owner, modal_root)));
         let action = if active_capture {
             Some(crate::runtime::actions::ActionId::RELEASE_CAPTURE)
         } else if app.overlay_root.is_empty() {
@@ -3523,23 +3130,11 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         } else {
             None
         };
-        let structural = action.is_some_and(|action| {
-            router.handle_engine_action(
-                tree,
-                action,
-                Some(app.active_input_root_node()),
-                state,
-                text_engine,
-                None,
-            )
-        });
+        let structural = action.is_some_and(|action| router.handle_engine_action(tree, action, Some(app.active_input_root_node()), state, text_engine, None));
         let focused_dismissed = !structural
             && app.modals.is_empty()
             && app.overlay_root.is_empty()
-            && router.settle_focused_residual_escape(
-                tree, input, app.active_input_root_node(), state, text_engine,
-                animation, relative_facts,
-            );
+            && router.settle_focused_residual_escape(tree, input, app.active_input_root_node(), state, text_engine, animation, relative_facts);
         if !structural && !focused_dismissed {
             app.handle_fused_input_modal_first(input.event(), tree);
         }
@@ -3558,9 +3153,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
     // their original precedence. Only this exact normal target is deferred.
     if app.modals.is_empty() && app.overlay_root.is_empty() {
         let root = app.active_input_root_node();
-        if let Some(target) =
-            crate::core::event_router::CapturedAppKeyTarget::qualify(tree, state, input, root)
-        {
+        if let Some(target) = crate::core::event_router::CapturedAppKeyTarget::qualify(tree, state, input, root) {
             let outcome = router.route_session_input_event_for_app(
                 tree,
                 input.clone(),
@@ -3572,18 +3165,10 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 &target,
                 relative_facts,
             );
-            finish_captured_app_key(
-                app,
-                tree,
-                router,
-                state,
-                input,
-                &target,
-                outcome,
-            );
+            finish_captured_app_key(app, tree, router, state, input, &target, outcome);
             // Both-decline and stale qualification drop here, never replay.
             return SessionAppInputDispatch {
-                handled: true,
+                handled:      true,
                 captured_key: outcome,
             };
         }
@@ -3642,15 +3227,13 @@ pub(crate) fn settle_ui_scale_for_frame(
     let requested = pending.unwrap_or_else(|| context.ui_scale.admitted());
     let mut prepared = Vec::with_capacity(targets.len());
     for &(surface, density, (width, height)) in targets {
-        let metrics = crate::utils::coords::effective_scale_factor(density, requested.get())
-            .and_then(|scale| {
-                if width == 0 || height == 0 {
-                    Ok((scale, RectF::new(0.0, 0.0, 0.0, 0.0)))
-                } else {
-                    crate::utils::coords::checked_logical_viewport(width, height, scale)
-                        .map(|viewport| (scale, viewport))
-                }
-            });
+        let metrics = crate::utils::coords::effective_scale_factor(density, requested.get()).and_then(|scale| {
+            if width == 0 || height == 0 {
+                Ok((scale, RectF::new(0.0, 0.0, 0.0, 0.0)))
+            } else {
+                crate::utils::coords::checked_logical_viewport(width, height, scale).map(|viewport| (scale, viewport))
+            }
+        });
         let Ok((scale, viewport)) = metrics else {
             let reason = UiScaleRejection::InvalidTargetMetrics { surface };
             if pending.is_none() {
@@ -3662,12 +3245,7 @@ pub(crate) fn settle_ui_scale_for_frame(
         prepared.push((surface, scale, viewport));
     }
     // The caller has routed the complete old normalized batch and Screen actions.
-    router.cancel_active_relative_with_tree(
-        tree,
-        state,
-        RelativePointerCancellationReason::NormalizationChanged,
-        None,
-    );
+    router.cancel_active_relative_with_tree(tree, state, RelativePointerCancellationReason::NormalizationChanged, None);
     fusion.discard_pending_relative_pointer();
     if let Some((_, scale, viewport)) = prepared.first() {
         let constraints = Constraints::loose(Size::new(viewport.width, viewport.height));
@@ -3676,10 +3254,7 @@ pub(crate) fn settle_ui_scale_for_frame(
         if *scale != current_shaping_scale {
             // Layout's root and child caches can both still have equal constraints.
             tree.mark_subtree_dirty(root);
-        } else if tree
-            .node(root)
-            .is_some_and(|node| node.last_constraints != Some(constraints))
-        {
+        } else if tree.node(root).is_some_and(|node| node.last_constraints != Some(constraints)) {
             tree.mark_layout_dirty(root);
         }
     }
@@ -3704,11 +3279,7 @@ fn geometry_effect_checkpoint(
         for (id, _) in &watch.path {
             if let Some(node) = tree.node(*id) {
                 if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    if scroll.has_geometry_scroll_effect()
-                        || tree
-                            .node(scroll.content())
-                            .is_some_and(|content| content.widget.has_requested_scroll())
-                    {
+                    if scroll.has_geometry_scroll_effect() || tree.node(scroll.content()).is_some_and(|content| content.widget.has_requested_scroll()) {
                         effects.insert(*id);
                     }
                 }
@@ -3730,24 +3301,14 @@ fn geometry_effect_checkpoint(
         while let Some(id) = current {
             let Some(node) = tree.node(id) else { break };
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                let in_drag = node.widget.scroll_container().is_some_and(|container| {
-                    container.input_mode() == crate::core::scroll_container::ScrollInputMode::Drag
-                });
+                let in_drag = node
+                    .widget
+                    .scroll_container()
+                    .is_some_and(|container| container.input_mode() == crate::core::scroll_container::ScrollInputMode::Drag);
                 if !in_drag && !scroll.is_anchor_dirty() {
-                    if let (Some(rect), Some(origin)) = (
-                        tree.get_absolute_paint_rect(focus),
-                        tree.get_absolute_paint_rect(id),
-                    ) {
-                        let relative = RectF::new(
-                            rect.x - origin.x,
-                            rect.y - origin.y,
-                            rect.width,
-                            rect.height,
-                        );
-                        if scroll.reveal_would_change_geometry(
-                            relative,
-                            crate::core::event::ScrollAlign::Nearest,
-                        ) {
+                    if let (Some(rect), Some(origin)) = (tree.get_absolute_paint_rect(focus), tree.get_absolute_paint_rect(id)) {
+                        let relative = RectF::new(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height);
+                        if scroll.reveal_would_change_geometry(relative, crate::core::event::ScrollAlign::Nearest) {
                             effects.insert(id);
                         }
                     }
@@ -3954,8 +3515,17 @@ fn build_canonical_scene_reusing(
         flat_viewport3d,
     );
     finish_canonical_scene(
-        continuation, widget_tree, theme, renderer, icon_registry, transition_layer,
-        tooltip_triggers, tooltip_render, recycled_scene, retained_cache, pre_paint,
+        continuation,
+        widget_tree,
+        theme,
+        renderer,
+        icon_registry,
+        transition_layer,
+        tooltip_triggers,
+        tooltip_render,
+        recycled_scene,
+        retained_cache,
+        pre_paint,
     )
 }
 
@@ -3983,19 +3553,16 @@ fn finish_canonical_scene(
                 retained_cache.cancel_obsolete_sdf_composition(widget_tree, &eligible);
                 prepare_resources(renderer, widget_tree, retained_cache);
                 if let Some(staging) = retained_cache.sdf_material_staging.as_mut() {
-                    staging
-                        .admit_active_size_replacements_before_paint(renderer, &current, &eligible);
-                    if current.iter().any(|input| {
-                        staging.active_size_replacement_pending(renderer, input, &eligible)
-                    }) {
+                    staging.admit_active_size_replacements_before_paint(renderer, &current, &eligible);
+                    if current.iter().any(|input| staging.active_size_replacement_pending(renderer, input, &eligible)) {
                         return SceneBuildOutcome {
-                            scene: None,
-                            visual_changed: false,
+                            scene:            None,
+                            visual_changed:   false,
                             // Resource readiness is not deferred geometry. The
                             // App host separately schedules current role work.
                             needs_next_frame: false,
                             material_pending: true,
-                            plot_evidence: continuation.plot_evidence,
+                            plot_evidence:    continuation.plot_evidence,
                         };
                     }
                 }
@@ -4048,49 +3615,34 @@ fn prepare_scene_paint(
 ) -> SceneBuildContinuation {
     if widget_tree.has_pending_widget_availability() {
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
-            scene: None,
-            visual_changed: false,
+            scene:            None,
+            visual_changed:   false,
             needs_next_frame: true,
             material_pending: false,
-            plot_evidence: Vec::new(),
+            plot_evidence:    Vec::new(),
         });
     }
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
     if let Some(access) = gesture_source.as_mut() {
         if let Some(state) = access.domains.resolve_window_mut(access.window) {
-            geometry_effect_checkpoint(
-                widget_tree,
-                access.router,
-                state,
-                Some((&*active_layout_transitions, &*transition_layer)),
-                pending_focus_reveal,
-            );
+            geometry_effect_checkpoint(widget_tree, access.router, state, Some((&*active_layout_transitions, &*transition_layer)), pending_focus_reveal);
         }
     } else {
-        assert!(
-            widget_tree.geometry_protected_owners.is_empty(),
-            "INV-ABSOLUTE-GEOMETRY-QUALIFIED-SCENE-HOST"
-        );
+        assert!(widget_tree.geometry_protected_owners.is_empty(), "INV-ABSOLUTE-GEOMETRY-QUALIFIED-SCENE-HOST");
     }
     if widget_tree.has_pending_widget_availability() {
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
-            scene: None,
-            visual_changed: false,
+            scene:            None,
+            visual_changed:   false,
             needs_next_frame: true,
             material_pending: false,
-            plot_evidence: Vec::new(),
+            plot_evidence:    Vec::new(),
         });
     }
     let mut appearance = gesture_source
         .as_ref()
-        .and_then(|access| {
-            FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree)
-        })
-        .or_else(|| {
-            appearance_source.and_then(|(domains, window)| {
-                FrameworkAppearanceSnapshot::capture(domains, window, widget_tree)
-            })
-        });
+        .and_then(|access| FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree))
+        .or_else(|| appearance_source.and_then(|(domains, window)| FrameworkAppearanceSnapshot::capture(domains, window, widget_tree)));
     let mut any_pointer_captured = any_pointer_captured;
     publish_framework_appearance(widget_tree, retained_cache, appearance.as_ref());
     let (focused_widget, keyboard_mode) = match (appearance_source, appearance.as_ref()) {
@@ -4164,13 +3716,7 @@ fn prepare_scene_paint(
         );
         if let Some(access) = gesture_source.as_mut() {
             if let Some(state) = access.domains.resolve_window_mut(access.window) {
-                geometry_effect_checkpoint(
-                    widget_tree,
-                    access.router,
-                    state,
-                    Some((&*active_layout_transitions, &*transition_layer)),
-                    pending_focus_reveal,
-                );
+                geometry_effect_checkpoint(widget_tree, access.router, state, Some((&*active_layout_transitions, &*transition_layer)), pending_focus_reveal);
                 let gate = EventRouter::relative_ingress_gate(state);
                 access.fusion.reconcile_relative_ingress(gate.as_ref());
                 any_pointer_captured = state.pointer_capture_manager.is_any_captured();
@@ -4182,25 +3728,19 @@ fn prepare_scene_paint(
                 }
                 retained_cache.presentation = presentation;
                 return SceneBuildContinuation::Deferred(SceneBuildOutcome {
-                    scene: None,
-                    visual_changed: false,
+                    scene:            None,
+                    visual_changed:   false,
                     needs_next_frame: true,
                     material_pending: false,
-                    plot_evidence: Vec::new(),
+                    plot_evidence:    Vec::new(),
                 });
             }
-            appearance =
-                FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree);
+            appearance = FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree);
             for owner in access.router.take_geometry_capture_changes(widget_tree) {
-                if let (Some(snapshot), Some(node_id)) = (
-                    appearance.as_ref(),
-                    widget_tree.find_node_by_widget_id(owner),
-                ) {
+                if let (Some(snapshot), Some(node_id)) = (appearance.as_ref(), widget_tree.find_node_by_widget_id(owner)) {
                     if let Some(node) = widget_tree.node_mut(node_id) {
                         if node.widget.absolute_drag_geometry_dependency().is_some() {
-                            node.widget.settle_absolute_drag_geometry_appearance(
-                                snapshot.for_owner(owner),
-                            );
+                            node.widget.settle_absolute_drag_geometry_appearance(snapshot.for_owner(owner));
                         }
                     }
                     widget_tree.mark_paint_dirty(node_id);
@@ -4209,35 +3749,24 @@ fn prepare_scene_paint(
             publish_framework_appearance(widget_tree, retained_cache, appearance.as_ref());
         }
         if let Some(runtime) = &mut presentation {
-            let window_active = widget_tree
-                .presentation_inbox
-                .as_ref()
-                .is_some_and(|inbox| {
-                    appearance.as_ref().is_some_and(|snapshot| {
-                        let facts = snapshot.for_owner(inbox.configuration.owner);
-                        facts.window_active && facts.interaction_domain_active
-                    })
-                });
+            let window_active = widget_tree.presentation_inbox.as_ref().is_some_and(|inbox| {
+                appearance.as_ref().is_some_and(|snapshot| {
+                    let facts = snapshot.for_owner(inbox.configuration.owner);
+                    facts.window_active && facts.interaction_domain_active
+                })
+            });
             runtime.update(
                 widget_tree,
                 transition_layer,
                 active_layout_transitions,
                 frame_time_ms,
-                !any_pointer_captured
-                    && window_active
-                    && !widget_tree.has_blocking_overlay_hit_region(),
+                !any_pointer_captured && window_active && !widget_tree.has_blocking_overlay_hit_region(),
             );
         }
     }
     let active_drag = gesture_source
         .as_ref()
-        .and_then(|access| {
-            access
-                .domains
-                .state(access.domains.domain_for_window(access.window)?)?
-                .drag_drop
-                .session()
-        })
+        .and_then(|access| access.domains.state(access.domains.domain_for_window(access.window)?)?.drag_drop.session())
         .or(active_drag)
         .map(RetainedDragState::capture);
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
@@ -4286,12 +3815,10 @@ fn prepare_scene_paint(
     // 5. Post-layout scroll→List sync (SPEC-HAL-134)
     let post_layout_scroll_sync = post_layout_sync_scroll_to_lists(widget_tree);
     if let Some(access) = gesture_source.as_ref() {
-        if let Some(state) = access.domains.state(
-            access
-                .domains
-                .domain_for_window(access.window)
-                .expect("registered geometry scene window"),
-        ) {
+        if let Some(state) = access
+            .domains
+            .state(access.domains.domain_for_window(access.window).expect("registered geometry scene window"))
+        {
             for (_, _, watch) in state.gesture_registry.geometry_watches() {
                 assert!(
                     widget_tree.absolute_drag_geometry_is_current(&watch),
@@ -4318,23 +3845,33 @@ fn prepare_scene_paint(
         }
         retained_cache.presentation = presentation;
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
-            scene: None,
-            visual_changed: false,
+            scene:            None,
+            visual_changed:   false,
             needs_next_frame: true,
             material_pending: false,
-            plot_evidence: Vec::new(),
+            plot_evidence:    Vec::new(),
         });
     }
 
-    let interpolated_rects = prepare_layout_transition_projection(
-        widget_tree, root, active_layout_transitions, transition_layer,
-        any_pointer_captured, presentation.as_deref(),
-    );
+    let interpolated_rects =
+        prepare_layout_transition_projection(widget_tree, root, active_layout_transitions, transition_layer, any_pointer_captured, presentation.as_deref());
     retained_cache.presentation = presentation;
     finish_scene_preparation(
-        widget_tree, root, theme, text_engine, frame_time_ms, scale_factor,
-        custom_render_target, custom_render_presentation_bindings, retained_cache,
-        appearance, focused_widget, keyboard_mode, active_drag, interpolated_rects, force_scene,
+        widget_tree,
+        root,
+        theme,
+        text_engine,
+        frame_time_ms,
+        scale_factor,
+        custom_render_target,
+        custom_render_presentation_bindings,
+        retained_cache,
+        appearance,
+        focused_widget,
+        keyboard_mode,
+        active_drag,
+        interpolated_rects,
+        force_scene,
     )
 }
 
@@ -4347,8 +3884,7 @@ fn prepare_layout_transition_projection(
     any_pointer_captured: bool,
     presentation: Option<&PresentationRuntime>,
 ) -> InterpolatedVisualRects {
-    prepare_layout_transition_projection_scoped(widget_tree, root, active_layout_transitions,
-        transition_layer, any_pointer_captured, presentation, &[], None)
+    prepare_layout_transition_projection_scoped(widget_tree, root, active_layout_transitions, transition_layer, any_pointer_captured, presentation, &[], None)
 }
 
 fn prepare_layout_transition_projection_scoped(
@@ -4363,7 +3899,9 @@ fn prepare_layout_transition_projection_scoped(
 ) -> InterpolatedVisualRects {
     let completed = if let Some(roots) = admitted_roots {
         widget_tree.complete_layout_transition_allocations(root, roots)
-    } else { widget_tree.complete_layout_transition_layout(root) };
+    } else {
+        widget_tree.complete_layout_transition_layout(root)
+    };
     if !completed {
         tracing::debug!("HAL078 final layout could not authenticate complete geometry history");
     }
@@ -4400,20 +3938,10 @@ fn prepare_layout_transition_projection_scoped(
 
         // Unified resolver: authorization → CONFLICT-1 → Stage 1 (hierarchy) → Stage 2 (spatial)
         #[cfg(debug_assertions)]
-        let resolved_candidates = resolve_layout_transition_candidates(
-            layout_transition_candidates,
-            &auth_ctx,
-            widget_tree,
-            &conflict_flags,
-            current_layout_epoch(),
-        );
+        let resolved_candidates =
+            resolve_layout_transition_candidates(layout_transition_candidates, &auth_ctx, widget_tree, &conflict_flags, current_layout_epoch());
         #[cfg(not(debug_assertions))]
-        let resolved_candidates = resolve_layout_transition_candidates(
-            layout_transition_candidates,
-            &auth_ctx,
-            widget_tree,
-            &conflict_flags,
-        );
+        let resolved_candidates = resolve_layout_transition_candidates(layout_transition_candidates, &auth_ctx, widget_tree, &conflict_flags);
 
         // FIX 3: Reflow safety gate - filter out candidates whose widgets have dirty_layout
         // SPEC-HAL-145/146: If a widget participated in reflow, don't bind transition.
@@ -4422,9 +3950,7 @@ fn prepare_layout_transition_projection_scoped(
             .candidates()
             .iter()
             .filter(|c| {
-                if presentation
-                    .is_some_and(|runtime| runtime.claimed.contains(&c.id))
-                {
+                if presentation.is_some_and(|runtime| runtime.claimed.contains(&c.id)) {
                     return false;
                 }
                 if let Some(node_id) = widget_tree.find_by_id(c.id) {
@@ -4442,9 +3968,7 @@ fn prepare_layout_transition_projection_scoped(
             .collect();
 
         // Bind candidates to TransitionLayer (creates real animations)
-        if let Err(error) =
-            active_layout_transitions.bind_candidates_mounted(&safe_candidates, transition_layer, widget_tree)
-        {
+        if let Err(error) = active_layout_transitions.bind_candidates_mounted(&safe_candidates, transition_layer, widget_tree) {
             tracing::error!(
                 %error,
                 "layout transition admission rejected; authoritative layout remains active"
@@ -4468,9 +3992,7 @@ fn prepare_layout_transition_projection_scoped(
     // =========================================================================
     {
         let _transition_authority = TransitionAuthorityGuard::enter();
-        compute_current_layout_interpolated_visual_rects(
-            active_layout_transitions, transition_layer.timeline(), widget_tree,
-        )
+        compute_current_layout_interpolated_visual_rects(active_layout_transitions, transition_layer.timeline(), widget_tree)
         // TransitionAuthorityGuard drops here - before paint begins
     }
 }
@@ -4499,10 +4021,7 @@ fn finish_scene_preparation(
     let custom_render_outcome = custom_render_target
         .map_or_else(
             || Ok(Default::default()),
-            |target| {
-                widget_tree
-                    .prepare_custom_render_participants_in_root(Some(root), target, custom_render_presentation_bindings)
-            },
+            |target| widget_tree.prepare_custom_render_participants_in_root(Some(root), target, custom_render_presentation_bindings),
         )
         .unwrap_or_else(|error| panic!("SPEC-HAL-266A: custom render preparation failed: {error}"));
     SceneBuildContinuation::Paint(ScenePaintContinuation {
@@ -4552,16 +4071,8 @@ fn resume_scene_paint(
         plot_evidence,
         force_scene,
     } = continuation;
-    assert_eq!(
-        widget_tree.snapshot_tree_lifetime(),
-        tree_lifetime,
-        "scene continuation changed tree"
-    );
-    assert_eq!(
-        widget_tree.node(root).map(|node| node.id),
-        root_owner,
-        "scene continuation changed root"
-    );
+    assert_eq!(widget_tree.snapshot_tree_lifetime(), tree_lifetime, "scene continuation changed tree");
+    assert_eq!(widget_tree.node(root).map(|node| node.id), root_owner, "scene continuation changed root");
     if plot_evidence.iter().any(|plot| plot.pending_surface().is_some()) {
         return SceneBuildOutcome {
             scene: None,
@@ -4594,9 +4105,7 @@ fn resume_scene_paint(
             focused_widget,
             keyboard_mode,
             appearance.as_ref(),
-            force_scene
-                || front_publication_changed
-                || presentation.as_ref().is_some_and(|runtime| runtime.changed),
+            force_scene || front_publication_changed || presentation.as_ref().is_some_and(|runtime| runtime.changed),
             recycled_scene,
             retained_cache,
             presentation.as_deref_mut(),
@@ -4617,9 +4126,7 @@ fn resume_scene_paint(
 
     SceneBuildOutcome {
         scene: paint_outcome.scene,
-        visual_changed: paint_outcome.visual_changed
-            || front_publication_changed
-            || presentation_changed,
+        visual_changed: paint_outcome.visual_changed || front_publication_changed || presentation_changed,
         needs_next_frame: false,
         material_pending: false,
         plot_evidence,
@@ -4631,13 +4138,13 @@ pub(crate) use crate::core::widget_availability::apply_pending_widget_availabili
 
 #[cfg(test)]
 pub(crate) struct RetainedSceneTestHarness {
-    cache: RetainedSceneCache,
-    recycled_scene: Option<RecycledSceneStorage>,
-    transition_layer: TransitionLayer,
-    active_layout_transitions: ActiveLayoutTransitions,
+    cache:                               RetainedSceneCache,
+    recycled_scene:                      Option<RecycledSceneStorage>,
+    transition_layer:                    TransitionLayer,
+    active_layout_transitions:           ActiveLayoutTransitions,
     custom_render_presentation_bindings: CustomRenderPresentationBindings,
-    frame_time_ms: u64,
-    scale_factor: f32,
+    frame_time_ms:                       u64,
+    scale_factor:                        f32,
 }
 
 #[cfg(test)]
@@ -4648,13 +4155,13 @@ impl RetainedSceneTestHarness {
     }
     pub(crate) fn new() -> Self {
         Self {
-            cache: RetainedSceneCache::default(),
-            recycled_scene: None,
-            transition_layer: TransitionLayer::default(),
-            active_layout_transitions: ActiveLayoutTransitions::default(),
+            cache:                               RetainedSceneCache::default(),
+            recycled_scene:                      None,
+            transition_layer:                    TransitionLayer::default(),
+            active_layout_transitions:           ActiveLayoutTransitions::default(),
             custom_render_presentation_bindings: CustomRenderPresentationBindings::default(),
-            frame_time_ms: 0,
-            scale_factor: 1.0,
+            frame_time_ms:                       0,
+            scale_factor:                        1.0,
         }
     }
 
@@ -4663,19 +4170,8 @@ impl RetainedSceneTestHarness {
         self.frame_time_ms = (now_secs * 1000.0) as u64;
     }
 
-    pub(crate) fn checkpoint_gesture_geometry(
-        &self,
-        tree: &mut WidgetTree,
-        router: &mut EventRouter,
-        state: &mut crate::core::event::InteractionDomainState,
-    ) {
-        geometry_effect_checkpoint(
-            tree,
-            router,
-            state,
-            Some((&self.active_layout_transitions, &self.transition_layer)),
-            None,
-        );
+    pub(crate) fn checkpoint_gesture_geometry(&self, tree: &mut WidgetTree, router: &mut EventRouter, state: &mut crate::core::event::InteractionDomainState) {
+        geometry_effect_checkpoint(tree, router, state, Some((&self.active_layout_transitions, &self.transition_layer)), None);
     }
 
     pub(crate) fn animation_context(&mut self) -> crate::core::animation::AnimationContext<'_> {
@@ -4684,28 +4180,20 @@ impl RetainedSceneTestHarness {
 
     pub(crate) fn interpolated_rect(&self, widget_id: TreeWidgetId) -> Option<RectF> {
         let _guard = crate::core::rect_authority::TransitionAuthorityGuard::enter();
-        compute_interpolated_visual_rects(
-            &self.active_layout_transitions,
-            self.transition_layer.timeline(),
-        )
-        .get(&widget_id)
-        .copied()
+        compute_interpolated_visual_rects(&self.active_layout_transitions, self.transition_layer.timeline())
+            .get(&widget_id)
+            .copied()
     }
 
     pub(crate) fn custom_render_presentation_binding_stats(&self) -> (usize, usize) {
-        (
-            self.custom_render_presentation_bindings.len(),
-            self.custom_render_presentation_bindings.capacity(),
-        )
+        (self.custom_render_presentation_bindings.len(), self.custom_render_presentation_bindings.capacity())
     }
 
     pub(crate) fn custom_render_presentation_bindings(&self) -> &CustomRenderPresentationBindings {
         &self.custom_render_presentation_bindings
     }
 
-    pub(crate) fn custom_render_presentation_bindings_mut(
-        &mut self,
-    ) -> &mut CustomRenderPresentationBindings {
+    pub(crate) fn custom_render_presentation_bindings_mut(&mut self) -> &mut CustomRenderPresentationBindings {
         &mut self.custom_render_presentation_bindings
     }
 
@@ -4717,17 +4205,11 @@ impl RetainedSceneTestHarness {
     }
 
     pub(crate) fn overlay_fragment(&self, owner: TreeWidgetId) -> Option<Arc<[SceneNode]>> {
-        self.cache
-            .entries
-            .get(&owner)
-            .map(|entry| entry.overlay.clone())
+        self.cache.entries.get(&owner).map(|entry| entry.overlay.clone())
     }
 
     pub(crate) fn local_fragment(&self, owner: TreeWidgetId) -> Option<Arc<[SceneNode]>> {
-        self.cache
-            .entries
-            .get(&owner)
-            .map(|entry| Arc::clone(&entry.local))
+        self.cache.entries.get(&owner).map(|entry| Arc::clone(&entry.local))
     }
 
     pub(crate) fn frame(
@@ -4739,16 +4221,7 @@ impl RetainedSceneTestHarness {
         text_engine: &mut dyn TextEngine,
         icon_registry: &crate::core::icon::IconRegistry,
     ) -> RetainedSceneTestFrame {
-        self.frame_with_optional_custom_render_target(
-            widget_tree,
-            root,
-            constraints,
-            theme,
-            text_engine,
-            icon_registry,
-            None,
-            None,
-        )
+        self.frame_with_optional_custom_render_target(widget_tree, root, constraints, theme, text_engine, icon_registry, None, None)
     }
 
     pub(crate) fn frame_with_custom_render_target(
@@ -4761,16 +4234,7 @@ impl RetainedSceneTestHarness {
         icon_registry: &crate::core::icon::IconRegistry,
         custom_render_target: CustomRenderTargetSnapshot,
     ) -> RetainedSceneTestFrame {
-        self.frame_with_optional_custom_render_target(
-            widget_tree,
-            root,
-            constraints,
-            theme,
-            text_engine,
-            icon_registry,
-            Some(custom_render_target),
-            None,
-        )
+        self.frame_with_optional_custom_render_target(widget_tree, root, constraints, theme, text_engine, icon_registry, Some(custom_render_target), None)
     }
 
     pub(crate) fn frame_with_appearance(
@@ -4784,16 +4248,7 @@ impl RetainedSceneTestHarness {
         domains: &InteractionDomains,
         window: WindowId,
     ) -> RetainedSceneTestFrame {
-        self.frame_with_optional_custom_render_target(
-            widget_tree,
-            root,
-            constraints,
-            theme,
-            text_engine,
-            icon_registry,
-            None,
-            Some((domains, window)),
-        )
+        self.frame_with_optional_custom_render_target(widget_tree, root, constraints, theme, text_engine, icon_registry, None, Some((domains, window)))
     }
 
     pub(crate) fn frame_with_gesture_sessions(
@@ -4812,8 +4267,7 @@ impl RetainedSceneTestHarness {
         fusion: &mut InputFusion,
     ) -> RetainedSceneTestFrame {
         self.frame_time_ms += frame_time.dt.as_millis() as u64;
-        self.transition_layer
-            .advance(self.frame_time_ms as f64 / 1000.0);
+        self.transition_layer.advance(self.frame_time_ms as f64 / 1000.0);
         let mut tooltip_triggers = Vec::new();
         let outcome = build_scene_reusing(
             widget_tree,
@@ -4849,11 +4303,7 @@ impl RetainedSceneTestHarness {
             }),
         );
         let scene_built = outcome.scene.is_some();
-        let scene_root = outcome
-            .scene
-            .as_ref()
-            .map(|scene| scene.root.clone())
-            .unwrap_or_default();
+        let scene_root = outcome.scene.as_ref().map(|scene| scene.root.clone()).unwrap_or_default();
         if let Some(scene) = outcome.scene {
             self.recycled_scene = Some(scene.into_recycled_storage());
         }
@@ -4943,9 +4393,7 @@ impl RetainedSceneTestHarness {
     ) -> RetainedSceneTestFrame {
         test_begin_frame_layout_tracking();
         let mut tooltip_triggers = Vec::new();
-        let scale_factor = custom_render_target
-            .map(CustomRenderTargetSnapshot::scale_factor)
-            .unwrap_or(self.scale_factor);
+        let scale_factor = custom_render_target.map(CustomRenderTargetSnapshot::scale_factor).unwrap_or(self.scale_factor);
         let outcome = build_scene_reusing(
             widget_tree,
             root,
@@ -4975,11 +4423,7 @@ impl RetainedSceneTestHarness {
             None,
         );
         let scene_built = outcome.scene.is_some();
-        let scene_root = outcome
-            .scene
-            .as_ref()
-            .map(|scene| scene.root.clone())
-            .unwrap_or_default();
+        let scene_root = outcome.scene.as_ref().map(|scene| scene.root.clone()).unwrap_or_default();
         if let Some(scene) = outcome.scene {
             self.recycled_scene = Some(scene.into_recycled_storage());
         }
@@ -5011,8 +4455,7 @@ impl RetainedSceneTestHarness {
     ) -> RetainedSceneTestFrame {
         test_begin_frame_layout_tracking();
         self.frame_time_ms += (f64::from(dt) * 1000.0) as u64;
-        self.transition_layer
-            .advance(self.frame_time_ms as f64 / 1000.0);
+        self.transition_layer.advance(self.frame_time_ms as f64 / 1000.0);
         let mut tooltip_triggers = Vec::new();
         let scale = custom_render_target.map_or(1.0, CustomRenderTargetSnapshot::scale_factor);
         let outcome = build_canonical_scene_reusing(
@@ -5043,16 +4486,10 @@ impl RetainedSceneTestHarness {
             &mut self.cache,
             None,
             None,
-            app.flat_viewport3d_transfers
-                .as_deref_mut()
-                .map(|owner| (owner, frame)),
+            app.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, frame)),
         );
         let scene_built = outcome.scene.is_some();
-        let scene_root = outcome
-            .scene
-            .as_ref()
-            .map(|scene| scene.root.clone())
-            .unwrap_or_default();
+        let scene_root = outcome.scene.as_ref().map(|scene| scene.root.clone()).unwrap_or_default();
         if let Some(scene) = outcome.scene {
             self.recycled_scene = Some(scene.into_recycled_storage());
         }
@@ -5070,12 +4507,12 @@ impl RetainedSceneTestHarness {
 
 #[cfg(test)]
 pub(crate) struct RetainedSceneTestFrame {
-    pub scene_built: bool,
-    pub visual_changed: bool,
-    pub needs_next_frame: bool,
-    pub cache_entries: usize,
-    pub scene_root: Vec<SceneNode>,
-    pub tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    pub scene_built:          bool,
+    pub visual_changed:       bool,
+    pub needs_next_frame:     bool,
+    pub cache_entries:        usize,
+    pub scene_root:           Vec<SceneNode>,
+    pub tooltip_triggers:     Vec<crate::model::tooltip::TooltipTrigger>,
     pub(crate) plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
 }
 
@@ -5157,28 +4594,18 @@ pub fn run_single_frame(
     let mut surface_scenes = std::collections::HashMap::new();
     let mut scene_slot = Some(scene);
     for surface_desc in surface_stack.iter() {
-        let surface_scene = scene_slot
-            .take()
-            .unwrap_or_else(crate::core::scene::SceneGraph::new);
+        let surface_scene = scene_slot.take().unwrap_or_else(crate::core::scene::SceneGraph::new);
         surface_scenes.insert(surface_desc.id, surface_scene);
     }
 
     // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scenes to produce DrawPlan
     let frame_counter = renderer.frame_counter();
-    let surface_scale_factors: std::collections::HashMap<_, _> = surface_stack
-        .iter()
-        .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
-        .collect();
+    let surface_scale_factors: std::collections::HashMap<_, _> = surface_stack.iter().map(|desc| (desc.id, renderer.scale_factor(desc.id))).collect();
     let draw_plan = match draw_plan_builder.build_multi(
         &surface_scenes,
         surface_stack,
         renderer.mesh_cache(),
-        |surface_id| {
-            surface_scale_factors
-                .get(&surface_id)
-                .copied()
-                .unwrap_or(1.0)
-        },
+        |surface_id| surface_scale_factors.get(&surface_id).copied().unwrap_or(1.0),
         frame_counter,
     ) {
         Ok(plan) => plan,
@@ -5202,10 +4629,7 @@ pub fn run_single_frame(
             // Frame skipped (no registered targets)
         }
         Ok(crate::renderer::RendererCompileOutcome::Pending(identity)) => {
-            tracing::warn!(
-                ?identity,
-                "Compile pending; no frame encoded by this native single-frame driver"
-            );
+            tracing::warn!(?identity, "Compile pending; no frame encoded by this native single-frame driver");
         }
         Err(e) => {
             tracing::error!("Multi-surface compile error: {:?}", e);
@@ -5273,11 +4697,8 @@ pub fn run_single_frame(
 /// - Update application state
 /// - Enqueue deferred mutations
 /// - Send response signals via `signal_bus.enqueue()`
-pub fn deliver_signals<F>(
-    signal_bus: &mut crate::core::signal_bus::SignalBus,
-    lifecycle: &crate::core::lifecycle::LifecycleRegistry,
-    mut handler: F,
-) where
+pub fn deliver_signals<F>(signal_bus: &mut crate::core::signal_bus::SignalBus, lifecycle: &crate::core::lifecycle::LifecycleRegistry, mut handler: F)
+where
     F: FnMut(crate::core::signal_bus::SignalEnvelope),
 {
     // INV-XWIN-003: Phase correctness — must not be in layout/scene/paint.
@@ -5298,11 +4719,7 @@ pub fn deliver_signals<F>(
             // INV-LIFE-002: No post-mortem delivery.
             // INV-LIFE-004: Silent drop in release, log in debug.
             #[cfg(debug_assertions)]
-            tracing::debug!(
-                "SPEC-HAL-162: Signal dropped — target {:?} not alive (source: {:?})",
-                envelope.target,
-                envelope.source
-            );
+            tracing::debug!("SPEC-HAL-162: Signal dropped — target {:?} not alive (source: {:?})", envelope.target, envelope.source);
             continue;
         }
         handler(envelope);
@@ -5323,11 +4740,9 @@ pub fn layout_tree(
     text_engine: &mut dyn TextEngine,
     signals: Option<&mut SignalStore>,
 ) -> Size {
-    let can_reuse_root_geometry = tree.node(root).is_some_and(|node| {
-        !node.dirty_layout
-            && node.last_constraints == Some(constraints)
-            && tree.get_cached_size(root).is_some()
-    });
+    let can_reuse_root_geometry = tree
+        .node(root)
+        .is_some_and(|node| !node.dirty_layout && node.last_constraints == Some(constraints) && tree.get_cached_size(root).is_some());
     if can_reuse_root_geometry {
         return tree.get_cached_size(root).unwrap_or(Size::zero());
     }
@@ -5344,11 +4759,7 @@ pub fn layout_tree(
             call_count
         );
         #[cfg(debug_assertions)]
-        debug_assert!(
-            call_count == 1,
-            "SINGLE-LAYOUT-PER-FRAME INVARIANT VIOLATED: layout_tree called {} times",
-            call_count
-        );
+        debug_assert!(call_count == 1, "SINGLE-LAYOUT-PER-FRAME INVARIANT VIOLATED: layout_tree called {} times", call_count);
     }
 
     // DEBUG: Increment layout epoch for paint-without-layout detection
@@ -5421,15 +4832,8 @@ fn layout_node(
         None => {
             // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
             // Missing node in layout_node is a layout error, not an intentional zero.
-            debug_assert!(
-                false,
-                "INV-ZERO-2 VIOLATION: layout_node() failed to take widget for NodeId {:?}",
-                node_id
-            );
-            tracing::error!(
-                "INV-ZERO-2: layout_node() returning zero for missing NodeId {:?}",
-                node_id
-            );
+            debug_assert!(false, "INV-ZERO-2 VIOLATION: layout_node() failed to take widget for NodeId {:?}", node_id);
+            tracing::error!("INV-ZERO-2: layout_node() returning zero for missing NodeId {:?}", node_id);
             return Size::zero();
         }
     };
@@ -5552,12 +4956,7 @@ fn compute_absolute_paint_rects_recursive(tree: &mut WidgetTree, node_id: NodeId
     };
 
     // Compute this node's absolute paint rect from parent_abs + relative rect.
-    let abs_rect = RectF::new(
-        parent_abs.x + rect.x,
-        parent_abs.y + rect.y,
-        rect.width,
-        rect.height,
-    );
+    let abs_rect = RectF::new(parent_abs.x + rect.x, parent_abs.y + rect.y, rect.width, rect.height);
 
     // Write absolute_paint_rect (SPEC-HAL-141: uses guarded setter).
     // SPEC-HAL-088 Stage 2: viewport is computed separately by compute_viewports().
@@ -5613,8 +5012,7 @@ pub fn paint_tree(
     // Collect overlay hit regions during paint (scrollbars, etc.)
     let mut overlay_hit_regions = Vec::new();
 
-    let retained_composition =
-        tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root) || tree.has_modal_composition_for(root);
+    let retained_composition = tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root) || tree.has_modal_composition_for(root);
     tree.assert_modal_composition_current();
     if retained_composition {
         tree.assert_control_subtree_orders_current();
@@ -5636,15 +5034,10 @@ pub fn paint_tree(
             recomposed_fragments: 0,
         };
         let fragment = environment.build_fragment(root).unwrap_or_default();
-        assert!(
-            fragment.main_affordances.is_empty(),
-            "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
-        );
+        assert!(fragment.main_affordances.is_empty(), "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root");
         scene_builder.push_retained_fragment(fragment.composed);
         append_date_time_window_popups(&mut scene_builder, tree, &fragment.window_popups);
-        overlay_hit_regions.extend(
-            fragment.overlay_hit_regions.into_iter().map(|entry| entry.region),
-        );
+        overlay_hit_regions.extend(fragment.overlay_hit_regions.into_iter().map(|entry| entry.region));
         tooltip_triggers.extend(fragment.tooltip_triggers);
         #[cfg(debug_assertions)]
         scene_builder.extend_retained_key_widget_map(&fragment.key_widget_map);
@@ -5673,14 +5066,32 @@ pub fn paint_tree(
             tree.assert_control_subtree_orders_current();
             paint_node(root, &mut cx, tree.any_widget_needs_animation());
         }
-
     }
     let mut transient_hits = Vec::new();
-    for transient in active_drag.map(RetainedDragState::capture).as_ref().map(RootTransient::Drag)
-        .into_iter().chain(tooltip_render.map(|tooltip| RootTransient::Tooltip(tooltip, None))) {
-        append_root_transient(&mut scene_builder, tree, root, theme, text_engine, icon_registry,
-            frame_time_ms, timeline, interpolated_rects, scale_factor, focused_widget, keyboard_mode,
-            &mut transient_hits, tooltip_triggers, transient);
+    for transient in active_drag
+        .map(RetainedDragState::capture)
+        .as_ref()
+        .map(RootTransient::Drag)
+        .into_iter()
+        .chain(tooltip_render.map(|tooltip| RootTransient::Tooltip(tooltip, None)))
+    {
+        append_root_transient(
+            &mut scene_builder,
+            tree,
+            root,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+            &mut transient_hits,
+            tooltip_triggers,
+            transient,
+        );
     }
     overlay_hit_regions.extend(transient_hits.into_iter().map(|entry| entry.region));
 
@@ -5689,20 +5100,20 @@ pub fn paint_tree(
 
 #[derive(Clone, Default)]
 struct RetainedWidgetScene {
-    local: Arc<[SceneNode]>,
-    overlay: Arc<[SceneNode]>,
-    overlay_eligibility: MainAffordanceEligibility,
+    local:                   Arc<[SceneNode]>,
+    overlay:                 Arc<[SceneNode]>,
+    overlay_eligibility:     MainAffordanceEligibility,
     own_overlay_hit_regions: Vec<OverlayHitEntry>,
-    own_tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
-    composed: Arc<[SceneNode]>,
-    main_affordances: Vec<MainAffordanceExport>,
-    window_popups: Vec<DateTimeWindowPopup>,
-    overlay_hit_regions: Vec<OverlayHitEntry>,
-    tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    own_tooltip_triggers:    Vec<crate::model::tooltip::TooltipTrigger>,
+    composed:                Arc<[SceneNode]>,
+    main_affordances:        Vec<MainAffordanceExport>,
+    window_popups:           Vec<DateTimeWindowPopup>,
+    overlay_hit_regions:     Vec<OverlayHitEntry>,
+    tooltip_triggers:        Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
-    own_key_widget_map: HashMap<SceneNodeKey, u64>,
+    own_key_widget_map:      HashMap<SceneNodeKey, u64>,
     #[cfg(debug_assertions)]
-    key_widget_map: HashMap<SceneNodeKey, u64>,
+    key_widget_map:          HashMap<SceneNodeKey, u64>,
 }
 
 // Closed DateTimePicker/ColorPickerField/shared MenuSurface contribution. It is not a generic unclipped overlay
@@ -5714,13 +5125,15 @@ struct DateTimeWindowPopup {
 }
 
 fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
-    crate::widgets::menu_surface::window_popup_open(widget) || widget
-        .as_any()
-        .downcast_ref::<crate::widgets::color_picker_field::ColorPickerField>()
-        .is_some_and(|picker| picker.window_popup_open()) || widget
-        .as_any()
-        .downcast_ref::<crate::widgets::date_time_picker::DateTimePicker>()
-        .is_some_and(|picker| picker.window_popup_open())
+    crate::widgets::menu_surface::window_popup_open(widget)
+        || widget
+            .as_any()
+            .downcast_ref::<crate::widgets::color_picker_field::ColorPickerField>()
+            .is_some_and(|picker| picker.window_popup_open())
+        || widget
+            .as_any()
+            .downcast_ref::<crate::widgets::date_time_picker::DateTimePicker>()
+            .is_some_and(|picker| picker.window_popup_open())
 }
 
 fn subtree_has_date_time_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
@@ -5728,18 +5141,10 @@ fn subtree_has_date_time_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
         return false;
     };
     tree.composite_presentation_visible(node_id)
-        && (date_time_window_popup_open(node.widget.as_ref())
-            || tree
-                .children(node_id)
-                .into_iter()
-                .any(|child| subtree_has_date_time_popup(tree, child)))
+        && (date_time_window_popup_open(node.widget.as_ref()) || tree.children(node_id).into_iter().any(|child| subtree_has_date_time_popup(tree, child)))
 }
 
-fn append_date_time_window_popups(
-    builder: &mut SceneBuilder,
-    tree: &WidgetTree,
-    popups: &[DateTimeWindowPopup],
-) {
+fn append_date_time_window_popups(builder: &mut SceneBuilder, tree: &WidgetTree, popups: &[DateTimeWindowPopup]) {
     for popup in popups {
         if tree
             .find_by_id(popup.owner)
@@ -5752,19 +5157,19 @@ fn append_date_time_window_popups(
 }
 
 struct PaintedLocalFragments {
-    local: Arc<[SceneNode]>,
-    overlay: Arc<[SceneNode]>,
+    local:               Arc<[SceneNode]>,
+    overlay:             Arc<[SceneNode]>,
     overlay_eligibility: MainAffordanceEligibility,
     overlay_hit_regions: Vec<OverlayHitEntry>,
-    tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_triggers:    Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
-    key_widget_map: HashMap<SceneNodeKey, u64>,
+    key_widget_map:      HashMap<SceneNodeKey, u64>,
 }
 
 #[derive(Clone)]
 struct MainAffordanceExport {
     member: crate::core::paint::ControlSubtreeMember,
-    nodes: Arc<[SceneNode]>,
+    nodes:  Arc<[SceneNode]>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -5840,53 +5245,49 @@ impl MainAffordanceEligibility {
     }
 
     fn assert_exportable(self) {
-        assert!(
-            self.violation.is_none(),
-            "INV-359-MAIN-AFFORDANCE-OUTPUT: complete current overlay must be decorative main output ({:?})",
-            self.violation
-        );
+        assert!(self.violation.is_none(), "INV-359-MAIN-AFFORDANCE-OUTPUT: complete current overlay must be decorative main output ({:?})", self.violation);
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RetainedPaintContextKey {
     scale_factor_bits: u32,
-    focused_widget: Option<TreeWidgetId>,
-    keyboard_mode: KeyboardAuthorityMode,
+    focused_widget:    Option<TreeWidgetId>,
+    keyboard_mode:     KeyboardAuthorityMode,
 }
 
 struct SdfOutputMaterialBasis {
-    input: crate::renderer::wgpu_renderer::SdfMaterialFrameInput,
+    input:   crate::renderer::wgpu_renderer::SdfMaterialFrameInput,
     pending: bool,
 }
 
 #[derive(Default)]
 struct RetainedSceneCache {
-    entries: HashMap<TreeWidgetId, RetainedWidgetScene>,
-    paint_root: Option<crate::core::widget_tree::WidgetMountToken>,
-    context_key: Option<RetainedPaintContextKey>,
-    structure_generation: u64,
-    transient_state: Option<RetainedTransientState>,
-    appearance: Option<FrameworkAppearanceSnapshot>,
-    presentation: Option<Box<PresentationRuntime>>,
-    interpolated_rects: InterpolatedVisualRects,
-    image_dependencies: Option<Box<RetainedImageDependencies>>,
-    image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
+    entries:                HashMap<TreeWidgetId, RetainedWidgetScene>,
+    paint_root:             Option<crate::core::widget_tree::WidgetMountToken>,
+    context_key:            Option<RetainedPaintContextKey>,
+    structure_generation:   u64,
+    transient_state:        Option<RetainedTransientState>,
+    appearance:             Option<FrameworkAppearanceSnapshot>,
+    presentation:           Option<Box<PresentationRuntime>>,
+    interpolated_rects:     InterpolatedVisualRects,
+    image_dependencies:     Option<Box<RetainedImageDependencies>>,
+    image_wake:             Option<winit::event_loop::EventLoopProxy<()>>,
     qualified_sdf_requests: Option<Box<Vec<TargetQualifiedButtonSdfRequest>>>,
-    sdf_material_staging: Option<Box<crate::renderer::wgpu_renderer::SdfMaterialStaging>>,
+    sdf_material_staging:   Option<Box<crate::renderer::wgpu_renderer::SdfMaterialStaging>>,
     selected_sdf_materials: Option<Box<HashMap<TreeWidgetId, Option<SdfMaterialPublication>>>>,
     // P13 must populate this from genuine first Image references, before emission.
     // Reused retained scenes keep these references until their old E is removed.
-    sdf_scene_custody: SdfSceneCustody,
-    sdf_paint_inputs: Option<Box<HashMap<TreeWidgetId, crate::core::widget::ButtonSdfPaintInput>>>,
-    sdf_scene_images: Option<Box<HashSet<ImageBindingIdentity>>>,
-    sdf_output_bases: Option<Box<HashMap<TreeWidgetId, SdfOutputMaterialBasis>>>,
+    sdf_scene_custody:      SdfSceneCustody,
+    sdf_paint_inputs:       Option<Box<HashMap<TreeWidgetId, crate::core::widget::ButtonSdfPaintInput>>>,
+    sdf_scene_images:       Option<Box<HashSet<ImageBindingIdentity>>>,
+    sdf_output_bases:       Option<Box<HashMap<TreeWidgetId, SdfOutputMaterialBasis>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct TargetQualifiedButtonSdfRequest {
     request: crate::core::widget_tree::CapturedButtonSdfRequest,
-    key: crate::renderer::sdf_material_status::SdfMaterialKey,
+    key:     crate::renderer::sdf_material_status::SdfMaterialKey,
     // Keep current frame provenance even when the resource key remains equal.
     metrics: crate::renderer::custom_render_prepare::CustomRenderTargetMetrics,
 }
@@ -5894,12 +5295,7 @@ struct TargetQualifiedButtonSdfRequest {
 /// Read the same enclosing scopes as retained composition, starting at the
 /// subtree being painted. The Button's own child clip and scroll do not apply
 /// to its local face. Both returned rects are in composed logical coordinates.
-fn button_sdf_composition_placement(
-    tree: &WidgetTree,
-    root: NodeId,
-    owner: NodeId,
-    face: RectF,
-) -> Option<(RectF, RectF)> {
+fn button_sdf_composition_placement(tree: &WidgetTree, root: NodeId, owner: NodeId, face: RectF) -> Option<(RectF, RectF)> {
     let mut ancestors = Vec::new();
     let mut id = owner;
     loop {
@@ -5919,10 +5315,7 @@ fn button_sdf_composition_placement(
     for id in ancestors.into_iter().rev() {
         let node = tree.node(id)?;
         let allocation = tree.get_absolute_paint_rect(id)?;
-        let widget_clip = node
-            .widget
-            .clip_bounds()
-            .map(|local| local.translate(allocation.x, allocation.y));
+        let widget_clip = node.widget.clip_bounds().map(|local| local.translate(allocation.x, allocation.y));
         for source in [tree.child_clip_source(id), widget_clip].into_iter().flatten() {
             let projected = source.translate(-scroll.0, -scroll.1);
             clip = Some(match clip {
@@ -5949,16 +5342,12 @@ impl RetainedSceneCache {
         &mut self,
         current: &[crate::renderer::wgpu_renderer::SdfMaterialFrameInput],
     ) -> Vec<crate::renderer::sdf_material_status::SdfMaterialKey> {
-        use crate::renderer::custom_render_prepare::CustomRenderActivity;
-        use crate::renderer::sdf_material_status::SdfMaterialStatus;
+        use crate::renderer::{custom_render_prepare::CustomRenderActivity, sdf_material_status::SdfMaterialStatus};
 
         let Some(bases) = self.sdf_output_bases.as_mut() else {
             return Vec::new();
         };
-        let by_owner: HashMap<_, _> = current
-            .iter()
-            .map(|input| (input.key.owner(), input))
-            .collect();
+        let by_owner: HashMap<_, _> = current.iter().map(|input| (input.key.owner(), input)).collect();
         let mut eligible = Vec::new();
         bases.retain(|owner, basis| {
             let Some(input) = by_owner.get(owner).copied() else {
@@ -5978,15 +5367,11 @@ impl RetainedSceneCache {
                 .as_ref()
                 .and_then(|selected| selected.get(owner))
                 .and_then(Option::as_ref)
-                .is_some_and(|publication| {
-                    matches!(publication.status(), SdfMaterialStatus::Unavailable { .. })
-                });
+                .is_some_and(|publication| matches!(publication.status(), SdfMaterialStatus::Unavailable { .. }));
             if !same_request || failed {
                 return false;
             }
-            if basis.pending
-                || metrics.final_logical_rect.size() != old.key.metrics().final_logical_rect.size()
-            {
+            if basis.pending || metrics.final_logical_rect.size() != old.key.metrics().final_logical_rect.size() {
                 basis.pending = true;
                 eligible.push(input.key.clone());
             }
@@ -5998,11 +5383,7 @@ impl RetainedSceneCache {
         eligible
     }
 
-    fn cancel_obsolete_sdf_composition(
-        &mut self,
-        tree: &mut WidgetTree,
-        eligible: &[crate::renderer::sdf_material_status::SdfMaterialKey],
-    ) {
+    fn cancel_obsolete_sdf_composition(&mut self, tree: &mut WidgetTree, eligible: &[crate::renderer::sdf_material_status::SdfMaterialKey]) {
         for key in eligible {
             let owner = key.owner();
             // The current attempt must rebuild this local output and its composed
@@ -6018,10 +5399,7 @@ impl RetainedSceneCache {
             }
             tree.mark_paint_dirty_by_widget_id(owner);
             for (old, identity) in self.sdf_scene_custody.references() {
-                if old.owner() == owner
-                    && old.tree_lifetime() == key.tree_lifetime()
-                    && old.metrics().surface_id == key.metrics().surface_id
-                {
+                if old.owner() == owner && old.tree_lifetime() == key.tree_lifetime() && old.metrics().surface_id == key.metrics().surface_id {
                     if let Some(images) = self.sdf_scene_images.as_mut() {
                         images.remove(&identity);
                     }
@@ -6033,11 +5411,7 @@ impl RetainedSceneCache {
 
     fn note_sdf_target_output(&mut self, surface: SurfaceId) {
         let mut output = Vec::new();
-        for qualified in self
-            .qualified_sdf_requests
-            .iter()
-            .flat_map(|requests| requests.iter())
-        {
+        for qualified in self.qualified_sdf_requests.iter().flat_map(|requests| requests.iter()) {
             if qualified.key.metrics().surface_id != surface {
                 continue;
             }
@@ -6046,27 +5420,21 @@ impl RetainedSceneCache {
                 .sdf_paint_inputs
                 .as_ref()
                 .and_then(|inputs| inputs.get(&qualified.key.owner()))
-                .filter(|input| {
-                    input.key == qualified.key && input.requested_revision == request.revision
-                })
+                .filter(|input| input.key == qualified.key && input.requested_revision == request.revision)
             else {
                 continue;
             };
             let Some(_) = input.image.as_ref().filter(|image| {
-                image.binding.availability().is_ok()
-                    && self
-                        .sdf_scene_images
-                        .as_ref()
-                        .is_some_and(|images| images.contains(&image.binding.identity()))
+                image.binding.availability().is_ok() && self.sdf_scene_images.as_ref().is_some_and(|images| images.contains(&image.binding.identity()))
             }) else {
                 continue;
             };
             output.push(crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
-                key: qualified.key.clone(),
+                key:              qualified.key.clone(),
                 request_revision: request.revision,
-                source: request.source,
-                pressed: request.pressed,
-                hovered: request.hovered,
+                source:           request.source,
+                pressed:          request.pressed,
+                hovered:          request.hovered,
             });
         }
         if output.is_empty() {
@@ -6074,19 +5442,15 @@ impl RetainedSceneCache {
         }
         let bases = self.sdf_output_bases.get_or_insert_with(Default::default);
         for input in output {
-            bases.insert(
-                input.key.owner(),
-                SdfOutputMaterialBasis {
-                    input,
-                    pending: false,
-                },
-            );
+            bases.insert(input.key.owner(), SdfOutputMaterialBasis { input, pending: false });
         }
     }
 
     fn prepare_sdf_paint_inputs(&mut self, tree: &mut WidgetTree) {
-        use crate::core::widget::{ButtonSdfPaintImage, ButtonSdfPaintInput};
-        use crate::renderer::sdf_material_status::SdfMaterialStatus;
+        use crate::{
+            core::widget::{ButtonSdfPaintImage, ButtonSdfPaintInput},
+            renderer::sdf_material_status::SdfMaterialStatus,
+        };
 
         if self.selected_sdf_materials.is_none() && self.sdf_paint_inputs.is_none() {
             return;
@@ -6102,9 +5466,10 @@ impl RetainedSceneCache {
                 .and_then(Option::as_ref)
                 .filter(|publication| {
                     publication.key() == &current.key
-                        || self.sdf_material_staging.as_ref().is_some_and(|staging| {
-                            staging.can_continue_selection(&current, publication.key())
-                        })
+                        || self
+                            .sdf_material_staging
+                            .as_ref()
+                            .is_some_and(|staging| staging.can_continue_selection(&current, publication.key()))
                 });
             let was_active = previous
                 .get(&owner)
@@ -6117,10 +5482,8 @@ impl RetainedSceneCache {
             }
             let mut input = ButtonSdfPaintInput {
                 requested_revision: current.request_revision,
-                key: publication
-                    .map(|publication| publication.key().clone())
-                    .unwrap_or(current.key),
-                image: None,
+                key:                publication.map(|publication| publication.key().clone()).unwrap_or(current.key),
+                image:              None,
             };
             if let Some(SdfMaterialStatus::Ready { binding }) = publication.map(|p| p.status()) {
                 let identity = binding.identity();
@@ -6128,20 +5491,11 @@ impl RetainedSceneCache {
                     if !self.sdf_scene_custody.has_reference(&input.key, identity) {
                         match staging.retain_image_reference(&input.key, identity) {
                             Ok(reference) => self.sdf_scene_custody.retain_reference(reference),
-                            Err(error) => tracing::error!(
-                                ?error,
-                                ?owner,
-                                "SDF Image acquisition rejected before Paint"
-                            ),
+                            Err(error) => tracing::error!(?error, ?owner, "SDF Image acquisition rejected before Paint"),
                         }
                     }
                     if self.sdf_scene_custody.has_reference(&input.key, identity) {
-                        if let Some((coverage, uv)) = staging.paint_mapping(
-                            &input.key,
-                            identity,
-                            current.pressed,
-                            current.hovered,
-                        ) {
+                        if let Some((coverage, uv)) = staging.paint_mapping(&input.key, identity, current.pressed, current.hovered) {
                             input.image = Some(ButtonSdfPaintImage {
                                 binding: binding.clone(),
                                 coverage,
@@ -6181,9 +5535,7 @@ impl RetainedSceneCache {
                 for node in nodes {
                     match node {
                         SceneNode::Image(image) => {
-                            if let crate::core::scene::ImageTextureSource::Admitted(identity) =
-                                image.texture_source
-                            {
+                            if let crate::core::scene::ImageTextureSource::Admitted(identity) = image.texture_source {
                                 identities.insert(identity);
                             }
                         }
@@ -6206,26 +5558,15 @@ impl RetainedSceneCache {
                     .image_dependencies
                     .as_ref()
                     .and_then(|dependencies| dependencies.by_owner.get(&owner))
-                    .is_some_and(|bindings| {
-                        bindings
-                            .iter()
-                            .any(|binding| binding.identity() == identity)
-                    });
-            let in_scene = self
-                .sdf_scene_images
-                .as_ref()
-                .is_some_and(|identities| identities.contains(&identity));
-            let replaced_eligibility = self
-                .sdf_paint_inputs
-                .as_ref()
-                .and_then(|inputs| inputs.get(&owner))
-                .is_some_and(|input| {
-                    input.key != key
-                        && input.image.as_ref().is_some_and(|image| {
-                            image.binding.identity() == identity
-                                && self.sdf_scene_custody.has_reference(&input.key, identity)
-                        })
-                });
+                    .is_some_and(|bindings| bindings.iter().any(|binding| binding.identity() == identity));
+            let in_scene = self.sdf_scene_images.as_ref().is_some_and(|identities| identities.contains(&identity));
+            let replaced_eligibility = self.sdf_paint_inputs.as_ref().and_then(|inputs| inputs.get(&owner)).is_some_and(|input| {
+                input.key != key
+                    && input
+                        .image
+                        .as_ref()
+                        .is_some_and(|image| image.binding.identity() == identity && self.sdf_scene_custody.has_reference(&input.key, identity))
+            });
             if (!retained && !in_scene) || replaced_eligibility {
                 // Both replacement and composition have finished before this
                 // release. Prior frame/plan/output clones retain their own use.
@@ -6237,11 +5578,7 @@ impl RetainedSceneCache {
         }
     }
 
-    fn commit_sdf_materials_before_paint(
-        &mut self,
-        renderer: &mut WgpuRenderer,
-        tree: &mut WidgetTree,
-    ) {
+    fn commit_sdf_materials_before_paint(&mut self, renderer: &mut WgpuRenderer, tree: &mut WidgetTree) {
         if self.sdf_material_staging.is_none() && self.selected_sdf_materials.is_none() {
             return;
         }
@@ -6281,11 +5618,7 @@ impl RetainedSceneCache {
                 .cloned()
                 .or_else(|| {
                     let old = selected.get(&owner)?.as_ref()?;
-                    self.sdf_material_staging.as_ref()?.continuing_publication(
-                        renderer,
-                        input,
-                        old.key(),
-                    )
+                    self.sdf_material_staging.as_ref()?.continuing_publication(renderer, input, old.key())
                 });
             let Some((publication, identity)) = next else {
                 // Missing initial evidence has no invented status. A committed
@@ -6297,9 +5630,7 @@ impl RetainedSceneCache {
             };
             let committed_key = publication.key().clone();
             let slot = selected.entry(owner).or_insert(None);
-            if let Err(error) =
-                tree.publish_sdf_material(slot, &committed_key, identity, publication)
-            {
+            if let Err(error) = tree.publish_sdf_material(slot, &committed_key, identity, publication) {
                 tracing::error!(?error, ?owner, "SDF pre-Paint material commit rejected");
             }
         }
@@ -6309,10 +5640,7 @@ impl RetainedSceneCache {
         }
     }
 
-    fn current_sdf_frame_inputs(
-        &self,
-        tree: &WidgetTree,
-    ) -> Vec<crate::renderer::wgpu_renderer::SdfMaterialFrameInput> {
+    fn current_sdf_frame_inputs(&self, tree: &WidgetTree) -> Vec<crate::renderer::wgpu_renderer::SdfMaterialFrameInput> {
         self.qualified_sdf_requests
             .iter()
             .flat_map(|requests| requests.iter())
@@ -6320,46 +5648,31 @@ impl RetainedSceneCache {
             .map(|qualified| {
                 let request = qualified.request.request();
                 crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
-                    key: qualified.key.clone(),
+                    key:              qualified.key.clone(),
                     request_revision: request.revision,
-                    source: request.source,
-                    pressed: request.pressed,
-                    hovered: request.hovered,
+                    source:           request.source,
+                    pressed:          request.pressed,
+                    hovered:          request.hovered,
                 }
             })
             .collect()
     }
 
-    fn admit_sdf_materials_after_paint(
-        &mut self,
-        renderer: &mut WgpuRenderer,
-        tree: &WidgetTree,
-    ) -> bool {
+    fn admit_sdf_materials_after_paint(&mut self, renderer: &mut WgpuRenderer, tree: &WidgetTree) -> bool {
         if self.sdf_material_staging.is_none() {
             return false;
         }
         let current = self.current_sdf_frame_inputs(tree);
         let eligible = self.active_sdf_size_replacement_keys(&current);
-        let cold: Vec<_> = current
-            .into_iter()
-            .filter(|input| !eligible.iter().any(|key| key == &input.key))
-            .collect();
-        let staging = self
-            .sdf_material_staging
-            .as_mut()
-            .expect("existing Frame A owner");
+        let cold: Vec<_> = current.into_iter().filter(|input| !eligible.iter().any(|key| key == &input.key)).collect();
+        let staging = self.sdf_material_staging.as_mut().expect("existing Frame A owner");
         let changed = staging.admit_after_paint(renderer, &cold);
         changed || staging.needs_followup()
     }
 
     /// Only the final-layout, pre-preparation boundary supplies these inputs.
     /// This freezes target metadata; it neither prepares nor admits a material.
-    fn qualify_sdf_requests_after_layout(
-        &mut self,
-        tree: &WidgetTree,
-        root: NodeId,
-        target: Option<CustomRenderTargetSnapshot>,
-    ) {
+    fn qualify_sdf_requests_after_layout(&mut self, tree: &WidgetTree, root: NodeId, target: Option<CustomRenderTargetSnapshot>) {
         let Some(target) = target else {
             self.qualified_sdf_requests = None;
             return;
@@ -6375,19 +5688,13 @@ impl RetainedSceneCache {
             if tree.node(node_id).is_none_or(|node| node.dirty_layout) {
                 continue;
             }
-            let (Some(rect), Some(viewport)) = (
-                tree.get_absolute_paint_rect(node_id),
-                tree.get_viewport(node_id),
-            ) else {
+            let (Some(rect), Some(viewport)) = (tree.get_absolute_paint_rect(node_id), tree.get_viewport(node_id)) else {
                 continue;
             };
-            let Some((composed, visible)) =
-                button_sdf_composition_placement(tree, root, node_id, rect)
-            else {
+            let Some((composed, visible)) = button_sdf_composition_placement(tree, root, node_id, rect) else {
                 continue;
             };
-            let Ok(metrics) = target.metrics_for_visible_rect(rect, viewport, Some(visible))
-            else {
+            let Ok(metrics) = target.metrics_for_visible_rect(rect, viewport, Some(visible)) else {
                 continue;
             };
             let Ok(key) = crate::renderer::sdf_material_status::SdfMaterialKey::new(
@@ -6431,8 +5738,8 @@ mod sdf_target_qualification_tests;
 
 struct RetainedImageDependencies {
     invalidations: Arc<ImageBindingInvalidations>,
-    by_identity: HashMap<ImageBindingIdentity, HashSet<TreeWidgetId>>,
-    by_owner: HashMap<TreeWidgetId, Vec<ImageBinding>>,
+    by_identity:   HashMap<ImageBindingIdentity, HashSet<TreeWidgetId>>,
+    by_owner:      HashMap<TreeWidgetId, Vec<ImageBinding>>,
 }
 
 impl RetainedImageDependencies {
@@ -6444,8 +5751,8 @@ impl RetainedImageDependencies {
         });
         Self {
             invalidations: Arc::new(ImageBindingInvalidations::new(wake)),
-            by_identity: HashMap::new(),
-            by_owner: HashMap::new(),
+            by_identity:   HashMap::new(),
+            by_owner:      HashMap::new(),
         }
     }
 
@@ -6466,10 +5773,7 @@ impl RetainedImageDependencies {
             if unique.contains(&binding) {
                 continue;
             }
-            self.by_identity
-                .entry(binding.identity())
-                .or_default()
-                .insert(owner);
+            self.by_identity.entry(binding.identity()).or_default().insert(owner);
             binding.observe(&self.invalidations);
             unique.push(binding);
         }
@@ -6494,9 +5798,9 @@ impl RetainedSceneCache {
         if bindings.is_empty() && self.image_dependencies.is_none() {
             return;
         }
-        let dependencies = self.image_dependencies.get_or_insert_with(|| {
-            Box::new(RetainedImageDependencies::new(self.image_wake.as_ref()))
-        });
+        let dependencies = self
+            .image_dependencies
+            .get_or_insert_with(|| Box::new(RetainedImageDependencies::new(self.image_wake.as_ref())));
         dependencies.replace(owner, bindings);
         if dependencies.by_owner.is_empty() {
             self.image_dependencies = None;
@@ -6511,9 +5815,9 @@ pub(crate) fn drain_requested_images_for_reused_scene(renderer: &mut WgpuRendere
 }
 
 struct NativeStartupOutput {
-    required: bool,
+    required:   bool,
     attempt_id: crate::core::frame_realization::AppFrameAttemptId,
-    primary: SurfaceId,
+    primary:    SurfaceId,
 }
 
 impl NativeStartupOutput {
@@ -6525,10 +5829,7 @@ impl NativeStartupOutput {
         primary_output_ready: bool,
     ) -> Self {
         Self {
-            required: cfg!(not(target_arch = "wasm32"))
-                && !primary_startup_complete
-                && startup_ready
-                && primary_output_ready,
+            required: cfg!(not(target_arch = "wasm32")) && !primary_startup_complete && startup_ready && primary_output_ready,
             attempt_id,
             primary,
         }
@@ -6536,18 +5837,11 @@ impl NativeStartupOutput {
 
     fn reject(&self, cause: std::fmt::Arguments<'_>) {
         if self.required {
-            panic!(
-                "SPEC-HAL-018 §16: native startup attempt {:?}, expected primary {:?}: {cause}",
-                self.attempt_id, self.primary
-            );
+            panic!("SPEC-HAL-018 §16: native startup attempt {:?}, expected primary {:?}: {cause}", self.attempt_id, self.primary);
         }
     }
 
-    fn require_success<T, E: std::fmt::Debug>(
-        &self,
-        operation: &str,
-        result: Result<T, E>,
-    ) -> Result<T, E> {
+    fn require_success<T, E: std::fmt::Debug>(&self, operation: &str, result: Result<T, E>) -> Result<T, E> {
         result.inspect_err(|cause| self.reject(format_args!("{operation}: {cause:?}")))
     }
 
@@ -6559,39 +5853,26 @@ impl NativeStartupOutput {
 }
 
 struct CompiledAppAttempt {
-    id: crate::core::frame_realization::AppFrameAttemptId,
-    plots: Vec<crate::plot::PlotPreparationEvidence>,
-    recorder: Option<AppFrameRecorder>,
+    id:                   crate::core::frame_realization::AppFrameAttemptId,
+    plots:                Vec<crate::plot::PlotPreparationEvidence>,
+    recorder:             Option<AppFrameRecorder>,
     primary_output_ready: bool,
-    startup_ready: bool,
-    should_present: bool,
-    render_time: Instant,
-    build_scene_started: Instant,
-    compile_started: Instant,
-    draw_plan_us: u128,
+    startup_ready:        bool,
+    should_present:       bool,
+    render_time:          Instant,
+    build_scene_started:  Instant,
+    compile_started:      Instant,
+    draw_plan_us:         u128,
 }
 
 impl CompiledAppAttempt {
-    fn native_startup_output(
-        &self,
-        primary_startup_complete: bool,
-        base_surface_id: SurfaceId,
-    ) -> NativeStartupOutput {
-        NativeStartupOutput::new(
-            self.id,
-            base_surface_id,
-            primary_startup_complete,
-            self.startup_ready,
-            self.primary_output_ready,
-        )
+    fn native_startup_output(&self, primary_startup_complete: bool, base_surface_id: SurfaceId) -> NativeStartupOutput {
+        NativeStartupOutput::new(self.id, base_surface_id, primary_startup_complete, self.startup_ready, self.primary_output_ready)
     }
 
     fn check_compile_outcome<T>(
         &mut self,
-        result: &Result<
-            crate::renderer::RendererCompileOutcome<T>,
-            crate::renderer::RendererCompileError,
-        >,
+        result: &Result<crate::renderer::RendererCompileOutcome<T>, crate::renderer::RendererCompileError>,
         primary_startup_complete: bool,
         base_surface_id: SurfaceId,
     ) {
@@ -6616,30 +5897,21 @@ impl CompiledAppAttempt {
 
 struct SuspendedAppCompile {
     identity: crate::renderer::RendererPreparationIdentity,
-    attempt: CompiledAppAttempt,
+    attempt:  CompiledAppAttempt,
 }
 
-fn cancel_suspended_app_compile(
-    renderer: &mut WgpuRenderer,
-    suspended: &mut Option<SuspendedAppCompile>,
-) {
+fn cancel_suspended_app_compile(renderer: &mut WgpuRenderer, suspended: &mut Option<SuspendedAppCompile>) {
     if let Some(waiting) = suspended.take() {
         renderer.cancel_pending_preparation(&waiting.identity);
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn browser_input_constraints(
-    physical: winit::dpi::PhysicalSize<u32>,
-    platform_density: f32,
-    scale: f32,
-    visible: Option<Size>,
-) -> Constraints {
+fn browser_input_constraints(physical: winit::dpi::PhysicalSize<u32>, platform_density: f32, scale: f32, visible: Option<Size>) -> Constraints {
     let logical = Size::new(physical.width as f32 / scale, physical.height as f32 / scale);
-    Constraints::loose(visible.map_or(logical, |visible| Size::new(
-        logical.width.min(visible.width * platform_density / scale),
-        logical.height.min(visible.height * platform_density / scale),
-    )))
+    Constraints::loose(visible.map_or(logical, |visible| {
+        Size::new(logical.width.min(visible.width * platform_density / scale), logical.height.min(visible.height * platform_density / scale))
+    }))
 }
 
 // Both immediate and asynchronously qualified frames use this same Encode and
@@ -6649,8 +5921,7 @@ fn finish_compiled_app_attempt(
     compiled: crate::renderer::sdf_frame_custody::SdfCompiledFrame,
     attempt: &mut CompiledAppAttempt,
     window: &winit::window::Window,
-    #[cfg(target_os = "macos")]
-    startup_presentation: &mut Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
+    #[cfg(target_os = "macos")] startup_presentation: &mut Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
     base_surface_id: SurfaceId,
     primary_startup_complete: &mut bool,
     required_text_faults: &mut RequiredTextFaultGuard,
@@ -6663,13 +5934,21 @@ fn finish_compiled_app_attempt(
     resize_profiler::add_compile_time_us(compile_us as u64);
     required_text_faults.compiled(attempt.id, compiled.plan());
     let plot_images: Vec<_> = if attempt.primary_output_ready {
-        attempt.plots.iter().filter_map(|plot| {
-            let front = plot.front.as_ref()?;
-            let binding = renderer.compiled_plot_image(compiled.plan(), base_surface_id, front.texture_id());
-            Some((front.clone(), binding))
-        }).collect()
-    } else { Vec::new() };
-    if let Some(recorder) = &mut attempt.recorder { recorder.compiled_frame(&compiled); }
+        attempt
+            .plots
+            .iter()
+            .filter_map(|plot| {
+                let front = plot.front.as_ref()?;
+                let binding = renderer.compiled_plot_image(compiled.plan(), base_surface_id, front.texture_id());
+                Some((front.clone(), binding))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(recorder) = &mut attempt.recorder {
+        recorder.compiled_frame(&compiled);
+    }
     let render_start = Instant::now();
     #[cfg(target_os = "macos")]
     let mut primary_occluded = false;
@@ -6685,10 +5964,7 @@ fn finish_compiled_app_attempt(
             ),
         )
         .unwrap_or_else(|error| {
-            tracing::error!(
-                ?error,
-                "SDF output custody failed; frame cancelled before submission"
-            );
+            tracing::error!(?error, "SDF output custody failed; frame cancelled before submission");
             Vec::new()
         });
     if primary_occluded {
@@ -6715,10 +5991,7 @@ fn finish_compiled_app_attempt(
                 if availability != Some(Ok(())) {
                     first_refusal.get_or_insert((front.texture_id(), expected, *binding, availability));
                     front.withdraw();
-                    tracing::warn!(
-                        texture_id = front.texture_id(),
-                        "Current Plot image refused before target submission"
-                    );
+                    tracing::warn!(texture_id = front.texture_id(), "Current Plot image refused before target submission");
                 }
             }
             if let Some((texture_id, expected, compiled, availability)) = first_refusal {
@@ -6744,10 +6017,7 @@ fn finish_compiled_app_attempt(
                         attempt = attempt.id.sequence(), ?surface_id);
                 }),
             ) {
-                tracing::error!(
-                    ?error,
-                    "Startup Image custody validation failed; target not presented"
-                );
+                tracing::error!(?error, "Startup Image custody validation failed; target not presented");
                 continue;
             }
             crate::platform::window::finish_startup_visibility(window);
@@ -6758,19 +6028,33 @@ fn finish_compiled_app_attempt(
                 drop(startup_presentation.take());
             }
             *primary_startup_complete = true;
-        } else if let Some(child) = child_windows.values_mut().find(|child| child.surface_id == surface_id && child.retained.is_some()) {
+        } else if let Some(child) = child_windows
+            .values_mut()
+            .find(|child| child.surface_id == surface_id && child.retained.is_some())
+        {
             let view = child.retained.as_mut().expect("retained output owner");
-            if view.closing.is_some() { continue; }
+            if view.closing.is_some() {
+                continue;
+            }
             let result = if !view.startup_complete {
                 crate::platform::window::prepare_startup_visibility(child.window.as_ref());
                 renderer.submit_sdf_output_startup(output, || {
                     #[cfg(not(target_os = "macos"))]
                     child.window.set_visible(true);
                 })
-            } else { renderer.submit_sdf_output(output) };
+            } else {
+                renderer.submit_sdf_output(output)
+            };
             if let Err(error) = result {
-                window_views::begin_window_retirement(context, child.window_id, view,
-                    Some(WindowViewFailure { kind: WindowViewFailureKind::ContentStartup, message: format!("output submission: {error:?}") }));
+                window_views::begin_window_retirement(
+                    context,
+                    child.window_id,
+                    view,
+                    Some(WindowViewFailure {
+                        kind:    WindowViewFailureKind::ContentStartup,
+                        message: format!("output submission: {error:?}"),
+                    }),
+                );
                 continue;
             }
             if !view.startup_complete {
@@ -6784,11 +6068,7 @@ fn finish_compiled_app_attempt(
                 runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
             }
         } else if let Err(error) = renderer.submit_sdf_output(output) {
-            tracing::error!(
-                ?error,
-                ?surface_id,
-                "SDF submission rejected; target not presented"
-            );
+            tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
             continue;
         }
         submitted_output = true;
@@ -6800,10 +6080,10 @@ fn finish_compiled_app_attempt(
                 }
             }
         }
-        if surface_id == base_surface_id { retained_scene_cache.note_sdf_target_output(surface_id); }
-        context
-            .ui_scale
-            .set_output(surface_id, UiScaleTargetOutput::Submitted);
+        if surface_id == base_surface_id {
+            retained_scene_cache.note_sdf_target_output(surface_id);
+        }
+        context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
         if let Some(runtime) = &mut retained_scene_cache.presentation {
             runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
         }
@@ -6828,26 +6108,16 @@ fn finish_compiled_app_attempt(
     completed_frame
 }
 
-fn publish_framework_appearance(
-    tree: &mut WidgetTree,
-    cache: &mut RetainedSceneCache,
-    next: Option<&FrameworkAppearanceSnapshot>,
-) {
+fn publish_framework_appearance(tree: &mut WidgetTree, cache: &mut RetainedSceneCache, next: Option<&FrameworkAppearanceSnapshot>) {
     let previous = cache.appearance.as_ref();
     if previous == next {
         return;
     }
-    let mut owners: Vec<_> = previous
-        .into_iter()
-        .chain(next)
-        .flat_map(FrameworkAppearanceSnapshot::owners)
-        .collect();
+    let mut owners: Vec<_> = previous.into_iter().chain(next).flat_map(FrameworkAppearanceSnapshot::owners).collect();
     owners.sort_unstable_by_key(|owner| owner.0);
     owners.dedup();
     for owner in owners {
-        if previous.map(|snapshot| snapshot.for_owner(owner))
-            != next.map(|snapshot| snapshot.for_owner(owner))
-        {
+        if previous.map(|snapshot| snapshot.for_owner(owner)) != next.map(|snapshot| snapshot.for_owner(owner)) {
             if let Some(node) = tree.find_by_id(owner) {
                 tree.mark_paint_dirty(node);
             }
@@ -6858,19 +6128,19 @@ fn publish_framework_appearance(
 
 #[derive(Clone, PartialEq)]
 struct RetainedTransientState {
-    drag: Option<RetainedDragState>,
-    tooltip: Option<TooltipRenderState>,
+    drag:          Option<RetainedDragState>,
+    tooltip:       Option<TooltipRenderState>,
     tooltip_owner: Option<TreeWidgetId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RetainedDragState {
-    source_widget: TreeWidgetId,
+    source_widget:  TreeWidgetId,
     display_x_bits: u32,
     display_y_bits: u32,
-    width_bits: u32,
-    height_bits: u32,
-    alpha_bits: u32,
+    width_bits:     u32,
+    height_bits:    u32,
+    alpha_bits:     u32,
 }
 
 enum RootTransient<'a> {
@@ -6880,35 +6150,65 @@ enum RootTransient<'a> {
 
 #[allow(clippy::too_many_arguments)]
 fn append_root_transient(
-    builder: &mut SceneBuilder, tree: &WidgetTree, root: NodeId, theme: &Theme,
-    text_engine: &mut dyn TextEngine, icon_registry: &crate::core::icon::IconRegistry,
-    frame_time_ms: u64, timeline: &crate::core::animation::Timeline,
-    interpolated_rects: &InterpolatedVisualRects, scale_factor: f32,
-    focused_widget: Option<TreeWidgetId>, keyboard_mode: KeyboardAuthorityMode,
-    hits: &mut Vec<OverlayHitEntry>, triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    builder: &mut SceneBuilder,
+    tree: &WidgetTree,
+    root: NodeId,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
+    interpolated_rects: &InterpolatedVisualRects,
+    scale_factor: f32,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    hits: &mut Vec<OverlayHitEntry>,
+    triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     transient: RootTransient<'_>,
 ) {
-    let owner = match transient { RootTransient::Drag(drag) => Some(drag.source_widget), RootTransient::Tooltip(_, owner) => owner };
-    if owner.is_some_and(|owner| tree.find_by_id(owner).is_none())
-        || tree.has_modal_composition_for(root) && owner.is_none() { return; }
+    let owner = match transient {
+        RootTransient::Drag(drag) => Some(drag.source_widget),
+        RootTransient::Tooltip(_, owner) => owner,
+    };
+    if owner.is_some_and(|owner| tree.find_by_id(owner).is_none()) || tree.has_modal_composition_for(root) && owner.is_none() {
+        return;
+    }
     let mut local = SceneBuilder::with_scale_factor(scale_factor);
     {
-        let mut cx = PaintContext::new_with_overlay_output(tree, &mut local, theme, text_engine,
-            icon_registry, frame_time_ms, timeline, interpolated_rects,
-            OverlayHitOutput::Retained(hits), triggers, scale_factor, focused_widget, keyboard_mode);
+        let mut cx = PaintContext::new_with_overlay_output(
+            tree,
+            &mut local,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            OverlayHitOutput::Retained(hits),
+            triggers,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+        );
         match transient {
             RootTransient::Drag(drag) => {
                 let alpha = f32::from_bits(drag.alpha_bits);
                 if alpha > 0.001 {
                     if let Some(node) = tree.find_by_id(drag.source_widget).and_then(|id| tree.node(id)) {
-                        node.widget.paint_drag_proxy(&mut cx, RectF::new(
-                            f32::from_bits(drag.display_x_bits) + 8.0, f32::from_bits(drag.display_y_bits) + 8.0,
-                            f32::from_bits(drag.width_bits), f32::from_bits(drag.height_bits)), alpha);
+                        node.widget.paint_drag_proxy(
+                            &mut cx,
+                            RectF::new(
+                                f32::from_bits(drag.display_x_bits) + 8.0,
+                                f32::from_bits(drag.display_y_bits) + 8.0,
+                                f32::from_bits(drag.width_bits),
+                                f32::from_bits(drag.height_bits),
+                            ),
+                            alpha,
+                        );
                     }
                 }
             }
-            RootTransient::Tooltip(tooltip, _) => crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
-                &mut cx, tooltip.anchor, &tooltip.content),
+            RootTransient::Tooltip(tooltip, _) => crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(&mut cx, tooltip.anchor, &tooltip.content),
         }
     }
     builder.push_modal_fragment(Arc::from(local.build().root), owner.and_then(|owner| tree.modal_band(owner)));
@@ -6917,36 +6217,36 @@ fn append_root_transient(
 impl RetainedDragState {
     fn capture(drag: &crate::core::drag_drop::DragSession) -> Self {
         Self {
-            source_widget: drag.source_widget,
+            source_widget:  drag.source_widget,
             display_x_bits: drag.display_pos.x.to_bits(),
             display_y_bits: drag.display_pos.y.to_bits(),
-            width_bits: drag.source_size.width.to_bits(),
-            height_bits: drag.source_size.height.to_bits(),
-            alpha_bits: drag.ghost_alpha.to_bits(),
+            width_bits:     drag.source_size.width.to_bits(),
+            height_bits:    drag.source_size.height.to_bits(),
+            alpha_bits:     drag.ghost_alpha.to_bits(),
         }
     }
 }
 
 struct RetainedPaintOutcome {
-    scene: Option<SceneGraph>,
+    scene:               Option<SceneGraph>,
     overlay_hit_regions: Vec<OverlayHitEntry>,
-    visual_changed: bool,
+    visual_changed:      bool,
 }
 
 struct RetainedPaintEnvironment<'a> {
-    tree: &'a WidgetTree,
-    theme: &'a Theme,
-    text_engine: &'a mut dyn TextEngine,
-    icon_registry: &'a crate::core::icon::IconRegistry,
-    frame_time_ms: u64,
-    timeline: &'a crate::core::animation::Timeline,
-    interpolated_rects: &'a InterpolatedVisualRects,
-    scale_factor: f32,
-    focused_widget: Option<TreeWidgetId>,
-    keyboard_mode: KeyboardAuthorityMode,
-    appearance: Option<&'a FrameworkAppearanceSnapshot>,
-    cache: &'a mut RetainedSceneCache,
-    cleaned_nodes: Vec<NodeId>,
+    tree:                 &'a WidgetTree,
+    theme:                &'a Theme,
+    text_engine:          &'a mut dyn TextEngine,
+    icon_registry:        &'a crate::core::icon::IconRegistry,
+    frame_time_ms:        u64,
+    timeline:             &'a crate::core::animation::Timeline,
+    interpolated_rects:   &'a InterpolatedVisualRects,
+    scale_factor:         f32,
+    focused_widget:       Option<TreeWidgetId>,
+    keyboard_mode:        KeyboardAuthorityMode,
+    appearance:           Option<&'a FrameworkAppearanceSnapshot>,
+    cache:                &'a mut RetainedSceneCache,
+    cleaned_nodes:        Vec<NodeId>,
     recomposed_fragments: usize,
 }
 
@@ -6958,11 +6258,7 @@ impl RetainedPaintEnvironment<'_> {
         }
 
         #[cfg(debug_assertions)]
-        debug_assert!(
-            node.layout_epoch > 0 && !node.dirty_layout,
-            "SPEC-HAL-354: retained paint requires valid completed geometry for {:?}",
-            node_id
-        );
+        debug_assert!(node.layout_epoch > 0 && !node.dirty_layout, "SPEC-HAL-354: retained paint requires valid completed geometry for {:?}", node_id);
 
         let widget_id = node.id;
         let date_time_popup = date_time_window_popup_open(node.widget.as_ref());
@@ -6979,13 +6275,13 @@ impl RetainedPaintEnvironment<'_> {
         } else {
             let cached = cached.as_ref()?;
             PaintedLocalFragments {
-                local: cached.local.clone(),
-                overlay: cached.overlay.clone(),
-                overlay_eligibility: cached.overlay_eligibility,
-                overlay_hit_regions: cached.own_overlay_hit_regions.clone(),
-                tooltip_triggers: cached.own_tooltip_triggers.clone(),
+                local:                                   cached.local.clone(),
+                overlay:                                 cached.overlay.clone(),
+                overlay_eligibility:                     cached.overlay_eligibility,
+                overlay_hit_regions:                     cached.own_overlay_hit_regions.clone(),
+                tooltip_triggers:                        cached.own_tooltip_triggers.clone(),
                 #[cfg(debug_assertions)]
-                key_widget_map: cached.own_key_widget_map.clone(),
+                key_widget_map:                          cached.own_key_widget_map.clone(),
             }
         };
         let local = painted.local;
@@ -6996,19 +6292,10 @@ impl RetainedPaintEnvironment<'_> {
         #[cfg(debug_assertions)]
         let own_key_widget_map = painted.key_widget_map;
 
-        let (
-            abs_rect,
-            children,
-            spec088_clip,
-            clip_bounds,
-            clip_rounded,
-            scroll_offset,
-        ) = {
+        let (abs_rect, children, spec088_clip, clip_bounds, clip_rounded, scroll_offset) = {
             let node = self.tree.node(node_id)?;
             (
-                self.tree
-                    .get_absolute_paint_rect(node_id)
-                    .unwrap_or(RectF::zero()),
+                self.tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero()),
                 self.tree.control_subtree_children(node_id),
                 self.tree.child_clip_source(node_id),
                 node.widget.clip_bounds(),
@@ -7029,14 +6316,7 @@ impl RetainedPaintEnvironment<'_> {
         if let Some(source) = spec088_clip {
             builder.begin_clip(source, None);
         }
-        let absolute_clip = clip_bounds.map(|clip_rect| {
-            RectF::new(
-                abs_rect.x + clip_rect.x,
-                abs_rect.y + clip_rect.y,
-                clip_rect.width,
-                clip_rect.height,
-            )
-        });
+        let absolute_clip = clip_bounds.map(|clip_rect| RectF::new(abs_rect.x + clip_rect.x, abs_rect.y + clip_rect.y, clip_rect.width, clip_rect.height));
         if let Some(abs_clip) = absolute_clip {
             #[cfg(debug_assertions)]
             if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
@@ -7058,7 +6338,9 @@ impl RetainedPaintEnvironment<'_> {
                 let band = self.tree.node(child_id).and_then(|node| self.tree.modal_root_band(node.id));
                 if band.is_some() {
                     let fragment = SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
-                        children: child.composed.clone(), control_subtree_member: member, modal_band: band,
+                        children:               child.composed.clone(),
+                        control_subtree_member: member,
+                        modal_band:             band,
                     });
                     builder.push_retained_fragment(Arc::from([fragment]));
                 } else {
@@ -7090,7 +6372,7 @@ impl RetainedPaintEnvironment<'_> {
                         }
                         main_affordances.push(MainAffordanceExport {
                             member: export.member,
-                            nodes: Arc::from(scoped.build().root),
+                            nodes:  Arc::from(scoped.build().root),
                         });
                     }
                 }
@@ -7157,15 +6439,8 @@ impl RetainedPaintEnvironment<'_> {
     fn paint_local_fragments(&mut self, node_id: NodeId) -> Option<PaintedLocalFragments> {
         let node = self.tree.node(node_id)?;
         let widget_id = node.id;
-        let abs_rect = self
-            .tree
-            .get_absolute_paint_rect(node_id)
-            .unwrap_or(RectF::zero());
-        let visual_rect = self
-            .interpolated_rects
-            .get(&widget_id)
-            .copied()
-            .unwrap_or(abs_rect);
+        let abs_rect = self.tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
+        let visual_rect = self.interpolated_rects.get(&widget_id).copied().unwrap_or(abs_rect);
         let children = self.tree.children(node_id);
 
         let mut local_builder = SceneBuilder::with_scale_factor(self.scale_factor);
@@ -7190,12 +6465,7 @@ impl RetainedPaintEnvironment<'_> {
             crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
             cx.set_current_node(node_id);
             cx.set_appearance_snapshot(self.appearance);
-            cx.set_button_sdf_material(
-                self.cache
-                    .sdf_paint_inputs
-                    .as_ref()
-                    .and_then(|inputs| inputs.get(&widget_id)),
-            );
+            cx.set_button_sdf_material(self.cache.sdf_paint_inputs.as_ref().and_then(|inputs| inputs.get(&widget_id)));
             cx.scene.set_current_painting_widget(widget_id.0);
             resize_profiler::inc_local_paint();
             node.widget.paint(&mut cx, visual_rect, &children);
@@ -7234,17 +6504,12 @@ impl RetainedPaintEnvironment<'_> {
             cx.scene.clear_current_painting_widget();
         }
         image_dependencies.extend(overlay_builder.take_admitted_image_dependencies());
-        self.cache
-            .replace_image_dependencies(widget_id, image_dependencies);
+        self.cache.replace_image_dependencies(widget_id, image_dependencies);
         let overlay_scene = overlay_builder.build();
         #[cfg(debug_assertions)]
         merge_retained_key_widget_map(&mut own_key_widget_map, overlay_scene.key_widget_map());
         let overlay = Arc::<[SceneNode]>::from(overlay_scene.root);
-        let overlay_eligibility = MainAffordanceEligibility::capture(
-            &overlay,
-            !overlay_hit_regions.is_empty(),
-            !overlay_tooltip_triggers.is_empty(),
-        );
+        let overlay_eligibility = MainAffordanceEligibility::capture(&overlay, !overlay_hit_regions.is_empty(), !overlay_tooltip_triggers.is_empty());
 
         local_overlay_hit_regions.extend(overlay_hit_regions);
         local_tooltip_triggers.extend(overlay_tooltip_triggers);
@@ -7261,17 +6526,10 @@ impl RetainedPaintEnvironment<'_> {
 }
 
 #[cfg(debug_assertions)]
-fn merge_retained_key_widget_map(
-    destination: &mut HashMap<SceneNodeKey, u64>,
-    source: &HashMap<SceneNodeKey, u64>,
-) {
+fn merge_retained_key_widget_map(destination: &mut HashMap<SceneNodeKey, u64>, source: &HashMap<SceneNodeKey, u64>) {
     for (key, widget_id) in source {
         let previous = destination.insert(*key, *widget_id);
-        debug_assert!(
-            previous.is_none(),
-            "SPEC-HAL-083: retained SceneNodeKey {:?} was emitted more than once",
-            key
-        );
+        debug_assert!(previous.is_none(), "SPEC-HAL-083: retained SceneNodeKey {:?} was emitted more than once", key);
     }
 }
 
@@ -7279,30 +6537,10 @@ fn merge_retained_key_widget_map(
 fn paint_clip_debug_outline(builder: &mut SceneBuilder, rect: RectF) {
     let color = crate::core::paint::Color::from_srgb(1.0, 0.0, 1.0, 0.8).into();
     let width = 2.0;
-    builder.push_rect(
-        RectF::new(rect.x, rect.y, rect.width, width),
-        color,
-        100,
-        None,
-    );
-    builder.push_rect(
-        RectF::new(rect.x, rect.y + rect.height - width, rect.width, width),
-        color,
-        100,
-        None,
-    );
-    builder.push_rect(
-        RectF::new(rect.x, rect.y, width, rect.height),
-        color,
-        100,
-        None,
-    );
-    builder.push_rect(
-        RectF::new(rect.x + rect.width - width, rect.y, width, rect.height),
-        color,
-        100,
-        None,
-    );
+    builder.push_rect(RectF::new(rect.x, rect.y, rect.width, width), color, 100, None);
+    builder.push_rect(RectF::new(rect.x, rect.y + rect.height - width, rect.width, width), color, 100, None);
+    builder.push_rect(RectF::new(rect.x, rect.y, width, rect.height), color, 100, None);
+    builder.push_rect(RectF::new(rect.x + rect.width - width, rect.y, width, rect.height), color, 100, None);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7343,10 +6581,14 @@ fn paint_tree_reusing(
         let mut removed = Vec::new();
         retained_cache.entries.retain(|owner, _| {
             let live = tree.find_by_id(*owner).is_some_and(|node| tree.is_descendant_or_same(node, root));
-            if !live { removed.push(*owner); }
+            if !live {
+                removed.push(*owner);
+            }
             live
         });
-        for owner in removed { retained_cache.replace_image_dependencies(owner, Vec::new()); }
+        for owner in removed {
+            retained_cache.replace_image_dependencies(owner, Vec::new());
+        }
         retained_cache.structure_generation = structure_generation;
     }
     if let Some(dependencies) = &retained_cache.image_dependencies {
@@ -7366,8 +6608,7 @@ fn paint_tree_reusing(
             }
         }
     }
-    if retained_cache.context_key.map(|key| key.scale_factor_bits)
-        != Some(context_key.scale_factor_bits)
+    if retained_cache.context_key.map(|key| key.scale_factor_bits) != Some(context_key.scale_factor_bits)
         || cfg!(debug_assertions) && std::env::var("HALCYON_DEBUG_CLIPS").is_ok()
     {
         tree.mark_subtree_paint_dirty(root);
@@ -7383,9 +6624,7 @@ fn paint_tree_reusing(
             tree.mark_paint_dirty_by_widget_id(*owner);
         }
     }
-    retained_cache
-        .interpolated_rects
-        .clone_from(interpolated_rects);
+    retained_cache.interpolated_rects.clone_from(interpolated_rects);
     tree.invalidate_changed_popup_hits_in_root(Some(root), scale_factor, interpolated_rects);
 
     let drag_state = active_drag.cloned();
@@ -7393,21 +6632,20 @@ fn paint_tree_reusing(
     let root_widget_id = tree.node(root).map(|node| node.id);
     let root_is_clean = tree.node(root).is_some_and(|node| !node.dirty_composition);
     if !force_scene && root_is_clean {
-        if let Some(root_scene) =
-            root_widget_id.and_then(|widget_id| retained_cache.entries.get(&widget_id))
-        {
+        if let Some(root_scene) = root_widget_id.and_then(|widget_id| retained_cache.entries.get(&widget_id)) {
             let transient_state = RetainedTransientState {
-                drag: drag_state,
-                tooltip: tooltip_render.resolve(&root_scene.tooltip_triggers, theme, text_engine)
+                drag:          drag_state,
+                tooltip:       tooltip_render
+                    .resolve(&root_scene.tooltip_triggers, theme, text_engine)
                     .filter(|_| !tree.has_modal_composition_for(root) || tooltip_render.owner().is_some()),
                 tooltip_owner: tooltip_render.owner(),
             };
             if retained_cache.transient_state.as_ref() == Some(&transient_state) {
                 tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
                 return RetainedPaintOutcome {
-                    scene: None,
+                    scene:               None,
                     overlay_hit_regions: root_scene.overlay_hit_regions.clone(),
-                    visual_changed: false,
+                    visual_changed:      false,
                 };
             }
         }
@@ -7431,15 +6669,8 @@ fn paint_tree_reusing(
             recomposed_fragments: 0,
         };
         let root_scene = environment.build_fragment(root).unwrap_or_default();
-        assert!(
-            root_scene.main_affordances.is_empty(),
-            "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
-        );
-        (
-            root_scene,
-            environment.cleaned_nodes,
-            environment.recomposed_fragments,
-        )
+        assert!(root_scene.main_affordances.is_empty(), "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root");
+        (root_scene, environment.cleaned_nodes, environment.recomposed_fragments)
     };
 
     for node_id in cleaned_nodes {
@@ -7451,22 +6682,15 @@ fn paint_tree_reusing(
     }
 
     let root_scene = match presentation.as_deref_mut() {
-        Some(runtime) => runtime.compose(
-            tree,
-            retained_cache,
-            root,
-            &root_scene,
-            text_engine,
-            scale_factor,
-            presentation_target,
-            interpolated_rects,
-            appearance,
-        ),
+        Some(runtime) => {
+            runtime.compose(tree, retained_cache, root, &root_scene, text_engine, scale_factor, presentation_target, interpolated_rects, appearance)
+        }
         None => root_scene,
     };
     tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
     let tooltip_owner = tooltip_render.owner();
-    let tooltip_render = tooltip_render.resolve(tooltip_triggers, theme, text_engine)
+    let tooltip_render = tooltip_render
+        .resolve(tooltip_triggers, theme, text_engine)
         .filter(|_| !tree.has_modal_composition_for(root) || tooltip_owner.is_some());
     let transient_state = RetainedTransientState {
         drag: drag_state,
@@ -7476,21 +6700,37 @@ fn paint_tree_reusing(
     let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
     retained_cache.transient_state = Some(transient_state);
     let mut overlay_hit_regions = root_scene.overlay_hit_regions;
-    let mut scene_builder = recycled_scene.take().map_or_else(
-        || SceneBuilder::with_scale_factor(scale_factor),
-        |storage| SceneBuilder::with_recycled_storage(scale_factor, storage),
-    );
+    let mut scene_builder = recycled_scene
+        .take()
+        .map_or_else(|| SceneBuilder::with_scale_factor(scale_factor), |storage| SceneBuilder::with_recycled_storage(scale_factor, storage));
     scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
     scene_builder.push_retained_fragment(root_scene.composed);
     append_date_time_window_popups(&mut scene_builder, tree, &root_scene.window_popups);
     #[cfg(debug_assertions)]
     scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
 
-    for transient in active_drag.map(RootTransient::Drag).into_iter()
-        .chain(tooltip_render.as_ref().map(|tooltip| RootTransient::Tooltip(tooltip, tooltip_owner))) {
-        append_root_transient(&mut scene_builder, tree, root, theme, text_engine, icon_registry,
-            frame_time_ms, timeline, interpolated_rects, scale_factor, focused_widget, keyboard_mode,
-            &mut overlay_hit_regions, tooltip_triggers, transient);
+    for transient in active_drag
+        .map(RootTransient::Drag)
+        .into_iter()
+        .chain(tooltip_render.as_ref().map(|tooltip| RootTransient::Tooltip(tooltip, tooltip_owner)))
+    {
+        append_root_transient(
+            &mut scene_builder,
+            tree,
+            root,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+            &mut overlay_hit_regions,
+            tooltip_triggers,
+            transient,
+        );
     }
 
     RetainedPaintOutcome {
@@ -7551,10 +6791,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // SPEC-HAL-086 Stage 7: This rect is in absolute logical coordinates WITHOUT scroll applied.
     // Scroll transforms are now in the scene graph via ScrollNode, not baked into positions.
     // SPEC-HAL-141: Use getter for private geometry field
-    let abs_rect = cx
-        .tree
-        .get_absolute_paint_rect(node_id)
-        .unwrap_or(RectF::zero());
+    let abs_rect = cx.tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
 
     // SPEC-HAL-078 Stage 3: Store widget ID for paint-time interpolation lookup
     let widget_id = node.id;
@@ -7569,11 +6806,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     let (clip_bounds, clip_rounded, scroll_offset) = if let Some(node) = cx.tree.node(node_id) {
         let bounds = node.widget.clip_bounds();
         // SPEC-R-020 Stage 5: Query rounded corners only if clipping is active
-        let rounded = if bounds.is_some() {
-            node.widget.clip_bounds_rounded()
-        } else {
-            None
-        };
+        let rounded = if bounds.is_some() { node.widget.clip_bounds_rounded() } else { None };
         // SPEC-HAL-086 Stage 7: Get scroll offset for scene graph scroll node
         let scroll = node.widget.scroll_offset();
         (bounds, rounded, scroll)
@@ -7626,12 +6859,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // If widget needs clipping, wrap children in a clip node
     if let Some(clip_rect) = clip_bounds {
         // Convert relative clip bounds to absolute coordinates
-        let abs_clip = RectF::new(
-            abs_rect.x + clip_rect.x,
-            abs_rect.y + clip_rect.y,
-            clip_rect.width,
-            clip_rect.height,
-        );
+        let abs_clip = RectF::new(abs_rect.x + clip_rect.x, abs_rect.y + clip_rect.y, clip_rect.width, clip_rect.height);
 
         // Stage 42H: Debug overlay for clip visualization.
         // INV-42H-4 (Clip Stack Validity): Visualize clip rects to verify correctness.
@@ -7643,43 +6871,17 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             let outline_color = crate::core::paint::Color::from_srgb(1.0, 0.0, 1.0, 0.8); // Magenta
             let bw = 2.0; // border width
             // Top edge
-            cx.scene.push_rect(
-                RectF::new(abs_clip.x, abs_clip.y, abs_clip.width, bw),
-                outline_color,
-                100,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(RectF::new(abs_clip.x, abs_clip.y, abs_clip.width, bw), outline_color, 100, cx.scene_key);
             // Bottom edge
-            cx.scene.push_rect(
-                RectF::new(
-                    abs_clip.x,
-                    abs_clip.y + abs_clip.height - bw,
-                    abs_clip.width,
-                    bw,
-                ),
-                outline_color,
-                100,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(RectF::new(abs_clip.x, abs_clip.y + abs_clip.height - bw, abs_clip.width, bw), outline_color, 100, cx.scene_key);
             // Left edge
-            cx.scene.push_rect(
-                RectF::new(abs_clip.x, abs_clip.y, bw, abs_clip.height),
-                outline_color,
-                100,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(RectF::new(abs_clip.x, abs_clip.y, bw, abs_clip.height), outline_color, 100, cx.scene_key);
             // Right edge
-            cx.scene.push_rect(
-                RectF::new(
-                    abs_clip.x + abs_clip.width - bw,
-                    abs_clip.y,
-                    bw,
-                    abs_clip.height,
-                ),
-                outline_color,
-                100,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(RectF::new(abs_clip.x + abs_clip.width - bw, abs_clip.y, bw, abs_clip.height), outline_color, 100, cx.scene_key);
         }
 
         // SPEC-R-020 Stage 5: Pass rounded corners to scene builder
@@ -7758,26 +6960,22 @@ pub struct UiThreadConfig {
     /// Application input policy installed before the first input and paint.
     pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
     /// Theme for widget rendering
-    pub theme: Theme,
+    pub theme:                 Theme,
     /// Text engine for layout/paint (must be Send)
-    pub text_engine: Box<dyn TextEngine + Send>,
+    pub text_engine:           Box<dyn TextEngine + Send>,
     /// Initial layout constraints
-    pub initial_constraints: Constraints,
+    pub initial_constraints:   Constraints,
     /// SPEC-HAL-018 Stage 14: Optional initial screen builder.
     /// If provided, this closure is called inside the UI thread to create
     /// the initial screen, which is then pushed onto the screen stack.
     /// The closure runs in the UI thread, so the Screen doesn't need to be Send.
-    pub initial_screen: Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
+    pub initial_screen:        Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
     /// SPEC-HAL-266: Initial device pixel ratio from the OS window.
-    pub initial_scale_factor: f32,
+    pub initial_scale_factor:  f32,
 }
 
 impl UiThreadConfig {
-    pub fn new(
-        theme: Theme,
-        text_engine: Box<dyn TextEngine + Send>,
-        initial_constraints: Constraints,
-    ) -> Self {
+    pub fn new(theme: Theme, text_engine: Box<dyn TextEngine + Send>, initial_constraints: Constraints) -> Self {
         Self {
             ui_interaction_policy: Default::default(),
             theme,
@@ -7788,10 +6986,7 @@ impl UiThreadConfig {
         }
     }
 
-    pub fn with_ui_interaction_policy(
-        mut self,
-        policy: crate::core::event::UiInteractionPolicy,
-    ) -> Self {
+    pub fn with_ui_interaction_policy(mut self, policy: crate::core::event::UiInteractionPolicy) -> Self {
         self.ui_interaction_policy = policy;
         self
     }
@@ -7875,23 +7070,10 @@ fn apply_deferred_focus_requests_in_root(
         let Some(widget_id) = widget_tree.widget_id_for_node(focus_node) else {
             continue;
         };
-        event_router.request_focus_with_text_engine(
-            widget_tree,
-            widget_id,
-            domain_state,
-            Some(&mut *text_engine),
-        );
-        let is_capture_eligible = widget_tree
-            .node(focus_node)
-            .is_some_and(|node| node.widget.capture_eligible());
+        event_router.request_focus_with_text_engine(widget_tree, widget_id, domain_state, Some(&mut *text_engine));
+        let is_capture_eligible = widget_tree.node(focus_node).is_some_and(|node| node.widget.capture_eligible());
         if is_capture_eligible {
-            event_router.enter_capture_with_text_engine(
-                widget_tree,
-                widget_id,
-                focus_node,
-                domain_state,
-                Some(&mut *text_engine),
-            );
+            event_router.enter_capture_with_text_engine(widget_tree, widget_id, focus_node, domain_state, Some(&mut *text_engine));
         }
     }
 }
@@ -7910,11 +7092,7 @@ pub(crate) fn handle_window_focus_changed<'a>(
             if let Some(owner) = state.focus_manager.focused() {
                 state.focus_manager.remember_focus(owner);
             }
-            event_router.cancel_all_pointer_sessions_with_tree(
-                widget_tree,
-                crate::core::event::CancellationReason::SystemCancel,
-                state,
-            );
+            event_router.cancel_all_pointer_sessions_with_tree(widget_tree, crate::core::event::CancellationReason::SystemCancel, state);
             event_router.clear_hover(widget_tree, state);
             if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 event_router.interrupt_physical_keyboard_capture(
@@ -7922,7 +7100,7 @@ pub(crate) fn handle_window_focus_changed<'a>(
                     state,
                     crate::core::event::KeyboardCaptureInterruption {
                         reason: crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
-                        key: None,
+                        key:    None,
                     },
                     text_engine,
                 );
@@ -7984,16 +7162,16 @@ fn dispatch_engine_action(
                 }
             }
             KeyboardAuthorityMode::Navigation => {
-                let action_id = if *key_code == crate::core::event::KeyCode::Tab
-                    && !modifiers.ctrl && !modifiers.alt && !modifiers.meta
-                {
-                    Some(if modifiers.shift { crate::runtime::actions::ActionId::FOCUS_PREV }
-                        else { crate::runtime::actions::ActionId::FOCUS_NEXT })
+                let action_id = if *key_code == crate::core::event::KeyCode::Tab && !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
+                    Some(if modifiers.shift {
+                        crate::runtime::actions::ActionId::FOCUS_PREV
+                    } else {
+                        crate::runtime::actions::ActionId::FOCUS_NEXT
+                    })
                 } else {
                     binding_registry.lookup_key(*key_code, *physical_key, *modifiers)
                 };
-                if domain_state.ui_interaction_policy()
-                    == crate::core::event::UiInteractionPolicy::PointerDriven
+                if domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::PointerDriven
                     && action_id.is_some_and(|id| {
                         matches!(
                             id,
@@ -8014,19 +7192,13 @@ fn dispatch_engine_action(
                     // INV-112-K3: a held key cannot arm a newly focused Button.
                     Some(id)
                         if *repeat
-                            && matches!(
-                                id,
-                                crate::runtime::actions::ActionId::ACTIVATE
-                                    | crate::runtime::actions::ActionId::ENTER_WIDGET
-                            )
+                            && matches!(id, crate::runtime::actions::ActionId::ACTIVATE | crate::runtime::actions::ActionId::ENTER_WIDGET)
                             && domain_state
                                 .focus_manager
                                 .focused()
                                 .and_then(|owner| widget_tree.find_node_by_widget_id(owner))
                                 .and_then(|node| widget_tree.node(node))
-                                .is_some_and(|node| {
-                                    node.widget.as_any().is::<crate::widgets::button::Button>()
-                                }) =>
+                                .is_some_and(|node| node.widget.as_any().is::<crate::widgets::button::Button>()) =>
                     {
                         true
                     }
@@ -8040,21 +7212,9 @@ fn dispatch_engine_action(
                     Some(id) if id.is_engine_action() && !id.is_spatial_navigation() => {
                         use crate::runtime::actions::ActionId;
 
-                        let activating = !*repeat
-                            && matches!(id, ActionId::ACTIVATE | ActionId::ENTER_WIDGET);
-                        let activation_mount = if activating {
-                            domain_state.focus_manager.focused_mount(widget_tree)
-                        } else {
-                            None
-                        };
-                        let handled = event_router.handle_engine_action(
-                            widget_tree,
-                            id,
-                            Some(active_root),
-                            domain_state,
-                            text_engine,
-                            animation,
-                        );
+                        let activating = !*repeat && matches!(id, ActionId::ACTIVATE | ActionId::ENTER_WIDGET);
+                        let activation_mount = if activating { domain_state.focus_manager.focused_mount(widget_tree) } else { None };
+                        let handled = event_router.handle_engine_action(widget_tree, id, Some(active_root), domain_state, text_engine, animation);
                         if handled {
                             let mount = if matches!(id, ActionId::FOCUS_NEXT | ActionId::FOCUS_PREV) {
                                 domain_state.focus_manager.focused_mount(widget_tree)
@@ -8137,12 +7297,7 @@ fn cancel_relative_overlay_takeover(
         .active_modal_input_root_node()
         .is_some_and(|modal_root| tree.is_descendant_of_node(binding.capture_owner(), modal_root));
     if !owner_in_modal {
-        event_router.cancel_active_relative_with_tree(
-            tree,
-            domain_state,
-            RelativePointerCancellationReason::CaptureLost,
-            None,
-        );
+        event_router.cancel_active_relative_with_tree(tree, domain_state, RelativePointerCancellationReason::CaptureLost, None);
     }
 }
 
@@ -8185,23 +7340,23 @@ pub enum NavCommand {
 
 #[derive(Debug, Clone)]
 pub struct ChildWindowRequest {
-    pub id: WindowId,
-    pub parent: WindowId,
-    pub title: String,
-    pub width: u32,
-    pub height: u32,
+    pub id:            WindowId,
+    pub parent:        WindowId,
+    pub title:         String,
+    pub width:         u32,
+    pub height:        u32,
     pub initial_value: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ChildWindowSceneState {
-    pub window_id: WindowId,
+    pub window_id:        WindowId,
     pub parent_window_id: WindowId,
-    pub title: String,
-    pub bounds: RectF,
-    pub edit_buffer: String,
-    pub hovered_action: Option<ChildWindowAction>,
-    pub armed_action: Option<ChildWindowAction>,
+    pub title:            String,
+    pub bounds:           RectF,
+    pub edit_buffer:      String,
+    pub hovered_action:   Option<ChildWindowAction>,
+    pub armed_action:     Option<ChildWindowAction>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8213,13 +7368,13 @@ pub enum ChildWindowAction {
 #[derive(Debug, Clone, Copy)]
 pub struct ChildWindowActionRegion {
     pub action: ChildWindowAction,
-    pub rect: RectF,
+    pub rect:   RectF,
 }
 
 pub struct ChildWindowPaintContext<'a> {
-    pub theme: &'a Theme,
-    pub text_engine: &'a mut dyn TextEngine,
-    pub scene: &'a mut dyn crate::core::paint::PaintSink,
+    pub theme:          &'a Theme,
+    pub text_engine:    &'a mut dyn TextEngine,
+    pub scene:          &'a mut dyn crate::core::paint::PaintSink,
     pub action_regions: &'a mut Vec<ChildWindowActionRegion>,
 }
 
@@ -8253,9 +7408,7 @@ impl UiWakeHandle {
     /// presentation. Hidden-window retention and redraw stay with `App::run`;
     /// consumers retain responsibility for mount/source eligibility on UI.
     pub fn wake(&self) -> Result<(), UiWakeError> {
-        self.proxy
-            .send_event(())
-            .map_err(|_| UiWakeError::EventLoopClosed)
+        self.proxy.send_event(()).map_err(|_| UiWakeError::EventLoopClosed)
     }
 }
 
@@ -8280,50 +7433,50 @@ impl From<winit::window::Theme> for SystemColorScheme {
 /// Owns the effective theme, optional System appearance policy, navigation and
 /// shared application services. Screens retain their ordinary model owners.
 pub struct AppContext {
-    pub theme: Theme,
-    observed_color_scheme: Option<SystemColorScheme>,
-    system_themes: Option<(Theme, Theme)>,
-    developer_shortcuts_enabled: bool,
-    ui_waker: Option<UiWakeHandle>,
-    ui_scale: UiScaleState,
-    ui_scale_runtime: bool,
+    pub theme:                                Theme,
+    observed_color_scheme:                    Option<SystemColorScheme>,
+    system_themes:                            Option<(Theme, Theme)>,
+    developer_shortcuts_enabled:              bool,
+    ui_waker:                                 Option<UiWakeHandle>,
+    ui_scale:                                 UiScaleState,
+    ui_scale_runtime:                         bool,
     /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
-    nav_queue: Vec<NavCommand>,
+    nav_queue:                                Vec<NavCommand>,
     #[cfg(target_arch = "wasm32")]
-    web_navigation: Option<web_navigation::WebNavigationBinding>,
+    web_navigation:                           Option<web_navigation::WebNavigationBinding>,
     /// SPEC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
-    pub registry: ActionRegistry,
-    semantic_actions: SemanticActions,
-    pub(crate) action_palette_projection: Vec<crate::runtime::actions::ActionProjection>,
+    pub registry:                             ActionRegistry,
+    semantic_actions:                         SemanticActions,
+    pub(crate) action_palette_projection:     Vec<crate::runtime::actions::ActionProjection>,
     /// SPEC-HAL-031: Reactive signals for targeted widget invalidation.
-    pub signals: SignalStore,
+    pub signals:                              SignalStore,
     /// SPEC-HAL-161: Main-loop-owned bus for cross-window/domain signal delivery.
-    pub signal_bus: crate::core::signal_bus::SignalBus,
+    pub signal_bus:                           crate::core::signal_bus::SignalBus,
     /// SPEC-HAL-269: Shared toast manager for non-modal notifications.
-    pub toast_manager: Rc<RefCell<ToastManager>>,
+    pub toast_manager:                        Rc<RefCell<ToastManager>>,
     /// SPEC-HAL-270: Persistent notification log.
-    pub notification_manager: Rc<RefCell<NotificationManager>>,
+    pub notification_manager:                 Rc<RefCell<NotificationManager>>,
     /// SPEC-HAL-333 INV-G1: application-supplied menu model. None = no app menu.
-    menu_model: Option<crate::model::menu_model::MenuModel>,
+    menu_model:                               Option<crate::model::menu_model::MenuModel>,
     /// SPEC-HAL-333 INV-G1: cleared by set_menu_model; AppRoot installs once.
-    menu_model_installed: bool,
+    menu_model_installed:                     bool,
     /// Exit request flag - when true, App::run will exit the event loop.
-    exit_requested: bool,
+    exit_requested:                           bool,
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
-    theme_changed: bool,
+    theme_changed:                            bool,
     /// Screen invalidation requested during handle_input/flush (deferred because entry is popped).
-    screen_invalidate_requested: bool,
+    screen_invalidate_requested:              bool,
     /// Runtime child OS windows requested by screens. App::run owns creation.
-    pending_child_windows: Vec<ChildWindowRequest>,
+    pending_child_windows:                    Vec<ChildWindowRequest>,
     /// Monotonic runtime window ID allocator. WindowId::PRIMARY remains 0.
-    next_runtime_window_id: u64,
-    window_views: window_views::WindowViews,
+    next_runtime_window_id:                   u64,
+    window_views:                             window_views::WindowViews,
     /// SPEC-HAL-295: GPU resources for widgets that perform custom rendering.
     /// None until the renderer is created (populated by App::run).
-    gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
-    frame_realization_observer: Option<AppFrameObserver>,
+    gpu_resources:                            Option<crate::renderer::wgpu_renderer::GpuResources>,
+    frame_realization_observer:               Option<AppFrameObserver>,
     // INV-354-G1-RESULT-OWNER: only the application owns link/result reservations.
-    flat_viewport3d_transfers: Option<Box<crate::three_d::transfer::FlatViewport3DTransfers>>,
+    flat_viewport3d_transfers:                Option<Box<crate::three_d::transfer::FlatViewport3DTransfers>>,
     flat_viewport3d_transfer_admission_error: Option<crate::three_d::FlatViewport3DTransferError>,
 }
 
@@ -8397,10 +7550,7 @@ impl AppContext {
 
     fn flat_viewport3d_transfer_owner(
         &mut self,
-    ) -> Result<
-        &mut crate::three_d::transfer::FlatViewport3DTransfers,
-        crate::three_d::FlatViewport3DTransferError,
-    > {
+    ) -> Result<&mut crate::three_d::transfer::FlatViewport3DTransfers, crate::three_d::FlatViewport3DTransferError> {
         if let Some(error) = &self.flat_viewport3d_transfer_admission_error {
             return Err(error.clone());
         }
@@ -8418,18 +7568,13 @@ impl AppContext {
         tree: &mut WidgetTree,
         source: TreeWidgetId,
         target: TreeWidgetId,
-    ) -> Result<crate::three_d::FlatViewport3DLinkId, crate::three_d::FlatViewport3DTransferError>
-    {
-        self.flat_viewport3d_transfer_owner()?
-            .admit(tree, source, target)
+    ) -> Result<crate::three_d::FlatViewport3DLinkId, crate::three_d::FlatViewport3DTransferError> {
+        self.flat_viewport3d_transfer_owner()?.admit(tree, source, target)
     }
 
     /// Retire the exact link without erasing an unconsumed terminal receipt.
     /// A successor mount requires a new explicit admission.
-    pub fn retire_flat_viewport3d_link(
-        &mut self,
-        link: &crate::three_d::FlatViewport3DLinkId,
-    ) -> Result<(), crate::three_d::FlatViewport3DTransferError> {
+    pub fn retire_flat_viewport3d_link(&mut self, link: &crate::three_d::FlatViewport3DLinkId) -> Result<(), crate::three_d::FlatViewport3DTransferError> {
         self.flat_viewport3d_transfer_owner()?.retire(link)
     }
 
@@ -8440,10 +7585,7 @@ impl AppContext {
     pub fn flat_viewport3d_link_result(
         &mut self,
         link: &crate::three_d::FlatViewport3DLinkId,
-    ) -> Result<
-        Option<crate::three_d::FlatViewport3DLinkResult>,
-        crate::three_d::FlatViewport3DTransferError,
-    > {
+    ) -> Result<Option<crate::three_d::FlatViewport3DLinkResult>, crate::three_d::FlatViewport3DTransferError> {
         self.flat_viewport3d_transfer_owner()?.result(link)
     }
 
@@ -8452,10 +7594,7 @@ impl AppContext {
     pub fn take_flat_viewport3d_link_result(
         &mut self,
         link: &crate::three_d::FlatViewport3DLinkId,
-    ) -> Result<
-        Option<crate::three_d::FlatViewport3DLinkResult>,
-        crate::three_d::FlatViewport3DTransferError,
-    > {
+    ) -> Result<Option<crate::three_d::FlatViewport3DLinkResult>, crate::three_d::FlatViewport3DTransferError> {
         self.flat_viewport3d_transfer_owner()?.take_result(link)
     }
 
@@ -8491,11 +7630,9 @@ impl AppContext {
     /// Follow the primary window's observed color scheme with complete authored
     /// themes. With no observation, preserve the current Light/Dark class.
     pub fn follow_system_theme(&mut self, light: Theme, dark: Theme) {
-        let scheme = self.observed_color_scheme.unwrap_or(if self.theme.is_dark() {
-            SystemColorScheme::Dark
-        } else {
-            SystemColorScheme::Light
-        });
+        let scheme = self
+            .observed_color_scheme
+            .unwrap_or(if self.theme.is_dark() { SystemColorScheme::Dark } else { SystemColorScheme::Light });
         self.theme = match scheme {
             SystemColorScheme::Light => light.clone(),
             SystemColorScheme::Dark => dark.clone(),
@@ -8561,16 +7698,11 @@ impl AppContext {
         std::mem::take(&mut self.screen_invalidate_requested)
     }
 
-    pub fn request_child_window(
-        &mut self,
-        parent: WindowId,
-        title: impl Into<String>,
-        width: u32,
-        height: u32,
-        initial_value: impl Into<String>,
-    ) -> WindowId {
+    pub fn request_child_window(&mut self, parent: WindowId, title: impl Into<String>, width: u32, height: u32, initial_value: impl Into<String>) -> WindowId {
         let id = WindowId(self.next_runtime_window_id);
-        self.next_runtime_window_id = self.next_runtime_window_id.checked_add(1)
+        self.next_runtime_window_id = self
+            .next_runtime_window_id
+            .checked_add(1)
             .expect("INV-411-ID: native window identity exhausted");
         self.pending_child_windows.push(ChildWindowRequest {
             id,
@@ -8617,15 +7749,8 @@ impl AppContext {
     }
 
     /// SPEC-HAL-269: Push a toast notification.
-    pub fn push_toast(
-        &mut self,
-        message: impl Into<String>,
-        duration_ms: u64,
-        action: Option<ToastAction>,
-    ) -> ToastHandle {
-        self.toast_manager
-            .borrow_mut()
-            .push(message, duration_ms, action)
+    pub fn push_toast(&mut self, message: impl Into<String>, duration_ms: u64, action: Option<ToastAction>) -> ToastHandle {
+        self.toast_manager.borrow_mut().push(message, duration_ms, action)
     }
 
     /// SPEC-HAL-270: Push a persistent notification to the log.
@@ -8637,9 +7762,7 @@ impl AppContext {
         action: Option<NotificationAction>,
         timestamp_ms: u64,
     ) -> NotificationHandle {
-        self.notification_manager
-            .borrow_mut()
-            .push(level, message, title, action, timestamp_ms)
+        self.notification_manager.borrow_mut().push(level, message, title, action, timestamp_ms)
     }
 
     /// SPEC-HAL-333 INV-G1: supply or replace the application menu model.
@@ -8680,12 +7803,20 @@ fn trace_native_layout_transition_members(
             AnimationSample::TypeMismatch => ("TypeMismatch", 0.0),
         };
         let current = tree.layout_transition_store().get_current(*owner);
-        let canonical = tree.find_by_id(*owner)
-            .and_then(|node| tree.get_absolute_paint_rect(node));
+        let canonical = tree.find_by_id(*owner).and_then(|node| tree.get_absolute_paint_rect(node));
         let painted = painted_rects.and_then(|rects| rects.get(owner).copied().or(canonical));
-        let finite = [state.from.x, state.from.y, state.from.width, state.from.height,
-            state.to.x, state.to.y, state.to.width, state.to.height]
-            .iter().all(|value| value.is_finite());
+        let finite = [
+            state.from.x,
+            state.from.y,
+            state.from.width,
+            state.from.height,
+            state.to.x,
+            state.to.y,
+            state.to.width,
+            state.to.height,
+        ]
+        .iter()
+        .all(|value| value.is_finite());
         tracing::trace!(target: "halcyon::native_layout_transition_pacer",
             event = "member", phase, attempt_sequence, frame_number,
             owner = owner.0, handle = state.handle.id.0, status, progress = f64::from(progress),
@@ -8715,32 +7846,32 @@ mod ui_wake_tests;
 ///
 /// Stage 44: Now includes optional tree access for directive polling in handle_input.
 struct CompositeEditorScreenResources<'a> {
-    router: &'a mut EventRouter,
-    domain: &'a mut crate::core::event::InteractionDomainState,
-    text_engine: &'a mut dyn crate::core::text_engine::TextEngine,
+    router:        &'a mut EventRouter,
+    domain:        &'a mut crate::core::event::InteractionDomainState,
+    text_engine:   &'a mut dyn crate::core::text_engine::TextEngine,
     frame_time_ms: u64,
 }
 
 impl CompositeEditorScreenResources<'_> {
     fn reborrow(&mut self) -> CompositeEditorScreenResources<'_> {
         CompositeEditorScreenResources {
-            router: &mut *self.router,
-            domain: &mut *self.domain,
-            text_engine: &mut *self.text_engine,
+            router:        &mut *self.router,
+            domain:        &mut *self.domain,
+            text_engine:   &mut *self.text_engine,
             frame_time_ms: self.frame_time_ms,
         }
     }
 }
 
 pub struct ScreenContext<'a> {
-    pub app: &'a mut AppContext,
-    pub screens: &'a mut ScreenStack,
-    pub modals: &'a mut ModalStack,
+    pub app:           &'a mut AppContext,
+    pub screens:       &'a mut ScreenStack,
+    pub modals:        &'a mut ModalStack,
     /// Stage 44: Widget tree access for directive polling.
     /// Only available in handle_input (None during lifecycle methods).
-    pub tree: Option<&'a mut WidgetTree>,
+    pub tree:          Option<&'a mut WidgetTree>,
     composite_editors: Option<CompositeEditorScreenResources<'a>>,
-    window_binding: Option<window_views::WindowContextBinding>,
+    window_binding:    Option<window_views::WindowContextBinding>,
 }
 
 impl ScreenContext<'_> {
@@ -8751,16 +7882,13 @@ impl ScreenContext<'_> {
         apply: impl FnOnce(&mut crate::core::composite_text_edit::CompositeEditorOwnerContext<'_>) -> R,
     ) -> Result<R, crate::core::composite_text_edit::CompositeEditOutcome> {
         use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorOwnerContext};
-        let resources = self
-            .composite_editors
-            .as_mut()
-            .ok_or(CompositeEditOutcome::WrongPhase)?;
+        let resources = self.composite_editors.as_mut().ok_or(CompositeEditOutcome::WrongPhase)?;
         let tree = self.tree.take().ok_or(CompositeEditOutcome::Unavailable)?;
         let mut owner = CompositeEditorOwnerContext {
-            tree: &mut *tree,
-            router: &mut *resources.router,
-            domain: &mut *resources.domain,
-            text_engine: &mut *resources.text_engine,
+            tree:          &mut *tree,
+            router:        &mut *resources.router,
+            domain:        &mut *resources.domain,
+            text_engine:   &mut *resources.text_engine,
             frame_time_ms: resources.frame_time_ms,
         };
         let result = apply(&mut owner);
@@ -8769,22 +7897,14 @@ impl ScreenContext<'_> {
         Ok(result)
     }
 
-    pub fn request_widget_enabled(
-        &mut self,
-        node: NodeId,
-        enabled: bool,
-    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+    pub fn request_widget_enabled(&mut self, node: NodeId, enabled: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree
             .as_deref_mut()
             .ok_or(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable)?
             .request_widget_enabled(node, enabled)
     }
 
-    pub fn request_widget_read_only(
-        &mut self,
-        node: NodeId,
-        read_only: bool,
-    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+    pub fn request_widget_read_only(&mut self, node: NodeId, read_only: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree
             .as_deref_mut()
             .ok_or(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable)?
@@ -8796,12 +7916,7 @@ impl ScreenContext<'_> {
 impl<'a> ScreenContext<'a> {
     /// Construct the ordinary screen context from its application-owned borrows.
     /// This does not grant the engine's post-route composite editor capability.
-    pub fn new(
-        app: &'a mut AppContext,
-        screens: &'a mut ScreenStack,
-        modals: &'a mut ModalStack,
-        tree: Option<&'a mut WidgetTree>,
-    ) -> Self {
+    pub fn new(app: &'a mut AppContext, screens: &'a mut ScreenStack, modals: &'a mut ModalStack, tree: Option<&'a mut WidgetTree>) -> Self {
         Self {
             app,
             screens,
@@ -8870,7 +7985,9 @@ impl<'a> ScreenContext<'a> {
         if let Some(binding) = self.window_binding.clone() {
             let target = if binding.is_modal() {
                 self.screens.stack.last().map(|entry| binding.for_entry(&entry.action_lifetime, false))
-            } else { Some(binding) };
+            } else {
+                Some(binding)
+            };
             if let Some(target) = target {
                 self.queue_window_command(window_views::WindowLocalCommand::Rebuild(target, false));
             }
@@ -8894,7 +8011,9 @@ impl<'a> ScreenContext<'a> {
     /// The rebuild will happen on the next frame in rebuild_active_view.
     pub fn request_modal_rebuild(&mut self) {
         if let Some(binding) = self.window_binding.clone() {
-            let target = if binding.is_modal() { Some(binding) } else {
+            let target = if binding.is_modal() {
+                Some(binding)
+            } else {
                 self.modals.stack.last().map(|entry| binding.for_entry(&entry.action_lifetime, true))
             };
             if let Some(target) = target {
@@ -8913,13 +8032,7 @@ impl<'a> ScreenContext<'a> {
         self.app.request_exit();
     }
 
-    pub fn request_child_window(
-        &mut self,
-        title: impl Into<String>,
-        width: u32,
-        height: u32,
-        initial_value: impl Into<String>,
-    ) -> WindowId {
+    pub fn request_child_window(&mut self, title: impl Into<String>, width: u32, height: u32, initial_value: impl Into<String>) -> WindowId {
         let parent = self.window().map_or(WindowId::PRIMARY, |window| window.window_id());
         self.app.request_child_window(parent, title, width, height, initial_value)
     }
@@ -8937,12 +8050,7 @@ impl<'a> ScreenContext<'a> {
     }
 
     /// SPEC-HAL-269: Push a toast notification.
-    pub fn push_toast(
-        &mut self,
-        message: impl Into<String>,
-        duration_ms: u64,
-        action: Option<ToastAction>,
-    ) -> ToastHandle {
+    pub fn push_toast(&mut self, message: impl Into<String>, duration_ms: u64, action: Option<ToastAction>) -> ToastHandle {
         self.app.push_toast(message, duration_ms, action)
     }
 
@@ -8955,8 +8063,7 @@ impl<'a> ScreenContext<'a> {
         action: Option<NotificationAction>,
         timestamp_ms: u64,
     ) -> NotificationHandle {
-        self.app
-            .push_notification(level, message, title, action, timestamp_ms)
+        self.app.push_notification(level, message, title, action, timestamp_ms)
     }
 
     /// SPEC-HAL-270: Read access to the notification log.
@@ -8973,27 +8080,19 @@ impl<'a> ScreenContext<'a> {
 ///
 /// Stage 10: Extended with tree access for widget mounting.
 pub struct ScreenFrameContext<'a> {
-    pub app: &'a mut AppContext,
+    pub app:         &'a mut AppContext,
     /// SPEC-HAL-018 Stage 10: Tree access for mounting widgets.
-    pub tree: &'a mut WidgetTree,
+    pub tree:        &'a mut WidgetTree,
     /// SPEC-HAL-018 Stage 10: Parent node to mount screen widgets under.
     pub parent_node: NodeId,
 }
 
 impl<'a> ScreenFrameContext<'a> {
-    pub fn request_widget_enabled(
-        &mut self,
-        node: NodeId,
-        enabled: bool,
-    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+    pub fn request_widget_enabled(&mut self, node: NodeId, enabled: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree.request_widget_enabled(node, enabled)
     }
 
-    pub fn request_widget_read_only(
-        &mut self,
-        node: NodeId,
-        read_only: bool,
-    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+    pub fn request_widget_read_only(&mut self, node: NodeId, read_only: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree.request_widget_read_only(node, read_only)
     }
 
@@ -9009,10 +8108,7 @@ impl<'a> ScreenFrameContext<'a> {
 
     /// Consume an ordinary Widget/Flex recipe under this construction parent.
     /// Uses the same tree installation and checked capture as composition::mount.
-    pub fn mount<R: crate::core::composition::Mount>(
-        &mut self,
-        recipe: R,
-    ) -> Result<R::Output, crate::core::composition::MountError> {
+    pub fn mount<R: crate::core::composition::Mount>(&mut self, recipe: R) -> Result<R::Output, crate::core::composition::MountError> {
         crate::core::composition::mount(self.tree, self.parent_node, recipe)
     }
 }
@@ -9048,35 +8144,36 @@ pub trait Screen {
         WindowCloseDecision::Close
     }
     /// Definitions implemented by this screen's ordinary operation owner.
-    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &[] }
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
+        &[]
+    }
 
     #[doc(hidden)]
-    fn is_action_palette(&self) -> bool { false }
+    fn is_action_palette(&self) -> bool {
+        false
+    }
 
     fn action_chooser_bindings(&self) -> Vec<(crate::model::menu_item::MenuItemId, crate::runtime::actions::ActionExposure)> {
         Vec::new()
     }
 
-    fn publish_action_chooser(
-        &mut self,
-        _projections: Vec<(crate::model::menu_item::MenuItemId, Option<crate::runtime::actions::ActionProjection>)>,
-    ) {}
+    fn publish_action_chooser(&mut self, _projections: Vec<(crate::model::menu_item::MenuItemId, Option<crate::runtime::actions::ActionProjection>)>) {}
 
-    fn default_action_request(
-        &self, id: crate::runtime::actions::ActionId,
-    ) -> Option<crate::runtime::actions::ActionRequest> {
+    fn default_action_request(&self, id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::ActionRequest> {
         self.action_definitions().iter().find(|definition| definition.id == id)?.unit_request()
     }
 
     fn evaluate_action(
-        &self, _request: &crate::runtime::actions::ActionRequest,
+        &self,
+        _request: &crate::runtime::actions::ActionRequest,
         _subject: Option<&crate::runtime::actions::ActionSubject>,
     ) -> crate::runtime::actions::ActionClaim {
         crate::runtime::actions::ActionClaim::Absent
     }
 
     fn execute_action(
-        &mut self, _cx: &mut ScreenContext<'_>,
+        &mut self,
+        _cx: &mut ScreenContext<'_>,
         _request: &crate::runtime::actions::ActionRequest,
         _subject: &crate::runtime::actions::ActionSubject,
     ) -> crate::runtime::actions::ActionOutcome {
@@ -9085,7 +8182,8 @@ pub trait Screen {
     }
 
     fn complete_action(
-        &mut self, _cx: &mut ScreenContext<'_>,
+        &mut self,
+        _cx: &mut ScreenContext<'_>,
         _request: &crate::runtime::actions::ActionRequest,
         _subject: &crate::runtime::actions::ActionSubject,
     ) -> crate::runtime::actions::ActionOutcome {
@@ -9094,7 +8192,8 @@ pub trait Screen {
     }
 
     fn evaluate_action_confirmation(
-        &self, request: &crate::runtime::actions::ActionRequest,
+        &self,
+        request: &crate::runtime::actions::ActionRequest,
         subject: &crate::runtime::actions::ActionSubject,
     ) -> crate::runtime::actions::ActionClaim {
         self.evaluate_action(request, Some(subject))
@@ -9123,8 +8222,8 @@ pub trait Screen {
     /// ```
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let mut legacy_cx = ScreenFrameContext {
-            app: &mut *cx.app,
-            tree: &mut *cx.tree,
+            app:         &mut *cx.app,
+            tree:        &mut *cx.tree,
             parent_node: cx.parent_node,
         };
         let _ = self.build(&mut legacy_cx);
@@ -9135,10 +8234,7 @@ pub trait Screen {
     /// Existing build-only implementations and direct calls remain supported.
     /// New implementations can override [`Screen::mount`] instead. Overriding
     /// neither method is a construction invariant failure in every build.
-    fn build<'a>(
-        &'a mut self,
-        _cx: &'a mut ScreenFrameContext<'a>,
-    ) -> &'a mut dyn crate::core::widget::Widget {
+    fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn crate::core::widget::Widget {
         panic!("INV-SCREEN-CONSTRUCTION: implement Screen::mount or Screen::build")
     }
 
@@ -9165,11 +8261,7 @@ pub trait Screen {
     /// Called in the Signal Delivery Phase after input routing and before
     /// layout/scene/paint. Return true if the signal mutated screen state or was
     /// otherwise consumed.
-    fn handle_signal(
-        &mut self,
-        _signal: &crate::core::signal_bus::SignalEnvelope,
-        _cx: &mut ScreenContext<'_>,
-    ) -> bool {
+    fn handle_signal(&mut self, _signal: &crate::core::signal_bus::SignalEnvelope, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 
@@ -9178,11 +8270,7 @@ pub trait Screen {
     /// This legacy hook paints a bounded scene-only child surface without
     /// retained controls. For a retained Screen in a native window, use
     /// [`ScreenContext::open_window`] instead.
-    fn paint_child_window_scene(
-        &self,
-        _window: &ChildWindowSceneState,
-        _cx: &mut ChildWindowPaintContext<'_>,
-    ) -> bool {
+    fn paint_child_window_scene(&self, _window: &ChildWindowSceneState, _cx: &mut ChildWindowPaintContext<'_>) -> bool {
         false
     }
 
@@ -9192,11 +8280,7 @@ pub trait Screen {
     /// Return true if the event was fully consumed and should not propagate.
     ///
     /// Navigation via cx is allowed here (unlike build()).
-    fn handle_input(
-        &mut self,
-        _event: &crate::core::event::FusedInputEvent,
-        _cx: &mut ScreenContext<'_>,
-    ) -> bool {
+    fn handle_input(&mut self, _event: &crate::core::event::FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 
@@ -9272,14 +8356,14 @@ pub trait Screen {
 /// Each entry tracks whether the screen needs to be rebuilt on the next frame.
 /// This enables incremental rebuilds: only screens that changed are rebuilt.
 pub(crate) struct ScreenEntry {
-    screen: Box<dyn Screen>,
+    screen:          Box<dyn Screen>,
     action_lifetime: crate::runtime::actions::ActionLifetime,
-    needs_rebuild: bool,
+    needs_rebuild:   bool,
     /// The NodeId of this screen's mounted root widget (if any).
     /// Used for per-screen conditional rebuild: we remove only this node
     /// when rebuilding, not all children of ScreenHost.
-    mounted_node: Option<NodeId>,
-    entered: bool,
+    mounted_node:    Option<NodeId>,
+    entered:         bool,
 }
 
 impl ScreenEntry {
@@ -9490,10 +8574,7 @@ impl ModalStack {
     /// Returns NodeIds in bottom-to-top order, suitable for focus scope sync.
     /// Only includes modals that have been mounted (have mounted_node set).
     pub fn mounted_nodes(&self) -> Vec<NodeId> {
-        self.stack
-            .iter()
-            .filter_map(|entry| entry.mounted_node)
-            .collect()
+        self.stack.iter().filter_map(|entry| entry.mounted_node).collect()
     }
 }
 
@@ -9506,22 +8587,19 @@ impl Default for ModalStack {
 /// SPEC-HAL-018: Keyboard shortcut (key + modifier state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shortcut {
-    pub key: crate::core::event::BindingKey,
+    pub key:       crate::core::event::BindingKey,
     pub modifiers: crate::core::event::Modifiers,
 }
 
 impl Shortcut {
     pub fn new(key: crate::core::event::KeyCode, modifiers: crate::core::event::Modifiers) -> Self {
-        Self {
-            key: key.into(),
-            modifiers,
-        }
+        Self { key: key.into(), modifiers }
     }
 
     /// Convenience: shortcut with no modifiers.
     pub fn key(key: crate::core::event::KeyCode) -> Self {
         Self {
-            key: key.into(),
+            key:       key.into(),
             modifiers: crate::core::event::Modifiers::default(),
         }
     }
@@ -9542,15 +8620,12 @@ pub struct GlobalShortcuts {
 
 impl GlobalShortcuts {
     fn contains_key(&self, event: &crate::core::event::KeyEvent) -> bool {
-        self.bindings.iter().any(|(shortcut, _)| {
-            shortcut.key.matches(event.key_code, event.physical_key)
-                && shortcut.modifiers == event.modifiers
-        })
+        self.bindings
+            .iter()
+            .any(|(shortcut, _)| shortcut.key.matches(event.key_code, event.physical_key) && shortcut.modifiers == event.modifiers)
     }
     pub fn new() -> Self {
-        Self {
-            bindings: Vec::new(),
-        }
+        Self { bindings: Vec::new() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -9571,18 +8646,8 @@ impl GlobalShortcuts {
     ///
     /// Note: This is not yet wired into the engine loop; Stage 2 will
     /// integrate this with `FusedInputEvent` routing.
-    pub fn try_handle(
-        &self,
-        key: crate::core::event::KeyCode,
-        modifiers: crate::core::event::Modifiers,
-        cx: &mut ScreenContext<'_>,
-    ) -> bool {
-        self.try_handle_key(
-            key,
-            crate::core::event::PhysicalKeyCode::Unknown,
-            modifiers,
-            cx,
-        )
+    pub fn try_handle(&self, key: crate::core::event::KeyCode, modifiers: crate::core::event::Modifiers, cx: &mut ScreenContext<'_>) -> bool {
+        self.try_handle_key(key, crate::core::event::PhysicalKeyCode::Unknown, modifiers, cx)
     }
 
     fn try_handle_key(
@@ -9614,22 +8679,22 @@ impl Default for GlobalShortcuts {
 /// Owns global context, screen stack, modal stack, and shortcuts.
 /// Stage 3: Also owns the active render root NodeId.
 pub struct AppRoot {
-    pub context: AppContext,
-    pub screens: ScreenStack,
-    pub modals: ModalStack,
-    pub shortcuts: GlobalShortcuts,
+    pub context:                           AppContext,
+    pub screens:                           ScreenStack,
+    pub modals:                            ModalStack,
+    pub shortcuts:                         GlobalShortcuts,
     /// SPEC-HAL-127: The single authoritative overlay stack.
     ///
     /// Stage 1: Structure only. Not wired to input routing yet.
     /// ModalStack remains the storage of modal screens.
     /// OverlayRoot will eventually become the authority for overlay ordering
     /// and input capture semantics.
-    pub overlay_root: OverlayRoot,
-    root_node: NodeId,
+    pub overlay_root:                      OverlayRoot,
+    root_node:                             NodeId,
     /// SPEC-HAL-018 Stage 12: The currently mounted base screen widget.
     /// Only ONE base screen widget should be in the tree at a time.
     /// When the screen stack changes (push/pop/replace), this is updated.
-    base_screen_node: Option<NodeId>,
+    base_screen_node:                      Option<NodeId>,
     /// SPEC-HAL-018 Stage 12 / SPEC-HAL-127 Stage 4.2: Pending widget teardowns.
     ///
     /// When modals are closed, their mounted NodeIds are queued here for
@@ -9642,32 +8707,30 @@ pub struct AppRoot {
     ///
     /// On rebuild_active_view:
     ///   - For each pending teardown: remove widget from tree (unmount)
-    pending_widget_teardowns: Vec<NodeId>,
+    pending_widget_teardowns:              Vec<NodeId>,
     /// SPEC-HAL-137 INV-OVL-INPUT-1: when PointerDown outside a modal dismisses
     /// it, the rest of that physical pointer sequence is still owned by the
     /// dismissed modal boundary and must not click through to base content.
     modal_dismiss_pointer_sequence_active: bool,
-    modal_dismiss_touch_sequences:
-        std::collections::HashSet<(WindowId, crate::core::event::PointerId)>,
+    modal_dismiss_touch_sequences:         std::collections::HashSet<(WindowId, crate::core::event::PointerId)>,
     /// SPEC-HAL-269: Mounted toast widget node (non-modal overlay).
-    toast_widget_node: Option<NodeId>,
+    toast_widget_node:                     Option<NodeId>,
     /// SPEC-HAL-333 Rev 4 INV-G1: the menu host projection. None
     /// until App::run constructs it after window creation.
-    menu_host: Option<Box<dyn crate::platform::menu_host::MenuHost>>,
+    menu_host:                             Option<Box<dyn crate::platform::menu_host::MenuHost>>,
     /// SPEC-HAL-333 Rev 4 INV-G2: the mounted in-window bar node.
-    menu_bar_node: Option<NodeId>,
+    menu_bar_node:                         Option<NodeId>,
     /// Explicit callback scope selected by the native attachment owner. It is
     /// never inferred from the OS-active window.
-    composition_window: WindowId,
-    window_compositions: std::collections::BTreeMap<u64, window_views::WindowComposition>,
+    composition_window:                    WindowId,
+    window_compositions:                   std::collections::BTreeMap<u64, window_views::WindowComposition>,
 }
 
 mod app_root;
 mod window_views;
 pub use window_views::{
-    WindowOptions, WindowViewHandle, WindowOpenError, WindowOpenErrorKind,
-    WindowAccessError, WindowViewStatus, WindowViewFailure, WindowViewFailureKind,
-    WindowCloseDecision,
+    WindowAccessError, WindowCloseDecision, WindowOpenError, WindowOpenErrorKind, WindowOptions, WindowViewFailure, WindowViewFailureKind, WindowViewHandle,
+    WindowViewStatus,
 };
 mod modal_composition;
 pub(crate) use modal_composition::ModalCompositionDeclaration;
@@ -9705,57 +8768,56 @@ mod window_attachment_tests;
 /// Allows customizing window title, windowed size, startup fullscreen, and theme.
 pub struct AppConfig {
     #[cfg(target_arch = "wasm32")]
-    web_navigation: Option<WebNavigation>,
+    web_navigation:                      Option<WebNavigation>,
     #[cfg(target_arch = "wasm32")]
-    web_context_menu_enabled: bool,
+    web_context_menu_enabled:            bool,
     /// Application input policy; keyboard navigation and Capture remain the default.
-    pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
-    developer_shortcuts_enabled: bool,
+    pub ui_interaction_policy:           crate::core::event::UiInteractionPolicy,
+    developer_shortcuts_enabled:         bool,
     /// App-local logical UI scale, independent of the OS device pixel ratio.
-    pub ui_scale: UiScale,
+    pub ui_scale:                        UiScale,
     /// Immutable application faces admitted before the first Screen is measured.
-    pub font_assets: Vec<crate::platform::font_manager::FontAsset>,
+    pub font_assets:                     Vec<crate::platform::font_manager::FontAsset>,
     /// Window title
-    pub title: String,
+    pub title:                           String,
     /// Requested windowed width in logical pixels
-    pub width: f32,
+    pub width:                           f32,
     /// Requested windowed height in logical pixels
-    pub height: f32,
+    pub height:                          f32,
     /// Request native fullscreen at initial window creation; default is windowed.
-    pub fullscreen: bool,
+    pub fullscreen:                      bool,
     /// Theme for widget rendering
-    pub theme: Theme,
+    pub theme:                           Theme,
     #[cfg(target_os = "ios")]
-    ios_window_binding: Option<fn(&winit::window::Window)>,
-    frame_realization_observer: Option<AppFrameObserver>,
-    flat_viewport3d_transfer_capacity: Option<std::num::NonZeroUsize>,
+    ios_window_binding:                  Option<fn(&winit::window::Window)>,
+    frame_realization_observer:          Option<AppFrameObserver>,
+    flat_viewport3d_transfer_capacity:   Option<std::num::NonZeroUsize>,
     #[cfg(all(target_os = "macos", debug_assertions))]
-    relative_pointer_engine_conformance:
-        Option<crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
+    relative_pointer_engine_conformance: Option<crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            title: "Halcyon App".to_string(),
+            title:                                                                                  "Halcyon App".to_string(),
             #[cfg(target_arch = "wasm32")]
-            web_navigation: None,
+            web_navigation:                                                                         None,
             #[cfg(target_arch = "wasm32")]
-            web_context_menu_enabled: false,
-            ui_interaction_policy: crate::core::event::UiInteractionPolicy::default(),
-            developer_shortcuts_enabled: false,
-            ui_scale: UiScale::ONE,
-            font_assets: Vec::new(),
-            width: 800.0,
-            height: 600.0,
-            fullscreen: false,
-            theme: Theme::default(),
+            web_context_menu_enabled:                                                               false,
+            ui_interaction_policy:                                                                  crate::core::event::UiInteractionPolicy::default(),
+            developer_shortcuts_enabled:                                                            false,
+            ui_scale:                                                                               UiScale::ONE,
+            font_assets:                                                                            Vec::new(),
+            width:                                                                                  800.0,
+            height:                                                                                 600.0,
+            fullscreen:                                                                             false,
+            theme:                                                                                  Theme::default(),
             #[cfg(target_os = "ios")]
-            ios_window_binding: None,
-            frame_realization_observer: None,
-            flat_viewport3d_transfer_capacity: None,
+            ios_window_binding:                                                                     None,
+            frame_realization_observer:                                                             None,
+            flat_viewport3d_transfer_capacity:                                                      None,
             #[cfg(all(target_os = "macos", debug_assertions))]
-            relative_pointer_engine_conformance: None,
+            relative_pointer_engine_conformance:                                                    None,
         }
     }
 }
@@ -9784,18 +8846,12 @@ impl AppConfig {
     /// Enable the HAL-354 G1 flat viewport transfer with an explicit finite
     /// application-wide reservation bound. Default configuration admits no links.
     /// Allocation failure remains a typed admission error at AppContext.
-    pub fn with_flat_viewport3d_transfer_capacity(
-        mut self,
-        capacity: std::num::NonZeroUsize,
-    ) -> Self {
+    pub fn with_flat_viewport3d_transfer_capacity(mut self, capacity: std::num::NonZeroUsize) -> Self {
         self.flat_viewport3d_transfer_capacity = Some(capacity);
         self
     }
 
-    pub fn with_ui_interaction_policy(
-        mut self,
-        policy: crate::core::event::UiInteractionPolicy,
-    ) -> Self {
+    pub fn with_ui_interaction_policy(mut self, policy: crate::core::event::UiInteractionPolicy) -> Self {
         self.ui_interaction_policy = policy;
         self
     }
@@ -9818,19 +8874,13 @@ impl AppConfig {
     /// admission failure refuses startup; [`App::run_with_startup_error_handler`]
     /// exposes its original [`crate::core::text_engine::TextInputError`].
     /// [`App::run`] reports it through the default startup diagnostic.
-    pub fn with_font_assets(
-        mut self,
-        assets: Vec<crate::platform::font_manager::FontAsset>,
-    ) -> Self {
+    pub fn with_font_assets(mut self, assets: Vec<crate::platform::font_manager::FontAsset>) -> Self {
         self.font_assets = assets;
         self
     }
 
     #[cfg(all(target_os = "macos", debug_assertions))]
-    pub(crate) fn with_relative_pointer_engine_conformance(
-        mut self,
-        recorder: crate::platform::relative_pointer_macos_conformance::EngineRecorder,
-    ) -> Self {
+    pub(crate) fn with_relative_pointer_engine_conformance(mut self, recorder: crate::platform::relative_pointer_macos_conformance::EngineRecorder) -> Self {
         self.relative_pointer_engine_conformance = Some(recorder);
         self
     }
@@ -9880,12 +8930,8 @@ impl AppConfig {
 }
 
 fn startup_viewport_rect(physical_size: winit::dpi::PhysicalSize<u32>, scale_factor: f32) -> RectF {
-    crate::utils::coords::checked_logical_viewport(
-        physical_size.width,
-        physical_size.height,
-        scale_factor,
-    )
-    .expect("initial App viewport cannot represent its UI scale")
+    crate::utils::coords::checked_logical_viewport(physical_size.width, physical_size.height, scale_factor)
+        .expect("initial App viewport cannot represent its UI scale")
 }
 
 #[cfg(test)]
@@ -9895,16 +8941,16 @@ mod startup_fullscreen_tests;
 /// Widget information recorded by the local F9 blueprint export.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 struct WidgetSnapshot {
-    id: u64,
-    type_name: String,
-    label: Option<String>,
-    hint: Option<String>,
-    grow: Option<f32>,
-    spacing: Option<f32>,
+    id:          u64,
+    type_name:   String,
+    label:       Option<String>,
+    hint:        Option<String>,
+    grow:        Option<f32>,
+    spacing:     Option<f32>,
     placeholder: Option<String>,
-    value: Option<f32>,
-    style: Option<String>,
-    parent_id: Option<u64>,
+    value:       Option<f32>,
+    style:       Option<String>,
+    parent_id:   Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -9913,8 +8959,7 @@ struct TreeSnapshot {
 }
 
 fn capture_tree_snapshot(tree: &WidgetTree) -> TreeSnapshot {
-    let mut widgets: std::collections::HashMap<u64, WidgetSnapshot> =
-        std::collections::HashMap::new();
+    let mut widgets: std::collections::HashMap<u64, WidgetSnapshot> = std::collections::HashMap::new();
 
     for (node_id, node) in tree.iter_nodes() {
         let id = match tree.widget_id_for_node(node_id) {
@@ -9923,11 +8968,7 @@ fn capture_tree_snapshot(tree: &WidgetTree) -> TreeSnapshot {
         };
         let type_name = node.widget.debug_type_name().to_string();
         let label = node.widget.text_info().map(|(t, _, _)| t.to_string());
-        let hint = if node.diagnostic_hint.is_empty() {
-            None
-        } else {
-            Some(node.diagnostic_hint.clone())
-        };
+        let hint = if node.diagnostic_hint.is_empty() { None } else { Some(node.diagnostic_hint.clone()) };
         let grow = Some(node.flex.grow);
 
         let mut spacing: Option<f32> = None;
@@ -9935,39 +8976,21 @@ fn capture_tree_snapshot(tree: &WidgetTree) -> TreeSnapshot {
         let mut value: Option<f32> = None;
         let mut style: Option<String> = None;
 
-        if let Some(flex) = node
-            .widget
-            .as_any()
-            .downcast_ref::<crate::widgets::flex::Flex>()
-        {
+        if let Some(flex) = node.widget.as_any().downcast_ref::<crate::widgets::flex::Flex>() {
             spacing = Some(flex.spacing());
         }
-        if let Some(tf) = node
-            .widget
-            .as_any()
-            .downcast_ref::<crate::widgets::text_field::TextField>()
-        {
+        if let Some(tf) = node.widget.as_any().downcast_ref::<crate::widgets::text_field::TextField>() {
             placeholder = tf.placeholder().map(|s| s.to_string());
         }
-        if let Some(slider) = node
-            .widget
-            .as_any()
-            .downcast_ref::<crate::widgets::slider::Slider>()
-        {
+        if let Some(slider) = node.widget.as_any().downcast_ref::<crate::widgets::slider::Slider>() {
             value = Some(slider.value());
             style = Some(format!("{:?}", slider.display_style()));
         }
-        if let Some(pb) = node
-            .widget
-            .as_any()
-            .downcast_ref::<crate::widgets::progress_bar::ProgressBar>()
-        {
+        if let Some(pb) = node.widget.as_any().downcast_ref::<crate::widgets::progress_bar::ProgressBar>() {
             value = Some(pb.value());
         }
 
-        let parent_id = node
-            .parent
-            .and_then(|pn| tree.widget_id_for_node(pn).map(|id| id.0));
+        let parent_id = node.parent.and_then(|pn| tree.widget_id_for_node(pn).map(|id| id.0));
 
         widgets.insert(
             id,
@@ -10054,8 +9077,7 @@ mod run;
 
 #[cfg(debug_assertions)]
 pub(crate) mod hal_pass_probe {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::{cell::RefCell, collections::HashMap};
 
     thread_local! {
         static ACC: RefCell<HashMap<&'static str, (u32, u64)>> = RefCell::new(HashMap::new());
@@ -10088,23 +9110,13 @@ pub(crate) mod hal_pass_probe {
         }
         ACC.with(|a| {
             let m = a.borrow();
-            let mut rows: Vec<(&'static str, u32, u64)> =
-                m.iter().map(|(k, v)| (*k, v.0, v.1)).collect();
+            let mut rows: Vec<(&'static str, u32, u64)> = m.iter().map(|(k, v)| (*k, v.0, v.1)).collect();
             // Sort by call count descending.
             rows.sort_by(|x, y| y.1.cmp(&x.1));
             let total_calls: u32 = rows.iter().map(|r| r.1).sum();
-            eprintln!(
-                "[HAL-PASS] layout_phase={:.1}ms total_layout_child_calls={}",
-                total_layout_us as f64 / 1000.0,
-                total_calls
-            );
+            eprintln!("[HAL-PASS] layout_phase={:.1}ms total_layout_child_calls={}", total_layout_us as f64 / 1000.0, total_calls);
             for (name, count, incl_us) in rows.iter().take(8) {
-                eprintln!(
-                    "[HAL-PASS]   {:<30} calls={:<6} inclusive={:.1}ms",
-                    name,
-                    count,
-                    *incl_us as f64 / 1000.0
-                );
+                eprintln!("[HAL-PASS]   {:<30} calls={:<6} inclusive={:.1}ms", name, count, *incl_us as f64 / 1000.0);
             }
         });
     }

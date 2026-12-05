@@ -5,34 +5,31 @@
 //!
 //! Run with: cargo run --example icon_gallery
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::icon::{IconId, IconRegistry, IconSize};
-use halcyon::core::icons::builtin_registry;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, LAYER_CONTENT};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::{Event, EventPhase, Label};
-use halcyon::utils::id::WidgetInternalId;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        icon::{IconId, IconRegistry, IconSize},
+        icons::builtin_registry,
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::{Event, EventPhase, Label},
+    utils::id::WidgetInternalId,
+};
 
 const WINDOW_SIZE: Size = Size::new(760.0, 460.0);
 
 fn main() {
     println!("=== SPEC-HAL-265: Icon Gallery ===");
-    println!(
-        "Displays all {} registered built-in icons at S/L/XL sizes ({} samples).",
-        ICON_IDS.len(),
-        ICON_IDS.len() * SIZES.len(),
-    );
+    println!("Displays all {} registered built-in icons at S/L/XL sizes ({} samples).", ICON_IDS.len(), ICON_IDS.len() * SIZES.len(),);
     println!("Close the window to exit.");
     println!("=================================\n");
 
-    let app = App::new(
-        AppConfig::new("Icon Gallery (SPEC-HAL-265)")
-            .with_size(WINDOW_SIZE.width, WINDOW_SIZE.height),
-    );
+    let app = App::new(AppConfig::new("Icon Gallery (SPEC-HAL-265)").with_size(WINDOW_SIZE.width, WINDOW_SIZE.height));
     app.run(IconGalleryScreen::new());
 }
 
@@ -46,9 +43,7 @@ struct IconGalleryScreen {
 
 impl IconGalleryScreen {
     fn new() -> Self {
-        Self {
-            placeholder: Label::new(""),
-        }
+        Self { placeholder: Label::new("") }
     }
 }
 
@@ -106,27 +101,18 @@ fn icon_rect(rect: RectF, size_index: usize, icon_index: usize) -> RectF {
     let column = icon_index % COLUMNS;
     let row = size_index * ROWS_PER_SIZE + icon_index / COLUMNS;
     let size = SIZES[size_index].logical_px();
-    RectF::new(
-        rect.x + 30.0 + column as f32 * 70.0,
-        rect.y + 50.0 + row as f32 * 63.0,
-        size,
-        size,
-    )
+    RectF::new(rect.x + 30.0 + column as f32 * 70.0, rect.y + 50.0 + row as f32 * 63.0, size, size)
 }
 
 struct IconGalleryWidget {
-    id: WidgetInternalId,
+    id:       WidgetInternalId,
     registry: IconRegistry,
 }
 
 impl IconGalleryWidget {
     fn new() -> Self {
         let registry = builtin_registry();
-        assert_eq!(
-            registry.len(),
-            ICON_IDS.len(),
-            "Icon gallery catalog is incomplete",
-        );
+        assert_eq!(registry.len(), ICON_IDS.len(), "Icon gallery catalog is incomplete",);
         Self {
             id: WidgetInternalId::new(),
             registry,
@@ -144,12 +130,7 @@ impl WidgetDowncast for IconGalleryWidget {
 }
 
 impl Widget for IconGalleryWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -162,8 +143,7 @@ impl Widget for IconGalleryWidget {
                     .get(id)
                     .unwrap_or_else(|| panic!("Built-in icon {id:?} is missing from the registry"));
                 let dest = icon_rect(rect, size_index, icon_index);
-                cx.scene
-                    .push_icon(def, dest.x, dest.y, dest.width, color, LAYER_CONTENT);
+                cx.scene.push_icon(def, dest.x, dest.y, dest.width, color, LAYER_CONTENT);
             }
         }
     }
@@ -216,13 +196,7 @@ mod tests {
             }
         }
         assert_eq!(origins.len(), 60);
-        assert_eq!(
-            icon_rect(viewport, 0, 0),
-            RectF::new(41.0, 73.0, 12.0, 12.0),
-        );
-        assert_eq!(
-            icon_rect(viewport, 2, 19),
-            RectF::new(671.0, 388.0, 20.0, 20.0),
-        );
+        assert_eq!(icon_rect(viewport, 0, 0), RectF::new(41.0, 73.0, 12.0, 12.0),);
+        assert_eq!(icon_rect(viewport, 2, 19), RectF::new(671.0, 388.0, 20.0, 20.0),);
     }
 }

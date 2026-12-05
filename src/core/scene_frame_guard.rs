@@ -38,8 +38,10 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::compositor::{MultiSurfaceContract, SurfaceStackSnapshot};
-    use crate::core::scene::{SceneFrame, SceneGraph};
+    use crate::{
+        compositor::{MultiSurfaceContract, SurfaceStackSnapshot},
+        core::scene::{SceneFrame, SceneGraph},
+    };
     use std::time::Instant;
 
     // ========================================================================
@@ -56,17 +58,11 @@ mod tests {
     /// - build_time, frame_id, scene, surface_stack
     #[test]
     fn scene_frame_abi_frozen() {
-        use crate::compositor::Compositor;
-        use crate::core::math::RectF;
+        use crate::{compositor::Compositor, core::math::RectF};
 
         // SPEC-HAL-081B: surface_stack is mandatory (MultiSurfaceContract)
         let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let frame = SceneFrame::new(
-            Instant::now(),
-            0,
-            SceneGraph::new(),
-            compositor.snapshot_multi(),
-        );
+        let frame = SceneFrame::new(Instant::now(), 0, SceneGraph::new(), compositor.snapshot_multi());
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let SceneFrame {
@@ -90,11 +86,7 @@ mod tests {
         // - SceneGraph (contains Vec + Color + HashMap in debug)
         // - SurfaceStackSnapshot (contains Vec + PhantomData)
         // Allow generous headroom for platform variation
-        assert!(
-            size <= 512,
-            "SceneFrame size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 512, "SceneFrame size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Constructor parity: SceneFrame::new() covers all required fields.
@@ -103,8 +95,10 @@ mod tests {
     /// If a field is added but not initialized in new(), this will fail.
     #[test]
     fn scene_frame_new_parity() {
-        use crate::compositor::{Compositor, SceneKey};
-        use crate::core::math::RectF;
+        use crate::{
+            compositor::{Compositor, SceneKey},
+            core::math::RectF,
+        };
 
         let now = Instant::now();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -164,8 +158,10 @@ mod tests {
     /// trait bound tests above will catch it.
     #[test]
     fn scene_frame_uses_only_allowed_types() {
-        use crate::compositor::{Compositor, SceneKey};
-        use crate::core::math::RectF;
+        use crate::{
+            compositor::{Compositor, SceneKey},
+            core::math::RectF,
+        };
 
         let now = Instant::now();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -195,20 +191,15 @@ mod tests {
     /// It does NOT contain &mut Compositor, SurfaceStack, or any mutator.
     #[test]
     fn scene_frame_is_read_only_for_compositor() {
-        use crate::compositor::{
-            Compositor, SceneKey, SurfaceDescriptor, SurfaceId, SurfaceVisibility,
+        use crate::{
+            compositor::{Compositor, SceneKey, SurfaceDescriptor, SurfaceId, SurfaceVisibility},
+            core::math::RectF,
         };
-        use crate::core::math::RectF;
 
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
-        let frame = SceneFrame::new(
-            Instant::now(),
-            1,
-            SceneGraph::new(),
-            compositor.snapshot_multi(),
-        );
+        let frame = SceneFrame::new(Instant::now(), 1, SceneGraph::new(), compositor.snapshot_multi());
 
         // SceneFrame only provides read access to surface data (mandatory snapshot)
         // Iteration is read-only
@@ -235,19 +226,16 @@ mod tests {
     /// No other struct should carry scene + compositor data together.
     #[test]
     fn scene_frame_is_complete_payload() {
-        use crate::compositor::{Compositor, SceneKey};
-        use crate::core::math::RectF;
+        use crate::{
+            compositor::{Compositor, SceneKey},
+            core::math::RectF,
+        };
 
         // SceneFrame carries everything needed for rendering:
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
-        let frame = SceneFrame::new(
-            Instant::now(),
-            1,
-            SceneGraph::new(),
-            compositor.snapshot_multi(),
-        );
+        let frame = SceneFrame::new(Instant::now(), 1, SceneGraph::new(), compositor.snapshot_multi());
 
         // A complete frame has:
         // 1. Timing metadata (for latency tracking)

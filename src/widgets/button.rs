@@ -4,41 +4,36 @@ use crate::core::event::KeyCode;
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::appearance::{
-    AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
-    AppearancePrimitive, AppearanceProblem, AppearanceResolutionInput, AppearanceRole,
-    AppearanceSelector, AppearanceSurface, AppearanceValueResolution,
-    ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
-    ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, ButtonMaterialPolicy,
-    FocusCueModality, PreparedButtonStyle, ProductSelectionFact, ResolvedButtonAppearance,
-    UnresolvedAppearance, UnresolvedButtonStyle,
+use crate::{
+    core::{
+        animation::{Animation, AnimationSample, Easing, TransitionHandle},
+        appearance::{
+            AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy, AppearancePrimitive, AppearanceProblem,
+            AppearanceResolutionInput, AppearanceRole, AppearanceSelector, AppearanceSurface, AppearanceValueResolution, ButtonAppearanceConfiguration,
+            ButtonAppearanceContract, ButtonAppearanceDefinition, ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance,
+            ButtonMaterialPolicy, FocusCueModality, PreparedButtonStyle, ProductSelectionFact, ResolvedButtonAppearance, UnresolvedAppearance,
+            UnresolvedButtonStyle,
+        },
+        event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind, PointerType},
+        icon::{IconId, IconSize},
+        layout::{Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex},
+        paragraph::TextAlign,
+        scene_identity::SceneNodeKey,
+        text_engine::{compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay},
+        theme::Theme,
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::form_binder::{BindingKey, ChangeWriter},
+    renderer::{
+        image_binding::{ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling},
+        sdf_material_status::{CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource},
+    },
+    runtime::actions::{ActionActivationToken, ActionMark, ActionProjection},
+    utils::id::WidgetInternalId,
 };
-use crate::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind, PointerType};
-use crate::core::icon::{IconId, IconSize};
-use crate::core::layout::{
-    Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
-};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex};
-use crate::core::paragraph::TextAlign;
-use crate::core::scene_identity::SceneNodeKey;
-use crate::core::text_engine::{
-    compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay,
-};
-use crate::core::theme::Theme;
-use crate::core::widget::WidgetDowncast;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
-use crate::core::widget_tree::NodeId;
-use crate::model::form_binder::{BindingKey, ChangeWriter};
-use crate::renderer::image_binding::{
-    ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling,
-};
-use crate::renderer::sdf_material_status::{
-    CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource,
-};
-use crate::runtime::actions::{ActionActivationToken, ActionMark, ActionProjection};
-use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonState {
@@ -50,7 +45,7 @@ pub enum ButtonState {
 #[derive(Default)]
 pub(crate) struct ButtonPointerActivation {
     eligible: bool,
-    pointer: Option<crate::core::event::PointerId>,
+    pointer:  Option<crate::core::event::PointerId>,
 }
 
 impl ButtonPointerActivation {
@@ -76,7 +71,9 @@ impl ButtonPointerActivation {
         std::mem::take(&mut self.eligible)
     }
 
-    pub(crate) fn is_eligible(&self) -> bool { self.eligible }
+    pub(crate) fn is_eligible(&self) -> bool {
+        self.eligible
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,7 +86,7 @@ pub enum ButtonAppearanceError {
     },
     ImageResourceUnavailable {
         identity: crate::renderer::image_binding::ImageBindingIdentity,
-        failure: crate::renderer::image_binding::ImageBindingFailure,
+        failure:  crate::renderer::image_binding::ImageBindingFailure,
     },
     MissingFrameworkPublication,
 }
@@ -108,23 +105,23 @@ pub enum ButtonAppearancePrimitiveProfile {
     GradientRoundedRect,
     BorderRoundedRect,
     ImageRect {
-        identity: ImageBindingIdentity,
-        sampling: ImageBindingSampling,
+        identity:     ImageBindingIdentity,
+        sampling:     ImageBindingSampling,
         /// CPU resource observation taken when inspection is requested. Failure
         /// does not change the published values or select a fallback.
         availability: Result<(), ImageBindingFailure>,
     },
     /// SPEC-R-019 material lowered to ordinary Image cells, without cell identity.
     NinePatchImageCells {
-        identity: ImageBindingIdentity,
-        sampling: ImageBindingSampling,
+        identity:     ImageBindingIdentity,
+        sampling:     ImageBindingSampling,
         availability: Result<(), ImageBindingFailure>,
     },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonAppearanceLayerInspection {
-    pub role: AppearanceRole,
+    pub role:    AppearanceRole,
     pub z_index: ZIndex,
     pub profile: ButtonAppearancePrimitiveProfile,
 }
@@ -134,10 +131,10 @@ pub struct ButtonAppearanceLayerInspection {
 /// Image availability is a separate observation, not execution evidence or a lease.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceInspection {
-    pub resolution: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
-    pub scope: ButtonAppearanceScope,
+    pub resolution:      Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+    pub scope:           ButtonAppearanceScope,
     pub content_z_index: ZIndex,
-    pub layers: Vec<ButtonAppearanceLayerInspection>,
+    pub layers:          Vec<ButtonAppearanceLayerInspection>,
 }
 
 const BUTTON_CONTENT_Z_INDEX: ZIndex = LAYER_CONTENT + 2;
@@ -196,49 +193,40 @@ impl std::error::Error for ButtonSdfRequestError {}
 /// Prospective owner input for later engine K admission, never committed paint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ButtonSdfRequestSnapshot {
-    pub(crate) profile: ButtonSdfRestingProfile,
-    pub(crate) pressed: bool,
-    pub(crate) hovered: bool,
-    pub(crate) revision: SdfMaterialRevision,
+    pub(crate) profile:        ButtonSdfRestingProfile,
+    pub(crate) pressed:        bool,
+    pub(crate) hovered:        bool,
+    pub(crate) revision:       SdfMaterialRevision,
     pub(crate) basis_revision: SdfMaterialRevision,
-    pub(crate) source: SdfMaterialSource,
+    pub(crate) source:         SdfMaterialSource,
 }
 
 #[derive(Default)]
 pub(crate) struct ButtonSdfRequestState {
-    prospective: Option<ButtonSdfRestingProfile>,
-    published: Option<ButtonSdfRestingProfile>,
-    published_basis: Option<ChampagneV4Basis>,
+    prospective:       Option<ButtonSdfRestingProfile>,
+    published:         Option<ButtonSdfRestingProfile>,
+    published_basis:   Option<ChampagneV4Basis>,
     published_pressed: bool,
     published_hovered: bool,
-    revision: Option<SdfMaterialRevision>,
-    basis_revision: Option<SdfMaterialRevision>,
-    pending: bool,
-    suppressed: bool,
+    revision:          Option<SdfMaterialRevision>,
+    basis_revision:    Option<SdfMaterialRevision>,
+    pending:           bool,
+    suppressed:        bool,
 }
 
 impl ButtonSdfRequestState {
-    fn request(
-        &mut self,
-        profile: Option<ButtonSdfRestingProfile>,
-    ) -> Result<(), ButtonSdfRequestError> {
+    fn request(&mut self, profile: Option<ButtonSdfRestingProfile>) -> Result<(), ButtonSdfRequestError> {
         if profile == self.prospective {
             return Ok(());
         }
         if profile != self.published {
             if let Some(revision) = self.revision {
                 // Pure preflight only. Revision publication remains in Update.
-                revision
-                    .checked_increment()
-                    .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
+                revision.checked_increment().map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
             }
-            if profile.is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
-                || self.published.is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
-            {
+            if profile.is_some_and(ButtonSdfRestingProfile::uses_basis_revision) || self.published.is_some_and(ButtonSdfRestingProfile::uses_basis_revision) {
                 if let Some(basis) = self.basis_revision {
-                    basis
-                        .checked_increment()
-                        .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
+                    basis.checked_increment().map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
                 }
             }
         }
@@ -247,11 +235,7 @@ impl ButtonSdfRequestState {
         Ok(())
     }
 
-    fn publish(
-        &mut self,
-        prepared_style_controls: bool,
-        facts: ButtonAppearanceFacts,
-    ) -> Result<(), ButtonSdfRequestError> {
+    fn publish(&mut self, prepared_style_controls: bool, facts: ButtonAppearanceFacts) -> Result<(), ButtonSdfRequestError> {
         self.publish_inputs(prepared_style_controls, facts.enabled, facts.pressed, facts.hovered)
     }
 
@@ -261,42 +245,29 @@ impl ButtonSdfRequestState {
         self.publish_inputs(false, enabled, false, false)
     }
 
-    fn publish_inputs(&mut self, prepared_style_controls: bool, enabled: bool, physical_pressed: bool, hovered_input: bool)
-        -> Result<(), ButtonSdfRequestError> {
+    fn publish_inputs(
+        &mut self,
+        prepared_style_controls: bool,
+        enabled: bool,
+        physical_pressed: bool,
+        hovered_input: bool,
+    ) -> Result<(), ButtonSdfRequestError> {
         let champagne = self.prospective == Some(ButtonSdfRestingProfile::ChampagneV4);
-        let basis = champagne.then_some(if enabled {
-            ChampagneV4Basis::Enabled
-        } else {
-            ChampagneV4Basis::Disabled
-        });
+        let basis = champagne.then_some(if enabled { ChampagneV4Basis::Enabled } else { ChampagneV4Basis::Disabled });
         let suppressed = prepared_style_controls || (!enabled && !champagne);
-        let stable_basis = self
-            .prospective
-            .is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
-            || self
-                .published
-                .is_some_and(ButtonSdfRestingProfile::uses_basis_revision);
-        let basis_changed = stable_basis
-            && (self.prospective != self.published
-                || suppressed != self.suppressed
-                || basis != self.published_basis);
-        let pressed = !suppressed && enabled
-            && self
-                .prospective
-                .is_some_and(ButtonSdfRestingProfile::follows_press)
-            && physical_pressed;
+        let stable_basis = self.prospective.is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
+            || self.published.is_some_and(ButtonSdfRestingProfile::uses_basis_revision);
+        let basis_changed = stable_basis && (self.prospective != self.published || suppressed != self.suppressed || basis != self.published_basis);
+        let pressed = !suppressed && enabled && self.prospective.is_some_and(ButtonSdfRestingProfile::follows_press) && physical_pressed;
         let hovered = !suppressed && champagne && enabled && hovered_input;
-        let interaction_changed =
-            pressed != self.published_pressed || hovered != self.published_hovered;
+        let interaction_changed = pressed != self.published_pressed || hovered != self.published_hovered;
         if !self.pending && !interaction_changed && !basis_changed {
             self.suppressed = suppressed;
             return Ok(());
         }
         if self.prospective != self.published || interaction_changed || basis_changed {
             let revision = match self.revision {
-                Some(revision) => revision
-                    .checked_increment()
-                    .map_err(|_| ButtonSdfRequestError::RevisionOverflow),
+                Some(revision) => revision.checked_increment().map_err(|_| ButtonSdfRequestError::RevisionOverflow),
                 None => Ok(SdfMaterialRevision::initial()),
             };
             let revision = match revision {
@@ -310,9 +281,7 @@ impl ButtonSdfRequestState {
             let basis_revision = if stable_basis {
                 match self.basis_revision {
                     Some(basis) if !basis_changed => basis,
-                    Some(basis) => basis
-                        .checked_increment()
-                        .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?,
+                    Some(basis) => basis.checked_increment().map_err(|_| ButtonSdfRequestError::RevisionOverflow)?,
                     None => SdfMaterialRevision::initial(),
                 }
             } else {
@@ -345,9 +314,7 @@ impl ButtonSdfRequestState {
             ButtonSdfRestingProfile::LightV3 | ButtonSdfRestingProfile::DarkV3 => SdfMaterialSource::V3 {
                 dark: profile == ButtonSdfRestingProfile::DarkV3,
             },
-            ButtonSdfRestingProfile::ChampagneV4 => SdfMaterialSource::ChampagneV4(
-                self.published_basis.expect("published ChampagneV4 basis"),
-            ),
+            ButtonSdfRestingProfile::ChampagneV4 => SdfMaterialSource::ChampagneV4(self.published_basis.expect("published ChampagneV4 basis")),
         };
         Some(ButtonSdfRequestSnapshot {
             profile,
@@ -368,84 +335,80 @@ enum ButtonMaterialSelection {
 
 /// Interactive button widget with state machine
 pub struct Button {
-    id: WidgetInternalId,
-    enabled: bool,
-    pointer_cursor: bool,
+    id:                          WidgetInternalId,
+    enabled:                     bool,
+    pointer_cursor:              bool,
     keyboard_activation_retired: bool,
     /// Child Label node (canonical pattern). `None` when constructed
     /// standalone via `Button::with_text` for SPEC-HAL-319 composition.
-    pub child: Option<NodeId>,
+    pub child:                   Option<NodeId>,
     /// SPEC-HAL-319: Direct label text for standalone construction
     /// (no child node). Used by the agent widget factory which has no
     /// access to a tree to mount a Label child.
-    pub text: Option<String>,
-    typography: Option<crate::core::paragraph::TextStyle>,
-    text_offset_y: f32,
-    caption_alignment: TextAlign,
+    pub text:                    Option<String>,
+    typography:                  Option<crate::core::paragraph::TextStyle>,
+    text_offset_y:               f32,
+    caption_alignment:           TextAlign,
     /// Explicit padding override. None = use theme geometry tokens.
     /// Set via `.with_padding()` for per-instance customization.
-    pub padding: Option<Padding>,
+    pub padding:                 Option<Padding>,
     /// Legacy visual projection; activation eligibility is stored separately.
-    pub state: ButtonState,
-    pointer_activation: ButtonPointerActivation,
-    pub on_click: Option<Box<dyn FnMut()>>,
+    pub state:                   ButtonState,
+    pointer_activation:          ButtonPointerActivation,
+    pub on_click:                Option<Box<dyn FnMut()>>,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
-    pub layout_bounds: Size,
+    pub layout_bounds:           Size,
     /// Button-owned hover lifecycle fact; pressing does not erase hover.
-    hovered: bool,
+    hovered:                     bool,
     /// SPEC-HAL-021: Cached hover animation value [0.0, 1.0]
     /// Sampled during update; never semantic truth for appearance resolution.
     /// Exposed for testing.
-    pub hover_t: Cell<f32>,
+    pub hover_t:                 Cell<f32>,
     /// SPEC-HAL-021: Handle to active hover animation (if any)
     /// Completed handles are cleared during update.
     /// Exposed for testing.
-    pub hover_anim: Cell<Option<TransitionHandle>>,
+    pub hover_anim:              Cell<Option<TransitionHandle>>,
     /// SPEC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
     /// Visual-only, no semantic coupling. Exposed for testing.
-    pub pressed_t: Cell<f32>,
+    pub pressed_t:               Cell<f32>,
     /// SPEC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
-    pub pressed_anim: Cell<Option<TransitionHandle>>,
+    pub pressed_anim:            Cell<Option<TransitionHandle>>,
     /// Existing keyboard press lifetime: key release activates, blur cancels.
     /// Appearance reads this Button-owned fact; animation never clears it.
-    pub keyboard_pulse_active: Cell<bool>,
+    pub keyboard_pulse_active:   Cell<bool>,
     // Preserve the event's existing animation admission; Timeline writes occur
     // only in update. A false admission publishes the instant terminal value.
-    pending_hover_animation: Option<(Animation<f32>, bool)>,
-    pending_pressed_animation: Option<(Animation<f32>, bool)>,
-    requested_appearance: Option<(PreparedButtonStyle, Option<ProductSelectionFact>)>,
-    focus_cue_modality: FocusCueModality,
-    material_selection: ButtonMaterialSelection,
-    sdf_request: ButtonSdfRequestState,
-    appearance_pending: bool,
+    pending_hover_animation:     Option<(Animation<f32>, bool)>,
+    pending_pressed_animation:   Option<(Animation<f32>, bool)>,
+    requested_appearance:        Option<(PreparedButtonStyle, Option<ProductSelectionFact>)>,
+    focus_cue_modality:          FocusCueModality,
+    material_selection:          ButtonMaterialSelection,
+    sdf_request:                 ButtonSdfRequestState,
+    appearance_pending:          bool,
     /// Padding published before layout, with no interaction facts.
-    appearance_metrics: Option<ButtonAppearanceMetrics>,
+    appearance_metrics:          Option<ButtonAppearanceMetrics>,
     /// Immutable last update result; paint cannot publish or mutate it.
-    resolved_appearance: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+    resolved_appearance:         Result<ResolvedButtonAppearance, ButtonAppearanceError>,
     /// Ordinary chrome retained while a prospective material has no commitment.
-    pending_ordinary_appearance:
-        Option<Box<Result<ResolvedButtonAppearance, ButtonAppearanceError>>>,
+    pending_ordinary_appearance: Option<Box<Result<ResolvedButtonAppearance, ButtonAppearanceError>>>,
     /// Geometry qualification published with the resolved values.
-    default_relief_published: bool,
+    default_relief_published:    bool,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
-    binding: Option<(BindingKey, ChangeWriter)>,
-    action_enrolled: bool,
-    action_projection: Option<ActionProjection>,
-    action_gate_revision: u64,
-    pointer_action: Option<ActionActivationToken>,
-    keyboard_action: Option<ActionActivationToken>,
+    binding:                     Option<(BindingKey, ChangeWriter)>,
+    action_enrolled:             bool,
+    action_projection:           Option<ActionProjection>,
+    action_gate_revision:        u64,
+    pointer_action:              Option<ActionActivationToken>,
+    keyboard_action:             Option<ActionActivationToken>,
 }
 
 impl Button {
     /// Adds an explicit caption placement offset in logical pixels.
     /// Negative moves text up; zero preserves the theme baseline. Layout and hit bounds are unchanged.
-    pub fn with_text_offset_y(
-        mut self,
-        offset: f32,
-    ) -> Result<Self, crate::core::text_engine::TextInputError> {
+    pub fn with_text_offset_y(mut self, offset: f32) -> Result<Self, crate::core::text_engine::TextInputError> {
         if !offset.is_finite() {
             return Err(crate::core::text_engine::TextInputError::PositionOverflow);
         }
@@ -454,11 +417,7 @@ impl Button {
     }
 
     /// Replaces caption placement during update without invalidating layout.
-    pub fn set_text_offset_y(
-        &mut self,
-        offset: f32,
-        cx: &mut UpdateContext,
-    ) -> Result<bool, crate::core::text_engine::TextInputError> {
+    pub fn set_text_offset_y(&mut self, offset: f32, cx: &mut UpdateContext) -> Result<bool, crate::core::text_engine::TextInputError> {
         if !offset.is_finite() {
             return Err(crate::core::text_engine::TextInputError::PositionOverflow);
         }
@@ -492,10 +451,7 @@ impl Button {
         true
     }
 
-    pub fn with_typography(
-        mut self,
-        style: crate::core::paragraph::TextStyle,
-    ) -> Result<Self, crate::core::text_engine::TextInputError> {
+    pub fn with_typography(mut self, style: crate::core::paragraph::TextStyle) -> Result<Self, crate::core::text_engine::TextInputError> {
         if self.child.is_some() {
             return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
         }
@@ -525,44 +481,44 @@ impl Button {
 
     pub fn new(child: NodeId) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            enabled: true,
-            pointer_cursor: false,
+            id:                          WidgetInternalId::new(),
+            enabled:                     true,
+            pointer_cursor:              false,
             keyboard_activation_retired: false,
-            child: Some(child),
-            text: None,
-            typography: None,
-            text_offset_y: 0.0,
-            caption_alignment: TextAlign::Center,
+            child:                       Some(child),
+            text:                        None,
+            typography:                  None,
+            text_offset_y:               0.0,
+            caption_alignment:           TextAlign::Center,
             // None = use theme.geometry.button.padding_x/padding_y
-            padding: None,
-            state: ButtonState::Normal,
-            pointer_activation: ButtonPointerActivation::default(),
-            on_click: None,
-            layout_bounds: Size::zero(),
-            hovered: false,
-            hover_t: Cell::new(0.0),
-            hover_anim: Cell::new(None),
-            pressed_t: Cell::new(0.0),
-            pressed_anim: Cell::new(None),
-            keyboard_pulse_active: Cell::new(false),
-            pending_hover_animation: None,
-            pending_pressed_animation: None,
-            requested_appearance: None,
-            focus_cue_modality: FocusCueModality::Default,
-            material_selection: ButtonMaterialSelection::Theme,
-            sdf_request: ButtonSdfRequestState::default(),
-            appearance_pending: true,
-            appearance_metrics: None,
-            resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
+            padding:                     None,
+            state:                       ButtonState::Normal,
+            pointer_activation:          ButtonPointerActivation::default(),
+            on_click:                    None,
+            layout_bounds:               Size::zero(),
+            hovered:                     false,
+            hover_t:                     Cell::new(0.0),
+            hover_anim:                  Cell::new(None),
+            pressed_t:                   Cell::new(0.0),
+            pressed_anim:                Cell::new(None),
+            keyboard_pulse_active:       Cell::new(false),
+            pending_hover_animation:     None,
+            pending_pressed_animation:   None,
+            requested_appearance:        None,
+            focus_cue_modality:          FocusCueModality::Default,
+            material_selection:          ButtonMaterialSelection::Theme,
+            sdf_request:                 ButtonSdfRequestState::default(),
+            appearance_pending:          true,
+            appearance_metrics:          None,
+            resolved_appearance:         Err(ButtonAppearanceError::MissingFrameworkPublication),
             pending_ordinary_appearance: None,
-            default_relief_published: false,
-            binding: None,
-            action_enrolled: false,
-            action_projection: None,
-            action_gate_revision: 0,
-            pointer_action: None,
-            keyboard_action: None,
+            default_relief_published:    false,
+            binding:                     None,
+            action_enrolled:             false,
+            action_projection:           None,
+            action_gate_revision:        0,
+            pointer_action:              None,
+            keyboard_action:             None,
         }
     }
 
@@ -570,43 +526,43 @@ impl Button {
     /// No child node — text is rendered directly from the stored String.
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            enabled: true,
-            pointer_cursor: false,
+            id:                          WidgetInternalId::new(),
+            enabled:                     true,
+            pointer_cursor:              false,
             keyboard_activation_retired: false,
-            child: None,
-            text: Some(text.into()),
-            typography: None,
-            text_offset_y: 0.0,
-            caption_alignment: TextAlign::Center,
-            padding: None,
-            state: ButtonState::Normal,
-            pointer_activation: ButtonPointerActivation::default(),
-            on_click: None,
-            layout_bounds: Size::zero(),
-            hovered: false,
-            hover_t: Cell::new(0.0),
-            hover_anim: Cell::new(None),
-            pressed_t: Cell::new(0.0),
-            pressed_anim: Cell::new(None),
-            keyboard_pulse_active: Cell::new(false),
-            pending_hover_animation: None,
-            pending_pressed_animation: None,
-            requested_appearance: None,
-            focus_cue_modality: FocusCueModality::Default,
-            material_selection: ButtonMaterialSelection::Theme,
-            sdf_request: ButtonSdfRequestState::default(),
-            appearance_pending: true,
-            appearance_metrics: None,
-            resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
+            child:                       None,
+            text:                        Some(text.into()),
+            typography:                  None,
+            text_offset_y:               0.0,
+            caption_alignment:           TextAlign::Center,
+            padding:                     None,
+            state:                       ButtonState::Normal,
+            pointer_activation:          ButtonPointerActivation::default(),
+            on_click:                    None,
+            layout_bounds:               Size::zero(),
+            hovered:                     false,
+            hover_t:                     Cell::new(0.0),
+            hover_anim:                  Cell::new(None),
+            pressed_t:                   Cell::new(0.0),
+            pressed_anim:                Cell::new(None),
+            keyboard_pulse_active:       Cell::new(false),
+            pending_hover_animation:     None,
+            pending_pressed_animation:   None,
+            requested_appearance:        None,
+            focus_cue_modality:          FocusCueModality::Default,
+            material_selection:          ButtonMaterialSelection::Theme,
+            sdf_request:                 ButtonSdfRequestState::default(),
+            appearance_pending:          true,
+            appearance_metrics:          None,
+            resolved_appearance:         Err(ButtonAppearanceError::MissingFrameworkPublication),
             pending_ordinary_appearance: None,
-            default_relief_published: false,
-            binding: None,
-            action_enrolled: false,
-            action_projection: None,
-            action_gate_revision: 0,
-            pointer_action: None,
-            keyboard_action: None,
+            default_relief_published:    false,
+            binding:                     None,
+            action_enrolled:             false,
+            action_projection:           None,
+            action_gate_revision:        0,
+            pointer_action:              None,
+            keyboard_action:             None,
         }
     }
 
@@ -626,7 +582,9 @@ impl Button {
         self.enabled
     }
 
-    pub(crate) fn action_gate_revision(&self) -> u64 { self.action_gate_revision }
+    pub(crate) fn action_gate_revision(&self) -> u64 {
+        self.action_gate_revision
+    }
 
     pub(crate) fn can_enroll_action(&self) -> bool {
         self.on_click.is_none() && self.binding.is_none()
@@ -646,8 +604,7 @@ impl Button {
         if self.action_projection == projection {
             return false;
         }
-        let token_changed = self.action_projection.as_ref().map(|p| p.activation)
-            != projection.as_ref().map(|p| p.activation);
+        let token_changed = self.action_projection.as_ref().map(|p| p.activation) != projection.as_ref().map(|p| p.activation);
         if token_changed {
             self.pointer_action = None;
             self.keyboard_action = None;
@@ -679,15 +636,15 @@ impl Button {
         self.content_from_projection(self.action_projection.as_ref())
     }
 
-    fn content_from_projection<'a>(
-        &self, projection: Option<&'a ActionProjection>,
-    ) -> (ActionMark, Option<IconId>, Option<&'a str>) {
+    fn content_from_projection<'a>(&self, projection: Option<&'a ActionProjection>) -> (ActionMark, Option<IconId>, Option<&'a str>) {
         let Some(projection) = projection else {
             return (ActionMark::None, None, None);
         };
-        let caption = projection.facts.label.as_deref().or_else(|| {
-            self.text.as_ref().is_some_and(String::is_empty).then_some(projection.label.as_str())
-        });
+        let caption = projection
+            .facts
+            .label
+            .as_deref()
+            .or_else(|| self.text.as_ref().is_some_and(String::is_empty).then_some(projection.label.as_str()));
         (projection.facts.mark, projection.icon, caption)
     }
 
@@ -696,7 +653,9 @@ impl Button {
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
-        if self.enabled != enabled { self.action_gate_revision += 1; }
+        if self.enabled != enabled {
+            self.action_gate_revision += 1;
+        }
         self.enabled = enabled;
         self.appearance_pending = true;
         if !enabled {
@@ -710,20 +669,17 @@ impl Button {
             self.pending_hover_animation = None;
             self.pending_pressed_animation = Some((
                 Animation {
-                    from: self.pressed_t.get(),
-                    to: 0.0,
+                    from:     self.pressed_t.get(),
+                    to:       0.0,
                     duration: 0.0,
-                    easing: Easing::EaseIn,
+                    easing:   Easing::EaseIn,
                 },
                 false,
             ));
         }
     }
 
-    pub(crate) fn observe_availability_key_boundary(
-        &mut self,
-        event: &crate::core::event::FusedInputEvent,
-    ) {
+    pub(crate) fn observe_availability_key_boundary(&mut self, event: &crate::core::event::FusedInputEvent) {
         use crate::core::event::FusedInputEvent;
         if matches!(
             event,
@@ -769,47 +725,32 @@ impl Button {
     /// Select a complete programmatic style through the existing widget update
     /// path. Rejection leaves the previous selection and publication intact.
     /// Admits rounded Solid/Gradient paths and square Image surfaces with renderer evidence.
-    pub fn set_appearance(
-        &mut self,
-        style: PreparedButtonStyle,
-        selection: Option<ProductSelectionFact>,
-    ) -> Result<(), ButtonAppearanceError> {
-        style
-            .validate_selection(selection)
-            .map_err(ButtonAppearanceError::InvalidInput)?;
+    pub fn set_appearance(&mut self, style: PreparedButtonStyle, selection: Option<ProductSelectionFact>) -> Result<(), ButtonAppearanceError> {
+        style.validate_selection(selection).map_err(ButtonAppearanceError::InvalidInput)?;
         for paint in style.paint_values() {
-            for surface in [Some(&paint.surface), paint.underlay.as_ref()]
-                .into_iter()
-                .flatten()
-            {
+            for surface in [Some(&paint.surface), paint.underlay.as_ref()].into_iter().flatten() {
                 let source = match surface {
                     AppearanceSurface::Image(image) => &image.source,
                     AppearanceSurface::NinePatch(material) => material.source(),
                     _ => continue,
                 };
                 if let crate::core::appearance::AppearanceImageSource::Admitted(binding) = source {
-                    binding.availability().map_err(|failure| {
-                        ButtonAppearanceError::ImageResourceUnavailable {
-                            identity: binding.identity(),
-                            failure,
-                        }
+                    binding.availability().map_err(|failure| ButtonAppearanceError::ImageResourceUnavailable {
+                        identity: binding.identity(),
+                        failure,
                     })?;
                     if paint.radius == 0.0 {
                         continue;
                     }
                 }
-                return Err(ButtonAppearanceError::PendingCapabilityAdmission {
-                    surface: surface.clone(),
-                });
+                return Err(ButtonAppearanceError::PendingCapabilityAdmission { surface: surface.clone() });
             }
         }
         // Equivalent input still requires the resource admission checked above.
         if self
             .requested_appearance
             .as_ref()
-            .is_some_and(|(current, current_selection)| {
-                current == &style && *current_selection == selection
-            })
+            .is_some_and(|(current, current_selection)| current == &style && *current_selection == selection)
             && (self.appearance_pending || self.appearance_instance_is_published())
         {
             return Ok(());
@@ -820,9 +761,7 @@ impl Button {
     }
 
     pub fn use_default_appearance(&mut self) {
-        if self.requested_appearance.is_none()
-            && (self.appearance_pending || self.appearance_instance_is_published())
-        {
+        if self.requested_appearance.is_none() && (self.appearance_pending || self.appearance_instance_is_published()) {
             return;
         }
         self.requested_appearance = None;
@@ -832,10 +771,7 @@ impl Button {
     /// Select an explicit SDF profile for the next Update. Pass `None` to
     /// withdraw the request and opt out of Theme material. Prepared styles
     /// retain priority.
-    pub fn request_sdf_material(
-        &mut self,
-        profile: Option<ButtonSdfRestingProfile>,
-    ) -> Result<(), ButtonSdfRequestError> {
+    pub fn request_sdf_material(&mut self, profile: Option<ButtonSdfRestingProfile>) -> Result<(), ButtonSdfRequestError> {
         self.sdf_request.request(profile)?;
         if self.material_selection != ButtonMaterialSelection::Explicit {
             self.material_selection = ButtonMaterialSelection::Explicit;
@@ -860,12 +796,9 @@ impl Button {
     }
 
     fn appearance_instance_is_published(&self) -> bool {
-        self.resolved_appearance.as_ref().is_ok_and(|current| {
-            current.request().instance
-                == ButtonInstanceAppearance {
-                    padding: self.padding,
-                }
-        })
+        self.resolved_appearance
+            .as_ref()
+            .is_ok_and(|current| current.request().instance == ButtonInstanceAppearance { padding: self.padding })
     }
 
     /// Last immutable semantic result. Its generic admission status remains
@@ -885,45 +818,33 @@ impl Button {
             layers.reserve(appearance.composition().len());
             for layer in appearance.composition() {
                 let profile = match &layer.primitive {
-                    AppearancePrimitive::Surface(AppearanceSurface::Solid(_)) => {
-                        ButtonAppearancePrimitiveProfile::SolidRoundedRect
-                    }
-                    AppearancePrimitive::Surface(AppearanceSurface::Gradient(_)) => {
-                        ButtonAppearancePrimitiveProfile::GradientRoundedRect
-                    }
-                    AppearancePrimitive::Stroke(_) => {
-                        ButtonAppearancePrimitiveProfile::BorderRoundedRect
-                    }
-                    AppearancePrimitive::Surface(
-                        surface @ (AppearanceSurface::Image(_) | AppearanceSurface::NinePatch(_)),
-                    ) => {
+                    AppearancePrimitive::Surface(AppearanceSurface::Solid(_)) => ButtonAppearancePrimitiveProfile::SolidRoundedRect,
+                    AppearancePrimitive::Surface(AppearanceSurface::Gradient(_)) => ButtonAppearancePrimitiveProfile::GradientRoundedRect,
+                    AppearancePrimitive::Stroke(_) => ButtonAppearancePrimitiveProfile::BorderRoundedRect,
+                    AppearancePrimitive::Surface(surface @ (AppearanceSurface::Image(_) | AppearanceSurface::NinePatch(_))) => {
                         let source = match surface {
                             AppearanceSurface::Image(image) => &image.source,
                             AppearanceSurface::NinePatch(material) => material.source(),
                             _ => unreachable!(),
                         };
-                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
-                            source
-                        else {
+                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) = source else {
                             unreachable!("Button rejects unadmitted Image before publication");
                         };
                         let identity = binding.identity();
                         let (sampling, availability) = layers
                             .iter()
-                            .find_map(|layer: &ButtonAppearanceLayerInspection| {
-                                match layer.profile {
-                                    ButtonAppearancePrimitiveProfile::ImageRect {
-                                        identity: previous,
-                                        sampling,
-                                        availability,
-                                    }
-                                    | ButtonAppearancePrimitiveProfile::NinePatchImageCells {
-                                        identity: previous,
-                                        sampling,
-                                        availability,
-                                    } if previous == identity => Some((sampling, availability)),
-                                    _ => None,
+                            .find_map(|layer: &ButtonAppearanceLayerInspection| match layer.profile {
+                                ButtonAppearancePrimitiveProfile::ImageRect {
+                                    identity: previous,
+                                    sampling,
+                                    availability,
                                 }
+                                | ButtonAppearancePrimitiveProfile::NinePatchImageCells {
+                                    identity: previous,
+                                    sampling,
+                                    availability,
+                                } if previous == identity => Some((sampling, availability)),
+                                _ => None,
                             })
                             .unwrap_or_else(|| (binding.sampling(), binding.availability()));
                         if matches!(surface, AppearanceSurface::NinePatch(_)) {
@@ -956,38 +877,26 @@ impl Button {
         }
     }
 
-    fn appearance_style(
-        &self,
-        theme: &Theme,
-    ) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
+    fn appearance_style(&self, theme: &Theme) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
         self.appearance_style_for_material(theme, self.sdf_request.published.is_some())
     }
 
-    fn appearance_style_for_material(
-        &self,
-        theme: &Theme,
-        material: bool,
-    ) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
-        let instance = ButtonInstanceAppearance {
-            padding: self.padding,
-        };
+    fn appearance_style_for_material(&self, theme: &Theme, material: bool) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
+        let instance = ButtonInstanceAppearance { padding: self.padding };
         if let Some((style, _)) = &self.requested_appearance {
-            return style
-                .clone()
-                .with_instance(instance)
-                .map_err(ButtonAppearanceError::InvalidInput);
+            return style.clone().with_instance(instance).map_err(ButtonAppearanceError::InvalidInput);
         }
         let contract = ButtonAppearanceContract::standard();
         let selector = AppearanceSelector::button();
         let configuration = ButtonAppearanceConfiguration::new(
             AppearanceConfigurationId {
-                owner: AppearanceConfigurationOwner::Framework,
+                owner:      AppearanceConfigurationOwner::Framework,
                 generation: 0,
             },
             contract.clone(),
             vec![ButtonAppearanceDefinition {
                 selector: selector.clone(),
-                values: if material {
+                values:   if material {
                     theme.button_material_appearance_values(&contract)
                 } else {
                     theme.button_appearance_values(&contract)
@@ -1020,16 +929,8 @@ impl Button {
             self.hover_t.set(0.0);
         }
         for (pending, handle, value) in [
-            (
-                &mut self.pending_hover_animation,
-                &self.hover_anim,
-                &self.hover_t,
-            ),
-            (
-                &mut self.pending_pressed_animation,
-                &self.pressed_anim,
-                &self.pressed_t,
-            ),
+            (&mut self.pending_hover_animation, &self.hover_anim, &self.hover_t),
+            (&mut self.pending_pressed_animation, &self.pressed_anim, &self.pressed_t),
         ] {
             if let Some((animation, admitted)) = pending.take() {
                 if let Some(previous) = handle.replace(None) {
@@ -1073,10 +974,7 @@ impl Widget for Button {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let previous_sdf = self.sdf_request.snapshot();
         if self.material_selection == ButtonMaterialSelection::Theme {
-            let profile = match cx
-                .theme()
-                .map(|theme| (theme.button_material_policy, theme.is_dark()))
-            {
+            let profile = match cx.theme().map(|theme| (theme.button_material_policy, theme.is_dark())) {
                 Some((ButtonMaterialPolicy::Standard, _)) => None,
                 Some((ButtonMaterialPolicy::SdfV3, true)) => Some(ButtonSdfRestingProfile::DarkV3),
                 Some((ButtonMaterialPolicy::SdfV3, false)) => Some(ButtonSdfRestingProfile::LightV3),
@@ -1085,26 +983,15 @@ impl Widget for Button {
                 None => self.sdf_request.published,
             };
             if let Err(error) = self.sdf_request.request(profile) {
-                tracing::error!(
-                    ?error,
-                    "Button SDF theme request rejected; prior request retained"
-                );
+                tracing::error!(?error, "Button SDF theme request rejected; prior request retained");
             }
         }
         let facts = self.appearance_facts();
         if let Err(error) = self.sdf_request.publish(self.requested_appearance.is_some(), facts) {
-            tracing::error!(
-                ?error,
-                "Button SDF prospective request rejected; prior request retained"
-            );
+            tracing::error!(?error, "Button SDF prospective request rejected; prior request retained");
         }
         let next_sdf = self.sdf_request.snapshot();
-        if previous_sdf != next_sdf
-            && [previous_sdf, next_sdf]
-                .into_iter()
-                .flatten()
-                .any(|input| input.profile.follows_press())
-        {
+        if previous_sdf != next_sdf && [previous_sdf, next_sdf].into_iter().flatten().any(|input| input.profile.follows_press()) {
             cx.invalidate_paint();
         }
         self.sample_presentation(cx);
@@ -1120,53 +1007,33 @@ impl Widget for Button {
         }
         let resolve = |style: Result<PreparedButtonStyle, ButtonAppearanceError>| {
             style.and_then(|style| {
-                let framework = cx
-                    .appearance_facts()
-                    .ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
-                let selection = self
-                    .requested_appearance
-                    .as_ref()
-                    .and_then(|(_, selection)| *selection);
-                let input =
-                    AppearanceResolutionInput::new(framework, self.appearance_facts(), selection)
-                        .with_focus_cue_modality(self.focus_cue_modality);
+                let framework = cx.appearance_facts().ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
+                let selection = self.requested_appearance.as_ref().and_then(|(_, selection)| *selection);
+                let input = AppearanceResolutionInput::new(framework, self.appearance_facts(), selection).with_focus_cue_modality(self.focus_cue_modality);
                 match style.resolve(input) {
                     AppearanceValueResolution::Resolved(value) => Ok(value),
-                    AppearanceValueResolution::Unresolved(failure) => {
-                        Err(ButtonAppearanceError::UnresolvedRequest(failure))
-                    }
+                    AppearanceValueResolution::Unresolved(failure) => Err(ButtonAppearanceError::UnresolvedRequest(failure)),
                 }
             })
         };
         let next = resolve(style);
         let next_ordinary = ordinary_style.map(resolve);
-        let projection_changed =
-            |before: &Result<ResolvedButtonAppearance, ButtonAppearanceError>,
-             after: &Result<ResolvedButtonAppearance, ButtonAppearanceError>| {
-                match (before, after) {
-                    (Ok(before), Ok(after)) => {
-                        before.radius() != after.radius()
-                            || before.content_color() != after.content_color()
-                            || before.composition() != after.composition()
-                    }
-                    (Err(before), Err(after)) => before != after,
-                    _ => true,
+        let projection_changed = |before: &Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+                                  after: &Result<ResolvedButtonAppearance, ButtonAppearanceError>| {
+            match (before, after) {
+                (Ok(before), Ok(after)) => {
+                    before.radius() != after.radius() || before.content_color() != after.content_color() || before.composition() != after.composition()
                 }
-            };
-        let next_default_relief =
-            self.requested_appearance.is_none() && self.sdf_request_snapshot().is_none();
-        let ordinary_before = self
-            .pending_ordinary_appearance
-            .as_deref()
-            .unwrap_or(&self.resolved_appearance);
+                (Err(before), Err(after)) => before != after,
+                _ => true,
+            }
+        };
+        let next_default_relief = self.requested_appearance.is_none() && self.sdf_request_snapshot().is_none();
+        let ordinary_before = self.pending_ordinary_appearance.as_deref().unwrap_or(&self.resolved_appearance);
         let ordinary_after = next_ordinary.as_ref().unwrap_or(&next);
-        let paint_changed = (self.default_relief_published
-            || self.pending_ordinary_appearance.is_some())
-            != (next_default_relief || next_ordinary.is_some())
+        let paint_changed = (self.default_relief_published || self.pending_ordinary_appearance.is_some()) != (next_default_relief || next_ordinary.is_some())
             || projection_changed(ordinary_before, ordinary_after)
-            || (self.pending_ordinary_appearance.is_some()
-                && next_ordinary.is_some()
-                && projection_changed(&self.resolved_appearance, &next));
+            || (self.pending_ordinary_appearance.is_some() && next_ordinary.is_some() && projection_changed(&self.resolved_appearance, &next));
         self.resolved_appearance = next;
         match (&mut self.pending_ordinary_appearance, next_ordinary) {
             (Some(slot), Some(next)) => **slot = next,
@@ -1189,26 +1056,16 @@ impl Widget for Button {
             || self.pressed_anim.get().is_some()
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // The frame's update publishes padding before measurement. A standalone
         // first layout may prepare these same pure inputs without interaction facts.
         let padding = self
             .appearance_metrics
-            .unwrap_or_else(|| {
-                self.appearance_style(cx.theme)
-                    .expect("Button layout requires complete style inputs")
-                    .metrics()
-            })
+            .unwrap_or_else(|| self.appearance_style(cx.theme).expect("Button layout requires complete style inputs").metrics())
             .padding;
 
         // SPEC-HAL-010: Use canonical box model
-        let child_constraints =
-            shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
+        let child_constraints = shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
 
         let child_size = if let Some(child_id) = self.child {
             // SPEC-HAL-026 §8: descend via cx.layout_child. Engine handles
@@ -1225,12 +1082,7 @@ impl Widget for Button {
 
             // SPEC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), padding);
-            let new_rect = RectF::new(
-                box_model.content_offset.0,
-                box_model.content_offset.1,
-                size.width,
-                size.height,
-            );
+            let new_rect = RectF::new(box_model.content_offset.0, box_model.content_offset.1, size.width, size.height);
             cx.set_child_rect(child_id, new_rect);
 
             let standard_caption = cx.tree.node(child_id).is_some_and(|node| {
@@ -1238,20 +1090,14 @@ impl Widget for Button {
                     .as_any()
                     .downcast_ref::<crate::widgets::label::Label>()
                     .is_some_and(|label| label.size.is_none())
-                    && node
-                        .widget
-                        .text_presentation()
-                        .is_some_and(|caption| caption.typography.is_none())
+                    && node.widget.text_presentation().is_some_and(|caption| caption.typography.is_none())
             });
             if standard_caption {
                 let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
                 Size::new(
                     size.width,
-                    size.height.max(compute_control_line_height(
-                        cx.theme.typography.line_height,
-                        &metrics,
-                        cx.theme.typography.baseline_offset,
-                    )),
+                    size.height
+                        .max(compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset)),
                 )
             } else {
                 size
@@ -1260,11 +1106,7 @@ impl Widget for Button {
             // SPEC-HAL-319: Standalone button (no child) — size from stored text.
             let font_size = cx.theme.typography.font_size;
             let metrics = cx.text_engine.font_metrics(font_size);
-            let line_height = compute_control_line_height(
-                cx.theme.typography.line_height,
-                &metrics,
-                cx.theme.typography.baseline_offset,
-            );
+            let line_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
             if let Some(text) = self.action_content().2.or(self.text.as_deref()) {
                 let run = cx
                     .text_engine
@@ -1285,9 +1127,7 @@ impl Widget for Button {
         let glyph_width = IconSize::S.logical_px() + cx.theme.spacing.s;
         let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
         let caption_width = if self.child.is_some() {
-            caption.map_or(child_size.width, |caption| {
-                cx.text_engine.shape(caption, cx.theme.typography.font_size).width
-            })
+            caption.map_or(child_size.width, |caption| cx.text_engine.shape(caption, cx.theme.typography.font_size).width)
         } else {
             child_size.width
         };
@@ -1301,13 +1141,9 @@ impl Widget for Button {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let request = self.sdf_request_snapshot();
         let champagne = request.is_some_and(|r| r.profile == ButtonSdfRestingProfile::ChampagneV4);
-        let sdf = request
-            .and_then(|request| cx.button_sdf_material(request.revision))
-            .cloned();
+        let sdf = request.and_then(|request| cx.button_sdf_material(request.revision)).cloned();
         let projection = if sdf.is_none() && !champagne {
-            self.pending_ordinary_appearance
-                .as_deref()
-                .unwrap_or(&self.resolved_appearance)
+            self.pending_ordinary_appearance.as_deref().unwrap_or(&self.resolved_appearance)
         } else {
             &self.resolved_appearance
         };
@@ -1315,18 +1151,10 @@ impl Widget for Button {
             tracing::error!(error = ?projection.as_ref().err(), "Button appearance is unresolved");
             return;
         };
-        assert_eq!(
-            cx.appearance_facts(),
-            Some(appearance.request().input.framework()),
-            "Button paint must consume its update's framework publication"
-        );
-        let default_relief = !champagne && sdf.is_none()
-            && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
+        assert_eq!(cx.appearance_facts(), Some(appearance.request().input.framework()), "Button paint must consume its update's framework publication");
+        let default_relief = !champagne && sdf.is_none() && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
         let radius = if default_relief {
-            appearance
-                .radius()
-                .min(rect.width.max(0.0) * 0.5)
-                .min(rect.height.max(0.0) * 0.5)
+            appearance.radius().min(rect.width.max(0.0) * 0.5).min(rect.height.max(0.0) * 0.5)
         } else {
             appearance.radius()
         };
@@ -1335,9 +1163,7 @@ impl Widget for Button {
                 .composition()
                 .iter()
                 .find_map(|layer| match (&layer.role, &layer.primitive) {
-                    (AppearanceRole::Border, AppearancePrimitive::Stroke(stroke)) => {
-                        Some(stroke.width * 3.0)
-                    }
+                    (AppearanceRole::Border, AppearancePrimitive::Stroke(stroke)) => Some(stroke.width * 3.0),
                     _ => None,
                 })
                 .unwrap_or(0.0)
@@ -1370,14 +1196,8 @@ impl Widget for Button {
                 let z = appearance_layer_z_index(layer.role);
                 if layer.role == AppearanceRole::Surface && (champagne || sdf.is_some()) {
                     if let Some(image) = material_image {
-                        cx.scene.push_admitted_image(
-                            image.coverage,
-                            &image.binding,
-                            image.uv,
-                            Color::from_hex(0xFFFFFF),
-                            z,
-                            Some(key),
-                        );
+                        cx.scene
+                            .push_admitted_image(image.coverage, &image.binding, image.uv, Color::from_hex(0xFFFFFF), z, Some(key));
                     }
                     continue;
                 }
@@ -1387,20 +1207,11 @@ impl Widget for Button {
                 }
                 // Only the framework default exposes its underlay as a bevel.
                 // Prepared product surfaces and material images retain their full face.
-                let (surface_rect, surface_radius) =
-                    if layer.role == AppearanceRole::Surface && default_relief {
-                        (
-                            RectF::new(
-                                rect.x + bevel,
-                                rect.y + bevel,
-                                rect.width - bevel * 2.0,
-                                rect.height - bevel * 2.0,
-                            ),
-                            (radius - bevel).max(0.0),
-                        )
-                    } else {
-                        (rect, radius)
-                    };
+                let (surface_rect, surface_radius) = if layer.role == AppearanceRole::Surface && default_relief {
+                    (RectF::new(rect.x + bevel, rect.y + bevel, rect.width - bevel * 2.0, rect.height - bevel * 2.0), (radius - bevel).max(0.0))
+                } else {
+                    (rect, radius)
+                };
                 match &layer.primitive {
                     AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
                         cx.scene.push_rounded_rect(
@@ -1421,9 +1232,7 @@ impl Widget for Button {
                         );
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::NinePatch(material)) => {
-                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
-                            material.source()
-                        else {
+                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) = material.source() else {
                             unreachable!("Button rejects unadmitted NinePatch before publication");
                         };
                         cx.scene.push_admitted_surface_fill(
@@ -1434,63 +1243,37 @@ impl Widget for Button {
                         );
                     }
                     AppearancePrimitive::Stroke(stroke) => {
-                        let radius = if matches!(
-                            layer.role,
-                            AppearanceRole::Border | AppearanceRole::FocusCue
-                        ) {
+                        let radius = if matches!(layer.role, AppearanceRole::Border | AppearanceRole::FocusCue) {
                             outline_radius
                         } else {
                             appearance.radius()
                         };
-                        cx.scene.push_border_rounded_rect(
-                            rect,
-                            stroke.color,
-                            stroke.width,
-                            RoundedCorners::uniform(radius),
-                            z,
-                            None,
-                        );
+                        cx.scene
+                            .push_border_rounded_rect(rect, stroke.color, stroke.width, RoundedCorners::uniform(radius), z, None);
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
-                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
-                            &image.source
-                        else {
+                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) = &image.source else {
                             unreachable!("Button rejects unadmitted Image before publication");
                         };
-                        cx.scene.push_admitted_image(
-                            rect,
-                            binding,
-                            image.uv_rect,
-                            image.tint,
-                            z,
-                            (layer.role == AppearanceRole::Surface).then_some(key),
-                        );
+                        cx.scene
+                            .push_admitted_image(rect, binding, image.uv_rect, image.tint, z, (layer.role == AppearanceRole::Surface).then_some(key));
                     }
                 }
             }
 
             // Existing content paths retain their text and typography owners.
             let (mark, icon, caption) = self.action_content();
-            let label_text: Option<(String, f32, Option<crate::core::paragraph::TextStyle>)> =
-                if let Some(text) = caption.or(self.text.as_deref()) {
-                    Some((
-                        text.to_owned(),
-                        cx.theme.typography.font_size,
-                        self.typography.clone(),
-                    ))
-                } else if let Some(child_id) = self.child {
-                    cx.tree.node(child_id).and_then(|node| {
-                        node.widget.text_presentation().map(|presentation| {
-                            (
-                                presentation.text.to_string(),
-                                presentation.font_size,
-                                presentation.typography.cloned(),
-                            )
-                        })
-                    })
-                } else {
-                    None
-                };
+            let label_text: Option<(String, f32, Option<crate::core::paragraph::TextStyle>)> = if let Some(text) = caption.or(self.text.as_deref()) {
+                Some((text.to_owned(), cx.theme.typography.font_size, self.typography.clone()))
+            } else if let Some(child_id) = self.child {
+                cx.tree.node(child_id).and_then(|node| {
+                    node.widget
+                        .text_presentation()
+                        .map(|presentation| (presentation.text.to_string(), presentation.font_size, presentation.typography.cloned()))
+                })
+            } else {
+                None
+            };
 
             if let Some((text, font_size, typography)) = label_text {
                 let run = cx
@@ -1505,21 +1288,14 @@ impl Widget for Button {
                     + match self.caption_alignment {
                         TextAlign::Center => (rect.width - content_width) * 0.5,
                         TextAlign::Left => appearance.metrics().padding.left,
-                        TextAlign::Right => {
-                            rect.width - appearance.metrics().padding.right - content_width
-                        }
+                        TextAlign::Right => rect.width - appearance.metrics().padding.right - content_width,
                     };
                 let metrics = cx
                     .text_engine
                     .metrics_styled(typography.as_ref(), font_size)
                     .expect("UI-TYPOGRAPHY-INPUT: Button metrics failed");
                 let baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        rect.height,
-                        metrics.ascent,
-                        metrics.descent,
-                        cx.theme.typography.baseline_offset,
-                    )
+                    + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
                     + self.text_offset_y;
                 let label_y = baseline_y - metrics.ascent;
                 let mark_icon = match mark {
@@ -1529,23 +1305,14 @@ impl Widget for Button {
                 };
                 for (reserved, glyph) in [(mark != ActionMark::None, mark_icon), (icon.is_some(), icon)] {
                     if let Some(glyph) = glyph.and_then(|id| cx.icon_registry.get(id)) {
-                        cx.scene.push_icon(
-                            glyph, label_x, rect.center().y - glyph_size * 0.5,
-                            glyph_size, content_color, BUTTON_CONTENT_Z_INDEX,
-                        );
+                        cx.scene
+                            .push_icon(glyph, label_x, rect.center().y - glyph_size * 0.5, glyph_size, content_color, BUTTON_CONTENT_Z_INDEX);
                     }
                     if reserved {
                         label_x += glyph_width;
                     }
                 }
-                cx.text_engine.draw(
-                    &run,
-                    label_x,
-                    label_y,
-                    content_color,
-                    BUTTON_CONTENT_Z_INDEX,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, label_x, label_y, content_color, BUTTON_CONTENT_Z_INDEX, cx.scene);
                 draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
             }
         });
@@ -1576,11 +1343,7 @@ impl Widget for Button {
             && pointer.pointer_type == PointerType::Mouse
             && matches!(
                 pointer.kind,
-                PointerEventKind::Move
-                    | PointerEventKind::Down
-                    | PointerEventKind::Up
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick
+                PointerEventKind::Move | PointerEventKind::Down | PointerEventKind::Up | PointerEventKind::DoubleClick | PointerEventKind::TripleClick
             )
             && self.contains_local_point(pointer.local_pos)
         {
@@ -1591,9 +1354,7 @@ impl Widget for Button {
             Event::Pointer(pe) => match pe.kind {
                 // Treat DoubleClick/TripleClick same as Down for buttons.
                 // Multi-click semantics are only relevant for text selection, not button activation.
-                PointerEventKind::Down
-                | PointerEventKind::DoubleClick
-                | PointerEventKind::TripleClick => {
+                PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                     // Only react to primary (left) button
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
@@ -1611,10 +1372,10 @@ impl Widget for Button {
 
                     // SPEC-HAL-021-A: Start pressed-in visual transition (visual only)
                     let anim = Animation {
-                        from: self.pressed_t.get(),
-                        to: 1.0,
+                        from:     self.pressed_t.get(),
+                        to:       1.0,
                         duration: 0.035, // ~35ms for snappy tactile response
-                        easing: Easing::EaseOut,
+                        easing:   Easing::EaseOut,
                     };
                     // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
                     self.pressed_t.set(anim.to);
@@ -1632,13 +1393,7 @@ impl Widget for Button {
                         let (local_x, local_y) = pe.local_pos;
                         let inside = self.contains_local_point(pe.local_pos);
 
-                        tracing::debug!(
-                            "Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}",
-                            self.id.0,
-                            local_x,
-                            local_y,
-                            inside
-                        );
+                        tracing::debug!("Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}", self.id.0, local_x, local_y, inside);
 
                         // Visual feedback: show pressed state only when inside
                         if inside {
@@ -1648,10 +1403,10 @@ impl Widget for Button {
                             self.state = ButtonState::Normal;
                             // SPEC-HAL-021-A: Clear pressed visual when leaving bounds
                             let anim = Animation {
-                                from: self.pressed_t.get(),
-                                to: 0.0,
+                                from:     self.pressed_t.get(),
+                                to:       0.0,
                                 duration: 0.06, // Quick fade, ≤100ms
-                                easing: Easing::EaseIn,
+                                easing:   Easing::EaseIn,
                             };
                             // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
                             self.pressed_t.set(anim.to);
@@ -1690,10 +1445,10 @@ impl Widget for Button {
 
                     // SPEC-HAL-021-A: Start pressed-out visual transition
                     let anim = Animation {
-                        from: self.pressed_t.get(),
-                        to: 0.0,
+                        from:     self.pressed_t.get(),
+                        to:       0.0,
                         duration: 0.08, // ≤100ms per spec
-                        easing: Easing::EaseIn,
+                        easing:   Easing::EaseIn,
                     };
                     // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
                     self.pressed_t.set(anim.to);
@@ -1715,10 +1470,7 @@ impl Widget for Button {
                 // does NOT apply to KeyUp (the KeyUp handler dispatches
                 // raw key_code), so we accept KeyCode::Character('i')
                 // here directly.
-                let is_activation_key = matches!(
-                    ke.key_code,
-                    KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')
-                );
+                let is_activation_key = matches!(ke.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'));
                 if !is_activation_key {
                     return false;
                 }
@@ -1734,10 +1486,10 @@ impl Widget for Button {
                 // SPEC-HAL-021-A: Mirror mouse PointerUp press-out animation
                 // (80ms EaseIn, pressed_t 1→0).
                 let anim = Animation {
-                    from: self.pressed_t.get(),
-                    to: 0.0,
+                    from:     self.pressed_t.get(),
+                    to:       0.0,
                     duration: 0.08,
-                    easing: Easing::EaseIn,
+                    easing:   Easing::EaseIn,
                 };
                 self.pressed_t.set(anim.to);
                 self.pending_pressed_animation = Some((anim, cx.has_animation()));
@@ -1785,28 +1537,19 @@ impl Widget for Button {
         self.keyboard_action = None;
         if pointer_active || self.keyboard_pulse_active.get() {
             self.keyboard_pulse_active.set(false);
-            self.state = if self.hovered {
-                ButtonState::Hovered
-            } else {
-                ButtonState::Normal
-            };
+            self.state = if self.hovered { ButtonState::Hovered } else { ButtonState::Normal };
             let release_anim = Animation {
-                from: self.pressed_t.get(),
-                to: 0.0,
+                from:     self.pressed_t.get(),
+                to:       0.0,
                 duration: 0.08,
-                easing: Easing::EaseIn,
+                easing:   Easing::EaseIn,
             };
             self.pressed_t.set(release_anim.to);
             self.pending_pressed_animation = Some((release_anim, cx.has_animation()));
         }
     }
 
-    fn on_pointer_capture_cancel(
-        &mut self,
-        cx: &mut EventContext,
-        pointer_id: crate::core::event::PointerId,
-        _reason: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer_id: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
         if !self.pointer_activation.owns(pointer_id) || !self.pointer_activation.take() {
             return;
         }
@@ -1822,10 +1565,10 @@ impl Widget for Button {
             ButtonState::Normal
         };
         let release_anim = Animation {
-            from: self.pressed_t.get(),
-            to: if keyboard_pressed { 1.0 } else { 0.0 },
+            from:     self.pressed_t.get(),
+            to:       if keyboard_pressed { 1.0 } else { 0.0 },
             duration: 0.08,
-            easing: Easing::EaseIn,
+            easing:   Easing::EaseIn,
         };
         self.pressed_t.set(release_anim.to);
         self.pending_pressed_animation = Some((release_anim, cx.has_animation()));
@@ -1863,10 +1606,10 @@ impl Widget for Button {
         // (35ms EaseOut, pressed_t 0→1). After completion pressed_t stays
         // at 1.0 (held); update sampling cannot clear keyboard_pulse_active.
         let anim = Animation {
-            from: self.pressed_t.get(),
-            to: 1.0,
+            from:     self.pressed_t.get(),
+            to:       1.0,
             duration: 0.035,
-            easing: Easing::EaseOut,
+            easing:   Easing::EaseOut,
         };
         self.pressed_t.set(anim.to);
         self.pending_pressed_animation = Some((anim, cx.has_animation()));
@@ -1889,10 +1632,10 @@ impl Widget for Button {
 
             // SPEC-HAL-021: Queue the existing hover transition for update.
             let anim = Animation {
-                from: self.hover_t.get(),
-                to: 1.0,
+                from:     self.hover_t.get(),
+                to:       1.0,
                 duration: 0.12,
-                easing: Easing::EaseOut,
+                easing:   Easing::EaseOut,
             };
             // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
             // Without this, hover_t could stay at 0 forever if capability is None.
@@ -1947,8 +1690,10 @@ mod sdf_request_tests {
 
     #[test]
     fn button_material_policy_defaults_to_standard_and_survives_theme_changes() {
-        use crate::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
-        use crate::core::theme::DensityMode;
+        use crate::core::{
+            app::{AppContext, ModalStack, ScreenContext, ScreenStack},
+            theme::DensityMode,
+        };
 
         for density in [
             DensityMode::Compact,
@@ -1956,10 +1701,7 @@ mod sdf_request_tests {
             DensityMode::Intermediate30,
             DensityMode::Comfortable,
         ] {
-            for mut theme in [
-                Theme::light_with_density(density),
-                Theme::dark_with_density(density),
-            ] {
+            for mut theme in [Theme::light_with_density(density), Theme::dark_with_density(density)] {
                 assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::Standard);
                 let dark = theme.is_dark();
                 for policy in [ButtonMaterialPolicy::Standard, ButtonMaterialPolicy::SdfV3] {
@@ -2081,10 +1823,7 @@ mod sdf_request_tests {
 
         button.use_default_appearance();
         button.update(0.0, &mut cx);
-        assert_eq!(
-            button.sdf_request_snapshot().unwrap().profile,
-            ButtonSdfRestingProfile::LightV3
-        );
+        assert_eq!(button.sdf_request_snapshot().unwrap().profile, ButtonSdfRestingProfile::LightV3);
         button.apply_availability_policy(false);
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), None);
@@ -2105,9 +1844,7 @@ mod sdf_request_tests {
         assert!(button.pending_ordinary_appearance.is_none());
         assert!(!button.needs_update());
 
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
-            .unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Light)).unwrap();
         assert!(button.needs_update());
         assert_eq!(button.sdf_request_snapshot(), None);
         assert_eq!(button.sdf_request.revision, None);
@@ -2115,34 +1852,23 @@ mod sdf_request_tests {
         let first = button.sdf_request_snapshot().unwrap();
         let material_style = button.appearance_style(&theme).unwrap();
         assert_eq!(first.profile, ButtonSdfRestingProfile::Light);
-        assert_eq!(
-            first.revision,
-            crate::renderer::sdf_material_status::SdfMaterialRevision::initial()
-        );
+        assert_eq!(first.revision, crate::renderer::sdf_material_status::SdfMaterialRevision::initial());
         assert_eq!(cx.take_widget_invalidations(), (false, false, false));
         assert!(!button.needs_update());
         assert!(button.pending_ordinary_appearance.is_some());
         assert_eq!(button.resolved_appearance, original_projection);
 
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
-            .unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Light)).unwrap();
         assert!(!button.needs_update());
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), Some(first));
         assert_eq!(cx.take_widget_invalidations(), (false, false, false));
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
-            .unwrap();
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
-            .unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Dark)).unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Light)).unwrap();
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), Some(first));
         assert_eq!(cx.take_widget_invalidations(), (false, false, false));
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
-            .unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Dark)).unwrap();
         assert_eq!(button.sdf_request_snapshot(), Some(first));
         button.update(0.0, &mut cx);
         let dark = button.sdf_request_snapshot().unwrap();
@@ -2152,26 +1878,23 @@ mod sdf_request_tests {
 
         let product = ProductAppearanceOwner(7);
         let selector = AppearanceSelector::button();
-        let contract =
-            ButtonAppearanceContract::new(vec![selector.clone()], Some(product)).unwrap();
+        let contract = ButtonAppearanceContract::new(vec![selector.clone()], Some(product)).unwrap();
         let configuration = ButtonAppearanceConfiguration::new(
             AppearanceConfigurationId {
-                owner: AppearanceConfigurationOwner::Product(product),
+                owner:      AppearanceConfigurationOwner::Product(product),
                 generation: 1,
             },
             contract.clone(),
             vec![ButtonAppearanceDefinition {
                 selector: selector.clone(),
-                values: theme.button_appearance_values(&contract),
+                values:   theme.button_appearance_values(&contract),
             }],
             Vec::new(),
         )
         .unwrap();
-        let style = configuration
-            .prepare_style(selector, AppearanceFallbackPolicy::Reject)
-            .unwrap();
+        let style = configuration.prepare_style(selector, AppearanceFallbackPolicy::Reject).unwrap();
         let selection = Some(ProductSelectionFact {
-            owner: product,
+            owner:    product,
             selected: true,
         });
         button.set_appearance(style.clone(), selection).unwrap();
@@ -2182,9 +1905,7 @@ mod sdf_request_tests {
         assert!(button.pending_ordinary_appearance.is_none());
         assert_eq!(button.appearance_style(&theme).unwrap(), style);
         assert_eq!(button.requested_appearance.as_ref().unwrap().1, selection);
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
-            .unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Light)).unwrap();
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), None);
         assert_eq!(button.appearance_style(&theme).unwrap(), style);
@@ -2207,20 +1928,12 @@ mod sdf_request_tests {
         assert_eq!(cx.take_widget_invalidations(), (false, false, false));
         assert_eq!(button.appearance_style(&theme).unwrap(), default_style);
         let withdrawn_revision = button.sdf_request.revision.unwrap();
-        assert_eq!(
-            withdrawn_revision,
-            light.revision.checked_increment().unwrap()
-        );
+        assert_eq!(withdrawn_revision, light.revision.checked_increment().unwrap());
         button.request_sdf_material(None).unwrap();
         assert!(!button.needs_update());
-        button
-            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
-            .unwrap();
+        button.request_sdf_material(Some(ButtonSdfRestingProfile::Light)).unwrap();
         button.update(0.0, &mut cx);
-        assert_eq!(
-            button.sdf_request_snapshot().unwrap().revision,
-            withdrawn_revision.checked_increment().unwrap()
-        );
+        assert_eq!(button.sdf_request_snapshot().unwrap().revision, withdrawn_revision.checked_increment().unwrap());
         assert_eq!(button.resolved_appearance, original_projection);
         assert_eq!(button.layout_bounds, original_bounds);
         assert_eq!(cx.take_widget_invalidations(), (false, false, false));

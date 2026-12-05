@@ -17,58 +17,60 @@
 //   └── Status bar      — Flex::row, natural height
 
 use crate::tip::Tip;
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{Alignment, FlexParams};
-use halcyon::core::ordered_selection::SelectionMode;
-use halcyon::core::paint::Color;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
-use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
-use halcyon::prelude::*;
-use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-use halcyon::widgets::combo_box::ComboBox;
-use halcyon::widgets::divider::Divider;
-use halcyon::widgets::flow_grid::FlowGrid;
-use halcyon::widgets::gauge::{
-    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        layout::{Alignment, FlexParams},
+        ordered_selection::SelectionMode,
+        paint::Color,
+        scroll_container::HorizontalScrollLink,
+        widget::Widget,
+        widget_tree::NodeId,
+    },
+    engines::hierarchical::NodeMeta,
+    model::{
+        breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
+        tab_bar::{TabBarSink, tab_bar_sink},
+    },
+    prelude::*,
+    widgets::{
+        breadcrumbs::{Breadcrumbs, CrumbId},
+        combo_box::ComboBox,
+        divider::Divider,
+        flow_grid::FlowGrid,
+        gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone},
+        groupbox::GroupBox,
+        linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge},
+        list::List,
+        list_view::{CellPainter, DefaultCellPainter, ListView},
+        panel::Panel,
+        progress_bar::ProgressBar,
+        property_editor::{Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
+        scroll_area::ScrollArea,
+        sparkline::{Sparkline, SparklineConfig},
+        split_pane::SplitPane,
+        switch::Switch,
+        tab_bar::{TabBar, TabId},
+        tabular_view::{
+            Column,
+            column::{ColumnId, ColumnModel},
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            row::RowId,
+        },
+        text_area::TextArea,
+        tree_view::TreeView,
+    },
 };
-use halcyon::widgets::groupbox::GroupBox;
-use halcyon::widgets::linear_gauge::{
-    LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge,
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
 };
-use halcyon::widgets::list::List;
-use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
-use halcyon::widgets::panel::Panel;
-use halcyon::widgets::progress_bar::ProgressBar;
-use halcyon::widgets::property_editor::{
-    Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
-    PropertyValue, RowArchetype,
-};
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
-use halcyon::widgets::split_pane::SplitPane;
-use halcyon::widgets::switch::Switch;
-use halcyon::widgets::tab_bar::{TabBar, TabId};
-use halcyon::widgets::tabular_view::Column;
-use halcyon::widgets::tabular_view::column::{ColumnId, ColumnModel};
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
-};
-use halcyon::widgets::tabular_view::row::RowId;
-use halcyon::widgets::text_area::TextArea;
-use halcyon::widgets::tree_view::TreeView;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -89,17 +91,7 @@ fn build_navigator_tree() -> Vec<NodeMeta> {
 /// True if a directory entry should be excluded from the walk.
 /// Build artifacts, VCS metadata, IDE folders, system noise.
 fn should_skip_entry(name: &str) -> bool {
-    matches!(
-        name,
-        "target"
-            | ".git"
-            | ".idea"
-            | ".claude"
-            | ".vscode"
-            | "NVIDIA Corporation"
-            | "node_modules"
-            | ".DS_Store"
-    )
+    matches!(name, "target" | ".git" | ".idea" | ".claude" | ".vscode" | "NVIDIA Corporation" | "node_modules" | ".DS_Store")
 }
 
 /// Walk `root` recursively and produce a pre-order `Vec<NodeMeta>`.
@@ -110,17 +102,13 @@ fn scan_repository(root: &Path) -> Vec<NodeMeta> {
     let mut nodes: Vec<NodeMeta> = Vec::new();
 
     // Root node — label is the directory's own name (e.g. "halcyon").
-    let root_label = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("workspace")
-        .to_string();
+    let root_label = root.file_name().and_then(|n| n.to_str()).unwrap_or("workspace").to_string();
     nodes.push(NodeMeta {
-        node_id: 0,
+        node_id:      0,
         parent_index: None,
-        depth: 0,
+        depth:        0,
         has_children: false, // resolved below
-        label: root_label,
+        label:        root_label,
     });
 
     walk_dir(root, &mut nodes, 0, 1);
@@ -165,10 +153,7 @@ fn walk_dir(dir: &Path, nodes: &mut Vec<NodeMeta>, parent_idx: usize, depth: u32
         if should_skip_entry(name) {
             continue;
         }
-        let is_dir = entry
-            .file_type()
-            .map(|t| t.is_dir())
-            .unwrap_or_else(|_| path.is_dir());
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or_else(|_| path.is_dir());
         if is_dir {
             dirs.push(path);
         } else {
@@ -177,21 +162,12 @@ fn walk_dir(dir: &Path, nodes: &mut Vec<NodeMeta>, parent_idx: usize, depth: u32
     }
 
     // Alphabetical, case-insensitive, within each group.
-    let key = |p: &PathBuf| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default()
-    };
+    let key = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     dirs.sort_by_key(key);
     files.sort_by_key(key);
 
     for path in dirs.into_iter().chain(files.into_iter()) {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("?")
-            .to_string();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
         let this_idx = nodes.len();
         nodes.push(NodeMeta {
             node_id: this_idx as u64,
@@ -216,11 +192,11 @@ fn walk_dir(dir: &Path, nodes: &mut Vec<NodeMeta>, parent_idx: usize, depth: u32
 /// column. Edits commit through `commit_cell`, which inserts the new
 /// value and bumps `revision` so the next paint reads it back.
 struct InspectorSource {
-    nodes: Vec<PropertyNode>,
-    cells: HashMap<(u64, ColumnId), PeCell>,
+    nodes:        Vec<PropertyNode>,
+    cells:        HashMap<(u64, ColumnId), PeCell>,
     value_col_id: ColumnId,
-    revision: u64,
-    next_id: u64,
+    revision:     u64,
+    next_id:      u64,
 }
 
 impl InspectorSource {
@@ -245,10 +221,10 @@ impl InspectorSource {
     fn add_section(&mut self, label: &str) -> u64 {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
-            node_id: id,
-            label: label.into(),
+            node_id:   id,
+            label:     label.into(),
             parent_id: None,
-            kind: PropertyNodeKind::Section,
+            kind:      PropertyNodeKind::Section,
         });
         id
     }
@@ -262,14 +238,13 @@ impl InspectorSource {
     fn add_property(&mut self, label: &str, parent_id: u64, value: PropertyValue) {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
-            node_id: id,
-            label: label.into(),
+            node_id:   id,
+            label:     label.into(),
             parent_id: Some(parent_id),
-            kind: PropertyNodeKind::Data,
+            kind:      PropertyNodeKind::Data,
         });
         let editable = value.is_editable();
-        self.cells
-            .insert((id, self.value_col_id), PeCell::new(value, editable));
+        self.cells.insert((id, self.value_col_id), PeCell::new(value, editable));
     }
 
     fn populate(&mut self) {
@@ -281,7 +256,7 @@ impl InspectorSource {
             properties,
             PropertyValue::Choice {
                 selected: 1,
-                options: vec!["RGB".into(), "RGBA".into(), "HSL".into(), "CMYK".into()],
+                options:  vec!["RGB".into(), "RGBA".into(), "HSL".into(), "CMYK".into()],
             },
         );
 
@@ -291,14 +266,10 @@ impl InspectorSource {
             appearance,
             PropertyValue::Choice {
                 selected: 1,
-                options: vec!["Light".into(), "Dark".into(), "System".into()],
+                options:  vec!["Light".into(), "Dark".into(), "System".into()],
             },
         );
-        self.add_property(
-            "Tint",
-            appearance,
-            PropertyValue::Color(Color::from_hex(0x4888C8)),
-        );
+        self.add_property("Tint", appearance, PropertyValue::Color(Color::from_hex(0x4888C8)));
         self.add_property("Opacity", appearance, PropertyValue::Float(0.95));
 
         let behavior = self.add_section("Behavior");
@@ -314,19 +285,15 @@ impl CellSource for InspectorSource {
     }
 
     fn row_archetype(&self, row_id: u64) -> RowArchetype {
-        self.nodes
-            .iter()
-            .find(|n| n.node_id == row_id)
-            .map_or(RowArchetype::Data, |n| match n.kind {
-                PropertyNodeKind::Data => RowArchetype::Data,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
-            })
+        self.nodes.iter().find(|n| n.node_id == row_id).map_or(RowArchetype::Data, |n| match n.kind {
+            PropertyNodeKind::Data => RowArchetype::Data,
+            PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+        })
     }
 
     fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
         let editable = new_value.is_editable();
-        self.cells
-            .insert((row_id, column_id), PeCell::new(new_value, editable));
+        self.cells.insert((row_id, column_id), PeCell::new(new_value, editable));
         self.revision += 1;
         true
     }
@@ -341,10 +308,10 @@ impl PropertyDataSource for InspectorSource {
         self.nodes
             .iter()
             .map(|n| PropertyNode {
-                node_id: n.node_id,
-                label: n.label.clone(),
+                node_id:   n.node_id,
+                label:     n.label.clone(),
                 parent_id: n.parent_id,
-                kind: n.kind,
+                kind:      n.kind,
             })
             .collect()
     }
@@ -355,9 +322,7 @@ impl ShowcaseScreen {
         // Outer column fills the tab content area. No outer ScrollArea —
         // Layout tab is fixed-layout so SplitPane children get a real
         // bounded height from above.
-        let outer = cx
-            .tree
-            .add_child(parent, Box::new(Flex::column().with_spacing(0.0)), None, 0);
+        let outer = cx.tree.add_child(parent, Box::new(Flex::column().with_spacing(0.0)), None, 0);
         cx.tree.set_flex(outer, FlexParams::flexible(1.0));
 
         // ═══════════════════════════════════════════════════════════
@@ -384,37 +349,18 @@ impl ShowcaseScreen {
         .iter()
         .enumerate()
         {
-            let b_tip = cx
-                .tree
-                .add_child(toolbar, Box::new(Tip::new(tip)), None, i as i16);
-            let b = cx.tree.add_child(
-                b_tip,
-                Box::new(Button::new(NodeId(0)).with_padding(6.0)),
-                None,
-                0,
-            );
+            let b_tip = cx.tree.add_child(toolbar, Box::new(Tip::new(tip)), None, i as i16);
+            let b = cx.tree.add_child(b_tip, Box::new(Button::new(NodeId(0)).with_padding(6.0)), None, 0);
             let lbl = cx.tree.add_child(b, Box::new(Label::new(label)), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                b,
-                Button::new(lbl).with_padding(6.0).on_click(|| {})
-            );
+            halcyon::replace_widget!(cx.tree, b, Button::new(lbl).with_padding(6.0).on_click(|| {}));
         }
 
-        let tb_spacer = cx
-            .tree
-            .add_child(toolbar, Box::new(FlexSpacer::new()), None, 4);
+        let tb_spacer = cx.tree.add_child(toolbar, Box::new(FlexSpacer::new()), None, 4);
         cx.tree.set_flex(tb_spacer, FlexParams::flexible(1.0));
 
-        cx.tree.add_child(
-            toolbar,
-            Box::new(Label::new("Default Profile").with_size(11.0)),
-            None,
-            5,
-        );
+        cx.tree.add_child(toolbar, Box::new(Label::new("Default Profile").with_size(11.0)), None, 5);
 
-        cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 1);
+        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 1);
 
         // ═══════════════════════════════════════════════════════════
         // MAIN AREA (slot 2) — SplitPane horizontal, flex:1
@@ -477,9 +423,7 @@ impl ShowcaseScreen {
             .with_content_owned_vertical_translation();
         let tv_scroll_id = cx.tree.add_child(tv_id, Box::new(tv_scroll), None, 0);
 
-        let tv_body_id = cx
-            .tree
-            .add_child(tv_scroll_id, Box::new(tree_body), None, 0);
+        let tv_body_id = cx.tree.add_child(tv_scroll_id, Box::new(tree_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(tv_scroll_id) {
             if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
@@ -533,12 +477,7 @@ impl ShowcaseScreen {
         );
 
         // ── CENTER: Workspace ─────────────────────────────────────
-        let ws_col = cx.tree.add_child(
-            right_split,
-            Box::new(Flex::column().with_spacing(0.0)),
-            None,
-            0,
-        );
+        let ws_col = cx.tree.add_child(right_split, Box::new(Flex::column().with_spacing(0.0)), None, 0);
 
         // Workspace sub-toolbar
         let ws_subtoolbar = cx.tree.add_child(
@@ -552,79 +491,29 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        for (i, &(label, tip)) in [
-            ("Apply", "Apply pending edits to the document"),
-            ("Reset", "Discard pending edits"),
-        ]
-        .iter()
-        .enumerate()
+        for (i, &(label, tip)) in [("Apply", "Apply pending edits to the document"), ("Reset", "Discard pending edits")]
+            .iter()
+            .enumerate()
         {
-            let b_tip = cx
-                .tree
-                .add_child(ws_subtoolbar, Box::new(Tip::new(tip)), None, i as i16);
-            let b = cx.tree.add_child(
-                b_tip,
-                Box::new(Button::new(NodeId(0)).with_padding(6.0)),
-                None,
-                0,
-            );
+            let b_tip = cx.tree.add_child(ws_subtoolbar, Box::new(Tip::new(tip)), None, i as i16);
+            let b = cx.tree.add_child(b_tip, Box::new(Button::new(NodeId(0)).with_padding(6.0)), None, 0);
             let lbl = cx.tree.add_child(b, Box::new(Label::new(label)), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                b,
-                Button::new(lbl).with_padding(6.0).on_click(|| {})
-            );
+            halcyon::replace_widget!(cx.tree, b, Button::new(lbl).with_padding(6.0).on_click(|| {}));
         }
         // Document mode dropdown
-        let mut mode_combo = ComboBox::simple(vec![
-            "Markdown".into(),
-            "Plain Text".into(),
-            "Rust".into(),
-            "JSON".into(),
-            "TOML".into(),
-        ]);
+        let mut mode_combo = ComboBox::simple(vec!["Markdown".into(), "Plain Text".into(), "Rust".into(), "JSON".into(), "TOML".into()]);
         mode_combo.set_input_text("Markdown".into());
-        let mode_tip = cx.tree.add_child(
-            ws_subtoolbar,
-            Box::new(Tip::new("Document syntax mode")),
-            None,
-            2,
-        );
+        let mode_tip = cx.tree.add_child(ws_subtoolbar, Box::new(Tip::new("Document syntax mode")), None, 2);
         cx.tree.set_flex(mode_tip, FlexParams::fixed(150.0));
         cx.tree.add_child(mode_tip, Box::new(mode_combo), None, 0);
 
         // Editor toggles
-        Self::add_tipped(
-            cx,
-            ws_subtoolbar,
-            3,
-            "Wrap long lines to the pane width",
-            Box::new(Label::new("Wrap").with_size(11.0)),
-        );
-        Self::add_tipped(
-            cx,
-            ws_subtoolbar,
-            4,
-            "Wrap long lines to the pane width",
-            Box::new(Switch::on(true)),
-        );
-        Self::add_tipped(
-            cx,
-            ws_subtoolbar,
-            5,
-            "Open the document without allowing edits",
-            Box::new(Label::new("Read-only").with_size(11.0)),
-        );
-        Self::add_tipped(
-            cx,
-            ws_subtoolbar,
-            6,
-            "Open the document without allowing edits",
-            Box::new(Switch::on(false)),
-        );
+        Self::add_tipped(cx, ws_subtoolbar, 3, "Wrap long lines to the pane width", Box::new(Label::new("Wrap").with_size(11.0)));
+        Self::add_tipped(cx, ws_subtoolbar, 4, "Wrap long lines to the pane width", Box::new(Switch::on(true)));
+        Self::add_tipped(cx, ws_subtoolbar, 5, "Open the document without allowing edits", Box::new(Label::new("Read-only").with_size(11.0)));
+        Self::add_tipped(cx, ws_subtoolbar, 6, "Open the document without allowing edits", Box::new(Switch::on(false)));
 
-        cx.tree
-            .add_child(ws_col, Box::new(Divider::horizontal()), None, 1);
+        cx.tree.add_child(ws_col, Box::new(Divider::horizontal()), None, 1);
 
         // Workspace document — a real TextArea editor filling the pane. TextArea
         // is self-scrolling (owns its scrollbars), so it mounts directly with no
@@ -648,70 +537,30 @@ impl ShowcaseScreen {
             - Undo / redo with Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z\n\
             - Scrolling engages once content exceeds the viewport\n";
 
-        let ws_editor = cx.tree.add_child(
-            ws_col,
-            Box::new(
-                TextArea::new()
-                    .with_text(doc)
-                    .with_placeholder("Type here…"),
-            ),
-            None,
-            2,
-        );
+        let ws_editor = cx
+            .tree
+            .add_child(ws_col, Box::new(TextArea::new().with_text(doc).with_placeholder("Type here…")), None, 2);
         cx.tree.set_flex(ws_editor, FlexParams::flexible(1.0));
         self.ws_textarea_id = Some(ws_editor);
 
         // Divider above the editor status strip.
-        cx.tree
-            .add_child(ws_col, Box::new(Divider::horizontal()), None, 3);
+        cx.tree.add_child(ws_col, Box::new(Divider::horizontal()), None, 3);
 
         // Editor status strip — filename (left); live word/char counts and
         // encoding (right). Counts are updated each frame in ShowcaseScreen::update.
-        let ws_status = cx.tree.add_child(
-            ws_col,
-            Box::new(
-                Flex::row()
-                    .with_spacing(12.0)
-                    .with_padding(EdgeInsets::all(6.0)),
-            ),
-            None,
-            4,
-        );
-        cx.tree.add_child(
-            ws_status,
-            Box::new(Label::new("untitled.md").with_size(11.0)),
-            None,
-            0,
-        );
-        let ws_status_spacer = cx
+        let ws_status = cx
             .tree
-            .add_child(ws_status, Box::new(FlexSpacer::new()), None, 1);
-        cx.tree
-            .set_flex(ws_status_spacer, FlexParams::flexible(1.0));
-        let words_id = cx.tree.add_child(
-            ws_status,
-            Box::new(Label::new("Words: 0").with_size(11.0)),
-            None,
-            2,
-        );
+            .add_child(ws_col, Box::new(Flex::row().with_spacing(12.0).with_padding(EdgeInsets::all(6.0))), None, 4);
+        cx.tree.add_child(ws_status, Box::new(Label::new("untitled.md").with_size(11.0)), None, 0);
+        let ws_status_spacer = cx.tree.add_child(ws_status, Box::new(FlexSpacer::new()), None, 1);
+        cx.tree.set_flex(ws_status_spacer, FlexParams::flexible(1.0));
+        let words_id = cx.tree.add_child(ws_status, Box::new(Label::new("Words: 0").with_size(11.0)), None, 2);
         self.ws_words_label_id = Some(words_id);
-        cx.tree
-            .add_child(ws_status, Box::new(Divider::vertical()), None, 3);
-        let chars_id = cx.tree.add_child(
-            ws_status,
-            Box::new(Label::new("Chars: 0").with_size(11.0)),
-            None,
-            4,
-        );
+        cx.tree.add_child(ws_status, Box::new(Divider::vertical()), None, 3);
+        let chars_id = cx.tree.add_child(ws_status, Box::new(Label::new("Chars: 0").with_size(11.0)), None, 4);
         self.ws_chars_label_id = Some(chars_id);
-        cx.tree
-            .add_child(ws_status, Box::new(Divider::vertical()), None, 5);
-        cx.tree.add_child(
-            ws_status,
-            Box::new(Label::new("UTF-8 · LF").with_size(11.0)),
-            None,
-            6,
-        );
+        cx.tree.add_child(ws_status, Box::new(Divider::vertical()), None, 5);
+        cx.tree.add_child(ws_status, Box::new(Label::new("UTF-8 · LF").with_size(11.0)), None, 6);
 
         // ── RIGHT: Inspector ──────────────────────────────────────
         // Inspector is a real PropertyEditor v2 (SPEC-HAL-260A). Three
@@ -751,14 +600,7 @@ impl ShowcaseScreen {
         }
 
         // Close the right horizontal split (Workspace | Inspector).
-        halcyon::replace_widget!(
-            cx.tree,
-            right_split,
-            SplitPane::horizontal(ws_col, pe_id)
-                .initial_ratio(0.70)
-                .leading_min(240.0)
-                .trailing_min(200.0)
-        );
+        halcyon::replace_widget!(cx.tree, right_split, SplitPane::horizontal(ws_col, pe_id).initial_ratio(0.70).leading_min(240.0).trailing_min(200.0));
 
         // Close the outer main split (Navigator | right_split).
         halcyon::replace_widget!(
@@ -773,50 +615,18 @@ impl ShowcaseScreen {
         // ═══════════════════════════════════════════════════════════
         // Divider above status bar + STATUS BAR (slots 3-4)
         // ═══════════════════════════════════════════════════════════
-        cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 3);
+        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 3);
 
-        let status_bar = cx.tree.add_child(
-            outer,
-            Box::new(
-                Flex::row()
-                    .with_spacing(12.0)
-                    .with_padding(EdgeInsets::all(6.0)),
-            ),
-            None,
-            4,
-        );
-        cx.tree.add_child(
-            status_bar,
-            Box::new(Label::new("Ready").with_size(11.0)),
-            None,
-            0,
-        );
-        let sb_spacer = cx
+        let status_bar = cx
             .tree
-            .add_child(status_bar, Box::new(FlexSpacer::new()), None, 1);
+            .add_child(outer, Box::new(Flex::row().with_spacing(12.0).with_padding(EdgeInsets::all(6.0))), None, 4);
+        cx.tree.add_child(status_bar, Box::new(Label::new("Ready").with_size(11.0)), None, 0);
+        let sb_spacer = cx.tree.add_child(status_bar, Box::new(FlexSpacer::new()), None, 1);
         cx.tree.set_flex(sb_spacer, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            status_bar,
-            Box::new(Label::new("Items: 30").with_size(11.0)),
-            None,
-            2,
-        );
-        cx.tree
-            .add_child(status_bar, Box::new(Divider::vertical()), None, 3);
-        cx.tree.add_child(
-            status_bar,
-            Box::new(Label::new("Mode: A").with_size(11.0)),
-            None,
-            4,
-        );
-        cx.tree
-            .add_child(status_bar, Box::new(Divider::vertical()), None, 5);
-        cx.tree.add_child(
-            status_bar,
-            Box::new(Label::new("v1.0").with_size(11.0)),
-            None,
-            6,
-        );
+        cx.tree.add_child(status_bar, Box::new(Label::new("Items: 30").with_size(11.0)), None, 2);
+        cx.tree.add_child(status_bar, Box::new(Divider::vertical()), None, 3);
+        cx.tree.add_child(status_bar, Box::new(Label::new("Mode: A").with_size(11.0)), None, 4);
+        cx.tree.add_child(status_bar, Box::new(Divider::vertical()), None, 5);
+        cx.tree.add_child(status_bar, Box::new(Label::new("v1.0").with_size(11.0)), None, 6);
     }
 }

@@ -22,8 +22,10 @@
 
 use std::cmp::Ordering;
 
-use super::column::ColumnId;
-use super::intents::{SortDirection, SortIntent};
+use super::{
+    column::ColumnId,
+    intents::{SortDirection, SortIntent},
+};
 
 /// Sort state owned exclusively by TabularSubstrate.
 ///
@@ -33,11 +35,11 @@ pub struct SortState {
     /// Currently sorted column (None = unsorted).
     active_column: Option<ColumnId>,
     /// Sort direction (only meaningful when active_column is Some).
-    direction: SortDirection,
+    direction:     SortDirection,
     /// Version counter for change detection.
-    version: u64,
+    version:       u64,
     /// Whether sort order needs recomputation.
-    dirty: bool,
+    dirty:         bool,
 }
 
 impl SortState {
@@ -45,9 +47,9 @@ impl SortState {
     pub fn new() -> Self {
         Self {
             active_column: None,
-            direction: SortDirection::Ascending,
-            version: 0,
-            dirty: false,
+            direction:     SortDirection::Ascending,
+            version:       0,
+            dirty:         false,
         }
     }
 
@@ -89,10 +91,7 @@ impl SortState {
     /// INVARIANT-SORT-2: All changes happen via SortIntent.
     pub fn apply_intent(&mut self, intent: &SortIntent) {
         match intent {
-            SortIntent::RequestSort {
-                column_id,
-                direction,
-            } => {
+            SortIntent::RequestSort { column_id, direction } => {
                 if self.active_column == Some(*column_id) {
                     // Same column: toggle direction or use explicit
                     self.direction = direction.unwrap_or_else(|| self.direction.toggle());
@@ -144,8 +143,7 @@ pub trait RowComparator {
     /// unavailable or comparison is not supported for this column.
     ///
     /// The indices are into the RowModel (stable row positions).
-    fn compare_rows(&self, a_index: usize, b_index: usize, column_id: ColumnId)
-    -> Option<Ordering>;
+    fn compare_rows(&self, a_index: usize, b_index: usize, column_id: ColumnId) -> Option<Ordering>;
 }
 
 /// Null comparator that always returns natural order.
@@ -156,12 +154,7 @@ pub trait RowComparator {
 pub struct NullComparator;
 
 impl RowComparator for NullComparator {
-    fn compare_rows(
-        &self,
-        _a_index: usize,
-        _b_index: usize,
-        _column_id: ColumnId,
-    ) -> Option<Ordering> {
+    fn compare_rows(&self, _a_index: usize, _b_index: usize, _column_id: ColumnId) -> Option<Ordering> {
         None
     }
 }
@@ -172,11 +165,7 @@ impl RowComparator for NullComparator {
 /// SPEC-HAL-171 INVARIANT-SORT-4: RowIds are not changed, only order.
 ///
 /// Returns a Vec<usize> of row indices in sorted order.
-pub fn compute_sorted_order<C: RowComparator + ?Sized>(
-    row_count: usize,
-    sort_state: &SortState,
-    comparator: &C,
-) -> Vec<usize> {
+pub fn compute_sorted_order<C: RowComparator + ?Sized>(row_count: usize, sort_state: &SortState, comparator: &C) -> Vec<usize> {
     // Start with natural order
     let mut indices: Vec<usize> = (0..row_count).collect();
 

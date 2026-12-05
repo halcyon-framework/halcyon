@@ -1,19 +1,26 @@
 // SPEC-HAL-312: EventLog — ListView composition.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::text_selection::TextSelectionPolicy;
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
-use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
-use crate::widgets::tabular_view::column::{Column, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::DataSource;
-use crate::widgets::tabular_view::row::RowId;
-use crate::widgets::text_block::TextBlock;
+use crate::{
+    core::text_selection::TextSelectionPolicy,
+    model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy},
+    widgets::{
+        list_view::{ListView, ListViewBody, ListViewFooter},
+        tabular_view::{
+            column::{Column, ColumnScrollDomain},
+            data_adapter::DataSource,
+            row::RowId,
+        },
+        text_block::TextBlock,
+    },
+};
 
-use super::data_source::{EventLogDataSource, SharedEventLogSource, TimestampFormatter};
-use super::severity_painter::EventLogCellPainter;
-use super::types::EventLogEntry;
+use super::{
+    data_source::{EventLogDataSource, SharedEventLogSource, TimestampFormatter},
+    severity_painter::EventLogCellPainter,
+    types::EventLogEntry,
+};
 
 // ─── Policy & Config ─────────────────────────────────────
 
@@ -41,16 +48,16 @@ const SOURCE_COLUMN_WIDTH: f32 = 120.0;
 const MESSAGE_COLUMN_WIDTH: f32 = 400.0;
 
 pub struct EventLogConfig {
-    pub policy: EventLogPolicy,
-    pub row_height: f32,
-    pub font_size: f32,
-    pub show_source_column: bool,
+    pub policy:              EventLogPolicy,
+    pub row_height:          f32,
+    pub font_size:           f32,
+    pub show_source_column:  bool,
     pub timestamp_formatter: Option<TimestampFormatter>,
     /// Maximum entries. Phase 1 uses unbounded Vec; capacity is stored for
     /// future ring-buffer enforcement.
-    pub capacity: usize,
+    pub capacity:            usize,
     /// Row expansion policy. Default: SingleExpand.
-    pub expansion_policy: ExpansionPolicy,
+    pub expansion_policy:    ExpansionPolicy,
     /// Height of the detail panel when expanded. Default: 120.0.
     pub detail_panel_height: f32,
 }
@@ -58,13 +65,13 @@ pub struct EventLogConfig {
 impl Default for EventLogConfig {
     fn default() -> Self {
         Self {
-            policy: EventLogPolicy::default(),
-            row_height: 24.0,
-            font_size: 13.0,
-            show_source_column: true,
+            policy:              EventLogPolicy::default(),
+            row_height:          24.0,
+            font_size:           13.0,
+            show_source_column:  true,
             timestamp_formatter: None,
-            capacity: 10_000,
-            expansion_policy: ExpansionPolicy::SingleExpand,
+            capacity:            10_000,
+            expansion_policy:    ExpansionPolicy::SingleExpand,
             detail_panel_height: 160.0,
         }
     }
@@ -73,10 +80,10 @@ impl Default for EventLogConfig {
 // ─── EventLog Widget ─────────────────────────────────────
 
 pub struct EventLog {
-    list_view: Option<ListView<SharedEventLogSource>>,
+    list_view:        Option<ListView<SharedEventLogSource>>,
     /// Shared reference to the data source for consumer push/clear.
-    source: Rc<RefCell<EventLogDataSource>>,
-    config: EventLogConfig,
+    source:           Rc<RefCell<EventLogDataSource>>,
+    config:           EventLogConfig,
     source_column_id: crate::widgets::tabular_view::column::ColumnId,
 }
 
@@ -113,18 +120,10 @@ impl EventLog {
         let message_id = list_view.add_column_raw("Message", msg_col);
 
         // Register column mapping on the data source.
-        source
-            .borrow_mut()
-            .set_columns(severity_id, timestamp_id, source_id, message_id);
+        source.borrow_mut().set_columns(severity_id, timestamp_id, source_id, message_id);
 
         // SPEC-HAL-312A: Install expansion-aware painter with all column IDs.
-        let painter = EventLogCellPainter::new(
-            severity_id,
-            timestamp_id,
-            source_id,
-            message_id,
-            source.clone(),
-        );
+        let painter = EventLogCellPainter::new(severity_id, timestamp_id, source_id, message_id, source.clone());
         list_view.set_cell_painter(Box::new(painter));
 
         // SPEC-HAL-313: Configure expansion from EventLogConfig.
@@ -142,11 +141,7 @@ impl EventLog {
                     .map(|e| e.detail.as_deref().unwrap_or(&e.message).to_string())
                     .unwrap_or_default()
             };
-            Box::new(
-                TextBlock::new(text)
-                    .with_size(13.0)
-                    .with_selection_policy(TextSelectionPolicy::Enabled),
-            )
+            Box::new(TextBlock::new(text).with_size(13.0).with_selection_policy(TextSelectionPolicy::Enabled))
         });
 
         Self {
@@ -220,10 +215,7 @@ impl EventLog {
     ///
     /// Format: `[HH:MM:SS.mmm] [LEVEL] [source] message` per row, joined by `\n`.
     /// Callers should pass selected row IDs from the ListView's selection state.
-    pub fn format_rows_for_copy(
-        &self,
-        selected_row_ids: &[crate::widgets::tabular_view::row::RowId],
-    ) -> String {
+    pub fn format_rows_for_copy(&self, selected_row_ids: &[crate::widgets::tabular_view::row::RowId]) -> String {
         let source = self.source.borrow();
         let fmt = source.timestamp_formatter().clone();
         let row_ids = source.row_ids();
@@ -235,13 +227,7 @@ impl EventLog {
             if selected_set.contains(&rid) {
                 if let Some(entry) = source.get(rid) {
                     let ts = fmt(entry.timestamp_ms);
-                    let line = format!(
-                        "[{}] [{}] [{}] {}",
-                        ts,
-                        entry.level.tag().trim(),
-                        entry.source,
-                        entry.message,
-                    );
+                    let line = format!("[{}] [{}] [{}] {}", ts, entry.level.tag().trim(), entry.source, entry.message,);
                     lines.push(line);
                 }
             }

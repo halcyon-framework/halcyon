@@ -1,17 +1,23 @@
 //! HAL-048 scoped foreground presentation of a complete, non-editing text run.
 
 use super::{ClusterGap, GlyphRun, TextBinding, TextEngine, verify_run_source_ranges};
-use crate::core::math::{Point, RectF};
-use crate::core::paint::{Color, PaintSink, ZIndex};
-use crate::platform::font_manager::{CatalogFace, FontFaceCatalog};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::platform::native_font_backend_coretext::CoreTextOutlineReader;
+use crate::{
+    core::{
+        math::{Point, RectF},
+        paint::{Color, PaintSink, ZIndex},
+    },
+    platform::font_manager::{CatalogFace, FontFaceCatalog},
+};
 use sha2::{Digest, Sha256};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::cell::OnceCell;
-use std::collections::HashMap;
-use std::ops::Range;
-use std::sync::{Arc, Weak};
+use std::{
+    collections::HashMap,
+    ops::Range,
+    sync::{Arc, Weak},
+};
 use ttf_parser::{Face, GlyphId};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -47,7 +53,7 @@ pub enum TextRangeEffectError {
 #[derive(Debug)]
 pub struct TextSourceClusterInk {
     source: Range<usize>,
-    ink: Option<RectF>,
+    ink:    Option<RectF>,
 }
 
 impl TextSourceClusterInk {
@@ -66,9 +72,9 @@ impl TextSourceClusterInk {
 /// order for hit testing and reacquire them after the original geometry changes.
 #[derive(Debug)]
 pub struct QualifiedTextClusterRange {
-    source: Range<usize>,
+    source:   Range<usize>,
     clusters: Vec<TextSourceClusterInk>,
-    ink: Option<RectF>,
+    ink:      Option<RectF>,
 }
 
 impl QualifiedTextClusterRange {
@@ -93,9 +99,9 @@ impl QualifiedTextClusterRange {
 /// complete run before publishing them to the scene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSourceRangeEffect {
-    pub source: Range<usize>,
+    pub source:     Range<usize>,
     pub foreground: Color,
-    pub scale: f32,
+    pub scale:      f32,
 }
 
 fn check_paint(foreground: Color, scale: f32) -> Result<(), TextRangeEffectError> {
@@ -117,9 +123,7 @@ pub(crate) fn qualify_source_range(
     source: Range<usize>,
     scale: f32,
 ) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
-    let catalog = engine
-        .font_face_catalog()
-        .ok_or(TextRangeEffectError::UnsupportedEngine)?;
+    let catalog = engine.font_face_catalog().ok_or(TextRangeEffectError::UnsupportedEngine)?;
     let qualified = QualifiedRun::for_engine(engine, run, &catalog, scale)?;
     qualified.check_range(&source)?;
     let mut result = QualifiedTextClusterRange {
@@ -154,10 +158,10 @@ pub(crate) fn qualify_source_range(
 /// Local glyph outline boxes in visual order, qualified for one supplied run.
 /// Use `TextEngine::qualify_source_range` for source-cluster rectangles.
 pub struct SourceInkGeometry<'run> {
-    run: &'run GlyphRun,
+    run:     &'run GlyphRun,
     catalog: Weak<HashMap<u64, CatalogFace>>,
-    range: Range<usize>,
-    boxes: Vec<RectF>,
+    range:   Range<usize>,
+    boxes:   Vec<RectF>,
 }
 
 impl std::fmt::Debug for SourceInkGeometry<'_> {
@@ -178,15 +182,8 @@ impl<'run> SourceInkGeometry<'run> {
         &self.boxes
     }
 
-    pub(crate) fn qualify(
-        engine: &mut dyn TextEngine,
-        run: &'run GlyphRun,
-        range: Range<usize>,
-        scale: f32,
-    ) -> Result<Self, TextRangeEffectError> {
-        let catalog = engine
-            .font_face_catalog()
-            .ok_or(TextRangeEffectError::UnsupportedEngine)?;
+    pub(crate) fn qualify(engine: &mut dyn TextEngine, run: &'run GlyphRun, range: Range<usize>, scale: f32) -> Result<Self, TextRangeEffectError> {
+        let catalog = engine.font_face_catalog().ok_or(TextRangeEffectError::UnsupportedEngine)?;
         let qualified = QualifiedRun::for_engine(engine, run, &catalog, scale)?;
         qualified.check_range(&range)?;
         let mut boxes = Vec::new();
@@ -213,37 +210,25 @@ impl<'run> SourceInkGeometry<'run> {
 #[derive(Debug)]
 pub struct SourceInkEffect<'run> {
     geometry: &'run SourceInkGeometry<'run>,
-    color: Color,
-    scale: f32,
+    color:    Color,
+    scale:    f32,
 }
 
 impl<'run> SourceInkEffect<'run> {
-    pub fn try_new(
-        geometry: &'run SourceInkGeometry<'run>,
-        color: Color,
-        scale: f32,
-    ) -> Result<Self, TextRangeEffectError> {
+    pub fn try_new(geometry: &'run SourceInkGeometry<'run>, color: Color, scale: f32) -> Result<Self, TextRangeEffectError> {
         check_paint(color, scale)?;
-        Ok(Self {
-            geometry,
-            color,
-            scale,
-        })
+        Ok(Self { geometry, color, scale })
     }
 
-    pub(super) fn for_run(
-        &self,
-        run: &GlyphRun,
-        catalog: &FontFaceCatalog,
-    ) -> Result<TextSourceRangeEffect, TextRangeEffectError> {
+    pub(super) fn for_run(&self, run: &GlyphRun, catalog: &FontFaceCatalog) -> Result<TextSourceRangeEffect, TextRangeEffectError> {
         let geometry = self.geometry;
         if !std::ptr::eq(run, geometry.run) || !catalog.weak_faces().ptr_eq(&geometry.catalog) {
             return Err(TextRangeEffectError::StaleGeometry);
         }
         Ok(TextSourceRangeEffect {
-            source: geometry.range.clone(),
+            source:     geometry.range.clone(),
             foreground: self.color,
-            scale: self.scale,
+            scale:      self.scale,
         })
     }
 }
@@ -265,9 +250,7 @@ pub(crate) fn draw_source_range_effects(
     if !(origin.x * scale).is_finite() || !(origin.y * scale).is_finite() {
         return Err(TextRangeEffectError::InvalidGeometry);
     }
-    let catalog = engine
-        .font_face_catalog()
-        .ok_or(TextRangeEffectError::UnsupportedEngine)?;
+    let catalog = engine.font_face_catalog().ok_or(TextRangeEffectError::UnsupportedEngine)?;
     let qualified = QualifiedRun::for_engine(engine, run, &catalog, scale)?;
     let paint = SourceInkPaint::new(&qualified, effects)?;
     let mut styled = run.clone();
@@ -279,27 +262,24 @@ pub(crate) fn draw_source_range_effects(
 /// Only logical values cross Scene. Provenance ties them to the admitted full run.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SourceInkPaint {
-    source: [u8; 32],
-    font_size: u32,
-    face_id: u64,
+    source:      [u8; 32],
+    font_size:   u32,
+    face_id:     u64,
     face_digest: [u8; 32],
-    gap: ClusterGap,
-    rtl: Option<bool>,
-    effects: Vec<LogicalEffect>,
+    gap:         ClusterGap,
+    rtl:         Option<bool>,
+    effects:     Vec<LogicalEffect>,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct LogicalEffect {
     range: Range<usize>,
-    rgba: [u32; 4],
+    rgba:  [u32; 4],
     scale: u32,
 }
 
 impl SourceInkPaint {
-    fn new(
-        run: &QualifiedRun<'_>,
-        effects: &[TextSourceRangeEffect],
-    ) -> Result<Self, TextRangeEffectError> {
+    fn new(run: &QualifiedRun<'_>, effects: &[TextSourceRangeEffect]) -> Result<Self, TextRangeEffectError> {
         let mut values = Vec::with_capacity(effects.len());
         for effect in effects {
             check_paint(effect.foreground, effect.scale)?;
@@ -307,38 +287,30 @@ impl SourceInkPaint {
             let Color { r, g, b, a } = effect.foreground;
             values.push(LogicalEffect {
                 range: effect.source.clone(),
-                rgba: [r, g, b, a].map(f32::to_bits),
+                rgba:  [r, g, b, a].map(f32::to_bits),
                 scale: effect.scale.to_bits(),
             });
         }
         values.sort_unstable_by_key(|effect| effect.range.start);
-        if values
-            .windows(2)
-            .any(|pair| pair[0].range.end > pair[1].range.start)
-        {
+        if values.windows(2).any(|pair| pair[0].range.end > pair[1].range.start) {
             return Err(TextRangeEffectError::OverlappingRanges);
         }
         let binding = run.binding;
         let paint = Self {
-            source: Sha256::digest(run.run.text.as_bytes()).into(),
-            font_size: run.run.font_size.to_bits(),
-            face_id: binding.face().font_id(),
+            source:      Sha256::digest(run.run.text.as_bytes()).into(),
+            font_size:   run.run.font_size.to_bits(),
+            face_id:     binding.face().font_id(),
             face_digest: binding.face().digest,
-            gap: binding.cluster_gap(),
-            rtl: binding.rtl,
-            effects: values,
+            gap:         binding.cluster_gap(),
+            rtl:         binding.rtl,
+            effects:     values,
         };
         paint.prepare(run, |_, _| {})?;
         Ok(paint)
     }
 
     /// Independently reproduce attribution from current whole-run shaping during Compile.
-    pub(crate) fn realize(
-        &self,
-        run: &GlyphRun,
-        catalog: &FontFaceCatalog,
-        scale: f32,
-    ) -> Result<Vec<Option<GlyphInk>>, TextRangeEffectError> {
+    pub(crate) fn realize(&self, run: &GlyphRun, catalog: &FontFaceCatalog, scale: f32) -> Result<Vec<Option<GlyphInk>>, TextRangeEffectError> {
         let source: [u8; 32] = Sha256::digest(run.text.as_bytes()).into();
         let qualified = QualifiedRun::new(run, catalog, scale)?;
         let binding = qualified.binding;
@@ -356,22 +328,13 @@ impl SourceInkPaint {
         }
         let mut selected = vec![None; run.glyphs.len()];
         let paints = self.prepare(&qualified, |glyph, effect| selected[glyph] = Some(effect))?;
-        Ok(selected
-            .into_iter()
-            .map(|index| index.map(|i| paints[i]))
-            .collect())
+        Ok(selected.into_iter().map(|index| index.map(|i| paints[i])).collect())
     }
 
-    fn prepare(
-        &self,
-        run: &QualifiedRun<'_>,
-        mut select: impl FnMut(usize, usize),
-    ) -> Result<Vec<GlyphInk>, TextRangeEffectError> {
+    fn prepare(&self, run: &QualifiedRun<'_>, mut select: impl FnMut(usize, usize)) -> Result<Vec<GlyphInk>, TextRangeEffectError> {
         let mut bounds = vec![None; self.effects.len()];
         for (glyph, source) in run.sources.iter().enumerate() {
-            let index = self
-                .effects
-                .partition_point(|effect| effect.range.end <= source.start);
+            let index = self.effects.partition_point(|effect| effect.range.end <= source.start);
             if let Some(effect) = self.effects.get(index)
                 && effect.range.contains(&source.start)
                 && let Some(rect) = run.glyph_ink(glyph)?
@@ -389,10 +352,7 @@ impl SourceInkPaint {
                 let transform = if scale == 1.0 {
                     None
                 } else {
-                    Some((
-                        ink_center(bounds.ok_or(TextRangeEffectError::NoInk)?),
-                        scale,
-                    ))
+                    Some((ink_center(bounds.ok_or(TextRangeEffectError::NoInk)?), scale))
                 };
                 Ok(GlyphInk {
                     color: Color { r, g, b, a },
@@ -418,12 +378,7 @@ impl GlyphInk {
         };
         let x = origin.x + center.x;
         let y = origin.y + center.y;
-        let rect = RectF::new(
-            x + (rect.x - x) * scale,
-            y + (rect.y - y) * scale,
-            rect.width * scale,
-            rect.height * scale,
-        );
+        let rect = RectF::new(x + (rect.x - x) * scale, y + (rect.y - y) * scale, rect.width * scale, rect.height * scale);
         [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]
             .into_iter()
             .all(f32::is_finite)
@@ -452,60 +407,40 @@ fn extend_ink(bounds: &mut Option<RectF>, rect: RectF) -> Result<(), TextRangeEf
 }
 
 struct QualifiedRun<'run> {
-    run: &'run GlyphRun,
-    binding: &'run TextBinding,
-    face: Face<'run>,
+    run:             &'run GlyphRun,
+    binding:         &'run TextBinding,
+    face:            Face<'run>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    outline_reader: OnceCell<Option<CoreTextOutlineReader>>,
-    sources: Vec<Range<usize>>,
-    cluster_starts: Vec<usize>,
+    outline_reader:  OnceCell<Option<CoreTextOutlineReader>>,
+    sources:         Vec<Range<usize>>,
+    cluster_starts:  Vec<usize>,
     grapheme_starts: Vec<usize>,
 }
 
 impl<'run> QualifiedRun<'run> {
-    fn for_engine(
-        engine: &mut dyn TextEngine,
-        run: &'run GlyphRun,
-        catalog: &FontFaceCatalog,
-        scale: f32,
-    ) -> Result<Self, TextRangeEffectError> {
+    fn for_engine(engine: &mut dyn TextEngine, run: &'run GlyphRun, catalog: &FontFaceCatalog, scale: f32) -> Result<Self, TextRangeEffectError> {
         let qualified = Self::new(run, catalog, scale)?;
         let metrics = engine
             .metrics_bound_text(run.font_size, qualified.binding)
             .map_err(|_| TextRangeEffectError::UnqualifiedRun)?;
-        if (metrics.ascent, metrics.descent, metrics.line_height)
-            != (run.ascent, run.descent, run.height)
-        {
+        if (metrics.ascent, metrics.descent, metrics.line_height) != (run.ascent, run.descent, run.height) {
             return Err(TextRangeEffectError::UnqualifiedRun);
         }
         Ok(qualified)
     }
 
-    fn new(
-        run: &'run GlyphRun,
-        catalog: &FontFaceCatalog,
-        scale: f32,
-    ) -> Result<Self, TextRangeEffectError> {
-        let binding = run
-            .binding
-            .as_ref()
-            .ok_or(TextRangeEffectError::UnqualifiedRun)?;
+    fn new(run: &'run GlyphRun, catalog: &FontFaceCatalog, scale: f32) -> Result<Self, TextRangeEffectError> {
+        let binding = run.binding.as_ref().ok_or(TextRangeEffectError::UnqualifiedRun)?;
         let admitted = catalog
             .get(binding.face().font_id())
             .filter(|face| &face.binding == binding.face() && binding.source_ink().is_none())
             .ok_or(TextRangeEffectError::UnqualifiedRun)?;
-        let sources = verify_run_source_ranges(run, &admitted.shaper, scale)
-            .ok_or(TextRangeEffectError::UnqualifiedRun)?;
+        let sources = verify_run_source_ranges(run, &admitted.shaper, scale).ok_or(TextRangeEffectError::UnqualifiedRun)?;
         if run.glyphs.iter().any(|glyph| glyph.id == 0) {
             return Err(TextRangeEffectError::MissingGlyph);
         }
-        let face = Face::parse(binding.face().data(), 0)
-            .map_err(|_| TextRangeEffectError::UnqualifiedRun)?;
-        let mut cluster_starts: Vec<_> = run
-            .clusters
-            .iter()
-            .map(|cluster| cluster.source.start)
-            .collect();
+        let face = Face::parse(binding.face().data(), 0).map_err(|_| TextRangeEffectError::UnqualifiedRun)?;
+        let mut cluster_starts: Vec<_> = run.clusters.iter().map(|cluster| cluster.source.start).collect();
         cluster_starts.sort_unstable();
         cluster_starts.push(run.text.len());
         let mut grapheme_starts: Vec<_> = run.text.grapheme_indices(true).map(|(i, _)| i).collect();
@@ -526,10 +461,10 @@ impl<'run> QualifiedRun<'run> {
         if range.is_empty() || self.run.text.get(range.clone()).is_none() {
             return Err(TextRangeEffectError::InvalidRange);
         }
-        if [range.start, range.end].into_iter().any(|boundary| {
-            self.cluster_starts.binary_search(&boundary).is_err()
-                || self.grapheme_starts.binary_search(&boundary).is_err()
-        }) {
+        if [range.start, range.end]
+            .into_iter()
+            .any(|boundary| self.cluster_starts.binary_search(&boundary).is_err() || self.grapheme_starts.binary_search(&boundary).is_err())
+        {
             return Err(TextRangeEffectError::SplitCluster);
         }
         Ok(())
@@ -537,12 +472,8 @@ impl<'run> QualifiedRun<'run> {
 
     fn glyph_ink(&self, index: usize) -> Result<Option<RectF>, TextRangeEffectError> {
         let glyph = &self.run.glyphs[index];
-        let id =
-            GlyphId(u16::try_from(glyph.id).map_err(|_| TextRangeEffectError::UnqualifiedRun)?);
-        if self.face.is_color_glyph(id)
-            || self.face.glyph_svg_image(id).is_some()
-            || self.face.glyph_raster_image(id, u16::MAX).is_some()
-        {
+        let id = GlyphId(u16::try_from(glyph.id).map_err(|_| TextRangeEffectError::UnqualifiedRun)?);
+        if self.face.is_color_glyph(id) || self.face.glyph_svg_image(id).is_some() || self.face.glyph_raster_image(id, u16::MAX).is_some() {
             return Err(TextRangeEffectError::UnsupportedInk);
         }
         let rect = if let Some(bounds) = self.face.glyph_bounding_box(id) {
@@ -565,29 +496,15 @@ impl<'run> QualifiedRun<'run> {
             {
                 let reader = self
                     .outline_reader
-                    .get_or_init(|| {
-                        CoreTextOutlineReader::new(self.binding.face().data(), self.run.font_size)
-                    })
+                    .get_or_init(|| CoreTextOutlineReader::new(self.binding.face().data(), self.run.font_size))
                     .as_ref()
                     .ok_or(TextRangeEffectError::UnsupportedInk)?;
-                let bounds = reader
-                    .glyph_bounds(id.0)
-                    .ok_or(TextRangeEffectError::UnsupportedInk)?;
+                let bounds = reader.glyph_bounds(id.0).ok_or(TextRangeEffectError::UnsupportedInk)?;
                 let y_max = bounds.origin.y + bounds.size.height;
-                RectF::new(
-                    glyph.x + bounds.origin.x as f32,
-                    self.run.ascent + glyph.y - y_max as f32,
-                    bounds.size.width as f32,
-                    bounds.size.height as f32,
-                )
+                RectF::new(glyph.x + bounds.origin.x as f32, self.run.ascent + glyph.y - y_max as f32, bounds.size.width as f32, bounds.size.height as f32)
             }
         };
-        if ![rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]
-            .into_iter()
-            .all(f32::is_finite)
-            || rect.width <= 0.0
-            || rect.height <= 0.0
-        {
+        if ![rect.x, rect.y, rect.x + rect.width, rect.y + rect.height].into_iter().all(f32::is_finite) || rect.width <= 0.0 || rect.height <= 0.0 {
             return Err(TextRangeEffectError::InvalidGeometry);
         }
         Ok(Some(rect))

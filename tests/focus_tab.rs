@@ -1,30 +1,29 @@
 // SPEC-HAL-038 Stage 2: Tab Navigation Tests
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
-    WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice, WindowId},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 // ============================================================================
 // Focusable Test Widget
 // ============================================================================
 
 struct FocusableWidget {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     events: Rc<RefCell<Vec<TabTestEvent>>>,
-    label: &'static str,
+    label:  &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,12 +52,7 @@ impl WidgetDowncast for FocusableWidget {
 }
 
 impl Widget for FocusableWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -73,23 +67,14 @@ impl Widget for FocusableWidget {
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(TabTestEvent::OnFocus(self.label));
+        self.events.borrow_mut().push(TabTestEvent::OnFocus(self.label));
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.events
-            .borrow_mut()
-            .push(TabTestEvent::OnBlur(self.label));
+        self.events.borrow_mut().push(TabTestEvent::OnBlur(self.label));
     }
 
-    fn handle_event(
-        &mut self,
-        _cx: &mut EventContext,
-        _event: &halcyon::core::event::Event,
-        _phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &halcyon::core::event::Event, _phase: halcyon::core::event::EventPhase) -> bool {
         false
     }
 }
@@ -104,9 +89,7 @@ struct ContainerWidget {
 
 impl ContainerWidget {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -120,12 +103,7 @@ impl WidgetDowncast for ContainerWidget {
 }
 
 impl Widget for ContainerWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(400.0, 200.0))
     }
 
@@ -139,12 +117,7 @@ impl Widget for ContainerWidget {
         false
     }
 
-    fn handle_event(
-        &mut self,
-        _cx: &mut EventContext,
-        _event: &halcyon::core::event::Event,
-        _phase: halcyon::core::event::EventPhase,
-    ) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &halcyon::core::event::Event, _phase: halcyon::core::event::EventPhase) -> bool {
         false
     }
 }
@@ -155,18 +128,18 @@ impl Widget for ContainerWidget {
 
 fn tab_key_event(shift: bool) -> FusedInputEvent {
     FusedInputEvent::KeyDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Tab,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Tab,
         physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
-        reservation: None,
-        modifiers: Modifiers {
+        reservation:  None,
+        modifiers:    Modifiers {
             shift,
             ctrl: false,
             alt: false,
             meta: false,
         },
-        repeat: false,
+        repeat:       false,
     }
 }
 
@@ -174,9 +147,7 @@ fn tab_key_event(shift: bool) -> FusedInputEvent {
 // Helper: Setup tree with three focusable widgets
 // ============================================================================
 
-fn setup_three_focusable_widgets(
-    events: Rc<RefCell<Vec<TabTestEvent>>>,
-) -> (WidgetTree, NodeId, TreeWidgetId, TreeWidgetId, TreeWidgetId) {
+fn setup_three_focusable_widgets(events: Rc<RefCell<Vec<TabTestEvent>>>) -> (WidgetTree, NodeId, TreeWidgetId, TreeWidgetId, TreeWidgetId) {
     let mut tree = WidgetTree::new();
 
     // Root container (non-focusable)
@@ -184,32 +155,17 @@ fn setup_three_focusable_widgets(
     tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
 
     // Widget A
-    let widget_a = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(FocusableWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
     let id_a = tree.node(widget_a).unwrap().id();
 
     // Widget B
-    let widget_b = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("B", events.clone())),
-        None,
-        0,
-    );
+    let widget_b = tree.add_child(root, Box::new(FocusableWidget::new("B", events.clone())), None, 0);
     tree.set_rect(widget_b, RectF::new(110.0, 0.0, 100.0, 50.0));
     let id_b = tree.node(widget_b).unwrap().id();
 
     // Widget C
-    let widget_c = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("C", events.clone())),
-        None,
-        0,
-    );
+    let widget_c = tree.add_child(root, Box::new(FocusableWidget::new("C", events.clone())), None, 0);
     tree.set_rect(widget_c, RectF::new(220.0, 0.0, 100.0, 50.0));
     let id_c = tree.node(widget_c).unwrap().id();
 
@@ -235,11 +191,11 @@ fn test_tab_focus_forward() {
 
     // Focus on A via click
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -294,26 +250,11 @@ fn test_tab_focus_forward() {
     // Verify lifecycle events
     {
         let evts = events.borrow();
-        assert!(
-            evts.contains(&TabTestEvent::OnBlur("A")),
-            "A should blur when moving to B"
-        );
-        assert!(
-            evts.contains(&TabTestEvent::OnFocus("B")),
-            "B should focus after Tab"
-        );
-        assert!(
-            evts.contains(&TabTestEvent::OnBlur("B")),
-            "B should blur when moving to C"
-        );
-        assert!(
-            evts.contains(&TabTestEvent::OnFocus("C")),
-            "C should focus after Tab"
-        );
-        assert!(
-            evts.contains(&TabTestEvent::OnBlur("C")),
-            "C should blur when wrapping to A"
-        );
+        assert!(evts.contains(&TabTestEvent::OnBlur("A")), "A should blur when moving to B");
+        assert!(evts.contains(&TabTestEvent::OnFocus("B")), "B should focus after Tab");
+        assert!(evts.contains(&TabTestEvent::OnBlur("B")), "B should blur when moving to C");
+        assert!(evts.contains(&TabTestEvent::OnFocus("C")), "C should focus after Tab");
+        assert!(evts.contains(&TabTestEvent::OnBlur("C")), "C should blur when wrapping to A");
         // A focuses again after wrap
     }
 }
@@ -333,11 +274,11 @@ fn test_tab_focus_backward() {
 
     // Focus on C via click
     let click_c = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(270.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(270.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -452,12 +393,7 @@ fn test_tab_single_focusable() {
     tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
 
     // Single focusable widget
-    let widget_a = tree.add_child(
-        root,
-        Box::new(FocusableWidget::new("A", events.clone())),
-        None,
-        0,
-    );
+    let widget_a = tree.add_child(root, Box::new(FocusableWidget::new("A", events.clone())), None, 0);
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
     let id_a = tree.node(widget_a).unwrap().id();
 
@@ -471,11 +407,11 @@ fn test_tab_single_focusable() {
 
     // Focus A
     let click_a = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(50.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -507,11 +443,7 @@ fn test_tab_single_focusable() {
     // (request_focus detects same widget and returns (None, None))
     {
         let evts = events.borrow();
-        assert!(
-            evts.is_empty(),
-            "No events when tabbing to same widget: {:?}",
-            *evts
-        );
+        assert!(evts.is_empty(), "No events when tabbing to same widget: {:?}", *evts);
     }
 }
 
@@ -530,11 +462,11 @@ fn test_focus_removed_node() {
 
     // Focus on B
     let click_b = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(160.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(160.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(
@@ -556,11 +488,7 @@ fn test_focus_removed_node() {
 
     // Rebuild focus chain - should detect B is gone and clear focus
     domain_state.focus_manager.rebuild_focus_chain(&tree, root);
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        None,
-        "Focus should be cleared when focused widget is removed"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), None, "Focus should be cleared when focused widget is removed");
 
     // Tab should now focus first available (A)
     router.route_input_event(

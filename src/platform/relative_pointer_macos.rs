@@ -1,18 +1,19 @@
 #![cfg(target_os = "macos")]
 
-use std::sync::Arc;
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
-use winit::dpi::LogicalPosition;
-use winit::window::{CursorGrabMode, Window};
-
-use crate::core::event::{PointerId, RawInputEvent, WindowId};
-use crate::core::math::Point;
-use crate::core::relative_pointer::{
-    RelativePointerIngressGate, RelativePointerNormalizationEpoch,
+use winit::{
+    dpi::LogicalPosition,
+    window::{CursorGrabMode, Window},
 };
-use crate::platform::relative_pointer::{
-    RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport,
+
+use crate::{
+    core::{
+        event::{PointerId, RawInputEvent, WindowId},
+        math::Point,
+        relative_pointer::{RelativePointerIngressGate, RelativePointerNormalizationEpoch},
+    },
+    platform::relative_pointer::{RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport},
 };
 
 pub(crate) trait MacOsRelativePointerWindowOps {
@@ -23,11 +24,7 @@ pub(crate) trait MacOsRelativePointerWindowOps {
 
 impl MacOsRelativePointerWindowOps for Arc<Window> {
     fn set_locked(&self, locked: bool) -> Result<(), RelativePointerPlatformError> {
-        let mode = if locked {
-            CursorGrabMode::Locked
-        } else {
-            CursorGrabMode::None
-        };
+        let mode = if locked { CursorGrabMode::Locked } else { CursorGrabMode::None };
         self.set_cursor_grab(mode).map_err(|_| {
             if locked {
                 RelativePointerPlatformError::Denied
@@ -71,9 +68,9 @@ pub(crate) fn refresh_cursor_rects_after_focus(window: &Window) -> bool {
 
 pub(crate) struct MacOsRelativePointerPlatform<W: MacOsRelativePointerWindowOps> {
     window_id: WindowId,
-    window: W,
-    locked: bool,
-    hidden: bool,
+    window:    W,
+    locked:    bool,
+    hidden:    bool,
 }
 
 impl<W: MacOsRelativePointerWindowOps> MacOsRelativePointerPlatform<W> {
@@ -87,11 +84,7 @@ impl<W: MacOsRelativePointerWindowOps> MacOsRelativePointerPlatform<W> {
     }
 
     fn owns_window(&self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
-        if window_id == self.window_id {
-            Ok(())
-        } else {
-            Err(RelativePointerPlatformError::Unsupported)
-        }
+        if window_id == self.window_id { Ok(()) } else { Err(RelativePointerPlatformError::Unsupported) }
     }
 }
 
@@ -103,8 +96,7 @@ impl<W: MacOsRelativePointerWindowOps> RelativePointerPlatform for MacOsRelative
         // Epoch 1 identifies the audited winit 0.30.12 NSEvent point-unit
         // identity path. A change to that provenance requires a new audit and epoch.
         RelativePointerPlatformSupport::Supported {
-            normalization_epoch: RelativePointerNormalizationEpoch::new(1)
-                .expect("the pinned macOS normalization epoch is nonzero"),
+            normalization_epoch: RelativePointerNormalizationEpoch::new(1).expect("the pinned macOS normalization epoch is nonzero"),
             restore_down_anchor: true,
         }
     }
@@ -149,11 +141,7 @@ impl<W: MacOsRelativePointerWindowOps> RelativePointerPlatform for MacOsRelative
         Ok(())
     }
 
-    fn restore_cursor(
-        &mut self,
-        window_id: WindowId,
-        anchor: Point,
-    ) -> Result<(), RelativePointerPlatformError> {
+    fn restore_cursor(&mut self, window_id: WindowId, anchor: Point) -> Result<(), RelativePointerPlatformError> {
         self.owns_window(window_id)?;
         if !self.locked || !self.hidden || !anchor.x.is_finite() || !anchor.y.is_finite() {
             return Err(RelativePointerPlatformError::FailedPlatformOperation);

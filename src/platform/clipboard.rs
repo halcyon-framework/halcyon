@@ -12,11 +12,11 @@ use arboard::Clipboard as ArboardClipboard;
 /// Thread-local due to arboard requirements on some platforms.
 pub struct Clipboard {
     #[cfg(test)]
-    memory_text: Option<String>,
+    memory_text:  Option<String>,
     #[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
-    inner: ArboardClipboard,
+    inner:        ArboardClipboard,
     #[cfg(target_os = "ios")]
-    inner: objc2::rc::Retained<objc2_ui_kit::UIPasteboard>,
+    inner:        objc2::rc::Retained<objc2_ui_kit::UIPasteboard>,
     #[cfg(target_os = "ios")]
     _main_thread: objc2_foundation::MainThreadMarker,
 }
@@ -44,10 +44,10 @@ impl Clipboard {
             let main_thread = objc2_foundation::MainThreadMarker::new()?;
             Some(Self {
                 #[cfg(test)]
-                memory_text: None,
+                memory_text:              None,
                 // UIKit access is confined to the main thread by the retained marker.
-                inner: unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard() },
-                _main_thread: main_thread,
+                inner:                    unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard() },
+                _main_thread:             main_thread,
             })
         }
     }

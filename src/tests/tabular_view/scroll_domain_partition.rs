@@ -6,9 +6,7 @@
 // Validates geometry resolution, invariant enforcement, and slot domain tagging.
 // =============================================================================
 
-use crate::widgets::tabular_view::{
-    Column, ColumnGeometryTable, ColumnModel, ColumnScrollDomain, GeometryView,
-};
+use crate::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel, ColumnScrollDomain, GeometryView};
 
 // =============================================================================
 // Geometry Partitioning
@@ -104,11 +102,7 @@ fn test_zero_columns() {
 fn test_hidden_pinned_excluded() {
     // Hidden pinned column not counted in pinned_width.
     let mut model = ColumnModel::new();
-    model.push(
-        Column::new(100.0)
-            .with_scroll_domain(ColumnScrollDomain::PinnedLeft)
-            .with_visible(false),
-    );
+    model.push(Column::new(100.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft).with_visible(false));
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
@@ -128,11 +122,7 @@ fn test_hidden_pinned_excluded() {
 #[should_panic(expected = "INV-SCROLL-DOMAIN-ELASTIC")]
 fn test_pinned_elastic_panics() {
     let mut model = ColumnModel::new();
-    model.push(
-        Column::new(0.0)
-            .with_scroll_domain(ColumnScrollDomain::PinnedLeft)
-            .with_flex(1.0),
-    );
+    model.push(Column::new(0.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft).with_flex(1.0));
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
@@ -186,14 +176,8 @@ fn test_slot_carries_scroll_domain() {
     let view = GeometryView::new(&table, 1);
 
     let header_slots: Vec<_> = view.header_slots().collect();
-    assert_eq!(
-        header_slots[0].scroll_domain,
-        ColumnScrollDomain::PinnedLeft
-    );
-    assert_eq!(
-        header_slots[1].scroll_domain,
-        ColumnScrollDomain::Scrollable
-    );
+    assert_eq!(header_slots[0].scroll_domain, ColumnScrollDomain::PinnedLeft);
+    assert_eq!(header_slots[1].scroll_domain, ColumnScrollDomain::Scrollable);
 
     let body_slots: Vec<_> = view.body_slots().collect();
     assert_eq!(body_slots[0].scroll_domain, ColumnScrollDomain::PinnedLeft);

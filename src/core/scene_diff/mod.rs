@@ -170,8 +170,10 @@
 mod forbidden;
 mod guard;
 
-use crate::core::scene::{SceneGraph, SceneNode};
-use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
+use crate::core::{
+    scene::{SceneGraph, SceneNode},
+    scene_identity::{SceneNodeKey, SceneNodeKind},
+};
 
 /// Result of diffing two SceneGraphs.
 ///
@@ -270,10 +272,7 @@ pub fn extract_scene_keys(scene: &SceneGraph) -> Vec<SceneNodeKey> {
 ///
 /// * `prev_keys` - Keys from previous frame (None for first frame)
 /// * `next_keys` - Keys from current frame
-pub fn compute_diff_from_keys(
-    prev_keys: Option<&Vec<SceneNodeKey>>,
-    next_keys: &Vec<SceneNodeKey>,
-) -> SceneDelta {
+pub fn compute_diff_from_keys(prev_keys: Option<&Vec<SceneNodeKey>>, next_keys: &Vec<SceneNodeKey>) -> SceneDelta {
     let prev = prev_keys.map(|v| v.as_slice()).unwrap_or(&[]);
 
     let mut delta = SceneDelta::default();
@@ -297,24 +296,12 @@ pub fn compute_diff_from_keys(
 
 /// Cache handoff under SPEC-HAL-083 §6.4: a changed primitive kind retires
 /// the old cache generation while preserving the widget-owned visual-root key.
-pub(crate) fn compute_scene_diff_for_cache(
-    prev_keys: Option<&Vec<SceneNodeKey>>,
-    next: &SceneGraph,
-    cache: &SceneCache,
-) -> (Vec<SceneNodeKey>, SceneDelta) {
-    fn collect(
-        nodes: &[SceneNode],
-        keys: &mut Vec<SceneNodeKey>,
-        replacements: &mut Vec<SceneNodeKey>,
-        cache: &SceneCache,
-    ) {
+pub(crate) fn compute_scene_diff_for_cache(prev_keys: Option<&Vec<SceneNodeKey>>, next: &SceneGraph, cache: &SceneCache) -> (Vec<SceneNodeKey>, SceneDelta) {
+    fn collect(nodes: &[SceneNode], keys: &mut Vec<SceneNodeKey>, replacements: &mut Vec<SceneNodeKey>, cache: &SceneCache) {
         for node in nodes {
             if let Some(key) = node.key() {
                 keys.push(key);
-                if cache
-                    .get(key)
-                    .is_some_and(|entry| entry.kind() != node.kind())
-                {
+                if cache.get(key).is_some_and(|entry| entry.kind() != node.kind()) {
                     replacements.push(key);
                 }
             }
@@ -534,12 +521,10 @@ enum DeltaReactionIterInner {
         inserts: std::vec::IntoIter<SceneNodeKey>,
         removes: std::vec::IntoIter<SceneNodeKey>,
         updates: std::vec::IntoIter<SceneNodeKey>,
-        phase: DeltaIterPhase,
+        phase:   DeltaIterPhase,
     },
     /// Phase-8: iterate from pre-collected reaction vec
-    FromVec {
-        reactions: std::vec::IntoIter<DeltaReaction>,
-    },
+    FromVec { reactions: std::vec::IntoIter<DeltaReaction> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -574,7 +559,7 @@ impl SceneDelta {
                 inserts: self.inserts.into_iter(),
                 removes: self.removes.into_iter(),
                 updates: self.updates.into_iter(),
-                phase: DeltaIterPhase::Inserts,
+                phase:   DeltaIterPhase::Inserts,
             },
         }
     }
@@ -624,12 +609,7 @@ impl Iterator for DeltaReactionIter {
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         let remaining = match &self.inner {
-            DeltaReactionIterInner::FromKeys {
-                inserts,
-                removes,
-                updates,
-                ..
-            } => inserts.len() + removes.len() + updates.len(),
+            DeltaReactionIterInner::FromKeys { inserts, removes, updates, .. } => inserts.len() + removes.len() + updates.len(),
             DeltaReactionIterInner::FromVec { reactions } => reactions.len(),
         };
         (remaining, Some(remaining))
@@ -766,9 +746,7 @@ pub struct SceneDiffConsumers {
 impl SceneDiffConsumers {
     /// Create an empty consumer registry.
     pub fn new() -> Self {
-        Self {
-            consumers: Vec::new(),
-        }
+        Self { consumers: Vec::new() }
     }
 
     /// Register a consumer.
@@ -903,12 +881,7 @@ pub enum SceneDiffExecutionMode {
 ///
 /// Consumers now receive `&SceneDelta` and `&SceneGraph` directly.
 /// This allows inspection without collecting reactions.
-pub fn dispatch_scene_diff(
-    mode: SceneDiffExecutionMode,
-    consumers: &mut SceneDiffConsumers,
-    delta: &SceneDelta,
-    scene: &SceneGraph,
-) {
+pub fn dispatch_scene_diff(mode: SceneDiffExecutionMode, consumers: &mut SceneDiffConsumers, delta: &SceneDelta, scene: &SceneGraph) {
     match mode {
         SceneDiffExecutionMode::Disabled => {
             // NOP - delta and scene are borrowed, nothing to consume
@@ -966,9 +939,9 @@ pub struct DebugCountingConsumer {
     /// Keys that were inserted
     inserted_keys: Vec<SceneNodeKey>,
     /// Keys that were removed
-    removed_keys: Vec<SceneNodeKey>,
+    removed_keys:  Vec<SceneNodeKey>,
     /// Keys that were updated
-    updated_keys: Vec<SceneNodeKey>,
+    updated_keys:  Vec<SceneNodeKey>,
 }
 
 impl DebugCountingConsumer {
@@ -1080,13 +1053,7 @@ impl SceneDiffConsumer for LoggingConsumer {
     fn process(&mut self, delta: &SceneDelta, _scene: &SceneGraph) {
         // Log counts only - no allocations, no state retention
         if !delta.is_empty() {
-            tracing::debug!(
-                "[{}] SceneDiff: +{} -{} ~{}",
-                self.name,
-                delta.inserts.len(),
-                delta.removes.len(),
-                delta.updates.len()
-            );
+            tracing::debug!("[{}] SceneDiff: +{} -{} ~{}", self.name, delta.inserts.len(), delta.removes.len(), delta.updates.len());
         }
     }
 
@@ -1165,17 +1132,13 @@ impl CacheReadinessConsumer {
         use std::sync::{Mutex, OnceLock};
 
         // Static storage for previous frame's key-to-kind mapping
-        static PREV_KEY_KINDS: OnceLock<
-            Mutex<std::collections::HashMap<SceneNodeKey, SceneNodeKind>>,
-        > = OnceLock::new();
-        let prev_kinds_mutex =
-            PREV_KEY_KINDS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        static PREV_KEY_KINDS: OnceLock<Mutex<std::collections::HashMap<SceneNodeKey, SceneNodeKind>>> = OnceLock::new();
+        let prev_kinds_mutex = PREV_KEY_KINDS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
 
         let mut prev_kinds = prev_kinds_mutex.lock().unwrap();
 
         // Collect current frame's key-to-kind mapping
-        let mut current_kinds: std::collections::HashMap<SceneNodeKey, SceneNodeKind> =
-            std::collections::HashMap::new();
+        let mut current_kinds: std::collections::HashMap<SceneNodeKey, SceneNodeKind> = std::collections::HashMap::new();
 
         for node in &scene.root {
             if let Some(key) = node.key() {
@@ -1216,12 +1179,7 @@ impl CacheReadinessConsumer {
         // Check that geometry values are finite and valid
         match node {
             SceneNode::Rect(n) => {
-                assert!(
-                    n.rect.width.is_finite() && n.rect.height.is_finite(),
-                    "SPEC-HAL-083 Phase-14: Rect node {:?} has invalid geometry: {:?}",
-                    key,
-                    n.rect
-                );
+                assert!(n.rect.width.is_finite() && n.rect.height.is_finite(), "SPEC-HAL-083 Phase-14: Rect node {:?} has invalid geometry: {:?}", key, n.rect);
             }
             SceneNode::BorderRect(n) => {
                 assert!(
@@ -1248,10 +1206,7 @@ impl CacheReadinessConsumer {
             }
             SceneNode::Ellipse(n) => {
                 assert!(
-                    n.center.x.is_finite()
-                        && n.center.y.is_finite()
-                        && n.radii.x.is_finite()
-                        && n.radii.y.is_finite(),
+                    n.center.x.is_finite() && n.center.y.is_finite() && n.radii.x.is_finite() && n.radii.y.is_finite(),
                     "SPEC-HAL-083 Phase-14: Ellipse node {:?} has invalid geometry",
                     key
                 );
@@ -1274,8 +1229,7 @@ impl SceneDiffConsumer for CacheReadinessConsumer {
 
         // Only run when env flag is set
         static ENABLED: OnceLock<bool> = OnceLock::new();
-        let enabled =
-            *ENABLED.get_or_init(|| std::env::var("HALCYON_TRACE_SCENE_IDENTITY").is_ok());
+        let enabled = *ENABLED.get_or_init(|| std::env::var("HALCYON_TRACE_SCENE_IDENTITY").is_ok());
 
         if !enabled {
             return;
@@ -1399,11 +1353,11 @@ pub enum CacheEntryOwnership {
 #[derive(Debug, Clone)]
 pub struct CacheEntry {
     /// The key this entry represents.
-    key: SceneNodeKey,
+    key:       SceneNodeKey,
     /// The node kind at insertion time.
-    kind: SceneNodeKind,
+    kind:      SceneNodeKind,
     /// Whether this entry needs re-processing (content changed).
-    dirty: bool,
+    dirty:     bool,
     /// Ownership state (CPU vs GPU).
     ownership: CacheEntryOwnership,
 }
@@ -1532,9 +1486,9 @@ impl CacheEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneCacheHandle {
     /// The key this handle refers to.
-    key: SceneNodeKey,
+    key:        SceneNodeKey,
     /// The expected node kind (for debug validation).
-    kind: SceneNodeKind,
+    kind:       SceneNodeKind,
     /// Generation at handle creation time (debug only).
     #[cfg(debug_assertions)]
     generation: u64,
@@ -1673,19 +1627,19 @@ pub enum CacheLifecyclePhase {
 #[derive(Debug)]
 pub struct SceneCache {
     /// Key-to-entry mapping.
-    entries: std::collections::HashMap<SceneNodeKey, CacheEntry>,
+    entries:              std::collections::HashMap<SceneNodeKey, CacheEntry>,
     /// Generation for each live entry (debug only).
     /// Removed keys must not leave tombstones in this map.
     #[cfg(debug_assertions)]
-    generations: std::collections::HashMap<SceneNodeKey, u64>,
+    generations:          std::collections::HashMap<SceneNodeKey, u64>,
     /// Monotonic source for live-entry generations (debug only).
     /// A global source preserves stale-handle rejection when a removed key is reused
     /// without retaining one generation record per historical key forever.
     #[cfg(debug_assertions)]
-    next_generation: u64,
+    next_generation:      u64,
     /// Current lifecycle phase (debug only).
     #[cfg(debug_assertions)]
-    phase: CacheLifecyclePhase,
+    phase:                CacheLifecyclePhase,
     /// Phase-24: Snapshot entry count captured at enter_dispatch (debug only).
     #[cfg(debug_assertions)]
     snapshot_entry_count: usize,
@@ -1706,17 +1660,17 @@ impl SceneCache {
     /// Cache starts in `Build` phase.
     pub fn new() -> Self {
         Self {
-            entries: std::collections::HashMap::new(),
+            entries:                                       std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
-            generations: std::collections::HashMap::new(),
+            generations:                                   std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
-            next_generation: 0,
+            next_generation:                               0,
             #[cfg(debug_assertions)]
-            phase: CacheLifecyclePhase::Build,
+            phase:                                         CacheLifecyclePhase::Build,
             #[cfg(debug_assertions)]
-            snapshot_entry_count: 0,
+            snapshot_entry_count:                          0,
             #[cfg(debug_assertions)]
-            snapshot_dirty_count: 0,
+            snapshot_dirty_count:                          0,
         }
     }
 
@@ -1839,8 +1793,7 @@ impl SceneCache {
         // 3. Enforce snapshot stability during Dispatch/Frozen (Phase-24)
 
         // Phase-24: In Dispatch or Frozen, assert snapshot stability
-        if self.phase == CacheLifecyclePhase::Dispatch || self.phase == CacheLifecyclePhase::Frozen
-        {
+        if self.phase == CacheLifecyclePhase::Dispatch || self.phase == CacheLifecyclePhase::Frozen {
             self.assert_snapshot_stable();
         }
     }
@@ -1955,10 +1908,7 @@ impl SceneCache {
                 );
             }
             let removed_generation = self.generations.remove(&key);
-            debug_assert!(
-                removed_generation.is_some(),
-                "SPEC-HAL-083 Phase-19: live cache entry must have a generation"
-            );
+            debug_assert!(removed_generation.is_some(), "SPEC-HAL-083 Phase-19: live cache entry must have a generation");
         }
         self.entries.remove(&key)
     }
@@ -2036,11 +1986,7 @@ impl SceneCache {
     ///
     /// - If an entry for this key already exists
     /// - If cache is not in `Build` phase (Phase-22)
-    pub fn insert_with_handle(
-        &mut self,
-        key: SceneNodeKey,
-        kind: SceneNodeKind,
-    ) -> SceneCacheHandle {
+    pub fn insert_with_handle(&mut self, key: SceneNodeKey, kind: SceneNodeKind) -> SceneCacheHandle {
         #[cfg(debug_assertions)]
         {
             self.assert_mutation_allowed();
@@ -2062,11 +2008,7 @@ impl SceneCache {
                 .checked_add(1)
                 .expect("SPEC-HAL-083 Phase-19: scene cache generation counter exhausted");
             self.generations.insert(key, generation);
-            SceneCacheHandle {
-                key,
-                kind,
-                generation,
-            }
+            SceneCacheHandle { key, kind, generation }
         }
         #[cfg(not(debug_assertions))]
         {
@@ -2134,17 +2076,13 @@ impl SceneCache {
     /// - Handle's kind matches entry's kind (no type confusion)
     #[cfg(debug_assertions)]
     fn assert_handle_valid(&self, handle: SceneCacheHandle) {
-        let current_gen = self
-            .generations
-            .get(&handle.key)
-            .copied()
-            .unwrap_or_else(|| {
-                panic!(
-                    "SPEC-HAL-083 Phase-19: Stale handle for key {:?}. \
+        let current_gen = self.generations.get(&handle.key).copied().unwrap_or_else(|| {
+            panic!(
+                "SPEC-HAL-083 Phase-19: Stale handle for key {:?}. \
                  Entry was removed and handle is no longer valid.",
-                    handle.key
-                )
-            });
+                handle.key
+            )
+        });
         if handle.generation != current_gen {
             panic!(
                 "SPEC-HAL-083 Phase-19: Stale handle for key {:?}. \
@@ -2427,9 +2365,7 @@ pub struct CacheConsumers {
 impl CacheConsumers {
     /// Create an empty consumer registry.
     pub fn new() -> Self {
-        Self {
-            consumers: Vec::new(),
-        }
+        Self { consumers: Vec::new() }
     }
 
     /// Register a cache consumer.
@@ -2671,7 +2607,7 @@ pub struct BasicCacheConsumer {
     /// Number of removes performed.
     remove_count: usize,
     /// Number of dirty marks performed.
-    dirty_count: usize,
+    dirty_count:  usize,
 }
 
 impl BasicCacheConsumer {
@@ -2850,10 +2786,7 @@ pub fn trace_identity_changes(delta: &SceneDelta, current_keys: &[SceneNodeKey])
 ///
 /// Panics on violation with an explicit error message.
 #[cfg(debug_assertions)]
-pub fn assert_identity_stability(
-    delta: &SceneDelta,
-    current_key_widget_map: &std::collections::HashMap<SceneNodeKey, u64>,
-) {
+pub fn assert_identity_stability(delta: &SceneDelta, current_key_widget_map: &std::collections::HashMap<SceneNodeKey, u64>) {
     use std::sync::{Mutex, OnceLock};
 
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -2864,10 +2797,8 @@ pub fn assert_identity_stability(
     }
 
     // Previous frame's key-to-widget mapping
-    static PREV_KEY_WIDGET_MAP: OnceLock<Mutex<std::collections::HashMap<SceneNodeKey, u64>>> =
-        OnceLock::new();
-    let prev_map_mutex =
-        PREV_KEY_WIDGET_MAP.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    static PREV_KEY_WIDGET_MAP: OnceLock<Mutex<std::collections::HashMap<SceneNodeKey, u64>>> = OnceLock::new();
+    let prev_map_mutex = PREV_KEY_WIDGET_MAP.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
 
     let mut prev_map = prev_map_mutex.lock().unwrap();
 
@@ -2908,8 +2839,10 @@ pub fn assert_identity_stability(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::math::{Point, RectF};
-    use crate::core::scene::{Color, RectNode, TextNode};
+    use crate::core::{
+        math::{Point, RectF},
+        scene::{Color, RectNode, TextNode},
+    };
 
     fn make_rect_node(key: Option<SceneNodeKey>) -> SceneNode {
         SceneNode::Rect(RectNode {
@@ -2942,23 +2875,17 @@ mod tests {
 
     #[test]
     fn nine_patch_kind_replacement_retires_cached_generation_without_rekeying() {
-        use crate::core::paint::{
-            NinePatchDestinationInsets, NinePatchSourceInsets, PaintSink, SurfaceFill,
-            SurfaceNinePatch,
+        use crate::core::{
+            paint::{NinePatchDestinationInsets, NinePatchSourceInsets, PaintSink, SurfaceFill, SurfaceNinePatch},
+            scene::SceneBuilder,
         };
-        use crate::core::scene::SceneBuilder;
 
         let key = SceneNodeKey::new(1);
         let sibling = SceneNodeKey::new(2);
         let rect = RectF::new(0.0, 0.0, 160.0, 100.0);
         let mut old = SceneBuilder::new();
         old.push_rounded_rect(rect, Color::WHITE, 4.0, 0, Some(key));
-        old.push_rect(
-            RectF::new(200.0, 0.0, 10.0, 10.0),
-            Color::WHITE,
-            0,
-            Some(sibling),
-        );
+        old.push_rect(RectF::new(200.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(sibling));
         let old = old.build();
         let old_keys = extract_scene_keys(&old);
         let mut cache = SceneCache::new();
@@ -2966,13 +2893,7 @@ mod tests {
         let sibling_handle = cache.insert_with_handle(sibling, SceneNodeKind::Rect);
         let mut consumers = CacheConsumers::new();
         consumers.register(Box::new(BasicCacheConsumer::new()));
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &SceneDelta::default(),
-            &old,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &SceneDelta::default(), &old, &mut cache);
 
         let material = SurfaceNinePatch::new(
             1,
@@ -2985,12 +2906,7 @@ mod tests {
         let make_scene = |rect| {
             let mut scene = SceneBuilder::new();
             scene.push_surface_fill(rect, &SurfaceFill::NinePatch(material), 0, Some(key));
-            scene.push_rect(
-                RectF::new(200.0, 0.0, 10.0, 10.0),
-                Color::WHITE,
-                0,
-                Some(sibling),
-            );
+            scene.push_rect(RectF::new(200.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(sibling));
             scene.build()
         };
         let next = make_scene(rect);
@@ -2999,13 +2915,7 @@ mod tests {
         assert_eq!(delta.removes, [key]);
         assert_eq!(delta.inserts, [key]);
         assert!(delta.updates.is_empty());
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &next,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &next, &mut cache);
         assert_eq!(cache.get(key).unwrap().kind(), SceneNodeKind::Image);
         assert_eq!(cache.entry_count(), 2);
         assert_eq!(cache.dirty_count(), 0);
@@ -3017,13 +2927,7 @@ mod tests {
         let (small_keys, unchanged) = compute_scene_diff_for_cache(Some(&keys), &small, &cache);
         assert_eq!(small_keys, keys);
         assert!(unchanged.is_empty());
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &unchanged,
-            &small,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &unchanged, &small, &mut cache);
         assert_eq!(cache.get(key).unwrap().kind(), SceneNodeKind::Image);
         assert!(cache.get_by_handle(sibling_handle).is_some());
     }
@@ -3034,15 +2938,11 @@ mod tests {
         let key1 = SceneNodeKey::new(1);
         let key2 = SceneNodeKey::new(2);
 
-        let scene =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
 
         let delta = compute_scene_diff(Some(&scene), &scene);
 
-        assert!(
-            delta.is_empty(),
-            "Identical scenes should produce empty delta"
-        );
+        assert!(delta.is_empty(), "Identical scenes should produce empty delta");
         assert!(delta.inserts.is_empty());
         assert!(delta.removes.is_empty());
         assert!(delta.updates.is_empty());
@@ -3055,11 +2955,7 @@ mod tests {
         let key2 = SceneNodeKey::new(2);
         let key3 = SceneNodeKey::new(3);
 
-        let scene = build_scene_with_nodes(vec![
-            make_rect_node(Some(key1)),
-            make_rect_node(Some(key2)),
-            make_rect_node(Some(key3)),
-        ]);
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2)), make_rect_node(Some(key3))]);
 
         let delta = compute_scene_diff(None, &scene);
 
@@ -3077,8 +2973,7 @@ mod tests {
         let key1 = SceneNodeKey::new(1);
         let key2 = SceneNodeKey::new(2);
 
-        let prev =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+        let prev = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
 
         let next = build_scene_with_nodes(vec![make_rect_node(Some(key1))]);
 
@@ -3095,18 +2990,11 @@ mod tests {
     fn test_ephemeral_only_empty_delta() {
         let prev = build_scene_with_nodes(vec![make_rect_node(None), make_rect_node(None)]);
 
-        let next = build_scene_with_nodes(vec![
-            make_rect_node(None),
-            make_rect_node(None),
-            make_rect_node(None),
-        ]);
+        let next = build_scene_with_nodes(vec![make_rect_node(None), make_rect_node(None), make_rect_node(None)]);
 
         let delta = compute_scene_diff(Some(&prev), &next);
 
-        assert!(
-            delta.is_empty(),
-            "Ephemeral-only scenes should produce empty delta"
-        );
+        assert!(delta.is_empty(), "Ephemeral-only scenes should produce empty delta");
     }
 
     /// Test: Mixed keyed + ephemeral → diff only keyed
@@ -3348,12 +3236,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // Disabled mode should be a NOP - no consumer calls
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Disabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, &delta, &scene);
 
         // If we got here, the test passes
     }
@@ -3375,12 +3258,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // Should work even with no consumers registered
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Disabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, &delta, &scene);
     }
 
     /// Test: Disabled mode works with empty delta
@@ -3394,12 +3272,7 @@ mod tests {
         assert!(delta.is_empty());
 
         // Should work with empty delta
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Disabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, &delta, &scene);
     }
 
     // ========================================================================
@@ -3424,12 +3297,7 @@ mod tests {
         };
         let scene = SceneGraph::new();
 
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, &delta, &scene);
 
         // Verify consumer received reactions (consumer is inside Box, check tracked_key_count)
         // We can't directly access the consumer inside the Box, but we can verify
@@ -3488,12 +3356,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // All three consumers should receive the same reactions
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, &delta, &scene);
 
         // Verify all consumers have the same tracked count
         for name in consumers.consumer_names() {
@@ -3515,12 +3378,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // Disabled mode should NOT call process
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Disabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, &delta, &scene);
 
         // If we could access the consumer, its counts would all be 0
         // Since we can't, we just verify the dispatch completes without panic
@@ -3540,12 +3398,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // Should work even with no consumers
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, &delta, &scene);
     }
 
     /// Test: Enabled mode with empty delta
@@ -3559,12 +3412,7 @@ mod tests {
         assert!(delta.is_empty());
 
         // Should work with empty delta
-        dispatch_scene_diff(
-            SceneDiffExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-        );
+        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, &delta, &scene);
     }
 
     /// Test: DebugCountingConsumer clear functionality
@@ -3596,11 +3444,7 @@ mod tests {
         let key2 = SceneNodeKey::new(2);
         let key3 = SceneNodeKey::new(3);
 
-        let reactions = vec![
-            DeltaReaction::Insert(key1),
-            DeltaReaction::Remove(key2),
-            DeltaReaction::Update(key3),
-        ];
+        let reactions = vec![DeltaReaction::Insert(key1), DeltaReaction::Remove(key2), DeltaReaction::Update(key3)];
 
         let iter = DeltaReactionIter::from_vec(reactions);
         let collected: Vec<_> = iter.collect();
@@ -3692,13 +3536,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // Disabled mode should not modify cache
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Disabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Disabled, &mut consumers, &delta, &scene, &mut cache);
 
         // Cache unchanged
         assert_eq!(cache.entry_count(), 1);
@@ -3719,8 +3557,7 @@ mod tests {
         let key3 = SceneNodeKey::new(3);
 
         // Build a scene with key1 and key3
-        let scene =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key3))]);
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key3))]);
 
         // Pre-insert key2 for removal test
         cache.insert(key2, SceneNodeKind::Rect);
@@ -3835,8 +3672,7 @@ mod tests {
         let key2 = SceneNodeKey::new(2);
 
         // Build a scene with both keys
-        let scene =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
 
         // Pre-insert entries
         cache.insert(key1, SceneNodeKind::Rect);
@@ -3850,13 +3686,7 @@ mod tests {
         };
 
         // Dispatch should: mark dirty via consumer, then clear_all_dirty
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &scene, &mut cache);
 
         // After dispatch, all dirty should be cleared
         assert_eq!(cache.dirty_count(), 0);
@@ -3908,13 +3738,7 @@ mod tests {
         let scene = SceneGraph::new();
 
         // Dispatch in disabled mode - should NOT panic, should NOT clear dirty
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Disabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Disabled, &mut consumers, &delta, &scene, &mut cache);
 
         // Dirty should still be 1 (disabled mode doesn't touch cache)
         assert_eq!(cache.dirty_count(), 1);
@@ -4071,8 +3895,7 @@ mod tests {
         cache.insert(key2, SceneNodeKind::Text);
 
         // Scene has same two nodes with matching keys and kinds
-        let scene =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_text_node(Some(key2))]);
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_text_node(Some(key2))]);
 
         // Should not panic - cache and scene are consistent
         cache.assert_consistent_with_scene(&scene);
@@ -4141,8 +3964,7 @@ mod tests {
         let key2 = SceneNodeKey::new(2);
 
         // Build scene with two nodes
-        let scene =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
 
         // Delta: insert both keys
         let delta = SceneDelta {
@@ -4157,13 +3979,7 @@ mod tests {
         // 3. assert_consistent_with_scene verifies key↔kind stability
         // 4. clear_all_dirty
         // 5. assert dirty_count() == 0
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &scene, &mut cache);
 
         // Verify final state
         assert!(cache.contains(key1));
@@ -4371,10 +4187,7 @@ mod tests {
         }
 
         assert!(cache.entries.is_empty());
-        assert!(
-            cache.generations.is_empty(),
-            "removed scene identities must not leave debug generation tombstones"
-        );
+        assert!(cache.generations.is_empty(), "removed scene identities must not leave debug generation tombstones");
         assert_eq!(cache.next_generation, 50_000);
     }
 
@@ -4532,10 +4345,7 @@ mod tests {
 
         // Insert
         cache.insert(key, SceneNodeKind::Rect);
-        assert_eq!(
-            cache.get(key).unwrap().ownership(),
-            CacheEntryOwnership::CpuOnly
-        );
+        assert_eq!(cache.get(key).unwrap().ownership(), CacheEntryOwnership::CpuOnly);
 
         // Mark dirty
         cache.mark_dirty(key);
@@ -4803,13 +4613,7 @@ mod tests {
         assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
 
         // Dispatch manages lifecycle: Build → mutations → Dispatch → Frozen
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &scene, &mut cache);
 
         // After dispatch: should be Frozen
         assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
@@ -4835,33 +4639,20 @@ mod tests {
             updates: vec![],
         };
 
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta1,
-            &scene1,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta1, &scene1, &mut cache);
         assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
         assert!(cache.contains(key1));
 
         // Frame 2: insert key2, keep key1
         let key2 = SceneNodeKey::new(2);
-        let scene2 =
-            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+        let scene2 = build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
         let delta2 = SceneDelta {
             inserts: vec![key2],
             removes: vec![],
             updates: vec![key1],
         };
 
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta2,
-            &scene2,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta2, &scene2, &mut cache);
         assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
         assert!(cache.contains(key1));
         assert!(cache.contains(key2));
@@ -4874,13 +4665,7 @@ mod tests {
             updates: vec![],
         };
 
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta3,
-            &scene3,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta3, &scene3, &mut cache);
         assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
         assert!(!cache.contains(key1));
         assert!(cache.contains(key2));
@@ -5111,13 +4896,7 @@ mod tests {
         let mut consumers = CacheConsumers::new();
 
         // This should complete without panic - snapshot assertion passes
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &scene, &mut cache);
 
         // Cache is now frozen with snapshot verified
         assert_eq!(cache.entry_count(), 0);

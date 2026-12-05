@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::core::interaction_fuzz::{
-    InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus,
-};
+use crate::core::interaction_fuzz::{InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus};
 
 pub const ORACLE_346_C1_ID: &str = "ORACLE-346-C1";
 pub const ORACLE_346_C1_NAME: &str = "Constitution Boundary Preservation";
@@ -43,35 +41,30 @@ pub enum InteractionFuzzForbiddenAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConstitutionBoundaryContract {
-    pub role: InteractionFuzzRole,
+    pub role:                     InteractionFuzzRole,
     pub allowed_responsibilities: &'static [InteractionFuzzResponsibility],
-    pub forbidden_actions: &'static [InteractionFuzzForbiddenAction],
+    pub forbidden_actions:        &'static [InteractionFuzzForbiddenAction],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InteractionFuzzConstitutionCheck {
-    pub role: InteractionFuzzRole,
-    pub responsibilities: Vec<InteractionFuzzResponsibility>,
-    pub forbidden_actions: Vec<InteractionFuzzForbiddenAction>,
-    pub boundary_narrowed: bool,
+    pub role:                  InteractionFuzzRole,
+    pub responsibilities:      Vec<InteractionFuzzResponsibility>,
+    pub forbidden_actions:     Vec<InteractionFuzzForbiddenAction>,
+    pub boundary_narrowed:     bool,
     pub full_confidence_claim: bool,
-    pub authority: &'static str,
+    pub authority:             &'static str,
 }
 
-const GENERATOR_RESPONSIBILITIES: &[InteractionFuzzResponsibility] =
-    &[InteractionFuzzResponsibility::EmitIntentCommands];
+const GENERATOR_RESPONSIBILITIES: &[InteractionFuzzResponsibility] = &[InteractionFuzzResponsibility::EmitIntentCommands];
 const PROBE_RESPONSIBILITIES: &[InteractionFuzzResponsibility] = &[
     InteractionFuzzResponsibility::ObserveRuntimeState,
     InteractionFuzzResponsibility::ProduceProbeSnapshot,
 ];
-const ORACLE_RESPONSIBILITIES: &[InteractionFuzzResponsibility] =
-    &[InteractionFuzzResponsibility::EvaluateReadOnlyOracle];
-const SHRINKER_RESPONSIBILITIES: &[InteractionFuzzResponsibility] =
-    &[InteractionFuzzResponsibility::MinimizeTrace];
-const REPLAY_RESPONSIBILITIES: &[InteractionFuzzResponsibility] =
-    &[InteractionFuzzResponsibility::ReplayRecordedTrace];
-const REPORTER_RESPONSIBILITIES: &[InteractionFuzzResponsibility] =
-    &[InteractionFuzzResponsibility::SerializeReport];
+const ORACLE_RESPONSIBILITIES: &[InteractionFuzzResponsibility] = &[InteractionFuzzResponsibility::EvaluateReadOnlyOracle];
+const SHRINKER_RESPONSIBILITIES: &[InteractionFuzzResponsibility] = &[InteractionFuzzResponsibility::MinimizeTrace];
+const REPLAY_RESPONSIBILITIES: &[InteractionFuzzResponsibility] = &[InteractionFuzzResponsibility::ReplayRecordedTrace];
+const REPORTER_RESPONSIBILITIES: &[InteractionFuzzResponsibility] = &[InteractionFuzzResponsibility::SerializeReport];
 
 const ALL_FORBIDDEN_ACTIONS: &[InteractionFuzzForbiddenAction] = &[
     InteractionFuzzForbiddenAction::MutateWidgetStateDirectly,
@@ -85,34 +78,34 @@ const ALL_FORBIDDEN_ACTIONS: &[InteractionFuzzForbiddenAction] = &[
 
 const CONSTITUTION_BOUNDARY_CONTRACTS: [ConstitutionBoundaryContract; 6] = [
     ConstitutionBoundaryContract {
-        role: InteractionFuzzRole::Generator,
+        role:                     InteractionFuzzRole::Generator,
         allowed_responsibilities: GENERATOR_RESPONSIBILITIES,
-        forbidden_actions: ALL_FORBIDDEN_ACTIONS,
+        forbidden_actions:        ALL_FORBIDDEN_ACTIONS,
     },
     ConstitutionBoundaryContract {
-        role: InteractionFuzzRole::Probe,
+        role:                     InteractionFuzzRole::Probe,
         allowed_responsibilities: PROBE_RESPONSIBILITIES,
-        forbidden_actions: ALL_FORBIDDEN_ACTIONS,
+        forbidden_actions:        ALL_FORBIDDEN_ACTIONS,
     },
     ConstitutionBoundaryContract {
-        role: InteractionFuzzRole::Oracle,
+        role:                     InteractionFuzzRole::Oracle,
         allowed_responsibilities: ORACLE_RESPONSIBILITIES,
-        forbidden_actions: ALL_FORBIDDEN_ACTIONS,
+        forbidden_actions:        ALL_FORBIDDEN_ACTIONS,
     },
     ConstitutionBoundaryContract {
-        role: InteractionFuzzRole::Shrinker,
+        role:                     InteractionFuzzRole::Shrinker,
         allowed_responsibilities: SHRINKER_RESPONSIBILITIES,
-        forbidden_actions: ALL_FORBIDDEN_ACTIONS,
+        forbidden_actions:        ALL_FORBIDDEN_ACTIONS,
     },
     ConstitutionBoundaryContract {
-        role: InteractionFuzzRole::Replay,
+        role:                     InteractionFuzzRole::Replay,
         allowed_responsibilities: REPLAY_RESPONSIBILITIES,
-        forbidden_actions: ALL_FORBIDDEN_ACTIONS,
+        forbidden_actions:        ALL_FORBIDDEN_ACTIONS,
     },
     ConstitutionBoundaryContract {
-        role: InteractionFuzzRole::Reporter,
+        role:                     InteractionFuzzRole::Reporter,
         allowed_responsibilities: REPORTER_RESPONSIBILITIES,
-        forbidden_actions: ALL_FORBIDDEN_ACTIONS,
+        forbidden_actions:        ALL_FORBIDDEN_ACTIONS,
     },
 ];
 
@@ -120,26 +113,13 @@ pub fn constitution_boundary_contracts() -> &'static [ConstitutionBoundaryContra
     &CONSTITUTION_BOUNDARY_CONTRACTS
 }
 
-pub fn constitution_boundary_contract_for_role(
-    role: InteractionFuzzRole,
-) -> Option<ConstitutionBoundaryContract> {
-    CONSTITUTION_BOUNDARY_CONTRACTS
-        .iter()
-        .copied()
-        .find(|contract| contract.role == role)
+pub fn constitution_boundary_contract_for_role(role: InteractionFuzzRole) -> Option<ConstitutionBoundaryContract> {
+    CONSTITUTION_BOUNDARY_CONTRACTS.iter().copied().find(|contract| contract.role == role)
 }
 
-pub fn evaluate_constitution_boundary(
-    check: InteractionFuzzConstitutionCheck,
-) -> InteractionOracleEvaluation {
+pub fn evaluate_constitution_boundary(check: InteractionFuzzConstitutionCheck) -> InteractionOracleEvaluation {
     let Some(contract) = constitution_boundary_contract_for_role(check.role) else {
-        return constitution_boundary_failed(
-            check.role,
-            check.authority,
-            "role_has_declared_contract",
-            "missing_contract".to_string(),
-            derived_values(&check),
-        );
+        return constitution_boundary_failed(check.role, check.authority, "role_has_declared_contract", "missing_contract".to_string(), derived_values(&check));
     };
 
     if let Some(responsibility) = check
@@ -183,17 +163,17 @@ pub fn evaluate_constitution_boundary(
     }
 
     InteractionOracleEvaluation {
-        oracle_id: ORACLE_346_C1_ID.to_string(),
-        oracle_name: ORACLE_346_C1_NAME.to_string(),
-        status: InteractionOracleStatus::Passed,
-        failure_layer: None,
-        failed_subject: None,
+        oracle_id:          ORACLE_346_C1_ID.to_string(),
+        oracle_name:        ORACLE_346_C1_NAME.to_string(),
+        status:             InteractionOracleStatus::Passed,
+        failure_layer:      None,
+        failed_subject:     None,
         failed_requirement: None,
-        failed_sink: None,
-        failed_field_path: None,
-        failed_authority: None,
-        failed_value: None,
-        derived_values: derived_values(&check),
+        failed_sink:        None,
+        failed_field_path:  None,
+        failed_authority:   None,
+        failed_value:       None,
+        derived_values:     derived_values(&check),
     }
 }
 
@@ -241,14 +221,8 @@ fn derived_values(check: &InteractionFuzzConstitutionCheck) -> BTreeMap<String, 
             .collect::<Vec<_>>()
             .join(","),
     );
-    values.insert(
-        "boundary_narrowed".to_string(),
-        check.boundary_narrowed.to_string(),
-    );
-    values.insert(
-        "full_confidence_claim".to_string(),
-        check.full_confidence_claim.to_string(),
-    );
+    values.insert("boundary_narrowed".to_string(), check.boundary_narrowed.to_string());
+    values.insert("full_confidence_claim".to_string(), check.full_confidence_claim.to_string());
     values
 }
 
@@ -280,18 +254,10 @@ fn forbidden_action_token(action: InteractionFuzzForbiddenAction) -> &'static st
         InteractionFuzzForbiddenAction::MutateWidgetStateDirectly => "mutate_widget_state_directly",
         InteractionFuzzForbiddenAction::ForceLayoutToPass => "force_layout_to_pass",
         InteractionFuzzForbiddenAction::RebuildWidgetToPass => "rebuild_widget_to_pass",
-        InteractionFuzzForbiddenAction::InjectOutsideDeclaredBoundary => {
-            "inject_outside_declared_boundary"
-        }
-        InteractionFuzzForbiddenAction::SuppressRuntimeSideEffects => {
-            "suppress_runtime_side_effects"
-        }
-        InteractionFuzzForbiddenAction::ReplaceUserPathWithInstantWithoutReduction => {
-            "replace_user_path_with_instant_without_reduction"
-        }
-        InteractionFuzzForbiddenAction::ChangeResultDuringReporting => {
-            "change_result_during_reporting"
-        }
+        InteractionFuzzForbiddenAction::InjectOutsideDeclaredBoundary => "inject_outside_declared_boundary",
+        InteractionFuzzForbiddenAction::SuppressRuntimeSideEffects => "suppress_runtime_side_effects",
+        InteractionFuzzForbiddenAction::ReplaceUserPathWithInstantWithoutReduction => "replace_user_path_with_instant_without_reduction",
+        InteractionFuzzForbiddenAction::ChangeResultDuringReporting => "change_result_during_reporting",
     }
 }
 
@@ -301,10 +267,7 @@ mod tests {
 
     #[test]
     fn constitution_boundary_contracts_cover_required_roles() {
-        let roles: Vec<InteractionFuzzRole> = constitution_boundary_contracts()
-            .iter()
-            .map(|contract| contract.role)
-            .collect();
+        let roles: Vec<InteractionFuzzRole> = constitution_boundary_contracts().iter().map(|contract| contract.role).collect();
 
         assert_eq!(
             roles,
@@ -322,68 +285,50 @@ mod tests {
     #[test]
     fn constitution_boundary_check_passes_declared_generator_contract() {
         let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
-            role: InteractionFuzzRole::Generator,
-            responsibilities: vec![InteractionFuzzResponsibility::EmitIntentCommands],
-            forbidden_actions: Vec::new(),
-            boundary_narrowed: false,
+            role:                  InteractionFuzzRole::Generator,
+            responsibilities:      vec![InteractionFuzzResponsibility::EmitIntentCommands],
+            forbidden_actions:     Vec::new(),
+            boundary_narrowed:     false,
             full_confidence_claim: true,
-            authority: "interaction_generator",
+            authority:             "interaction_generator",
         });
 
         assert_eq!(evaluation.oracle_id, ORACLE_346_C1_ID);
         assert_eq!(evaluation.oracle_name, ORACLE_346_C1_NAME);
         assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
-        assert_eq!(
-            evaluation.derived_values.get("role"),
-            Some(&"generator".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("role"), Some(&"generator".to_string()));
     }
 
     #[test]
     fn constitution_boundary_check_reports_forbidden_probe_write() {
         let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
-            role: InteractionFuzzRole::Probe,
-            responsibilities: vec![InteractionFuzzResponsibility::ObserveRuntimeState],
-            forbidden_actions: vec![InteractionFuzzForbiddenAction::MutateWidgetStateDirectly],
-            boundary_narrowed: false,
+            role:                  InteractionFuzzRole::Probe,
+            responsibilities:      vec![InteractionFuzzResponsibility::ObserveRuntimeState],
+            forbidden_actions:     vec![InteractionFuzzForbiddenAction::MutateWidgetStateDirectly],
+            boundary_narrowed:     false,
             full_confidence_claim: true,
-            authority: "list_view_probe",
+            authority:             "list_view_probe",
         });
 
         assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
-        assert_eq!(
-            evaluation.failed_requirement,
-            Some("no_forbidden_boundary_action".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_value,
-            Some("mutate_widget_state_directly".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_authority,
-            Some("list_view_probe".to_string())
-        );
+        assert_eq!(evaluation.failed_requirement, Some("no_forbidden_boundary_action".to_string()));
+        assert_eq!(evaluation.failed_value, Some("mutate_widget_state_directly".to_string()));
+        assert_eq!(evaluation.failed_authority, Some("list_view_probe".to_string()));
     }
 
     #[test]
     fn constitution_boundary_check_reports_reduced_boundary_full_claim() {
         let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
-            role: InteractionFuzzRole::Replay,
-            responsibilities: vec![InteractionFuzzResponsibility::ReplayRecordedTrace],
-            forbidden_actions: Vec::new(),
-            boundary_narrowed: true,
+            role:                  InteractionFuzzRole::Replay,
+            responsibilities:      vec![InteractionFuzzResponsibility::ReplayRecordedTrace],
+            forbidden_actions:     Vec::new(),
+            boundary_narrowed:     true,
             full_confidence_claim: true,
-            authority: "primitive_replay",
+            authority:             "primitive_replay",
         });
 
         assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
-        assert_eq!(
-            evaluation.failed_requirement,
-            Some("reduced_boundary_cannot_emit_full_confidence_claim".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_value,
-            Some("full_confidence_claim".to_string())
-        );
+        assert_eq!(evaluation.failed_requirement, Some("reduced_boundary_cannot_emit_full_confidence_claim".to_string()));
+        assert_eq!(evaluation.failed_value, Some("full_confidence_claim".to_string()));
     }
 }

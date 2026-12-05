@@ -12,25 +12,25 @@ use crate::core::math::RectF;
 #[derive(Debug, Clone)]
 pub struct PlotRouter {
     /// Repulsion strength from obstacles.
-    pub element_repulsion: f32,
+    pub element_repulsion:   f32,
     /// Repulsion strength between connector midpoints.
     pub connector_repulsion: f32,
     /// Number of relaxation iterations.
-    pub iterations: u32,
+    pub iterations:          u32,
     /// Minimum clearance from obstacles (pixels).
-    pub clearance: f32,
+    pub clearance:           f32,
     /// Points inserted per connection (resolution).
-    pub midpoint_spacing: f32,
+    pub midpoint_spacing:    f32,
 }
 
 impl Default for PlotRouter {
     fn default() -> Self {
         Self {
-            element_repulsion: 500.0,
+            element_repulsion:   500.0,
             connector_repulsion: 200.0,
-            iterations: 50,
-            clearance: 8.0,
-            midpoint_spacing: 40.0,
+            iterations:          50,
+            clearance:           8.0,
+            midpoint_spacing:    40.0,
         }
     }
 }
@@ -43,11 +43,7 @@ impl PlotRouter {
     ///
     /// Returns: one waypoint list per connection. Each list includes
     /// the start and end points plus computed intermediate waypoints.
-    pub fn route(
-        &self,
-        connections: &[((f32, f32), (f32, f32))],
-        obstacles: &[RectF],
-    ) -> Vec<Vec<(f32, f32)>> {
+    pub fn route(&self, connections: &[((f32, f32), (f32, f32))], obstacles: &[RectF]) -> Vec<Vec<(f32, f32)>> {
         // Initialize: insert midpoints along each connection
         let mut paths: Vec<Vec<(f32, f32)>> = connections
             .iter()
@@ -73,8 +69,7 @@ impl PlotRouter {
         for _ in 0..self.iterations {
             // Collect all movable points (exclude start/end of each path)
             // and compute forces
-            let mut forces: Vec<Vec<(f32, f32)>> =
-                paths.iter().map(|p| vec![(0.0, 0.0); p.len()]).collect();
+            let mut forces: Vec<Vec<(f32, f32)>> = paths.iter().map(|p| vec![(0.0, 0.0); p.len()]).collect();
 
             for (pi, path) in paths.iter().enumerate() {
                 for (qi, &(px, py)) in path.iter().enumerate() {
@@ -89,9 +84,7 @@ impl PlotRouter {
                     // Repulsion from obstacles
                     for obs in obstacles {
                         let cx = (obs.x + obs.width / 2.0).max(obs.x).min(obs.x + obs.width);
-                        let cy = (obs.y + obs.height / 2.0)
-                            .max(obs.y)
-                            .min(obs.y + obs.height);
+                        let cy = (obs.y + obs.height / 2.0).max(obs.y).min(obs.y + obs.height);
 
                         // Closest point on rect to our point
                         let near_x = px.clamp(obs.x, obs.x + obs.width);
@@ -106,10 +99,7 @@ impl PlotRouter {
                                 // Inside or on the rect — push away from center
                                 let to_center_x = px - cx;
                                 let to_center_y = py - cy;
-                                let tc_len = (to_center_x * to_center_x
-                                    + to_center_y * to_center_y)
-                                    .sqrt()
-                                    .max(1.0);
+                                let tc_len = (to_center_x * to_center_x + to_center_y * to_center_y).sqrt().max(1.0);
                                 fx += (to_center_x / tc_len) * strength;
                                 fy += (to_center_y / tc_len) * strength;
                             } else {

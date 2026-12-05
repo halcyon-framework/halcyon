@@ -1,11 +1,15 @@
-use std::collections::HashMap;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-use crate::core::animation::{Animation, AnimationSample, TransitionHandle};
-use crate::core::transition::TransitionLayer;
+use crate::core::{
+    animation::{Animation, AnimationSample, TransitionHandle},
+    transition::TransitionLayer,
+};
 
 use super::*;
 
@@ -17,35 +21,34 @@ pub(crate) fn next_value_id() -> Result<u64, PresentationFailure> {
         .map_err(|_| PresentationFailure::RefusedBudget)
 }
 
-pub(crate) type CurrentSources =
-    HashMap<PresentationSource, Result<Arc<CertifiedSource>, PresentationFailure>>;
+pub(crate) type CurrentSources = HashMap<PresentationSource, Result<Arc<CertifiedSource>, PresentationFailure>>;
 
 #[derive(Clone)]
 pub(crate) struct GroupPublication {
-    pub ticket: PresentationTicket,
-    pub request: PresentationRequest,
-    pub progress: f32,
-    pub first: bool,
-    pub historical: Vec<Arc<CertifiedSource>>,
-    pub occurrences: Vec<OccurrenceId>,
+    pub ticket:                PresentationTicket,
+    pub request:               PresentationRequest,
+    pub progress:              f32,
+    pub first:                 bool,
+    pub historical:            Vec<Arc<CertifiedSource>>,
+    pub occurrences:           Vec<OccurrenceId>,
     pub canonical_generations: Option<Vec<SourceGenerationId>>,
-    pub continuation: Option<Arc<PreparedGroup>>,
-    pub capture_origin_ms: u64,
-    pub policy_revision: u64,
+    pub continuation:          Option<Arc<PreparedGroup>>,
+    pub capture_origin_ms:     u64,
+    pub policy_revision:       u64,
 }
 
 struct GroupControl {
-    publication: GroupPublication,
-    handle: TransitionHandle,
-    last_progress: Option<u32>,
-    last_executed: Option<Arc<PreparedGroup>>,
+    publication:    GroupPublication,
+    handle:         TransitionHandle,
+    last_progress:  Option<u32>,
+    last_executed:  Option<Arc<PreparedGroup>>,
     last_execution: Option<PresentationExecution>,
 }
 
 #[derive(Clone)]
 pub(crate) struct GroupObservation {
-    pub ticket: PresentationTicket,
-    pub prepared: Result<Arc<PreparedGroup>, PresentationFailure>,
+    pub ticket:    PresentationTicket,
+    pub prepared:  Result<Arc<PreparedGroup>, PresentationFailure>,
     pub execution: Option<PresentationExecution>,
 }
 
@@ -56,20 +59,20 @@ pub(crate) struct PresentationExecution {
     #[allow(dead_code, reason = "Retained exact frame execution attribution")]
     pub surface: crate::compositor::SurfaceId,
     #[allow(dead_code, reason = "Retained exact frame execution attribution")]
-    pub epoch: crate::renderer::FrameEpoch,
+    pub epoch:   crate::renderer::FrameEpoch,
 }
 
 #[derive(Default)]
 pub(crate) struct PresentationCoordinator {
-    groups: Vec<GroupControl>,
+    groups:                 Vec<GroupControl>,
     configuration_revision: u64,
     /// At most one latest outcome per bounded group. Written as observation by
     /// App; consumed as control only at the following Update boundary.
-    observations: Vec<GroupObservation>,
+    observations:           Vec<GroupObservation>,
 }
 
 pub(crate) struct UpdatePublication {
-    pub groups: Vec<GroupPublication>,
+    pub groups:  Vec<GroupPublication>,
     pub changed: bool,
 }
 
@@ -78,32 +81,18 @@ pub(crate) struct UpdatePublication {
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct PresentationInspection {
-    pub ticket: PresentationTicket,
-    pub cause: u64,
-    pub policy_revision: u64,
-    pub progress: f32,
-    pub reserved: bool,
-    pub previous_canonical: Vec<(
-        PresentationSource,
-        SourceGenerationId,
-        crate::core::math::RectF,
-    )>,
-    pub current_canonical: Vec<(
-        PresentationSource,
-        SourceGenerationId,
-        crate::core::math::RectF,
-    )>,
-    pub occurrences: Vec<(
-        OccurrenceId,
-        SourceGenerationId,
-        SourceRole,
-        crate::core::math::Point,
-        Option<crate::core::math::RectF>,
-    )>,
-    pub charge: PresentationCharge,
-    pub execution: Option<PresentationExecution>,
+    pub ticket:                 PresentationTicket,
+    pub cause:                  u64,
+    pub policy_revision:        u64,
+    pub progress:               f32,
+    pub reserved:               bool,
+    pub previous_canonical:     Vec<(PresentationSource, SourceGenerationId, crate::core::math::RectF)>,
+    pub current_canonical:      Vec<(PresentationSource, SourceGenerationId, crate::core::math::RectF)>,
+    pub occurrences:            Vec<(OccurrenceId, SourceGenerationId, SourceRole, crate::core::math::Point, Option<crate::core::math::RectF>)>,
+    pub charge:                 PresentationCharge,
+    pub execution:              Option<PresentationExecution>,
     pub continuation_execution: Option<PresentationExecution>,
-    pub frame_failure: Option<PresentationFailure>,
+    pub frame_failure:          Option<PresentationFailure>,
 }
 
 impl PresentationCoordinator {
@@ -113,44 +102,31 @@ impl PresentationCoordinator {
             .iter()
             .map(|group| {
                 let publication = &group.publication;
-                let frame = self
-                    .observations
-                    .iter()
-                    .find(|value| value.ticket == publication.ticket);
-                let prepared = frame
-                    .and_then(|value| value.prepared.as_ref().ok())
-                    .or(group.last_executed.as_ref());
+                let frame = self.observations.iter().find(|value| value.ticket == publication.ticket);
+                let prepared = frame.and_then(|value| value.prepared.as_ref().ok()).or(group.last_executed.as_ref());
                 PresentationInspection {
-                    ticket: publication.ticket,
-                    cause: publication.request.cause,
-                    policy_revision: publication.policy_revision,
-                    progress: publication.progress,
-                    reserved: publication.first,
-                    previous_canonical: publication
+                    ticket:                 publication.ticket,
+                    cause:                  publication.request.cause,
+                    policy_revision:        publication.policy_revision,
+                    progress:               publication.progress,
+                    reserved:               publication.first,
+                    previous_canonical:     publication
                         .historical
                         .iter()
                         .map(|source| (source.address, source.generation, source.bounds))
                         .collect(),
-                    current_canonical: Vec::new(),
-                    occurrences: prepared.map_or_else(Vec::new, |value| {
+                    current_canonical:      Vec::new(),
+                    occurrences:            prepared.map_or_else(Vec::new, |value| {
                         value
                             .occurrences
                             .iter()
-                            .map(|value| {
-                                (
-                                    value.id,
-                                    value.source.generation,
-                                    value.role,
-                                    value.translation,
-                                    value.mask,
-                                )
-                            })
+                            .map(|value| (value.id, value.source.generation, value.role, value.translation, value.mask))
                             .collect()
                     }),
-                    charge: prepared.map_or_else(PresentationCharge::default, |value| value.charge),
-                    execution: frame.and_then(|value| value.execution),
+                    charge:                 prepared.map_or_else(PresentationCharge::default, |value| value.charge),
+                    execution:              frame.and_then(|value| value.execution),
                     continuation_execution: group.last_execution,
-                    frame_failure: frame.and_then(|value| value.prepared.as_ref().err().copied()),
+                    frame_failure:          frame.and_then(|value| value.prepared.as_ref().err().copied()),
                 }
             })
             .collect()
@@ -165,8 +141,8 @@ impl PresentationCoordinator {
             .observations
             .iter()
             .map(|observation| GroupObservation {
-                ticket: observation.ticket,
-                prepared: observation.prepared.clone(),
+                ticket:    observation.ticket,
+                prepared:  observation.prepared.clone(),
                 execution: Some(execution),
             })
             .collect();
@@ -191,7 +167,7 @@ impl PresentationCoordinator {
             for group in self.groups.drain(..) {
                 timeline.cancel_animation(group.handle);
                 inbox.record(PresentationReceipt {
-                    ticket: group.publication.ticket,
+                    ticket:  group.publication.ticket,
                     outcome: PresentationOutcome::Cancelled,
                 });
             }
@@ -201,11 +177,7 @@ impl PresentationCoordinator {
         }
 
         for observation in self.observations.drain(..) {
-            let Some(index) = self
-                .groups
-                .iter()
-                .position(|group| group.publication.ticket == observation.ticket)
-            else {
+            let Some(index) = self.groups.iter().position(|group| group.publication.ticket == observation.ticket) else {
                 continue;
             };
             let outcome = match &observation.prepared {
@@ -215,20 +187,17 @@ impl PresentationCoordinator {
                     } else {
                         let group = &mut self.groups[index];
                         group.publication.first = false;
-                        group.publication.canonical_generations =
-                            Some(prepared.canonical_generations.clone());
+                        group.publication.canonical_generations = Some(prepared.canonical_generations.clone());
                         group.last_executed = Some(prepared.clone());
                         group.last_execution = observation.execution;
                         inbox.record(PresentationReceipt {
-                            ticket: observation.ticket,
+                            ticket:  observation.ticket,
                             outcome: PresentationOutcome::Admitted,
                         });
                         None
                     }
                 }
-                Ok(_) => Some(PresentationOutcome::Refused(
-                    PresentationFailure::UnavailableResource,
-                )),
+                Ok(_) => Some(PresentationOutcome::Refused(PresentationFailure::UnavailableResource)),
                 Err(failure) => Some(PresentationOutcome::Refused(*failure)),
             };
             if let Some(outcome) = outcome {
@@ -247,25 +216,13 @@ impl PresentationCoordinator {
         while index < self.groups.len() {
             let publication = &self.groups[index].publication;
             let disabled = !policy.enabled || !policy.allow_nonessential_motion;
-            let expired = now_ms.saturating_sub(publication.capture_origin_ms)
-                > policy.limits.max_historical_age_ms;
-            if disabled
-                || expired
-                || !interaction_permits_motion
-                || publication
-                    .historical
-                    .iter()
-                    .any(|source| !valid_owner(source.address))
-            {
+            let expired = now_ms.saturating_sub(publication.capture_origin_ms) > policy.limits.max_historical_age_ms;
+            if disabled || expired || !interaction_permits_motion || publication.historical.iter().any(|source| !valid_owner(source.address)) {
                 let group = self.groups.remove(index);
                 timeline.cancel_animation(group.handle);
                 inbox.record(PresentationReceipt {
-                    ticket: group.publication.ticket,
-                    outcome: if disabled {
-                        PresentationOutcome::Disabled
-                    } else {
-                        PresentationOutcome::SettledCanonical
-                    },
+                    ticket:  group.publication.ticket,
+                    outcome: if disabled { PresentationOutcome::Disabled } else { PresentationOutcome::SettledCanonical },
                 });
                 changed = true;
             } else {
@@ -277,16 +234,12 @@ impl PresentationCoordinator {
         for (ticket, request) in requests {
             let replaced = request
                 .replaces
-                .and_then(|id| {
-                    self.groups
-                        .iter()
-                        .position(|group| group.publication.ticket.group == id)
-                })
+                .and_then(|id| self.groups.iter().position(|group| group.publication.ticket.group == id))
                 .map(|index| self.groups.remove(index));
             if let Some(previous) = &replaced {
                 timeline.cancel_animation(previous.handle);
                 inbox.record(PresentationReceipt {
-                    ticket: previous.publication.ticket,
+                    ticket:  previous.publication.ticket,
                     outcome: PresentationOutcome::Cancelled,
                 });
                 changed = true;
@@ -294,10 +247,10 @@ impl PresentationCoordinator {
             let result = (|| {
                 if request.replaces.is_some()
                     && replaced.is_none()
-                    && !inbox.receipts.iter().any(|receipt| {
-                        Some(receipt.ticket.group) == request.replaces
-                            && receipt.outcome == PresentationOutcome::Completed
-                    })
+                    && !inbox
+                        .receipts
+                        .iter()
+                        .any(|receipt| Some(receipt.ticket.group) == request.replaces && receipt.outcome == PresentationOutcome::Completed)
                 {
                     return Err(PresentationFailure::RefusedOwnership);
                 }
@@ -320,18 +273,10 @@ impl PresentationCoordinator {
                         if !valid_owner(*address) {
                             return Err(PresentationFailure::RefusedSource);
                         }
-                        sources
-                            .get(address)
-                            .ok_or(PresentationFailure::RefusedSource)?
-                            .clone()
+                        sources.get(address).ok_or(PresentationFailure::RefusedSource)?.clone()
                     })
                     .collect::<Result<_, _>>()?;
-                if historical
-                    .iter()
-                    .map(|source| source.members.len())
-                    .sum::<usize>()
-                    > policy.limits.source_widgets
-                {
+                if historical.iter().map(|source| source.members.len()).sum::<usize>() > policy.limits.source_widgets {
                     return Err(PresentationFailure::RefusedBudget);
                 }
                 for (index, source) in historical.iter().enumerate() {
@@ -343,27 +288,23 @@ impl PresentationCoordinator {
                     }
                 }
                 for group in &self.groups {
-                    if group.publication.historical.iter().any(|old| {
-                        historical
-                            .iter()
-                            .any(|new| old.members.iter().any(|owner| new.members.contains(owner)))
-                    }) {
+                    if group
+                        .publication
+                        .historical
+                        .iter()
+                        .any(|old| historical.iter().any(|new| old.members.iter().any(|owner| new.members.contains(owner))))
+                    {
                         return Err(PresentationFailure::RefusedOwnership);
                     }
                 }
                 if self.groups.len() >= policy.limits.groups {
                     return Err(PresentationFailure::RefusedBudget);
                 }
-                let continuation = replaced
-                    .as_ref()
-                    .and_then(|group| group.last_executed.clone());
+                let continuation = replaced.as_ref().and_then(|group| group.last_executed.clone());
                 if replaced.is_some() && continuation.is_none() {
                     return Err(PresentationFailure::RefusedSource);
                 }
-                let occurrences = (0..historical
-                    .len()
-                    .checked_add(1)
-                    .ok_or(PresentationFailure::RefusedBudget)?)
+                let occurrences = (0..historical.len().checked_add(1).ok_or(PresentationFailure::RefusedBudget)?)
                     .map(|_| next_value_id().map(OccurrenceId::new))
                     .collect::<Result<Vec<_>, _>>()?;
                 if occurrences.len() > policy.limits.occurrences {
@@ -371,16 +312,9 @@ impl PresentationCoordinator {
                 }
                 let handle = timeline
                     .animation_context()
-                    .start(Animation::new(
-                        0.0f32,
-                        1.0f32,
-                        request.duration_secs,
-                        request.easing,
-                    ))
+                    .start(Animation::new(0.0f32, 1.0f32, request.duration_secs, request.easing))
                     .map_err(|_| PresentationFailure::RefusedBudget)?;
-                let capture_origin_ms = replaced
-                    .as_ref()
-                    .map_or(now_ms, |group| group.publication.capture_origin_ms);
+                let capture_origin_ms = replaced.as_ref().map_or(now_ms, |group| group.publication.capture_origin_ms);
                 self.groups.push(GroupControl {
                     publication: GroupPublication {
                         ticket,
@@ -424,16 +358,13 @@ impl PresentationCoordinator {
                     let group = self.groups.remove(index);
                     timeline.cancel_animation(group.handle);
                     inbox.record(PresentationReceipt {
-                        ticket: group.publication.ticket,
+                        ticket:  group.publication.ticket,
                         outcome: PresentationOutcome::Cancelled,
                     });
                     changed = true;
                 }
             }
         }
-        UpdatePublication {
-            groups: publications,
-            changed,
-        }
+        UpdatePublication { groups: publications, changed }
     }
 }

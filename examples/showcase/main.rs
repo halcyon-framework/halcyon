@@ -4,47 +4,50 @@
 
 #![allow(unused_imports)]
 
-use halcyon::core::app::{
-    App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext,
-    ScreenFrameContext,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        event::{FusedInputEvent, WindowId},
+        layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
+        math::{RectF, Size},
+        paint::Color,
+        scroll_container::HorizontalScrollLink,
+        signal_bus::{SignalPayload, SignalSource},
+        theme::Theme,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetHandle},
+    },
+    model::{
+        breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
+        form_binder::FormBinder,
+        tab_bar::{TabBarSink, tab_bar_sink},
+    },
+    prelude::*,
+    runtime::actions::{ActionClaim, ActionDefinition, ActionFacts, ActionMark, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject},
+    utils::id::WidgetInternalId,
+    widgets::{
+        breadcrumbs::{Breadcrumbs, CrumbId},
+        divider::Divider,
+        gauge::Gauge,
+        list_view::ListView,
+        panel::Panel,
+        switch::{LabelSide, Switch},
+        tab_bar::{TabBar, TabId},
+        tabular_view::{
+            Column,
+            column::ColumnId,
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            row::RowId,
+        },
+    },
 };
-use halcyon::core::event::{FusedInputEvent, WindowId};
-use halcyon::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::Color;
-use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::signal_bus::{SignalPayload, SignalSource};
-use halcyon::core::appearance::ButtonMaterialPolicy;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetHandle};
-use halcyon::widgets::gauge::Gauge;
-use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
-use halcyon::model::form_binder::FormBinder;
-use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
-use halcyon::prelude::*;
-use halcyon::runtime::actions::{
-    ActionClaim, ActionDefinition, ActionFacts, ActionMark, ActionOutcome, ActionRefusal,
-    ActionRequest, ActionSubject,
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    rc::Rc,
+    sync::{Arc, Mutex},
 };
-use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-use halcyon::widgets::divider::Divider;
-use halcyon::widgets::list_view::ListView;
-use halcyon::widgets::panel::Panel;
-use halcyon::widgets::switch::{LabelSide, Switch};
-use halcyon::widgets::tab_bar::{TabBar, TabId};
-use halcyon::widgets::tabular_view::Column;
-use halcyon::widgets::tabular_view::column::ColumnId;
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
-};
-use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::Cell;
-use std::collections::VecDeque;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use web_time::{Duration, Instant};
 
 mod menu;
@@ -193,11 +196,11 @@ impl Section {
 // ─── Random target generator ─────────────────────────────
 
 struct JumpGenerator {
-    value: f64,
-    min: f64,
-    max: f64,
-    seed: u64,
-    interval: Duration,
+    value:     f64,
+    min:       f64,
+    max:       f64,
+    seed:      u64,
+    interval:  Duration,
     last_jump: Instant,
 }
 
@@ -217,10 +220,7 @@ impl JumpGenerator {
         let now = Instant::now();
         if now.duration_since(self.last_jump) >= self.interval {
             self.last_jump = now;
-            self.seed = self
-                .seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let rand_norm = ((self.seed >> 32) as f64) / (u32::MAX as f64);
             self.value = self.min + rand_norm * (self.max - self.min);
             Some(self.value)
@@ -235,7 +235,7 @@ impl JumpGenerator {
 struct SpringDamper {
     position: f64,
     velocity: f64,
-    target: f64,
+    target:   f64,
 }
 
 impl SpringDamper {
@@ -243,7 +243,7 @@ impl SpringDamper {
         Self {
             position: initial,
             velocity: 0.0,
-            target: initial,
+            target:   initial,
         }
     }
 
@@ -281,30 +281,19 @@ impl SpringDamper {
 // ─── Metric ──────────────────────────────────────────────
 
 struct Metric {
-    jump: JumpGenerator,
-    spring: SpringDamper,
-    value: f64,
+    jump:    JumpGenerator,
+    spring:  SpringDamper,
+    value:   f64,
     history: Option<VecDeque<f64>>,
 }
 
 impl Metric {
-    fn new(
-        initial: f64,
-        min: f64,
-        max: f64,
-        seed: u64,
-        interval_ms: u64,
-        keep_history: bool,
-    ) -> Self {
+    fn new(initial: f64, min: f64, max: f64, seed: u64, interval_ms: u64, keep_history: bool) -> Self {
         Self {
-            jump: JumpGenerator::new(initial, min, max, seed, interval_ms),
-            spring: SpringDamper::new(initial),
-            value: initial,
-            history: if keep_history {
-                Some(VecDeque::with_capacity(360))
-            } else {
-                None
-            },
+            jump:    JumpGenerator::new(initial, min, max, seed, interval_ms),
+            spring:  SpringDamper::new(initial),
+            value:   initial,
+            history: if keep_history { Some(VecDeque::with_capacity(360)) } else { None },
         }
     }
 
@@ -327,7 +316,7 @@ impl Metric {
 struct DataEngine {
     // Fake demo metrics for radial gauges
     alpha: Metric,
-    beta: Metric,
+    beta:  Metric,
     gamma: Metric,
     delta: Metric,
     omega: Metric,
@@ -348,13 +337,13 @@ impl DataEngine {
         let now = Instant::now();
 
         Self {
-            alpha: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
-            beta: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
-            gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
-            delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
-            omega: Metric::new(0.0, -100.0, 100.0, 0xFACE_CAFE, 120, true),
-            spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
-            spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
+            alpha:      Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
+            beta:       Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
+            gamma:      Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
+            delta:      Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
+            omega:      Metric::new(0.0, -100.0, 100.0, 0xFACE_CAFE, 120, true),
+            spark_a:    Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
+            spark_b:    Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             start_time: now,
             last_frame: now,
         }
@@ -393,9 +382,9 @@ impl DataEngine {
 
 #[derive(Clone, Copy, Default)]
 struct ProcSample {
-    cpu: f32,
+    cpu:    f32,
     mem_mb: f64,
-    ready: bool,
+    ready:  bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -407,18 +396,10 @@ fn spawn_proc_sampler(shared: Arc<Mutex<ProcSample>>) {
         let mut sys = System::new();
         // First sample establishes the CPU baseline; the value is only
         // meaningful after a second sample one interval later.
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing().with_cpu().with_memory());
         loop {
             std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
-            sys.refresh_processes_specifics(
-                ProcessesToUpdate::Some(&[pid]),
-                true,
-                ProcessRefreshKind::nothing().with_cpu().with_memory(),
-            );
+            sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing().with_cpu().with_memory());
             if let Some(proc_) = sys.process(pid) {
                 let cpu = proc_.cpu_usage();
                 let mem_mb = proc_.memory() as f64 / (1024.0 * 1024.0);
@@ -456,9 +437,7 @@ struct LiveStat {
 
 impl LiveStat {
     fn new(text: impl Into<String>) -> Self {
-        Self {
-            inner: Label::new(text),
-        }
+        Self { inner: Label::new(text) }
     }
 
     fn set_text(&mut self, text: impl Into<String>) -> bool {
@@ -482,12 +461,7 @@ impl WidgetDowncast for LiveStat {
 }
 
 impl Widget for LiveStat {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         self.inner.layout(cx, constraints, children)
     }
 
@@ -541,29 +515,16 @@ enum ShowcaseComposition {
 
 impl ShowcaseComposition {
     fn admits(self, section: Section) -> bool {
-        if cfg!(target_arch = "wasm32")
-            && matches!(
-                section,
-                Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::OrderBook
-            )
-        {
+        if cfg!(target_arch = "wasm32") && matches!(section, Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::OrderBook) {
             return false;
         }
-        self != Self::Hosted
-            || !matches!(
-                section,
-                Section::Plot
-                    | Section::PlotQuad
-                    | Section::PlotDashboard
-                    | Section::OrderBook
-                    | Section::Viewport3D
-            )
+        self != Self::Hosted || !matches!(section, Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::OrderBook | Section::Viewport3D)
     }
 }
 
 /// Reports the fixed section's horizontal overflow to its ScrollArea.
 struct HostedSectionExtent {
-    id: WidgetInternalId,
+    id:        WidgetInternalId,
     min_width: f32,
 }
 
@@ -578,12 +539,7 @@ impl WidgetDowncast for HostedSectionExtent {
 }
 
 impl Widget for HostedSectionExtent {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let viewport = Size::new(constraints.max_width, constraints.max_height);
         let width = viewport.width.max(self.min_width);
         let height = viewport.height;
@@ -609,87 +565,84 @@ impl Widget for HostedSectionExtent {
 }
 
 pub(crate) struct ShowcaseScreen {
-    composition: ShowcaseComposition,
-    placeholder: Label,
-    current_section: Section,
-    active_temporal_demo: Option<ActiveTemporalDemo>,
-    tab_sink: TabBarSink,
-    breadcrumb_sink: BreadcrumbsSink,
+    composition:                    ShowcaseComposition,
+    placeholder:                    Label,
+    current_section:                Section,
+    active_temporal_demo:           Option<ActiveTemporalDemo>,
+    tab_sink:                       TabBarSink,
+    breadcrumb_sink:                BreadcrumbsSink,
     /// Form bindings — currently the header theme toggle's "dark_mode" key.
-    binder: FormBinder,
-    engine: DataEngine,
-    update_count: u64,
-    last_update_rate_sample: Instant,
-    updates_per_second: f64,
-    needs_rebuild: bool,
+    binder:                         FormBinder,
+    engine:                         DataEngine,
+    update_count:                   u64,
+    last_update_rate_sample:        Instant,
+    updates_per_second:             f64,
+    needs_rebuild:                  bool,
     /// Retained TabBar node + its last-known horizontal scroll, persisted across
     /// the rebuild a tab selection triggers (the strip is recreated each build()).
-    tab_bar_id: Option<NodeId>,
-    tab_scroll_x: f32,
+    tab_bar_id:                     Option<NodeId>,
+    tab_scroll_x:                   f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
-    fmt_val: Arc<dyn Fn(f64) -> String>,
+    fmt_val:                        Arc<dyn Fn(f64) -> String>,
     // Retained concrete Gauge mounts; other dashboard paths keep their IDs.
-    gauge_ids: Vec<WidgetHandle<Gauge>>,
-    core_ids: Vec<NodeId>,
-    sparkline_ids: Vec<NodeId>,
-    spark_value_label_ids: Vec<NodeId>,
-    progress_ids: Vec<NodeId>,
-    live_data_frame: u64,
-    live_data_session_grid_id: Option<NodeId>,
-    live_data_readout_table_id: Option<NodeId>,
-    live_data_probe_grid_id: Option<NodeId>,
-    live_data_list_id: Option<NodeId>,
-    live_data_body_id: Option<NodeId>,
-    live_data_tree_id: Option<NodeId>,
-    live_data_tree_body_id: Option<NodeId>,
-    live_data_tree_revision: Rc<Cell<u64>>,
-    update_rate_label_id: Option<NodeId>,
-    uptime_label_id: Option<NodeId>,
-    proc_label_id: Option<NodeId>,
+    gauge_ids:                      Vec<WidgetHandle<Gauge>>,
+    core_ids:                       Vec<NodeId>,
+    sparkline_ids:                  Vec<NodeId>,
+    spark_value_label_ids:          Vec<NodeId>,
+    progress_ids:                   Vec<NodeId>,
+    live_data_frame:                u64,
+    live_data_session_grid_id:      Option<NodeId>,
+    live_data_readout_table_id:     Option<NodeId>,
+    live_data_probe_grid_id:        Option<NodeId>,
+    live_data_list_id:              Option<NodeId>,
+    live_data_body_id:              Option<NodeId>,
+    live_data_tree_id:              Option<NodeId>,
+    live_data_tree_body_id:         Option<NodeId>,
+    live_data_tree_revision:        Rc<Cell<u64>>,
+    update_rate_label_id:           Option<NodeId>,
+    uptime_label_id:                Option<NodeId>,
+    proc_label_id:                  Option<NodeId>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
     /// read during `Screen::update` by `refresh_proc_label`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
-    proc_metrics: Option<Arc<Mutex<ProcSample>>>,
+    proc_metrics:                   Option<Arc<Mutex<ProcSample>>>,
     // Console tab streaming state (SPEC-HAL-305). `console_id` is the live
     // Console node while the Console tab is mounted; the rest drive the line
     // generator (see tab_console.rs).
-    console_id: Option<NodeId>,
-    console_seed: u64,
-    console_start: Instant,
-    console_next_gen: Instant,
-    console_burst_remaining: u32,
-    overlay_context_menu: Option<(
-        halcyon::model::context_menu::ContextMenuHandle,
-        halcyon::model::context_menu::SelectionSink,
-    )>,
-    overlay_status_grid_id: Option<NodeId>,
-    overlay_toast_manager: Option<Rc<std::cell::RefCell<halcyon::model::toast::ToastManager>>>,
-    push_toast_enabled: bool,
-    overlay_menu_button_id: Option<NodeId>,
-    overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
-    overlay_dialog_strict: bool,
-    overlay_status: String,
-    overlay_child_window_id: Option<WindowId>,
-    overlay_child_value: String,
+    console_id:                     Option<NodeId>,
+    console_seed:                   u64,
+    console_start:                  Instant,
+    console_next_gen:               Instant,
+    console_burst_remaining:        u32,
+    overlay_context_menu:           Option<(halcyon::model::context_menu::ContextMenuHandle, halcyon::model::context_menu::SelectionSink)>,
+    overlay_status_grid_id:         Option<NodeId>,
+    overlay_toast_manager:          Option<Rc<std::cell::RefCell<halcyon::model::toast::ToastManager>>>,
+    push_toast_enabled:             bool,
+    overlay_menu_button_id:         Option<NodeId>,
+    overlay_dialog_handle:          Option<halcyon::model::dialog::DialogHandle>,
+    overlay_dialog_strict:          bool,
+    overlay_status:                 String,
+    overlay_child_window_id:        Option<WindowId>,
+    overlay_child_value:            String,
     #[cfg(not(target_arch = "wasm32"))]
-    plot_render_pool: Option<Arc<halcyon::plot::PlotRenderPool>>,
+    plot_render_pool:               Option<Arc<halcyon::plot::PlotRenderPool>>,
     #[cfg(not(target_arch = "wasm32"))]
-    _plot_data_tx: Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
+    _plot_data_tx:                  Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
     #[cfg(not(target_arch = "wasm32"))]
-    _plot_ticker_handle: Option<std::thread::JoinHandle<()>>,
-    viewport_3d_id: Option<NodeId>,
-    viewport_3d_fly_control_id: Option<NodeId>,
-    viewport_3d_target_label_id: Option<NodeId>,
-    viewport_3d_revision_label_id: Option<NodeId>,
+    _plot_ticker_handle:            Option<std::thread::JoinHandle<()>>,
+    viewport_3d_id:                 Option<NodeId>,
+    viewport_3d_fly_control_id:     Option<NodeId>,
+    viewport_3d_target_label_id:    Option<NodeId>,
+    viewport_3d_revision_label_id:  Option<NodeId>,
     viewport_3d_lifecycle_label_id: Option<NodeId>,
     #[cfg(feature = "render-audit")]
-    viewport_3d_cadence_label_ids: [Option<NodeId>; 3],
-    viewport_3d_last_diagnostics: Option<Instant>,
-    viewport_3d_fly: bool,
-    viewport_3d_orthographic: bool,
-    viewport_3d_msaa_4x: bool,
-    viewport_3d_double_sided: bool,
-    viewport_3d_transform_target: Option<u32>,
+    viewport_3d_cadence_label_ids:  [Option<NodeId>; 3],
+    viewport_3d_last_diagnostics:   Option<Instant>,
+    viewport_3d_fly:                bool,
+    viewport_3d_orthographic:       bool,
+    viewport_3d_msaa_4x:            bool,
+    viewport_3d_double_sided:       bool,
+    viewport_3d_transform_target:   Option<u32>,
 }
 
 impl ShowcaseScreen {
@@ -788,9 +741,7 @@ impl ShowcaseScreen {
 
 impl ShowcaseScreen {
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        use halcyon::widgets::gauge::Gauge;
-        use halcyon::widgets::linear_gauge::LinearGauge;
-        use halcyon::widgets::sparkline::Sparkline;
+        use halcyon::widgets::{gauge::Gauge, linear_gauge::LinearGauge, sparkline::Sparkline};
 
         // Update main gauges
         let gauge_metrics = [
@@ -804,7 +755,8 @@ impl ShowcaseScreen {
             tree.update_widget(handle, |gauge, effects| {
                 gauge.set_value(metric.value);
                 effects.invalidate_paint();
-            }).expect("current System Gauge mount");
+            })
+            .expect("current System Gauge mount");
         }
 
         // Update core gauges
@@ -867,11 +819,7 @@ impl ShowcaseScreen {
             &self.engine.spark_a,
             &self.engine.spark_b,
         ];
-        for (&node_id, metric) in self
-            .spark_value_label_ids
-            .iter()
-            .zip(spark_label_metrics.iter())
-        {
+        for (&node_id, metric) in self.spark_value_label_ids.iter().zip(spark_label_metrics.iter()) {
             let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!("{:.1}", metric.value));
@@ -886,17 +834,10 @@ impl ShowcaseScreen {
         }
 
         // Update progress bars
-        let pb_values = [
-            (self.engine.beta.value / 100.0) as f32,
-            (self.engine.omega.value / 100.0) as f32,
-        ];
+        let pb_values = [(self.engine.beta.value / 100.0) as f32, (self.engine.omega.value / 100.0) as f32];
         for (&node_id, &val) in self.progress_ids.iter().zip(pb_values.iter()) {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(pb) = node
-                    .widget_mut()
-                    .as_any_mut()
-                    .downcast_mut::<halcyon::widgets::progress_bar::ProgressBar>()
-                {
+                if let Some(pb) = node.widget_mut().as_any_mut().downcast_mut::<halcyon::widgets::progress_bar::ProgressBar>() {
                     pb.set_value(val);
                 }
                 true
@@ -936,12 +877,7 @@ impl ShowcaseScreen {
 
         if let Some(node_id) = self.uptime_label_id {
             let uptime = self.engine.uptime();
-            let text = format!(
-                "uptime: {:02}:{:02}:{:02}",
-                uptime.as_secs() / 3600,
-                (uptime.as_secs() % 3600) / 60,
-                uptime.as_secs() % 60,
-            );
+            let text = format!("uptime: {:02}:{:02}:{:02}", uptime.as_secs() / 3600, (uptime.as_secs() % 3600) / 60, uptime.as_secs() % 60,);
             let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
                     if label.text == text {
@@ -1024,24 +960,11 @@ impl ShowcaseScreen {
         // is therefore theme-reactive, so a theme switch re-themes via repaint
         // with no rebuild.
         let panel_node = cx.tree.add_child(parent, Box::new(Label::new("")), None, 0);
-        let inset = if self.composition == ShowcaseComposition::Dedicated {
-            cx.app.theme.radii.l.max(2.0)
-        } else {
-            0.0
-        };
-        let outer = cx.tree.add_child(
-            panel_node,
-            Box::new(Flex::column().with_padding(EdgeInsets::all(inset))),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            panel_node,
-            Panel::new(outer)
-                .with_padding(0.0)
-                .with_border(Color::TRANSPARENT, 0.0)
-        );
+        let inset = if self.composition == ShowcaseComposition::Dedicated { cx.app.theme.radii.l.max(2.0) } else { 0.0 };
+        let outer = cx
+            .tree
+            .add_child(panel_node, Box::new(Flex::column().with_padding(EdgeInsets::all(inset))), None, 0);
+        halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0).with_border(Color::TRANSPARENT, 0.0));
 
         // slot 1: header row — breadcrumbs, tab hint, and theme toggle
         let mut header = Flex::row()
@@ -1055,39 +978,27 @@ impl ShowcaseScreen {
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
         breadcrumbs.set_crumbs(&[
             (CrumbId(0), "Halcyon Showcase", true),
-            (
-                CrumbId(self.current_section as u32 + 1),
-                self.current_section.label(),
-                true,
-            ),
+            (CrumbId(self.current_section as u32 + 1), self.current_section.label(), true),
         ]);
         breadcrumbs.set_current_crumb(Some(CrumbId(self.current_section as u32 + 1)));
-        cx.tree
-            .add_child(header_row, Box::new(breadcrumbs), None, 0);
+        cx.tree.add_child(header_row, Box::new(breadcrumbs), None, 0);
 
         // Use the spacer's slot without reserving the caption's full width.
-        let tab_hint = cx.tree.add_child(
-            header_row,
-            Box::new(Label::new("Scroll over the tabs to see more.").with_size(11.0)),
-            None,
-            1,
-        );
+        let tab_hint = cx
+            .tree
+            .add_child(header_row, Box::new(Label::new("Scroll over the tabs to see more.").with_size(11.0)), None, 1);
         cx.tree.set_flex(tab_hint, FlexParams::new(1.0, 1.0, 1.0));
 
         // Theme toggle, top-right: the Switch owns its "Dark" label on the leading
         // (left) side (SPEC-HAL-208A), so clicking the label toggles. The Switch
         // writes "dark_mode"; applied to the live theme in flush_pending_actions.
         // Reflects the current theme on (re)build.
-        let mut theme_switch = Switch::on(cx.app.theme.is_dark())
-            .with_label("Dark")
-            .with_label_side(LabelSide::Leading);
+        let mut theme_switch = Switch::on(cx.app.theme.is_dark()).with_label("Dark").with_label_side(LabelSide::Leading);
         theme_switch.set_binding("dark_mode", theme_writer);
-        cx.tree
-            .add_child(header_row, Box::new(theme_switch), None, 2);
+        cx.tree.add_child(header_row, Box::new(theme_switch), None, 2);
 
         // slot 2: spacer
-        cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(2.0)), None, 2);
+        cx.tree.add_child(outer, Box::new(FixedSpacer::vertical(2.0)), None, 2);
 
         // slot 3: tab bar
         let mut tab_bar = TabBar::new(self.tab_sink.clone());
@@ -1105,12 +1016,10 @@ impl ShowcaseScreen {
         self.tab_bar_id = Some(tab_bar_node);
 
         // slot 4: divider
-        cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 4);
+        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 4);
 
         // slot 5: spacer
-        cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 5);
+        cx.tree.add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 5);
 
         // slot 6: content area — always fills available space
         let mut content_node = cx.tree.add_child(outer, Box::new(Flex::column()), None, 6);
@@ -1125,11 +1034,7 @@ impl ShowcaseScreen {
             if let Some(min_width) = min_width {
                 let scroll = cx.tree.add_child(
                     content_node,
-                    Box::new(
-                        ScrollArea::new_unwired()
-                            .enable_vertical_scrollbar(false)
-                            .enable_horizontal_scrollbar(true),
-                    ),
+                    Box::new(ScrollArea::new_unwired().enable_vertical_scrollbar(false).enable_horizontal_scrollbar(true)),
                     None,
                     0,
                 );
@@ -1195,17 +1100,11 @@ impl ShowcaseScreen {
         }
 
         // slot 7: divider
-        cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 7);
+        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 7);
 
         // slot 8: status bar row
         let uptime = self.engine.uptime();
-        let uptime_str = format!(
-            "uptime: {:02}:{:02}:{:02}",
-            uptime.as_secs() / 3600,
-            (uptime.as_secs() % 3600) / 60,
-            uptime.as_secs() % 60,
-        );
+        let uptime_str = format!("uptime: {:02}:{:02}:{:02}", uptime.as_secs() / 3600, (uptime.as_secs() % 3600) / 60, uptime.as_secs() % 60,);
         let update_rate = format!("{:.0} screen updates/s", self.updates_per_second);
 
         let mut status = Flex::row()
@@ -1219,19 +1118,14 @@ impl ShowcaseScreen {
         // Bar height = text line-height + symmetric vertical padding → a compact bar
         // with vertically-centered content. (Label paints at the TOP of its box, so
         // equal top/bottom padding is what actually centers the text.)
-        let status_spacer = cx
-            .tree
-            .add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
+        let status_spacer = cx.tree.add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
         let (update_rate_id, update_rate_slot) = {
             #[cfg(target_arch = "wasm32")]
             {
-                let host = cx.tree.add_child(
-                    status_row,
-                    Box::new(tip::Tip::new("Safari may prefer 60fps. See README.")),
-                    None,
-                    1,
-                );
+                let host = cx
+                    .tree
+                    .add_child(status_row, Box::new(tip::Tip::new("Safari may prefer 60fps. See README.")), None, 1);
                 let label = cx.tree.add_child(host, Box::new(Label::new(&update_rate)), None, 0);
                 (label, host)
             }
@@ -1246,28 +1140,19 @@ impl ShowcaseScreen {
         // reflows/slides and never clips. Widths are generous for worst-case text
         // at the 13px UI font.
         cx.tree.set_flex(update_rate_slot, FlexParams::fixed(136.0));
-        cx.tree
-            .add_child(status_row, Box::new(Divider::vertical()), None, 2);
-        let uptime_id = cx
-            .tree
-            .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
+        cx.tree.add_child(status_row, Box::new(Divider::vertical()), None, 2);
+        let uptime_id = cx.tree.add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
         self.uptime_label_id = Some(uptime_id);
         cx.tree.set_flex(uptime_id, FlexParams::fixed(144.0));
-        cx.tree
-            .add_child(status_row, Box::new(Divider::vertical()), None, 4);
-        let gpu_id = cx
-            .tree
-            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
+        cx.tree.add_child(status_row, Box::new(Divider::vertical()), None, 4);
+        let gpu_id = cx.tree.add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
         cx.tree.set_flex(gpu_id, FlexParams::fixed(96.0));
-        cx.tree
-            .add_child(status_row, Box::new(Divider::vertical()), None, 6);
-        let proc_text = self.proc_metrics.as_deref().map_or_else(
-            || "Process metrics unavailable".to_string(),
-            proc_status_text,
-        );
-        let proc_id =
-            cx.tree
-                .add_child(status_row, Box::new(LiveStat::new(&proc_text)), None, 7);
+        cx.tree.add_child(status_row, Box::new(Divider::vertical()), None, 6);
+        let proc_text = self
+            .proc_metrics
+            .as_deref()
+            .map_or_else(|| "Process metrics unavailable".to_string(), proc_status_text);
+        let proc_id = cx.tree.add_child(status_row, Box::new(LiveStat::new(&proc_text)), None, 7);
         self.proc_label_id = Some(proc_id);
         cx.tree.set_flex(proc_id, FlexParams::fixed(216.0));
 
@@ -1277,28 +1162,16 @@ impl ShowcaseScreen {
 
 impl Screen for ShowcaseScreen {
     fn action_definitions(&self) -> &[ActionDefinition] {
-        if self.composition == ShowcaseComposition::Standalone {
-            menu::TOAST_ACTIONS
-        } else {
-            &[]
-        }
+        if self.composition == ShowcaseComposition::Standalone { menu::TOAST_ACTIONS } else { &[] }
     }
 
-    fn evaluate_action(
-        &self,
-        request: &ActionRequest,
-        subject: Option<&ActionSubject>,
-    ) -> ActionClaim {
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
         if self.composition != ShowcaseComposition::Standalone {
             return ActionClaim::Absent;
         }
         let subject_value = ActionSubject::unit();
         let facts = if menu::PUSH_TOAST.arguments(request).is_some() {
-            if self.push_toast_enabled {
-                ActionFacts::enabled()
-            } else {
-                ActionFacts::disabled(None)
-            }
+            if self.push_toast_enabled { ActionFacts::enabled() } else { ActionFacts::disabled(None) }
         } else if menu::TOGGLE_TOAST_ENABLED.arguments(request).is_some() {
             let (mark, label) = if self.push_toast_enabled {
                 (ActionMark::On, "Disable \"Push Toast\"")
@@ -1317,12 +1190,7 @@ impl Screen for ShowcaseScreen {
         ActionClaim::present(subject_value, facts)
     }
 
-    fn execute_action(
-        &mut self,
-        cx: &mut ScreenContext<'_>,
-        request: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionOutcome {
+    fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         use halcyon::runtime::actions::ActionAvailability;
 
         match self.evaluate_action(request, Some(subject)) {
@@ -1357,11 +1225,7 @@ impl Screen for ShowcaseScreen {
         false
     }
 
-    fn handle_signal(
-        &mut self,
-        signal: &halcyon::core::signal_bus::SignalEnvelope,
-        cx: &mut ScreenContext<'_>,
-    ) -> bool {
+    fn handle_signal(&mut self, signal: &halcyon::core::signal_bus::SignalEnvelope, cx: &mut ScreenContext<'_>) -> bool {
         if self.composition != ShowcaseComposition::Standalone {
             return false;
         }
@@ -1376,8 +1240,7 @@ impl Screen for ShowcaseScreen {
                     self.overlay_child_window_id = None;
                     if let Some(value) = value {
                         self.overlay_child_value = value.clone();
-                        self.overlay_status =
-                            format!("Child {:?} confirmed: {}", id, self.overlay_child_value);
+                        self.overlay_status = format!("Child {:?} confirmed: {}", id, self.overlay_child_value);
                     } else {
                         self.overlay_status = format!("Child {:?} confirmed", id);
                     }
@@ -1411,11 +1274,7 @@ impl Screen for ShowcaseScreen {
         false
     }
 
-    fn paint_child_window_scene(
-        &self,
-        window: &ChildWindowSceneState,
-        cx: &mut ChildWindowPaintContext<'_>,
-    ) -> bool {
+    fn paint_child_window_scene(&self, window: &ChildWindowSceneState, cx: &mut ChildWindowPaintContext<'_>) -> bool {
         self.paint_overlay_child_window_scene(window, cx)
     }
 
@@ -1471,8 +1330,7 @@ impl Screen for ShowcaseScreen {
                 b.bool("viewport_3d_orthographic").sync(&mut orthographic);
                 b.bool("viewport_3d_msaa_4x").sync(&mut msaa_4x);
                 b.bool("viewport_3d_double_sided").sync(&mut double_sided);
-                b.selection("viewport_3d_transform_target")
-                    .sync(&mut transform_target);
+                b.selection("viewport_3d_transform_target").sync(&mut transform_target);
             });
             self.viewport_3d_fly = fly;
             self.viewport_3d_orthographic = orthographic;
@@ -1496,8 +1354,7 @@ impl Screen for ShowcaseScreen {
             _ => {}
         }
         self.engine.tick();
-        if !self.gauge_ids.is_empty() || !self.core_ids.is_empty() || !self.sparkline_ids.is_empty()
-        {
+        if !self.gauge_ids.is_empty() || !self.core_ids.is_empty() || !self.sparkline_ids.is_empty() {
             self.update_values(tree);
         }
         if self.current_section == Section::LiveData {
@@ -1526,11 +1383,7 @@ impl Screen for ShowcaseScreen {
         }
 
         if self.current_section == Section::Overlays {
-            let menu_state = if self
-                .overlay_context_menu
-                .as_ref()
-                .is_some_and(|(handle, _)| handle.borrow().is_open())
-            {
+            let menu_state = if self.overlay_context_menu.as_ref().is_some_and(|(handle, _)| handle.borrow().is_open()) {
                 "open"
             } else {
                 "closed"
@@ -1541,66 +1394,28 @@ impl Screen for ShowcaseScreen {
                 .map(|handle| if handle.is_open() { "open" } else { "closing" })
                 .unwrap_or("closed");
             let child_state = self.overlay_child_state();
-            if let (Some(id), Some(manager)) = (
-                self.overlay_status_grid_id,
-                self.overlay_toast_manager.as_ref(),
-            ) {
+            if let (Some(id), Some(manager)) = (self.overlay_status_grid_id, self.overlay_toast_manager.as_ref()) {
                 let stats = manager.borrow().stats();
-                let toast_state = if stats.active > 0 || stats.pending > 0 || stats.queue_len > 0 {
-                    "active"
-                } else {
-                    "idle"
-                };
+                let toast_state = if stats.active > 0 || stats.pending > 0 || stats.queue_len > 0 { "active" } else { "idle" };
                 let updated = if let Some(node) = tree.node_mut(id) {
-                    if let Some(grid) = node
-                        .widget_mut()
-                        .as_any_mut()
-                        .downcast_mut::<halcyon::widgets::StatusGrid>()
-                    {
+                    if let Some(grid) = node.widget_mut().as_any_mut().downcast_mut::<halcyon::widgets::StatusGrid>() {
                         grid.set_readout(
                             vec![
                                 halcyon::widgets::StatusGridCell::new("MENU", menu_state),
                                 halcyon::widgets::StatusGridCell::new("DIALOG", dialog_state),
                                 halcyon::widgets::StatusGridCell::new("TOAST", toast_state),
                                 halcyon::widgets::StatusGridCell::new("PARENT", "WindowId(0)"),
-                                halcyon::widgets::StatusGridCell::new(
-                                    "CHILD",
-                                    child_state.as_str(),
-                                ),
-                                halcyon::widgets::StatusGridCell::new(
-                                    "VALUE",
-                                    self.overlay_child_value.as_str(),
-                                ),
+                                halcyon::widgets::StatusGridCell::new("CHILD", child_state.as_str()),
+                                halcyon::widgets::StatusGridCell::new("VALUE", self.overlay_child_value.as_str()),
                             ],
-                            vec![halcyon::widgets::StatusGridWideRow::new(
-                                "LAST ACTION",
-                                self.overlay_status.as_str(),
-                            )],
+                            vec![halcyon::widgets::StatusGridWideRow::new("LAST ACTION", self.overlay_status.as_str())],
                             vec![
-                                halcyon::widgets::StatusGridMetric::new(
-                                    "PUSHED",
-                                    stats.total_pushed.to_string(),
-                                ),
-                                halcyon::widgets::StatusGridMetric::new(
-                                    "QUEUE",
-                                    stats.queue_len.to_string(),
-                                ),
-                                halcyon::widgets::StatusGridMetric::new(
-                                    "ACTIVE",
-                                    stats.active.to_string(),
-                                ),
-                                halcyon::widgets::StatusGridMetric::new(
-                                    "VISIBLE",
-                                    stats.visible.to_string(),
-                                ),
-                                halcyon::widgets::StatusGridMetric::new(
-                                    "DISMISSED",
-                                    stats.dismissed.to_string(),
-                                ),
-                                halcyon::widgets::StatusGridMetric::new(
-                                    "FLUSHED",
-                                    stats.flushed_dismissed.to_string(),
-                                ),
+                                halcyon::widgets::StatusGridMetric::new("PUSHED", stats.total_pushed.to_string()),
+                                halcyon::widgets::StatusGridMetric::new("QUEUE", stats.queue_len.to_string()),
+                                halcyon::widgets::StatusGridMetric::new("ACTIVE", stats.active.to_string()),
+                                halcyon::widgets::StatusGridMetric::new("VISIBLE", stats.visible.to_string()),
+                                halcyon::widgets::StatusGridMetric::new("DISMISSED", stats.dismissed.to_string()),
+                                halcyon::widgets::StatusGridMetric::new("FLUSHED", stats.flushed_dismissed.to_string()),
                             ],
                         );
                         true
@@ -1622,9 +1437,7 @@ impl Screen for ShowcaseScreen {
 
         self.update_count += 1;
         let now = Instant::now();
-        let elapsed = now
-            .duration_since(self.last_update_rate_sample)
-            .as_secs_f64();
+        let elapsed = now.duration_since(self.last_update_rate_sample).as_secs_f64();
         if elapsed >= 0.5 {
             self.updates_per_second = self.update_count as f64 / elapsed;
             #[cfg(feature = "render-audit")]
@@ -1664,12 +1477,16 @@ mod tests {
 
     #[test]
     fn showcase_workbench_toolbar_keeps_its_summary_inside_the_fitted_viewport() {
-        use halcyon::core::app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance};
-        use halcyon::core::event::InteractionDomains;
-        use halcyon::core::layout_transition::ActiveLayoutTransitions;
-        use halcyon::core::transition::TransitionLayer;
-        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-        use halcyon::widgets::{Toolbar, screen_host::ScreenHost};
+        use halcyon::{
+            core::{
+                app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance},
+                event::InteractionDomains,
+                layout_transition::ActiveLayoutTransitions,
+                transition::TransitionLayer,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::{Toolbar, screen_host::ScreenHost},
+        };
         let theme = Theme::light();
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
@@ -1685,15 +1502,40 @@ mod tests {
         let mut retained_summary = None;
         for (width, height) in [(1480.0, 1000.0), (794.0, 900.0), (1480.0, 1000.0)] {
             EngineTicker::new(Instant::now()).begin_frame();
-            build_scene_with_appearance(&mut tree, root, Constraints::tight(Size::new(width, height)),
-                &theme, &mut text, &halcyon::core::icons::builtin_registry(), 0, 0.0,
-                &mut transitions, &mut layout_transitions, None, 1.0, None, None, false,
-                &mut Vec::new(), None, &domains, WindowId::PRIMARY);
+            build_scene_with_appearance(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(width, height)),
+                &theme,
+                &mut text,
+                &halcyon::core::icons::builtin_registry(),
+                0,
+                0.0,
+                &mut transitions,
+                &mut layout_transitions,
+                None,
+                1.0,
+                None,
+                None,
+                false,
+                &mut Vec::new(),
+                None,
+                &domains,
+                WindowId::PRIMARY,
+            );
             let mut pending = vec![root];
             let summary = loop {
                 let id = pending.pop().expect("actual Workbench summary");
-                if tree.node(id).unwrap().widget().as_any().downcast_ref::<Label>()
-                    .is_some_and(|label| label.text.contains(" jobs ")) { break id; }
+                if tree
+                    .node(id)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<Label>()
+                    .is_some_and(|label| label.text.contains(" jobs "))
+                {
+                    break id;
+                }
                 pending.extend(tree.children(id));
             };
             assert_eq!(*retained_summary.get_or_insert(summary), summary);
@@ -1705,8 +1547,7 @@ mod tests {
             let viewport = tree.get_absolute_paint_rect(scroll).unwrap();
             let clip = tree.node(scroll).unwrap().widget().clip_bounds().unwrap();
             let summary_rect = tree.get_absolute_paint_rect(summary).unwrap();
-            assert_eq!((clip.width, clip.height), (viewport.width, viewport.height),
-                "natural fitted lines must not acquire a spurious scrollbar");
+            assert_eq!((clip.width, clip.height), (viewport.width, viewport.height), "natural fitted lines must not acquire a spurious scrollbar");
             assert!(summary_rect.x >= viewport.x && summary_rect.right() <= viewport.right() + 0.01);
             assert!(summary_rect.y >= viewport.y && summary_rect.bottom() <= viewport.bottom() + 0.01);
         }
@@ -1714,13 +1555,17 @@ mod tests {
 
     #[test]
     fn showcase_toast_command_shares_shortcut_menu_and_mounted_button_state() {
-        use halcyon::core::app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance};
-        use halcyon::core::event::{InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice};
-        use halcyon::core::event_router::EventRouter;
-        use halcyon::core::layout_transition::ActiveLayoutTransitions;
-        use halcyon::core::transition::TransitionLayer;
-        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-        use halcyon::widgets::screen_host::ScreenHost;
+        use halcyon::{
+            core::{
+                app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance},
+                event::{InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice},
+                event_router::EventRouter,
+                layout_transition::ActiveLayoutTransitions,
+                transition::TransitionLayer,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::screen_host::ScreenHost,
+        };
 
         let theme = Theme::default();
         let mut tree = WidgetTree::new();
@@ -1744,10 +1589,25 @@ mod tests {
         let mut router = EventRouter::new();
         EngineTicker::new(Instant::now()).begin_frame();
         build_scene_with_appearance(
-            &mut tree, root, Constraints::tight(Size::new(1280.0, 900.0)), &theme, &mut text,
-            &halcyon::core::icons::builtin_registry(), 0, 0.0, &mut TransitionLayer::default(),
-            &mut ActiveLayoutTransitions::default(), None, 1.0, None, None, false,
-            &mut Vec::new(), None, &domains, WindowId::PRIMARY,
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(1280.0, 900.0)),
+            &theme,
+            &mut text,
+            &halcyon::core::icons::builtin_registry(),
+            0,
+            0.0,
+            &mut TransitionLayer::default(),
+            &mut ActiveLayoutTransitions::default(),
+            None,
+            1.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            &domains,
+            WindowId::PRIMARY,
         );
         let mut pending = vec![root];
         let button = loop {
@@ -1770,58 +1630,92 @@ mod tests {
         for width in [900.0, 640.0, 1280.0] {
             EngineTicker::new(Instant::now()).begin_frame();
             build_scene_with_appearance(
-                &mut tree, root, Constraints::tight(Size::new(width, 900.0)), &theme, &mut text,
-                &halcyon::core::icons::builtin_registry(), 0, 0.0, &mut TransitionLayer::default(),
-                &mut ActiveLayoutTransitions::default(), None, 1.0, None, None, false,
-                &mut Vec::new(), None, &domains, WindowId::PRIMARY,
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(width, 900.0)),
+                &theme,
+                &mut text,
+                &halcyon::core::icons::builtin_registry(),
+                0,
+                0.0,
+                &mut TransitionLayer::default(),
+                &mut ActiveLayoutTransitions::default(),
+                None,
+                1.0,
+                None,
+                None,
+                false,
+                &mut Vec::new(),
+                None,
+                &domains,
+                WindowId::PRIMARY,
             );
             assert_eq!(tree.children(content), buttons, "wrapping retains command mounts");
             let viewport = tree.get_absolute_paint_rect(scroll).unwrap();
-            assert!(viewport.x >= 0.0 && viewport.right() <= width,
-                "the whole toolbar viewport stays inside the actual window: {viewport:?}");
+            assert!(viewport.x >= 0.0 && viewport.right() <= width, "the whole toolbar viewport stays inside the actual window: {viewport:?}");
             for &id in &buttons {
                 let rect = tree.get_absolute_paint_rect(id).unwrap();
                 assert!(rect.x >= viewport.x && rect.right() <= viewport.right() + 0.01);
                 assert!(rect.y >= viewport.y && rect.bottom() <= viewport.bottom() + 0.01);
-                assert_eq!(tree.hit_test(rect.center().x, rect.center().y).unwrap().widget_id,
-                    tree.widget_id_for_node(id).unwrap(), "each actual command remains reachable");
+                assert_eq!(
+                    tree.hit_test(rect.center().x, rect.center().y).unwrap().widget_id,
+                    tree.widget_id_for_node(id).unwrap(),
+                    "each actual command remains reachable"
+                );
             }
             if width == 640.0 {
-                assert!(tree.get_absolute_paint_rect(buttons[3]).unwrap().y
-                    > tree.get_absolute_paint_rect(buttons[0]).unwrap().y,
+                assert!(
+                    tree.get_absolute_paint_rect(buttons[3]).unwrap().y > tree.get_absolute_paint_rect(buttons[0]).unwrap().y,
                     "constrained commands wrap inside {viewport:?}: {:?}",
-                    buttons.iter().map(|&id| tree.get_absolute_paint_rect(id).unwrap()).collect::<Vec<_>>());
+                    buttons.iter().map(|&id| tree.get_absolute_paint_rect(id).unwrap()).collect::<Vec<_>>()
+                );
             }
         }
         let owner = tree.widget_id_for_node(button).unwrap();
         let pos = tree.get_absolute_paint_rect(button).unwrap().center();
         assert_eq!(tree.hit_test(pos.x, pos.y).unwrap().widget_id, owner);
-        let gesture = |down| if down {
-            FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY, time: Instant::now(), pos,
-                device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
-            }
-        } else {
-            FusedInputEvent::PointerUp {
-                window_id: WindowId::PRIMARY, time: Instant::now(), pos,
-                device: PointerDevice::Mouse, button: PointerButton::Primary,
+        let gesture = |down| {
+            if down {
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                }
+            } else {
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                }
             }
         };
         let mut route = |app: &mut AppRoot, tree: &mut WidgetTree, down| {
-            router.route_input_event(
-                tree, gesture(down), Some(root), &mut text, None, domains.primary_state_mut(),
-                &mut app.context.registry.binding_registry,
-            );
+            router.route_input_event(tree, gesture(down), Some(root), &mut text, None, domains.primary_state_mut(), &mut app.context.registry.binding_registry);
             app.flush_pending_actions_all(tree);
         };
         let pushed = |app: &AppRoot| app.context.toast_manager.borrow().stats().total_pushed;
         let send_shortcut = |app: &mut AppRoot, tree: &mut WidgetTree| {
             let before = pushed(app);
-            assert!(app.handle_fused_input_modal_first(&FusedInputEvent::KeyDown {
-                window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::F8,
-                physical_key: PhysicalKeyCode::F8, reservation: None,
-                modifiers: Modifiers { shift: true, ..Modifiers::default() }, repeat: false,
-            }, tree));
+            assert!(app.handle_fused_input_modal_first(
+                &FusedInputEvent::KeyDown {
+                    window_id:    WindowId::PRIMARY,
+                    time:         Instant::now(),
+                    key_code:     KeyCode::F8,
+                    physical_key: PhysicalKeyCode::F8,
+                    reservation:  None,
+                    modifiers:    Modifiers {
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                    repeat:       false,
+                },
+                tree
+            ));
             assert_eq!(pushed(app), before, "managed input settles at the post-route cutoff");
             app.flush_pending_actions_all(tree);
         };
@@ -1860,23 +1754,13 @@ mod tests {
             assert_eq!(section.tab_id(), TabId(id));
             assert_eq!(Section::from_tab_id(TabId(id)), Some(section));
         }
-        assert_eq!(
-            Section::all()[17..]
-                .iter()
-                .map(|section| section.label())
-                .collect::<Vec<_>>(),
-            ["Bound Timeline", "Timeline Strip", "SpanTree"],
-        );
-        assert_eq!(
-            ShowcaseScreen::new().current_section,
-            Section::InputsAndControls,
-        );
+        assert_eq!(Section::all()[17..].iter().map(|section| section.label()).collect::<Vec<_>>(), ["Bound Timeline", "Timeline Strip", "SpanTree"],);
+        assert_eq!(ShowcaseScreen::new().current_section, Section::InputsAndControls,);
     }
 
     #[test]
     fn showcase_remounts_only_the_selected_temporal_demo() {
-        use halcyon::core::app::AppContext;
-        use halcyon::widgets::timeline_canvas::TimelineCanvas;
+        use halcyon::{core::app::AppContext, widgets::timeline_canvas::TimelineCanvas};
 
         let mut screen = ShowcaseScreen::new();
         let mut app = AppContext::new(Theme::default());
@@ -1902,8 +1786,8 @@ mod tests {
 
             screen.current_section = section;
             let mut cx = ScreenFrameContext {
-                app: &mut app,
-                tree: &mut tree,
+                app:         &mut app,
+                tree:        &mut tree,
                 parent_node: parent,
             };
             screen.build(&mut cx);
@@ -1935,47 +1819,39 @@ mod tests {
 
     #[test]
     fn dedicated_chrome_inset_preserves_other_compositions() {
-        use halcyon::core::app::{AppContext, EngineTicker, layout_tree};
-        use halcyon::core::rect_authority::LayoutAuthorityGuard;
-        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-        use halcyon::widgets::screen_host::ScreenHost;
+        use halcyon::{
+            core::{
+                app::{AppContext, EngineTicker, layout_tree},
+                rect_authority::LayoutAuthorityGuard,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::screen_host::ScreenHost,
+        };
 
         let mut ticker = EngineTicker::new(Instant::now());
         let mut text = FontManagerTextEngine::new_with_system_ui();
         for radius in [0.0_f32, 8.0, 16.0] {
-            for composition in [
-                ShowcaseComposition::Standalone,
-                ShowcaseComposition::Hosted,
-                ShowcaseComposition::Dedicated,
-            ] {
+            for composition in [ShowcaseComposition::Standalone, ShowcaseComposition::Hosted, ShowcaseComposition::Dedicated] {
                 let mut theme = Theme::default();
                 theme.radii.l = radius;
                 let mut app = AppContext::new(theme.clone());
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
                 let mut screen = ShowcaseScreen::with_composition(composition);
-                let panel = screen.mount(&mut ScreenFrameContext {
-                    app: &mut app,
-                    tree: &mut tree,
-                    parent_node: root,
-                }, root);
+                let panel = screen.mount(
+                    &mut ScreenFrameContext {
+                        app:         &mut app,
+                        tree:        &mut tree,
+                        parent_node: root,
+                    },
+                    root,
+                );
                 ticker.begin_frame();
                 {
                     let _layout = LayoutAuthorityGuard::enter();
-                    layout_tree(
-                        &mut tree,
-                        root,
-                        Constraints::tight(Size::new(390.0, 844.0)),
-                        &theme,
-                        &mut text,
-                        None,
-                    );
+                    layout_tree(&mut tree, root, Constraints::tight(Size::new(390.0, 844.0)), &theme, &mut text, None);
                 }
-                let inset = if composition == ShowcaseComposition::Dedicated {
-                    radius.max(2.0)
-                } else {
-                    0.0
-                };
+                let inset = if composition == ShowcaseComposition::Dedicated { radius.max(2.0) } else { 0.0 };
                 let outer = tree.children(panel)[0];
                 let outer_rect = tree.get_rect(outer).unwrap();
                 let header = tree.get_rect(tree.children(outer)[0]).unwrap();
@@ -2011,8 +1887,8 @@ mod tests {
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let parent = tree.add_child(root, Box::new(Flex::column()), None, 0);
             let mut frame = ScreenFrameContext {
-                app: &mut app,
-                tree: &mut tree,
+                app:         &mut app,
+                tree:        &mut tree,
                 parent_node: root,
             };
             let panel = screen.mount(&mut frame, parent);
@@ -2039,11 +1915,7 @@ mod tests {
                 let admitted = expected_ids.contains(&id);
                 screen.tab_sink.set(Some(TabId(id)));
                 screen.flush_pending_actions(&mut cx);
-                let expected = if admitted {
-                    Section::from_tab_id(TabId(id)).unwrap()
-                } else {
-                    previous
-                };
+                let expected = if admitted { Section::from_tab_id(TabId(id)).unwrap() } else { previous };
                 assert_eq!(screen.current_section, expected);
                 assert_eq!(screen.take_rebuild_flag(), admitted);
             }
@@ -2053,11 +1925,12 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn dedicated_showcase_dispatches_and_retires_native_participants() {
-        use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
-        use halcyon::renderer::wgpu_renderer::WgpuRenderer;
+        use halcyon::{
+            core::app::{AppContext, ModalStack, ScreenStack},
+            renderer::wgpu_renderer::WgpuRenderer,
+        };
 
-        let renderer = pollster::block_on(WgpuRenderer::new_headless())
-            .expect("dedicated Showcase participant proof requires a native GPU");
+        let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("dedicated Showcase participant proof requires a native GPU");
         let adapter = renderer.headless_adapter_info_for_test_harness().unwrap();
         assert_eq!(adapter.backend, wgpu::Backend::Metal);
         let mut app = AppContext::new(Theme::default());
@@ -2072,12 +1945,11 @@ mod tests {
         let mut previous_participants = Vec::new();
         let mut previous_plot_pool = None;
 
-        for section in Section::all().iter().copied().chain([
-            Section::Viewport3D,
-            Section::Display,
-            Section::Viewport3D,
-            Section::InputsAndControls,
-        ]) {
+        for section in Section::all()
+            .iter()
+            .copied()
+            .chain([Section::Viewport3D, Section::Display, Section::Viewport3D, Section::InputsAndControls])
+        {
             screen.tab_sink.set(Some(section.tab_id()));
             let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
             screen.flush_pending_actions(&mut cx);
@@ -2092,8 +1964,8 @@ mod tests {
                 }
             }
             let mut frame = ScreenFrameContext {
-                app: &mut app,
-                tree: &mut tree,
+                app:         &mut app,
+                tree:        &mut tree,
                 parent_node: root,
             };
             let panel = screen.mount(&mut frame, parent);
@@ -2130,25 +2002,23 @@ mod tests {
 
     #[test]
     fn only_standalone_showcase_owns_child_windows() {
-        use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
-        use halcyon::core::signal_bus::{SignalEnvelope, SignalKind, SignalTarget};
+        use halcyon::core::{
+            app::{AppContext, ModalStack, ScreenStack},
+            signal_bus::{SignalEnvelope, SignalKind, SignalTarget},
+        };
 
         for (mut screen, owns_window, child_state) in [
             (ShowcaseScreen::new(), true, "closed"),
             (ShowcaseScreen::new_hosted(), false, "Unavailable in hosted Showcase"),
-            (
-                ShowcaseScreen::new_dedicated(),
-                false,
-                "Unavailable in dedicated Showcase",
-            ),
+            (ShowcaseScreen::new_dedicated(), false, "Unavailable in dedicated Showcase"),
         ] {
             screen.current_section = Section::Overlays;
             let mut app = AppContext::new(Theme::default());
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let mut frame = ScreenFrameContext {
-                app: &mut app,
-                tree: &mut tree,
+                app:         &mut app,
+                tree:        &mut tree,
                 parent_node: root,
             };
             let panel = screen.mount(&mut frame, root);
@@ -2163,9 +2033,7 @@ mod tests {
                     .is_some_and(|label| label.text == "Open Child Window")
                 {
                     let button = tree.node(node.parent().unwrap()).unwrap();
-                    launch_enabled = Some(
-                        button.widget().as_any().downcast_ref::<Button>().unwrap().is_enabled(),
-                    );
+                    launch_enabled = Some(button.widget().as_any().downcast_ref::<Button>().unwrap().is_enabled());
                 }
                 pending.extend(tree.children(id));
             }
@@ -2190,17 +2058,16 @@ mod tests {
             screen.flush_pending_actions(&mut cx);
             assert!(cx.app.take_child_window_requests().is_empty());
             let signal = SignalEnvelope {
-                source: SignalSource::Window(screen.overlay_child_window_id.unwrap_or(WindowId(42))),
-                target: SignalTarget::Window(WindowId::PRIMARY),
-                kind: SignalKind::Response,
-                payload: SignalPayload::DialogConfirm { value: Some("Confirmed".to_string()) },
+                source:  SignalSource::Window(screen.overlay_child_window_id.unwrap_or(WindowId(42))),
+                target:  SignalTarget::Window(WindowId::PRIMARY),
+                kind:    SignalKind::Response,
+                payload: SignalPayload::DialogConfirm {
+                    value: Some("Confirmed".to_string()),
+                },
             };
             assert_eq!(screen.handle_signal(&signal, &mut cx), owns_window);
             assert_eq!(screen.overlay_child_window_id, None);
-            assert_eq!(
-                screen.overlay_child_value,
-                if owns_window { "Confirmed" } else { "Initial Value" },
-            );
+            assert_eq!(screen.overlay_child_value, if owns_window { "Confirmed" } else { "Initial Value" },);
         }
     }
 
@@ -2211,8 +2078,7 @@ mod tests {
 
     #[test]
     fn showcase_selects_sdf_v3_at_default_and_explicit_densities() {
-        use halcyon::core::event::UiInteractionPolicy;
-        use halcyon::core::theme::DensityMode;
+        use halcyon::core::{event::UiInteractionPolicy, theme::DensityMode};
         use std::ffi::OsString;
 
         let default = showcase_app_config(std::iter::empty::<OsString>());
@@ -2221,14 +2087,8 @@ mod tests {
         let comfortable = showcase_app_config([OsString::from("--comfortable-density")]);
         let intermediate = showcase_app_config([OsString::from("--intermediate-density")]);
         let ignored = showcase_app_config([OsString::from("unrelated")]);
-        let compact_then_regular = showcase_app_config([
-            OsString::from("--compact-density"),
-            OsString::from("--regular-density"),
-        ]);
-        let regular_then_compact = showcase_app_config([
-            OsString::from("--regular-density"),
-            OsString::from("--compact-density"),
-        ]);
+        let compact_then_regular = showcase_app_config([OsString::from("--compact-density"), OsString::from("--regular-density")]);
+        let regular_then_compact = showcase_app_config([OsString::from("--regular-density"), OsString::from("--compact-density")]);
         assert_eq!(default.theme.density, DensityMode::Regular);
         assert_eq!(compact.theme.density, DensityMode::Compact);
         assert_eq!(regular.theme.density, DensityMode::Regular);
@@ -2262,51 +2122,22 @@ mod tests {
             assert_eq!((config.width, config.height), (780.0, 900.0));
             assert!(!config.fullscreen);
             assert!(!config.theme.is_dark());
-            assert_eq!(
-                config.ui_interaction_policy,
-                UiInteractionPolicy::NavigationAndCapture
-            );
+            assert_eq!(config.ui_interaction_policy, UiInteractionPolicy::NavigationAndCapture);
             assert_eq!(config.ui_scale.get(), 1.0);
             assert_eq!(config.theme.typography.font_size, 13.0);
-            assert_eq!(
-                config.theme.typography.font_size,
-                recipe.typography.font_size
-            );
-            assert_eq!(
-                config.theme.colors.controls.background,
-                recipe.colors.controls.background
-            );
-            assert_eq!(
-                config.theme.colors.surfaces.content,
-                recipe.colors.surfaces.content
-            );
+            assert_eq!(config.theme.typography.font_size, recipe.typography.font_size);
+            assert_eq!(config.theme.colors.controls.background, recipe.colors.controls.background);
+            assert_eq!(config.theme.colors.surfaces.content, recipe.colors.surfaces.content);
             let button = &config.theme.geometry.button;
             let expected_button = &recipe.geometry.button;
             assert_eq!(
-                (
-                    button.height,
-                    button.padding_x,
-                    button.padding_y,
-                    button.radius
-                ),
-                (
-                    expected_button.height,
-                    expected_button.padding_x,
-                    expected_button.padding_y,
-                    expected_button.radius
-                ),
+                (button.height, button.padding_x, button.padding_y, button.radius),
+                (expected_button.height, expected_button.padding_x, expected_button.padding_y, expected_button.radius),
             );
             let field = &config.theme.geometry.text_field;
             let expected_field = &recipe.geometry.text_field;
             assert_eq!(
-                (
-                    field.height,
-                    field.padding_x,
-                    field.padding_y,
-                    field.radius,
-                    field.icon_size,
-                    field.min_hit_size
-                ),
+                (field.height, field.padding_x, field.padding_y, field.radius, field.icon_size, field.min_hit_size),
                 (
                     expected_field.height,
                     expected_field.padding_x,
@@ -2319,40 +2150,12 @@ mod tests {
         }
 
         for (flags, density) in [
-            (
-                vec!["--regular-density", "--comfortable-density"],
-                DensityMode::Regular,
-            ),
-            (
-                vec!["--comfortable-density", "--regular-density"],
-                DensityMode::Regular,
-            ),
-            (
-                vec!["--comfortable-density", "--intermediate-density"],
-                DensityMode::Comfortable,
-            ),
-            (
-                vec!["--intermediate-density", "--comfortable-density"],
-                DensityMode::Comfortable,
-            ),
-            (
-                vec![
-                    "--compact-density",
-                    "--regular-density",
-                    "--comfortable-density",
-                    "--intermediate-density",
-                ],
-                DensityMode::Compact,
-            ),
-            (
-                vec![
-                    "--intermediate-density",
-                    "--comfortable-density",
-                    "--regular-density",
-                    "--compact-density",
-                ],
-                DensityMode::Compact,
-            ),
+            (vec!["--regular-density", "--comfortable-density"], DensityMode::Regular),
+            (vec!["--comfortable-density", "--regular-density"], DensityMode::Regular),
+            (vec!["--comfortable-density", "--intermediate-density"], DensityMode::Comfortable),
+            (vec!["--intermediate-density", "--comfortable-density"], DensityMode::Comfortable),
+            (vec!["--compact-density", "--regular-density", "--comfortable-density", "--intermediate-density"], DensityMode::Compact),
+            (vec!["--intermediate-density", "--comfortable-density", "--regular-density", "--compact-density"], DensityMode::Compact),
         ] {
             let config = showcase_app_config(flags.into_iter().map(OsString::from));
             assert_eq!(config.theme.density, density);
@@ -2368,12 +2171,8 @@ fn showcase_app_config(args: impl IntoIterator<Item = std::ffi::OsString>) -> Ap
         let candidate = match arg.to_str() {
             Some("--compact-density") => Some((4, halcyon::core::theme::DensityMode::Compact)),
             Some("--regular-density") => Some((3, halcyon::core::theme::DensityMode::Regular)),
-            Some("--comfortable-density") => {
-                Some((2, halcyon::core::theme::DensityMode::Comfortable))
-            }
-            Some("--intermediate-density") => {
-                Some((1, halcyon::core::theme::DensityMode::Intermediate30))
-            }
+            Some("--comfortable-density") => Some((2, halcyon::core::theme::DensityMode::Comfortable)),
+            Some("--intermediate-density") => Some((1, halcyon::core::theme::DensityMode::Intermediate30)),
             _ => None,
         };
         if let Some((priority, mode)) = candidate {
@@ -2396,9 +2195,7 @@ fn main() {
     #[cfg(feature = "render-audit")]
     let screen = {
         let mut screen = screen;
-        if std::env::var_os("HAL_SHOWCASE_AUDIT_INPUTS").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
-        {
+        if std::env::var_os("HAL_SHOWCASE_AUDIT_INPUTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
             screen.current_section = Section::InputsAndControls;
         }
         screen
@@ -2408,9 +2205,6 @@ fn main() {
 
 /// Browser entry for the same Showcase composition and default configuration.
 #[cfg(target_arch = "wasm32")]
-pub(super) fn run_web_showcase(
-    on_gpu_init_error: impl FnOnce(halcyon::renderer::wgpu_renderer::RendererInitError) + 'static,
-) {
-    App::new(showcase_app_config(std::iter::empty()))
-        .run_with_gpu_init_error_handler(ShowcaseScreen::new(), on_gpu_init_error);
+pub(super) fn run_web_showcase(on_gpu_init_error: impl FnOnce(halcyon::renderer::wgpu_renderer::RendererInitError) + 'static) {
+    App::new(showcase_app_config(std::iter::empty())).run_with_gpu_init_error_handler(ShowcaseScreen::new(), on_gpu_init_error);
 }

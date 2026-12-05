@@ -24,7 +24,7 @@ impl Point {
 /// 2D size in logical pixel space
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Size {
-    pub width: f32,
+    pub width:  f32,
     pub height: f32,
 }
 
@@ -34,10 +34,7 @@ impl Size {
     }
 
     pub const fn zero() -> Self {
-        Self {
-            width: 0.0,
-            height: 0.0,
-        }
+        Self { width: 0.0, height: 0.0 }
     }
 
     pub fn area(&self) -> f32 {
@@ -49,20 +46,15 @@ impl Size {
 /// Origin: top-left corner
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RectF {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
+    pub x:      f32,
+    pub y:      f32,
+    pub width:  f32,
     pub height: f32,
 }
 
 impl RectF {
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     /// SPEC-HAL-093 v3: Snap rect to pixel grid for consistent 1px border rendering.
@@ -90,32 +82,29 @@ impl RectF {
 
     pub const fn from_pos_size(pos: Point, size: Size) -> Self {
         Self {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
+            x:      pos.x,
+            y:      pos.y,
+            width:  size.width,
             height: size.height,
         }
     }
 
     pub const fn zero() -> Self {
         Self {
-            x: 0.0,
-            y: 0.0,
-            width: 0.0,
+            x:      0.0,
+            y:      0.0,
+            width:  0.0,
             height: 0.0,
         }
     }
 
     pub const fn pos(&self) -> Point {
-        Point {
-            x: self.x,
-            y: self.y,
-        }
+        Point { x: self.x, y: self.y }
     }
 
     pub const fn size(&self) -> Size {
         Size {
-            width: self.width,
+            width:  self.width,
             height: self.height,
         }
     }
@@ -145,10 +134,7 @@ impl RectF {
 
     /// Check if point is inside rectangle
     pub fn contains(&self, point: Point) -> bool {
-        point.x >= self.x
-            && point.x <= self.right()
-            && point.y >= self.y
-            && point.y <= self.bottom()
+        point.x >= self.x && point.x <= self.right() && point.y >= self.y && point.y <= self.bottom()
     }
 
     /// Check if x, y coordinates are inside rectangle
@@ -158,26 +144,14 @@ impl RectF {
 
     /// Check if two rectangles intersect
     pub fn intersects(&self, other: &RectF) -> bool {
-        self.left() < other.right()
-            && self.right() > other.left()
-            && self.top() < other.bottom()
-            && self.bottom() > other.top()
+        self.left() < other.right() && self.right() > other.left() && self.top() < other.bottom() && self.bottom() > other.top()
     }
 
     /// Compute intersection of two rectangles
     pub fn intersection(&self, other: &RectF) -> Option<RectF> {
-        if [
-            self.x,
-            self.y,
-            self.width,
-            self.height,
-            other.x,
-            other.y,
-            other.width,
-            other.height,
-        ]
-        .iter()
-        .any(|value| !value.is_finite())
+        if [self.x, self.y, self.width, self.height, other.x, other.y, other.width, other.height]
+            .iter()
+            .any(|value| !value.is_finite())
         {
             return None;
         }
@@ -185,10 +159,8 @@ impl RectF {
         // dimensions from rounded f32 edges can enlarge even an identical clip.
         let left = f64::from(self.x).max(f64::from(other.x));
         let top = f64::from(self.y).max(f64::from(other.y));
-        let right = (f64::from(self.x) + f64::from(self.width))
-            .min(f64::from(other.x) + f64::from(other.width));
-        let bottom = (f64::from(self.y) + f64::from(self.height))
-            .min(f64::from(other.y) + f64::from(other.height));
+        let right = (f64::from(self.x) + f64::from(self.width)).min(f64::from(other.x) + f64::from(other.width));
+        let bottom = (f64::from(self.y) + f64::from(self.height)).min(f64::from(other.y) + f64::from(other.height));
         if !(left < right && top < bottom) {
             return None;
         }
@@ -196,28 +168,14 @@ impl RectF {
         // epsilon, outward edge rounding or change to either original rectangle.
         let inward = |extent: f64| {
             let packed = extent as f32;
-            if f64::from(packed) > extent {
-                packed.next_down()
-            } else {
-                packed
-            }
+            if f64::from(packed) > extent { packed.next_down() } else { packed }
         };
-        Some(RectF::new(
-            left as f32,
-            top as f32,
-            inward(right - left),
-            inward(bottom - top),
-        ))
+        Some(RectF::new(left as f32, top as f32, inward(right - left), inward(bottom - top)))
     }
 
     /// Expand rectangle by padding on all sides
     pub fn expand(&self, padding: f32) -> RectF {
-        RectF::new(
-            self.x - padding,
-            self.y - padding,
-            self.width + 2.0 * padding,
-            self.height + 2.0 * padding,
-        )
+        RectF::new(self.x - padding, self.y - padding, self.width + 2.0 * padding, self.height + 2.0 * padding)
     }
 
     /// Shrink rectangle by padding on all sides
@@ -262,12 +220,7 @@ mod tests {
     fn test_rect_intersection_exact_f32_nested_shrink() {
         // Independent arithmetic witness, not the unavailable original native
         // parent/child rectangles from JC's SIGABRT log.
-        let rect = RectF::new(
-            f32::from_bits(0x4515f513),
-            f32::from_bits(0x4532533c),
-            f32::from_bits(0x42893387),
-            f32::from_bits(0x42d6f831),
-        );
+        let rect = RectF::new(f32::from_bits(0x4515f513), f32::from_bits(0x4532533c), f32::from_bits(0x42893387), f32::from_bits(0x42d6f831));
         let bits = |r: RectF| [r.x, r.y, r.width, r.height].map(f32::to_bits);
         let same = rect.intersection(&rect).unwrap();
         assert_eq!(bits(same), bits(rect));
@@ -278,55 +231,28 @@ mod tests {
             assert!(inside.width <= outside.width && inside.height <= outside.height);
             assert!(f64::from(inside.x) >= f64::from(outside.x));
             assert!(f64::from(inside.y) >= f64::from(outside.y));
-            assert!(
-                f64::from(inside.x) + f64::from(inside.width)
-                    <= f64::from(outside.x) + f64::from(outside.width)
-            );
-            assert!(
-                f64::from(inside.y) + f64::from(inside.height)
-                    <= f64::from(outside.y) + f64::from(outside.height)
-            );
+            assert!(f64::from(inside.x) + f64::from(inside.width) <= f64::from(outside.x) + f64::from(outside.width));
+            assert!(f64::from(inside.y) + f64::from(inside.height) <= f64::from(outside.y) + f64::from(outside.height));
             assert!(inside.width * inside.height <= outside.width * outside.height);
         };
         for (a, b) in [
             (rect, rect),
-            (
-                rect,
-                RectF::new(rect.x + 24.0, rect.y + 32.0, rect.width, rect.height),
-            ),
-            (
-                RectF::new(-10.25, -20.5, 80.75, 100.125),
-                RectF::new(0.125, 0.25, 100.0, 100.0),
-            ),
+            (rect, RectF::new(rect.x + 24.0, rect.y + 32.0, rect.width, rect.height)),
+            (RectF::new(-10.25, -20.5, 80.75, 100.125), RectF::new(0.125, 0.25, 100.0, 100.0)),
             (RectF::new(-100.0, -100.0, 200.0, 200.0), rect),
-            (
-                RectF::new(0.0, 0.0, 100.0, 100.0),
-                RectF::new(50.0, 50.0, 100.0, 100.0),
-            ),
+            (RectF::new(0.0, 0.0, 100.0, 100.0), RectF::new(50.0, 50.0, 100.0, 100.0)),
         ] {
             let Some(intersection) = a.intersection(&b) else {
-                assert!(
-                    a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y
-                );
+                assert!(a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y);
                 continue;
             };
             assert_eq!(bits(intersection), bits(b.intersection(&a).unwrap()));
             contained(intersection, a);
             contained(intersection, b);
-            let width = (f64::from(a.x) + f64::from(a.width))
-                .min(f64::from(b.x) + f64::from(b.width))
-                - f64::from(intersection.x);
-            let height = (f64::from(a.y) + f64::from(a.height))
-                .min(f64::from(b.y) + f64::from(b.height))
-                - f64::from(intersection.y);
-            assert!(
-                f64::from(intersection.width) <= width
-                    && f64::from(intersection.width.next_up()) > width
-            );
-            assert!(
-                f64::from(intersection.height) <= height
-                    && f64::from(intersection.height.next_up()) > height
-            );
+            let width = (f64::from(a.x) + f64::from(a.width)).min(f64::from(b.x) + f64::from(b.width)) - f64::from(intersection.x);
+            let height = (f64::from(a.y) + f64::from(a.height)).min(f64::from(b.y) + f64::from(b.height)) - f64::from(intersection.y);
+            assert!(f64::from(intersection.width) <= width && f64::from(intersection.width.next_up()) > width);
+            assert!(f64::from(intersection.height) <= height && f64::from(intersection.height.next_up()) > height);
             let mut nested = intersection;
             for _ in 0..64 {
                 nested = nested.intersection(&intersection).unwrap();
@@ -335,10 +261,7 @@ mod tests {
                 contained(nested, b);
             }
         }
-        assert_eq!(
-            RectF::new(0.0, 0.0, 10.0, 10.0).intersection(&RectF::new(5.0, 5.0, 10.0, 10.0)),
-            Some(RectF::new(5.0, 5.0, 5.0, 5.0))
-        );
+        assert_eq!(RectF::new(0.0, 0.0, 10.0, 10.0).intersection(&RectF::new(5.0, 5.0, 10.0, 10.0)), Some(RectF::new(5.0, 5.0, 5.0, 5.0)));
         for empty in [
             RectF::new(10.0, 0.0, 1.0, 1.0), // touching, not overlapping
             RectF::new(20.0, 20.0, 1.0, 1.0),

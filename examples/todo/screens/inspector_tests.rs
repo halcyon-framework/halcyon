@@ -404,8 +404,9 @@ impl Screen for ObservedTodo {
             rows[1].zip(caption(&frame.scene.root, "Priority")).and_then(|(row, header)| {
                 fn in_lane(nodes: &[SceneNode], text: &str, row: Point, header: Point) -> Option<Point> {
                     nodes.iter().find_map(|node| match node {
-                        SceneNode::Text(label) if label.text == text && (label.position.x - header.x).abs() < 0.1 && (label.position.y - row.y).abs() < 4.0 =>
-                            Some(label.position),
+                        SceneNode::Text(label) if label.text == text && (label.position.x - header.x).abs() < 0.1 && (label.position.y - row.y).abs() < 4.0 => {
+                            Some(label.position)
+                        }
                         SceneNode::RetainedFragment(fragment) => in_lane(&fragment.children, text, row, header),
                         SceneNode::Clip(clip) => in_lane(&clip.children, text, row, header),
                         SceneNode::Layer(layer) => in_lane(&layer.children, text, row, header),

@@ -4,13 +4,12 @@
 //! SPEC-HAL-081B: Type-level surface role separation.
 //! SPEC-HAL-081C: Overlay surface support.
 
-use super::CompositorIdentity;
-use super::contract::{
-    BaseContract, Contract, Contracted, MultiSurfaceContract, SceneKey,
-    assert_base_contract_surface_count,
+use super::{
+    CompositorIdentity,
+    contract::{BaseContract, Contract, Contracted, MultiSurfaceContract, SceneKey, assert_base_contract_surface_count},
+    surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility},
+    surface_role::BaseSurfaceTag,
 };
-use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
-use super::surface_role::BaseSurfaceTag;
 use crate::core::math::RectF;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -35,7 +34,7 @@ fn next_surface_id() -> SurfaceId {
 #[derive(Debug, Default)]
 pub struct SurfaceStack {
     /// Surfaces ordered by z_index (lowest first).
-    surfaces: Vec<SurfaceState>,
+    surfaces:   Vec<SurfaceState>,
     /// Flag indicating if the stack needs re-sorting.
     needs_sort: bool,
 }
@@ -84,13 +83,7 @@ impl SurfaceStack {
     /// - INV-PROV-01: Parent surface MUST exist
     /// - INV-PROV-02: Parent surface MUST be a Base surface
     /// - INV-ZORD-02: Overlay z-index MUST be > parent's z-index
-    pub(crate) fn create_overlay_surface(
-        &mut self,
-        z_index: i32,
-        bounds: RectF,
-        scene_key: u64,
-        parent_surface: SurfaceId,
-    ) -> Option<SurfaceId> {
+    pub(crate) fn create_overlay_surface(&mut self, z_index: i32, bounds: RectF, scene_key: u64, parent_surface: SurfaceId) -> Option<SurfaceId> {
         // INV-PROV-01: Parent must exist
         let parent_idx = self.find_index(parent_surface)?;
         let parent = &self.surfaces[parent_idx];
@@ -127,8 +120,7 @@ impl SurfaceStack {
             // SPEC-HAL-081C INV-LIFE-04/05: Cascade-destroy overlay children
             if is_base {
                 // Remove all overlays that have this surface as parent
-                self.surfaces
-                    .retain(|s| s.parent_surface != Some(id) || s.is_base());
+                self.surfaces.retain(|s| s.parent_surface != Some(id) || s.is_base());
             }
 
             // Now remove the surface itself (find_index again since indices may have shifted)
@@ -186,20 +178,15 @@ impl SurfaceStack {
         }
     }
 
-    pub fn apply_frame_projection(
-        &self,
-        projection: &NavigationFrameProjection,
-    ) -> Result<ProjectedSurfaceView, FrameProjectionError> {
+    pub fn apply_frame_projection(&self, projection: &NavigationFrameProjection) -> Result<ProjectedSurfaceView, FrameProjectionError> {
         let mut navigation_contexts = Vec::with_capacity(projection.navigation_contexts.len());
         for (context_index, context) in projection.navigation_contexts.iter().enumerate() {
             let mut navigation_surfaces = Vec::with_capacity(context.navigation_surfaces.len());
             for surface in &context.navigation_surfaces {
-                let state = self.get_state(*surface).ok_or(
-                    FrameProjectionError::MissingNavigationSurface {
-                        context_index,
-                        surface: *surface,
-                    },
-                )?;
+                let state = self.get_state(*surface).ok_or(FrameProjectionError::MissingNavigationSurface {
+                    context_index,
+                    surface: *surface,
+                })?;
                 if !state.is_base() {
                     return Err(FrameProjectionError::NavigationSurfaceRoleMismatch {
                         context_index,
@@ -209,12 +196,10 @@ impl SurfaceStack {
                 navigation_surfaces.push(state.to_descriptor());
             }
             if let Some(active_surface) = context.active_surface {
-                let state = self.get_state(active_surface).ok_or(
-                    FrameProjectionError::MissingActiveSurface {
-                        context_index,
-                        surface: active_surface,
-                    },
-                )?;
+                let state = self.get_state(active_surface).ok_or(FrameProjectionError::MissingActiveSurface {
+                    context_index,
+                    surface: active_surface,
+                })?;
                 if !state.is_base() || !context.navigation_surfaces.contains(&active_surface) {
                     return Err(FrameProjectionError::ActiveSurfaceOutsideContext {
                         context_index,
@@ -229,9 +214,7 @@ impl SurfaceStack {
         }
 
         for surface in &projection.overlay_surfaces {
-            let state = self
-                .get_state(*surface)
-                .ok_or(FrameProjectionError::MissingOverlaySurface(*surface))?;
+            let state = self.get_state(*surface).ok_or(FrameProjectionError::MissingOverlaySurface(*surface))?;
             if !state.is_overlay() {
                 return Err(FrameProjectionError::OverlaySurfaceRoleMismatch(*surface));
             }
@@ -302,21 +285,11 @@ impl SurfaceStack {
     /// here with a debug assertion.
     fn build_snapshot<C: Contract>(&self) -> SurfaceStackSnapshot<C> {
         // INV-ZORD: Verify z-order invariant (surfaces must be sorted by z_index)
-        debug_assert!(
-            self.surfaces
-                .windows(2)
-                .all(|w| w[0].z_index <= w[1].z_index),
-            "Z-order invariant violation: surfaces not sorted by z_index"
-        );
+        debug_assert!(self.surfaces.windows(2).all(|w| w[0].z_index <= w[1].z_index), "Z-order invariant violation: surfaces not sorted by z_index");
 
         SurfaceStackSnapshot {
-            surfaces: self
-                .surfaces
-                .iter()
-                .filter(|s| s.is_base())
-                .map(|s| s.to_descriptor())
-                .collect(),
-            _phase: Contracted::new(),
+            surfaces: self.surfaces.iter().filter(|s| s.is_base()).map(|s| s.to_descriptor()).collect(),
+            _phase:   Contracted::new(),
         }
     }
 
@@ -349,10 +322,7 @@ impl SurfaceStack {
     }
 
     /// Check if the stack is empty.
-    #[allow(
-        dead_code,
-        reason = "Retained stack emptiness query at the compositor owner boundary"
-    )]
+    #[allow(dead_code, reason = "Retained stack emptiness query at the compositor owner boundary")]
     pub fn is_empty(&self) -> bool {
         self.surfaces.is_empty()
     }
@@ -365,9 +335,7 @@ impl SurfaceStack {
     /// SPEC-HAL-081C: Check if a surface is a base surface.
     #[allow(dead_code)] // Will be used in future 081C tasks
     pub(super) fn is_base_surface(&self, id: SurfaceId) -> bool {
-        self.find_index(id)
-            .map(|idx| self.surfaces[idx].is_base())
-            .unwrap_or(false)
+        self.find_index(id).map(|idx| self.surfaces[idx].is_base()).unwrap_or(false)
     }
 
     /// SPEC-HAL-081C: Get the parent surface of an overlay.
@@ -399,11 +367,7 @@ impl SurfaceStack {
         let _ = parent_state; // Used only for validation
 
         // Collect overlays with this parent, already sorted by z_index
-        self.surfaces
-            .iter()
-            .filter(|s| s.parent_surface == Some(parent))
-            .map(|s| s.id)
-            .collect()
+        self.surfaces.iter().filter(|s| s.parent_surface == Some(parent)).map(|s| s.id).collect()
     }
 
     /// Get a surface state by ID (internal use).
@@ -434,15 +398,15 @@ impl SurfaceStack {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationProjectionContext {
     pub navigation_surfaces: Vec<SurfaceId>,
-    pub active_surface: Option<SurfaceId>,
+    pub active_surface:      Option<SurfaceId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationFrameProjection {
-    compositor_identity: CompositorIdentity,
+    compositor_identity:     CompositorIdentity,
     pub navigation_contexts: Vec<NavigationProjectionContext>,
-    pub overlay_surfaces: Vec<SurfaceId>,
-    pub focused_surface: Option<SurfaceId>,
+    pub overlay_surfaces:    Vec<SurfaceId>,
+    pub focused_surface:     Option<SurfaceId>,
 }
 
 impl NavigationFrameProjection {
@@ -469,23 +433,23 @@ impl NavigationFrameProjection {
 pub enum FrameProjectionError {
     WrongCompositor {
         expected: CompositorIdentity,
-        actual: CompositorIdentity,
+        actual:   CompositorIdentity,
     },
     MissingNavigationSurface {
         context_index: usize,
-        surface: SurfaceId,
+        surface:       SurfaceId,
     },
     NavigationSurfaceRoleMismatch {
         context_index: usize,
-        surface: SurfaceId,
+        surface:       SurfaceId,
     },
     MissingActiveSurface {
         context_index: usize,
-        surface: SurfaceId,
+        surface:       SurfaceId,
     },
     ActiveSurfaceOutsideContext {
         context_index: usize,
-        surface: SurfaceId,
+        surface:       SurfaceId,
     },
     MissingOverlaySurface(SurfaceId),
     OverlaySurfaceRoleMismatch(SurfaceId),
@@ -495,7 +459,7 @@ pub enum FrameProjectionError {
 #[derive(Debug, Clone)]
 pub struct ProjectedNavigationContext {
     pub navigation_surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
-    pub active_surface: Option<SurfaceId>,
+    pub active_surface:      Option<SurfaceId>,
 }
 
 /// Navigation-projected view of compositor surfaces.
@@ -505,8 +469,8 @@ pub struct ProjectedNavigationContext {
 #[derive(Debug, Clone)]
 pub struct ProjectedSurfaceView {
     pub navigation_contexts: Vec<ProjectedNavigationContext>,
-    pub overlay_surfaces: Vec<SurfaceId>,
-    pub focused_surface: Option<SurfaceId>,
+    pub overlay_surfaces:    Vec<SurfaceId>,
+    pub focused_surface:     Option<SurfaceId>,
 }
 
 /// Immutable snapshot of the surface stack.
@@ -538,7 +502,7 @@ pub struct SurfaceStackSnapshot<P: Contract = BaseContract> {
     /// Base surfaces (always present under any contract).
     surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
     /// Phase marker for compile-time enforcement.
-    _phase: Contracted<P>,
+    _phase:   Contracted<P>,
 }
 
 impl<P: Contract> SurfaceStackSnapshot<P> {
@@ -705,13 +669,9 @@ mod tests {
         let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
 
         // Create overlay with valid parent and higher z-index
-        let overlay_id =
-            stack.create_overlay_surface(100, RectF::new(10.0, 10.0, 200.0, 100.0), 2, base_id);
+        let overlay_id = stack.create_overlay_surface(100, RectF::new(10.0, 10.0, 200.0, 100.0), 2, base_id);
 
-        assert!(
-            overlay_id.is_some(),
-            "Overlay creation should succeed with valid parent"
-        );
+        assert!(overlay_id.is_some(), "Overlay creation should succeed with valid parent");
         let overlay_id = overlay_id.unwrap();
 
         // Verify counts
@@ -736,16 +696,11 @@ mod tests {
         let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
 
         // Create overlay
-        let _overlay_id =
-            stack.create_overlay_surface(100, RectF::new(10.0, 10.0, 200.0, 100.0), 2, base_id);
+        let _overlay_id = stack.create_overlay_surface(100, RectF::new(10.0, 10.0, 200.0, 100.0), 2, base_id);
 
         // Snapshot should only contain base surface
         let snapshot = stack.snapshot();
-        assert_eq!(
-            snapshot.len(),
-            1,
-            "Snapshot should contain only base surfaces"
-        );
+        assert_eq!(snapshot.len(), 1, "Snapshot should contain only base surfaces");
         assert_eq!(snapshot.iter().next().unwrap().id, base_id);
     }
 
@@ -755,18 +710,13 @@ mod tests {
         let mut stack = SurfaceStack::new();
 
         let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
-        let overlay1_id =
-            stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
+        let overlay1_id = stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
         let overlay1_id = overlay1_id.unwrap();
 
         // Try to create overlay with overlay parent (should fail)
-        let result =
-            stack.create_overlay_surface(200, RectF::new(0.0, 0.0, 50.0, 50.0), 3, overlay1_id);
+        let result = stack.create_overlay_surface(200, RectF::new(0.0, 0.0, 50.0, 50.0), 3, overlay1_id);
 
-        assert!(
-            result.is_none(),
-            "Creating overlay with overlay parent should fail"
-        );
+        assert!(result.is_none(), "Creating overlay with overlay parent should fail");
     }
 
     /// SPEC-HAL-081C INV-ZORD-02: Overlay z-index must be > parent z-index.
@@ -777,13 +727,9 @@ mod tests {
         let base_id = stack.create_surface(100, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
 
         // Try to create overlay with z-index <= parent (should fail)
-        let result =
-            stack.create_overlay_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
+        let result = stack.create_overlay_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
 
-        assert!(
-            result.is_none(),
-            "Creating overlay with z-index <= parent should fail"
-        );
+        assert!(result.is_none(), "Creating overlay with z-index <= parent should fail");
     }
 
     /// SPEC-HAL-081C INV-PROV-01: Overlay requires existing parent.
@@ -796,13 +742,9 @@ mod tests {
         stack.destroy_surface(temp_id);
 
         // Try to create overlay with non-existent parent
-        let result =
-            stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, temp_id);
+        let result = stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, temp_id);
 
-        assert!(
-            result.is_none(),
-            "Creating overlay with non-existent parent should fail"
-        );
+        assert!(result.is_none(), "Creating overlay with non-existent parent should fail");
     }
 
     /// SPEC-HAL-081C INV-LIFE-04/05: Destroying base cascades to overlays.
@@ -812,10 +754,8 @@ mod tests {
 
         // Create base with two overlays
         let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
-        let overlay1_id =
-            stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
-        let overlay2_id =
-            stack.create_overlay_surface(200, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id);
+        let overlay1_id = stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
+        let overlay2_id = stack.create_overlay_surface(200, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id);
 
         assert!(overlay1_id.is_some());
         assert!(overlay2_id.is_some());
@@ -826,11 +766,7 @@ mod tests {
         assert!(destroyed);
 
         // All surfaces should be gone
-        assert_eq!(
-            stack.len(),
-            0,
-            "Destroying base should cascade to all overlays"
-        );
+        assert_eq!(stack.len(), 0, "Destroying base should cascade to all overlays");
         assert!(!stack.contains(base_id));
         assert!(!stack.contains(overlay1_id.unwrap()));
         assert!(!stack.contains(overlay2_id.unwrap()));
@@ -842,9 +778,7 @@ mod tests {
         let mut stack = SurfaceStack::new();
 
         let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
-        let overlay_id = stack
-            .create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id)
-            .unwrap();
+        let overlay_id = stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id).unwrap();
 
         // Destroy only overlay
         let destroyed = stack.destroy_surface(overlay_id);
@@ -867,14 +801,8 @@ mod tests {
 
         let state = stack.get_state(base_id).unwrap();
 
-        assert!(
-            state.is_base(),
-            "Base surface state should have parent_surface=None"
-        );
-        assert!(
-            state.parent_surface.is_none(),
-            "Base surface should have no parent"
-        );
+        assert!(state.is_base(), "Base surface state should have parent_surface=None");
+        assert!(state.parent_surface.is_none(), "Base surface should have no parent");
     }
 
     // ========================================================================
@@ -911,11 +839,7 @@ mod tests {
         // INVARIANT: Every overlay's z-index must be > base's z-index
         for overlay_id in [overlay1, overlay2, overlay3] {
             let overlay_state = stack.get_state(overlay_id).unwrap();
-            assert!(
-                overlay_state.is_overlay(),
-                "Surface {:?} must be an overlay",
-                overlay_id
-            );
+            assert!(overlay_state.is_overlay(), "Surface {:?} must be an overlay", overlay_id);
             assert!(
                 overlay_state.z_index > base_z,
                 "INVARIANT VIOLATION: Overlay {:?} z_index {} must be > parent z_index {}",
@@ -940,15 +864,9 @@ mod tests {
         let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
 
         // Create multiple overlays
-        let overlay1 = stack
-            .create_overlay_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id)
-            .unwrap();
-        let overlay2 = stack
-            .create_overlay_surface(20, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id)
-            .unwrap();
-        let overlay3 = stack
-            .create_overlay_surface(30, RectF::new(0.0, 0.0, 100.0, 100.0), 4, base_id)
-            .unwrap();
+        let overlay1 = stack.create_overlay_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id).unwrap();
+        let overlay2 = stack.create_overlay_surface(20, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id).unwrap();
+        let overlay3 = stack.create_overlay_surface(30, RectF::new(0.0, 0.0, 100.0, 100.0), 4, base_id).unwrap();
 
         // Stack has 4 surfaces total
         assert_eq!(stack.len(), 4, "Stack should have 1 base + 3 overlays");
@@ -957,31 +875,14 @@ mod tests {
         let snapshot = stack.snapshot();
 
         // INVARIANT: Snapshot must contain exactly 1 surface (the base)
-        assert_eq!(
-            snapshot.len(),
-            1,
-            "INVARIANT VIOLATION: Snapshot must contain only base surfaces, found {}",
-            snapshot.len()
-        );
+        assert_eq!(snapshot.len(), 1, "INVARIANT VIOLATION: Snapshot must contain only base surfaces, found {}", snapshot.len());
 
         // INVARIANT: The single surface must be the base, not any overlay
         let snapshot_ids: Vec<_> = snapshot.iter().map(|s| s.id).collect();
-        assert!(
-            snapshot_ids.contains(&base_id),
-            "INVARIANT VIOLATION: Snapshot must contain base surface"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay1),
-            "INVARIANT VIOLATION: Snapshot must not contain overlay1"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay2),
-            "INVARIANT VIOLATION: Snapshot must not contain overlay2"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay3),
-            "INVARIANT VIOLATION: Snapshot must not contain overlay3"
-        );
+        assert!(snapshot_ids.contains(&base_id), "INVARIANT VIOLATION: Snapshot must contain base surface");
+        assert!(!snapshot_ids.contains(&overlay1), "INVARIANT VIOLATION: Snapshot must not contain overlay1");
+        assert!(!snapshot_ids.contains(&overlay2), "INVARIANT VIOLATION: Snapshot must not contain overlay2");
+        assert!(!snapshot_ids.contains(&overlay3), "INVARIANT VIOLATION: Snapshot must not contain overlay3");
     }
 
     /// INVARIANT: Destruction does not reorder unrelated surfaces.
@@ -998,17 +899,11 @@ mod tests {
         let base2 = stack.create_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2);
 
         // Create overlays for base1
-        let overlay1a = stack
-            .create_overlay_surface(20, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base1)
-            .unwrap();
-        let overlay1b = stack
-            .create_overlay_surface(30, RectF::new(0.0, 0.0, 50.0, 50.0), 4, base1)
-            .unwrap();
+        let overlay1a = stack.create_overlay_surface(20, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base1).unwrap();
+        let overlay1b = stack.create_overlay_surface(30, RectF::new(0.0, 0.0, 50.0, 50.0), 4, base1).unwrap();
 
         // Create overlay for base2
-        let overlay2a = stack
-            .create_overlay_surface(60, RectF::new(0.0, 0.0, 50.0, 50.0), 5, base2)
-            .unwrap();
+        let overlay2a = stack.create_overlay_surface(60, RectF::new(0.0, 0.0, 50.0, 50.0), 5, base2).unwrap();
 
         // Verify initial state: 5 surfaces total
         assert_eq!(stack.len(), 5);
@@ -1022,43 +917,25 @@ mod tests {
 
         // base2 must retain its z-index
         let base2_z_after = stack.get_state(base2).unwrap().z_index;
-        assert_eq!(
-            base2_z_before, base2_z_after,
-            "INVARIANT VIOLATION: Destroying overlay1a changed base2's z-index"
-        );
+        assert_eq!(base2_z_before, base2_z_after, "INVARIANT VIOLATION: Destroying overlay1a changed base2's z-index");
 
         // base2's overlay must still exist
-        assert!(
-            stack.contains(overlay2a),
-            "INVARIANT VIOLATION: Destroying overlay1a removed unrelated overlay2a"
-        );
+        assert!(stack.contains(overlay2a), "INVARIANT VIOLATION: Destroying overlay1a removed unrelated overlay2a");
 
         // --- Test 2: Destroying base removes its overlays, not unrelated surfaces ---
         stack.destroy_surface(base1);
 
         // base1 and its remaining overlay (overlay1b) should be gone
         assert!(!stack.contains(base1), "base1 should be destroyed");
-        assert!(
-            !stack.contains(overlay1b),
-            "overlay1b should be cascade-destroyed"
-        );
+        assert!(!stack.contains(overlay1b), "overlay1b should be cascade-destroyed");
 
         // base2 and its overlay must remain
-        assert!(
-            stack.contains(base2),
-            "INVARIANT VIOLATION: Destroying base1 removed unrelated base2"
-        );
-        assert!(
-            stack.contains(overlay2a),
-            "INVARIANT VIOLATION: Destroying base1 removed unrelated overlay2a"
-        );
+        assert!(stack.contains(base2), "INVARIANT VIOLATION: Destroying base1 removed unrelated base2");
+        assert!(stack.contains(overlay2a), "INVARIANT VIOLATION: Destroying base1 removed unrelated overlay2a");
 
         // base2's z-index must be unchanged
         let base2_z_final = stack.get_state(base2).unwrap().z_index;
-        assert_eq!(
-            base2_z_before, base2_z_final,
-            "INVARIANT VIOLATION: Destroying base1 changed base2's z-index"
-        );
+        assert_eq!(base2_z_before, base2_z_final, "INVARIANT VIOLATION: Destroying base1 changed base2's z-index");
 
         // Final state: 2 surfaces (base2 + overlay2a)
         assert_eq!(stack.len(), 2);
@@ -1104,11 +981,7 @@ mod tests {
         let snapshot = stack.snapshot_multi();
 
         // Verify all 3 base surfaces are present in z-order
-        assert_eq!(
-            snapshot.len(),
-            3,
-            "MultiSurfaceContract should permit 3 base surfaces"
-        );
+        assert_eq!(snapshot.len(), 3, "MultiSurfaceContract should permit 3 base surfaces");
 
         let surfaces: Vec<_> = snapshot.iter().collect();
         assert_eq!(surfaces[0].id, id2, "First should be z=5");
@@ -1132,35 +1005,21 @@ mod tests {
         let base2 = stack.create_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2);
 
         // Create overlays for each base
-        let overlay1 = stack
-            .create_overlay_surface(10, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base1)
-            .unwrap();
-        let overlay2 = stack
-            .create_overlay_surface(60, RectF::new(0.0, 0.0, 50.0, 50.0), 4, base2)
-            .unwrap();
+        let overlay1 = stack.create_overlay_surface(10, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base1).unwrap();
+        let overlay2 = stack.create_overlay_surface(60, RectF::new(0.0, 0.0, 50.0, 50.0), 4, base2).unwrap();
 
         // Stack has 4 surfaces total
         assert_eq!(stack.len(), 4, "Stack should have 2 bases + 2 overlays");
 
         // snapshot_multi() should only contain base surfaces
         let snapshot = stack.snapshot_multi();
-        assert_eq!(
-            snapshot.len(),
-            2,
-            "MultiSurfaceContract snapshot should contain only base surfaces"
-        );
+        assert_eq!(snapshot.len(), 2, "MultiSurfaceContract snapshot should contain only base surfaces");
 
         let snapshot_ids: Vec<_> = snapshot.iter().map(|s| s.id).collect();
         assert!(snapshot_ids.contains(&base1), "Snapshot must contain base1");
         assert!(snapshot_ids.contains(&base2), "Snapshot must contain base2");
-        assert!(
-            !snapshot_ids.contains(&overlay1),
-            "Snapshot must NOT contain overlay1"
-        );
-        assert!(
-            !snapshot_ids.contains(&overlay2),
-            "Snapshot must NOT contain overlay2"
-        );
+        assert!(!snapshot_ids.contains(&overlay1), "Snapshot must NOT contain overlay1");
+        assert!(!snapshot_ids.contains(&overlay2), "Snapshot must NOT contain overlay2");
     }
 
     /// SPEC-HAL-081B: Both contracts filter overlays identically.
@@ -1172,28 +1031,16 @@ mod tests {
 
         // Create base with overlays (single base for BaseContract compatibility)
         let base = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
-        let _overlay1 = stack
-            .create_overlay_surface(10, RectF::new(0.0, 0.0, 50.0, 50.0), 2, base)
-            .unwrap();
-        let _overlay2 = stack
-            .create_overlay_surface(20, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base)
-            .unwrap();
+        let _overlay1 = stack.create_overlay_surface(10, RectF::new(0.0, 0.0, 50.0, 50.0), 2, base).unwrap();
+        let _overlay2 = stack.create_overlay_surface(20, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base).unwrap();
 
         // BaseContract snapshot (via snapshot_unchecked to avoid panic with overlays)
         let base_snapshot = stack.snapshot();
         let multi_snapshot = stack.snapshot_multi();
 
         // Both should have exactly 1 surface (the base)
-        assert_eq!(
-            base_snapshot.len(),
-            1,
-            "BaseContract snapshot should have 1 surface"
-        );
-        assert_eq!(
-            multi_snapshot.len(),
-            1,
-            "MultiSurfaceContract snapshot should have 1 surface"
-        );
+        assert_eq!(base_snapshot.len(), 1, "BaseContract snapshot should have 1 surface");
+        assert_eq!(multi_snapshot.len(), 1, "MultiSurfaceContract snapshot should have 1 surface");
 
         // Both should have the same base surface
         assert_eq!(base_snapshot.iter().next().unwrap().id, base);

@@ -3,16 +3,18 @@
 // optional labels, and disabled state.
 // SPEC-HAL-018: Uses App + Screen pattern
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::busy_indicator::BusyIndicator;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::busy_indicator::BusyIndicator,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== BusyIndicator Demo ===");
     println!("Features:");
@@ -28,14 +30,14 @@ fn main() {
 
 struct BusyIndicatorDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl BusyIndicatorDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -45,20 +47,15 @@ impl Screen for BusyIndicatorDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
 
         // Title
-        cx.tree
-            .add_child(root, Box::new(Label::new("BusyIndicator Demo")), None, 1);
+        cx.tree.add_child(root, Box::new(Label::new("BusyIndicator Demo")), None, 1);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
 
         // Content column
-        let content_col =
-            cx.tree
-                .add_child(root, Box::new(Flex::column().with_spacing(12.0)), None, 3);
+        let content_col = cx.tree.add_child(root, Box::new(Flex::column().with_spacing(12.0)), None, 3);
 
         // BusyIndicator 1: with label
         let bi1 = BusyIndicator::new().with_label("Loading...");
@@ -78,15 +75,12 @@ impl Screen for BusyIndicatorDemoScreen {
         cx.tree.add_child(content_col, Box::new(bi4), None, 3);
 
         // Spacer
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
 
         // Help text
-        cx.tree
-            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 5);
+        cx.tree.add_child(root, Box::new(Label::new("Close the window to exit")), None, 5);
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
 
         &mut self.placeholder
     }

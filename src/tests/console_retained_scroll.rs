@@ -1,20 +1,24 @@
-use crate::core::app::RetainedSceneTestHarness;
-use crate::core::event::{
-    FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, ScrollSource, WindowId,
+use crate::{
+    core::{
+        app::RetainedSceneTestHarness,
+        event::{FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, ScrollSource, WindowId},
+        event_router::EventRouter,
+        icon::IconRegistry,
+        layout::Constraints,
+        math::{Point, Size},
+        rect_authority::UpdateAuthorityGuard,
+        scene::SceneNode,
+        theme::Theme,
+        widget::{UpdateContext, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::binding_registry::BindingRegistry,
+    widgets::{
+        console::{Console, ConsoleConfig, ConsoleOverflowMode, ConsoleViewMode},
+        scroll_area::ScrollArea,
+    },
 };
-use crate::core::event_router::EventRouter;
-use crate::core::icon::IconRegistry;
-use crate::core::layout::Constraints;
-use crate::core::math::{Point, Size};
-use crate::core::rect_authority::UpdateAuthorityGuard;
-use crate::core::scene::SceneNode;
-use crate::core::theme::Theme;
-use crate::core::widget::{UpdateContext, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::binding_registry::BindingRegistry;
-use crate::widgets::console::{Console, ConsoleConfig, ConsoleOverflowMode, ConsoleViewMode};
-use crate::widgets::scroll_area::ScrollArea;
 use std::time::Instant;
 
 #[test]
@@ -35,14 +39,7 @@ fn console_capacity_override_survives_clear() {
             let state = console.state.borrow();
             assert_eq!(state.lines.len(), 3);
             assert_eq!(state.lines.capacity(), 3);
-            assert_eq!(
-                state
-                    .lines
-                    .iter()
-                    .map(|line| line.spans[0].text.as_str())
-                    .collect::<Vec<_>>(),
-                ["before-b", "before-c", "before-d"],
-            );
+            assert_eq!(state.lines.iter().map(|line| line.spans[0].text.as_str()).collect::<Vec<_>>(), ["before-b", "before-c", "before-d"],);
         }
 
         console.clear();
@@ -52,24 +49,10 @@ fn console_capacity_override_survives_clear() {
             console.push_text(text, None);
         }
         let state = console.state.borrow();
-        assert_eq!(
-            state.lines.len(),
-            3,
-            "clear must preserve the builder's bound"
-        );
+        assert_eq!(state.lines.len(), 3, "clear must preserve the builder's bound");
         assert_eq!(state.lines.capacity(), 3);
-        assert_eq!(
-            state
-                .lines
-                .iter()
-                .map(|line| line.spans[0].text.as_str())
-                .collect::<Vec<_>>(),
-            ["after-b", "after-c", "after-d"],
-        );
-        assert_eq!(
-            [initial_capacity, cleared_capacity, state.config.capacity],
-            [3; 3]
-        );
+        assert_eq!(state.lines.iter().map(|line| line.spans[0].text.as_str()).collect::<Vec<_>>(), ["after-b", "after-c", "after-d"],);
+        assert_eq!([initial_capacity, cleared_capacity, state.config.capacity], [3; 3]);
         assert_eq!(state.view_mode, ConsoleViewMode::Live);
     }
 
@@ -84,20 +67,20 @@ fn console_capacity_override_survives_clear() {
 fn scroll_input(x: f32, y: f32, delta_y: f32) -> FusedInputEvent {
     FusedInputEvent::Scroll {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(x, y),
-        delta: (0.0, delta_y),
-        source: ScrollSource::Wheel,
+        time:      Instant::now(),
+        pos:       Point::new(x, y),
+        delta:     (0.0, delta_y),
+        source:    ScrollSource::Wheel,
     }
 }
 
 fn pointer_down_input(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(x, y),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(x, y),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     }
 }
@@ -141,16 +124,7 @@ fn console_scroll_review_resume_cycle_does_not_require_resize_layout() {
 
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(console), None, 0);
-    let scroll_area = tree.add_child(
-        root,
-        Box::new(
-            ScrollArea::new_unwired()
-                .with_scrollbars(true)
-                .enable_horizontal_scrollbar(false),
-        ),
-        None,
-        0,
-    );
+    let scroll_area = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_scrollbars(true).enable_horizontal_scrollbar(false)), None, 0);
     let body = tree.add_child(scroll_area, Box::new(body), None, 0);
     tree.node_mut(scroll_area)
         .unwrap()
@@ -190,15 +164,7 @@ fn console_scroll_review_resume_cycle_does_not_require_resize_layout() {
     let following_y = first_scroll_y(&following_frame.scene_root).unwrap();
     assert!(following_y > 0.0);
 
-    router.route_input_event(
-        &mut tree,
-        scroll_input(160.0, 90.0, 80.0),
-        Some(root),
-        &mut text,
-        None,
-        &mut domain_state,
-        &mut bindings,
-    );
+    router.route_input_event(&mut tree, scroll_input(160.0, 90.0, 80.0), Some(root), &mut text, None, &mut domain_state, &mut bindings);
     assert!(scroll_target_y(&tree, scroll_area) < bottom);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(state.borrow().view_mode, ConsoleViewMode::Review);
@@ -215,13 +181,7 @@ fn console_scroll_review_resume_cycle_does_not_require_resize_layout() {
 
     let snapshot_len = state.borrow().snapshot.as_ref().unwrap().len();
     {
-        let console = tree
-            .node_mut(root)
-            .unwrap()
-            .widget
-            .as_any_mut()
-            .downcast_mut::<Console>()
-            .unwrap();
+        let console = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<Console>().unwrap();
         for index in 80..100 {
             console.push_text(&format!("line {index}"), None);
         }
@@ -242,15 +202,7 @@ fn console_scroll_review_resume_cycle_does_not_require_resize_layout() {
     let review_frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     let review_y = first_scroll_y(&review_frame.scene_root).unwrap();
 
-    router.route_input_event(
-        &mut tree,
-        pointer_down_input(160.0, 150.0),
-        Some(root),
-        &mut text,
-        None,
-        &mut domain_state,
-        &mut bindings,
-    );
+    router.route_input_event(&mut tree, pointer_down_input(160.0, 150.0), Some(root), &mut text, None, &mut domain_state, &mut bindings);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(state.borrow().view_mode, ConsoleViewMode::Live);
     assert!(scroll_target_y(&tree, scroll_area) > bottom);
@@ -263,15 +215,7 @@ fn console_scroll_review_resume_cycle_does_not_require_resize_layout() {
     assert!(resumed_frame.scene_built);
     assert!(first_scroll_y(&resumed_frame.scene_root).unwrap() > review_y);
 
-    router.route_input_event(
-        &mut tree,
-        scroll_input(160.0, 90.0, 80.0),
-        Some(root),
-        &mut text,
-        None,
-        &mut domain_state,
-        &mut bindings,
-    );
+    router.route_input_event(&mut tree, scroll_input(160.0, 90.0, 80.0), Some(root), &mut text, None, &mut domain_state, &mut bindings);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(state.borrow().view_mode, ConsoleViewMode::Review);
 }
@@ -285,28 +229,13 @@ fn wrapped_console_measures_visible_rows_and_corrects_scroll_extent() {
     let console = Console::with_config(config);
     let state = console.state.clone();
     for index in 0..24 {
-        console.push_text(
-            &format!(
-                "wrapped entry {index}: {}",
-                "alpha beta gamma delta epsilon zeta eta theta ".repeat(4)
-            ),
-            None,
-        );
+        console.push_text(&format!("wrapped entry {index}: {}", "alpha beta gamma delta epsilon zeta eta theta ".repeat(4)), None);
     }
     let body_widget = console.create_body();
 
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(console), None, 0);
-    let scroll_area = tree.add_child(
-        root,
-        Box::new(
-            ScrollArea::new_unwired()
-                .with_scrollbars(true)
-                .enable_horizontal_scrollbar(false),
-        ),
-        None,
-        0,
-    );
+    let scroll_area = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_scrollbars(true).enable_horizontal_scrollbar(false)), None, 0);
     let body = tree.add_child(scroll_area, Box::new(body_widget), None, 0);
     tree.node_mut(scroll_area)
         .unwrap()
@@ -337,9 +266,7 @@ fn wrapped_console_measures_visible_rows_and_corrects_scroll_extent() {
     let measured_total = {
         let state = state.borrow();
         assert!(state.row_heights.fixed_height().is_none());
-        (0..state.effective_line_count())
-            .map(|index| state.row_heights.height_at(index))
-            .sum::<f32>()
+        (0..state.effective_line_count()).map(|index| state.row_heights.height_at(index)).sum::<f32>()
     };
     assert!(measured_total > estimated_total);
     assert!(tree.node(body).unwrap().widget.needs_update());
@@ -348,10 +275,7 @@ fn wrapped_console_measures_visible_rows_and_corrects_scroll_extent() {
         let _update = UpdateAuthorityGuard::enter();
         let mut cx = UpdateContext::new(None);
         cx.begin_widget_update();
-        tree.node_mut(body)
-            .unwrap()
-            .widget
-            .update(1.0 / 60.0, &mut cx);
+        tree.node_mut(body).unwrap().widget.update(1.0 / 60.0, &mut cx);
         let (_, _, layout_invalidated) = cx.take_widget_invalidations();
         layout_invalidated
     };
@@ -359,13 +283,7 @@ fn wrapped_console_measures_visible_rows_and_corrects_scroll_extent() {
     tree.mark_layout_dirty(body);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
 
-    let scroll_area = tree
-        .node(scroll_area)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<ScrollArea>()
-        .unwrap();
+    let scroll_area = tree.node(scroll_area).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
     assert!(scroll_area.content_extent_height() > estimated_total);
     assert!(scroll_area.test_max_scroll_y() > estimated_total - constraints.max_height);
 }

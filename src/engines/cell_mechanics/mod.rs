@@ -46,46 +46,54 @@
 //              (`u64::MAX` / `f32::NAN`) force first-pass measurement after
 //              cell-source registration.
 
-use std::cell::{Ref, RefCell, RefMut};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
-
-use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorId};
-use crate::core::icon::IconId;
-use crate::core::layout::Constraints;
-use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
-use crate::core::widget_tree::{NodeId, WidgetKey, WidgetTree};
-use crate::engines::cell_source::{
-    Cell, CellEditorFactory, CellSource, ComboBoxCellEditorSpec, EditExitReason, PermissionAction,
-    PermissionQuery, PermissionResult, PropertyValue, RowArchetype, Severity,
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
 };
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, SharedHts, VisibleRow};
-use crate::model::tabular::column::ColumnId;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::tabular_view::data_adapter::OrderRevision;
+
+use crate::{
+    core::{
+        composite_text_edit::{CompositeEditOutcome, CompositeEditorId},
+        icon::IconId,
+        layout::Constraints,
+        math::{RectF, Size},
+        paint::LAYER_CONTENT,
+        text_engine::compute_control_text_baseline_y,
+        widget::{LayoutContext, PaintContext, Widget},
+        widget_tree::{NodeId, WidgetKey, WidgetTree},
+    },
+    engines::{
+        cell_source::{
+            Cell, CellEditorFactory, CellSource, ComboBoxCellEditorSpec, EditExitReason, PermissionAction, PermissionQuery, PermissionResult, PropertyValue,
+            RowArchetype, Severity,
+        },
+        hierarchical::{HierarchicalTabularSubstrate, SharedHts, VisibleRow},
+    },
+    model::tabular::column::ColumnId,
+    utils::id::TreeWidgetId,
+    widgets::tabular_view::data_adapter::OrderRevision,
+};
 
 /// One explicitly requested cell choice role, independent of recyclable node slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CompositeChoiceRoleKey {
-    pub row_id: u64,
+    pub row_id:    u64,
     pub column_id: ColumnId,
 }
 
 /// Pure layout output. The engine attaches the publishing body's concrete mount.
 #[derive(Debug, Clone)]
 pub(crate) struct CompositeChoiceRole {
-    pub key: CompositeChoiceRoleKey,
+    pub key:        CompositeChoiceRoleKey,
     pub widget_key: WidgetKey,
-    pub rect: RectF,
+    pub rect:       RectF,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct CompositeChoiceManifest {
     pub provider_revision: OrderRevision,
-    pub roles: Vec<CompositeChoiceRole>,
+    pub roles:             Vec<CompositeChoiceRole>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +114,10 @@ pub(crate) enum CompositeChoiceAdmission {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResidentCellFamily { Choice, DateTime }
+pub(crate) enum ResidentCellFamily {
+    Choice,
+    DateTime,
+}
 
 #[derive(Clone)]
 pub(crate) enum ResidentCellSpec {
@@ -116,7 +127,10 @@ pub(crate) enum ResidentCellSpec {
 
 impl ResidentCellSpec {
     fn family(&self) -> ResidentCellFamily {
-        match self { Self::Choice(_) => ResidentCellFamily::Choice, Self::DateTime(_) => ResidentCellFamily::DateTime }
+        match self {
+            Self::Choice(_) => ResidentCellFamily::Choice,
+            Self::DateTime(_) => ResidentCellFamily::DateTime,
+        }
     }
 }
 
@@ -128,25 +142,33 @@ pub(crate) enum ResidentCellTarget {
 
 impl ResidentCellTarget {
     pub(crate) fn owner(&self) -> TreeWidgetId {
-        match self { Self::Choice(id) => id.host, Self::DateTime(mount) => mount.owner() }
+        match self {
+            Self::Choice(id) => id.host,
+            Self::DateTime(mount) => mount.owner(),
+        }
     }
     fn family(&self) -> ResidentCellFamily {
-        match self { Self::Choice(_) => ResidentCellFamily::Choice, Self::DateTime(_) => ResidentCellFamily::DateTime }
+        match self {
+            Self::Choice(_) => ResidentCellFamily::Choice,
+            Self::DateTime(_) => ResidentCellFamily::DateTime,
+        }
     }
     pub(crate) fn valid(&self, tree: &WidgetTree) -> bool {
         match self {
             Self::Choice(id) => tree.validate_composite_editor(id).is_ok(),
-            Self::DateTime(mount) => mount.is_live()
-                && tree.concrete_mount(mount.owner()).as_ref() == Some(mount),
+            Self::DateTime(mount) => mount.is_live() && tree.concrete_mount(mount.owner()).as_ref() == Some(mount),
         }
     }
     pub(crate) fn ready(&self, tree: &WidgetTree) -> bool {
         match self {
             Self::Choice(id) => tree.composite_editor_ready(id),
-            Self::DateTime(mount) => self.valid(tree) && tree.find_by_id(mount.owner())
-                .and_then(|node| tree.node(node))
-                .is_some_and(|node| matches!(node.resident_cell_host,
-                    crate::core::widget_tree::ResidentCellHost::DateTime { ready: true })),
+            Self::DateTime(mount) => {
+                self.valid(tree)
+                    && tree
+                        .find_by_id(mount.owner())
+                        .and_then(|node| tree.node(node))
+                        .is_some_and(|node| matches!(node.resident_cell_host, crate::core::widget_tree::ResidentCellHost::DateTime { ready: true }))
+            }
         }
     }
 }
@@ -165,25 +187,25 @@ pub(crate) struct CompositeChoiceMountFacts {
 /// Phase-2 work is consumed immediately after the data-owner borrow ends.
 pub(crate) enum CompositeChoiceWork {
     Mount {
-        role: CompositeChoiceRoleKey,
-        key: WidgetKey,
+        role:   CompositeChoiceRoleKey,
+        key:    WidgetKey,
         widget: Box<dyn Widget>,
         family: ResidentCellFamily,
     },
     Sync {
-        role: CompositeChoiceRoleKey,
-        target: ResidentCellTarget,
-        spec: ResidentCellSpec,
+        role:    CompositeChoiceRoleKey,
+        target:  ResidentCellTarget,
+        spec:    ResidentCellSpec,
         factory: Rc<dyn CellEditorFactory>,
     },
     Remove {
-        role: CompositeChoiceRoleKey,
-        node: NodeId,
-        owner: TreeWidgetId,
+        role:   CompositeChoiceRoleKey,
+        node:   NodeId,
+        owner:  TreeWidgetId,
         target: ResidentCellTarget,
     },
     NonReady {
-        role: CompositeChoiceRoleKey,
+        role:   CompositeChoiceRoleKey,
         target: Option<ResidentCellTarget>,
         reason: CompositeChoiceReadiness,
     },
@@ -191,24 +213,24 @@ pub(crate) enum CompositeChoiceWork {
 
 pub(crate) enum CompositeChoiceSettlement {
     Mounted {
-        role: CompositeChoiceRoleKey,
-        node: NodeId,
-        owner: TreeWidgetId,
+        role:   CompositeChoiceRoleKey,
+        node:   NodeId,
+        owner:  TreeWidgetId,
         target: ResidentCellTarget,
     },
     Synced {
-        role: CompositeChoiceRoleKey,
+        role:    CompositeChoiceRoleKey,
         outcome: CompositeEditOutcome,
     },
     Removed {
         role: CompositeChoiceRoleKey,
     },
     Rejected {
-        role: CompositeChoiceRoleKey,
+        role:    CompositeChoiceRoleKey,
         outcome: CompositeEditOutcome,
     },
     NonReady {
-        role: CompositeChoiceRoleKey,
+        role:   CompositeChoiceRoleKey,
         reason: CompositeChoiceReadiness,
     },
 }
@@ -216,7 +238,9 @@ pub(crate) enum CompositeChoiceSettlement {
 /// Private data-owner hook; it grants no tree, event, or peer-widget access.
 pub(crate) trait CompositeChoiceOwner {
     /// Closed ListView ancestor notification; other cell consumers have no row hover.
-    fn clear_list_view_row_hover(&mut self) -> bool { false }
+    fn clear_list_view_row_hover(&mut self) -> bool {
+        false
+    }
 
     /// Only ListView's existing body owner supplies this closed edge handoff.
     fn list_view_cell_edges(&self, _rect: RectF) -> Option<crate::core::appearance::ListViewCellEdgeInput> {
@@ -235,10 +259,10 @@ pub(crate) trait CompositeChoiceOwner {
 }
 
 struct MountedCompositeChoice {
-    node: NodeId,
-    owner: TreeWidgetId,
+    node:   NodeId,
+    owner:  TreeWidgetId,
     target: ResidentCellTarget,
-    ready: bool,
+    ready:  bool,
 }
 
 impl MountedCompositeChoice {
@@ -291,10 +315,7 @@ impl PeFocus {
     }
 
     /// Row identity when focused. `None` only on `PeFocus::None`.
-    #[allow(
-        dead_code,
-        reason = "Retained row-axis identity projection for cell and band focus"
-    )]
+    #[allow(dead_code, reason = "Retained row-axis identity projection for cell and band focus")]
     pub(crate) fn row_id(&self) -> Option<u64> {
         match self {
             PeFocus::Cell { row_id, .. } | PeFocus::Band { row_id } => Some(*row_id),
@@ -313,14 +334,14 @@ impl PeFocus {
 /// (between an `EditIntent::Begin` and the next layout pass that mounts
 /// the editor).
 pub struct EditSession {
-    pub row_id: u64,
-    pub column_id: ColumnId,
+    pub row_id:          u64,
+    pub column_id:       ColumnId,
     /// Editor's widget id, set after the editor is mounted.
     pub child_widget_id: Option<TreeWidgetId>,
     /// Editor's tree node id, set after the editor is mounted. Used by
     /// `reconcile_edit_session_owned` to find and remove the editor child when
     /// the session ends (INV-PE-TREE-DEFERRED).
-    pub editor_node_id: Option<NodeId>,
+    pub editor_node_id:  Option<NodeId>,
 }
 
 /// A recorded editor exit, queued by the substrate-owned sink and drained
@@ -328,10 +349,10 @@ pub struct EditSession {
 /// exited and the value it carried. The consumer maps each record to its
 /// own intent in its layout pass (see `drain_edit_outcomes`).
 pub struct EditOutcome {
-    pub row: u64,
-    pub col: ColumnId,
+    pub row:    u64,
+    pub col:    ColumnId,
     pub reason: EditExitReason,
-    pub value: Option<PropertyValue>,
+    pub value:  Option<PropertyValue>,
 }
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
@@ -380,11 +401,11 @@ pub struct CellMechanicsSubstrate {
     /// Always-mounted ComboBox editor NodeIds keyed by `(node_id, column_id)`.
     /// Consumer-owned column configuration decides which string cells mount
     /// combo editors; CMS owns tree reconciliation and geometry.
-    always_mounted_combo_box_editors: HashMap<CompositeChoiceRoleKey, MountedCompositeChoice>,
-    composite_choice_desired: HashMap<CompositeChoiceRoleKey, CompositeChoiceRole>,
-    composite_choice_revision: Option<OrderRevision>,
+    always_mounted_combo_box_editors:  HashMap<CompositeChoiceRoleKey, MountedCompositeChoice>,
+    composite_choice_desired:          HashMap<CompositeChoiceRoleKey, CompositeChoiceRole>,
+    composite_choice_revision:         Option<OrderRevision>,
     composite_choice_waiting_manifest: HashSet<CompositeChoiceRoleKey>,
-    composite_choice_readiness: HashMap<CompositeChoiceRoleKey, CompositeChoiceReadiness>,
+    composite_choice_readiness:        HashMap<CompositeChoiceRoleKey, CompositeChoiceReadiness>,
 
     /// Active edit-session state (SPEC-HAL-260A §8.1). State truth: this
     /// field is set/cleared by the consumer's intent funnel and read by
@@ -510,27 +531,15 @@ impl CellMechanicsSubstrate {
     /// per-column max widths to `hts.set_column_content_width`; the
     /// resolver uses them as the elastic floor.
     /// SPEC-PM-016-R5: `CellSource::cell()` is O(1) per call.
-    pub fn prepare_layout(
-        &mut self,
-        cx: &mut LayoutContext<'_>,
-        available_width: f32,
-        scale_factor: f32,
-    ) {
+    pub fn prepare_layout(&mut self, cx: &mut LayoutContext<'_>, available_width: f32, scale_factor: f32) {
         let needs_measurement = {
-            let current_rev = self
-                .cell_source
-                .as_ref()
-                .map(|cs| cs.borrow().revision())
-                .unwrap_or(0);
-            current_rev != self.content_width_cache_revision
-                || scale_factor != self.content_width_cache_scale
+            let current_rev = self.cell_source.as_ref().map(|cs| cs.borrow().revision()).unwrap_or(0);
+            current_rev != self.content_width_cache_revision || scale_factor != self.content_width_cache_scale
         };
         if needs_measurement {
             self.measure_elastic_content_widths(cx, scale_factor);
         }
-        self.hts
-            .borrow_mut()
-            .resolve_geometry(available_width, scale_factor);
+        self.hts.borrow_mut().resolve_geometry(available_width, scale_factor);
     }
 
     /// Measure max content width per elastic column by shaping every
@@ -558,11 +567,7 @@ impl CellMechanicsSubstrate {
             .map(|c| c.id)
             .collect();
 
-        let current_revision = self
-            .cell_source
-            .as_ref()
-            .map(|cs| cs.borrow().revision())
-            .unwrap_or(0);
+        let current_revision = self.cell_source.as_ref().map(|cs| cs.borrow().revision()).unwrap_or(0);
 
         if elastic_columns.is_empty() {
             // No elastic columns — clear cache markers so a future
@@ -577,9 +582,7 @@ impl CellMechanicsSubstrate {
             // No cell source — nothing to measure. Clear elastic content
             // widths (revert to flex_share behavior).
             for col_id in &elastic_columns {
-                self.hts
-                    .borrow_mut()
-                    .set_column_content_width(*col_id, None);
+                self.hts.borrow_mut().set_column_content_width(*col_id, None);
             }
             return;
         };
@@ -589,8 +592,7 @@ impl CellMechanicsSubstrate {
         // (see TreeView dispatch and future shared paint).
         let swatch_overhead = (row_height - 6.0).max(0.0) + 4.0;
 
-        let mut max_per_column: std::collections::HashMap<ColumnId, f32> =
-            elastic_columns.iter().map(|id| (*id, 0.0_f32)).collect();
+        let mut max_per_column: std::collections::HashMap<ColumnId, f32> = elastic_columns.iter().map(|id| (*id, 0.0_f32)).collect();
 
         // Borrow the cell source once; iterate node_ids via topology.
         // CMS does not require `PropertyDataSource::nodes()` — it reads row
@@ -612,11 +614,7 @@ impl CellMechanicsSubstrate {
                         }
                         let run = cx.text_engine.shape(&display, font_size);
                         let text_overhead = 2.0 * data_text_padding;
-                        let cell_swatch = if matches!(cell.value, PropertyValue::Color(_)) {
-                            swatch_overhead
-                        } else {
-                            0.0
-                        };
+                        let cell_swatch = if matches!(cell.value, PropertyValue::Color(_)) { swatch_overhead } else { 0.0 };
                         let total = run.width + text_overhead + cell_swatch;
                         if let Some(slot) = max_per_column.get_mut(col_id) {
                             if total > *slot {
@@ -630,14 +628,8 @@ impl CellMechanicsSubstrate {
 
         // Write measurements + update cache markers.
         for (col_id, max_width) in &max_per_column {
-            let value = if *max_width > 0.0 {
-                Some(*max_width)
-            } else {
-                None
-            };
-            self.hts
-                .borrow_mut()
-                .set_column_content_width(*col_id, value);
+            let value = if *max_width > 0.0 { Some(*max_width) } else { None };
+            self.hts.borrow_mut().set_column_content_width(*col_id, value);
         }
         self.content_width_cache_revision = current_revision;
         self.content_width_cache_scale = scale_factor;
@@ -667,20 +659,13 @@ impl CellMechanicsSubstrate {
             return;
         };
 
-        let column_ids: Vec<ColumnId> = self
-            .hts
-            .borrow()
-            .column_layout()
-            .body_slots()
-            .map(|s| s.column_id)
-            .collect();
+        let column_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         let source = source_rc.borrow();
         for vr in visible_rows {
             for col_id in &column_ids {
                 let cell_opt = source.cell(vr.node_id, *col_id);
-                self.realized_cell_values
-                    .insert((vr.node_id, *col_id), cell_opt);
+                self.realized_cell_values.insert((vr.node_id, *col_id), cell_opt);
             }
         }
     }
@@ -696,19 +681,12 @@ impl CellMechanicsSubstrate {
     {
         self.realized_cell_values.clear();
 
-        let column_ids: Vec<ColumnId> = self
-            .hts
-            .borrow()
-            .column_layout()
-            .body_slots()
-            .map(|s| s.column_id)
-            .collect();
+        let column_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         for vr in visible_rows {
             for col_id in &column_ids {
                 let cell_opt = resolve(vr.node_id, *col_id);
-                self.realized_cell_values
-                    .insert((vr.node_id, *col_id), cell_opt);
+                self.realized_cell_values.insert((vr.node_id, *col_id), cell_opt);
             }
         }
     }
@@ -718,9 +696,7 @@ impl CellMechanicsSubstrate {
     /// returned `None` at realization time (e.g. tree-kind / NonData
     /// columns). Paint MUST NOT call the cell source directly.
     pub fn realized_cell_value(&self, node_id: u64, column_id: ColumnId) -> Option<&Cell> {
-        self.realized_cell_values
-            .get(&(node_id, column_id))
-            .and_then(|opt| opt.as_ref())
+        self.realized_cell_values.get(&(node_id, column_id)).and_then(|opt| opt.as_ref())
     }
 
     /// Render one data cell's content inside its rect. Per-variant
@@ -753,13 +729,7 @@ impl CellMechanicsSubstrate {
     /// cells align horizontally with editor children (TextField / ComboBox
     /// inner / etc.) — consumers SHOULD register data columns with this
     /// inset assumption.
-    pub fn paint_one_cell(
-        &self,
-        cx: &mut PaintContext<'_>,
-        cell: &Cell,
-        cell_rect: RectF,
-        is_selected: bool,
-    ) {
+    pub fn paint_one_cell(&self, cx: &mut PaintContext<'_>, cell: &Cell, cell_rect: RectF, is_selected: bool) {
         let theme = cx.theme;
         let font_size = theme.typography.font_size;
         let data_text_padding = theme.geometry.text_field.padding_x;
@@ -786,12 +756,8 @@ impl CellMechanicsSubstrate {
             PropertyValue::Color(c) => {
                 let swatch_size = (row_height - 6.0).max(0.0);
                 let swatch_y = row_y + (row_height - swatch_size) / 2.0;
-                cx.scene.push_rect(
-                    RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size),
-                    *c,
-                    LAYER_CONTENT,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size), *c, LAYER_CONTENT, None);
                 cx.scene.push_border_rect(
                     RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size),
                     theme.colors.borders.subtle,
@@ -805,23 +771,11 @@ impl CellMechanicsSubstrate {
                 let box_size = (row_height - 8.0).max(0.0);
                 let box_x = cell_inner_x;
                 let box_y = row_y + (row_height - box_size) / 2.0;
-                cx.scene.push_border_rect(
-                    RectF::new(box_x, box_y, box_size, box_size),
-                    theme.colors.borders.default,
-                    1.0,
-                    LAYER_CONTENT,
-                    None,
-                );
+                cx.scene
+                    .push_border_rect(RectF::new(box_x, box_y, box_size, box_size), theme.colors.borders.default, 1.0, LAYER_CONTENT, None);
                 if *b {
                     if let Some(def) = cx.icon_registry.get(IconId::CHECK) {
-                        cx.scene.push_icon(
-                            def,
-                            box_x,
-                            box_y,
-                            box_size,
-                            value_color,
-                            LAYER_CONTENT + 1,
-                        );
+                        cx.scene.push_icon(def, box_x, box_y, box_size, value_color, LAYER_CONTENT + 1);
                     }
                 }
                 render_text = false;
@@ -836,22 +790,9 @@ impl CellMechanicsSubstrate {
                 };
                 let run = cx.text_engine.shape(label, font_size);
                 let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = row_y
-                    + compute_control_text_baseline_y(
-                        row_height,
-                        metrics.ascent,
-                        metrics.descent,
-                        theme.typography.baseline_offset,
-                    );
+                let baseline_y = row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let text_y = baseline_y - metrics.ascent;
-                cx.text_engine.draw(
-                    &run,
-                    cell_inner_x,
-                    text_y,
-                    badge_color,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, cell_inner_x, text_y, badge_color, LAYER_CONTENT + 2, cx.scene);
                 render_text = false;
             }
             PropertyValue::String(_)
@@ -869,22 +810,9 @@ impl CellMechanicsSubstrate {
             if !display.is_empty() {
                 let run = cx.text_engine.shape(&display, font_size);
                 let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = row_y
-                    + compute_control_text_baseline_y(
-                        row_height,
-                        metrics.ascent,
-                        metrics.descent,
-                        theme.typography.baseline_offset,
-                    );
+                let baseline_y = row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let text_y = baseline_y - metrics.ascent;
-                cx.text_engine.draw(
-                    &run,
-                    content_x,
-                    text_y,
-                    value_color,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, content_x, text_y, value_color, LAYER_CONTENT + 2, cx.scene);
             }
         }
 
@@ -902,13 +830,7 @@ impl CellMechanicsSubstrate {
     /// `row_height` / `scroll_offset` come from the owned HTS; the window
     /// (`viewport_height`, `first_sorted`, `visible_count`) is supplied by
     /// the consumer body, which caches it at layout time.
-    pub fn hit_test_row(
-        &self,
-        local_y: f32,
-        viewport_height: f32,
-        first_sorted: usize,
-        visible_count: usize,
-    ) -> Option<usize> {
+    pub fn hit_test_row(&self, local_y: f32, viewport_height: f32, first_sorted: usize, visible_count: usize) -> Option<usize> {
         let row_height = self.hts.borrow().row_height();
         // SPEC-PM-017: f32 shim — CMS converts at the rung-5 audit.
         let scroll_offset = self.hts.borrow().scroll_offset() as f32;
@@ -963,18 +885,10 @@ impl CellMechanicsSubstrate {
             }
         }
 
-        let slots: Vec<_> = self
-            .hts
-            .borrow()
-            .try_column_layout()?
-            .body_slots()
-            .collect();
+        let slots: Vec<_> = self.hts.borrow().try_column_layout()?.body_slots().collect();
 
         let geometry_x = local_x + scroll_x;
-        let col_id = slots
-            .iter()
-            .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
-            .map(|s| s.column_id)?;
+        let col_id = slots.iter().find(|s| geometry_x >= s.x && geometry_x < s.x + s.width).map(|s| s.column_id)?;
         Some((node_id, col_id))
     }
 
@@ -999,9 +913,9 @@ impl CellMechanicsSubstrate {
         }
 
         let geometry_x = local_x + scroll_x;
-        slots[..slots.len() - 1].iter().any(|slot| {
-            (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
-        })
+        slots[..slots.len() - 1]
+            .iter()
+            .any(|slot| (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH)
     }
 
     /// Reconcile always-mounted Bool editor children (Checkboxes) for
@@ -1021,13 +935,8 @@ impl CellMechanicsSubstrate {
     ///
     /// SPEC-HAL-260A §6.2. SPEC-HAL-260A §7.3 (cell_widget_key encoding).
     /// Reconcile is layout-phase; child-widget mounts happen via `cx.tree`.
-    pub fn reconcile_always_mounted_editors<F>(
-        &mut self,
-        cx: &mut LayoutContext<'_>,
-        self_node_id: NodeId,
-        visible_rows: &[VisibleRow],
-        on_bool_toggle: F,
-    ) where
+    pub fn reconcile_always_mounted_editors<F>(&mut self, cx: &mut LayoutContext<'_>, self_node_id: NodeId, visible_rows: &[VisibleRow], on_bool_toggle: F)
+    where
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
     {
         let source_rc = self.cell_source.clone();
@@ -1043,9 +952,9 @@ impl CellMechanicsSubstrate {
                     return false;
                 };
                 let perm = source_rc.borrow().permission_check(PermissionQuery {
-                    row_id: node_id,
+                    row_id:       node_id,
                     column_index: Some(slot_idx),
-                    action: PermissionAction::Edit,
+                    action:       PermissionAction::Edit,
                 });
                 matches!(perm, PermissionResult::Permit)
             },
@@ -1071,8 +980,7 @@ impl CellMechanicsSubstrate {
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
         P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
     {
-        self.reconcile_bool_editors(cx, self_node_id, visible_rows, None,
-            is_bool_editor_enabled, on_bool_toggle);
+        self.reconcile_bool_editors(cx, self_node_id, visible_rows, None, is_bool_editor_enabled, on_bool_toggle);
     }
 
     pub(crate) fn reconcile_listview_bool_editors_with<F, P>(
@@ -1087,8 +995,7 @@ impl CellMechanicsSubstrate {
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
         P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
     {
-        self.reconcile_bool_editors(cx, self_node_id, visible_rows, Some(cell_rect),
-            is_bool_editor_enabled, on_bool_toggle);
+        self.reconcile_bool_editors(cx, self_node_id, visible_rows, Some(cell_rect), is_bool_editor_enabled, on_bool_toggle);
     }
 
     fn reconcile_bool_editors<F, P>(
@@ -1124,11 +1031,7 @@ impl CellMechanicsSubstrate {
             let row_height = hts.row_height();
             // SPEC-PM-017: f32 shim for the existing intrinsic allocation.
             let scroll_offset = hts.scroll_offset() as f32;
-            let first_sorted = if row_height > 0.0 {
-                (scroll_offset / row_height).floor() as usize
-            } else {
-                0
-            };
+            let first_sorted = if row_height > 0.0 { (scroll_offset / row_height).floor() as usize } else { 0 };
             (row_height, first_sorted)
         });
 
@@ -1137,13 +1040,7 @@ impl CellMechanicsSubstrate {
         // `permission_check` matches body-slot ordinal — consumers that
         // override the permission gate consume column_index in this
         // sense.
-        let body_slot_ids: Vec<ColumnId> = self
-            .hts
-            .borrow()
-            .column_layout()
-            .body_slots()
-            .map(|s| s.column_id)
-            .collect();
+        let body_slot_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         // Mounted list: (visible_row_index, node_id, column_id,
         // body_slot_index, current_bool, enabled). Bool cells always use
@@ -1152,11 +1049,7 @@ impl CellMechanicsSubstrate {
         let mut mounted: Vec<(usize, u64, ColumnId, usize, bool, bool)> = Vec::new();
         for (vi, vr) in visible_rows.iter().enumerate() {
             for (slot_idx, col_id) in body_slot_ids.iter().enumerate() {
-                let cell = match self
-                    .realized_cell_values
-                    .get(&(vr.node_id, *col_id))
-                    .and_then(|opt| opt.as_ref())
-                {
+                let cell = match self.realized_cell_values.get(&(vr.node_id, *col_id)).and_then(|opt| opt.as_ref()) {
                     Some(c) => c,
                     None => continue,
                 };
@@ -1169,16 +1062,10 @@ impl CellMechanicsSubstrate {
             }
         }
 
-        let mounted_keys: HashSet<(u64, ColumnId)> =
-            mounted.iter().map(|(_, n, c, _, _, _)| (*n, *c)).collect();
+        let mounted_keys: HashSet<(u64, ColumnId)> = mounted.iter().map(|(_, n, c, _, _, _)| (*n, *c)).collect();
 
         // Stale removal: cells in the pool that are no longer mounted bool cells.
-        let stale: Vec<(u64, ColumnId)> = self
-            .always_mounted_editors
-            .keys()
-            .filter(|key| !mounted_keys.contains(key))
-            .copied()
-            .collect();
+        let stale: Vec<(u64, ColumnId)> = self.always_mounted_editors.keys().filter(|key| !mounted_keys.contains(key)).copied().collect();
         for key in stale {
             if let Some(child_node) = self.always_mounted_editors.remove(&key) {
                 cx.tree.remove_node(child_node);
@@ -1191,13 +1078,7 @@ impl CellMechanicsSubstrate {
 
         // Body-slot rect lookup (re-borrow column_layout in a fresh scope
         // since the earlier borrow released).
-        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
-            .hts
-            .borrow()
-            .column_layout()
-            .body_slots()
-            .map(|s| (s.column_id, (s.x, s.width)))
-            .collect();
+        let slot_geom: HashMap<ColumnId, (f32, f32)> = self.hts.borrow().column_layout().body_slots().map(|s| (s.column_id, (s.x, s.width))).collect();
 
         for (vi, node_id, col_id, slot_idx, current_bool, enabled) in mounted {
             let key_pair = (node_id, col_id);
@@ -1224,9 +1105,7 @@ impl CellMechanicsSubstrate {
                 // 48 bits in bits 16-63; column_index (body-slot ordinal)
                 // 15 bits in bits 1-15. Disjoint from disclosure
                 // (`node_id << 1`, tag bit 0 = 0).
-                let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
-                    | ((slot_idx as u64 & 0x7FFF) << 1)
-                    | 1;
+                let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot_idx as u64 & 0x7FFF) << 1) | 1;
                 let key = Some(WidgetKey::U64(key_u64));
                 let child = cx.tree.add_child(self_node_id, editor, key, 0);
                 if let Err(refusal) = cx.tree.qualify_cell_editor(self_node_id, child, node_id, col_id) {
@@ -1239,10 +1118,11 @@ impl CellMechanicsSubstrate {
             let surface_changed = cx.tree.node_mut(child_node).is_some_and(|node| {
                 node.parent == Some(self_node_id)
                     && node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
-                    && crate::widgets::cell_editor_factory::set_listview_bool_surface(
-                        node.widget.as_mut(), listview_cell_rect.is_some())
+                    && crate::widgets::cell_editor_factory::set_listview_bool_surface(node.widget.as_mut(), listview_cell_rect.is_some())
             });
-            if surface_changed { cx.tree.mark_paint_dirty(child_node); }
+            if surface_changed {
+                cx.tree.mark_paint_dirty(child_node);
+            }
 
             if let Some((slot_x, slot_width)) = slot_geom.get(&col_id) {
                 if let Some(cell_rect) = listview_cell_rect {
@@ -1256,10 +1136,7 @@ impl CellMechanicsSubstrate {
                 let cb_x = slot_x + cell_text_padding;
                 let cy_offset = (row_height - checkbox_size) / 2.0;
                 let by = (first_sorted + vi) as f32 * row_height + cy_offset;
-                cx.set_child_rect(
-                    child_node,
-                    RectF::new(cb_x, by, checkbox_size, checkbox_size),
-                );
+                cx.set_child_rect(child_node, RectF::new(cb_x, by, checkbox_size, checkbox_size));
             } else {
                 cx.layout_child(child_node, Constraints::tight(Size::new(0.0, 0.0)));
                 cx.set_child_rect(child_node, RectF::zero());
@@ -1268,13 +1145,10 @@ impl CellMechanicsSubstrate {
     }
 
     pub(crate) fn has_composite_choice_roles(&self) -> bool {
-        !self.always_mounted_combo_box_editors.is_empty()
-            || !self.composite_choice_desired.is_empty()
+        !self.always_mounted_combo_box_editors.is_empty() || !self.composite_choice_desired.is_empty()
     }
 
-    pub(crate) fn mounted_composite_choice_targets(
-        &self,
-    ) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)> {
+    pub(crate) fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)> {
         self.always_mounted_combo_box_editors
             .iter()
             .map(|(role, mounted)| (*role, mounted.target.clone()))
@@ -1296,31 +1170,20 @@ impl CellMechanicsSubstrate {
         if let Some(manifest) = manifest {
             if manifest.provider_revision == provider_revision {
                 self.composite_choice_revision = Some(provider_revision);
-                self.composite_choice_desired = manifest
-                    .roles
-                    .into_iter()
-                    .map(|role| (role.key, role))
-                    .collect();
-                self.composite_choice_waiting_manifest.retain(|key| {
-                    self.composite_choice_desired.contains_key(key)
-                        || self.always_mounted_combo_box_editors.contains_key(key)
-                });
+                self.composite_choice_desired = manifest.roles.into_iter().map(|role| (role.key, role)).collect();
+                self.composite_choice_waiting_manifest
+                    .retain(|key| self.composite_choice_desired.contains_key(key) || self.always_mounted_combo_box_editors.contains_key(key));
                 for key in self.composite_choice_desired.keys() {
                     self.composite_choice_waiting_manifest.remove(key);
                 }
-                self.composite_choice_readiness.retain(|key, _| {
-                    self.composite_choice_desired.contains_key(key)
-                        || self.always_mounted_combo_box_editors.contains_key(key)
-                });
+                self.composite_choice_readiness
+                    .retain(|key, _| self.composite_choice_desired.contains_key(key) || self.always_mounted_combo_box_editors.contains_key(key));
             } else {
                 // A rejected structural description does not disturb independent live roles.
                 for role in manifest.roles {
-                    if !self
-                        .always_mounted_combo_box_editors
-                        .contains_key(&role.key)
-                    {
+                    if !self.always_mounted_combo_box_editors.contains_key(&role.key) {
                         work.push(CompositeChoiceWork::NonReady {
-                            role: role.key,
+                            role:   role.key,
                             target: None,
                             reason: CompositeChoiceReadiness::Stale,
                         });
@@ -1342,8 +1205,7 @@ impl CellMechanicsSubstrate {
             let mounted = self.always_mounted_combo_box_editors.get(&role);
             let realized = current_manifest && self.composite_choice_desired.contains_key(&role);
             if let Some(mounted) = mounted {
-                let Some(facts) = mounts.get(&role).filter(|facts| facts.target == mounted.target)
-                else {
+                let Some(facts) = mounts.get(&role).filter(|facts| facts.target == mounted.target) else {
                     work.push(mounted.remove(role));
                     continue;
                 };
@@ -1397,7 +1259,9 @@ impl CellMechanicsSubstrate {
             if let Some(mounted) = mounted {
                 if mounted.target.family() != spec.family() {
                     work.push(CompositeChoiceWork::NonReady {
-                        role, target: Some(mounted.target.clone()), reason: CompositeChoiceReadiness::Error,
+                        role,
+                        target: Some(mounted.target.clone()),
+                        reason: CompositeChoiceReadiness::Error,
                     });
                     continue;
                 }
@@ -1412,17 +1276,21 @@ impl CellMechanicsSubstrate {
                 let family = spec.family();
                 let widget = match spec {
                     ResidentCellSpec::Choice(spec) => Some(factory.create_combo_box_editor(
-                        &spec, (role.row_id, role.column_id),
+                        &spec,
+                        (role.row_id, role.column_id),
                         Box::new(move |value| callback(role, ResidentCellCommit::Choice(value))),
                     )),
                     ResidentCellSpec::DateTime(spec) => factory.create_date_time_editor(
-                        &spec, (role.row_id, role.column_id),
+                        &spec,
+                        (role.row_id, role.column_id),
                         Box::new(move |value| callback(role, ResidentCellCommit::DateTime(value))),
                     ),
                 };
                 let Some(widget) = widget else {
                     work.push(CompositeChoiceWork::NonReady {
-                        role, target: None, reason: CompositeChoiceReadiness::Unavailable,
+                        role,
+                        target: None,
+                        reason: CompositeChoiceReadiness::Unavailable,
                     });
                     continue;
                 };
@@ -1439,12 +1307,7 @@ impl CellMechanicsSubstrate {
 
     pub(crate) fn settle_composite_choice(&mut self, settlement: CompositeChoiceSettlement) {
         match settlement {
-            CompositeChoiceSettlement::Mounted {
-                role,
-                node,
-                owner,
-                target,
-            } => {
+            CompositeChoiceSettlement::Mounted { role, node, owner, target } => {
                 self.always_mounted_combo_box_editors.insert(
                     role,
                     MountedCompositeChoice {
@@ -1457,22 +1320,15 @@ impl CellMechanicsSubstrate {
                 self.composite_choice_readiness.remove(&role);
             }
             CompositeChoiceSettlement::Synced { role, outcome } => {
-                let ready = matches!(
-                    outcome,
-                    CompositeEditOutcome::Applied | CompositeEditOutcome::Unchanged
-                );
+                let ready = matches!(outcome, CompositeEditOutcome::Applied | CompositeEditOutcome::Unchanged);
                 if let Some(mounted) = self.always_mounted_combo_box_editors.get_mut(&role) {
                     mounted.ready = ready;
                 }
                 if ready {
                     self.composite_choice_readiness.remove(&role);
                 } else {
-                    self.composite_choice_readiness
-                        .insert(role, CompositeChoiceReadiness::Unavailable);
-                    if matches!(
-                        outcome,
-                        CompositeEditOutcome::Stale | CompositeEditOutcome::Retired
-                    ) {
+                    self.composite_choice_readiness.insert(role, CompositeChoiceReadiness::Unavailable);
+                    if matches!(outcome, CompositeEditOutcome::Stale | CompositeEditOutcome::Retired) {
                         self.always_mounted_combo_box_editors.remove(&role);
                         self.composite_choice_waiting_manifest.insert(role);
                     }
@@ -1484,10 +1340,7 @@ impl CellMechanicsSubstrate {
                 self.composite_choice_waiting_manifest.remove(&role);
             }
             CompositeChoiceSettlement::Rejected { role, outcome } => {
-                if matches!(
-                    outcome,
-                    CompositeEditOutcome::Stale | CompositeEditOutcome::Retired
-                ) {
+                if matches!(outcome, CompositeEditOutcome::Stale | CompositeEditOutcome::Retired) {
                     self.always_mounted_combo_box_editors.remove(&role);
                     if !self.composite_choice_desired.contains_key(&role) {
                         self.composite_choice_waiting_manifest.remove(&role);
@@ -1499,16 +1352,13 @@ impl CellMechanicsSubstrate {
                     mounted.ready = false;
                 }
                 self.composite_choice_waiting_manifest.insert(role);
-                self.composite_choice_readiness
-                    .insert(role, CompositeChoiceReadiness::Unavailable);
+                self.composite_choice_readiness.insert(role, CompositeChoiceReadiness::Unavailable);
             }
             CompositeChoiceSettlement::NonReady { role, reason } => {
                 if let Some(mounted) = self.always_mounted_combo_box_editors.get_mut(&role) {
                     mounted.ready = false;
                 }
-                if self.composite_choice_desired.contains_key(&role)
-                    || self.always_mounted_combo_box_editors.contains_key(&role)
-                {
+                if self.composite_choice_desired.contains_key(&role) || self.always_mounted_combo_box_editors.contains_key(&role) {
                     self.composite_choice_readiness.insert(role, reason);
                 }
             }
@@ -1516,46 +1366,28 @@ impl CellMechanicsSubstrate {
     }
 
     /// Layout consumes only established readiness and geometry, never factory props.
-    pub(crate) fn layout_composite_choices(
-        &self,
-        cx: &mut LayoutContext<'_>,
-        roles: &[CompositeChoiceRole],
-    ) {
+    pub(crate) fn layout_composite_choices(&self, cx: &mut LayoutContext<'_>, roles: &[CompositeChoiceRole]) {
         for (key, mounted) in &self.always_mounted_combo_box_editors {
-            if cx.tree.widget_id_for_node(mounted.node) != Some(mounted.owner)
-                || !mounted.target.valid(cx.tree)
-            {
+            if cx.tree.widget_id_for_node(mounted.node) != Some(mounted.owner) || !mounted.target.valid(cx.tree) {
                 continue;
             }
             let rect = roles
                 .iter()
-                .find(|role| {
-                    role.key == *key
-                        && mounted.ready
-                        && mounted.target.ready(cx.tree)
-                })
+                .find(|role| role.key == *key && mounted.ready && mounted.target.ready(cx.tree))
                 .map(|role| role.rect)
                 .unwrap_or_else(RectF::zero);
-            cx.layout_child(
-                mounted.node,
-                Constraints::tight(Size::new(rect.width, rect.height)),
-            );
+            cx.layout_child(mounted.node, Constraints::tight(Size::new(rect.width, rect.height)));
             cx.set_child_rect(mounted.node, rect);
         }
     }
 
     #[cfg(test)]
     pub(crate) fn composite_choice_ready(&self, key: CompositeChoiceRoleKey) -> bool {
-        self.always_mounted_combo_box_editors
-            .get(&key)
-            .is_some_and(|mounted| mounted.ready)
+        self.always_mounted_combo_box_editors.get(&key).is_some_and(|mounted| mounted.ready)
     }
 
     #[cfg(test)]
-    pub(crate) fn test_composite_choice_non_ready(
-        &self,
-        key: CompositeChoiceRoleKey,
-    ) -> Option<CompositeChoiceReadiness> {
+    pub(crate) fn test_composite_choice_non_ready(&self, key: CompositeChoiceRoleKey) -> Option<CompositeChoiceReadiness> {
         self.composite_choice_readiness.get(&key).copied()
     }
 
@@ -1564,10 +1396,7 @@ impl CellMechanicsSubstrate {
         self.always_mounted_editors.contains_key(&key)
             || self
                 .always_mounted_combo_box_editors
-                .get(&CompositeChoiceRoleKey {
-                    row_id: node_id,
-                    column_id,
-                })
+                .get(&CompositeChoiceRoleKey { row_id: node_id, column_id })
                 // A policy-retired resident keeps its identity but has no
                 // visible editor. Prospective editable roles are reserved by
                 // the body; a readable nonediting cell returns to its painter.
@@ -1586,16 +1415,13 @@ impl CellMechanicsSubstrate {
     ) -> bool {
         self.composite_choice_revision == Some(provider_revision)
             && self.composite_choice_desired.contains_key(&key)
-            && self.always_mounted_combo_box_editors.get(&key).is_some_and(|mounted| {
-                mounted.ready && mounted.target.family() == family
-            })
+            && self
+                .always_mounted_combo_box_editors
+                .get(&key)
+                .is_some_and(|mounted| mounted.ready && mounted.target.family() == family)
     }
 
-    pub(crate) fn park_always_mounted_editors_for_column(
-        &mut self,
-        cx: &mut LayoutContext<'_>,
-        column_id: ColumnId,
-    ) {
+    pub(crate) fn park_always_mounted_editors_for_column(&mut self, cx: &mut LayoutContext<'_>, column_id: ColumnId) {
         for ((_, editor_column_id), child_node) in self.always_mounted_editors.iter() {
             if *editor_column_id == column_id {
                 cx.set_child_rect(*child_node, RectF::zero());
@@ -1638,20 +1464,11 @@ impl CellMechanicsSubstrate {
     /// not the consumer's policy. On success, `reconcile_edit_session_owned`
     /// mounts the editor on the next layout pass. CMS sets only the edit
     /// session here — no keyboard, capture, or mode authority (INV-CMS-002).
-    pub fn try_enter_edit(
-        &mut self,
-        row_id: u64,
-        column_id: ColumnId,
-        value: &PropertyValue,
-        editable: bool,
-    ) -> bool {
+    pub fn try_enter_edit(&mut self, row_id: u64, column_id: ColumnId, value: &PropertyValue, editable: bool) -> bool {
         if !editable {
             return false;
         }
-        if matches!(
-            value,
-            PropertyValue::Bool(_) | PropertyValue::ReadOnly(_) | PropertyValue::Badge(_, _)
-        ) {
+        if matches!(value, PropertyValue::Bool(_) | PropertyValue::ReadOnly(_) | PropertyValue::Badge(_, _)) {
             return false;
         }
         if self.edit_session.is_some() {
@@ -1676,8 +1493,7 @@ impl CellMechanicsSubstrate {
     /// currently-mounted-editor cell (tree truth across the
     /// INV-PE-TREE-DEFERRED gap).
     pub fn is_edit_cell(&self, row_id: u64, column_id: ColumnId) -> bool {
-        self.edit_session.as_ref().map(|s| (s.row_id, s.column_id)) == Some((row_id, column_id))
-            || self.current_edit_cell == Some((row_id, column_id))
+        self.edit_session.as_ref().map(|s| (s.row_id, s.column_id)) == Some((row_id, column_id)) || self.current_edit_cell == Some((row_id, column_id))
     }
 
     /// Read the cell-mode cursor (Copy, so by-value).
@@ -1715,32 +1531,16 @@ impl CellMechanicsSubstrate {
     ///
     /// SPEC §7.3 cell_widget_key encoding and SPEC-HAL-328 §3.1
     /// deferred-focus are identical to `reconcile_edit_session`.
-    pub fn reconcile_edit_session_owned(
-        &mut self,
-        cx: &mut LayoutContext<'_>,
-        self_node_id: NodeId,
-        visible_rows: &[VisibleRow],
-    ) {
-        let session_snapshot: Option<(u64, ColumnId)> =
-            self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
+    pub fn reconcile_edit_session_owned(&mut self, cx: &mut LayoutContext<'_>, self_node_id: NodeId, visible_rows: &[VisibleRow]) {
+        let session_snapshot: Option<(u64, ColumnId)> = self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
 
         let row_height = self.hts.borrow().row_height();
         // SPEC-PM-017: f32 shim + PM-009 dual-source derivation — CMS
         // adopts the engine-published first_sorted at the rung-5 audit.
         let scroll_offset = self.hts.borrow().scroll_offset() as f32;
-        let first_sorted = if row_height > 0.0 {
-            (scroll_offset / row_height).floor() as usize
-        } else {
-            0
-        };
+        let first_sorted = if row_height > 0.0 { (scroll_offset / row_height).floor() as usize } else { 0 };
 
-        let body_slot_ids: Vec<ColumnId> = self
-            .hts
-            .borrow()
-            .column_layout()
-            .body_slots()
-            .map(|s| s.column_id)
-            .collect();
+        let body_slot_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         // Step 6a: mount / unmount transition.
         if session_snapshot.is_none() {
@@ -1753,9 +1553,7 @@ impl CellMechanicsSubstrate {
 
             // Read initial value from the realized-cell cache (CMS-3);
             // CellSource is never queried at this phase.
-            let initial_value: Option<PropertyValue> = self
-                .realized_cell_value(row_id, column_id)
-                .map(|c| c.value.clone());
+            let initial_value: Option<PropertyValue> = self.realized_cell_value(row_id, column_id).map(|c| c.value.clone());
 
             if let Some(initial_value) = initial_value {
                 // Substrate-owned editor sink: validation gate (currently an
@@ -1765,37 +1563,28 @@ impl CellMechanicsSubstrate {
                 // substrate.
                 let queue = self.edit_outcomes.clone();
                 let cell = (row_id, column_id);
-                let on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)> =
-                    Box::new(move |reason, value| {
-                        if validate_or_pass(reason, &value) {
-                            queue.borrow_mut().push_back(EditOutcome {
-                                row: cell.0,
-                                col: cell.1,
-                                reason,
-                                value,
-                            });
-                        }
-                    });
+                let on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)> = Box::new(move |reason, value| {
+                    if validate_or_pass(reason, &value) {
+                        queue.borrow_mut().push_back(EditOutcome {
+                            row: cell.0,
+                            col: cell.1,
+                            reason,
+                            value,
+                        });
+                    }
+                });
 
                 // Construct via the registered factory. Without a factory the
                 // session cannot mount; current_edit_node stays None.
-                let widget: Option<Box<dyn Widget>> = self
-                    .editor_factory
-                    .as_ref()
-                    .map(|factory| factory.create_editor(&initial_value, cell, on_exit));
+                let widget: Option<Box<dyn Widget>> = self.editor_factory.as_ref().map(|factory| factory.create_editor(&initial_value, cell, on_exit));
 
                 if let Some(widget) = widget {
                     // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
                     // 48 bits in bits 16-63; column_index (body-slot ordinal)
                     // 15 bits in bits 1-15. Same encoding as
                     // `reconcile_always_mounted_editors`.
-                    let slot_idx = body_slot_ids
-                        .iter()
-                        .position(|&id| id == column_id)
-                        .unwrap_or(0);
-                    let key_u64 = ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16)
-                        | ((slot_idx as u64 & 0x7FFF) << 1)
-                        | 1;
+                    let slot_idx = body_slot_ids.iter().position(|&id| id == column_id).unwrap_or(0);
+                    let key_u64 = ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot_idx as u64 & 0x7FFF) << 1) | 1;
                     let key = Some(WidgetKey::U64(key_u64));
                     let child = cx.tree.add_child(self_node_id, widget, key, 0);
                     if let Err(refusal) = cx.tree.qualify_cell_editor(self_node_id, child, row_id, column_id) {
@@ -1822,13 +1611,7 @@ impl CellMechanicsSubstrate {
         // persisted from the previous pass). Editor occupies the full cell
         // rect — slot.width × row_height at (slot.x, row top). Active session
         // is NOT cancelled by scroll (SPEC §11.2).
-        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
-            .hts
-            .borrow()
-            .column_layout()
-            .body_slots()
-            .map(|s| (s.column_id, (s.x, s.width)))
-            .collect();
+        let slot_geom: HashMap<ColumnId, (f32, f32)> = self.hts.borrow().column_layout().body_slots().map(|s| (s.column_id, (s.x, s.width))).collect();
 
         if let Some(editor_node) = self.current_edit_node {
             if let Some((row_id, column_id)) = session_snapshot {
@@ -1838,10 +1621,7 @@ impl CellMechanicsSubstrate {
                     let editor_constraints = Constraints::tight(Size::new(*slot_width, row_height));
                     cx.layout_child(editor_node, editor_constraints);
                     let by = (first_sorted + vi) as f32 * row_height;
-                    cx.set_child_rect(
-                        editor_node,
-                        RectF::new(*slot_x, by, *slot_width, row_height),
-                    );
+                    cx.set_child_rect(editor_node, RectF::new(*slot_x, by, *slot_width, row_height));
                 }
             }
         }
@@ -1866,8 +1646,10 @@ fn validate_or_pass(_reason: EditExitReason, _value: &Option<PropertyValue>) -> 
 #[cfg(test)]
 mod try_enter_edit_tests {
     use super::CellMechanicsSubstrate;
-    use crate::engines::cell_source::{PropertyValue, Severity};
-    use crate::model::tabular::column::ColumnId;
+    use crate::{
+        engines::cell_source::{PropertyValue, Severity},
+        model::tabular::column::ColumnId,
+    };
 
     #[test]
     fn declines_when_not_editable() {
@@ -1920,26 +1702,27 @@ mod try_enter_edit_tests {
 #[cfg(test)]
 mod drag_reorder_editor_parking_tests {
     use super::{
-        CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
-        CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRole,
-        CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork,
-        ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
+        CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRole,
+        CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork, ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
     };
-    use crate::core::composite_text_edit::CompositeEditOutcome;
-    use crate::core::layout::{Constraints, LayoutResult};
-    use crate::core::math::{RectF, Size};
-    use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
-    use crate::core::rect_authority::LayoutAuthorityGuard;
-    use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
-    use crate::core::theme::Theme;
-    use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-    use crate::core::widget_tree::{NodeId, WidgetKey, WidgetTree};
-    use crate::engines::cell_source::{Cell, ComboBoxCellEditorSpec, PropertyValue};
-    use crate::model::tabular::column::ColumnId;
-    use crate::utils::id::WidgetInternalId;
-    use crate::widgets::tabular_view::data_adapter::OrderRevision;
-    use std::collections::HashMap;
-    use std::rc::Rc;
+    use crate::{
+        core::{
+            composite_text_edit::CompositeEditOutcome,
+            layout::{Constraints, LayoutResult},
+            math::{RectF, Size},
+            paint::{Color, PaintSink, TextBackgroundSpan},
+            rect_authority::LayoutAuthorityGuard,
+            text_engine::{GlyphRun, TextEngine, TextMetrics},
+            theme::Theme,
+            widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+            widget_tree::{NodeId, WidgetKey, WidgetTree},
+        },
+        engines::cell_source::{Cell, ComboBoxCellEditorSpec, PropertyValue},
+        model::tabular::column::ColumnId,
+        utils::id::WidgetInternalId,
+        widgets::tabular_view::data_adapter::OrderRevision,
+    };
+    use std::{collections::HashMap, rc::Rc};
 
     struct NullTextEngine;
 
@@ -1950,9 +1733,9 @@ mod drag_reorder_editor_parking_tests {
 
         fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
             TextMetrics {
-                ascent: font_size * 0.8,
-                descent: font_size * 0.2,
-                line_gap: 0.0,
+                ascent:      font_size * 0.8,
+                descent:     font_size * 0.2,
+                line_gap:    0.0,
                 line_height: font_size,
             }
         }
@@ -1971,16 +1754,7 @@ mod drag_reorder_editor_parking_tests {
             }
         }
 
-        fn draw(
-            &mut self,
-            _run: &GlyphRun,
-            _x: f32,
-            _y: f32,
-            _color: Color,
-            _z_index: crate::core::paint::ZIndex,
-            _sink: &mut dyn PaintSink,
-        ) {
-        }
+        fn draw(&mut self, _run: &GlyphRun, _x: f32, _y: f32, _color: Color, _z_index: crate::core::paint::ZIndex, _sink: &mut dyn PaintSink) {}
 
         fn draw_with_backgrounds(
             &mut self,
@@ -2002,9 +1776,7 @@ mod drag_reorder_editor_parking_tests {
 
     impl FixedWidget {
         fn new() -> Self {
-            Self {
-                id: WidgetInternalId::new(),
-            }
+            Self { id: WidgetInternalId::new() }
         }
     }
 
@@ -2023,12 +1795,7 @@ mod drag_reorder_editor_parking_tests {
             self.id
         }
 
-        fn layout(
-            &mut self,
-            _cx: &mut LayoutContext,
-            _constraints: Constraints,
-            _children: &[NodeId],
-        ) -> LayoutResult {
+        fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
             LayoutResult::fit(Size::new(10.0, 10.0))
         }
 
@@ -2042,18 +1809,13 @@ mod drag_reorder_editor_parking_tests {
         let root = tree.create_root(Box::new(FixedWidget::new()), None, 0);
         let dragged_col = ColumnId::new();
         let stable_col = ColumnId::new();
-        let make_choice = || {
-            crate::widgets::combo_box::ComboBox::simple_with_values(vec![("A".into(), "A".into())])
-        };
+        let make_choice = || crate::widgets::combo_box::ComboBox::simple_with_values(vec![("A".into(), "A".into())]);
         let dragged_child = tree.add_child(root, Box::new(make_choice()), None, 0);
         let stable_child = tree.add_child(root, Box::new(make_choice()), None, 0);
         for (column_id, node) in [(dragged_col, dragged_child), (stable_col, stable_child)] {
             let owner = tree.widget_id_for_node(node).unwrap();
             cms.settle_composite_choice(CompositeChoiceSettlement::Mounted {
-                role: CompositeChoiceRoleKey {
-                    row_id: 1,
-                    column_id,
-                },
+                role: CompositeChoiceRoleKey { row_id: 1, column_id },
                 node,
                 owner,
                 target: ResidentCellTarget::Choice(tree.composite_editor_id(owner).unwrap()),
@@ -2071,17 +1833,14 @@ mod drag_reorder_editor_parking_tests {
         }
 
         assert_eq!(tree.get_rect(dragged_child), Some(RectF::zero()));
-        assert_eq!(
-            tree.get_rect(stable_child),
-            Some(RectF::new(92.0, 8.0, 80.0, 24.0))
-        );
+        assert_eq!(tree.get_rect(stable_child), Some(RectF::new(92.0, 8.0, 80.0, 24.0)));
     }
 
     fn choice_role(row_id: u64, column_id: ColumnId) -> CompositeChoiceRole {
         CompositeChoiceRole {
-            key: CompositeChoiceRoleKey { row_id, column_id },
+            key:        CompositeChoiceRoleKey { row_id, column_id },
             widget_key: WidgetKey::U64(row_id),
-            rect: RectF::new(0.0, 0.0, 80.0, 24.0),
+            rect:       RectF::new(0.0, 0.0, 80.0, 24.0),
         }
     }
 
@@ -2091,32 +1850,65 @@ mod drag_reorder_editor_parking_tests {
         cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
         let role = choice_role(1, ColumnId::new());
         let work = cms.collect_composite_choices(
-            Some(CompositeChoiceManifest { provider_revision: OrderRevision(1), roles: vec![role.clone()] }),
-            OrderRevision(1), &HashMap::new(),
-            |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")), Rc::new(|_, _| {}),
+            Some(CompositeChoiceManifest {
+                provider_revision: OrderRevision(1),
+                roles:             vec![role.clone()],
+            }),
+            OrderRevision(1),
+            &HashMap::new(),
+            |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")),
+            Rc::new(|_, _| {}),
         );
-        let CompositeChoiceWork::Mount { widget, key, .. } = work.into_iter().next().unwrap() else { panic!("initial Choice mount") };
+        let CompositeChoiceWork::Mount { widget, key, .. } = work.into_iter().next().unwrap() else {
+            panic!("initial Choice mount")
+        };
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(FixedWidget::new()), None, 0);
         let node = tree.add_child(root, widget, Some(key), 0);
         let owner = tree.widget_id_for_node(node).unwrap();
         let target = ResidentCellTarget::Choice(tree.composite_editor_id(owner).unwrap());
-        cms.settle_composite_choice(CompositeChoiceSettlement::Mounted { role: role.key, node, owner, target: target.clone() });
-        let mounts = HashMap::from([(role.key, CompositeChoiceMountFacts { target: target.clone(), pinned: false })]);
+        cms.settle_composite_choice(CompositeChoiceSettlement::Mounted {
+            role: role.key,
+            node,
+            owner,
+            target: target.clone(),
+        });
+        let mounts = HashMap::from([(
+            role.key,
+            CompositeChoiceMountFacts {
+                target: target.clone(),
+                pinned: false,
+            },
+        )]);
         assert!(cms.has_always_mounted_editor(role.key.row_id, role.key.column_id));
-        let work = cms.collect_composite_choices(None, OrderRevision(1), &mounts,
-            |_, _| CompositeChoiceAdmission::NonReady(CompositeChoiceReadiness::PolicyDenied), Rc::new(|_, _| {}));
-        assert!(matches!(work.as_slice(), [CompositeChoiceWork::NonReady { role: key, target: Some(_), reason: CompositeChoiceReadiness::PolicyDenied }] if *key == role.key));
-        cms.settle_composite_choice(CompositeChoiceSettlement::NonReady { role: role.key, reason: CompositeChoiceReadiness::PolicyDenied });
+        let work = cms.collect_composite_choices(
+            None,
+            OrderRevision(1),
+            &mounts,
+            |_, _| CompositeChoiceAdmission::NonReady(CompositeChoiceReadiness::PolicyDenied),
+            Rc::new(|_, _| {}),
+        );
+        assert!(
+            matches!(work.as_slice(), [CompositeChoiceWork::NonReady { role: key, target: Some(_), reason: CompositeChoiceReadiness::PolicyDenied }] if *key == role.key)
+        );
+        cms.settle_composite_choice(CompositeChoiceSettlement::NonReady {
+            role:   role.key,
+            reason: CompositeChoiceReadiness::PolicyDenied,
+        });
         assert!(!cms.composite_choice_ready(role.key));
         assert!(target.valid(&tree));
         assert_eq!(cms.resident_family(role.key), Some(ResidentCellFamily::Choice));
-        assert!(!cms.has_always_mounted_editor(role.key.row_id, role.key.column_id),
-            "a retained but nonready Choice has no visible editor; the readable cell painter owns its caption");
-        let work = cms.collect_composite_choices(None, OrderRevision(1), &mounts,
-            |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")), Rc::new(|_, _| {}));
+        assert!(
+            !cms.has_always_mounted_editor(role.key.row_id, role.key.column_id),
+            "a retained but nonready Choice has no visible editor; the readable cell painter owns its caption"
+        );
+        let work =
+            cms.collect_composite_choices(None, OrderRevision(1), &mounts, |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")), Rc::new(|_, _| {}));
         assert!(matches!(work.as_slice(), [CompositeChoiceWork::Sync { target: current, .. }] if current == &target));
-        cms.settle_composite_choice(CompositeChoiceSettlement::Synced { role: role.key, outcome: CompositeEditOutcome::Unchanged });
+        cms.settle_composite_choice(CompositeChoiceSettlement::Synced {
+            role:    role.key,
+            outcome: CompositeEditOutcome::Unchanged,
+        });
         assert!(cms.has_always_mounted_editor(role.key.row_id, role.key.column_id));
         assert_eq!(tree.widget_id_for_node(node), Some(owner));
     }
@@ -2124,27 +1916,23 @@ mod drag_reorder_editor_parking_tests {
     fn choice_spec(value: &str) -> ResidentCellSpec {
         ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
             current_value: value.into(),
-            options: vec![("Current".into(), "current".into())],
+            options:       vec![("Current".into(), "current".into())],
         })
     }
 
     #[test]
     fn composite_editor_choice_current_value_and_pending_role_are_independent() {
         let mut cms = CellMechanicsSubstrate::default();
-        cms.set_editor_factory(Box::new(
-            crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new(),
-        ));
+        cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
         let column = ColumnId::new();
         let ready = choice_role(1, column);
         let pending = choice_role(2, column);
-        cms.realized_cell_values.insert(
-            (1, column),
-            Some(Cell::new(PropertyValue::String("old-cache".into()), true)),
-        );
+        cms.realized_cell_values
+            .insert((1, column), Some(Cell::new(PropertyValue::String("old-cache".into()), true)));
         let work = cms.collect_composite_choices(
             Some(CompositeChoiceManifest {
                 provider_revision: OrderRevision(1),
-                roles: vec![ready.clone(), pending.clone()],
+                roles:             vec![ready.clone(), pending.clone()],
             }),
             OrderRevision(1),
             &HashMap::new(),
@@ -2164,10 +1952,7 @@ mod drag_reorder_editor_parking_tests {
             match operation {
                 CompositeChoiceWork::Mount { role, widget, .. } => {
                     assert_eq!(role, ready.key);
-                    let choice = widget
-                        .as_any()
-                        .downcast_ref::<crate::widgets::combo_box::ComboBox>()
-                        .unwrap();
+                    let choice = widget.as_any().downcast_ref::<crate::widgets::combo_box::ComboBox>().unwrap();
                     assert_eq!(choice.input_text(), "current");
                     saw_ready = true;
                 }
@@ -2188,24 +1973,21 @@ mod drag_reorder_editor_parking_tests {
     #[test]
     fn composite_editor_choice_stale_manifest_cannot_rebind_or_stop_live_sync() {
         let mut cms = CellMechanicsSubstrate::default();
-        cms.set_editor_factory(Box::new(
-            crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new(),
-        ));
+        cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
         let column = ColumnId::new();
         let live = choice_role(1, column);
         let stale = choice_role(2, column);
         let work = cms.collect_composite_choices(
             Some(CompositeChoiceManifest {
                 provider_revision: OrderRevision(2),
-                roles: vec![live.clone()],
+                roles:             vec![live.clone()],
             }),
             OrderRevision(2),
             &HashMap::new(),
             |_, _| CompositeChoiceAdmission::Ready(choice_spec("current")),
             Rc::new(|_, _| {}),
         );
-        let CompositeChoiceWork::Mount { widget, key, .. } = work.into_iter().next().unwrap()
-        else {
+        let CompositeChoiceWork::Mount { widget, key, .. } = work.into_iter().next().unwrap() else {
             panic!("fresh requested role must be installed by the tree owner");
         };
         let mut tree = WidgetTree::new();
@@ -2222,16 +2004,10 @@ mod drag_reorder_editor_parking_tests {
         let work = cms.collect_composite_choices(
             Some(CompositeChoiceManifest {
                 provider_revision: OrderRevision(1),
-                roles: vec![stale.clone()],
+                roles:             vec![stale.clone()],
             }),
             OrderRevision(2),
-            &HashMap::from([(
-                live.key,
-                CompositeChoiceMountFacts {
-                    target,
-                    pinned: false,
-                },
-            )]),
+            &HashMap::from([(live.key, CompositeChoiceMountFacts { target, pinned: false })]),
             |_, _| CompositeChoiceAdmission::Ready(choice_spec("new-current")),
             Rc::new(|_, _| {}),
         );
@@ -2239,10 +2015,11 @@ mod drag_reorder_editor_parking_tests {
             CompositeChoiceWork::Sync { role, spec: ResidentCellSpec::Choice(spec), .. } if *role == live.key && spec.current_value == "new-current")));
         assert!(work.iter().any(|operation| matches!(operation,
             CompositeChoiceWork::NonReady { role, target: None, reason: CompositeChoiceReadiness::Stale } if *role == stale.key)));
-        assert!(!work.iter().any(|operation| matches!(
-            operation,
-            CompositeChoiceWork::Mount { .. } | CompositeChoiceWork::Remove { .. }
-        )));
+        assert!(
+            !work
+                .iter()
+                .any(|operation| matches!(operation, CompositeChoiceWork::Mount { .. } | CompositeChoiceWork::Remove { .. }))
+        );
         assert!(cms.composite_choice_ready(live.key));
     }
 }

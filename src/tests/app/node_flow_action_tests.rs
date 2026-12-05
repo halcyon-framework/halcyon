@@ -1,28 +1,28 @@
 use super::*;
-use crate::core::event::{KeyState, KeyboardAuthorityMode, PhysicalKeyCode};
-use crate::model::node_editor::{NodeEditorIntent, NodeEditorSession, NodeFlowInputs, SessionIntent};
-use crate::model::node_graph::{NodeGraphDocument, NodeTypeCatalog, PortTypeRegistry};
-use crate::runtime::actions::{ActionId, Shortcut};
-use crate::widgets::{ActionPalette, NodeFlowSurface, NodeFlowSurfaceBinding};
+use crate::{
+    core::event::{KeyState, KeyboardAuthorityMode, PhysicalKeyCode},
+    model::{
+        node_editor::{NodeEditorIntent, NodeEditorSession, NodeFlowInputs, SessionIntent},
+        node_graph::{NodeGraphDocument, NodeTypeCatalog, PortTypeRegistry},
+    },
+    runtime::actions::{ActionId, Shortcut},
+    widgets::{ActionPalette, NodeFlowSurface, NodeFlowSurfaceBinding},
+};
 
 struct RoutedNodeFlowScreen {
-    host: ScreenHost,
-    binding: NodeFlowSurfaceBinding,
-    document: NodeGraphDocument,
-    session: NodeEditorSession,
-    catalog: NodeTypeCatalog,
-    port_registry: PortTypeRegistry,
-    node: Rc<Cell<Option<NodeId>>>,
-    applied: Rc<Cell<(usize, f64)>>,
+    host:              ScreenHost,
+    binding:           NodeFlowSurfaceBinding,
+    document:          NodeGraphDocument,
+    session:           NodeEditorSession,
+    catalog:           NodeTypeCatalog,
+    port_registry:     PortTypeRegistry,
+    node:              Rc<Cell<Option<NodeId>>>,
+    applied:           Rc<Cell<(usize, f64)>>,
     retire_after_zoom: bool,
 }
 
 impl RoutedNodeFlowScreen {
-    fn new(
-        binding: NodeFlowSurfaceBinding,
-        node: Rc<Cell<Option<NodeId>>>,
-        applied: Rc<Cell<(usize, f64)>>,
-    ) -> Self {
+    fn new(binding: NodeFlowSurfaceBinding, node: Rc<Cell<Option<NodeId>>>, applied: Rc<Cell<(usize, f64)>>) -> Self {
         let mut screen = Self {
             host: ScreenHost::new(),
             binding,
@@ -40,13 +40,15 @@ impl RoutedNodeFlowScreen {
     }
 
     fn publish(&self) {
-        self.binding.publish(NodeFlowInputs {
-            document: &self.document,
-            session: &self.session,
-            catalog: &self.catalog,
-            port_registry: &self.port_registry,
-            execution_overlay: None,
-        }).unwrap();
+        self.binding
+            .publish(NodeFlowInputs {
+                document:          &self.document,
+                session:           &self.session,
+                catalog:           &self.catalog,
+                port_registry:     &self.port_registry,
+                execution_overlay: None,
+            })
+            .unwrap();
     }
 }
 
@@ -86,9 +88,7 @@ fn node_flow_queued_actions_settle_the_real_reducer_before_the_next_request() {
         use crate::runtime::actions::{ActionClaim, ActionKey};
         let mounted = Rc::new(Cell::new(None));
         let applied = Rc::new(Cell::new((0, 2.0)));
-        let mut screen = RoutedNodeFlowScreen::new(
-            NodeFlowSurfaceBinding::default(), mounted.clone(), applied.clone(),
-        );
+        let mut screen = RoutedNodeFlowScreen::new(NodeFlowSurfaceBinding::default(), mounted.clone(), applied.clone());
         screen.retire_after_zoom = retire;
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
@@ -98,8 +98,9 @@ fn node_flow_queued_actions_settle_the_real_reducer_before_the_next_request() {
         let node = mounted.get().unwrap();
         let owner = tree.widget_id_for_node(node).unwrap();
         let request = ActionKey::unit(ActionId::NODE_FLOW_ZOOM_IN).request(());
-        let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget
-            .evaluate_action(&request, None) else { panic!("real graph command must be exposed") };
+        let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget.evaluate_action(&request, None) else {
+            panic!("real graph command must be exposed")
+        };
         let mut router = EventRouter::new();
         let mut domain = InteractionDomainState::new();
         let mut text = FontManagerTextEngine::new_with_system_ui();
@@ -141,34 +142,42 @@ fn node_flow_action_routed_capture_key_reaches_owner_once() {
     let mut fusion = InputFusion::new();
     let mut text = FontManagerTextEngine::new_with_system_ui();
     router.request_focus_for_widget(&mut tree, owner, &mut domain);
-    let mut route_home = |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter,
-                          domain: &mut InteractionDomainState, text: &mut FontManagerTextEngine| {
-        dispatch_physical_raw(
-            app, tree, router, domain, &mut fusion, text,
-            physical_raw_key(KeyCode::Home, PhysicalKeyCode::Home, Modifiers::default(), false, None),
-        );
-        app.flush_pending_actions_with_composite_editors(tree, router, domain, text);
-        dispatch_physical_raw(
-            app, tree, router, domain, &mut fusion, text,
-            RawInputEvent::Key {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                key_code: KeyCode::Home,
-                physical_key: PhysicalKeyCode::Home,
-                reservation: None,
-                state: KeyState::Up,
-                modifiers: Modifiers::default(),
-                repeat: false,
-            },
-        );
-    };
+    let mut route_home =
+        |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter, domain: &mut InteractionDomainState, text: &mut FontManagerTextEngine| {
+            dispatch_physical_raw(
+                app,
+                tree,
+                router,
+                domain,
+                &mut fusion,
+                text,
+                physical_raw_key(KeyCode::Home, PhysicalKeyCode::Home, Modifiers::default(), false, None),
+            );
+            app.flush_pending_actions_with_composite_editors(tree, router, domain, text);
+            dispatch_physical_raw(
+                app,
+                tree,
+                router,
+                domain,
+                &mut fusion,
+                text,
+                RawInputEvent::Key {
+                    window_id:    WindowId::PRIMARY,
+                    time:         Instant::now(),
+                    key_code:     KeyCode::Home,
+                    physical_key: PhysicalKeyCode::Home,
+                    reservation:  None,
+                    state:        KeyState::Up,
+                    modifiers:    Modifiers::default(),
+                    repeat:       false,
+                },
+            );
+        };
     route_home(&mut app, &mut tree, &mut router, &mut domain, &mut text);
     assert_eq!(applied.get(), (0, 2.0), "Navigation cannot trigger a local editor command");
 
     let input_root = app.active_input_root_node();
-    assert!(router.handle_engine_action(
-        &mut tree, ActionId::ENTER_WIDGET, Some(input_root), &mut domain, &mut text, None,
-    ));
+    assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(input_root), &mut domain, &mut text, None,));
     assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
     route_home(&mut app, &mut tree, &mut router, &mut domain, &mut text);
     assert_eq!(applied.get(), (1, 1.0));
@@ -201,26 +210,53 @@ fn node_flow_action_open_palette_retires_replaced_provider() {
 
         app.flush_pending_actions_with_composite_editors(&mut tree, &mut router, &mut domain, &mut text);
         let shortcut = Shortcut::platform_command(KeyCode::Character('p'), true);
-        let mut route = |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter,
-                         domain: &mut InteractionDomainState, text: &mut FontManagerTextEngine, input| {
+        let mut route = |app: &mut AppRoot,
+                         tree: &mut WidgetTree,
+                         router: &mut EventRouter,
+                         domain: &mut InteractionDomainState,
+                         text: &mut FontManagerTextEngine,
+                         input| {
             dispatch_physical_raw(app, tree, router, domain, &mut fusion, text, input);
             app.flush_pending_actions_with_composite_editors(tree, router, domain, text);
             app.process_nav_queue_with_actions(tree, router, domain, text);
         };
-        route(&mut app, &mut tree, &mut router, &mut domain, &mut text, physical_raw_key(
-            KeyCode::Character('p'), PhysicalKeyCode::KeyP,
-            Modifiers { ctrl: shortcut.ctrl, alt: shortcut.alt, shift: shortcut.shift, meta: shortcut.meta },
-            false, None,
-        ));
+        route(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut domain,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('p'),
+                PhysicalKeyCode::KeyP,
+                Modifiers {
+                    ctrl:  shortcut.ctrl,
+                    alt:   shortcut.alt,
+                    shift: shortcut.shift,
+                    meta:  shortcut.meta,
+                },
+                false,
+                None,
+            ),
+        );
         app.rebuild_active_view(&mut tree);
         let chooser = app.active_modal_input_root_node().expect("shortcut opened the real palette");
         let palette = tree.children(chooser)[0];
 
         router.clear_focus(&mut tree, &mut domain);
-        route(&mut app, &mut tree, &mut router, &mut domain, &mut text, RawInputEvent::TextInput {
-            window_id: WindowId::PRIMARY, time: Instant::now(), text: "Reset graph view".into(),
-            modifiers: Modifiers::default(),
-        });
+        route(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut domain,
+            &mut text,
+            RawInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                text:      "Reset graph view".into(),
+                modifiers: Modifiers::default(),
+            },
+        );
         let palette_widget = |tree: &WidgetTree| {
             let palette = tree.node(palette).unwrap().widget.as_any().downcast_ref::<ActionPalette>().unwrap();
             (palette.selected_action_id(), palette.selected_row())
@@ -231,16 +267,22 @@ fn node_flow_action_open_palette_retires_replaced_provider() {
 
         if positive {
             use crate::runtime::actions::{ActionClaim, ActionKey};
-            route(&mut app, &mut tree, &mut router, &mut domain, &mut text, physical_raw_key(
-                KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default(), false, None,
-            ));
+            route(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut domain,
+                &mut text,
+                physical_raw_key(KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default(), false, None),
+            );
             assert!(app.active_modal_input_root_node().is_none(), "selection completes the actual chooser dismissal");
             assert_eq!(applied.get(), (1, 1.0), "the graph reducer settles exactly once before navigation returns");
             app.process_nav_queue_with_actions(&mut tree, &mut router, &mut domain, &mut text);
             assert_eq!(applied.get(), (1, 1.0), "a second cutoff cannot replay the selection");
             let zoom = ActionKey::unit(ActionId::NODE_FLOW_ZOOM_IN).request(());
-            let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget.evaluate_action(&zoom, None)
-                else { panic!("the settled graph must admit its next viewport command") };
+            let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget.evaluate_action(&zoom, None) else {
+                panic!("the settled graph must admit its next viewport command")
+            };
             assert!(tree.queue_component_action(owner, zoom, subject));
             app.flush_pending_actions_with_composite_editors(&mut tree, &mut router, &mut domain, &mut text);
             assert_eq!(applied.get(), (2, 1.2), "the dependent zoom observes the reset session immediately");
@@ -250,9 +292,14 @@ fn node_flow_action_open_palette_retires_replaced_provider() {
         tree.replace_widget_only(node, Box::new(NodeFlowSurface::new(binding)));
         assert_ne!(tree.action_provider(node), Some(original));
         app.flush_pending_actions_with_composite_editors(&mut tree, &mut router, &mut domain, &mut text);
-        route(&mut app, &mut tree, &mut router, &mut domain, &mut text, physical_raw_key(
-            KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default(), false, None,
-        ));
+        route(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut domain,
+            &mut text,
+            physical_raw_key(KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default(), false, None),
+        );
         assert!(palette_widget(&tree).1.is_none());
         assert_eq!(app.active_modal_input_root_node(), Some(chooser));
         assert_eq!(applied.get(), (0, 2.0), "Enter cannot execute or retarget the retired row");

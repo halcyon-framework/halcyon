@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use super::context::{SamplerHandle, TextureHandle};
-use super::{LocalPoint3, LocalVector3};
+use super::{
+    LocalPoint3, LocalVector3,
+    context::{SamplerHandle, TextureHandle},
+};
 
 pub const CANONICAL_POSITION_OFFSET: u64 = 0;
 pub const CANONICAL_NORMAL_OFFSET: u64 = 12;
@@ -17,9 +19,9 @@ pub enum Geometry3DError {
     EmptyGeometry,
     #[error("{semantic} stream length {actual} does not match position count {positions}")]
     SemanticLengthMismatch {
-        semantic: &'static str,
+        semantic:  &'static str,
         positions: usize,
-        actual: usize,
+        actual:    usize,
     },
     #[error("normal at vertex {vertex} must be finite and non-zero")]
     InvalidNormal { vertex: usize },
@@ -28,11 +30,7 @@ pub enum Geometry3DError {
     #[error("draw count {count} is not a non-zero triangle-list count")]
     InvalidTriangleListCount { count: usize },
     #[error("index {index} at element {element} is outside vertex count {vertices}")]
-    IndexOutOfRange {
-        element: usize,
-        index: u32,
-        vertices: usize,
-    },
+    IndexOutOfRange { element: usize, index: u32, vertices: usize },
     #[error("geometry count or canonical byte size is not representable")]
     SizeOverflow,
 }
@@ -78,20 +76,15 @@ impl TextureFormat3D {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Texture3D {
-    width: u32,
-    height: u32,
-    format: TextureFormat3D,
-    texels: Arc<[u8]>,
+    width:          u32,
+    height:         u32,
+    format:         TextureFormat3D,
+    texels:         Arc<[u8]>,
     texel_byte_len: u64,
 }
 
 impl Texture3D {
-    pub fn try_new(
-        width: u32,
-        height: u32,
-        format: TextureFormat3D,
-        texels: Vec<u8>,
-    ) -> Result<Self, Texture3DError> {
+    pub fn try_new(width: u32, height: u32, format: TextureFormat3D, texels: Vec<u8>) -> Result<Self, Texture3DError> {
         if width == 0 || height == 0 {
             return Err(Texture3DError::EmptyExtent { width, height });
         }
@@ -169,17 +162,13 @@ impl SamplerFilterMode {
 pub struct Sampler3D {
     address_mode_u: SamplerAddressMode,
     address_mode_v: SamplerAddressMode,
-    mag_filter: SamplerFilterMode,
-    min_filter: SamplerFilterMode,
+    mag_filter:     SamplerFilterMode,
+    min_filter:     SamplerFilterMode,
 }
 
 impl Sampler3D {
-    pub const LINEAR_CLAMP: Self = Self::new(
-        SamplerAddressMode::ClampToEdge,
-        SamplerAddressMode::ClampToEdge,
-        SamplerFilterMode::Linear,
-        SamplerFilterMode::Linear,
-    );
+    pub const LINEAR_CLAMP: Self =
+        Self::new(SamplerAddressMode::ClampToEdge, SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear, SamplerFilterMode::Linear);
 
     pub const fn new(
         address_mode_u: SamplerAddressMode,
@@ -289,21 +278,20 @@ impl LinearVertexColorRgba8 {
     }
 }
 
-pub const DEFAULT_LINEAR_VERTEX_COLOR: LinearVertexColorRgba8 =
-    LinearVertexColorRgba8::OPAQUE_WHITE;
+pub const DEFAULT_LINEAR_VERTEX_COLOR: LinearVertexColorRgba8 = LinearVertexColorRgba8::OPAQUE_WHITE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GeometrySemantics {
     normal: bool,
-    uv: bool,
-    color: bool,
+    uv:     bool,
+    color:  bool,
 }
 
 impl GeometrySemantics {
     pub const NONE: Self = Self {
         normal: false,
-        uv: false,
-        color: false,
+        uv:     false,
+        color:  false,
     };
 
     pub const fn new(normal: bool, uv: bool, color: bool) -> Self {
@@ -323,9 +311,7 @@ impl GeometrySemantics {
     }
 
     pub const fn contains(self, required: Self) -> bool {
-        (!required.normal || self.normal)
-            && (!required.uv || self.uv)
-            && (!required.color || self.color)
+        (!required.normal || self.normal) && (!required.uv || self.uv) && (!required.color || self.color)
     }
 }
 
@@ -368,17 +354,17 @@ impl GeometryIndices {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeometrySourceDescriptor {
-    positions: Arc<[LocalPoint3]>,
-    normals: Option<Arc<[LocalVector3]>>,
-    uvs: Option<Arc<[TextureCoordinate2]>>,
-    colors: Option<Arc<[LinearVertexColorRgba8]>>,
-    indices: GeometryIndices,
-    semantics: GeometrySemantics,
-    vertex_count: u64,
-    index_count: u64,
+    positions:              Arc<[LocalPoint3]>,
+    normals:                Option<Arc<[LocalVector3]>>,
+    uvs:                    Option<Arc<[TextureCoordinate2]>>,
+    colors:                 Option<Arc<[LinearVertexColorRgba8]>>,
+    indices:                GeometryIndices,
+    semantics:              GeometrySemantics,
+    vertex_count:           u64,
+    index_count:            u64,
     canonical_vertex_bytes: u64,
-    canonical_index_bytes: u64,
-    canonical_total_bytes: u64,
+    canonical_index_bytes:  u64,
+    canonical_total_bytes:  u64,
 }
 
 impl GeometrySourceDescriptor {
@@ -406,29 +392,17 @@ impl GeometrySourceDescriptor {
             })
             .transpose()?;
 
-        let draw_count = if indices.is_indexed() {
-            indices.len()
-        } else {
-            positions.len()
-        };
+        let draw_count = if indices.is_indexed() { indices.len() } else { positions.len() };
         if draw_count == 0 || draw_count % 3 != 0 {
             return Err(Geometry3DError::InvalidTriangleListCount { count: draw_count });
         }
         validate_indices(&indices, positions.len())?;
 
-        let vertex_count =
-            u64::try_from(positions.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
-        let index_count =
-            u64::try_from(indices.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
-        let canonical_vertex_bytes = vertex_count
-            .checked_mul(CANONICAL_VERTEX_STRIDE)
-            .ok_or(Geometry3DError::SizeOverflow)?;
-        let canonical_index_bytes = index_count
-            .checked_mul(indices.element_size())
-            .ok_or(Geometry3DError::SizeOverflow)?;
-        let canonical_total_bytes = canonical_vertex_bytes
-            .checked_add(canonical_index_bytes)
-            .ok_or(Geometry3DError::SizeOverflow)?;
+        let vertex_count = u64::try_from(positions.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
+        let index_count = u64::try_from(indices.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
+        let canonical_vertex_bytes = vertex_count.checked_mul(CANONICAL_VERTEX_STRIDE).ok_or(Geometry3DError::SizeOverflow)?;
+        let canonical_index_bytes = index_count.checked_mul(indices.element_size()).ok_or(Geometry3DError::SizeOverflow)?;
+        let canonical_total_bytes = canonical_vertex_bytes.checked_add(canonical_index_bytes).ok_or(Geometry3DError::SizeOverflow)?;
 
         let semantics = GeometrySemantics::new(normals.is_some(), uvs.is_some(), colors.is_some());
         Ok(Self {
@@ -493,32 +467,24 @@ impl GeometrySourceDescriptor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSourceDescriptor {
-    source: Arc<str>,
-    source_byte_len: u64,
+    source:             Arc<str>,
+    source_byte_len:    u64,
     required_semantics: GeometrySemantics,
-    mode: AppearanceMode,
-    texture_binding: Option<AppearanceTextureBinding>,
+    mode:               AppearanceMode,
+    texture_binding:    Option<AppearanceTextureBinding>,
 }
 
 impl AppearanceSourceDescriptor {
-    pub fn try_new(
-        source: impl Into<String>,
-        required_semantics: GeometrySemantics,
-    ) -> Result<Self, Appearance3DError> {
+    pub fn try_new(source: impl Into<String>, required_semantics: GeometrySemantics) -> Result<Self, Appearance3DError> {
         Self::try_new_with_mode(source, required_semantics, AppearanceMode::Opaque)
     }
 
-    pub fn try_new_with_mode(
-        source: impl Into<String>,
-        required_semantics: GeometrySemantics,
-        mode: AppearanceMode,
-    ) -> Result<Self, Appearance3DError> {
+    pub fn try_new_with_mode(source: impl Into<String>, required_semantics: GeometrySemantics, mode: AppearanceMode) -> Result<Self, Appearance3DError> {
         let source = source.into();
         if source.trim().is_empty() {
             return Err(Appearance3DError::EmptySource);
         }
-        let source_byte_len =
-            u64::try_from(source.len()).map_err(|_| Appearance3DError::SizeOverflow)?;
+        let source_byte_len = u64::try_from(source.len()).map_err(|_| Appearance3DError::SizeOverflow)?;
         Ok(Self {
             source: source.into(),
             source_byte_len,
@@ -556,11 +522,7 @@ impl AppearanceSourceDescriptor {
     }
 }
 
-fn validate_stream_length<T>(
-    semantic: &'static str,
-    positions: usize,
-    stream: Option<&[T]>,
-) -> Result<(), Geometry3DError> {
+fn validate_stream_length<T>(semantic: &'static str, positions: usize, stream: Option<&[T]>) -> Result<(), Geometry3DError> {
     if let Some(stream) = stream
         && stream.len() != positions
     {
@@ -574,28 +536,20 @@ fn validate_stream_length<T>(
 }
 
 fn normalize_normal(vertex: usize, normal: LocalVector3) -> Result<LocalVector3, Geometry3DError> {
-    let length = normal
-        .try_length()
-        .map_err(|_| Geometry3DError::InvalidNormal { vertex })?;
+    let length = normal.try_length().map_err(|_| Geometry3DError::InvalidNormal { vertex })?;
     if !length.is_finite() || length <= 0.0 {
         return Err(Geometry3DError::InvalidNormal { vertex });
     }
-    LocalVector3::try_new(
-        normal.x() / length,
-        normal.y() / length,
-        normal.z() / length,
-    )
-    .map_err(|_| Geometry3DError::InvalidNormal { vertex })
+    LocalVector3::try_new(normal.x() / length, normal.y() / length, normal.z() / length).map_err(|_| Geometry3DError::InvalidNormal { vertex })
 }
 
 fn validate_indices(indices: &GeometryIndices, vertex_count: usize) -> Result<(), Geometry3DError> {
     match indices {
         GeometryIndices::Unindexed => Ok(()),
-        GeometryIndices::U16(indices) => {
-            indices.iter().enumerate().try_for_each(|(element, index)| {
-                validate_index(element, u32::from(*index), vertex_count)
-            })
-        }
+        GeometryIndices::U16(indices) => indices
+            .iter()
+            .enumerate()
+            .try_for_each(|(element, index)| validate_index(element, u32::from(*index), vertex_count)),
         GeometryIndices::U32(indices) => indices
             .iter()
             .enumerate()
@@ -604,9 +558,7 @@ fn validate_indices(indices: &GeometryIndices, vertex_count: usize) -> Result<()
 }
 
 fn validate_index(element: usize, index: u32, vertex_count: usize) -> Result<(), Geometry3DError> {
-    let in_range = usize::try_from(index)
-        .ok()
-        .is_some_and(|index| index < vertex_count);
+    let in_range = usize::try_from(index).ok().is_some_and(|index| index < vertex_count);
     if !in_range {
         return Err(Geometry3DError::IndexOutOfRange {
             element,

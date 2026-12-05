@@ -2,11 +2,15 @@
 // A flexible spacer that expands to fill available space.
 // Use with tree.set_flex(node, FlexParams::flexible(1.0)) for flex behavior.
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 /// Flexible spacer widget.
 ///
@@ -26,9 +30,7 @@ pub struct FlexSpacer {
 impl FlexSpacer {
     /// Create a new flexible spacer.
     pub fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -48,12 +50,7 @@ impl WidgetDowncast for FlexSpacer {
 }
 
 impl Widget for FlexSpacer {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Invariant 4.1.4: Spacer returns 0 during natural measurement pass (loose constraints)
         // Second pass (relayout): constraints are tight with distributed width, so we return that.
         //
@@ -63,11 +60,7 @@ impl Widget for FlexSpacer {
         let size = Size::new(constraints.min_width, constraints.min_height);
 
         // Guard: When constraints are tight (min==max), we must return the exact size
-        debug_assert!(
-            size.width >= 0.0 && size.height >= 0.0,
-            "FlexSpacer: size must be non-negative, got {:?}",
-            size
-        );
+        debug_assert!(size.width >= 0.0 && size.height >= 0.0, "FlexSpacer: size must be non-negative, got {:?}", size);
 
         LayoutResult::fit(size)
     }

@@ -53,7 +53,7 @@ impl RouteDirection {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RouteEndpoint {
     pub point: Point,
-    pub dir: RouteDirection,
+    pub dir:   RouteDirection,
 }
 
 /// Geometric routing parameters. Lengths only; no visual meaning.
@@ -61,7 +61,7 @@ pub struct RouteEndpoint {
 pub struct RouteParams {
     /// Minimum horizontal run out of the source face before the vertical
     /// transition.
-    pub stub: f32,
+    pub stub:        f32,
     /// Terminal inset: the polyline stops this far short of the target
     /// anchor; the consumer's arrowhead realization occupies the gap.
     pub head_length: f32,
@@ -72,12 +72,12 @@ pub struct RouteParams {
 pub struct RightAnglePlan {
     /// Ordered waypoints: [exit, stub corner, transition corner,
     /// approach end]. Consecutive equal points are legal (INV-338-G3).
-    pub points: [Point; 4],
+    pub points:      [Point; 4],
     /// Arrowhead anchor: the target endpoint itself.
     pub head_anchor: Point,
     /// Arrowhead direction: travel at arrival = opposite of the target's
     /// `dir`.
-    pub head_dir: RouteDirection,
+    pub head_dir:    RouteDirection,
 }
 
 /// INV-338-G1: the right-angle routing law.
@@ -89,18 +89,14 @@ pub struct RightAnglePlan {
 /// p3 = (to.x + sign(to.dir)·head_length, to.y)
 /// head_anchor = to.point;  head_dir = opposite(to.dir)
 /// ```
-pub fn route_right_angle(
-    from: RouteEndpoint,
-    to: RouteEndpoint,
-    params: RouteParams,
-) -> RightAnglePlan {
+pub fn route_right_angle(from: RouteEndpoint, to: RouteEndpoint, params: RouteParams) -> RightAnglePlan {
     let p0 = from.point;
     let p1 = Point::new(from.point.x + from.dir.sign() * params.stub, from.point.y);
     let p2 = Point::new(p1.x, to.point.y);
     let p3 = Point::new(to.point.x + to.dir.sign() * params.head_length, to.point.y);
     RightAnglePlan {
-        points: [p0, p1, p2, p3],
+        points:      [p0, p1, p2, p3],
         head_anchor: to.point,
-        head_dir: to.dir.opposite(),
+        head_dir:    to.dir.opposite(),
     }
 }

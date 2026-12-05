@@ -100,9 +100,5 @@ fn cursor_allowed_on_newline_boundary() {
 
     assert_eq!(cursor.pos, selection.anchor);
     assert_eq!(selection.anchor, selection.head);
-    assert!(
-        boundaries
-            .iter()
-            .any(|boundary| boundary.byte_start == 2 && boundary.byte_end == 3)
-    );
+    assert!(boundaries.iter().any(|boundary| boundary.byte_start == 2 && boundary.byte_end == 3));
 }

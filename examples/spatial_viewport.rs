@@ -6,28 +6,29 @@
 //! - Resize the window to verify equal X/Y scale remains intact.
 //! - Close the window to exit.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use halcyon::core::animation::{Animation, Easing, TransitionHandle};
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{
-    CursorIcon, Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEvent,
-    PointerEventKind,
+use halcyon::{
+    core::{
+        animation::{Animation, Easing, TransitionHandle},
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{CursorIcon, Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEvent, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        paint::Color,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::{
+        canvas::WorldPoint,
+        spatial::{
+            SpatialAxisOrientation, SpatialDirection, SpatialGestureFacts, SpatialGridLineRole, SpatialGridPolicy, SpatialInteractionPolicy, SpatialTransform,
+            SpatialViewportError, SpatialViewportState, SpatialVisualPolicy, SpatialWheelZoomPolicy, realize_spatial_grid,
+        },
+    },
+    prelude::Label,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::paint::Color;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::canvas::WorldPoint;
-use halcyon::model::spatial::{
-    SpatialAxisOrientation, SpatialDirection, SpatialGestureFacts, SpatialGridLineRole,
-    SpatialGridPolicy, SpatialInteractionPolicy, SpatialTransform, SpatialViewportError,
-    SpatialViewportState, SpatialVisualPolicy, SpatialWheelZoomPolicy, realize_spatial_grid,
-};
-use halcyon::prelude::Label;
-use halcyon::utils::id::WidgetInternalId;
 
 const WINDOW_WIDTH: f32 = 960.0;
 const WINDOW_HEIGHT: f32 = 720.0;
@@ -35,10 +36,7 @@ const WORLD_CIRCLE_RADIUS: f64 = 96.0;
 const ZOOM_ANIMATION_DURATION: f32 = 0.025;
 const ZOOM_IN_FACTOR: f64 = 1.15;
 const ZOOM_OUT_FACTOR: f64 = 0.87;
-const CARTESIAN_ORIENTATION: SpatialAxisOrientation = SpatialAxisOrientation::new(
-    SpatialDirection::IncreasingPixels,
-    SpatialDirection::DecreasingPixels,
-);
+const CARTESIAN_ORIENTATION: SpatialAxisOrientation = SpatialAxisOrientation::new(SpatialDirection::IncreasingPixels, SpatialDirection::DecreasingPixels);
 
 fn spatial_interaction_policy() -> SpatialInteractionPolicy {
     SpatialInteractionPolicy {
@@ -48,9 +46,7 @@ fn spatial_interaction_policy() -> SpatialInteractionPolicy {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Spatial Viewport ===");
     println!("Cartesian affine surface: +X right, +Y up");
@@ -60,13 +56,12 @@ fn main() {
     println!("Close the window to exit");
     println!("========================");
 
-    App::new(AppConfig::new("Spatial Viewport").with_size(WINDOW_WIDTH, WINDOW_HEIGHT))
-        .run(SpatialViewportScreen::new());
+    App::new(AppConfig::new("Spatial Viewport").with_size(WINDOW_WIDTH, WINDOW_HEIGHT)).run(SpatialViewportScreen::new());
 }
 
 struct SpatialViewportScreen {
-    placeholder: Label,
-    state: Rc<Cell<SpatialViewportDemoState>>,
+    placeholder:   Label,
+    state:         Rc<Cell<SpatialViewportDemoState>>,
     space_pressed: Rc<Cell<bool>>,
     needs_rebuild: bool,
 }
@@ -74,8 +69,8 @@ struct SpatialViewportScreen {
 impl SpatialViewportScreen {
     fn new() -> Self {
         Self {
-            placeholder: Label::new(""),
-            state: Rc::new(Cell::new(SpatialViewportDemoState::default())),
+            placeholder:   Label::new(""),
+            state:         Rc::new(Cell::new(SpatialViewportDemoState::default())),
             space_pressed: Rc::new(Cell::new(false)),
             needs_rebuild: true,
         }
@@ -84,10 +79,7 @@ impl SpatialViewportScreen {
 
 impl Screen for SpatialViewportScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        cx.mount_child(Box::new(SpatialViewportSurface::new(
-            self.state.clone(),
-            self.space_pressed.clone(),
-        )));
+        cx.mount_child(Box::new(SpatialViewportSurface::new(self.state.clone(), self.space_pressed.clone())));
         &mut self.placeholder
     }
 
@@ -116,41 +108,41 @@ impl Screen for SpatialViewportScreen {
 
 #[derive(Debug, Clone, Copy)]
 struct PanState {
-    button: PointerButton,
+    button:     PointerButton,
     last_pixel: Point,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct ZoomAnimationState {
-    handle: TransitionHandle,
-    base_viewport: SpatialViewportState,
+    handle:          TransitionHandle,
+    base_viewport:   SpatialViewportState,
     target_viewport: SpatialViewportState,
-    anchor_pixel: Point,
+    anchor_pixel:    Point,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct SpatialViewportDemoState {
-    viewport: SpatialViewportState,
-    pan: Option<PanState>,
+    viewport:     SpatialViewportState,
+    pan:          Option<PanState>,
     cursor_pixel: Option<Point>,
-    last_error: Option<SpatialViewportError>,
+    last_error:   Option<SpatialViewportError>,
 }
 
 impl Default for SpatialViewportDemoState {
     fn default() -> Self {
         Self {
-            viewport: SpatialViewportState::default(),
-            pan: None,
+            viewport:     SpatialViewportState::default(),
+            pan:          None,
             cursor_pixel: None,
-            last_error: None,
+            last_error:   None,
         }
     }
 }
 
 struct SpatialViewportSurface {
-    id: WidgetInternalId,
-    state: Rc<Cell<SpatialViewportDemoState>>,
-    space_pressed: Rc<Cell<bool>>,
+    id:             WidgetInternalId,
+    state:          Rc<Cell<SpatialViewportDemoState>>,
+    space_pressed:  Rc<Cell<bool>>,
     zoom_animation: Cell<Option<ZoomAnimationState>>,
 }
 
@@ -199,9 +191,7 @@ impl SpatialViewportSurface {
 
         if let Some(factor) = cx.get_animation::<f64>(animation.handle) {
             let next = SpatialTransform::new(animation.base_viewport, CARTESIAN_ORIENTATION, rect)
-                .and_then(|transform| {
-                    transform.anchored_zoom_at_pixel(factor, animation.anchor_pixel)
-                });
+                .and_then(|transform| transform.anchored_zoom_at_pixel(factor, animation.anchor_pixel));
             self.replace_viewport(next);
         } else {
             self.zoom_animation.set(None);
@@ -225,10 +215,7 @@ impl SpatialViewportSurface {
 
         self.cancel_zoom_animation(cx);
         let mut state = self.state.get();
-        state.pan = Some(PanState {
-            button,
-            last_pixel: pixel,
-        });
+        state.pan = Some(PanState { button, last_pixel: pixel });
         self.state.set(state);
         cx.capture_pointer(button);
         cx.request_focus();
@@ -267,10 +254,7 @@ impl SpatialViewportSurface {
         let mut state = self.state.get();
         state.pan = Some(pan);
         self.state.set(state);
-        let delta = WorldPoint::new(
-            previous_world.x - current_world.x,
-            previous_world.y - current_world.y,
-        );
+        let delta = WorldPoint::new(previous_world.x - current_world.x, previous_world.y - current_world.y);
         let next = self.state.get().viewport.pan(delta);
         self.replace_viewport(next);
         cx.request_cursor(CursorIcon::Move);
@@ -278,34 +262,19 @@ impl SpatialViewportSurface {
         true
     }
 
-    fn zoom_at_cursor(
-        &mut self,
-        cx: &mut EventContext,
-        rect: RectF,
-        pixel: Point,
-        delta_y: f32,
-    ) -> bool {
+    fn zoom_at_cursor(&mut self, cx: &mut EventContext, rect: RectF, pixel: Point, delta_y: f32) -> bool {
         if delta_y == 0.0 {
             return false;
         }
 
-        let step_factor = if delta_y > 0.0 {
-            ZOOM_IN_FACTOR
-        } else {
-            ZOOM_OUT_FACTOR
-        };
+        let step_factor = if delta_y > 0.0 { ZOOM_IN_FACTOR } else { ZOOM_OUT_FACTOR };
         let current_viewport = self.state.get().viewport;
         let pending_scale = self
             .zoom_animation
             .get()
-            .map_or(current_viewport.pixels_per_world_unit(), |animation| {
-                animation.target_viewport.pixels_per_world_unit()
-            });
+            .map_or(current_viewport.pixels_per_world_unit(), |animation| animation.target_viewport.pixels_per_world_unit());
         let factor = pending_scale * step_factor / current_viewport.pixels_per_world_unit();
-        let target_viewport = match self
-            .transform(rect)
-            .and_then(|transform| transform.anchored_zoom_at_pixel(factor, pixel))
-        {
+        let target_viewport = match self.transform(rect).and_then(|transform| transform.anchored_zoom_at_pixel(factor, pixel)) {
             Ok(viewport) => viewport,
             Err(error) => {
                 self.record_error(error);
@@ -408,14 +377,8 @@ impl SpatialViewportSurface {
         let font_size = 13.0;
         let line_height = 18.0;
         let line_count = if error_text.is_some() { 4.0 } else { 3.0 };
-        let hud = RectF::new(
-            rect.x + edge,
-            rect.y + edge,
-            (rect.width - edge * 2.0).max(1.0),
-            line_height * line_count + inner * 2.0,
-        );
-        cx.scene
-            .push_rect(hud, policy.hud_background, 20, cx.scene_key);
+        let hud = RectF::new(rect.x + edge, rect.y + edge, (rect.width - edge * 2.0).max(1.0), line_height * line_count + inner * 2.0);
+        cx.scene.push_rect(hud, policy.hud_background, 20, cx.scene_key);
 
         let text_x = hud.x + inner;
         let mut text_y = hud.y + inner;
@@ -423,24 +386,10 @@ impl SpatialViewportSurface {
         text_y += line_height;
         paint_text(cx, &cursor_text, text_x, text_y, font_size, policy.hud_text);
         text_y += line_height;
-        paint_text(
-            cx,
-            controls_text,
-            text_x,
-            text_y,
-            font_size,
-            policy.hud_secondary_text,
-        );
+        paint_text(cx, controls_text, text_x, text_y, font_size, policy.hud_secondary_text);
         if let Some(error_text) = error_text {
             text_y += line_height;
-            paint_text(
-                cx,
-                &error_text,
-                text_x,
-                text_y,
-                font_size,
-                Color::from_srgb(1.0, 0.35, 0.35, 1.0),
-            );
+            paint_text(cx, &error_text, text_x, text_y, font_size, Color::from_srgb(1.0, 0.35, 0.35, 1.0));
         }
     }
 }
@@ -456,22 +405,9 @@ impl WidgetDowncast for SpatialViewportSurface {
 }
 
 impl Widget for SpatialViewportSurface {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        let width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            WINDOW_WIDTH
-        };
-        let height = if constraints.max_height.is_finite() {
-            constraints.max_height
-        } else {
-            WINDOW_HEIGHT
-        };
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        let width = if constraints.max_width.is_finite() { constraints.max_width } else { WINDOW_WIDTH };
+        let height = if constraints.max_height.is_finite() { constraints.max_height } else { WINDOW_HEIGHT };
         LayoutResult::fit(constraints.constrain(Size::new(width, height)))
     }
 
@@ -482,8 +418,7 @@ impl Widget for SpatialViewportSurface {
         }
 
         let policy = SpatialVisualPolicy::for_theme(cx.theme.is_dark());
-        cx.scene
-            .push_rect(rect, policy.canvas_background, 0, cx.scene_key);
+        cx.scene.push_rect(rect, policy.canvas_background, 0, cx.scene_key);
 
         let transform = match self.transform(rect) {
             Ok(transform) => transform,
@@ -501,8 +436,7 @@ impl Widget for SpatialViewportSurface {
                         SpatialGridLineRole::Minor => policy.grid_minor,
                         SpatialGridLineRole::Major => policy.grid_major,
                     };
-                    cx.scene
-                        .push_rect(line.rect, visual.stroke, 1, cx.scene_key);
+                    cx.scene.push_rect(line.rect, visual.stroke, 1, cx.scene_key);
                 }
             }
             Err(error) => frame_error = Some(error),
@@ -512,13 +446,8 @@ impl Widget for SpatialViewportSurface {
         let circle_edge = transform.world_to_screen(WorldPoint::new(WORLD_CIRCLE_RADIUS, 0.0));
         match (circle_center, circle_edge) {
             (Ok((center_x, center_y)), Ok((edge_x, _))) => {
-                cx.scene.push_circle(
-                    Point::new(center_x, center_y),
-                    (edge_x - center_x).abs(),
-                    Color::from_srgb(0.18, 0.52, 0.96, 0.28),
-                    2,
-                    cx.scene_key,
-                );
+                cx.scene
+                    .push_circle(Point::new(center_x, center_y), (edge_x - center_x).abs(), Color::from_srgb(0.18, 0.52, 0.96, 0.28), 2, cx.scene_key);
             }
             (Err(error), _) | (_, Err(error)) => frame_error = Some(error),
         }
@@ -528,30 +457,12 @@ impl Widget for SpatialViewportSurface {
                 let axis = policy.active_guide;
                 let half_stroke = axis.stroke_width * 0.5;
                 if origin_y >= rect.y && origin_y <= rect.y + rect.height {
-                    cx.scene.push_rect(
-                        RectF::new(
-                            rect.x,
-                            origin_y - half_stroke,
-                            rect.width,
-                            axis.stroke_width,
-                        ),
-                        axis.stroke,
-                        3,
-                        cx.scene_key,
-                    );
+                    cx.scene
+                        .push_rect(RectF::new(rect.x, origin_y - half_stroke, rect.width, axis.stroke_width), axis.stroke, 3, cx.scene_key);
                 }
                 if origin_x >= rect.x && origin_x <= rect.x + rect.width {
-                    cx.scene.push_rect(
-                        RectF::new(
-                            origin_x - half_stroke,
-                            rect.y,
-                            axis.stroke_width,
-                            rect.height,
-                        ),
-                        axis.stroke,
-                        3,
-                        cx.scene_key,
-                    );
+                    cx.scene
+                        .push_rect(RectF::new(origin_x - half_stroke, rect.y, axis.stroke_width, rect.height), axis.stroke, 3, cx.scene_key);
                 }
             }
             Err(error) => frame_error = Some(error),
@@ -597,12 +508,5 @@ impl Widget for SpatialViewportSurface {
 
 fn paint_text(cx: &mut PaintContext, text: &str, x: f32, y: f32, font_size: f32, color: Color) {
     let run = cx.text_engine.shape(text, font_size);
-    cx.text_engine.draw(
-        &run,
-        x,
-        y,
-        color,
-        halcyon::core::paint::LAYER_CONTENT,
-        cx.scene,
-    );
+    cx.text_engine.draw(&run, x, y, color, halcyon::core::paint::LAYER_CONTENT, cx.scene);
 }

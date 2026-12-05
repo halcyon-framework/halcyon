@@ -7,10 +7,7 @@
 //! to the resolver implementation. No widget behavior changes based on
 //! which resolver is active.
 
-use super::selection_resolver::{
-    CommitSource, CommittedValue, OptionEntry, OptionId, RejectionReason, ResolverDecision,
-    ResolverInput, SelectionResolver,
-};
+use super::selection_resolver::{CommitSource, CommittedValue, OptionEntry, OptionId, RejectionReason, ResolverDecision, ResolverInput, SelectionResolver};
 
 // =============================================================================
 // Matching Policy
@@ -58,7 +55,7 @@ pub struct DefaultSelectionResolver {
     /// Whether custom values (not in the option list) are accepted.
     pub allow_custom_values: bool,
     /// How to match input text against option labels.
-    pub matching: MatchingPolicy,
+    pub matching:            MatchingPolicy,
 }
 
 impl DefaultSelectionResolver {
@@ -66,7 +63,7 @@ impl DefaultSelectionResolver {
     pub fn strict() -> Self {
         Self {
             allow_custom_values: false,
-            matching: MatchingPolicy::PolicyCaseFoldExact,
+            matching:            MatchingPolicy::PolicyCaseFoldExact,
         }
     }
 
@@ -74,21 +71,15 @@ impl DefaultSelectionResolver {
     pub fn permissive() -> Self {
         Self {
             allow_custom_values: true,
-            matching: MatchingPolicy::PolicyCaseFoldPrefix,
+            matching:            MatchingPolicy::PolicyCaseFoldPrefix,
         }
     }
 
     fn find_match(&self, text: &str, options: &[OptionEntry<'_>]) -> Option<OptionId> {
         let text_lower = text.to_lowercase();
         match self.matching {
-            MatchingPolicy::PolicyCaseFoldExact => options
-                .iter()
-                .find(|o| o.label.to_lowercase() == text_lower)
-                .map(|o| o.id),
-            MatchingPolicy::PolicyCaseFoldPrefix => options
-                .iter()
-                .find(|o| o.label.to_lowercase().starts_with(&text_lower))
-                .map(|o| o.id),
+            MatchingPolicy::PolicyCaseFoldExact => options.iter().find(|o| o.label.to_lowercase() == text_lower).map(|o| o.id),
+            MatchingPolicy::PolicyCaseFoldPrefix => options.iter().find(|o| o.label.to_lowercase().starts_with(&text_lower)).map(|o| o.id),
         }
     }
 }
@@ -144,10 +135,7 @@ mod tests {
     }
 
     fn entries_from(backing: &[(OptionId, String)]) -> Vec<OptionEntry<'_>> {
-        backing
-            .iter()
-            .map(|(id, label)| OptionEntry { id: *id, label })
-            .collect()
+        backing.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect()
     }
 
     #[test]
@@ -156,16 +144,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: None,
+            input_text:     None,
             highlighted_id: Some(OptionId::from_raw(2)),
-            commit_source: CommitSource::Selection,
-            options: &entries,
+            commit_source:  CommitSource::Selection,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(2)))
-        );
+        assert_eq!(decision, ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(2))));
     }
 
     #[test]
@@ -174,10 +159,10 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: None,
+            input_text:     None,
             highlighted_id: None,
-            commit_source: CommitSource::Selection,
-            options: &entries,
+            commit_source:  CommitSource::Selection,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
         assert_eq!(decision, ResolverDecision::Reject(RejectionReason::NoMatch));
@@ -189,16 +174,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("Banana"),
+            input_text:     Some("Banana"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(2)))
-        );
+        assert_eq!(decision, ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(2))));
     }
 
     #[test]
@@ -207,16 +189,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("APPLE"),
+            input_text:     Some("APPLE"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(1)))
-        );
+        assert_eq!(decision, ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(1))));
     }
 
     #[test]
@@ -225,10 +204,10 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("Mango"),
+            input_text:     Some("Mango"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
         assert_eq!(decision, ResolverDecision::Reject(RejectionReason::NoMatch));
@@ -240,16 +219,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("Mango"),
+            input_text:     Some("Mango"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Commit(CommittedValue::CustomValue("Mango".to_string()))
-        );
+        assert_eq!(decision, ResolverDecision::Commit(CommittedValue::CustomValue("Mango".to_string())));
     }
 
     #[test]
@@ -258,16 +234,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some(""),
+            input_text:     Some(""),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Reject(RejectionReason::EmptyInput)
-        );
+        assert_eq!(decision, ResolverDecision::Reject(RejectionReason::EmptyInput));
     }
 
     #[test]
@@ -276,16 +249,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: None,
+            input_text:     None,
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Reject(RejectionReason::EmptyInput)
-        );
+        assert_eq!(decision, ResolverDecision::Reject(RejectionReason::EmptyInput));
     }
 
     #[test]
@@ -294,31 +264,28 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("App"),
+            input_text:     Some("App"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(1)))
-        );
+        assert_eq!(decision, ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(1))));
     }
 
     #[test]
     fn test_prefix_policy_no_match() {
         let resolver = DefaultSelectionResolver {
             allow_custom_values: false,
-            matching: MatchingPolicy::PolicyCaseFoldPrefix,
+            matching:            MatchingPolicy::PolicyCaseFoldPrefix,
         };
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("xyz"),
+            input_text:     Some("xyz"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = resolver.resolve(&input);
         assert_eq!(decision, ResolverDecision::Reject(RejectionReason::NoMatch));
@@ -331,16 +298,13 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("Cherry"),
+            input_text:     Some("Cherry"),
             highlighted_id: None,
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision = handle.resolve(&input);
-        assert_eq!(
-            decision,
-            ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(3)))
-        );
+        assert_eq!(decision, ResolverDecision::Commit(CommittedValue::ExistingOption(OptionId::from_raw(3))));
     }
 
     #[test]
@@ -349,10 +313,10 @@ mod tests {
         let backing = test_options();
         let entries = entries_from(&backing);
         let input = ResolverInput {
-            input_text: Some("Banana"),
+            input_text:     Some("Banana"),
             highlighted_id: Some(OptionId::from_raw(1)),
-            commit_source: CommitSource::InputConfirm,
-            options: &entries,
+            commit_source:  CommitSource::InputConfirm,
+            options:        &entries,
         };
         let decision1 = resolver.resolve(&input);
         let decision2 = resolver.resolve(&input);

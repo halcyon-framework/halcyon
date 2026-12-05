@@ -1,20 +1,20 @@
 // SPEC-HAL-009 Step 8: Minimal Tests
 // SPEC-HAL-087: Updated for type-safe widget identity model
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::*;
-use halcyon::core::event::{
-    FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, PointerEventKind,
-    WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, PointerEventKind, WindowId, *},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::WidgetTree,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::WidgetInternalId;
 use std::time::Instant;
 
 // ============================================================================
@@ -23,9 +23,9 @@ use std::time::Instant;
 
 struct TestWidget {
     // SPEC-HAL-087: Widget-internal ID (not the tree-managed TreeWidgetId)
-    id: WidgetInternalId,
-    events_received: std::cell::RefCell<Vec<(EventPhase, String)>>,
-    capture_on_down: bool,
+    id:                    WidgetInternalId,
+    events_received:       std::cell::RefCell<Vec<(EventPhase, String)>>,
+    capture_on_down:       bool,
     request_focus_on_down: bool,
 }
 
@@ -60,23 +60,12 @@ impl WidgetDowncast for TestWidget {
 }
 
 impl Widget for TestWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[halcyon::core::widget_tree::NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[halcyon::core::widget_tree::NodeId]) -> LayoutResult {
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
-    fn paint(
-        &self,
-        _cx: &mut PaintContext,
-        _rect: RectF,
-        _children: &[halcyon::core::widget_tree::NodeId],
-    ) {
-    }
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[halcyon::core::widget_tree::NodeId]) {}
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let event_desc = match event {
@@ -91,9 +80,7 @@ impl Widget for TestWidget {
             }
         };
 
-        self.events_received
-            .borrow_mut()
-            .push((phase, event_desc.clone()));
+        self.events_received.borrow_mut().push((phase, event_desc.clone()));
 
         // Handle capture/focus requests
         if let Event::Pointer(pe) = event {
@@ -198,51 +185,32 @@ fn test_pointer_capture() {
 
     // Click on widget1 (should capture)
     let down_event = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(25.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(25.0, 25.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(
-        &mut tree,
-        down_event,
-        Some(root),
-        &mut text_engine,
-        None,
-        &mut domain_state,
-        &mut binding_registry,
-    );
+    router.route_input_event(&mut tree, down_event, Some(root), &mut text_engine, None, &mut domain_state, &mut binding_registry);
 
     // Verify widget1 is captured
     assert!(domain_state.pointer_capture.is_captured());
-    assert_eq!(
-        domain_state.pointer_capture.captured_widget,
-        Some(root_tree_id)
-    );
+    assert_eq!(domain_state.pointer_capture.captured_widget, Some(root_tree_id));
 
     // Now move pointer over widget2 - should still go to widget1 due to capture
     let move_event = FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(75.0, 25.0), // Over widget2
-        delta: (50.0, 0.0),
-        device: PointerDevice::Mouse,
-        buttons: PointerButtonsState {
+        time:      Instant::now(),
+        pos:       Point::new(75.0, 25.0), // Over widget2
+        delta:     (50.0, 0.0),
+        device:    PointerDevice::Mouse,
+        buttons:   PointerButtonsState {
             primary: true,
             ..PointerButtonsState::default()
         },
     };
-    router.route_input_event(
-        &mut tree,
-        move_event,
-        Some(root),
-        &mut text_engine,
-        None,
-        &mut domain_state,
-        &mut binding_registry,
-    );
+    router.route_input_event(&mut tree, move_event, Some(root), &mut text_engine, None, &mut domain_state, &mut binding_registry);
 
     // Widget1 should receive the move event due to capture
     // (We'd need to inspect widget1's events_received to verify)
@@ -250,20 +218,12 @@ fn test_pointer_capture() {
     // Release
     let up_event = FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(75.0, 25.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        time:      Instant::now(),
+        pos:       Point::new(75.0, 25.0),
+        device:    PointerDevice::Mouse,
+        button:    PointerButton::Primary,
     };
-    router.route_input_event(
-        &mut tree,
-        up_event,
-        Some(root),
-        &mut text_engine,
-        None,
-        &mut domain_state,
-        &mut binding_registry,
-    );
+    router.route_input_event(&mut tree, up_event, Some(root), &mut text_engine, None, &mut domain_state, &mut binding_registry);
 
     // Capture should be released
     assert!(!domain_state.pointer_capture.is_captured());
@@ -364,11 +324,11 @@ fn test_event_phases() {
 
     // Send event to child using FusedInputEvent
     let event = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(30.0, 30.0), // Inside child
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(30.0, 30.0), // Inside child
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
     router.route_input_event(

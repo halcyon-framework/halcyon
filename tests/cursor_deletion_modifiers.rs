@@ -10,10 +10,7 @@
 #![allow(non_snake_case)]
 // - Range deletion is selection-driven only
 
-use halcyon::core::editing::{
-    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_delete_word_back,
-    apply_delete_word_forward, apply_edit_op,
-};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, TextEditOp, apply_delete_word_back, apply_delete_word_forward, apply_edit_op};
 
 // ============================================================================
 // Helper: Create boundaries for ASCII text
@@ -68,30 +65,15 @@ fn backspace_is_idempotent_shift_inert_SPEC_107_13_1() {
     let mut text1 = original.to_string();
     let mut cursor1 = TextCursor::at(3); // After "Hel"
     let mut selection1 = Selection::at(3);
-    apply_edit_op(
-        &mut text1,
-        &mut selection1,
-        &mut cursor1,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text1, &mut selection1, &mut cursor1, &boundaries, TextEditOp::Backspace);
 
     // Run 2: Backspace again (simulating Shift+Backspace - same call)
     let mut text2 = original.to_string();
     let mut cursor2 = TextCursor::at(3);
     let mut selection2 = Selection::at(3);
-    apply_edit_op(
-        &mut text2,
-        &mut selection2,
-        &mut cursor2,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text2, &mut selection2, &mut cursor2, &boundaries, TextEditOp::Backspace);
 
-    assert_eq!(
-        text1, text2,
-        "Backspace must be deterministic (Shift-inert)"
-    );
+    assert_eq!(text1, text2, "Backspace must be deterministic (Shift-inert)");
     assert_eq!(cursor1.pos, cursor2.pos, "Cursor position must match");
     assert_eq!(text1, "Helo", "Expected 'l' deleted");
     assert_eq!(cursor1.pos, 2, "Cursor should be at byte 2");
@@ -108,25 +90,13 @@ fn delete_is_idempotent_shift_inert_SPEC_107_13_1() {
     let mut text1 = original.to_string();
     let mut cursor1 = TextCursor::at(2); // After "He"
     let mut selection1 = Selection::at(2);
-    apply_edit_op(
-        &mut text1,
-        &mut selection1,
-        &mut cursor1,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text1, &mut selection1, &mut cursor1, &boundaries, TextEditOp::Delete);
 
     // Run 2: Delete again (simulating Shift+Delete)
     let mut text2 = original.to_string();
     let mut cursor2 = TextCursor::at(2);
     let mut selection2 = Selection::at(2);
-    apply_edit_op(
-        &mut text2,
-        &mut selection2,
-        &mut cursor2,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text2, &mut selection2, &mut cursor2, &boundaries, TextEditOp::Delete);
 
     assert_eq!(text1, text2, "Delete must be deterministic (Shift-inert)");
     assert_eq!(cursor1.pos, cursor2.pos, "Cursor position must match");
@@ -153,10 +123,7 @@ fn ctrl_backspace_is_idempotent_shift_inert_SPEC_107_13_1() {
     let mut selection2 = Selection::at(11);
     apply_delete_word_back(&mut text2, &mut selection2, &mut cursor2, &boundaries);
 
-    assert_eq!(
-        text1, text2,
-        "Ctrl+Backspace must be deterministic (Shift-inert)"
-    );
+    assert_eq!(text1, text2, "Ctrl+Backspace must be deterministic (Shift-inert)");
     assert_eq!(cursor1.pos, cursor2.pos, "Cursor position must match");
 }
 
@@ -179,10 +146,7 @@ fn ctrl_delete_is_idempotent_shift_inert_SPEC_107_13_1() {
     let mut selection2 = Selection::at(0);
     apply_delete_word_forward(&mut text2, &mut selection2, &mut cursor2, &boundaries);
 
-    assert_eq!(
-        text1, text2,
-        "Ctrl+Delete must be deterministic (Shift-inert)"
-    );
+    assert_eq!(text1, text2, "Ctrl+Delete must be deterministic (Shift-inert)");
     assert_eq!(cursor1.pos, cursor2.pos, "Cursor position must match");
 }
 
@@ -201,18 +165,9 @@ fn backspace_deletes_one_cluster_SPEC_107_13_2() {
     let mut cursor = TextCursor::at(3); // After "Hel"
     let mut selection = Selection::at(3);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
-    assert_eq!(
-        text, "Helo",
-        "Backspace should delete exactly one cluster ('l')"
-    );
+    assert_eq!(text, "Helo", "Backspace should delete exactly one cluster ('l')");
     assert_eq!(cursor.pos, 2, "Cursor should move back one cluster");
 }
 
@@ -231,10 +186,7 @@ fn ctrl_backspace_deletes_word_unit_backward_middle_SPEC_107_13_2() {
     apply_delete_word_back(&mut text, &mut selection, &mut cursor, &boundaries);
 
     // Should delete "wo" back to word start (at space or word boundary)
-    assert!(
-        text.len() < original.len(),
-        "Word deletion must remove characters"
-    );
+    assert!(text.len() < original.len(), "Word deletion must remove characters");
     assert!(cursor.pos < 8, "Cursor must move backward");
 }
 
@@ -252,10 +204,7 @@ fn ctrl_backspace_deletes_word_unit_backward_at_boundary_SPEC_107_13_2() {
     apply_delete_word_back(&mut text, &mut selection, &mut cursor, &boundaries);
 
     // Should delete backward (space and/or previous word)
-    assert!(
-        text.len() < original.len(),
-        "Word deletion must remove characters"
-    );
+    assert!(text.len() < original.len(), "Word deletion must remove characters");
 }
 
 #[test]
@@ -269,18 +218,9 @@ fn delete_deletes_one_cluster_forward_SPEC_107_13_2() {
     let mut cursor = TextCursor::at(2); // After "He"
     let mut selection = Selection::at(2);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
-    assert_eq!(
-        text, "Helo",
-        "Delete should delete exactly one cluster ('l')"
-    );
+    assert_eq!(text, "Helo", "Delete should delete exactly one cluster ('l')");
     assert_eq!(cursor.pos, 2, "Cursor should stay at same position");
 }
 
@@ -299,14 +239,8 @@ fn ctrl_delete_deletes_word_unit_forward_middle_SPEC_107_13_2() {
     apply_delete_word_forward(&mut text, &mut selection, &mut cursor, &boundaries);
 
     // Should delete "llo" forward to word end
-    assert!(
-        text.len() < original.len(),
-        "Word deletion must remove characters"
-    );
-    assert_eq!(
-        cursor.pos, 2,
-        "Cursor stays at same position for forward delete"
-    );
+    assert!(text.len() < original.len(), "Word deletion must remove characters");
+    assert_eq!(cursor.pos, 2, "Cursor stays at same position for forward delete");
 }
 
 #[test]
@@ -323,10 +257,7 @@ fn ctrl_delete_deletes_word_unit_forward_at_boundary_SPEC_107_13_2() {
     apply_delete_word_forward(&mut text, &mut selection, &mut cursor, &boundaries);
 
     // Should delete forward (space and/or next word)
-    assert!(
-        text.len() < original.len(),
-        "Word deletion must remove characters"
-    );
+    assert!(text.len() < original.len(), "Word deletion must remove characters");
 }
 
 #[test]
@@ -340,18 +271,9 @@ fn backspace_at_line_boundary_SPEC_107_13_2() {
     let mut cursor = TextCursor::at(6); // Start of "world" (after \n)
     let mut selection = Selection::at(6);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
-    assert_eq!(
-        text, "helloworld",
-        "Backspace at line start should delete newline"
-    );
+    assert_eq!(text, "helloworld", "Backspace at line start should delete newline");
     assert_eq!(cursor.pos, 5, "Cursor should be at end of 'hello'");
 }
 
@@ -366,13 +288,7 @@ fn delete_at_line_boundary_SPEC_107_13_2() {
     let mut cursor = TextCursor::at(5); // At newline position
     let mut selection = Selection::at(5);
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
     assert_eq!(text, "helloworld", "Delete at newline should delete it");
     assert_eq!(cursor.pos, 5, "Cursor should stay at same position");
@@ -393,13 +309,7 @@ fn backspace_with_selection_deletes_selection_SPEC_107_13_4() {
     let mut cursor = TextCursor::at(8);
     let mut selection = Selection { anchor: 2, head: 8 }; // "llo wo" selected
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Backspace);
 
     assert_eq!(text, "herld", "Selection must be deleted");
     assert_eq!(cursor.pos, 2, "Cursor at selection start");
@@ -418,13 +328,7 @@ fn delete_with_selection_deletes_selection_SPEC_107_13_4() {
     let mut cursor = TextCursor::at(8);
     let mut selection = Selection { anchor: 2, head: 8 }; // "llo wo" selected
 
-    apply_edit_op(
-        &mut text,
-        &mut selection,
-        &mut cursor,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text, &mut selection, &mut cursor, &boundaries, TextEditOp::Delete);
 
     assert_eq!(text, "herld", "Selection must be deleted");
     assert_eq!(cursor.pos, 2, "Cursor at selection start");
@@ -480,37 +384,25 @@ fn all_deletion_paths_identical_with_selection_SPEC_107_13_4() {
     let mut cursor1 = TextCursor::at(sel_head);
     let mut selection1 = Selection {
         anchor: sel_anchor,
-        head: sel_head,
+        head:   sel_head,
     };
-    apply_edit_op(
-        &mut text1,
-        &mut selection1,
-        &mut cursor1,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text1, &mut selection1, &mut cursor1, &boundaries, TextEditOp::Backspace);
 
     // Delete path
     let mut text2 = original.to_string();
     let mut cursor2 = TextCursor::at(sel_head);
     let mut selection2 = Selection {
         anchor: sel_anchor,
-        head: sel_head,
+        head:   sel_head,
     };
-    apply_edit_op(
-        &mut text2,
-        &mut selection2,
-        &mut cursor2,
-        &boundaries,
-        TextEditOp::Delete,
-    );
+    apply_edit_op(&mut text2, &mut selection2, &mut cursor2, &boundaries, TextEditOp::Delete);
 
     // Ctrl+Backspace path
     let mut text3 = original.to_string();
     let mut cursor3 = TextCursor::at(sel_head);
     let mut selection3 = Selection {
         anchor: sel_anchor,
-        head: sel_head,
+        head:   sel_head,
     };
     apply_delete_word_back(&mut text3, &mut selection3, &mut cursor3, &boundaries);
 
@@ -519,7 +411,7 @@ fn all_deletion_paths_identical_with_selection_SPEC_107_13_4() {
     let mut cursor4 = TextCursor::at(sel_head);
     let mut selection4 = Selection {
         anchor: sel_anchor,
-        head: sel_head,
+        head:   sel_head,
     };
     apply_delete_word_forward(&mut text4, &mut selection4, &mut cursor4, &boundaries);
 
@@ -530,10 +422,7 @@ fn all_deletion_paths_identical_with_selection_SPEC_107_13_4() {
 
     assert_eq!(cursor1.pos, cursor2.pos, "Cursor: Backspace vs Delete");
     assert_eq!(cursor2.pos, cursor3.pos, "Cursor: Delete vs Ctrl+Backspace");
-    assert_eq!(
-        cursor3.pos, cursor4.pos,
-        "Cursor: Ctrl+Backspace vs Ctrl+Delete"
-    );
+    assert_eq!(cursor3.pos, cursor4.pos, "Cursor: Ctrl+Backspace vs Ctrl+Delete");
 }
 
 #[test]
@@ -547,32 +436,14 @@ fn reversed_selection_deleted_identically_SPEC_107_13_4() {
     let mut text1 = original.to_string();
     let mut cursor1 = TextCursor::at(8);
     let mut selection1 = Selection { anchor: 3, head: 8 };
-    apply_edit_op(
-        &mut text1,
-        &mut selection1,
-        &mut cursor1,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text1, &mut selection1, &mut cursor1, &boundaries, TextEditOp::Backspace);
 
     // Reversed selection: anchor > head
     let mut text2 = original.to_string();
     let mut cursor2 = TextCursor::at(3);
     let mut selection2 = Selection { anchor: 8, head: 3 };
-    apply_edit_op(
-        &mut text2,
-        &mut selection2,
-        &mut cursor2,
-        &boundaries,
-        TextEditOp::Backspace,
-    );
+    apply_edit_op(&mut text2, &mut selection2, &mut cursor2, &boundaries, TextEditOp::Backspace);
 
-    assert_eq!(
-        text1, text2,
-        "Selection direction must not affect deletion result"
-    );
-    assert_eq!(
-        cursor1.pos, cursor2.pos,
-        "Cursor position must match regardless of selection direction"
-    );
+    assert_eq!(text1, text2, "Selection direction must not affect deletion result");
+    assert_eq!(cursor1.pos, cursor2.pos, "Cursor position must match regardless of selection direction");
 }

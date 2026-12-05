@@ -30,16 +30,22 @@
 // - INV-AUTH-OWNER-MECHANICAL: Only AuthorityOwner receives intents
 // ============================================================================
 
-use std::any::{Any, TypeId};
-use std::cell::Cell;
+use std::{
+    any::{Any, TypeId},
+    cell::Cell,
+};
 
-use crate::core::authority::{Authority, AuthorityOwner, Intent};
-use crate::core::event::{Event, EventPhase, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        authority::{Authority, AuthorityOwner, Intent},
+        event::{Event, EventPhase, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 // ============================================================================
 // ProbeAuthority (the authority type)
@@ -55,13 +61,13 @@ use crate::utils::id::WidgetInternalId;
 #[derive(Debug)]
 pub struct ProbeAuthority {
     /// The counter value. Mutated only during deferred mutation phase.
-    pub counter: i32,
+    pub counter:        i32,
     /// Tracks layout phase reads (for verification).
-    pub layout_reads: Cell<u32>,
+    pub layout_reads:   Cell<u32>,
     /// Tracks paint phase reads (for verification).
-    pub paint_reads: Cell<u32>,
+    pub paint_reads:    Cell<u32>,
     /// Tracks event phase authority reads (for verification).
-    pub event_reads: Cell<u32>,
+    pub event_reads:    Cell<u32>,
     /// Tracks how many times counter was mutated via process_intents.
     pub mutation_count: Cell<u32>,
 }
@@ -69,10 +75,10 @@ pub struct ProbeAuthority {
 impl ProbeAuthority {
     pub fn new(initial: i32) -> Self {
         Self {
-            counter: initial,
-            layout_reads: Cell::new(0),
-            paint_reads: Cell::new(0),
-            event_reads: Cell::new(0),
+            counter:        initial,
+            layout_reads:   Cell::new(0),
+            paint_reads:    Cell::new(0),
+            event_reads:    Cell::new(0),
             mutation_count: Cell::new(0),
         }
     }
@@ -125,11 +131,11 @@ impl Intent for SetCounterIntent {
 /// - Receives intents via process_intents()
 /// - Mutates authority during deferred mutation phase
 pub struct AuthorityProbeComposite {
-    id: WidgetInternalId,
+    id:                        WidgetInternalId,
     /// The authority owned by this composite.
-    authority: ProbeAuthority,
+    authority:                 ProbeAuthority,
     /// NodeIds of children (HeaderProbe, BodyProbe, FooterProbe).
-    children: Vec<NodeId>,
+    children:                  Vec<NodeId>,
     /// Tracks how many times process_intents was called.
     pub process_intents_calls: Cell<u32>,
 }
@@ -137,9 +143,9 @@ pub struct AuthorityProbeComposite {
 impl AuthorityProbeComposite {
     pub fn new(initial_counter: i32) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            authority: ProbeAuthority::new(initial_counter),
-            children: Vec::new(),
+            id:                    WidgetInternalId::new(),
+            authority:             ProbeAuthority::new(initial_counter),
+            children:              Vec::new(),
             process_intents_calls: Cell::new(0),
         }
     }
@@ -165,12 +171,7 @@ impl WidgetDowncast for AuthorityProbeComposite {
 }
 
 impl Widget for AuthorityProbeComposite {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // Store children for later reference
         self.children = children.to_vec();
 
@@ -180,10 +181,7 @@ impl Widget for AuthorityProbeComposite {
 
         for &child_id in children {
             let child_size = cx.layout_child(child_id, constraints);
-            cx.set_child_rect(
-                child_id,
-                RectF::new(0.0, y_offset, child_size.width, child_size.height),
-            );
+            cx.set_child_rect(child_id, RectF::new(0.0, y_offset, child_size.width, child_size.height));
             y_offset += child_size.height;
             max_width = max_width.max(child_size.width);
         }
@@ -196,12 +194,8 @@ impl Widget for AuthorityProbeComposite {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
         // Paint background (light gray)
-        cx.scene.push_rect(
-            rect,
-            crate::core::paint::Color::from_srgb(0.9, 0.9, 0.9, 1.0),
-            0,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(rect, crate::core::paint::Color::from_srgb(0.9, 0.9, 0.9, 1.0), 0, cx.scene_key);
 
         // Paint children (engine handles child paint traversal)
         let _ = children;
@@ -224,10 +218,7 @@ impl Widget for AuthorityProbeComposite {
     }
 
     fn provided_authority_mut(&mut self) -> Option<(&mut dyn Any, TypeId)> {
-        Some((
-            &mut self.authority as &mut dyn Any,
-            TypeId::of::<ProbeAuthority>(),
-        ))
+        Some((&mut self.authority as &mut dyn Any, TypeId::of::<ProbeAuthority>()))
     }
 
     fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
@@ -237,22 +228,17 @@ impl Widget for AuthorityProbeComposite {
 
 impl AuthorityOwner for AuthorityProbeComposite {
     fn process_intents(&mut self, intents: Vec<Box<dyn Intent>>) {
-        self.process_intents_calls
-            .set(self.process_intents_calls.get() + 1);
+        self.process_intents_calls.set(self.process_intents_calls.get() + 1);
 
         for intent in intents {
             if let Some(inc) = intent.as_any().downcast_ref::<IncrementCounterIntent>() {
                 // Deferred mutation: only place where authority is mutated.
                 self.authority.counter += inc.delta;
-                self.authority
-                    .mutation_count
-                    .set(self.authority.mutation_count.get() + 1);
+                self.authority.mutation_count.set(self.authority.mutation_count.get() + 1);
             } else if let Some(set) = intent.as_any().downcast_ref::<SetCounterIntent>() {
                 // Set counter to absolute value (for ordering tests).
                 self.authority.counter = set.value;
-                self.authority
-                    .mutation_count
-                    .set(self.authority.mutation_count.get() + 1);
+                self.authority.mutation_count.set(self.authority.mutation_count.get() + 1);
             }
         }
     }
@@ -268,11 +254,11 @@ impl AuthorityOwner for AuthorityProbeComposite {
 /// - Authority lookup via cx.authority() works in layout
 /// - Layout phase has access to updated counter after deferred mutation
 pub struct HeaderProbe {
-    id: WidgetInternalId,
+    id:                      WidgetInternalId,
     /// Last counter value observed during layout.
     pub last_layout_counter: Cell<i32>,
     /// Height of this probe.
-    height: f32,
+    height:                  f32,
 }
 
 impl HeaderProbe {
@@ -295,12 +281,7 @@ impl WidgetDowncast for HeaderProbe {
 }
 
 impl Widget for HeaderProbe {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // SPEC-HAL-190: Look up authority from ancestor (AuthorityProbeComposite)
         if let Some(projection) = cx.authority::<ProbeAuthority>() {
             let auth = projection.get();
@@ -314,12 +295,8 @@ impl Widget for HeaderProbe {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint header background (blue-ish)
-        cx.scene.push_rect(
-            rect,
-            crate::core::paint::Color::from_srgb(0.7, 0.8, 0.9, 1.0),
-            1,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(rect, crate::core::paint::Color::from_srgb(0.7, 0.8, 0.9, 1.0), 1, cx.scene_key);
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -342,13 +319,13 @@ impl Widget for HeaderProbe {
 /// - Intent is routed to correct authority owner
 /// - Child has no direct access to parent's authority for mutation
 pub struct BodyProbe {
-    id: WidgetInternalId,
+    id:                  WidgetInternalId,
     /// Delta to add on each click.
-    pub delta: i32,
+    pub delta:           i32,
     /// Tracks how many intents were emitted.
     pub intents_emitted: Cell<u32>,
     /// Height of this probe.
-    height: f32,
+    height:              f32,
 }
 
 impl BodyProbe {
@@ -372,24 +349,15 @@ impl WidgetDowncast for BodyProbe {
 }
 
 impl Widget for BodyProbe {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let width = constraints.max_width;
         LayoutResult::fit(Size::new(width, self.height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint body background (green-ish)
-        cx.scene.push_rect(
-            rect,
-            crate::core::paint::Color::from_srgb(0.8, 0.9, 0.7, 1.0),
-            1,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(rect, crate::core::paint::Color::from_srgb(0.8, 0.9, 0.7, 1.0), 1, cx.scene_key);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -400,10 +368,7 @@ impl Widget for BodyProbe {
 
         // SPEC-HAL-190: Authority lookup during event (for verification)
         if let Some(projection) = cx.authority::<ProbeAuthority>() {
-            projection
-                .get()
-                .event_reads
-                .set(projection.get().event_reads.get() + 1);
+            projection.get().event_reads.set(projection.get().event_reads.get() + 1);
         }
 
         // Handle pointer down → emit intent
@@ -412,9 +377,7 @@ impl Widget for BodyProbe {
                 // SPEC-HAL-190: Emit intent to authority owner
                 // The child does NOT mutate authority directly.
                 // Instead, it requests mutation via intent.
-                let success = cx.emit_intent::<ProbeAuthority, IncrementCounterIntent>(
-                    IncrementCounterIntent { delta: self.delta },
-                );
+                let success = cx.emit_intent::<ProbeAuthority, IncrementCounterIntent>(IncrementCounterIntent { delta: self.delta });
 
                 if success {
                     self.intents_emitted.set(self.intents_emitted.get() + 1);
@@ -450,11 +413,11 @@ impl Widget for BodyProbe {
 /// - Authority lookup via cx.authority() works in paint
 /// - Paint phase sees counter updated by prior deferred mutation
 pub struct FooterProbe {
-    id: WidgetInternalId,
+    id:                     WidgetInternalId,
     /// Last counter value observed during paint.
     pub last_paint_counter: Cell<i32>,
     /// Height of this probe.
-    height: f32,
+    height:                 f32,
 }
 
 impl FooterProbe {
@@ -477,12 +440,7 @@ impl WidgetDowncast for FooterProbe {
 }
 
 impl Widget for FooterProbe {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let width = constraints.max_width;
         LayoutResult::fit(Size::new(width, self.height))
     }
@@ -496,12 +454,8 @@ impl Widget for FooterProbe {
         }
 
         // Paint footer background (red-ish)
-        cx.scene.push_rect(
-            rect,
-            crate::core::paint::Color::from_srgb(0.9, 0.7, 0.7, 1.0),
-            1,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(rect, crate::core::paint::Color::from_srgb(0.9, 0.7, 0.7, 1.0), 1, cx.scene_key);
     }
 
     fn id(&self) -> WidgetInternalId {

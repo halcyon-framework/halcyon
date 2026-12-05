@@ -3,21 +3,21 @@
 // Converts raw platform input events into fused, high-level events suitable for widget routing.
 // Handles multi-click detection, drag recognition, scroll normalization, and shortcut matching.
 
-use crate::core::app::{EngineTicker, FrameTime};
-use crate::core::event::{
-    FusedInputEvent, GestureRegistry, InteractionDomainId, KeyCode, KeyState, Modifiers,
-    PhysicalGesturePress, PointerButton, PointerButtonsState, PointerDevice, PointerId,
-    PointerType, QualifiedTouchMotion, RawButtonState, RawInputEvent, ScrollSource,
-    SessionQualifiedInput, ShortcutId, ShortcutScope, TouchPhase, WheelDelta, WindowId,
+use crate::core::{
+    app::{EngineTicker, FrameTime},
+    event::{
+        FusedInputEvent, GestureRegistry, InteractionDomainId, KeyCode, KeyState, Modifiers, PhysicalGesturePress, PointerButton, PointerButtonsState,
+        PointerDevice, PointerId, PointerType, QualifiedTouchMotion, RawButtonState, RawInputEvent, ScrollSource, SessionQualifiedInput, ShortcutId,
+        ShortcutScope, TouchPhase, WheelDelta, WindowId,
+    },
+    math::Point,
+    relative_pointer::{RelativeLogicalDelta, RelativePointerIngressGate, RelativePointerLeaseId, RelativePointerNormalizationEpoch},
 };
-use crate::core::math::Point;
-use crate::core::relative_pointer::{
-    RelativeLogicalDelta, RelativePointerIngressGate, RelativePointerLeaseId,
-    RelativePointerNormalizationEpoch,
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
 };
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use web_time::Instant;
 
 // ============================================================================
@@ -72,31 +72,31 @@ const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
 /// SPEC-HAL-036: Pending pointer move for coalescing high-frequency events
 #[derive(Debug, Clone)]
 struct PendingPointer {
-    press: Option<Rc<PhysicalGesturePress>>,
+    press:     Option<Rc<PhysicalGesturePress>>,
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Latest position (replaces old)
-    pos: Point,
+    pos:       Point,
     /// Accumulated delta (summed)
-    delta: (f32, f32),
+    delta:     (f32, f32),
     /// Most recent timestamp
-    time: Instant,
+    time:      Instant,
     /// Device type
-    device: PointerDevice,
+    device:    PointerDevice,
     /// Current button states
-    buttons: PointerButtonsState,
+    buttons:   PointerButtonsState,
 }
 
 /// Canonical relative motion waiting for the next ordering boundary.
 #[derive(Debug, Clone)]
 struct PendingRelativePointerMotion {
-    press: Option<Rc<PhysicalGesturePress>>,
-    lease_id: RelativePointerLeaseId,
+    press:               Option<Rc<PhysicalGesturePress>>,
+    lease_id:            RelativePointerLeaseId,
     normalization_epoch: RelativePointerNormalizationEpoch,
-    window_id: WindowId,
-    pointer_id: PointerId,
-    time: Instant,
-    delta: RelativeLogicalDelta,
+    window_id:           WindowId,
+    pointer_id:          PointerId,
+    time:                Instant,
+    delta:               RelativeLogicalDelta,
 }
 
 /// SPEC-HAL-036: Pending scroll for coalescing scroll bursts
@@ -105,31 +105,31 @@ struct PendingScroll {
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Accumulated delta in pixels
-    delta: (f32, f32),
+    delta:     (f32, f32),
     /// Most recent timestamp
-    time: Instant,
+    time:      Instant,
     /// Pointer position
-    pos: Point,
+    pos:       Point,
     /// Scroll source (Wheel/Touchpad)
-    source: ScrollSource,
+    source:    ScrollSource,
 }
 
 /// SPEC-HAL-036 Phase 3: Pending drag update for coalescing high-frequency drag events
 #[derive(Debug, Clone)]
 struct PendingDragUpdate {
-    press: Option<Rc<PhysicalGesturePress>>,
+    press:     Option<Rc<PhysicalGesturePress>>,
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Drag origin (unchanged throughout drag)
-    origin: Point,
+    origin:    Point,
     /// Latest position in coalesced batch
-    pos: Point,
+    pos:       Point,
     /// Accumulated delta since last emitted DragUpdate
-    delta: (f32, f32),
+    delta:     (f32, f32),
     /// Drag button
-    button: PointerButton,
+    button:    PointerButton,
     /// Most recent timestamp
-    time: Instant,
+    time:      Instant,
 }
 
 // ============================================================================
@@ -139,8 +139,8 @@ struct PendingDragUpdate {
 /// State for tracking active drag operation
 #[derive(Debug, Clone)]
 struct ActiveDrag {
-    button: PointerButton,
-    origin: Point,
+    button:   PointerButton,
+    origin:   Point,
     last_pos: Point,
 }
 
@@ -149,19 +149,19 @@ struct ActiveDrag {
 /// This space is invariant across capture/layout cycles.
 #[derive(Debug, Clone)]
 struct ButtonClickState {
-    last_click_time: Option<Instant>,
+    last_click_time:    Option<Instant>,
     /// Position in raw window-logical coordinates (NOT widget-local, NOT layout-relative).
     /// Computed as physical_pos / scale_factor in platform thread BEFORE any layout transforms.
     last_click_pos_raw: Option<Point>,
-    click_count: u8,
+    click_count:        u8,
 }
 
 impl Default for ButtonClickState {
     fn default() -> Self {
         Self {
-            last_click_time: None,
+            last_click_time:    None,
             last_click_pos_raw: None,
-            click_count: 0,
+            click_count:        0,
         }
     }
 }
@@ -170,7 +170,7 @@ impl Default for ButtonClickState {
 #[derive(Debug, Clone, Default)]
 struct ButtonDragState {
     /// Press position for potential drag start
-    press_pos: Option<Point>,
+    press_pos:  Option<Point>,
     /// Press time for potential drag start
     press_time: Option<Instant>,
 }
@@ -181,17 +181,17 @@ pub struct PointerFusionState {
     /// Current pointer position
     current_pos: Point,
     /// Current button states
-    buttons: PointerButtonsState,
+    buttons:     PointerButtonsState,
     /// Click tracking per (device, button) - [Mouse, Touchpad] × [Primary, Secondary, Auxiliary]
     /// SPEC-HAL-DoubleClick: Decoupled from capture/session lifecycle.
     /// This ensures multi-click detection survives pointer capture teardown.
     click_state: [[ButtonClickState; 3]; 2],
     /// Drag tracking per button
-    drag_state: [ButtonDragState; 3],
+    drag_state:  [ButtonDragState; 3],
     /// Active drag if any
     active_drag: Option<ActiveDrag>,
     /// Current device type
-    device: PointerDevice,
+    device:      PointerDevice,
 }
 
 impl Default for PointerFusionState {
@@ -204,11 +204,11 @@ impl PointerFusionState {
     pub fn new() -> Self {
         Self {
             current_pos: Point::zero(),
-            buttons: PointerButtonsState::default(),
+            buttons:     PointerButtonsState::default(),
             click_state: Default::default(), // [[ButtonClickState; 3]; 2] - all None/0
-            drag_state: Default::default(),
+            drag_state:  Default::default(),
             active_drag: None,
-            device: PointerDevice::Mouse,
+            device:      PointerDevice::Mouse,
         }
     }
 
@@ -239,33 +239,20 @@ impl PointerFusionState {
     /// - Time threshold exceeded (>200ms between clicks)
     /// - Distance threshold exceeded (>4px between click positions)
     /// - Device or button changes (tracked separately per device/button)
-    fn check_click(
-        &mut self,
-        device: PointerDevice,
-        button: PointerButton,
-        pos_raw: Point,
-        time: Instant,
-    ) -> u8 {
+    fn check_click(&mut self, device: PointerDevice, button: PointerButton, pos_raw: Point, time: Instant) -> u8 {
         let dev_idx = Self::device_index(device);
         let btn_idx = Self::button_index(button);
         let state = &mut self.click_state[dev_idx][btn_idx];
 
         // PROOF LOG: Show state BEFORE check to diagnose multi-click failure
         let has_prior = state.last_click_time.is_some() && state.last_click_pos_raw.is_some();
-        tracing::debug!(
-            "[FUSION] check_click: has_prior={} prev_count={}",
-            has_prior,
-            state.click_count
-        );
+        tracing::debug!("[FUSION] check_click: has_prior={} prev_count={}", has_prior, state.click_count);
 
-        let is_multi_click = if let (Some(last_time), Some(last_pos_raw)) =
-            (state.last_click_time, state.last_click_pos_raw)
-        {
+        let is_multi_click = if let (Some(last_time), Some(last_pos_raw)) = (state.last_click_time, state.last_click_pos_raw) {
             let time_diff = time.duration_since(last_time).as_millis();
             let distance = pos_raw.distance(last_pos_raw);
 
-            let result =
-                time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD;
+            let result = time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD;
 
             // PROOF LOG: Show thresholds and result
             tracing::debug!(
@@ -288,10 +275,7 @@ impl PointerFusionState {
         } else {
             // PROOF LOG: Document why click history is being reset
             if state.click_count > 0 {
-                tracing::debug!(
-                    "[FUSION] click_count RESET: was {} → 1 (threshold exceeded or first click)",
-                    state.click_count
-                );
+                tracing::debug!("[FUSION] click_count RESET: was {} → 1 (threshold exceeded or first click)", state.click_count);
             }
             state.click_count = 1;
         }
@@ -324,10 +308,10 @@ impl PointerFusionState {
 #[derive(Debug)]
 pub struct KeyboardFusionState {
     /// Currently pressed keys
-    pressed_keys: HashSet<KeyCode>,
+    pressed_keys:          HashSet<KeyCode>,
     pressed_physical_keys: HashSet<crate::core::event::PhysicalKeyCode>,
     /// Current modifier state
-    modifiers: Modifiers,
+    modifiers:             Modifiers,
 }
 
 impl Default for KeyboardFusionState {
@@ -339,9 +323,9 @@ impl Default for KeyboardFusionState {
 impl KeyboardFusionState {
     pub fn new() -> Self {
         Self {
-            pressed_keys: HashSet::new(),
+            pressed_keys:          HashSet::new(),
             pressed_physical_keys: HashSet::new(),
-            modifiers: Modifiers::default(),
+            modifiers:             Modifiers::default(),
         }
     }
 }
@@ -354,8 +338,8 @@ impl KeyboardFusionState {
 #[derive(Debug)]
 pub struct ScrollFusionState {
     // Reserved for future accumulation of sub-pixel deltas
-    _residual_x: f32,
-    _residual_y: f32,
+    _residual_x:  f32,
+    _residual_y:  f32,
     /// SPEC-HAL-033 Phase 2: Device scale factor for proper DPI-aware scroll normalization
     scale_factor: f32,
 }
@@ -363,8 +347,8 @@ pub struct ScrollFusionState {
 impl Default for ScrollFusionState {
     fn default() -> Self {
         Self {
-            _residual_x: 0.0,
-            _residual_y: 0.0,
+            _residual_x:  0.0,
+            _residual_y:  0.0,
             scale_factor: 1.0,
         }
     }
@@ -406,35 +390,24 @@ impl ScrollFusionState {
 /// A key chord (single key + modifiers) for shortcut matching
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyChord {
-    pub key: crate::core::event::BindingKey,
+    pub key:       crate::core::event::BindingKey,
     pub modifiers: Modifiers,
 }
 
 impl KeyChord {
     pub fn new(key: KeyCode, modifiers: Modifiers) -> Self {
-        Self {
-            key: key.into(),
-            modifiers,
-        }
+        Self { key: key.into(), modifiers }
     }
 
-    pub fn physical(
-        key: crate::core::event::PhysicalKeyCode,
-        modifiers: Modifiers,
-    ) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
-        crate::runtime::actions::Shortcut::from_physical_key_and_modifiers(key, modifiers).map(
-            |shortcut| Self {
-                key: shortcut.key,
-                modifiers,
-            },
-        )
+    pub fn physical(key: crate::core::event::PhysicalKeyCode, modifiers: Modifiers) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
+        crate::runtime::actions::Shortcut::from_physical_key_and_modifiers(key, modifiers).map(|shortcut| Self { key: shortcut.key, modifiers })
     }
 }
 
 /// Registered shortcut entry
 #[derive(Debug, Clone)]
 struct ShortcutEntry {
-    id: ShortcutId,
+    id:    ShortcutId,
     scope: ShortcutScope,
     chord: KeyChord,
 }
@@ -443,7 +416,7 @@ struct ShortcutEntry {
 #[derive(Debug)]
 pub struct ShortcutFusionState {
     shortcuts: Vec<ShortcutEntry>,
-    next_id: u32,
+    next_id:   u32,
 }
 
 impl Default for ShortcutFusionState {
@@ -456,7 +429,7 @@ impl ShortcutFusionState {
     pub fn new() -> Self {
         Self {
             shortcuts: Vec::new(),
-            next_id: 1,
+            next_id:   1,
         }
     }
 
@@ -475,19 +448,11 @@ impl ShortcutFusionState {
 
     /// Find matching shortcut for key + modifiers
     /// Note: Character keys are compared case-insensitively to handle Shift+key combinations
-    fn find_match(
-        &self,
-        key: KeyCode,
-        physical: crate::core::event::PhysicalKeyCode,
-        modifiers: Modifiers,
-    ) -> Option<(ShortcutId, ShortcutScope)> {
+    fn find_match(&self, key: KeyCode, physical: crate::core::event::PhysicalKeyCode, modifiers: Modifiers) -> Option<(ShortcutId, ShortcutScope)> {
         for entry in &self.shortcuts {
             let keys_match = match (entry.chord.key, key) {
                 // Compare characters case-insensitively (Shift+p gives 'P', but shortcut may register 'p')
-                (
-                    crate::core::event::BindingKey::Logical(KeyCode::Character(a)),
-                    KeyCode::Character(b),
-                ) => a.to_ascii_lowercase() == b.to_ascii_lowercase(),
+                (crate::core::event::BindingKey::Logical(KeyCode::Character(a)), KeyCode::Character(b)) => a.to_ascii_lowercase() == b.to_ascii_lowercase(),
                 // All other keys compare exactly
                 (binding, _) => binding.matches(key, physical),
             };
@@ -535,12 +500,7 @@ static NEXT_FUSION_ID: AtomicU64 = AtomicU64::new(1);
 trait FusionOutput {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>);
 
-    fn emit_touch(
-        &mut self,
-        event: FusedInputEvent,
-        contact: &TouchContactState,
-        _position: Point,
-    ) {
+    fn emit_touch(&mut self, event: FusedInputEvent, contact: &TouchContactState, _position: Point) {
         self.emit(event, contact.press.clone());
     }
 
@@ -551,10 +511,7 @@ trait FusionOutput {
 
 impl FusionOutput for Vec<FusedInputEvent> {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) {
-        assert!(
-            press.is_none(),
-            "INV-ABSOLUTE-PRESS-QUALIFIED-DRAIN: legacy drain loses physical lineage"
-        );
+        assert!(press.is_none(), "INV-ABSOLUTE-PRESS-QUALIFIED-DRAIN: legacy drain loses physical lineage");
         self.push(event);
     }
 }
@@ -566,8 +523,10 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
 
     fn emit_touch(&mut self, event: FusedInputEvent, contact: &TouchContactState, position: Point) {
         let time = match &event {
-            FusedInputEvent::TouchDown { time, .. } | FusedInputEvent::TouchMove { time, .. }
-            | FusedInputEvent::TouchUp { time, .. } | FusedInputEvent::TouchCancel { time, .. } => *time,
+            FusedInputEvent::TouchDown { time, .. }
+            | FusedInputEvent::TouchMove { time, .. }
+            | FusedInputEvent::TouchUp { time, .. }
+            | FusedInputEvent::TouchCancel { time, .. } => *time,
             _ => unreachable!("only native touch samples use this envelope"),
         };
         let motion = contact.press.as_ref().map(|press| QualifiedTouchMotion {
@@ -581,11 +540,7 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
             previous_time: contact.time,
             time,
         });
-        self.push(SessionQualifiedInput::emitted_touch(
-            event,
-            contact.press.clone(),
-            motion,
-        ));
+        self.push(SessionQualifiedInput::emitted_touch(event, contact.press.clone(), motion));
     }
 
     fn emit_key(&mut self, event: FusedInputEvent, global_shortcut: Option<ShortcutId>) {
@@ -596,47 +551,47 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
 /// Contact identity and original press survive every event until terminal delivery.
 #[derive(Debug)]
 struct TouchContactState {
-    pointer_id: PointerId,
+    pointer_id:     PointerId,
     native_contact: u64,
-    first_contact: bool,
-    pos: Point,
-    origin_time: Instant,
-    time: Instant,
-    press: Option<Rc<PhysicalGesturePress>>,
+    first_contact:  bool,
+    pos:            Point,
+    origin_time:    Instant,
+    time:           Instant,
+    press:          Option<Rc<PhysicalGesturePress>>,
 }
 
 struct TouchPressQualification<'a> {
-    domain: InteractionDomainId,
+    domain:   InteractionDomainId,
     registry: &'a mut GestureRegistry,
-    tree: &'a crate::core::widget_tree::WidgetTree,
+    tree:     &'a crate::core::widget_tree::WidgetTree,
 }
 
 /// Main input fusion engine - converts raw events to fused events
 #[derive(Debug)]
 pub struct InputFusion {
-    physical_presses: [Option<Rc<PhysicalGesturePress>>; 3],
-    incoming_press: Option<Rc<PhysicalGesturePress>>,
-    touch_contacts: HashMap<(WindowId, u64), TouchContactState>,
+    physical_presses:      [Option<Rc<PhysicalGesturePress>>; 3],
+    incoming_press:        Option<Rc<PhysicalGesturePress>>,
+    touch_contacts:        HashMap<(WindowId, u64), TouchContactState>,
     next_touch_pointer_id: u64,
     /// Unique ID for this fusion instance (for persistence debugging)
-    fusion_id: u64,
-    pointer_state: PointerFusionState,
-    keyboard_state: KeyboardFusionState,
-    scroll_state: ScrollFusionState,
-    shortcut_state: ShortcutFusionState,
-    last_time: Instant,
+    fusion_id:             u64,
+    pointer_state:         PointerFusionState,
+    keyboard_state:        KeyboardFusionState,
+    scroll_state:          ScrollFusionState,
+    shortcut_state:        ShortcutFusionState,
+    last_time:             Instant,
     /// SPEC-HAL-151: Current window being processed (set at start of process_raw)
-    current_window_id: WindowId,
+    current_window_id:     WindowId,
 
     // SPEC-HAL-036: Coalescing state
     /// Pending pointer move to coalesce
-    pending_pointer: Option<PendingPointer>,
+    pending_pointer:          Option<PendingPointer>,
     /// Pending relative pointer motion to coalesce
     pending_relative_pointer: Option<PendingRelativePointerMotion>,
     /// Pending scroll to coalesce
-    pending_scroll: Option<PendingScroll>,
+    pending_scroll:           Option<PendingScroll>,
     /// SPEC-HAL-036 Phase 3: Pending drag update to coalesce
-    pending_drag_update: Option<PendingDragUpdate>,
+    pending_drag_update:      Option<PendingDragUpdate>,
 }
 
 impl Default for InputFusion {
@@ -711,22 +666,12 @@ impl InputFusion {
     }
 
     #[cfg(any(target_os = "ios", test))]
-    pub(crate) fn cancel_touch_contacts_with_gesture_sessions(
-        &mut self,
-        window_id: WindowId,
-        time: Instant,
-        out: &mut Vec<SessionQualifiedInput>,
-    ) {
+    pub(crate) fn cancel_touch_contacts_with_gesture_sessions(&mut self, window_id: WindowId, time: Instant, out: &mut Vec<SessionQualifiedInput>) {
         self.flush_impl(out);
         self.cancel_touch_contacts(window_id, time, out);
     }
 
-    pub fn process_frame_with_gesture_sessions(
-        &mut self,
-        _frame_time: &FrameTime,
-        _ticker: &mut EngineTicker,
-        out: &mut Vec<SessionQualifiedInput>,
-    ) {
+    pub fn process_frame_with_gesture_sessions(&mut self, _frame_time: &FrameTime, _ticker: &mut EngineTicker, out: &mut Vec<SessionQualifiedInput>) {
         self.flush_impl(out);
     }
 
@@ -767,35 +712,24 @@ impl InputFusion {
                 tree,
             }),
         );
-        assert!(
-            self.incoming_press.is_none(),
-            "INV-ABSOLUTE-PRESS-NORMALIZATION"
-        );
+        assert!(self.incoming_press.is_none(), "INV-ABSOLUTE-PRESS-NORMALIZATION");
     }
 
     fn current_physical_press(&self) -> Option<Rc<PhysicalGesturePress>> {
         self.pointer_state
             .active_drag
             .as_ref()
-            .and_then(|drag| {
-                self.physical_presses[PointerFusionState::button_index(drag.button)].clone()
-            })
+            .and_then(|drag| self.physical_presses[PointerFusionState::button_index(drag.button)].clone())
             .or_else(|| {
-                [
-                    PointerButton::Primary,
-                    PointerButton::Secondary,
-                    PointerButton::Auxiliary,
-                ]
-                .into_iter()
-                .find_map(|button| {
-                    self.pointer_state
-                        .buttons
-                        .is_pressed(button)
-                        .then(|| {
-                            self.physical_presses[PointerFusionState::button_index(button)].clone()
-                        })
-                        .flatten()
-                })
+                [PointerButton::Primary, PointerButton::Secondary, PointerButton::Auxiliary]
+                    .into_iter()
+                    .find_map(|button| {
+                        self.pointer_state
+                            .buttons
+                            .is_pressed(button)
+                            .then(|| self.physical_presses[PointerFusionState::button_index(button)].clone())
+                            .flatten()
+                    })
             })
     }
 
@@ -803,12 +737,7 @@ impl InputFusion {
     /// Flushes all coalesced batches (pointer, scroll, drag).
     /// Pushes fused events into `out` in correct order.
     #[allow(unused_variables)]
-    pub fn process_frame(
-        &mut self,
-        frame_time: &FrameTime,
-        ticker: &mut EngineTicker,
-        out: &mut Vec<FusedInputEvent>,
-    ) {
+    pub fn process_frame(&mut self, frame_time: &FrameTime, ticker: &mut EngineTicker, out: &mut Vec<FusedInputEvent>) {
         self.flush(out);
     }
 
@@ -828,11 +757,11 @@ impl InputFusion {
             out.emit(
                 FusedInputEvent::PointerMove {
                     window_id: pending.window_id,
-                    time: pending.time,
-                    pos: pending.pos,
-                    delta: pending.delta,
-                    device: pending.device,
-                    buttons: pending.buttons,
+                    time:      pending.time,
+                    pos:       pending.pos,
+                    delta:     pending.delta,
+                    device:    pending.device,
+                    buttons:   pending.buttons,
                 },
                 pending.press,
             );
@@ -843,35 +772,21 @@ impl InputFusion {
         if let Some(pending) = self.pending_relative_pointer.take() {
             out.emit(
                 FusedInputEvent::RelativePointerMotion {
-                    lease_id: pending.lease_id,
-                    window_id: pending.window_id,
+                    lease_id:   pending.lease_id,
+                    window_id:  pending.window_id,
                     pointer_id: pending.pointer_id,
-                    time: pending.time,
-                    delta: pending.delta,
+                    time:       pending.time,
+                    delta:      pending.delta,
                 },
                 pending.press,
             );
         }
     }
 
-    pub(crate) fn reconcile_relative_ingress(
-        &mut self,
-        relative_gate: Option<&RelativePointerIngressGate>,
-    ) {
-        if self
-            .pending_relative_pointer
-            .as_ref()
-            .is_some_and(|pending| {
-                !relative_gate.is_some_and(|gate| {
-                    gate.admits(
-                        pending.lease_id,
-                        pending.window_id,
-                        pending.pointer_id,
-                        pending.normalization_epoch,
-                    )
-                })
-            })
-        {
+    pub(crate) fn reconcile_relative_ingress(&mut self, relative_gate: Option<&RelativePointerIngressGate>) {
+        if self.pending_relative_pointer.as_ref().is_some_and(|pending| {
+            !relative_gate.is_some_and(|gate| gate.admits(pending.lease_id, pending.window_id, pending.pointer_id, pending.normalization_epoch))
+        }) {
             self.pending_relative_pointer = None;
         }
     }
@@ -886,10 +801,10 @@ impl InputFusion {
             out.emit(
                 FusedInputEvent::Scroll {
                     window_id: pending.window_id,
-                    time: pending.time,
-                    pos: pending.pos,
-                    delta: pending.delta,
-                    source: pending.source,
+                    time:      pending.time,
+                    pos:       pending.pos,
+                    delta:     pending.delta,
+                    source:    pending.source,
                 },
                 None,
             );
@@ -902,11 +817,11 @@ impl InputFusion {
             out.emit(
                 FusedInputEvent::DragUpdate {
                     window_id: pending.window_id,
-                    time: pending.time,
-                    origin: pending.origin,
-                    current: pending.pos,
-                    delta: pending.delta,
-                    button: pending.button,
+                    time:      pending.time,
+                    origin:    pending.origin,
+                    current:   pending.pos,
+                    delta:     pending.delta,
+                    button:    pending.button,
                 },
                 pending.press,
             );
@@ -949,15 +864,7 @@ impl InputFusion {
             } => {
                 self.flush_impl(out);
                 self.current_window_id = window_id;
-                self.process_touch_contact(
-                    window_id,
-                    time,
-                    contact_id,
-                    phase,
-                    pos,
-                    qualification,
-                    out,
-                );
+                self.process_touch_contact(window_id, time, contact_id, phase, pos, qualification, out);
                 self.last_time = Instant::now();
                 return;
             }
@@ -980,26 +887,13 @@ impl InputFusion {
                 pointer_id,
                 time,
                 delta,
-            } => self.process_relative_pointer_motion(
-                lease_id,
-                normalization_epoch,
-                window_id,
-                pointer_id,
-                time,
-                delta,
-                relative_gate,
-                out,
-            ),
-            RawInputEvent::PointerMoved { window_id, .. }
-                if relative_gate
-                    .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {}
+            } => self.process_relative_pointer_motion(lease_id, normalization_epoch, window_id, pointer_id, time, delta, relative_gate, out),
+            RawInputEvent::PointerMoved { window_id, .. } if relative_gate.is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {}
             RawInputEvent::FocusChanged {
                 window_id,
                 time,
                 focused: false,
-            } if relative_gate
-                .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) =>
-            {
+            } if relative_gate.is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {
                 self.pending_relative_pointer = None;
                 self.flush_impl(out);
                 self.current_window_id = window_id;
@@ -1015,10 +909,7 @@ impl InputFusion {
                     None,
                 );
             }
-            RawInputEvent::ScaleFactorChanged { window_id, .. }
-                if relative_gate
-                    .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) =>
-            {
+            RawInputEvent::ScaleFactorChanged { window_id, .. } if relative_gate.is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {
                 self.pending_relative_pointer = None;
             }
             raw => {
@@ -1050,10 +941,7 @@ impl InputFusion {
                     Self::emit_touch_cancel(window_id, time, previous, previous_pos, out);
                 }
                 let pointer_id = PointerId(self.next_touch_pointer_id);
-                self.next_touch_pointer_id = self
-                    .next_touch_pointer_id
-                    .checked_add(1)
-                    .expect("INV-TOUCH-POINTER-NONREUSE");
+                self.next_touch_pointer_id = self.next_touch_pointer_id.checked_add(1).expect("INV-TOUCH-POINTER-NONREUSE");
                 let press = qualification.map(|qualification| {
                     qualification.registry.reserve_physical_press(
                         qualification.domain,
@@ -1068,10 +956,7 @@ impl InputFusion {
                 let contact = TouchContactState {
                     pointer_id,
                     native_contact: contact_id,
-                    first_contact: !self
-                        .touch_contacts
-                        .keys()
-                        .any(|(window, _)| *window == window_id),
+                    first_contact: !self.touch_contacts.keys().any(|(window, _)| *window == window_id),
                     pos,
                     origin_time: time,
                     time,
@@ -1124,7 +1009,9 @@ impl InputFusion {
                     let last_time = contact.time;
                     let last_position = contact.pos;
                     Self::emit_touch_cancel(
-                        window_id, time.max(last_time), contact,
+                        window_id,
+                        time.max(last_time),
+                        contact,
                         if phase == TouchPhase::Cancelled && finite_position { pos } else { last_position },
                         out,
                     );
@@ -1148,13 +1035,7 @@ impl InputFusion {
         }
     }
 
-    fn emit_touch_cancel(
-        window_id: WindowId,
-        time: Instant,
-        contact: TouchContactState,
-        pos: Point,
-        out: &mut impl FusionOutput,
-    ) {
+    fn emit_touch_cancel(window_id: WindowId, time: Instant, contact: TouchContactState, pos: Point, out: &mut impl FusionOutput) {
         out.emit_touch(
             FusedInputEvent::TouchCancel {
                 window_id,
@@ -1170,12 +1051,7 @@ impl InputFusion {
         }
     }
 
-    fn cancel_touch_contacts(
-        &mut self,
-        window_id: WindowId,
-        time: Instant,
-        out: &mut impl FusionOutput,
-    ) {
+    fn cancel_touch_contacts(&mut self, window_id: WindowId, time: Instant, out: &mut impl FusionOutput) {
         let mut contacts: Vec<_> = self
             .touch_contacts
             .iter()
@@ -1184,10 +1060,7 @@ impl InputFusion {
             .collect();
         contacts.sort_by_key(|(_, pointer_id)| pointer_id.0);
         for (key, _) in contacts {
-            let contact = self
-                .touch_contacts
-                .remove(&key)
-                .expect("active touch contact remains during cancellation");
+            let contact = self.touch_contacts.remove(&key).expect("active touch contact remains during cancellation");
             let pos = contact.pos;
             Self::emit_touch_cancel(window_id, time, contact, pos, out);
         }
@@ -1246,16 +1119,7 @@ impl InputFusion {
             } => {
                 // SPEC-HAL-036: Flush all pending events before key events
                 self.flush_impl(out);
-                self.process_key(
-                    time,
-                    key_code,
-                    physical_key,
-                    reservation,
-                    state,
-                    repeat,
-                    modifiers,
-                    out,
-                );
+                self.process_key(time, key_code, physical_key, reservation, state, repeat, modifiers, out);
             }
             RawInputEvent::TextInput {
                 window_id: _,
@@ -1275,11 +1139,7 @@ impl InputFusion {
                     None,
                 );
             }
-            RawInputEvent::FocusChanged {
-                window_id: _,
-                time,
-                focused,
-            } => {
+            RawInputEvent::FocusChanged { window_id: _, time, focused } => {
                 // SPEC-HAL-036: Flush all pending events before focus change
                 self.flush_impl(out);
                 // Cancel pointer interaction state on focus loss
@@ -1298,11 +1158,7 @@ impl InputFusion {
                     None,
                 );
             }
-            RawInputEvent::Resize {
-                window_id: _,
-                width,
-                height,
-            } => {
+            RawInputEvent::Resize { window_id: _, width, height } => {
                 // SPEC-HAL-044: Resize events update constraints AND notify screens
                 // INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
                 out.emit(
@@ -1352,14 +1208,8 @@ impl InputFusion {
                 if time < pending.time {
                     return;
                 }
-                if let Ok(sum) = RelativeLogicalDelta::try_new(
-                    pending.delta.x() + delta.x(),
-                    pending.delta.y() + delta.y(),
-                ) {
-                    let pending = self
-                        .pending_relative_pointer
-                        .as_mut()
-                        .expect("relative pending state was just observed");
+                if let Ok(sum) = RelativeLogicalDelta::try_new(pending.delta.x() + delta.x(), pending.delta.y() + delta.y()) {
+                    let pending = self.pending_relative_pointer.as_mut().expect("relative pending state was just observed");
                     pending.delta = sum;
                     pending.time = time;
                     return;
@@ -1391,14 +1241,7 @@ impl InputFusion {
         });
     }
 
-    fn process_pointer_moved(
-        &mut self,
-        time: Instant,
-        device: PointerDevice,
-        position: Point,
-        delta: (f32, f32),
-        out: &mut impl FusionOutput,
-    ) {
+    fn process_pointer_moved(&mut self, time: Instant, device: PointerDevice, position: Point, delta: (f32, f32), out: &mut impl FusionOutput) {
         self.pointer_state.current_pos = position;
         self.pointer_state.device = device;
 
@@ -1417,9 +1260,7 @@ impl InputFusion {
             // Check if any button press should start a drag
             let mut drag_started = false;
             for (idx, drag_state) in self.pointer_state.drag_state.iter().enumerate() {
-                if let (Some(press_pos), Some(_press_time)) =
-                    (drag_state.press_pos, drag_state.press_time)
-                {
+                if let (Some(press_pos), Some(_press_time)) = (drag_state.press_pos, drag_state.press_time) {
                     let distance = position.distance(press_pos);
                     if distance >= DRAG_DISTANCE_THRESHOLD {
                         // SPEC-HAL-036: Flush pending pointer before drag start
@@ -1477,13 +1318,7 @@ impl InputFusion {
     }
 
     /// SPEC-HAL-036: Coalesce pointer move event
-    fn coalesce_pointer_move(
-        &mut self,
-        time: Instant,
-        device: PointerDevice,
-        position: Point,
-        delta: (f32, f32),
-    ) {
+    fn coalesce_pointer_move(&mut self, time: Instant, device: PointerDevice, position: Point, delta: (f32, f32)) {
         if let Some(ref mut pending) = self.pending_pointer {
             // Merge with existing pending: pos replaces, delta accumulates, time updates
             pending.pos = position;
@@ -1507,14 +1342,7 @@ impl InputFusion {
     }
 
     /// SPEC-HAL-036 Phase 3: Coalesce drag update event
-    fn coalesce_drag_update(
-        &mut self,
-        time: Instant,
-        origin: Point,
-        pos: Point,
-        delta: (f32, f32),
-        button: PointerButton,
-    ) {
+    fn coalesce_drag_update(&mut self, time: Instant, origin: Point, pos: Point, delta: (f32, f32), button: PointerButton) {
         if let Some(ref mut pending) = self.pending_drag_update {
             // Merge with existing pending: pos replaces, delta accumulates, time updates
             pending.pos = pos;
@@ -1558,26 +1386,19 @@ impl InputFusion {
             ButtonState::Pressed => {
                 self.physical_presses[idx] = self.incoming_press.take();
                 // Log fusion_id on EVERY PointerDown to prove persistence
-                tracing::debug!(
-                    "[FUSION {}] PointerDown device={:?} button={:?}",
-                    self.fusion_id,
-                    device,
-                    button
-                );
+                tracing::debug!("[FUSION {}] PointerDown device={:?} button={:?}", self.fusion_id, device, button);
 
                 self.pointer_state.buttons.set(button, true);
 
                 // Record for potential drag
                 self.pointer_state.drag_state[idx] = ButtonDragState {
-                    press_pos: Some(position),
+                    press_pos:  Some(position),
                     press_time: Some(time),
                 };
 
                 // Check click count
                 // SPEC-HAL-DoubleClick: Pass device for per-device click tracking
-                let click_count = self
-                    .pointer_state
-                    .check_click(device, button, position, time);
+                let click_count = self.pointer_state.check_click(device, button, position, time);
 
                 out.emit(
                     FusedInputEvent::PointerDown {
@@ -1632,14 +1453,7 @@ impl InputFusion {
         }
     }
 
-    fn process_pointer_wheel(
-        &mut self,
-        time: Instant,
-        device: PointerDevice,
-        delta: WheelDelta,
-        position: Point,
-        out: &mut impl FusionOutput,
-    ) {
+    fn process_pointer_wheel(&mut self, time: Instant, device: PointerDevice, delta: WheelDelta, position: Point, out: &mut impl FusionOutput) {
         // SPEC-HAL-036 Phase 4: Pass device for device-aware normalization
         let (dx, dy) = self.scroll_state.normalize_delta(delta, device);
         let source = match device {
@@ -1653,14 +1467,7 @@ impl InputFusion {
     }
 
     /// SPEC-HAL-036: Coalesce scroll event
-    fn coalesce_scroll(
-        &mut self,
-        time: Instant,
-        pos: Point,
-        delta: (f32, f32),
-        source: ScrollSource,
-        out: &mut impl FusionOutput,
-    ) {
+    fn coalesce_scroll(&mut self, time: Instant, pos: Point, delta: (f32, f32), source: ScrollSource, out: &mut impl FusionOutput) {
         // Check if we should flush due to time threshold before merging
         if self.should_flush_scroll(time) {
             self.flush_pending_scroll(out);
@@ -1714,16 +1521,11 @@ impl InputFusion {
             KeyState::Down => {
                 self.keyboard_state.pressed_keys.insert(key_code);
                 if physical_key != crate::core::event::PhysicalKeyCode::Unknown {
-                    self.keyboard_state
-                        .pressed_physical_keys
-                        .insert(physical_key);
+                    self.keyboard_state.pressed_physical_keys.insert(physical_key);
                 }
 
                 let shortcut = (!repeat && reservation.is_none())
-                    .then(|| {
-                        self.shortcut_state
-                            .find_match(key_code, physical_key, modifiers)
-                    })
+                    .then(|| self.shortcut_state.find_match(key_code, physical_key, modifiers))
                     .flatten();
                 out.emit_key(
                     FusedInputEvent::KeyDown {
@@ -1752,9 +1554,7 @@ impl InputFusion {
             }
             KeyState::Up => {
                 self.keyboard_state.pressed_keys.remove(&key_code);
-                self.keyboard_state
-                    .pressed_physical_keys
-                    .remove(&physical_key);
+                self.keyboard_state.pressed_physical_keys.remove(&physical_key);
 
                 out.emit(
                     FusedInputEvent::KeyUp {
@@ -1884,40 +1684,16 @@ mod tests {
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
         let other_window = WindowId(2);
-        for (window, native_id) in [
-            (WindowId::PRIMARY, 0),
-            (WindowId::PRIMARY, 1),
-            (other_window, 0),
-        ] {
-            fusion.process_raw(
-                touch(window, native_id, TouchPhase::Started, Point::zero()),
-                &mut out,
-            );
+        for (window, native_id) in [(WindowId::PRIMARY, 0), (WindowId::PRIMARY, 1), (other_window, 0)] {
+            fusion.process_raw(touch(window, native_id, TouchPhase::Started, Point::zero()), &mut out);
         }
         let ids: Vec<_> = out.iter().map(touch_pointer).collect();
         assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), 3);
         out.clear();
-        fusion.process_raw(
-            touch(WindowId::PRIMARY, 0, TouchPhase::Cancelled, Point::zero()),
-            &mut out,
-        );
-        fusion.process_raw(
-            touch(WindowId::PRIMARY, 0, TouchPhase::Ended, Point::zero()),
-            &mut out,
-        );
-        fusion.process_raw(
-            touch(
-                WindowId::PRIMARY,
-                1,
-                TouchPhase::Moved,
-                Point::new(2.0, 3.0),
-            ),
-            &mut out,
-        );
-        fusion.process_raw(
-            touch(other_window, 0, TouchPhase::Moved, Point::new(4.0, 5.0)),
-            &mut out,
-        );
+        fusion.process_raw(touch(WindowId::PRIMARY, 0, TouchPhase::Cancelled, Point::zero()), &mut out);
+        fusion.process_raw(touch(WindowId::PRIMARY, 0, TouchPhase::Ended, Point::zero()), &mut out);
+        fusion.process_raw(touch(WindowId::PRIMARY, 1, TouchPhase::Moved, Point::new(2.0, 3.0)), &mut out);
+        fusion.process_raw(touch(other_window, 0, TouchPhase::Moved, Point::new(4.0, 5.0)), &mut out);
         assert_eq!(out.len(), 3);
         assert!(matches!(&out[0], FusedInputEvent::TouchCancel { .. }));
         assert_eq!(touch_pointer(&out[0]), ids[0]);
@@ -1932,23 +1708,16 @@ mod tests {
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
         let other_window = WindowId(2);
-        for (window, native_id) in [
-            (WindowId::PRIMARY, 5),
-            (WindowId::PRIMARY, 4),
-            (other_window, 5),
-        ] {
-            fusion.process_raw(
-                touch(window, native_id, TouchPhase::Started, Point::zero()),
-                &mut out,
-            );
+        for (window, native_id) in [(WindowId::PRIMARY, 5), (WindowId::PRIMARY, 4), (other_window, 5)] {
+            fusion.process_raw(touch(window, native_id, TouchPhase::Started, Point::zero()), &mut out);
         }
         let ids: Vec<_> = out.iter().map(touch_pointer).collect();
         out.clear();
         fusion.process_raw(
             RawInputEvent::FocusChanged {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                focused: false,
+                time:      Instant::now(),
+                focused:   false,
             },
             &mut out,
         );
@@ -1957,20 +1726,11 @@ mod tests {
         assert!(matches!(&out[1], FusedInputEvent::TouchCancel { .. }));
         assert_eq!(touch_pointer(&out[0]), ids[0]);
         assert_eq!(touch_pointer(&out[1]), ids[1]);
-        assert!(matches!(
-            &out[2],
-            FusedInputEvent::FocusChanged { focused: false, .. }
-        ));
+        assert!(matches!(&out[2], FusedInputEvent::FocusChanged { focused: false, .. }));
         assert_eq!(fusion.touch_contacts.len(), 1);
         out.clear();
-        fusion.process_raw(
-            touch(other_window, 5, TouchPhase::Moved, Point::new(2.0, 1.0)),
-            &mut out,
-        );
-        fusion.process_raw(
-            touch(WindowId::PRIMARY, 5, TouchPhase::Started, Point::zero()),
-            &mut out,
-        );
+        fusion.process_raw(touch(other_window, 5, TouchPhase::Moved, Point::new(2.0, 1.0)), &mut out);
+        fusion.process_raw(touch(WindowId::PRIMARY, 5, TouchPhase::Started, Point::zero()), &mut out);
         assert_eq!(touch_pointer(&out[0]), ids[2]);
         assert!(touch_pointer(&out[1]).0 > ids[2].0);
     }
@@ -1982,40 +1742,29 @@ mod tests {
         fusion.process_raw(
             RawInputEvent::PointerMoved {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                device: PointerDevice::Mouse,
-                position: Point::new(10.0, 20.0),
-                delta: (10.0, 20.0),
+                time:      Instant::now(),
+                device:    PointerDevice::Mouse,
+                position:  Point::new(10.0, 20.0),
+                delta:     (10.0, 20.0),
             },
             &mut out,
         );
         assert!(out.is_empty());
-        fusion.process_raw(
-            touch(WindowId::PRIMARY, 1, TouchPhase::Started, Point::zero()),
-            &mut out,
-        );
+        fusion.process_raw(touch(WindowId::PRIMARY, 1, TouchPhase::Started, Point::zero()), &mut out);
         assert_eq!(out.len(), 2);
         assert!(matches!(&out[0], FusedInputEvent::PointerMove { .. }));
         assert!(matches!(&out[1], FusedInputEvent::TouchDown { .. }));
         fusion.process_raw(
             RawInputEvent::PointerWheel {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                device: PointerDevice::Touchpad,
-                delta: WheelDelta::Pixels(0.0, 3.0),
-                position: Point::zero(),
+                time:      Instant::now(),
+                device:    PointerDevice::Touchpad,
+                delta:     WheelDelta::Pixels(0.0, 3.0),
+                position:  Point::zero(),
             },
             &mut out,
         );
-        fusion.process_raw(
-            touch(
-                WindowId::PRIMARY,
-                1,
-                TouchPhase::Moved,
-                Point::new(2.0, 3.0),
-            ),
-            &mut out,
-        );
+        fusion.process_raw(touch(WindowId::PRIMARY, 1, TouchPhase::Moved, Point::new(2.0, 3.0)), &mut out);
         assert_eq!(out.len(), 4);
         assert!(matches!(&out[2], FusedInputEvent::Scroll { .. }));
         assert!(matches!(&out[3], FusedInputEvent::TouchMove { .. }));
@@ -2027,11 +1776,7 @@ mod tests {
         let mut registry = GestureRegistry::new();
         let tree = crate::core::widget_tree::WidgetTree::new();
         let mut out = Vec::new();
-        for phase in [
-            TouchPhase::Started,
-            TouchPhase::Moved,
-            TouchPhase::Cancelled,
-        ] {
+        for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Cancelled] {
             fusion.process_raw_with_gesture_sessions(
                 touch(WindowId::PRIMARY, 0, phase, Point::new(10.0, 20.0)),
                 InteractionDomainId::PRIMARY,
@@ -2052,15 +1797,9 @@ mod tests {
             assert_eq!(touch_pointer(event.event()), press.pointer);
             assert!(Rc::ptr_eq(event.press.as_ref().unwrap(), press));
         }
-        assert!(matches!(
-            out[2].event(),
-            FusedInputEvent::TouchCancel { .. }
-        ));
+        assert!(matches!(out[2].event(), FusedInputEvent::TouchCancel { .. }));
         assert!(registry.install_physical_press(press.clone()));
-        assert_eq!(
-            registry.session_pointer_type(press.pointer),
-            Some(PointerType::Touch)
-        );
+        assert_eq!(registry.session_pointer_type(press.pointer), Some(PointerType::Touch));
         assert!(fusion.touch_contacts.is_empty());
     }
 
@@ -2104,19 +1843,9 @@ mod tests {
             (1, Ended, Point::new(41.0, 49.0)),
             (0, Started, Point::new(81.0, 16.0)),
         ] {
-            fusion.process_raw_with_gesture_sessions(
-                touch(window, contact, phase, pos),
-                domain,
-                &mut registry,
-                &tree,
-                None,
-                &mut output,
-            );
+            fusion.process_raw_with_gesture_sessions(touch(window, contact, phase, pos), domain, &mut registry, &tree, None, &mut output);
         }
-        let motions: Vec<_> = output
-            .iter()
-            .map(|input| input.touch_motion().unwrap())
-            .collect();
+        let motions: Vec<_> = output.iter().map(|input| input.touch_motion().unwrap()).collect();
         let first_move = motions[1];
         assert_eq!(first_move.origin, Point::new(20.0, 52.0));
         assert_eq!(first_move.previous, first_move.origin);
@@ -2124,17 +1853,11 @@ mod tests {
         assert!(first_move.first_contact);
         assert_eq!(first_move.native_contact, 0);
         assert_eq!(first_move.press, motions[0].press);
-        assert_eq!(
-            (first_move.press.window, first_move.press.domain),
-            (window, domain)
-        );
+        assert_eq!((first_move.press.window, first_move.press.domain), (window, domain));
         assert_eq!(motions[3].previous, first_move.position);
         assert_eq!(motions[3].position, Point::new(20.0, 39.0));
         assert_eq!(motions[3].press, first_move.press);
-        assert!(
-            !motions[4].first_contact,
-            "surviving contact does not become first"
-        );
+        assert!(!motions[4].first_contact, "surviving contact does not become first");
         assert_eq!(motions[4].press, motions[2].press);
         assert!(motions[6].first_contact);
         assert_ne!(motions[6].press, first_move.press);
@@ -2254,14 +1977,8 @@ mod tests {
         );
 
         // Should have DragStart, DragUpdate, and PointerMove
-        assert!(
-            out.iter()
-                .any(|e| matches!(e, FusedInputEvent::DragStart { .. }))
-        );
-        assert!(
-            out.iter()
-                .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
-        );
+        assert!(out.iter().any(|e| matches!(e, FusedInputEvent::DragStart { .. })));
+        assert!(out.iter().any(|e| matches!(e, FusedInputEvent::DragUpdate { .. })));
     }
 
     #[test]
@@ -2317,8 +2034,7 @@ mod tests {
         fusion.flush(&mut out);
 
         assert!(
-            !out.iter()
-                .any(|event| matches!(event, FusedInputEvent::DragStart { .. })),
+            !out.iter().any(|event| matches!(event, FusedInputEvent::DragStart { .. })),
             "focus restoration and pointer movement must not start a drag from the cancelled press"
         );
         assert!(!fusion.is_dragging());
@@ -2387,11 +2103,7 @@ mod tests {
         }
 
         // No events emitted yet (all coalesced)
-        assert_eq!(
-            out.len(),
-            0,
-            "Events should be coalesced, not emitted immediately"
-        );
+        assert_eq!(out.len(), 0, "Events should be coalesced, not emitted immediately");
 
         // Flush to emit coalesced event
         fusion.flush(&mut out);
@@ -2549,20 +2261,11 @@ mod tests {
         );
 
         // Should have: coalesced PointerMove (from before threshold), DragStart, DragUpdate
-        let has_pointer_move = out
-            .iter()
-            .any(|e| matches!(e, FusedInputEvent::PointerMove { .. }));
-        let has_drag_start = out
-            .iter()
-            .any(|e| matches!(e, FusedInputEvent::DragStart { .. }));
-        let has_drag_update = out
-            .iter()
-            .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. }));
+        let has_pointer_move = out.iter().any(|e| matches!(e, FusedInputEvent::PointerMove { .. }));
+        let has_drag_start = out.iter().any(|e| matches!(e, FusedInputEvent::DragStart { .. }));
+        let has_drag_update = out.iter().any(|e| matches!(e, FusedInputEvent::DragUpdate { .. }));
 
-        assert!(
-            has_pointer_move,
-            "Should flush coalesced moves before drag start"
-        );
+        assert!(has_pointer_move, "Should flush coalesced moves before drag start");
         assert!(has_drag_start, "Should emit DragStart");
         assert!(has_drag_update, "Should emit DragUpdate");
     }
@@ -2605,17 +2308,11 @@ mod tests {
         );
 
         // Should have KeyDown and Shortcut events
+        assert!(out.iter().any(|e| matches!(e, FusedInputEvent::KeyDown { .. })));
         assert!(
             out.iter()
-                .any(|e| matches!(e, FusedInputEvent::KeyDown { .. }))
+                .any(|e| { if let FusedInputEvent::Shortcut { id, .. } = e { *id == shortcut_id } else { false } })
         );
-        assert!(out.iter().any(|e| {
-            if let FusedInputEvent::Shortcut { id, .. } = e {
-                *id == shortcut_id
-            } else {
-                false
-            }
-        }));
     }
 
     // ========================================================================
@@ -2657,16 +2354,8 @@ mod tests {
         );
 
         // Should have DragStart + first DragUpdate (immediate, not coalesced)
-        assert!(
-            out.iter()
-                .any(|e| matches!(e, FusedInputEvent::DragStart { .. })),
-            "Expected DragStart"
-        );
-        assert!(
-            out.iter()
-                .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. })),
-            "Expected initial DragUpdate"
-        );
+        assert!(out.iter().any(|e| matches!(e, FusedInputEvent::DragStart { .. })), "Expected DragStart");
+        assert!(out.iter().any(|e| matches!(e, FusedInputEvent::DragUpdate { .. })), "Expected initial DragUpdate");
         out.clear();
 
         // Send 10 small drag moves while drag is active
@@ -2684,11 +2373,7 @@ mod tests {
         }
 
         // No DragUpdate events yet (all coalesced)
-        assert_eq!(
-            out.len(),
-            0,
-            "DragUpdate events should be coalesced, not emitted immediately"
-        );
+        assert_eq!(out.len(), 0, "DragUpdate events should be coalesced, not emitted immediately");
 
         // Flush to emit coalesced event
         fusion.flush(&mut out);
@@ -2771,43 +2456,21 @@ mod tests {
         );
 
         // Should have: coalesced DragUpdate, DragEnd, PointerUp
-        let drag_update_count = out
-            .iter()
-            .filter(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
-            .count();
-        let has_drag_end = out
-            .iter()
-            .any(|e| matches!(e, FusedInputEvent::DragEnd { .. }));
-        let has_pointer_up = out
-            .iter()
-            .any(|e| matches!(e, FusedInputEvent::PointerUp { .. }));
+        let drag_update_count = out.iter().filter(|e| matches!(e, FusedInputEvent::DragUpdate { .. })).count();
+        let has_drag_end = out.iter().any(|e| matches!(e, FusedInputEvent::DragEnd { .. }));
+        let has_pointer_up = out.iter().any(|e| matches!(e, FusedInputEvent::PointerUp { .. }));
 
-        assert_eq!(
-            drag_update_count, 1,
-            "Should have exactly 1 coalesced DragUpdate before DragEnd"
-        );
+        assert_eq!(drag_update_count, 1, "Should have exactly 1 coalesced DragUpdate before DragEnd");
         assert!(has_drag_end, "Should have DragEnd");
         assert!(has_pointer_up, "Should have PointerUp");
 
         // Verify ordering: DragUpdate should come before DragEnd
-        let drag_update_idx = out
-            .iter()
-            .position(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
-            .unwrap();
-        let drag_end_idx = out
-            .iter()
-            .position(|e| matches!(e, FusedInputEvent::DragEnd { .. }))
-            .unwrap();
-        assert!(
-            drag_update_idx < drag_end_idx,
-            "DragUpdate must come before DragEnd"
-        );
+        let drag_update_idx = out.iter().position(|e| matches!(e, FusedInputEvent::DragUpdate { .. })).unwrap();
+        let drag_end_idx = out.iter().position(|e| matches!(e, FusedInputEvent::DragEnd { .. })).unwrap();
+        assert!(drag_update_idx < drag_end_idx, "DragUpdate must come before DragEnd");
 
         // No pending drag state after
-        assert!(
-            fusion.pending_drag_update.is_none(),
-            "No pending drag should remain"
-        );
+        assert!(fusion.pending_drag_update.is_none(), "No pending drag should remain");
     }
 
     #[test]
@@ -2845,18 +2508,11 @@ mod tests {
         );
 
         // Find positions
-        let drag_start_idx = out
-            .iter()
-            .position(|e| matches!(e, FusedInputEvent::DragStart { .. }));
-        let drag_update_idx = out
-            .iter()
-            .position(|e| matches!(e, FusedInputEvent::DragUpdate { .. }));
+        let drag_start_idx = out.iter().position(|e| matches!(e, FusedInputEvent::DragStart { .. }));
+        let drag_update_idx = out.iter().position(|e| matches!(e, FusedInputEvent::DragUpdate { .. }));
 
         assert!(drag_start_idx.is_some(), "Must have DragStart");
         assert!(drag_update_idx.is_some(), "Must have DragUpdate");
-        assert!(
-            drag_start_idx.unwrap() < drag_update_idx.unwrap(),
-            "DragStart must come before DragUpdate"
-        );
+        assert!(drag_start_idx.unwrap() < drag_update_idx.unwrap(), "DragStart must come before DragUpdate");
     }
 }

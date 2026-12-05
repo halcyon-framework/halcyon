@@ -1,25 +1,27 @@
-use crate::compositor::SurfaceId;
-use crate::core::frame_realization::AppFrameAttemptId;
-use crate::core::math::{RectF, Size};
-use crate::renderer::batcher::{ClipState, DrawBatchKey, FlatPrimitive, PrimitiveData};
-use crate::renderer::custom_render_pass::{
-    CustomRenderPresentationBinding, CustomRenderPresentationId,
+use crate::{
+    compositor::SurfaceId,
+    core::{
+        frame_realization::AppFrameAttemptId,
+        math::{RectF, Size},
+    },
+    renderer::{
+        batcher::{ClipState, DrawBatchKey, FlatPrimitive, PrimitiveData},
+        custom_render_pass::{CustomRenderPresentationBinding, CustomRenderPresentationId},
+        pixel_coverage::{PhysicalExtent, PhysicalRect, PhysicalTargetMetrics, PixelCoverageError, physical_composition_coverage, physical_render_extent},
+    },
+    three_d::{
+        PbrSourceResult3D,
+        spatial_hud::{HudCompileCharge, PreparedHud3D},
+    },
 };
-use crate::renderer::pixel_coverage::{
-    PhysicalExtent, PhysicalRect, PhysicalTargetMetrics, PixelCoverageError,
-    physical_composition_coverage, physical_render_extent,
-};
-use crate::three_d::PbrSourceResult3D;
-use crate::three_d::spatial_hud::{HudCompileCharge, PreparedHud3D};
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use thiserror::Error;
 
 /// Target-dependent custom-render activity for one participant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomRenderActivity {
     Active {
-        physical_render_extent: PhysicalExtent,
+        physical_render_extent:        PhysicalExtent,
         physical_composition_coverage: PhysicalRect,
     },
     Inactive,
@@ -28,23 +30,23 @@ pub enum CustomRenderActivity {
 /// Immutable post-layout metrics supplied to an admitted custom-render participant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CustomRenderTargetMetrics {
-    pub surface_id: SurfaceId,
+    pub surface_id:             SurfaceId,
     /// Canonical App attempt association; None for noncanonical preparation.
-    pub app_frame_attempt: Option<crate::core::frame_realization::AppFrameAttemptId>,
-    pub final_logical_rect: RectF,
+    pub app_frame_attempt:      Option<crate::core::frame_realization::AppFrameAttemptId>,
+    pub final_logical_rect:     RectF,
     pub final_logical_viewport: RectF,
-    pub target_logical_extent: Size,
-    pub scale_factor: f32,
+    pub target_logical_extent:  Size,
+    pub scale_factor:           f32,
     pub target_physical_extent: PhysicalExtent,
-    pub activity: CustomRenderActivity,
+    pub activity:               CustomRenderActivity,
 }
 
 /// Participant-local result consumed by the retained-scene presentation gate.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CustomRenderPreparationOutcome {
     pub front_publication_changed: bool,
-    publication: Option<CustomRenderPublication>,
-    pub(crate) plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
+    publication:                   Option<CustomRenderPublication>,
+    pub(crate) plot_evidence:      Vec<crate::plot::PlotPreparationEvidence>,
 }
 
 impl std::fmt::Debug for CustomRenderPreparationOutcome {
@@ -69,14 +71,11 @@ impl CustomRenderPreparationOutcome {
         Self::new(true)
     }
 
-    pub const fn with_presentation_binding(
-        front_publication_changed: bool,
-        presentation_binding: CustomRenderPresentationBinding,
-    ) -> Self {
+    pub const fn with_presentation_binding(front_publication_changed: bool, presentation_binding: CustomRenderPresentationBinding) -> Self {
         Self {
             front_publication_changed,
             publication: Some(CustomRenderPublication {
-                binding: presentation_binding,
+                binding:   presentation_binding,
                 companion: None,
             }),
             plot_evidence: Vec::new(),
@@ -94,18 +93,12 @@ impl CustomRenderPreparationOutcome {
         self.publication
     }
 
-    pub(crate) fn attach_spatial_hud_companion(
-        &mut self,
-        prepared: Arc<PreparedHud3D>,
-        metrics: CustomRenderTargetMetrics,
-    ) -> PbrSourceResult3D<()> {
+    pub(crate) fn attach_spatial_hud_companion(&mut self, prepared: Arc<PreparedHud3D>, metrics: CustomRenderTargetMetrics) -> PbrSourceResult3D<()> {
         let publication = self.publication.as_mut().expect("qualified Image binding");
         debug_assert_eq!(publication.binding.texture_id(), prepared.texture_id);
         debug_assert!(!publication.binding.canonical_over_neutral());
         debug_assert_eq!(metrics.surface_id, prepared.metrics.surface_id);
-        let bytes = std::mem::size_of::<PreparedCompanion>()
-            + 2 * std::mem::size_of::<usize>()
-            + std::mem::size_of::<CompanionRecord>();
+        let bytes = std::mem::size_of::<PreparedCompanion>() + 2 * std::mem::size_of::<usize>() + std::mem::size_of::<CompanionRecord>();
         let charge = prepared.reserve_cpu(bytes as u64)?;
         publication.companion = Some(Arc::new(PreparedCompanion {
             prepared,
@@ -118,7 +111,7 @@ impl CustomRenderPreparationOutcome {
 
 #[derive(Clone)]
 pub(crate) struct CustomRenderPublication {
-    binding: CustomRenderPresentationBinding,
+    binding:   CustomRenderPresentationBinding,
     companion: Option<Arc<PreparedCompanion>>,
 }
 
@@ -137,20 +130,20 @@ impl Eq for CustomRenderPublication {}
 
 struct PreparedCompanion {
     prepared: Arc<PreparedHud3D>,
-    metrics: CustomRenderTargetMetrics,
-    _charge: HudCompileCharge,
+    metrics:  CustomRenderTargetMetrics,
+    _charge:  HudCompileCharge,
 }
 
 type PresentationKey = (CustomRenderPresentationId, SurfaceId);
 
 struct PresentationRecord {
-    binding: CustomRenderPresentationBinding,
+    binding:   CustomRenderPresentationBinding,
     companion: Option<Box<CompanionRecord>>,
 }
 
 struct CompanionRecord {
-    payload: Arc<PreparedCompanion>,
-    occurrence: ImageOccurrence,
+    payload:       Arc<PreparedCompanion>,
+    occurrence:    ImageOccurrence,
     next_recorded: Option<PresentationKey>,
 }
 
@@ -161,10 +154,10 @@ enum ImageOccurrence {
 }
 
 pub(crate) struct ImageOccurrenceReceipt {
-    pub(crate) order_key: u32,
-    pub(crate) batch_key: DrawBatchKey,
-    pub(crate) clip: ClipState,
-    pub(crate) rect: RectF,
+    pub(crate) order_key:    u32,
+    pub(crate) batch_key:    DrawBatchKey,
+    pub(crate) clip:         ClipState,
+    pub(crate) rect:         RectF,
     pub(crate) scale_factor: f32,
 }
 
@@ -172,26 +165,22 @@ pub(crate) struct ImageOccurrenceReceipt {
 pub(crate) enum CustomRenderPreparationError {
     #[error(transparent)]
     PixelCoverage(#[from] PixelCoverageError),
-    #[error(
-        "custom-render participant returned presentation identity {actual:?}, expected {expected:?}"
-    )]
+    #[error("custom-render participant returned presentation identity {actual:?}, expected {expected:?}")]
     PresentationIdentityMismatch {
         expected: CustomRenderPresentationId,
-        actual: CustomRenderPresentationId,
+        actual:   CustomRenderPresentationId,
     },
-    #[error(
-        "custom-render presentation {presentation_id:?} published more than once for target {surface_id:?}"
-    )]
+    #[error("custom-render presentation {presentation_id:?} published more than once for target {surface_id:?}")]
     DuplicatePresentationBinding {
         presentation_id: CustomRenderPresentationId,
-        surface_id: SurfaceId,
+        surface_id:      SurfaceId,
     },
 }
 
 /// Renderer-owned per-frame bindings populated by authenticated participants.
 #[derive(Default)]
 pub(crate) struct CustomRenderPresentationBindings {
-    entries: HashMap<PresentationKey, PresentationRecord>,
+    entries:       HashMap<PresentationKey, PresentationRecord>,
     recorded_head: Option<PresentationKey>,
 }
 
@@ -215,15 +204,12 @@ impl CustomRenderPresentationBindings {
         let publication = publication.into();
         let actual = publication.binding.presentation_id();
         if actual != expected {
-            return Err(CustomRenderPreparationError::PresentationIdentityMismatch {
-                expected,
-                actual,
-            });
+            return Err(CustomRenderPreparationError::PresentationIdentityMismatch { expected, actual });
         }
         match self.entries.entry((expected, surface_id)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(PresentationRecord {
-                    binding: publication.binding,
+                    binding:   publication.binding,
                     companion: publication.companion.map(|payload| {
                         Box::new(CompanionRecord {
                             payload,
@@ -234,25 +220,17 @@ impl CustomRenderPresentationBindings {
                 });
                 Ok(())
             }
-            std::collections::hash_map::Entry::Occupied(_) => {
-                Err(CustomRenderPreparationError::DuplicatePresentationBinding {
-                    presentation_id: expected,
-                    surface_id,
-                })
-            }
+            std::collections::hash_map::Entry::Occupied(_) => Err(CustomRenderPreparationError::DuplicatePresentationBinding {
+                presentation_id: expected,
+                surface_id,
+            }),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn resolve(
-        &self,
-        presentation_id: CustomRenderPresentationId,
-        surface_id: SurfaceId,
-    ) -> Option<u64> {
+    pub(crate) fn resolve(&self, presentation_id: CustomRenderPresentationId, surface_id: SurfaceId) -> Option<u64> {
         audit::record_presentation_lookup();
-        self.entries
-            .get(&(presentation_id, surface_id))
-            .map(|record| record.binding.texture_id())
+        self.entries.get(&(presentation_id, surface_id)).map(|record| record.binding.texture_id())
     }
 
     #[cfg(test)]
@@ -261,27 +239,12 @@ impl CustomRenderPresentationBindings {
     }
 
     #[cfg(test)]
-    pub(crate) fn prepared_companion_for_test(
-        &self,
-        id: CustomRenderPresentationId,
-        surface: SurfaceId,
-    ) -> Option<&Arc<PreparedHud3D>> {
-        Some(
-            &self
-                .entries
-                .get(&(id, surface))?
-                .companion
-                .as_ref()?
-                .payload
-                .prepared,
-        )
+    pub(crate) fn prepared_companion_for_test(&self, id: CustomRenderPresentationId, surface: SurfaceId) -> Option<&Arc<PreparedHud3D>> {
+        Some(&self.entries.get(&(id, surface))?.companion.as_ref()?.payload.prepared)
     }
 
     #[cfg(test)]
-    pub(crate) fn begin_materialization_for_test(
-        &mut self,
-        build_frame: u64,
-    ) -> ImageOccurrenceRecorder<'_> {
+    pub(crate) fn begin_materialization_for_test(&mut self, build_frame: u64) -> ImageOccurrenceRecorder<'_> {
         PresentationFrame { bindings: self }.begin_materialization(build_frame, None)
     }
 
@@ -299,10 +262,7 @@ impl CustomRenderPresentationBindings {
 #[cfg(test)]
 impl From<CustomRenderPresentationBinding> for CustomRenderPublication {
     fn from(binding: CustomRenderPresentationBinding) -> Self {
-        Self {
-            binding,
-            companion: None,
-        }
+        Self { binding, companion: None }
     }
 }
 
@@ -315,11 +275,7 @@ impl<'frame> PresentationFrame<'frame> {
         self.bindings
     }
 
-    pub(crate) fn begin_materialization(
-        self,
-        build_frame: u64,
-        attempt: Option<AppFrameAttemptId>,
-    ) -> ImageOccurrenceRecorder<'frame> {
+    pub(crate) fn begin_materialization(self, build_frame: u64, attempt: Option<AppFrameAttemptId>) -> ImageOccurrenceRecorder<'frame> {
         ImageOccurrenceRecorder {
             frame: self,
             build_frame,
@@ -335,17 +291,13 @@ impl Drop for PresentationFrame<'_> {
 }
 
 pub(crate) struct ImageOccurrenceRecorder<'frame> {
-    frame: PresentationFrame<'frame>,
+    frame:       PresentationFrame<'frame>,
     build_frame: u64,
-    attempt: Option<AppFrameAttemptId>,
+    attempt:     Option<AppFrameAttemptId>,
 }
 
 impl<'frame> ImageOccurrenceRecorder<'frame> {
-    pub(crate) fn resolve_target_bound(
-        &mut self,
-        id: CustomRenderPresentationId,
-        surface: SurfaceId,
-    ) -> Option<ResolvedTargetImage<'_>> {
+    pub(crate) fn resolve_target_bound(&mut self, id: CustomRenderPresentationId, surface: SurfaceId) -> Option<ResolvedTargetImage<'_>> {
         #[cfg(test)]
         audit::record_presentation_lookup();
         let key = (id, surface);
@@ -361,27 +313,21 @@ impl<'frame> ImageOccurrenceRecorder<'frame> {
         let bindings = &mut *self.frame.bindings;
         let mut pending = bindings.recorded_head.take();
         while let Some(key) = pending {
-            let record = bindings
-                .entries
-                .get_mut(&key)
-                .unwrap()
-                .companion
-                .as_mut()
-                .unwrap();
+            let record = bindings.entries.get_mut(&key).unwrap().companion.as_mut().unwrap();
             pending = std::mem::replace(&mut record.next_recorded, bindings.recorded_head);
             bindings.recorded_head = Some(key);
         }
         FrozenPresentationBindings {
-            frame: self.frame,
+            frame:       self.frame,
             build_frame: self.build_frame,
-            attempt: self.attempt,
+            attempt:     self.attempt,
         }
     }
 }
 
 pub(crate) struct ResolvedTargetImage<'a> {
-    key: PresentationKey,
-    record: &'a mut PresentationRecord,
+    key:           PresentationKey,
+    record:        &'a mut PresentationRecord,
     recorded_head: &'a mut Option<PresentationKey>,
 }
 
@@ -413,16 +359,16 @@ impl ResolvedTargetImage<'_> {
 }
 
 pub(crate) struct FrozenPresentationBindings<'frame> {
-    frame: PresentationFrame<'frame>,
+    frame:       PresentationFrame<'frame>,
     build_frame: u64,
-    attempt: Option<AppFrameAttemptId>,
+    attempt:     Option<AppFrameAttemptId>,
 }
 
 pub(crate) struct RecordedCompanion<'a> {
-    pub(crate) surface: SurfaceId,
-    pub(crate) binding: CustomRenderPresentationBinding,
-    pub(crate) metrics: CustomRenderTargetMetrics,
-    pub(crate) prepared: &'a Arc<PreparedHud3D>,
+    pub(crate) surface:    SurfaceId,
+    pub(crate) binding:    CustomRenderPresentationBinding,
+    pub(crate) metrics:    CustomRenderTargetMetrics,
+    pub(crate) prepared:   &'a Arc<PreparedHud3D>,
     pub(crate) occurrence: &'a ImageOccurrenceReceipt,
 }
 
@@ -433,9 +379,7 @@ impl FrozenPresentationBindings<'_> {
 
     pub(crate) fn recorded(&self, build_frame: u64) -> impl Iterator<Item = RecordedCompanion<'_>> {
         let bindings = &*self.frame.bindings;
-        let mut next = bindings
-            .recorded_head
-            .filter(|_| self.build_frame == build_frame);
+        let mut next = bindings.recorded_head.filter(|_| self.build_frame == build_frame);
         std::iter::from_fn(move || {
             let key = next?;
             let record = &bindings.entries[&key];
@@ -463,36 +407,26 @@ impl FrozenPresentationBindings<'_> {
 /// paint. Implementing this trait does not admit a WidgetTree participant;
 /// registration also requires an opaque SPEC-HAL-295A `CustomRenderAdmission`.
 pub trait CustomRenderParticipant {
-    fn prepare_custom_render(
-        &mut self,
-        metrics: &CustomRenderTargetMetrics,
-    ) -> CustomRenderPreparationOutcome;
+    fn prepare_custom_render(&mut self, metrics: &CustomRenderTargetMetrics) -> CustomRenderPreparationOutcome;
 }
 
 /// Renderer-owned immutable target authority captured once for an application frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CustomRenderTargetSnapshot {
-    surface_id: SurfaceId,
-    target: PhysicalTargetMetrics,
+    surface_id:        SurfaceId,
+    target:            PhysicalTargetMetrics,
     app_frame_attempt: Option<crate::core::frame_realization::AppFrameAttemptId>,
 }
 
 impl CustomRenderTargetSnapshot {
-    pub(crate) fn new(
-        surface_id: SurfaceId,
-        physical_extent: PhysicalExtent,
-        scale_factor: f32,
-    ) -> Result<Self, PixelCoverageError> {
+    pub(crate) fn new(surface_id: SurfaceId, physical_extent: PhysicalExtent, scale_factor: f32) -> Result<Self, PixelCoverageError> {
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return Err(PixelCoverageError::InvalidScaleFactor);
         }
         if physical_extent.is_empty() {
             return Err(PixelCoverageError::InvalidPhysicalTargetExtent);
         }
-        let logical_extent = Size::new(
-            physical_extent.width as f32 / scale_factor,
-            physical_extent.height as f32 / scale_factor,
-        );
+        let logical_extent = Size::new(physical_extent.width as f32 / scale_factor, physical_extent.height as f32 / scale_factor);
         let target = PhysicalTargetMetrics::new(logical_extent, physical_extent, scale_factor)?;
         Ok(Self {
             surface_id,
@@ -501,10 +435,7 @@ impl CustomRenderTargetSnapshot {
         })
     }
 
-    pub(crate) fn with_app_frame_attempt(
-        mut self,
-        attempt: crate::core::frame_realization::AppFrameAttemptId,
-    ) -> Self {
+    pub(crate) fn with_app_frame_attempt(mut self, attempt: crate::core::frame_realization::AppFrameAttemptId) -> Self {
         self.app_frame_attempt = Some(attempt);
         self
     }
@@ -513,16 +444,8 @@ impl CustomRenderTargetSnapshot {
         self.target.scale_factor()
     }
 
-    pub(crate) fn metrics_for(
-        self,
-        final_logical_rect: RectF,
-        final_logical_viewport: RectF,
-    ) -> Result<CustomRenderTargetMetrics, PixelCoverageError> {
-        self.metrics_for_visible_rect(
-            final_logical_rect,
-            final_logical_viewport,
-            final_logical_rect.intersection(&final_logical_viewport),
-        )
+    pub(crate) fn metrics_for(self, final_logical_rect: RectF, final_logical_viewport: RectF) -> Result<CustomRenderTargetMetrics, PixelCoverageError> {
+        self.metrics_for_visible_rect(final_logical_rect, final_logical_viewport, final_logical_rect.intersection(&final_logical_viewport))
     }
 
     /// Convert an engine-qualified composition footprint using this target.
@@ -536,24 +459,17 @@ impl CustomRenderTargetSnapshot {
         #[cfg(test)]
         audit::record_metrics_snapshot();
         let render_extent = physical_render_extent(final_logical_rect.size(), self.target)?;
-        let target_bounds = RectF::new(
-            0.0,
-            0.0,
-            self.target.logical_extent().width,
-            self.target.logical_extent().height,
-        );
+        let target_bounds = RectF::new(0.0, 0.0, self.target.logical_extent().width, self.target.logical_extent().height);
         let visible = visible.and_then(|rect| rect.intersection(&target_bounds));
         let coverage = match visible {
             Some(rect) => physical_composition_coverage(rect, self.target)?,
             None => None,
         };
         let activity = match (render_extent, coverage) {
-            (Some(physical_render_extent), Some(physical_composition_coverage)) => {
-                CustomRenderActivity::Active {
-                    physical_render_extent,
-                    physical_composition_coverage,
-                }
-            }
+            (Some(physical_render_extent), Some(physical_composition_coverage)) => CustomRenderActivity::Active {
+                physical_render_extent,
+                physical_composition_coverage,
+            },
             _ => CustomRenderActivity::Inactive,
         };
 

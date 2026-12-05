@@ -1,10 +1,14 @@
 use super::*;
-use crate::compositor::SceneKey;
-use crate::core::app::{AppContext, settle_ui_scale_for_frame};
-use crate::core::input_fusion::InputFusion;
-use crate::core::paragraph::Line;
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::text_block::TextBlock;
+use crate::{
+    compositor::SceneKey,
+    core::{
+        app::{AppContext, settle_ui_scale_for_frame},
+        input_fusion::InputFusion,
+        paragraph::Line,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::text_block::TextBlock,
+};
 
 const LEAD: &str = "NNNNNNNNNN ";
 const INITIAL_SIZE: Size = Size::new(400.0, 192.0);
@@ -27,12 +31,7 @@ impl Widget for Column {
         self.0
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let width = constraints.max_width - 2.0 * INSET;
         let child_constraints = Constraints::loose(Size::new(width, constraints.max_height));
         let mut y = INSET;
@@ -48,14 +47,14 @@ impl Widget for Column {
 }
 
 struct Heading {
-    id: WidgetInternalId,
+    id:        WidgetInternalId,
     paragraph: Paragraph,
-    selected: Range<usize>,
-    lines: Vec<Line>,
-    ink: Vec<(Range<usize>, RectF)>,
-    scale: f32,
-    layouts: usize,
-    hit: Option<Range<usize>>,
+    selected:  Range<usize>,
+    lines:     Vec<Line>,
+    ink:       Vec<(Range<usize>, RectF)>,
+    scale:     f32,
+    layouts:   usize,
+    hit:       Option<Range<usize>>,
 }
 
 impl WidgetDowncast for Heading {
@@ -69,32 +68,20 @@ impl WidgetDowncast for Heading {
 }
 
 impl Heading {
-    fn visit_runs(
-        &self,
-        engine: &mut dyn TextEngine,
-        mut visit: impl FnMut(&mut dyn TextEngine, GlyphRun, Point, Range<usize>, Option<Range<usize>>),
-    ) {
+    fn visit_runs(&self, engine: &mut dyn TextEngine, mut visit: impl FnMut(&mut dyn TextEngine, GlyphRun, Point, Range<usize>, Option<Range<usize>>)) {
         let mut top = 0.0;
         for (line_index, line) in self.lines.iter().enumerate() {
             let mut x = 0.0;
             for original in &line.runs {
-                let run =
-                    ParagraphLayoutEngine::shape_laid_out_run(&self.paragraph, original, engine)
-                        .expect("the first successor frame must use current paragraph layout");
+                let run = ParagraphLayoutEngine::shape_laid_out_run(&self.paragraph, original, engine)
+                    .expect("the first successor frame must use current paragraph layout");
                 assert_eq!(run.text, self.paragraph.text[original.range.clone()]);
                 assert_eq!(run.width, original.width);
-                assert_eq!(
-                    run.binding.as_ref().unwrap().face().font_id(),
-                    original.font_id
-                );
+                assert_eq!(run.binding.as_ref().unwrap().face().font_id(), original.font_id);
                 let y = top + line.baseline - run.ascent;
                 assert!((y + run.ascent - (top + line.baseline)).abs() < 0.001);
-                let (start, end) = (
-                    self.selected.start.max(original.range.start),
-                    self.selected.end.min(original.range.end),
-                );
-                let local =
-                    (start < end).then(|| start - original.range.start..end - original.range.start);
+                let (start, end) = (self.selected.start.max(original.range.start), self.selected.end.min(original.range.end));
+                let local = (start < end).then(|| start - original.range.start..end - original.range.start);
                 if local.is_some() {
                     assert_eq!(line_index, 1);
                 }
@@ -112,23 +99,11 @@ impl Widget for Heading {
         self.id
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
         let engine = &mut *cx.text_engine;
         let style = &self.paragraph.spans[0].style;
-        let primary = engine
-            .resolve_text_style(style)
-            .unwrap()
-            .binding
-            .face()
-            .font_id();
-        let lead = engine
-            .shape_styled(LEAD, Some(style), style.font_size)
-            .unwrap();
+        let primary = engine.resolve_text_style(style).unwrap().binding.face().font_id();
+        let lead = engine.shape_styled(LEAD, Some(style), style.font_size).unwrap();
         self.scale = engine.current_shaping_scale().unwrap();
         self.layouts += 1;
         self.lines = ParagraphLayoutEngine::try_layout_with_catalog(
@@ -136,8 +111,8 @@ impl Widget for Heading {
             &engine.font_face_catalog().unwrap(),
             primary,
             &LayoutParams {
-                max_width: constraints.max_width.min(lead.width + 0.05),
-                scale: self.scale,
+                max_width:         constraints.max_width.min(lead.width + 0.05),
+                scale:             self.scale,
                 canonical_metrics: engine.metrics_styled(Some(style), style.font_size).unwrap(),
             },
         )
@@ -149,10 +124,7 @@ impl Widget for Heading {
                 ink.extend(qualified.clusters().iter().filter_map(|cluster| {
                     let source = cluster.source();
                     let bounds = cluster.ink_bounds()?.translate(origin.x, origin.y);
-                    Some((
-                        original.start + source.start..original.start + source.end,
-                        bounds,
-                    ))
+                    Some((original.start + source.start..original.start + source.end, bounds))
                 }));
             }
         });
@@ -163,11 +135,7 @@ impl Widget for Heading {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        assert_eq!(
-            cx.text_engine.current_shaping_scale().unwrap(),
-            self.scale,
-            "Paint reached cached Layout from a different shaping scale"
-        );
+        assert_eq!(cx.text_engine.current_shaping_scale().unwrap(), self.scale, "Paint reached cached Layout from a different shaping scale");
         let primary = cx
             .text_engine
             .resolve_text_style(&self.paragraph.spans[0].style)
@@ -177,11 +145,7 @@ impl Widget for Heading {
             .font_id();
         self.visit_runs(cx.text_engine, |engine, run, origin, _, local| {
             let effects = local.map(|source| {
-                let color = if run.binding.as_ref().unwrap().face().font_id() == primary {
-                    RED
-                } else {
-                    GREEN
-                };
+                let color = if run.binding.as_ref().unwrap().face().font_id() == primary { RED } else { GREEN };
                 effect(source, color, 1.05)
             });
             engine
@@ -202,23 +166,17 @@ impl Widget for Heading {
             && pointer.kind == PointerEventKind::Move
             && phase == EventPhase::Target
         {
-            self.hit = self.ink.iter().find_map(|(source, bounds)| {
-                bounds
-                    .contains_point(pointer.local_pos.0, pointer.local_pos.1)
-                    .then(|| source.clone())
-            });
+            self.hit = self
+                .ink
+                .iter()
+                .find_map(|(source, bounds)| bounds.contains_point(pointer.local_pos.0, pointer.local_pos.1).then(|| source.clone()));
         }
         false
     }
 }
 
 fn heading(tree: &WidgetTree, node: NodeId) -> &Heading {
-    tree.node(node)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref()
-        .unwrap()
+    tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
 }
 
 fn physical(size: Size, scale: f32) -> (u32, u32) {
@@ -228,18 +186,12 @@ fn physical(size: Size, scale: f32) -> (u32, u32) {
 #[test]
 fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
     let (mut renderer, mut compositor, surface) =
-        setup_with_size_and_scale(INITIAL_SIZE.width as u32, INITIAL_SIZE.height as u32, 1.0)
-            .expect("native GPU required");
+        setup_with_size_and_scale(INITIAL_SIZE.width as u32, INITIAL_SIZE.height as u32, 1.0).expect("native GPU required");
     #[cfg(target_os = "macos")]
-    assert_eq!(
-        renderer.headless_adapter_for_test().backend,
-        wgpu::Backend::Metal
-    );
+    assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
     let auxiliary_bounds = RectF::new(0.0, 0.0, 96.0, 40.0);
     let auxiliary = compositor.create_surface(1, auxiliary_bounds, SceneKey::BASE);
-    renderer
-        .register_headless_render_target(auxiliary, (192, 80), 2.0)
-        .unwrap();
+    renderer.register_headless_render_target(auxiliary, (192, 80), 2.0).unwrap();
 
     let primary_asset = latin_ligature_font();
     let style = TextStyle::default()
@@ -249,18 +201,9 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
         .with_size(36.375)
         .with_cluster_gap(0.37)
         .unwrap();
-    renderer
-        .admit_font_assets(&[primary_asset, ui_typography_font_assets().remove(0)])
-        .unwrap();
-    let primary_id = renderer
-        .text_engine_mut()
-        .resolve_text_style(&style)
-        .unwrap()
-        .binding
-        .face()
-        .font_id();
-    let mut font_manager =
-        FontManagerTextEngine::with_face_catalog(renderer.font_face_catalog(), primary_id).unwrap();
+    renderer.admit_font_assets(&[primary_asset, ui_typography_font_assets().remove(0)]).unwrap();
+    let primary_id = renderer.text_engine_mut().resolve_text_style(&style).unwrap().binding.face().font_id();
+    let mut font_manager = FontManagerTextEngine::with_face_catalog(renderer.font_face_catalog(), primary_id).unwrap();
     let text = format!("{LEAD}AV ЖЖ NETTO");
     let selected = range(&text, "V ЖЖ");
     let mut tree = WidgetTree::new();
@@ -309,14 +252,9 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
         let auxiliary_scale = if index == 0 { 2.0 } else { 1.75 };
         let auxiliary_extent = physical(auxiliary_bounds.size(), auxiliary_scale);
         if index == 1 {
-            renderer
-                .resize_render_target(auxiliary, auxiliary_extent)
-                .unwrap();
+            renderer.resize_render_target(auxiliary, auxiliary_extent).unwrap();
         }
-        let targets = [
-            (surface, scale, extent),
-            (auxiliary, auxiliary_scale, auxiliary_extent),
-        ];
+        let targets = [(surface, scale, extent), (auxiliary, auxiliary_scale, auxiliary_extent)];
         let prepared = settle_ui_scale_for_frame(
             &mut app,
             &mut tree,
@@ -331,22 +269,13 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
         .unwrap()
         .unwrap();
         let viewport = RectF::new(0.0, 0.0, logical.width, logical.height);
-        assert_eq!(
-            prepared,
-            [
-                (surface, scale, viewport),
-                (auxiliary, auxiliary_scale, auxiliary_bounds)
-            ]
-        );
+        assert_eq!(prepared, [(surface, scale, viewport), (auxiliary, auxiliary_scale, auxiliary_bounds)]);
         for (id, scale, bounds) in prepared {
             renderer.set_target_scale_factor(id, scale, id == surface);
             compositor.set_surface_bounds(id, bounds);
         }
         compositor.set_viewport(viewport);
-        assert_eq!(
-            renderer.text_engine_mut().current_shaping_scale(),
-            Ok(scale)
-        );
+        assert_eq!(renderer.text_engine_mut().current_shaping_scale(), Ok(scale));
         font_manager.set_scale(scale);
         if index == 1 {
             let original = heading(&tree, title);
@@ -356,14 +285,7 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
                     .unwrap()
                     .iter()
                     .flat_map(|line| &line.runs)
-                    .any(|run| {
-                        ParagraphLayoutEngine::shape_laid_out_run(
-                            &original.paragraph,
-                            run,
-                            renderer.text_engine_mut(),
-                        )
-                        .is_err()
-                    }),
+                    .any(|run| { ParagraphLayoutEngine::shape_laid_out_run(&original.paragraph, run, renderer.text_engine_mut(),).is_err() }),
                 "the old 1.25 layout must expose the real 1.5 reconstruction failure"
             );
         }
@@ -383,10 +305,7 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
         assert_eq!(tree.node(title).unwrap().id, title_mount);
         assert_eq!(tree.node(root).unwrap().last_constraints, Some(constraints));
         if (1..4).contains(&index) {
-            assert_eq!(
-                tree.node(title).unwrap().last_constraints,
-                previous_title_constraints
-            );
+            assert_eq!(tree.node(title).unwrap().last_constraints, previous_title_constraints);
         }
         previous_title_constraints = tree.node(title).unwrap().last_constraints;
         let neighbor_epoch = tree.node(neighbor).unwrap().layout_epoch;
@@ -409,16 +328,9 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
             let node = title_texts.next().unwrap();
             assert_eq!(node.text, run.text);
             let binding = node.binding.as_ref().unwrap();
-            assert!(
-                binding.shape_binding().as_ref() == run.binding.as_ref().unwrap(),
-                "scene shaping binding for {:?}",
-                run.text
-            );
+            assert!(binding.shape_binding().as_ref() == run.binding.as_ref().unwrap(), "scene shaping binding for {:?}", run.text);
             assert_eq!(binding.source_ink().is_some(), local.is_some());
-            assert_eq!(
-                node.position,
-                Point::new(title_rect.x + origin.x, title_rect.y + origin.y)
-            );
+            assert_eq!(node.position, Point::new(title_rect.x + origin.x, title_rect.y + origin.y));
         });
         assert!(title_texts.next().is_none());
         assert!(texts.iter().any(|text| text.text == "Neighbor"));
@@ -437,60 +349,20 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
         let mut auxiliary_scene = SceneBuilder::new();
         let engine = renderer.text_engine_mut();
         let run = engine.shape("Auxiliary", 16.0);
-        engine.draw(
-            &run,
-            8.0,
-            8.0,
-            Color::WHITE,
-            LAYER_CONTENT,
-            &mut auxiliary_scene,
-        );
-        let scenes = std::collections::HashMap::from([
-            (surface, scene(&frame)),
-            (auxiliary, auxiliary_scene.build()),
-        ]);
+        engine.draw(&run, 8.0, 8.0, Color::WHITE, LAYER_CONTENT, &mut auxiliary_scene);
+        let scenes = std::collections::HashMap::from([(surface, scene(&frame)), (auxiliary, auxiliary_scene.build())]);
         let plan = DrawPlanBuilder::new()
-            .build_multi(
-                &scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |id| renderer.scale_factor(id),
-                0,
-            )
+            .build_multi(&scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |id| renderer.scale_factor(id), 0)
             .unwrap();
-        let compiled = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("both current targets");
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("both current targets");
         assert_eq!(compiled.get_target(surface).unwrap().physical_size, extent);
-        assert_eq!(
-            compiled.get_target(auxiliary).unwrap().physical_size,
-            auxiliary_extent
-        );
-        assert_eq!(
-            renderer.text_engine_mut().current_shaping_scale(),
-            Ok(scale)
-        );
-        assert!(
-            compiled
-                .text_realization(surface)
-                .unwrap()
-                .outcome()
-                .is_complete()
-        );
+        assert_eq!(compiled.get_target(auxiliary).unwrap().physical_size, auxiliary_extent);
+        assert_eq!(renderer.text_engine_mut().current_shaping_scale(), Ok(scale));
+        assert!(compiled.text_realization(surface).unwrap().outcome().is_complete());
         let pixels = read_compiled_surface(&renderer, &compiled, surface).unwrap();
-        assert!(
-            compiled
-                .text_realization(auxiliary)
-                .unwrap()
-                .outcome()
-                .is_complete()
-        );
+        assert!(compiled.text_realization(auxiliary).unwrap().outcome().is_complete());
         let auxiliary_pixels = read_compiled_surface(&renderer, &compiled, auxiliary).unwrap();
-        assert_eq!(
-            auxiliary_pixels.len(),
-            auxiliary_extent.0 as usize * auxiliary_extent.1 as usize * 4
-        );
+        assert_eq!(auxiliary_pixels.len(), auxiliary_extent.0 as usize * auxiliary_extent.1 as usize * 4);
         assert_eq!(pixels.len(), extent.0 as usize * extent.1 as usize * 4);
         let primary_ink = ink_bounds(&pixels, extent.0 as usize, 0);
         let fallback_ink = ink_bounds(&pixels, extent.0 as usize, 1);
@@ -516,10 +388,7 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
         assert_eq!(renderer.text_rasterizations_for_test(), rasters);
 
         for (source, rect) in picks {
-            let pos = Point::new(
-                title_rect.x + rect.x + rect.width * 0.5,
-                title_rect.y + rect.y + rect.height * 0.5,
-            );
+            let pos = Point::new(title_rect.x + rect.x + rect.width * 0.5, title_rect.y + rect.y + rect.height * 0.5);
             router.route_input_event(
                 &mut tree,
                 FusedInputEvent::PointerMove {
@@ -538,9 +407,6 @@ fn ui_scale_settlement_refreshes_mounted_source_ink_at_equal_constraints() {
             );
             assert_eq!(heading(&tree, title).hit, Some(source));
         }
-        eprintln!(
-            "mounted source ink {scale}x {extent:?}: {} primary and {} fallback pixels",
-            primary_ink.4, fallback_ink.4
-        );
+        eprintln!("mounted source ink {scale}x {extent:?}: {} primary and {} fallback pixels", primary_ink.4, fallback_ink.4);
     }
 }

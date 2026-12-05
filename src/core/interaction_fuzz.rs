@@ -1,25 +1,28 @@
 //! SPEC-HAL-346 in-process interaction command driver.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
-use std::ops::Range;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    ops::Range,
+};
 use web_time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::core::event::{
-    FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
-    RawInputEvent, WheelDelta, WindowId,
+use crate::core::{
+    event::{FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState, RawInputEvent, WheelDelta, WindowId},
+    input_fusion::InputFusion,
+    math::Point,
 };
-use crate::core::input_fusion::InputFusion;
-use crate::core::math::Point;
 
 mod replay_f32 {
     use std::fmt;
 
-    use serde::de::{Error, Unexpected, Visitor};
-    use serde::{Deserializer, Serializer};
+    use serde::{
+        Deserializer, Serializer,
+        de::{Error, Unexpected, Visitor},
+    };
 
     pub fn serialize<S>(value: &f32, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -104,17 +107,17 @@ mod replay_f32 {
 
 #[derive(Debug, Clone, Copy)]
 pub struct InteractionDriverConfig {
-    pub window_id: WindowId,
+    pub window_id:              WindowId,
     pub default_pointer_device: PointerDevice,
-    pub tick_step: Duration,
+    pub tick_step:              Duration,
 }
 
 impl Default for InteractionDriverConfig {
     fn default() -> Self {
         Self {
-            window_id: WindowId::PRIMARY,
+            window_id:              WindowId::PRIMARY,
             default_pointer_device: PointerDevice::Mouse,
-            tick_step: Duration::from_millis(1),
+            tick_step:              Duration::from_millis(1),
         }
     }
 }
@@ -126,38 +129,38 @@ pub enum InteractionCommand {
         y: f32,
     },
     PointerDown {
-        x: f32,
-        y: f32,
+        x:      f32,
+        y:      f32,
         button: PointerButton,
     },
     PointerUp {
-        x: f32,
-        y: f32,
+        x:      f32,
+        y:      f32,
         button: PointerButton,
     },
     WheelPixels {
-        x: f32,
-        y: f32,
+        x:       f32,
+        y:       f32,
         delta_x: f32,
         delta_y: f32,
     },
     WheelLines {
-        x: f32,
-        y: f32,
+        x:       f32,
+        y:       f32,
         delta_x: f32,
         delta_y: f32,
     },
     KeyDown {
-        key_code: KeyCode,
+        key_code:  KeyCode,
         modifiers: Modifiers,
-        repeat: bool,
+        repeat:    bool,
     },
     KeyUp {
-        key_code: KeyCode,
+        key_code:  KeyCode,
         modifiers: Modifiers,
     },
     TextInput {
-        text: String,
+        text:      String,
         modifiers: Modifiers,
     },
     Frame {
@@ -165,7 +168,7 @@ pub enum InteractionCommand {
     },
     Reconcile,
     SetWindowSize {
-        width: f32,
+        width:  f32,
         height: f32,
     },
     SetScaleFactor {
@@ -203,9 +206,9 @@ impl InteractionCommand {
 pub enum InteractionDriverError {
     NonFiniteSinkValue {
         primitive_step_index: usize,
-        command: ReplayInteractionCommand,
-        field: &'static str,
-        value: f32,
+        command:              ReplayInteractionCommand,
+        field:                &'static str,
+        value:                f32,
     },
 }
 
@@ -213,13 +216,13 @@ pub type InteractionDriverResult<T> = Result<T, InteractionDriverError>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractionIntentTarget {
-    pub target_id: String,
-    pub target_kind: String,
-    pub target_class: Option<String>,
+    pub target_id:        String,
+    pub target_kind:      String,
+    pub target_class:     Option<String>,
     pub coordinate_space: String,
-    pub resolved_point: Point,
-    pub source_probe_id: String,
-    pub probe_epoch: u64,
+    pub resolved_point:   Point,
+    pub source_probe_id:  String,
+    pub probe_epoch:      u64,
 }
 
 impl InteractionIntentTarget {
@@ -243,11 +246,7 @@ impl InteractionIntentTarget {
         }
     }
 
-    pub fn synthetic_point(
-        target_kind: &'static str,
-        target_class: &'static str,
-        point: Point,
-    ) -> Self {
+    pub fn synthetic_point(target_kind: &'static str, target_class: &'static str, point: Point) -> Self {
         Self::resolved_point(
             point_intent_target_id(target_kind, point),
             target_kind,
@@ -273,13 +272,13 @@ impl InteractionIntentTarget {
 
     pub fn trace(&self) -> InteractionIntentTargetTrace {
         InteractionIntentTargetTrace {
-            target_id: self.target_id.clone(),
-            target_kind: self.target_kind.clone(),
-            target_class: self.target_class.clone(),
+            target_id:        self.target_id.clone(),
+            target_kind:      self.target_kind.clone(),
+            target_class:     self.target_class.clone(),
             coordinate_space: self.coordinate_space.clone(),
-            resolved_point: self.resolved_point.into(),
-            source_probe_id: self.source_probe_id.clone(),
-            probe_epoch: self.probe_epoch,
+            resolved_point:   self.resolved_point.into(),
+            source_probe_id:  self.source_probe_id.clone(),
+            probe_epoch:      self.probe_epoch,
         }
     }
 }
@@ -287,90 +286,59 @@ impl InteractionIntentTarget {
 #[derive(Debug, Clone)]
 pub enum InteractionIntentCommand {
     MovePointerTo {
-        target: InteractionIntentTarget,
+        target:      InteractionIntentTarget,
         path_policy: PointerPathPolicy,
     },
     ClickTarget {
-        target: InteractionIntentTarget,
-        button: PointerButton,
+        target:      InteractionIntentTarget,
+        button:      PointerButton,
         path_policy: PointerPathPolicy,
     },
     DragPointerTo {
-        from: InteractionIntentTarget,
-        to: InteractionIntentTarget,
-        button: PointerButton,
+        from:        InteractionIntentTarget,
+        to:          InteractionIntentTarget,
+        button:      PointerButton,
         path_policy: PointerPathPolicy,
     },
     WheelAtTarget {
-        target: InteractionIntentTarget,
-        delta_x: f32,
-        delta_y: f32,
-        delta_mode: WheelDeltaMode,
+        target:      InteractionIntentTarget,
+        delta_x:     f32,
+        delta_y:     f32,
+        delta_mode:  WheelDeltaMode,
         path_policy: PointerPathPolicy,
     },
     KeyboardNavigation {
-        keys: Vec<KeyCode>,
-        activation: Option<KeyCode>,
-        modifiers: Modifiers,
+        keys:              Vec<KeyCode>,
+        activation:        Option<KeyCode>,
+        modifiers:         Modifiers,
         navigation_policy: KeyboardNavigationPolicy,
     },
     TextAtTarget {
-        target: InteractionIntentTarget,
-        text: String,
-        modifiers: Modifiers,
+        target:      InteractionIntentTarget,
+        text:        String,
+        modifiers:   Modifiers,
         path_policy: PointerPathPolicy,
     },
 }
 
 impl InteractionIntentCommand {
     pub fn move_pointer_to(x: f32, y: f32, path_policy: PointerPathPolicy) -> Self {
-        Self::move_pointer_to_target(
-            InteractionIntentTarget::synthetic_point(
-                "move_target",
-                "pointer_target",
-                Point::new(x, y),
-            ),
-            path_policy,
-        )
+        Self::move_pointer_to_target(InteractionIntentTarget::synthetic_point("move_target", "pointer_target", Point::new(x, y)), path_policy)
     }
 
-    pub fn move_pointer_to_target(
-        target: InteractionIntentTarget,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
-        Self::MovePointerTo {
-            target,
-            path_policy,
-        }
+    pub fn move_pointer_to_target(target: InteractionIntentTarget, path_policy: PointerPathPolicy) -> Self {
+        Self::MovePointerTo { target, path_policy }
     }
 
-    pub fn drag_pointer_to(
-        from_x: f32,
-        from_y: f32,
-        to_x: f32,
-        to_y: f32,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
+    pub fn drag_pointer_to(from_x: f32, from_y: f32, to_x: f32, to_y: f32, path_policy: PointerPathPolicy) -> Self {
         Self::drag_pointer_to_targets(
-            InteractionIntentTarget::synthetic_point(
-                "drag_from",
-                "drag_start_target",
-                Point::new(from_x, from_y),
-            ),
-            InteractionIntentTarget::synthetic_point(
-                "drag_to",
-                "drag_end_target",
-                Point::new(to_x, to_y),
-            ),
+            InteractionIntentTarget::synthetic_point("drag_from", "drag_start_target", Point::new(from_x, from_y)),
+            InteractionIntentTarget::synthetic_point("drag_to", "drag_end_target", Point::new(to_x, to_y)),
             path_policy,
         )
     }
 
-    pub fn drag_pointer_to_targets(
-        from: InteractionIntentTarget,
-        to: InteractionIntentTarget,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
+    pub fn drag_pointer_to_targets(from: InteractionIntentTarget, to: InteractionIntentTarget, path_policy: PointerPathPolicy) -> Self {
         Self::DragPointerTo {
             from,
             to,
@@ -380,20 +348,10 @@ impl InteractionIntentCommand {
     }
 
     pub fn click_target(x: f32, y: f32, path_policy: PointerPathPolicy) -> Self {
-        Self::click_interaction_target(
-            InteractionIntentTarget::synthetic_point(
-                "click_target",
-                "click_target",
-                Point::new(x, y),
-            ),
-            path_policy,
-        )
+        Self::click_interaction_target(InteractionIntentTarget::synthetic_point("click_target", "click_target", Point::new(x, y)), path_policy)
     }
 
-    pub fn click_interaction_target(
-        target: InteractionIntentTarget,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
+    pub fn click_interaction_target(target: InteractionIntentTarget, path_policy: PointerPathPolicy) -> Self {
         Self::ClickTarget {
             target,
             button: PointerButton::Primary,
@@ -401,20 +359,9 @@ impl InteractionIntentCommand {
         }
     }
 
-    pub fn wheel_at_target(
-        x: f32,
-        y: f32,
-        delta_x: f32,
-        delta_y: f32,
-        delta_mode: WheelDeltaMode,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
+    pub fn wheel_at_target(x: f32, y: f32, delta_x: f32, delta_y: f32, delta_mode: WheelDeltaMode, path_policy: PointerPathPolicy) -> Self {
         Self::wheel_at_interaction_target(
-            InteractionIntentTarget::synthetic_point(
-                "wheel_target",
-                "wheel_target",
-                Point::new(x, y),
-            ),
+            InteractionIntentTarget::synthetic_point("wheel_target", "wheel_target", Point::new(x, y)),
             delta_x,
             delta_y,
             delta_mode,
@@ -438,12 +385,7 @@ impl InteractionIntentCommand {
         }
     }
 
-    pub fn keyboard_navigation(
-        keys: Vec<KeyCode>,
-        activation: Option<KeyCode>,
-        modifiers: Modifiers,
-        navigation_policy: KeyboardNavigationPolicy,
-    ) -> Self {
+    pub fn keyboard_navigation(keys: Vec<KeyCode>, activation: Option<KeyCode>, modifiers: Modifiers, navigation_policy: KeyboardNavigationPolicy) -> Self {
         Self::KeyboardNavigation {
             keys,
             activation,
@@ -452,31 +394,11 @@ impl InteractionIntentCommand {
         }
     }
 
-    pub fn text_at_target(
-        x: f32,
-        y: f32,
-        text: impl Into<String>,
-        modifiers: Modifiers,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
-        Self::text_at_interaction_target(
-            InteractionIntentTarget::synthetic_point(
-                "text_target",
-                "text_target",
-                Point::new(x, y),
-            ),
-            text,
-            modifiers,
-            path_policy,
-        )
+    pub fn text_at_target(x: f32, y: f32, text: impl Into<String>, modifiers: Modifiers, path_policy: PointerPathPolicy) -> Self {
+        Self::text_at_interaction_target(InteractionIntentTarget::synthetic_point("text_target", "text_target", Point::new(x, y)), text, modifiers, path_policy)
     }
 
-    pub fn text_at_interaction_target(
-        target: InteractionIntentTarget,
-        text: impl Into<String>,
-        modifiers: Modifiers,
-        path_policy: PointerPathPolicy,
-    ) -> Self {
+    pub fn text_at_interaction_target(target: InteractionIntentTarget, text: impl Into<String>, modifiers: Modifiers, path_policy: PointerPathPolicy) -> Self {
         Self::TextAtTarget {
             target,
             text: text.into(),
@@ -519,26 +441,11 @@ pub enum WheelDeltaMode {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PointerPathPolicy {
     Instant,
-    Linear {
-        steps: u32,
-    },
-    Jittered {
-        steps: u32,
-        amplitude: f32,
-        seed: u64,
-    },
-    EdgeAware {
-        approach: PointerApproach,
-        steps: u32,
-    },
-    OvershootCorrect {
-        overshoot: f32,
-        correction_steps: u32,
-    },
-    HoverPause {
-        steps: u32,
-        hover_frames: u32,
-    },
+    Linear { steps: u32 },
+    Jittered { steps: u32, amplitude: f32, seed: u64 },
+    EdgeAware { approach: PointerApproach, steps: u32 },
+    OvershootCorrect { overshoot: f32, correction_steps: u32 },
+    HoverPause { steps: u32, hover_frames: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -713,85 +620,63 @@ impl InteractionCoverage {
     }
 
     pub fn record_intent_trace(&mut self, trace: &IntentTraceStep) {
-        self.keys.insert(CoverageKey::IntentCommandClass(
-            trace.intent_command.command_class(),
-        ));
+        self.keys.insert(CoverageKey::IntentCommandClass(trace.intent_command.command_class()));
 
-        if let InteractionIntentCommand::KeyboardNavigation {
-            navigation_policy, ..
-        } = &trace.intent_command
-        {
-            self.keys
-                .insert(CoverageKey::KeyboardNavigationPolicy(*navigation_policy));
+        if let InteractionIntentCommand::KeyboardNavigation { navigation_policy, .. } = &trace.intent_command {
+            self.keys.insert(CoverageKey::KeyboardNavigationPolicy(*navigation_policy));
             return;
         }
 
         let Some(path_policy) = trace.path_policy.as_ref() else {
             return;
         };
-        self.keys.insert(CoverageKey::PointerPathPolicyClass(
-            PointerPathPolicyClass::from(path_policy),
-        ));
+        self.keys.insert(CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::from(path_policy)));
 
         let movement_samples = trace
             .expansion_steps
             .iter()
             .filter(|step| matches!(step.command, InteractionCommand::PointerMove { .. }))
             .count();
-        self.keys.insert(CoverageKey::PointerPathSampleCountClass(
-            if movement_samples <= 1 {
-                PointerPathSampleCountClass::SingleSample
-            } else {
-                PointerPathSampleCountClass::MultiSample
-            },
-        ));
-        let teleportation_mode =
-            if movement_samples <= 1 && matches!(path_policy, PointerPathPolicy::Instant) {
-                EndpointTeleportationMode::EndpointTeleportation
-            } else {
-                EndpointTeleportationMode::SampledPath
-            };
-        self.keys
-            .insert(CoverageKey::EndpointTeleportationMode(teleportation_mode));
+        self.keys.insert(CoverageKey::PointerPathSampleCountClass(if movement_samples <= 1 {
+            PointerPathSampleCountClass::SingleSample
+        } else {
+            PointerPathSampleCountClass::MultiSample
+        }));
+        let teleportation_mode = if movement_samples <= 1 && matches!(path_policy, PointerPathPolicy::Instant) {
+            EndpointTeleportationMode::EndpointTeleportation
+        } else {
+            EndpointTeleportationMode::SampledPath
+        };
+        self.keys.insert(CoverageKey::EndpointTeleportationMode(teleportation_mode));
 
         for step in trace.expansion_steps.iter() {
-            self.keys
-                .insert(CoverageKey::PointerFramePolicy(step.frame_policy));
+            self.keys.insert(CoverageKey::PointerFramePolicy(step.frame_policy));
             match step.frame_policy {
                 PointerFramePolicy::SameFrameCoalesced => {
-                    self.keys.insert(CoverageKey::CoalescedMoveClass(
-                        PointerMoveExposureClass::SameFrameCoalesced,
-                    ));
+                    self.keys.insert(CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::SameFrameCoalesced));
                 }
                 PointerFramePolicy::FrameSeparated
                 | PointerFramePolicy::ThresholdCrossing
                 | PointerFramePolicy::HoverSettled { .. }
                 | PointerFramePolicy::ReconcileSeparated => {
-                    self.keys.insert(CoverageKey::CoalescedMoveClass(
-                        PointerMoveExposureClass::FrameSeparated,
-                    ));
+                    self.keys.insert(CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::FrameSeparated));
                 }
             }
-            self.keys
-                .insert(CoverageKey::PointerPathSegment(step.segment));
+            self.keys.insert(CoverageKey::PointerPathSegment(step.segment));
             if step.segment == PointerPathSegment::ThresholdCrossing {
                 self.keys.insert(CoverageKey::ThresholdCrossing);
             }
             match step.segment {
                 PointerPathSegment::Press => {
-                    self.keys.insert(CoverageKey::CaptureTransitionClass(
-                        PointerCaptureTransitionClass::PointerDown,
-                    ));
+                    self.keys
+                        .insert(CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown));
                 }
                 PointerPathSegment::ThresholdCrossing => {
-                    self.keys.insert(CoverageKey::CaptureTransitionClass(
-                        PointerCaptureTransitionClass::DragThresholdCrossed,
-                    ));
+                    self.keys
+                        .insert(CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed));
                 }
                 PointerPathSegment::Release => {
-                    self.keys.insert(CoverageKey::CaptureTransitionClass(
-                        PointerCaptureTransitionClass::PointerUp,
-                    ));
+                    self.keys.insert(CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp));
                 }
                 PointerPathSegment::Approach
                 | PointerPathSegment::Move
@@ -843,10 +728,7 @@ pub struct ReplayPoint {
 
 impl From<Point> for ReplayPoint {
     fn from(value: Point) -> Self {
-        Self {
-            x: value.x,
-            y: value.y,
-        }
+        Self { x: value.x, y: value.y }
     }
 }
 
@@ -859,13 +741,13 @@ impl From<ReplayPoint> for Point {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionIntentTargetTrace {
-    pub target_id: String,
-    pub target_kind: String,
-    pub target_class: Option<String>,
+    pub target_id:        String,
+    pub target_kind:      String,
+    pub target_class:     Option<String>,
     pub coordinate_space: String,
-    pub resolved_point: ReplayPoint,
-    pub source_probe_id: String,
-    pub probe_epoch: u64,
+    pub resolved_point:   ReplayPoint,
+    pub source_probe_id:  String,
+    pub probe_epoch:      u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -898,19 +780,19 @@ impl From<ReplayPointerButton> for PointerButton {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplayModifiers {
-    pub ctrl: bool,
-    pub alt: bool,
+    pub ctrl:  bool,
+    pub alt:   bool,
     pub shift: bool,
-    pub meta: bool,
+    pub meta:  bool,
 }
 
 impl From<Modifiers> for ReplayModifiers {
     fn from(value: Modifiers) -> Self {
         Self {
-            ctrl: value.ctrl,
-            alt: value.alt,
+            ctrl:  value.ctrl,
+            alt:   value.alt,
             shift: value.shift,
-            meta: value.meta,
+            meta:  value.meta,
         }
     }
 }
@@ -918,10 +800,10 @@ impl From<Modifiers> for ReplayModifiers {
 impl From<ReplayModifiers> for Modifiers {
     fn from(value: ReplayModifiers) -> Self {
         Self {
-            ctrl: value.ctrl,
-            alt: value.alt,
+            ctrl:  value.ctrl,
+            alt:   value.alt,
             shift: value.shift,
-            meta: value.meta,
+            meta:  value.meta,
         }
     }
 }
@@ -1052,23 +934,23 @@ pub enum ReplayInteractionCommand {
     },
     PointerDown {
         #[serde(with = "replay_f32")]
-        x: f32,
+        x:      f32,
         #[serde(with = "replay_f32")]
-        y: f32,
+        y:      f32,
         button: ReplayPointerButton,
     },
     PointerUp {
         #[serde(with = "replay_f32")]
-        x: f32,
+        x:      f32,
         #[serde(with = "replay_f32")]
-        y: f32,
+        y:      f32,
         button: ReplayPointerButton,
     },
     WheelPixels {
         #[serde(with = "replay_f32")]
-        x: f32,
+        x:       f32,
         #[serde(with = "replay_f32")]
-        y: f32,
+        y:       f32,
         #[serde(with = "replay_f32")]
         delta_x: f32,
         #[serde(with = "replay_f32")]
@@ -1076,25 +958,25 @@ pub enum ReplayInteractionCommand {
     },
     WheelLines {
         #[serde(with = "replay_f32")]
-        x: f32,
+        x:       f32,
         #[serde(with = "replay_f32")]
-        y: f32,
+        y:       f32,
         #[serde(with = "replay_f32")]
         delta_x: f32,
         #[serde(with = "replay_f32")]
         delta_y: f32,
     },
     KeyDown {
-        key_code: ReplayKeyCode,
+        key_code:  ReplayKeyCode,
         modifiers: ReplayModifiers,
-        repeat: bool,
+        repeat:    bool,
     },
     KeyUp {
-        key_code: ReplayKeyCode,
+        key_code:  ReplayKeyCode,
         modifiers: ReplayModifiers,
     },
     TextInput {
-        text: String,
+        text:      String,
         modifiers: ReplayModifiers,
     },
     Frame {
@@ -1103,7 +985,7 @@ pub enum ReplayInteractionCommand {
     Reconcile,
     SetWindowSize {
         #[serde(with = "replay_f32")]
-        width: f32,
+        width:  f32,
         #[serde(with = "replay_f32")]
         height: f32,
     },
@@ -1118,66 +1000,47 @@ impl From<&InteractionCommand> for ReplayInteractionCommand {
         match value {
             InteractionCommand::PointerMove { x, y } => Self::PointerMove { x: *x, y: *y },
             InteractionCommand::PointerDown { x, y, button } => Self::PointerDown {
-                x: *x,
-                y: *y,
+                x:      *x,
+                y:      *y,
                 button: (*button).into(),
             },
             InteractionCommand::PointerUp { x, y, button } => Self::PointerUp {
-                x: *x,
-                y: *y,
+                x:      *x,
+                y:      *y,
                 button: (*button).into(),
             },
-            InteractionCommand::WheelPixels {
-                x,
-                y,
-                delta_x,
-                delta_y,
-            } => Self::WheelPixels {
-                x: *x,
-                y: *y,
+            InteractionCommand::WheelPixels { x, y, delta_x, delta_y } => Self::WheelPixels {
+                x:       *x,
+                y:       *y,
                 delta_x: *delta_x,
                 delta_y: *delta_y,
             },
-            InteractionCommand::WheelLines {
-                x,
-                y,
-                delta_x,
-                delta_y,
-            } => Self::WheelLines {
-                x: *x,
-                y: *y,
+            InteractionCommand::WheelLines { x, y, delta_x, delta_y } => Self::WheelLines {
+                x:       *x,
+                y:       *y,
                 delta_x: *delta_x,
                 delta_y: *delta_y,
             },
-            InteractionCommand::KeyDown {
-                key_code,
-                modifiers,
-                repeat,
-            } => Self::KeyDown {
-                key_code: (*key_code).into(),
+            InteractionCommand::KeyDown { key_code, modifiers, repeat } => Self::KeyDown {
+                key_code:  (*key_code).into(),
                 modifiers: (*modifiers).into(),
-                repeat: *repeat,
+                repeat:    *repeat,
             },
-            InteractionCommand::KeyUp {
-                key_code,
-                modifiers,
-            } => Self::KeyUp {
-                key_code: (*key_code).into(),
+            InteractionCommand::KeyUp { key_code, modifiers } => Self::KeyUp {
+                key_code:  (*key_code).into(),
                 modifiers: (*modifiers).into(),
             },
             InteractionCommand::TextInput { text, modifiers } => Self::TextInput {
-                text: text.clone(),
+                text:      text.clone(),
                 modifiers: (*modifiers).into(),
             },
             InteractionCommand::Frame { count } => Self::Frame { count: *count },
             InteractionCommand::Reconcile => Self::Reconcile,
             InteractionCommand::SetWindowSize { width, height } => Self::SetWindowSize {
-                width: *width,
+                width:  *width,
                 height: *height,
             },
-            InteractionCommand::SetScaleFactor { scale_factor } => Self::SetScaleFactor {
-                scale_factor: *scale_factor,
-            },
+            InteractionCommand::SetScaleFactor { scale_factor } => Self::SetScaleFactor { scale_factor: *scale_factor },
         }
     }
 }
@@ -1187,66 +1050,47 @@ impl From<&ReplayInteractionCommand> for InteractionCommand {
         match value {
             ReplayInteractionCommand::PointerMove { x, y } => Self::PointerMove { x: *x, y: *y },
             ReplayInteractionCommand::PointerDown { x, y, button } => Self::PointerDown {
-                x: *x,
-                y: *y,
+                x:      *x,
+                y:      *y,
                 button: (*button).into(),
             },
             ReplayInteractionCommand::PointerUp { x, y, button } => Self::PointerUp {
-                x: *x,
-                y: *y,
+                x:      *x,
+                y:      *y,
                 button: (*button).into(),
             },
-            ReplayInteractionCommand::WheelPixels {
-                x,
-                y,
-                delta_x,
-                delta_y,
-            } => Self::WheelPixels {
-                x: *x,
-                y: *y,
+            ReplayInteractionCommand::WheelPixels { x, y, delta_x, delta_y } => Self::WheelPixels {
+                x:       *x,
+                y:       *y,
                 delta_x: *delta_x,
                 delta_y: *delta_y,
             },
-            ReplayInteractionCommand::WheelLines {
-                x,
-                y,
-                delta_x,
-                delta_y,
-            } => Self::WheelLines {
-                x: *x,
-                y: *y,
+            ReplayInteractionCommand::WheelLines { x, y, delta_x, delta_y } => Self::WheelLines {
+                x:       *x,
+                y:       *y,
                 delta_x: *delta_x,
                 delta_y: *delta_y,
             },
-            ReplayInteractionCommand::KeyDown {
-                key_code,
-                modifiers,
-                repeat,
-            } => Self::KeyDown {
-                key_code: (*key_code).into(),
+            ReplayInteractionCommand::KeyDown { key_code, modifiers, repeat } => Self::KeyDown {
+                key_code:  (*key_code).into(),
                 modifiers: (*modifiers).into(),
-                repeat: *repeat,
+                repeat:    *repeat,
             },
-            ReplayInteractionCommand::KeyUp {
-                key_code,
-                modifiers,
-            } => Self::KeyUp {
-                key_code: (*key_code).into(),
+            ReplayInteractionCommand::KeyUp { key_code, modifiers } => Self::KeyUp {
+                key_code:  (*key_code).into(),
                 modifiers: (*modifiers).into(),
             },
             ReplayInteractionCommand::TextInput { text, modifiers } => Self::TextInput {
-                text: text.clone(),
+                text:      text.clone(),
                 modifiers: (*modifiers).into(),
             },
             ReplayInteractionCommand::Frame { count } => Self::Frame { count: *count },
             ReplayInteractionCommand::Reconcile => Self::Reconcile,
             ReplayInteractionCommand::SetWindowSize { width, height } => Self::SetWindowSize {
-                width: *width,
+                width:  *width,
                 height: *height,
             },
-            ReplayInteractionCommand::SetScaleFactor { scale_factor } => Self::SetScaleFactor {
-                scale_factor: *scale_factor,
-            },
+            ReplayInteractionCommand::SetScaleFactor { scale_factor } => Self::SetScaleFactor { scale_factor: *scale_factor },
         }
     }
 }
@@ -1255,39 +1099,39 @@ impl From<&ReplayInteractionCommand> for InteractionCommand {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplayInteractionIntentCommand {
     MovePointerTo {
-        target: InteractionIntentTargetTrace,
+        target:      InteractionIntentTargetTrace,
         path_policy: PointerPathPolicy,
     },
     ClickTarget {
-        target: InteractionIntentTargetTrace,
-        button: ReplayPointerButton,
+        target:      InteractionIntentTargetTrace,
+        button:      ReplayPointerButton,
         path_policy: PointerPathPolicy,
     },
     DragPointerTo {
-        from: InteractionIntentTargetTrace,
-        to: InteractionIntentTargetTrace,
-        button: ReplayPointerButton,
+        from:        InteractionIntentTargetTrace,
+        to:          InteractionIntentTargetTrace,
+        button:      ReplayPointerButton,
         path_policy: PointerPathPolicy,
     },
     WheelAtTarget {
-        target: InteractionIntentTargetTrace,
+        target:      InteractionIntentTargetTrace,
         #[serde(with = "replay_f32")]
-        delta_x: f32,
+        delta_x:     f32,
         #[serde(with = "replay_f32")]
-        delta_y: f32,
-        delta_mode: WheelDeltaMode,
+        delta_y:     f32,
+        delta_mode:  WheelDeltaMode,
         path_policy: PointerPathPolicy,
     },
     KeyboardNavigation {
-        keys: Vec<ReplayKeyCode>,
-        activation: Option<ReplayKeyCode>,
-        modifiers: ReplayModifiers,
+        keys:              Vec<ReplayKeyCode>,
+        activation:        Option<ReplayKeyCode>,
+        modifiers:         ReplayModifiers,
         navigation_policy: KeyboardNavigationPolicy,
     },
     TextAtTarget {
-        target: InteractionIntentTargetTrace,
-        text: String,
-        modifiers: ReplayModifiers,
+        target:      InteractionIntentTargetTrace,
+        text:        String,
+        modifiers:   ReplayModifiers,
         path_policy: PointerPathPolicy,
     },
 }
@@ -1295,31 +1139,19 @@ pub enum ReplayInteractionIntentCommand {
 impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
     fn from(value: &InteractionIntentCommand) -> Self {
         match value {
-            InteractionIntentCommand::MovePointerTo {
-                target,
-                path_policy,
-            } => Self::MovePointerTo {
-                target: target.trace(),
+            InteractionIntentCommand::MovePointerTo { target, path_policy } => Self::MovePointerTo {
+                target:      target.trace(),
                 path_policy: path_policy.clone(),
             },
-            InteractionIntentCommand::ClickTarget {
-                target,
-                button,
-                path_policy,
-            } => Self::ClickTarget {
-                target: target.trace(),
-                button: (*button).into(),
+            InteractionIntentCommand::ClickTarget { target, button, path_policy } => Self::ClickTarget {
+                target:      target.trace(),
+                button:      (*button).into(),
                 path_policy: path_policy.clone(),
             },
-            InteractionIntentCommand::DragPointerTo {
-                from,
-                to,
-                button,
-                path_policy,
-            } => Self::DragPointerTo {
-                from: from.trace(),
-                to: to.trace(),
-                button: (*button).into(),
+            InteractionIntentCommand::DragPointerTo { from, to, button, path_policy } => Self::DragPointerTo {
+                from:        from.trace(),
+                to:          to.trace(),
+                button:      (*button).into(),
                 path_policy: path_policy.clone(),
             },
             InteractionIntentCommand::WheelAtTarget {
@@ -1329,10 +1161,10 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 delta_mode,
                 path_policy,
             } => Self::WheelAtTarget {
-                target: target.trace(),
-                delta_x: *delta_x,
-                delta_y: *delta_y,
-                delta_mode: *delta_mode,
+                target:      target.trace(),
+                delta_x:     *delta_x,
+                delta_y:     *delta_y,
+                delta_mode:  *delta_mode,
                 path_policy: path_policy.clone(),
             },
             InteractionIntentCommand::KeyboardNavigation {
@@ -1341,9 +1173,9 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 modifiers,
                 navigation_policy,
             } => Self::KeyboardNavigation {
-                keys: keys.iter().copied().map(ReplayKeyCode::from).collect(),
-                activation: activation.map(ReplayKeyCode::from),
-                modifiers: (*modifiers).into(),
+                keys:              keys.iter().copied().map(ReplayKeyCode::from).collect(),
+                activation:        activation.map(ReplayKeyCode::from),
+                modifiers:         (*modifiers).into(),
                 navigation_policy: *navigation_policy,
             },
             InteractionIntentCommand::TextAtTarget {
@@ -1352,9 +1184,9 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 modifiers,
                 path_policy,
             } => Self::TextAtTarget {
-                target: target.trace(),
-                text: text.clone(),
-                modifiers: (*modifiers).into(),
+                target:      target.trace(),
+                text:        text.clone(),
+                modifiers:   (*modifiers).into(),
                 path_policy: path_policy.clone(),
             },
         }
@@ -1364,31 +1196,19 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
 impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
     fn from(value: &ReplayInteractionIntentCommand) -> Self {
         match value {
-            ReplayInteractionIntentCommand::MovePointerTo {
-                target,
-                path_policy,
-            } => Self::MovePointerTo {
-                target: InteractionIntentTarget::from_trace(target),
+            ReplayInteractionIntentCommand::MovePointerTo { target, path_policy } => Self::MovePointerTo {
+                target:      InteractionIntentTarget::from_trace(target),
                 path_policy: path_policy.clone(),
             },
-            ReplayInteractionIntentCommand::ClickTarget {
-                target,
-                button,
-                path_policy,
-            } => Self::ClickTarget {
-                target: InteractionIntentTarget::from_trace(target),
-                button: (*button).into(),
+            ReplayInteractionIntentCommand::ClickTarget { target, button, path_policy } => Self::ClickTarget {
+                target:      InteractionIntentTarget::from_trace(target),
+                button:      (*button).into(),
                 path_policy: path_policy.clone(),
             },
-            ReplayInteractionIntentCommand::DragPointerTo {
-                from,
-                to,
-                button,
-                path_policy,
-            } => Self::DragPointerTo {
-                from: InteractionIntentTarget::from_trace(from),
-                to: InteractionIntentTarget::from_trace(to),
-                button: (*button).into(),
+            ReplayInteractionIntentCommand::DragPointerTo { from, to, button, path_policy } => Self::DragPointerTo {
+                from:        InteractionIntentTarget::from_trace(from),
+                to:          InteractionIntentTarget::from_trace(to),
+                button:      (*button).into(),
                 path_policy: path_policy.clone(),
             },
             ReplayInteractionIntentCommand::WheelAtTarget {
@@ -1398,10 +1218,10 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 delta_mode,
                 path_policy,
             } => Self::WheelAtTarget {
-                target: InteractionIntentTarget::from_trace(target),
-                delta_x: *delta_x,
-                delta_y: *delta_y,
-                delta_mode: *delta_mode,
+                target:      InteractionIntentTarget::from_trace(target),
+                delta_x:     *delta_x,
+                delta_y:     *delta_y,
+                delta_mode:  *delta_mode,
                 path_policy: path_policy.clone(),
             },
             ReplayInteractionIntentCommand::KeyboardNavigation {
@@ -1410,9 +1230,9 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 modifiers,
                 navigation_policy,
             } => Self::KeyboardNavigation {
-                keys: keys.iter().copied().map(KeyCode::from).collect(),
-                activation: activation.map(KeyCode::from),
-                modifiers: (*modifiers).into(),
+                keys:              keys.iter().copied().map(KeyCode::from).collect(),
+                activation:        activation.map(KeyCode::from),
+                modifiers:         (*modifiers).into(),
                 navigation_policy: *navigation_policy,
             },
             ReplayInteractionIntentCommand::TextAtTarget {
@@ -1421,9 +1241,9 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 modifiers,
                 path_policy,
             } => Self::TextAtTarget {
-                target: InteractionIntentTarget::from_trace(target),
-                text: text.clone(),
-                modifiers: (*modifiers).into(),
+                target:      InteractionIntentTarget::from_trace(target),
+                text:        text.clone(),
+                modifiers:   (*modifiers).into(),
                 path_policy: path_policy.clone(),
             },
         }
@@ -1434,16 +1254,16 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
 #[serde(deny_unknown_fields)]
 pub struct ReplayPrimitiveTraceStep {
     pub primitive_step_index: usize,
-    pub command: ReplayInteractionCommand,
-    pub emitted_event_count: usize,
+    pub command:              ReplayInteractionCommand,
+    pub emitted_event_count:  usize,
 }
 
 impl From<&PrimitiveTraceStep> for ReplayPrimitiveTraceStep {
     fn from(value: &PrimitiveTraceStep) -> Self {
         Self {
             primitive_step_index: value.primitive_step_index,
-            command: ReplayInteractionCommand::from(&value.command),
-            emitted_event_count: value.fused_events.len(),
+            command:              ReplayInteractionCommand::from(&value.command),
+            emitted_event_count:  value.fused_events.len(),
         }
     }
 }
@@ -1452,18 +1272,18 @@ impl From<&PrimitiveTraceStep> for ReplayPrimitiveTraceStep {
 #[serde(deny_unknown_fields)]
 pub struct ReplayIntentExpansionStep {
     pub primitive_offset: usize,
-    pub command: ReplayInteractionCommand,
-    pub segment: PointerPathSegment,
-    pub frame_policy: PointerFramePolicy,
+    pub command:          ReplayInteractionCommand,
+    pub segment:          PointerPathSegment,
+    pub frame_policy:     PointerFramePolicy,
 }
 
 impl From<&IntentExpansionStep> for ReplayIntentExpansionStep {
     fn from(value: &IntentExpansionStep) -> Self {
         Self {
             primitive_offset: value.primitive_offset,
-            command: ReplayInteractionCommand::from(&value.command),
-            segment: value.segment,
-            frame_policy: value.frame_policy,
+            command:          ReplayInteractionCommand::from(&value.command),
+            segment:          value.segment,
+            frame_policy:     value.frame_policy,
         }
     }
 }
@@ -1471,29 +1291,25 @@ impl From<&IntentExpansionStep> for ReplayIntentExpansionStep {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplayIntentTraceStep {
-    pub intent_index: usize,
-    pub intent_command: ReplayInteractionIntentCommand,
-    pub target_trace: Vec<InteractionIntentTargetTrace>,
-    pub path_policy: Option<PointerPathPolicy>,
+    pub intent_index:                  usize,
+    pub intent_command:                ReplayInteractionIntentCommand,
+    pub target_trace:                  Vec<InteractionIntentTargetTrace>,
+    pub path_policy:                   Option<PointerPathPolicy>,
     pub primitive_command_range_start: usize,
-    pub primitive_command_range_end: usize,
-    pub expansion_steps: Vec<ReplayIntentExpansionStep>,
+    pub primitive_command_range_end:   usize,
+    pub expansion_steps:               Vec<ReplayIntentExpansionStep>,
 }
 
 impl From<&IntentTraceStep> for ReplayIntentTraceStep {
     fn from(value: &IntentTraceStep) -> Self {
         Self {
-            intent_index: value.intent_index,
-            intent_command: ReplayInteractionIntentCommand::from(&value.intent_command),
-            target_trace: value.target_trace.clone(),
-            path_policy: value.path_policy.clone(),
+            intent_index:                  value.intent_index,
+            intent_command:                ReplayInteractionIntentCommand::from(&value.intent_command),
+            target_trace:                  value.target_trace.clone(),
+            path_policy:                   value.path_policy.clone(),
             primitive_command_range_start: value.primitive_command_range.start,
-            primitive_command_range_end: value.primitive_command_range.end,
-            expansion_steps: value
-                .expansion_steps
-                .iter()
-                .map(ReplayIntentExpansionStep::from)
-                .collect(),
+            primitive_command_range_end:   value.primitive_command_range.end,
+            expansion_steps:               value.expansion_steps.iter().map(ReplayIntentExpansionStep::from).collect(),
         }
     }
 }
@@ -1511,86 +1327,51 @@ pub enum ReplayMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionReplayArtifact {
-    pub schema_version: u32,
-    pub schema: String,
-    pub replay_mode: ReplayMode,
-    pub fixture_id: String,
-    pub root_seed: u64,
-    pub shrink_seed: Option<u64>,
-    pub intent_trace: Vec<ReplayIntentTraceStep>,
+    pub schema_version:  u32,
+    pub schema:          String,
+    pub replay_mode:     ReplayMode,
+    pub fixture_id:      String,
+    pub root_seed:       u64,
+    pub shrink_seed:     Option<u64>,
+    pub intent_trace:    Vec<ReplayIntentTraceStep>,
     pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
-    pub coverage_keys: Vec<CoverageKey>,
+    pub coverage_keys:   Vec<CoverageKey>,
 }
 
 impl InteractionReplayArtifact {
-    pub fn from_driver(
-        replay_mode: ReplayMode,
-        fixture_id: impl Into<String>,
-        root_seed: u64,
-        shrink_seed: Option<u64>,
-        driver: &InteractionDriver,
-    ) -> Self {
+    pub fn from_driver(replay_mode: ReplayMode, fixture_id: impl Into<String>, root_seed: u64, shrink_seed: Option<u64>, driver: &InteractionDriver) -> Self {
         Self {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
             replay_mode,
             fixture_id: fixture_id.into(),
             root_seed,
             shrink_seed,
-            intent_trace: driver
-                .intent_trace()
-                .iter()
-                .map(ReplayIntentTraceStep::from)
-                .collect(),
-            primitive_trace: driver
-                .primitive_trace()
-                .iter()
-                .map(ReplayPrimitiveTraceStep::from)
-                .collect(),
+            intent_trace: driver.intent_trace().iter().map(ReplayIntentTraceStep::from).collect(),
+            primitive_trace: driver.primitive_trace().iter().map(ReplayPrimitiveTraceStep::from).collect(),
             coverage_keys: driver.coverage().keys().cloned().collect(),
             schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         }
     }
 
-    pub fn from_shrunk_driver(
-        fixture_id: impl Into<String>,
-        root_seed: u64,
-        shrink_seed: u64,
-        driver: &InteractionDriver,
-    ) -> Self {
-        Self::from_driver(
-            ReplayMode::ShrunkTrace,
-            fixture_id,
-            root_seed,
-            Some(shrink_seed),
-            driver,
-        )
+    pub fn from_shrunk_driver(fixture_id: impl Into<String>, root_seed: u64, shrink_seed: u64, driver: &InteractionDriver) -> Self {
+        Self::from_driver(ReplayMode::ShrunkTrace, fixture_id, root_seed, Some(shrink_seed), driver)
     }
 
     pub fn primitive_commands(&self) -> Vec<InteractionCommand> {
-        self.primitive_trace
-            .iter()
-            .map(|step| InteractionCommand::from(&step.command))
-            .collect()
+        self.primitive_trace.iter().map(|step| InteractionCommand::from(&step.command)).collect()
     }
 
-    pub fn replay_into(
-        &self,
-        driver: &mut InteractionDriver,
-    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+    pub fn replay_into(&self, driver: &mut InteractionDriver) -> InteractionDriverResult<Vec<FusedInputEvent>> {
         driver.try_execute_all(self.primitive_commands())
     }
 
-    pub fn replay_shrunk_trace_into(
-        &self,
-        driver: &mut InteractionDriver,
-    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+    pub fn replay_shrunk_trace_into(&self, driver: &mut InteractionDriver) -> InteractionDriverResult<Vec<FusedInputEvent>> {
         debug_assert_eq!(self.replay_mode, ReplayMode::ShrunkTrace);
         self.replay_into(driver)
     }
 
     pub fn is_supported_schema(&self) -> bool {
-        self.schema == INTERACTION_FUZZ_SCHEMA
-            && self.schema_version == INTERACTION_REPLAY_SCHEMA_VERSION
+        self.schema == INTERACTION_FUZZ_SCHEMA && self.schema_version == INTERACTION_REPLAY_SCHEMA_VERSION
     }
 }
 
@@ -1629,38 +1410,38 @@ pub enum InteractionFuzzMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionGeneratorVersionRecord {
     pub generator_id: String,
-    pub version: String,
+    pub version:      String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionFuzzProfile {
-    pub schema_version: u32,
-    pub schema: String,
-    pub profile_id: String,
-    pub mode: InteractionFuzzMode,
-    pub artifact_dir: String,
-    pub injection_path: InteractionInjectionPath,
-    pub settle_boundary: InteractionSettleBoundary,
-    pub fixture_ids: Vec<String>,
-    pub chaos_surface_ids: Vec<String>,
-    pub generator_ids: Vec<String>,
-    pub chaos_stream_generator_ids: Vec<String>,
-    pub generator_versions: Vec<InteractionGeneratorVersionRecord>,
+    pub schema_version:                  u32,
+    pub schema:                          String,
+    pub profile_id:                      String,
+    pub mode:                            InteractionFuzzMode,
+    pub artifact_dir:                    String,
+    pub injection_path:                  InteractionInjectionPath,
+    pub settle_boundary:                 InteractionSettleBoundary,
+    pub fixture_ids:                     Vec<String>,
+    pub chaos_surface_ids:               Vec<String>,
+    pub generator_ids:                   Vec<String>,
+    pub chaos_stream_generator_ids:      Vec<String>,
+    pub generator_versions:              Vec<InteractionGeneratorVersionRecord>,
     pub chaos_stream_generator_versions: Vec<InteractionGeneratorVersionRecord>,
-    pub oracle_ids: Vec<String>,
-    pub hard_failure_oracle_ids: Vec<String>,
-    pub root_seed: u64,
-    pub seed_set: Vec<u64>,
-    pub rng_algorithm: String,
-    pub rng_version: String,
-    pub command_budget: usize,
-    pub transaction_budget: usize,
-    pub coverage_window: usize,
-    pub timeout_policy: InteractionTimeoutPolicy,
-    pub visual_diagnostics_policy: InteractionVisualDiagnosticsPolicy,
-    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
-    pub disabled_domains: Vec<String>,
-    pub expected_unsupported_domains: Vec<String>,
+    pub oracle_ids:                      Vec<String>,
+    pub hard_failure_oracle_ids:         Vec<String>,
+    pub root_seed:                       u64,
+    pub seed_set:                        Vec<u64>,
+    pub rng_algorithm:                   String,
+    pub rng_version:                     String,
+    pub command_budget:                  usize,
+    pub transaction_budget:              usize,
+    pub coverage_window:                 usize,
+    pub timeout_policy:                  InteractionTimeoutPolicy,
+    pub visual_diagnostics_policy:       InteractionVisualDiagnosticsPolicy,
+    pub constitution_boundary_profile:   InteractionConstitutionBoundaryProfile,
+    pub disabled_domains:                Vec<String>,
+    pub expected_unsupported_domains:    Vec<String>,
 }
 
 impl InteractionFuzzProfile {
@@ -1690,38 +1471,24 @@ impl InteractionFuzzProfile {
             && self.visual_diagnostics_policy.is_complete()
             && self.constitution_boundary_profile.is_complete()
             && match self.mode {
-                InteractionFuzzMode::ContractSmoke
-                | InteractionFuzzMode::ContractDeep
-                | InteractionFuzzMode::Continuous => {
+                InteractionFuzzMode::ContractSmoke | InteractionFuzzMode::ContractDeep | InteractionFuzzMode::Continuous => {
                     !self.fixture_ids.is_empty()
                         && !self.generator_ids.is_empty()
-                        && generator_version_records_complete(
-                            &self.generator_ids,
-                            &self.generator_versions,
-                        )
+                        && generator_version_records_complete(&self.generator_ids, &self.generator_versions)
                         && !self.oracle_ids.is_empty()
                 }
                 InteractionFuzzMode::ChaosSmoke | InteractionFuzzMode::ChaosDeep => {
                     !self.chaos_surface_ids.is_empty()
                         && !self.chaos_stream_generator_ids.is_empty()
-                        && generator_version_records_complete(
-                            &self.chaos_stream_generator_ids,
-                            &self.chaos_stream_generator_versions,
-                        )
+                        && generator_version_records_complete(&self.chaos_stream_generator_ids, &self.chaos_stream_generator_versions)
                         && !self.hard_failure_oracle_ids.is_empty()
                 }
-                InteractionFuzzMode::Replay
-                | InteractionFuzzMode::Shrink
-                | InteractionFuzzMode::NegativeValidation
-                | InteractionFuzzMode::ProfileDiff => true,
+                InteractionFuzzMode::Replay | InteractionFuzzMode::Shrink | InteractionFuzzMode::NegativeValidation | InteractionFuzzMode::ProfileDiff => true,
             }
     }
 }
 
-fn generator_version_records_complete(
-    generator_ids: &[String],
-    version_records: &[InteractionGeneratorVersionRecord],
-) -> bool {
+fn generator_version_records_complete(generator_ids: &[String], version_records: &[InteractionGeneratorVersionRecord]) -> bool {
     if generator_ids.len() != version_records.len() {
         return false;
     }
@@ -1729,9 +1496,7 @@ fn generator_version_records_complete(
     let expected_ids = generator_ids.iter().collect::<BTreeSet<_>>();
     let actual_ids = version_records
         .iter()
-        .filter(|record| {
-            !record.generator_id.trim().is_empty() && !record.version.trim().is_empty()
-        })
+        .filter(|record| !record.generator_id.trim().is_empty() && !record.version.trim().is_empty())
         .map(|record| &record.generator_id)
         .collect::<BTreeSet<_>>();
 
@@ -1741,12 +1506,12 @@ fn generator_version_records_complete(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionTimeoutPolicy {
     pub per_transaction_timeout_ms: u64,
-    pub run_timeout_ms: u64,
-    pub settle_iteration_budget: u32,
-    pub frame_progress_budget: u32,
-    pub no_progress_frame_budget: u32,
-    pub no_progress_settle_budget: u32,
-    pub monotonic_clock_seed: u64,
+    pub run_timeout_ms:             u64,
+    pub settle_iteration_budget:    u32,
+    pub frame_progress_budget:      u32,
+    pub no_progress_frame_budget:   u32,
+    pub no_progress_settle_budget:  u32,
+    pub monotonic_clock_seed:       u64,
 }
 
 impl InteractionTimeoutPolicy {
@@ -1762,54 +1527,52 @@ impl InteractionTimeoutPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionProgressMarker {
-    pub command_index: usize,
-    pub frame_index: u64,
-    pub layout_epoch: u64,
-    pub scene_epoch: u64,
-    pub dirty_state_hash: String,
+    pub command_index:           usize,
+    pub frame_index:             u64,
+    pub layout_epoch:            u64,
+    pub scene_epoch:             u64,
+    pub dirty_state_hash:        String,
     pub deferred_mutation_count: usize,
-    pub capture_owner_class: String,
-    pub focus_owner_class: String,
-    pub routed_target_class: String,
+    pub capture_owner_class:     String,
+    pub focus_owner_class:       String,
+    pub routed_target_class:     String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionVisualDiagnosticsPolicy {
-    pub capture_enabled: bool,
-    pub headless: bool,
+    pub capture_enabled:     bool,
+    pub headless:            bool,
     pub rendering_available: bool,
 }
 
 impl InteractionVisualDiagnosticsPolicy {
     pub fn is_complete(&self) -> bool {
-        (self.capture_enabled && !self.headless && self.rendering_available)
-            || self.headless
-            || !self.rendering_available
+        (self.capture_enabled && !self.headless && self.rendering_available) || self.headless || !self.rendering_available
     }
 
     pub fn status(&self) -> InteractionVisualDiagnosticsStatus {
         if self.capture_enabled && !self.headless && self.rendering_available {
             InteractionVisualDiagnosticsStatus {
-                unavailable: false,
-                reason: None,
+                unavailable:    false,
+                reason:         None,
                 profile_policy: "capture_enabled".to_string(),
             }
         } else if self.headless {
             InteractionVisualDiagnosticsStatus {
-                unavailable: true,
-                reason: Some("headless".to_string()),
+                unavailable:    true,
+                reason:         Some("headless".to_string()),
                 profile_policy: "headless".to_string(),
             }
         } else if !self.rendering_available {
             InteractionVisualDiagnosticsStatus {
-                unavailable: true,
-                reason: Some("rendering_unavailable".to_string()),
+                unavailable:    true,
+                reason:         Some("rendering_unavailable".to_string()),
                 profile_policy: "rendering_unavailable".to_string(),
             }
         } else {
             InteractionVisualDiagnosticsStatus {
-                unavailable: true,
-                reason: Some("visual_capture_disabled_without_declared_exception".to_string()),
+                unavailable:    true,
+                reason:         Some("visual_capture_disabled_without_declared_exception".to_string()),
                 profile_policy: "invalid_capture_disabled".to_string(),
             }
         }
@@ -1818,34 +1581,34 @@ impl InteractionVisualDiagnosticsPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionVisualDiagnosticsStatus {
-    pub unavailable: bool,
-    pub reason: Option<String>,
+    pub unavailable:    bool,
+    pub reason:         Option<String>,
     pub profile_policy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionVisualTraceArtifact {
     pub artifact_kind: String,
-    pub path: String,
-    pub detector_id: String,
+    pub path:          String,
+    pub detector_id:   String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionConstitutionBoundaryProfile {
-    pub input_fusion_owner: String,
-    pub event_routing_owner: String,
-    pub capture_owner: String,
-    pub focus_owner: String,
-    pub layout_owner: String,
-    pub scene_build_owner: String,
-    pub rendering_owner: String,
-    pub scroll_owner: String,
-    pub identity_owner: String,
-    pub probe_owner: String,
-    pub oracle_owner: String,
-    pub shrinking_owner: String,
-    pub replay_owner: String,
-    pub reporting_owner: String,
+    pub input_fusion_owner:       String,
+    pub event_routing_owner:      String,
+    pub capture_owner:            String,
+    pub focus_owner:              String,
+    pub layout_owner:             String,
+    pub scene_build_owner:        String,
+    pub rendering_owner:          String,
+    pub scroll_owner:             String,
+    pub identity_owner:           String,
+    pub probe_owner:              String,
+    pub oracle_owner:             String,
+    pub shrinking_owner:          String,
+    pub replay_owner:             String,
+    pub reporting_owner:          String,
     pub visual_diagnostics_owner: String,
 }
 
@@ -1871,7 +1634,7 @@ impl InteractionConstitutionBoundaryProfile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionConstitutionBoundaryCheckStatus {
-    pub passed: bool,
+    pub passed:        bool,
     pub failed_checks: Vec<String>,
 }
 
@@ -1893,8 +1656,7 @@ impl InteractionConstitutionBoundaryCheckStatus {
     }
 }
 
-pub const INTERACTION_CHAOS_NO_FAILURE_CLAIM: &str =
-    "No hard failures found across the declared chaos budget for this run.";
+pub const INTERACTION_CHAOS_NO_FAILURE_CLAIM: &str = "No hard failures found across the declared chaos budget for this run.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1915,9 +1677,7 @@ impl InteractionChaosPrimitiveFamily {
     pub fn from_command(command: &InteractionCommand) -> Self {
         match command {
             InteractionCommand::PointerMove { .. } => Self::PointerMove,
-            InteractionCommand::PointerDown { .. } | InteractionCommand::PointerUp { .. } => {
-                Self::PointerButton
-            }
+            InteractionCommand::PointerDown { .. } | InteractionCommand::PointerUp { .. } => Self::PointerButton,
             InteractionCommand::WheelPixels { .. } => Self::WheelPixels,
             InteractionCommand::WheelLines { .. } => Self::WheelLines,
             InteractionCommand::KeyDown { .. } | InteractionCommand::KeyUp { .. } => Self::Keyboard,
@@ -1999,7 +1759,7 @@ pub enum InteractionChaosHardFailureClass {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionChaosStreamPolicy {
-    pub direct_injection_submode: Option<String>,
+    pub direct_injection_submode:              Option<String>,
     pub preserve_intermediate_pointer_samples: bool,
     pub record_frame_and_reconcile_boundaries: bool,
 }
@@ -2012,141 +1772,141 @@ impl InteractionChaosStreamPolicy {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosSurface {
-    pub id: String,
-    pub description: String,
-    pub root_surface_kind: String,
-    pub construction_entrypoint: String,
-    pub build_identity: String,
-    pub window_size: (f32, f32),
-    pub scale_factor: f32,
-    pub theme: String,
-    pub clock_seed: u64,
-    pub initial_focus: Option<String>,
-    pub initial_scroll: Option<(f32, f32)>,
-    pub initial_selection: Option<String>,
-    pub initial_state_snapshot: InteractionStateSnapshot,
-    pub allowed_primitive_families: Vec<InteractionChaosPrimitiveFamily>,
-    pub enabled_hard_failure_oracles: Vec<String>,
-    pub disabled_domains: Vec<String>,
-    pub expected_unsupported_domains: Vec<String>,
-    pub settle_boundary: InteractionSettleBoundary,
-    pub command_budget: usize,
-    pub transaction_budget: usize,
-    pub coverage_window: usize,
-    pub timeout_policy: InteractionTimeoutPolicy,
-    pub corpus_policy: String,
-    pub visual_diagnostics_policy: InteractionVisualDiagnosticsPolicy,
+    pub id:                            String,
+    pub description:                   String,
+    pub root_surface_kind:             String,
+    pub construction_entrypoint:       String,
+    pub build_identity:                String,
+    pub window_size:                   (f32, f32),
+    pub scale_factor:                  f32,
+    pub theme:                         String,
+    pub clock_seed:                    u64,
+    pub initial_focus:                 Option<String>,
+    pub initial_scroll:                Option<(f32, f32)>,
+    pub initial_selection:             Option<String>,
+    pub initial_state_snapshot:        InteractionStateSnapshot,
+    pub allowed_primitive_families:    Vec<InteractionChaosPrimitiveFamily>,
+    pub enabled_hard_failure_oracles:  Vec<String>,
+    pub disabled_domains:              Vec<String>,
+    pub expected_unsupported_domains:  Vec<String>,
+    pub settle_boundary:               InteractionSettleBoundary,
+    pub command_budget:                usize,
+    pub transaction_budget:            usize,
+    pub coverage_window:               usize,
+    pub timeout_policy:                InteractionTimeoutPolicy,
+    pub corpus_policy:                 String,
+    pub visual_diagnostics_policy:     InteractionVisualDiagnosticsPolicy,
     pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
 }
 
 /// Corpus entry emitted by chaos mode when a command stream contributes new pressure coverage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosCorpusEntry {
-    pub corpus_entry_id: String,
-    pub schema: String,
-    pub fixture_id: String,
-    pub chaos_surface_id: String,
-    pub generator_id: String,
-    pub chaos_stream_generator_id: String,
-    pub generator_version: String,
+    pub corpus_entry_id:                String,
+    pub schema:                         String,
+    pub fixture_id:                     String,
+    pub chaos_surface_id:               String,
+    pub generator_id:                   String,
+    pub chaos_stream_generator_id:      String,
+    pub generator_version:              String,
     pub chaos_stream_generator_version: String,
-    pub seed: u64,
-    pub rng_algorithm: String,
-    pub rng_version: String,
-    pub primitive_stream_range: InteractionPrimitiveStreamRange,
-    pub shrunk_trace: Option<InteractionReplayArtifact>,
-    pub shrunk_primitive_trace: Vec<ReplayPrimitiveTraceStep>,
-    pub hard_failure_class: Option<InteractionChaosHardFailureClass>,
-    pub coverage_keys_gained: Vec<String>,
-    pub oracle_set_used: Vec<String>,
-    pub hard_failure_oracle_set_used: Vec<String>,
+    pub seed:                           u64,
+    pub rng_algorithm:                  String,
+    pub rng_version:                    String,
+    pub primitive_stream_range:         InteractionPrimitiveStreamRange,
+    pub shrunk_trace:                   Option<InteractionReplayArtifact>,
+    pub shrunk_primitive_trace:         Vec<ReplayPrimitiveTraceStep>,
+    pub hard_failure_class:             Option<InteractionChaosHardFailureClass>,
+    pub coverage_keys_gained:           Vec<String>,
+    pub oracle_set_used:                Vec<String>,
+    pub hard_failure_oracle_set_used:   Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosPressureCoverageSummary {
-    pub total_keys: usize,
-    pub frontier_saturated: bool,
-    pub pressure_keys: Vec<String>,
-    pub required_dimensions: Vec<String>,
-    pub exercised_dimensions: Vec<String>,
+    pub total_keys:                  usize,
+    pub frontier_saturated:          bool,
+    pub pressure_keys:               Vec<String>,
+    pub required_dimensions:         Vec<String>,
+    pub exercised_dimensions:        Vec<String>,
     pub missing_required_dimensions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosGeneratedCommandRecord {
-    pub primitive_step_index: usize,
-    pub command: ReplayInteractionCommand,
-    pub command_domain: String,
-    pub pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
-    pub pointer_motion_policy: Option<InteractionChaosPointerMotionPolicy>,
+    pub primitive_step_index:   usize,
+    pub command:                ReplayInteractionCommand,
+    pub command_domain:         String,
+    pub pressure_patterns:      Vec<InteractionChaosPointerPressurePattern>,
+    pub pointer_motion_policy:  Option<InteractionChaosPointerMotionPolicy>,
     pub pointer_sample_ordinal: Option<usize>,
-    pub frame_boundary: bool,
-    pub reconcile_boundary: bool,
+    pub frame_boundary:         bool,
+    pub reconcile_boundary:     bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosReport {
-    pub schema_version: u32,
-    pub schema: String,
-    pub run_id: String,
-    pub run_profile_id: String,
-    pub run_profile_hash: InteractionFuzzProfileHash,
-    pub chaos_mode: InteractionFuzzMode,
-    pub surface_set: Vec<String>,
-    pub seed_set: Vec<u64>,
-    pub rng_algorithm: String,
-    pub rng_version: String,
-    pub chaos_stream_generator_ids: Vec<String>,
-    pub chaos_stream_generator_versions: Vec<InteractionGeneratorVersionRecord>,
-    pub stream_policy: InteractionChaosStreamPolicy,
-    pub executed_command_budget: usize,
-    pub executed_transaction_budget: usize,
-    pub generated_command_records: Vec<InteractionChaosGeneratedCommandRecord>,
-    pub generated_primitive_commands: Vec<ReplayInteractionCommand>,
-    pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
-    pub primitive_family_set: Vec<InteractionChaosPrimitiveFamily>,
-    pub pointer_pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
-    pub pointer_motion_policies: Vec<InteractionChaosPointerMotionPolicy>,
-    pub hard_failure_oracle_set: Vec<String>,
-    pub coverage_summary: InteractionCoverageSummary,
-    pub pressure_coverage_summary: InteractionChaosPressureCoverageSummary,
-    pub corpus_deltas: Vec<InteractionChaosCorpusEntry>,
-    pub unsupported_domains: Vec<String>,
-    pub halt_reason: InteractionChaosHaltReason,
-    pub failure_count: usize,
-    pub confidence_packet_emitted: bool,
-    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
-    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub schema_version:                     u32,
+    pub schema:                             String,
+    pub run_id:                             String,
+    pub run_profile_id:                     String,
+    pub run_profile_hash:                   InteractionFuzzProfileHash,
+    pub chaos_mode:                         InteractionFuzzMode,
+    pub surface_set:                        Vec<String>,
+    pub seed_set:                           Vec<u64>,
+    pub rng_algorithm:                      String,
+    pub rng_version:                        String,
+    pub chaos_stream_generator_ids:         Vec<String>,
+    pub chaos_stream_generator_versions:    Vec<InteractionGeneratorVersionRecord>,
+    pub stream_policy:                      InteractionChaosStreamPolicy,
+    pub executed_command_budget:            usize,
+    pub executed_transaction_budget:        usize,
+    pub generated_command_records:          Vec<InteractionChaosGeneratedCommandRecord>,
+    pub generated_primitive_commands:       Vec<ReplayInteractionCommand>,
+    pub primitive_trace:                    Vec<ReplayPrimitiveTraceStep>,
+    pub primitive_family_set:               Vec<InteractionChaosPrimitiveFamily>,
+    pub pointer_pressure_patterns:          Vec<InteractionChaosPointerPressurePattern>,
+    pub pointer_motion_policies:            Vec<InteractionChaosPointerMotionPolicy>,
+    pub hard_failure_oracle_set:            Vec<String>,
+    pub coverage_summary:                   InteractionCoverageSummary,
+    pub pressure_coverage_summary:          InteractionChaosPressureCoverageSummary,
+    pub corpus_deltas:                      Vec<InteractionChaosCorpusEntry>,
+    pub unsupported_domains:                Vec<String>,
+    pub halt_reason:                        InteractionChaosHaltReason,
+    pub failure_count:                      usize,
+    pub confidence_packet_emitted:          bool,
+    pub visual_diagnostics_status:          InteractionVisualDiagnosticsStatus,
+    pub constitution_boundary_profile:      InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
-    pub no_failure_claim: String,
+    pub no_failure_claim:                   String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionPrimitiveStreamRange {
     pub start: usize,
-    pub end: usize,
+    pub end:   usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosFailureFields {
-    pub chaos_surface_id: String,
-    pub chaos_surface_state_id: String,
-    pub chaos_mode: InteractionFuzzMode,
-    pub chaos_stream_generator: String,
+    pub chaos_surface_id:               String,
+    pub chaos_surface_state_id:         String,
+    pub chaos_mode:                     InteractionFuzzMode,
+    pub chaos_stream_generator:         String,
     pub chaos_stream_generator_version: String,
-    pub chaos_stream_policy: InteractionChaosStreamPolicy,
-    pub rng_algorithm: String,
-    pub rng_version: String,
-    pub rng_seed: u64,
-    pub primitive_stream_range: InteractionPrimitiveStreamRange,
-    pub failing_command_index: usize,
-    pub failure_detector: InteractionChaosFailureDetector,
-    pub hard_failure_class: InteractionChaosHardFailureClass,
-    pub timeout_budget: InteractionTimeoutPolicy,
-    pub replay_determinism_status: String,
-    pub initial_state_snapshot: InteractionStateSnapshot,
-    pub final_state_snapshot: InteractionStateSnapshot,
-    pub unsupported_domains: Vec<String>,
+    pub chaos_stream_policy:            InteractionChaosStreamPolicy,
+    pub rng_algorithm:                  String,
+    pub rng_version:                    String,
+    pub rng_seed:                       u64,
+    pub primitive_stream_range:         InteractionPrimitiveStreamRange,
+    pub failing_command_index:          usize,
+    pub failure_detector:               InteractionChaosFailureDetector,
+    pub hard_failure_class:             InteractionChaosHardFailureClass,
+    pub timeout_budget:                 InteractionTimeoutPolicy,
+    pub replay_determinism_status:      String,
+    pub initial_state_snapshot:         InteractionStateSnapshot,
+    pub final_state_snapshot:           InteractionStateSnapshot,
+    pub unsupported_domains:            Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2201,19 +1961,14 @@ pub enum FiniteGeometrySink {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FiniteSinkGeometrySample {
-    pub sink: FiniteGeometrySink,
+    pub sink:       FiniteGeometrySink,
     pub field_path: String,
-    pub authority: String,
-    pub value: f32,
+    pub authority:  String,
+    pub value:      f32,
 }
 
 impl FiniteSinkGeometrySample {
-    pub fn new(
-        sink: FiniteGeometrySink,
-        field_path: impl Into<String>,
-        authority: impl Into<String>,
-        value: f32,
-    ) -> Self {
+    pub fn new(sink: FiniteGeometrySink, field_path: impl Into<String>, authority: impl Into<String>, value: f32) -> Self {
         Self {
             sink,
             field_path: field_path.into(),
@@ -2225,17 +1980,17 @@ impl FiniteSinkGeometrySample {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionOracleEvaluation {
-    pub oracle_id: String,
-    pub oracle_name: String,
-    pub status: InteractionOracleStatus,
-    pub failure_layer: Option<InteractionFailureLayer>,
-    pub failed_subject: Option<String>,
+    pub oracle_id:          String,
+    pub oracle_name:        String,
+    pub status:             InteractionOracleStatus,
+    pub failure_layer:      Option<InteractionFailureLayer>,
+    pub failed_subject:     Option<String>,
     pub failed_requirement: Option<String>,
-    pub failed_sink: Option<FiniteGeometrySink>,
-    pub failed_field_path: Option<String>,
-    pub failed_authority: Option<String>,
-    pub failed_value: Option<String>,
-    pub derived_values: BTreeMap<String, String>,
+    pub failed_sink:        Option<FiniteGeometrySink>,
+    pub failed_field_path:  Option<String>,
+    pub failed_authority:   Option<String>,
+    pub failed_value:       Option<String>,
+    pub derived_values:     BTreeMap<String, String>,
 }
 
 impl InteractionOracleEvaluation {
@@ -2269,18 +2024,9 @@ where
 
     if let Some(sample) = first_failure {
         let failed_value = finite_oracle_value_token(sample.value);
-        derived_values.insert(
-            "first_failure_sink".to_string(),
-            format!("{:?}", sample.sink),
-        );
-        derived_values.insert(
-            "first_failure_field_path".to_string(),
-            sample.field_path.clone(),
-        );
-        derived_values.insert(
-            "first_failure_authority".to_string(),
-            sample.authority.clone(),
-        );
+        derived_values.insert("first_failure_sink".to_string(), format!("{:?}", sample.sink));
+        derived_values.insert("first_failure_field_path".to_string(), sample.field_path.clone());
+        derived_values.insert("first_failure_authority".to_string(), sample.authority.clone());
         derived_values.insert("first_failure_value".to_string(), failed_value.clone());
 
         InteractionOracleEvaluation {
@@ -2315,14 +2061,14 @@ where
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureOwnerSnapshot {
-    pub capture_exists: bool,
-    pub owner_id: Option<String>,
-    pub owner_exists: bool,
+    pub capture_exists:               bool,
+    pub owner_id:                     Option<String>,
+    pub owner_exists:                 bool,
     pub in_active_interaction_domain: bool,
-    pub capture_eligible: bool,
-    pub release_or_cancel_required: bool,
-    pub release_or_cancel_observed: bool,
-    pub authority: String,
+    pub capture_eligible:             bool,
+    pub release_or_cancel_required:   bool,
+    pub release_or_cancel_observed:   bool,
+    pub authority:                    String,
 }
 
 impl CaptureOwnerSnapshot {
@@ -2349,38 +2095,15 @@ impl CaptureOwnerSnapshot {
     }
 }
 
-pub fn evaluate_capture_owner_validity(
-    snapshot: CaptureOwnerSnapshot,
-) -> InteractionOracleEvaluation {
+pub fn evaluate_capture_owner_validity(snapshot: CaptureOwnerSnapshot) -> InteractionOracleEvaluation {
     let mut derived_values = BTreeMap::new();
-    derived_values.insert(
-        "capture_exists".to_string(),
-        snapshot.capture_exists.to_string(),
-    );
-    derived_values.insert(
-        "owner_id".to_string(),
-        snapshot.owner_id.clone().unwrap_or_default(),
-    );
-    derived_values.insert(
-        "owner_exists".to_string(),
-        snapshot.owner_exists.to_string(),
-    );
-    derived_values.insert(
-        "in_active_interaction_domain".to_string(),
-        snapshot.in_active_interaction_domain.to_string(),
-    );
-    derived_values.insert(
-        "capture_eligible".to_string(),
-        snapshot.capture_eligible.to_string(),
-    );
-    derived_values.insert(
-        "release_or_cancel_required".to_string(),
-        snapshot.release_or_cancel_required.to_string(),
-    );
-    derived_values.insert(
-        "release_or_cancel_observed".to_string(),
-        snapshot.release_or_cancel_observed.to_string(),
-    );
+    derived_values.insert("capture_exists".to_string(), snapshot.capture_exists.to_string());
+    derived_values.insert("owner_id".to_string(), snapshot.owner_id.clone().unwrap_or_default());
+    derived_values.insert("owner_exists".to_string(), snapshot.owner_exists.to_string());
+    derived_values.insert("in_active_interaction_domain".to_string(), snapshot.in_active_interaction_domain.to_string());
+    derived_values.insert("capture_eligible".to_string(), snapshot.capture_eligible.to_string());
+    derived_values.insert("release_or_cancel_required".to_string(), snapshot.release_or_cancel_required.to_string());
+    derived_values.insert("release_or_cancel_observed".to_string(), snapshot.release_or_cancel_observed.to_string());
     derived_values.insert("authority".to_string(), snapshot.authority.clone());
 
     let failure_requirement = if !snapshot.capture_exists {
@@ -2432,11 +2155,11 @@ pub fn evaluate_capture_owner_validity(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutSettledSnapshot {
-    pub settle_boundary: InteractionSettleBoundary,
-    pub layout_dirty: bool,
-    pub dirty_reasons: Vec<String>,
+    pub settle_boundary:                        InteractionSettleBoundary,
+    pub layout_dirty:                           bool,
+    pub dirty_reasons:                          Vec<String>,
     pub continuous_layout_invalidation_allowed: bool,
-    pub authority: String,
+    pub authority:                              String,
 }
 
 impl LayoutSettledSnapshot {
@@ -2463,19 +2186,10 @@ pub fn evaluate_layout_settled(snapshot: LayoutSettledSnapshot) -> InteractionOr
     dirty_reasons.dedup();
 
     let mut derived_values = BTreeMap::new();
-    derived_values.insert(
-        "settle_boundary".to_string(),
-        format!("{:?}", snapshot.settle_boundary),
-    );
-    derived_values.insert(
-        "layout_dirty".to_string(),
-        snapshot.layout_dirty.to_string(),
-    );
+    derived_values.insert("settle_boundary".to_string(), format!("{:?}", snapshot.settle_boundary));
+    derived_values.insert("layout_dirty".to_string(), snapshot.layout_dirty.to_string());
     derived_values.insert("dirty_reasons".to_string(), dirty_reasons.join(","));
-    derived_values.insert(
-        "continuous_layout_invalidation_allowed".to_string(),
-        snapshot.continuous_layout_invalidation_allowed.to_string(),
-    );
+    derived_values.insert("continuous_layout_invalidation_allowed".to_string(), snapshot.continuous_layout_invalidation_allowed.to_string());
     derived_values.insert("authority".to_string(), snapshot.authority.clone());
 
     if snapshot.layout_dirty && !snapshot.continuous_layout_invalidation_allowed {
@@ -2511,24 +2225,19 @@ pub fn evaluate_layout_settled(snapshot: LayoutSettledSnapshot) -> InteractionOr
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IncidentalNavigationSnapshot {
-    pub active_intent_index: usize,
-    pub primitive_step_index: usize,
-    pub active_intent_command: Option<ReplayInteractionIntentCommand>,
-    pub intended_target: InteractionTargetSnapshot,
-    pub incidental_target: InteractionTargetSnapshot,
-    pub path_policy: Option<PointerPathPolicy>,
-    pub side_effects_suppressed: bool,
+    pub active_intent_index:          usize,
+    pub primitive_step_index:         usize,
+    pub active_intent_command:        Option<ReplayInteractionIntentCommand>,
+    pub intended_target:              InteractionTargetSnapshot,
+    pub incidental_target:            InteractionTargetSnapshot,
+    pub path_policy:                  Option<PointerPathPolicy>,
+    pub side_effects_suppressed:      bool,
     pub universal_oracle_evaluations: Vec<InteractionOracleEvaluation>,
-    pub authority: String,
+    pub authority:                    String,
 }
 
-pub fn evaluate_incidental_navigation_integrity(
-    snapshot: IncidentalNavigationSnapshot,
-) -> InteractionOracleEvaluation {
-    let failed_universal_oracle = snapshot
-        .universal_oracle_evaluations
-        .iter()
-        .find(|evaluation| !evaluation.passed());
+pub fn evaluate_incidental_navigation_integrity(snapshot: IncidentalNavigationSnapshot) -> InteractionOracleEvaluation {
+    let failed_universal_oracle = snapshot.universal_oracle_evaluations.iter().find(|evaluation| !evaluation.passed());
     let failed_requirement = if snapshot.side_effects_suppressed {
         Some("incidental_side_effects_not_suppressed")
     } else if failed_universal_oracle.is_some() {
@@ -2537,32 +2246,18 @@ pub fn evaluate_incidental_navigation_integrity(
         None
     };
 
-    let failed_oracle_id = failed_universal_oracle
-        .map(|evaluation| evaluation.oracle_id.clone())
-        .unwrap_or_default();
-    let failed_oracle_name = failed_universal_oracle
-        .map(|evaluation| evaluation.oracle_name.clone())
-        .unwrap_or_default();
+    let failed_oracle_id = failed_universal_oracle.map(|evaluation| evaluation.oracle_id.clone()).unwrap_or_default();
+    let failed_oracle_name = failed_universal_oracle.map(|evaluation| evaluation.oracle_name.clone()).unwrap_or_default();
     let failed_value = if snapshot.side_effects_suppressed {
         Some("side_effects_suppressed".to_string())
     } else {
         failed_universal_oracle.map(|evaluation| evaluation.oracle_id.clone())
     };
 
-    let universal_oracle_failure_count = snapshot
-        .universal_oracle_evaluations
-        .iter()
-        .filter(|evaluation| !evaluation.passed())
-        .count();
+    let universal_oracle_failure_count = snapshot.universal_oracle_evaluations.iter().filter(|evaluation| !evaluation.passed()).count();
     let mut derived_values = BTreeMap::new();
-    derived_values.insert(
-        "active_intent_index".to_string(),
-        snapshot.active_intent_index.to_string(),
-    );
-    derived_values.insert(
-        "primitive_step_index".to_string(),
-        snapshot.primitive_step_index.to_string(),
-    );
+    derived_values.insert("active_intent_index".to_string(), snapshot.active_intent_index.to_string());
+    derived_values.insert("primitive_step_index".to_string(), snapshot.primitive_step_index.to_string());
     derived_values.insert(
         "active_intent_command_class".to_string(),
         snapshot
@@ -2572,14 +2267,8 @@ pub fn evaluate_incidental_navigation_integrity(
             .unwrap_or("none")
             .to_string(),
     );
-    derived_values.insert(
-        "intended_target".to_string(),
-        target_snapshot_label(&snapshot.intended_target),
-    );
-    derived_values.insert(
-        "incidental_target".to_string(),
-        target_snapshot_label(&snapshot.incidental_target),
-    );
+    derived_values.insert("intended_target".to_string(), target_snapshot_label(&snapshot.intended_target));
+    derived_values.insert("incidental_target".to_string(), target_snapshot_label(&snapshot.incidental_target));
     derived_values.insert(
         "path_policy".to_string(),
         snapshot
@@ -2588,23 +2277,11 @@ pub fn evaluate_incidental_navigation_integrity(
             .map(|policy| format!("{:?}", policy))
             .unwrap_or_else(|| "none".to_string()),
     );
-    derived_values.insert(
-        "side_effects_suppressed".to_string(),
-        snapshot.side_effects_suppressed.to_string(),
-    );
-    derived_values.insert(
-        "universal_oracle_count".to_string(),
-        snapshot.universal_oracle_evaluations.len().to_string(),
-    );
-    derived_values.insert(
-        "universal_oracle_failure_count".to_string(),
-        universal_oracle_failure_count.to_string(),
-    );
+    derived_values.insert("side_effects_suppressed".to_string(), snapshot.side_effects_suppressed.to_string());
+    derived_values.insert("universal_oracle_count".to_string(), snapshot.universal_oracle_evaluations.len().to_string());
+    derived_values.insert("universal_oracle_failure_count".to_string(), universal_oracle_failure_count.to_string());
     derived_values.insert("failed_universal_oracle_id".to_string(), failed_oracle_id);
-    derived_values.insert(
-        "failed_universal_oracle_name".to_string(),
-        failed_oracle_name,
-    );
+    derived_values.insert("failed_universal_oracle_name".to_string(), failed_oracle_name);
     derived_values.insert("authority".to_string(), snapshot.authority.clone());
 
     if let Some(requirement) = failed_requirement {
@@ -2639,11 +2316,7 @@ pub fn evaluate_incidental_navigation_integrity(
 }
 
 fn target_snapshot_label(target: &InteractionTargetSnapshot) -> String {
-    target
-        .target_id
-        .as_ref()
-        .cloned()
-        .unwrap_or_else(|| target.target_kind.clone())
+    target.target_id.as_ref().cloned().unwrap_or_else(|| target.target_kind.clone())
 }
 
 fn replay_intent_command_class_token(command: &ReplayInteractionIntentCommand) -> &'static str {
@@ -2688,26 +2361,26 @@ fn finite_oracle_value_token(value: f32) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionTargetSnapshot {
-    pub target_id: Option<String>,
-    pub target_kind: String,
+    pub target_id:    Option<String>,
+    pub target_kind:  String,
     pub target_class: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionStateSnapshot {
     pub state_id: String,
-    pub fields: BTreeMap<String, String>,
+    pub fields:   BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionProbeSnapshotArtifact {
-    pub source_layer: String,
-    pub source_owner: String,
-    pub layout_epoch: u64,
-    pub frame_number: u64,
+    pub source_layer:    String,
+    pub source_owner:    String,
+    pub layout_epoch:    u64,
+    pub frame_number:    u64,
     pub settle_boundary: InteractionSettleBoundary,
     pub snapshot_reason: String,
-    pub payload: serde_json::Value,
+    pub payload:         serde_json::Value,
 }
 
 impl InteractionProbeSnapshotArtifact {
@@ -2734,50 +2407,50 @@ impl InteractionProbeSnapshotArtifact {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionFailurePacket {
-    pub schema_version: u32,
-    pub schema: String,
-    pub failure_id: String,
-    pub run_profile_id: String,
-    pub run_profile_hash: InteractionFuzzProfileHash,
-    pub invariant_id: String,
-    pub invariant_name: String,
-    pub severity: InteractionFailureSeverity,
-    pub fixture_id: String,
-    pub root_seed: u64,
-    pub shrink_seed: Option<u64>,
-    pub replay_command: String,
-    pub injection_path: InteractionInjectionPath,
-    pub settle_boundary: InteractionSettleBoundary,
-    pub failing_intent_index: Option<usize>,
-    pub failing_transaction_index: Option<usize>,
-    pub failing_primitive_step_index: Option<usize>,
-    pub active_intent_command: Option<ReplayInteractionIntentCommand>,
-    pub command_that_failed: Option<ReplayInteractionCommand>,
-    pub intended_target: Option<InteractionTargetSnapshot>,
-    pub resolved_target: Option<InteractionTargetSnapshot>,
-    pub incidental_target: Option<InteractionTargetSnapshot>,
-    pub path_policy: Option<PointerPathPolicy>,
-    pub intent_trace: Vec<ReplayIntentTraceStep>,
-    pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
-    pub shrunk_trace: InteractionReplayArtifact,
-    pub unshrunk_trace_reference: Option<String>,
-    pub pre_state: InteractionStateSnapshot,
-    pub post_state: InteractionStateSnapshot,
-    pub expected_state: InteractionStateSnapshot,
-    pub observed_state: InteractionStateSnapshot,
-    pub probe_snapshots: Vec<InteractionProbeSnapshotArtifact>,
-    pub layer_classification: InteractionFailureLayer,
-    pub ownership_chain: Vec<String>,
-    pub coverage_key: Option<CoverageKey>,
-    pub timeout_policy: InteractionTimeoutPolicy,
-    pub progress_marker_history: Vec<InteractionProgressMarker>,
-    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
-    pub visual_trace_artifacts: Vec<InteractionVisualTraceArtifact>,
-    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub schema_version:                     u32,
+    pub schema:                             String,
+    pub failure_id:                         String,
+    pub run_profile_id:                     String,
+    pub run_profile_hash:                   InteractionFuzzProfileHash,
+    pub invariant_id:                       String,
+    pub invariant_name:                     String,
+    pub severity:                           InteractionFailureSeverity,
+    pub fixture_id:                         String,
+    pub root_seed:                          u64,
+    pub shrink_seed:                        Option<u64>,
+    pub replay_command:                     String,
+    pub injection_path:                     InteractionInjectionPath,
+    pub settle_boundary:                    InteractionSettleBoundary,
+    pub failing_intent_index:               Option<usize>,
+    pub failing_transaction_index:          Option<usize>,
+    pub failing_primitive_step_index:       Option<usize>,
+    pub active_intent_command:              Option<ReplayInteractionIntentCommand>,
+    pub command_that_failed:                Option<ReplayInteractionCommand>,
+    pub intended_target:                    Option<InteractionTargetSnapshot>,
+    pub resolved_target:                    Option<InteractionTargetSnapshot>,
+    pub incidental_target:                  Option<InteractionTargetSnapshot>,
+    pub path_policy:                        Option<PointerPathPolicy>,
+    pub intent_trace:                       Vec<ReplayIntentTraceStep>,
+    pub primitive_trace:                    Vec<ReplayPrimitiveTraceStep>,
+    pub shrunk_trace:                       InteractionReplayArtifact,
+    pub unshrunk_trace_reference:           Option<String>,
+    pub pre_state:                          InteractionStateSnapshot,
+    pub post_state:                         InteractionStateSnapshot,
+    pub expected_state:                     InteractionStateSnapshot,
+    pub observed_state:                     InteractionStateSnapshot,
+    pub probe_snapshots:                    Vec<InteractionProbeSnapshotArtifact>,
+    pub layer_classification:               InteractionFailureLayer,
+    pub ownership_chain:                    Vec<String>,
+    pub coverage_key:                       Option<CoverageKey>,
+    pub timeout_policy:                     InteractionTimeoutPolicy,
+    pub progress_marker_history:            Vec<InteractionProgressMarker>,
+    pub visual_diagnostics_status:          InteractionVisualDiagnosticsStatus,
+    pub visual_trace_artifacts:             Vec<InteractionVisualTraceArtifact>,
+    pub constitution_boundary_profile:      InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
-    pub chaos_failure_fields: Option<InteractionChaosFailureFields>,
-    pub related_specs: Vec<String>,
-    pub promotion_target: Option<String>,
+    pub chaos_failure_fields:               Option<InteractionChaosFailureFields>,
+    pub related_specs:                      Vec<String>,
+    pub promotion_target:                   Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2787,20 +2460,20 @@ pub struct InteractionElapsedTime {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionCoverageSummary {
-    pub total_keys: usize,
-    pub exercised_keys: Vec<CoverageKey>,
-    pub path_policy_classes: Vec<PointerPathPolicyClass>,
-    pub keyboard_navigation_policies: Vec<KeyboardNavigationPolicy>,
-    pub path_sample_count_classes: Vec<PointerPathSampleCountClass>,
-    pub path_segments: Vec<PointerPathSegment>,
-    pub frame_policies: Vec<PointerFramePolicy>,
-    pub coalesced_move_classes: Vec<PointerMoveExposureClass>,
-    pub crossed_hover_target_classes: Vec<String>,
-    pub crossed_separator_classes: Vec<String>,
-    pub capture_transition_classes: Vec<PointerCaptureTransitionClass>,
+    pub total_keys:                      usize,
+    pub exercised_keys:                  Vec<CoverageKey>,
+    pub path_policy_classes:             Vec<PointerPathPolicyClass>,
+    pub keyboard_navigation_policies:    Vec<KeyboardNavigationPolicy>,
+    pub path_sample_count_classes:       Vec<PointerPathSampleCountClass>,
+    pub path_segments:                   Vec<PointerPathSegment>,
+    pub frame_policies:                  Vec<PointerFramePolicy>,
+    pub coalesced_move_classes:          Vec<PointerMoveExposureClass>,
+    pub crossed_hover_target_classes:    Vec<String>,
+    pub crossed_separator_classes:       Vec<String>,
+    pub capture_transition_classes:      Vec<PointerCaptureTransitionClass>,
     pub incidental_route_target_classes: Vec<String>,
-    pub endpoint_teleportation_modes: Vec<EndpointTeleportationMode>,
-    pub incidental_target_classes: Vec<String>,
+    pub endpoint_teleportation_modes:    Vec<EndpointTeleportationMode>,
+    pub incidental_target_classes:       Vec<String>,
 }
 
 impl InteractionCoverageSummary {
@@ -2863,10 +2536,7 @@ impl InteractionCoverageSummary {
             }
         }
 
-        let mut incidental_target_classes: Vec<String> = incidental_target_classes
-            .into_iter()
-            .map(Into::into)
-            .collect();
+        let mut incidental_target_classes: Vec<String> = incidental_target_classes.into_iter().map(Into::into).collect();
         incidental_target_classes.sort();
         incidental_target_classes.dedup();
 
@@ -2892,37 +2562,37 @@ impl InteractionCoverageSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrimitiveStepMetrics {
     pub primitive_step_index: usize,
-    pub command_class: PrimitiveCommandClass,
-    pub emitted_event_count: usize,
+    pub command_class:        PrimitiveCommandClass,
+    pub emitted_event_count:  usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentStepMetrics {
-    pub intent_index: usize,
-    pub command_class: IntentCommandClass,
-    pub primitive_step_count: usize,
-    pub path_policy_class: Option<PointerPathPolicyClass>,
+    pub intent_index:               usize,
+    pub command_class:              IntentCommandClass,
+    pub primitive_step_count:       usize,
+    pub path_policy_class:          Option<PointerPathPolicyClass>,
     pub keyboard_navigation_policy: Option<KeyboardNavigationPolicy>,
-    pub pointer_sample_count: usize,
-    pub frame_boundary_count: usize,
-    pub threshold_crossing_count: usize,
-    pub endpoint_teleportation: bool,
+    pub pointer_sample_count:       usize,
+    pub frame_boundary_count:       usize,
+    pub threshold_crossing_count:   usize,
+    pub endpoint_teleportation:     bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionTraceMetrics {
-    pub primitive_step_count: usize,
-    pub intent_count: usize,
-    pub fused_event_count: usize,
-    pub max_emitted_events_per_primitive: usize,
-    pub coverage_key_count: usize,
-    pub pointer_sample_count: usize,
-    pub frame_boundary_count: usize,
-    pub threshold_crossing_count: usize,
+    pub primitive_step_count:                usize,
+    pub intent_count:                        usize,
+    pub fused_event_count:                   usize,
+    pub max_emitted_events_per_primitive:    usize,
+    pub coverage_key_count:                  usize,
+    pub pointer_sample_count:                usize,
+    pub frame_boundary_count:                usize,
+    pub threshold_crossing_count:            usize,
     pub endpoint_teleportation_intent_count: usize,
-    pub sampled_path_intent_count: usize,
-    pub primitive_steps: Vec<PrimitiveStepMetrics>,
-    pub intent_steps: Vec<IntentStepMetrics>,
+    pub sampled_path_intent_count:           usize,
+    pub primitive_steps:                     Vec<PrimitiveStepMetrics>,
+    pub intent_steps:                        Vec<IntentStepMetrics>,
 }
 
 impl InteractionTraceMetrics {
@@ -2932,43 +2602,20 @@ impl InteractionTraceMetrics {
             .iter()
             .map(|step| PrimitiveStepMetrics {
                 primitive_step_index: step.primitive_step_index,
-                command_class: PrimitiveCommandClass::from(&step.command),
-                emitted_event_count: step.fused_events.len(),
+                command_class:        PrimitiveCommandClass::from(&step.command),
+                emitted_event_count:  step.fused_events.len(),
             })
             .collect();
 
-        let fused_event_count = primitive_steps
-            .iter()
-            .map(|step| step.emitted_event_count)
-            .sum();
-        let max_emitted_events_per_primitive = primitive_steps
-            .iter()
-            .map(|step| step.emitted_event_count)
-            .max()
-            .unwrap_or(0);
+        let fused_event_count = primitive_steps.iter().map(|step| step.emitted_event_count).sum();
+        let max_emitted_events_per_primitive = primitive_steps.iter().map(|step| step.emitted_event_count).max().unwrap_or(0);
 
-        let intent_steps: Vec<IntentStepMetrics> = driver
-            .intent_trace()
-            .iter()
-            .map(IntentStepMetrics::from)
-            .collect();
+        let intent_steps: Vec<IntentStepMetrics> = driver.intent_trace().iter().map(IntentStepMetrics::from).collect();
 
-        let pointer_sample_count = intent_steps
-            .iter()
-            .map(|step| step.pointer_sample_count)
-            .sum();
-        let frame_boundary_count = intent_steps
-            .iter()
-            .map(|step| step.frame_boundary_count)
-            .sum();
-        let threshold_crossing_count = intent_steps
-            .iter()
-            .map(|step| step.threshold_crossing_count)
-            .sum();
-        let endpoint_teleportation_intent_count = intent_steps
-            .iter()
-            .filter(|step| step.endpoint_teleportation)
-            .count();
+        let pointer_sample_count = intent_steps.iter().map(|step| step.pointer_sample_count).sum();
+        let frame_boundary_count = intent_steps.iter().map(|step| step.frame_boundary_count).sum();
+        let threshold_crossing_count = intent_steps.iter().map(|step| step.threshold_crossing_count).sum();
+        let endpoint_teleportation_intent_count = intent_steps.iter().filter(|step| step.endpoint_teleportation).count();
         let sampled_path_intent_count = intent_steps
             .iter()
             .filter(|step| !step.endpoint_teleportation && step.path_policy_class.is_some())
@@ -3001,25 +2648,15 @@ impl From<&IntentTraceStep> for IntentStepMetrics {
         let frame_boundary_count = value
             .expansion_steps
             .iter()
-            .filter(|step| {
-                matches!(
-                    step.command,
-                    InteractionCommand::Frame { .. } | InteractionCommand::Reconcile
-                )
-            })
+            .filter(|step| matches!(step.command, InteractionCommand::Frame { .. } | InteractionCommand::Reconcile))
             .count();
         let threshold_crossing_count = value
             .expansion_steps
             .iter()
             .filter(|step| step.segment == PointerPathSegment::ThresholdCrossing)
             .count();
-        let endpoint_teleportation = pointer_sample_count <= 1
-            && matches!(value.path_policy, Some(PointerPathPolicy::Instant));
-        let keyboard_navigation_policy = if let InteractionIntentCommand::KeyboardNavigation {
-            navigation_policy,
-            ..
-        } = &value.intent_command
-        {
+        let endpoint_teleportation = pointer_sample_count <= 1 && matches!(value.path_policy, Some(PointerPathPolicy::Instant));
+        let keyboard_navigation_policy = if let InteractionIntentCommand::KeyboardNavigation { navigation_policy, .. } = &value.intent_command {
             Some(*navigation_policy)
         } else {
             None
@@ -3041,139 +2678,139 @@ impl From<&IntentTraceStep> for IntentStepMetrics {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionSaturationSummary {
-    pub frontier_keys_seen: usize,
+    pub frontier_keys_seen:     usize,
     pub frontier_keys_required: usize,
-    pub frontier_saturated: bool,
+    pub frontier_saturated:     bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionConfidencePacket {
-    pub schema_version: u32,
-    pub schema: String,
-    pub run_id: String,
-    pub run_profile_id: String,
-    pub run_profile_hash: InteractionFuzzProfileHash,
-    pub halcyon_version: String,
-    pub git_revision: String,
-    pub fixture_set: Vec<String>,
-    pub generator_set: Vec<String>,
-    pub oracle_set: Vec<String>,
-    pub seed_set: Vec<u64>,
-    pub injection_path: InteractionInjectionPath,
-    pub settle_boundary: InteractionSettleBoundary,
-    pub transaction_count: usize,
-    pub coverage_summary: InteractionCoverageSummary,
-    pub saturation_summary: InteractionSaturationSummary,
-    pub elapsed_time: InteractionElapsedTime,
-    pub failure_count: usize,
-    pub skipped_oracles: Vec<String>,
-    pub disabled_generators: Vec<String>,
-    pub out_of_scope_domains: Vec<String>,
-    pub timeout_policy: InteractionTimeoutPolicy,
-    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
-    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub schema_version:                     u32,
+    pub schema:                             String,
+    pub run_id:                             String,
+    pub run_profile_id:                     String,
+    pub run_profile_hash:                   InteractionFuzzProfileHash,
+    pub halcyon_version:                    String,
+    pub git_revision:                       String,
+    pub fixture_set:                        Vec<String>,
+    pub generator_set:                      Vec<String>,
+    pub oracle_set:                         Vec<String>,
+    pub seed_set:                           Vec<u64>,
+    pub injection_path:                     InteractionInjectionPath,
+    pub settle_boundary:                    InteractionSettleBoundary,
+    pub transaction_count:                  usize,
+    pub coverage_summary:                   InteractionCoverageSummary,
+    pub saturation_summary:                 InteractionSaturationSummary,
+    pub elapsed_time:                       InteractionElapsedTime,
+    pub failure_count:                      usize,
+    pub skipped_oracles:                    Vec<String>,
+    pub disabled_generators:                Vec<String>,
+    pub out_of_scope_domains:               Vec<String>,
+    pub timeout_policy:                     InteractionTimeoutPolicy,
+    pub visual_diagnostics_status:          InteractionVisualDiagnosticsStatus,
+    pub constitution_boundary_profile:      InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
-    pub positive_claim: String,
+    pub positive_claim:                     String,
 }
 
 impl InteractionConfidencePacket {
     pub fn from_input(input: InteractionConfidencePacketInput) -> Self {
         Self {
-            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
-            run_id: input.run_id,
-            run_profile_id: input.run_profile_id,
-            run_profile_hash: input.run_profile_hash,
-            halcyon_version: input.halcyon_version,
-            git_revision: input.git_revision,
-            fixture_set: input.fixture_set,
-            generator_set: input.generator_set,
-            oracle_set: input.oracle_set,
-            seed_set: input.seed_set,
-            injection_path: input.injection_path,
-            settle_boundary: input.settle_boundary,
-            transaction_count: input.transaction_count,
-            coverage_summary: input.coverage_summary,
-            saturation_summary: input.saturation_summary,
-            elapsed_time: input.elapsed_time,
-            failure_count: input.failure_count,
-            skipped_oracles: input.skipped_oracles,
-            disabled_generators: input.disabled_generators,
-            out_of_scope_domains: input.out_of_scope_domains,
-            timeout_policy: input.timeout_policy,
-            visual_diagnostics_status: input.visual_diagnostics_status,
-            constitution_boundary_profile: input.constitution_boundary_profile,
+            schema_version:                     INTERACTION_REPLAY_SCHEMA_VERSION,
+            run_id:                             input.run_id,
+            run_profile_id:                     input.run_profile_id,
+            run_profile_hash:                   input.run_profile_hash,
+            halcyon_version:                    input.halcyon_version,
+            git_revision:                       input.git_revision,
+            fixture_set:                        input.fixture_set,
+            generator_set:                      input.generator_set,
+            oracle_set:                         input.oracle_set,
+            seed_set:                           input.seed_set,
+            injection_path:                     input.injection_path,
+            settle_boundary:                    input.settle_boundary,
+            transaction_count:                  input.transaction_count,
+            coverage_summary:                   input.coverage_summary,
+            saturation_summary:                 input.saturation_summary,
+            elapsed_time:                       input.elapsed_time,
+            failure_count:                      input.failure_count,
+            skipped_oracles:                    input.skipped_oracles,
+            disabled_generators:                input.disabled_generators,
+            out_of_scope_domains:               input.out_of_scope_domains,
+            timeout_policy:                     input.timeout_policy,
+            visual_diagnostics_status:          input.visual_diagnostics_status,
+            constitution_boundary_profile:      input.constitution_boundary_profile,
             constitution_boundary_check_status: input.constitution_boundary_check_status,
-            positive_claim: INTERACTION_CONFIDENCE_POSITIVE_CLAIM.to_string(),
-            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
+            positive_claim:                     INTERACTION_CONFIDENCE_POSITIVE_CLAIM.to_string(),
+            schema:                             INTERACTION_FUZZ_SCHEMA.to_string(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionConfidencePacketInput {
-    pub run_id: String,
-    pub run_profile_id: String,
-    pub run_profile_hash: InteractionFuzzProfileHash,
-    pub halcyon_version: String,
-    pub git_revision: String,
-    pub fixture_set: Vec<String>,
-    pub generator_set: Vec<String>,
-    pub oracle_set: Vec<String>,
-    pub seed_set: Vec<u64>,
-    pub injection_path: InteractionInjectionPath,
-    pub settle_boundary: InteractionSettleBoundary,
-    pub transaction_count: usize,
-    pub coverage_summary: InteractionCoverageSummary,
-    pub saturation_summary: InteractionSaturationSummary,
-    pub elapsed_time: InteractionElapsedTime,
-    pub failure_count: usize,
-    pub skipped_oracles: Vec<String>,
-    pub disabled_generators: Vec<String>,
-    pub out_of_scope_domains: Vec<String>,
-    pub timeout_policy: InteractionTimeoutPolicy,
-    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
-    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub run_id:                             String,
+    pub run_profile_id:                     String,
+    pub run_profile_hash:                   InteractionFuzzProfileHash,
+    pub halcyon_version:                    String,
+    pub git_revision:                       String,
+    pub fixture_set:                        Vec<String>,
+    pub generator_set:                      Vec<String>,
+    pub oracle_set:                         Vec<String>,
+    pub seed_set:                           Vec<u64>,
+    pub injection_path:                     InteractionInjectionPath,
+    pub settle_boundary:                    InteractionSettleBoundary,
+    pub transaction_count:                  usize,
+    pub coverage_summary:                   InteractionCoverageSummary,
+    pub saturation_summary:                 InteractionSaturationSummary,
+    pub elapsed_time:                       InteractionElapsedTime,
+    pub failure_count:                      usize,
+    pub skipped_oracles:                    Vec<String>,
+    pub disabled_generators:                Vec<String>,
+    pub out_of_scope_domains:               Vec<String>,
+    pub timeout_policy:                     InteractionTimeoutPolicy,
+    pub visual_diagnostics_status:          InteractionVisualDiagnosticsStatus,
+    pub constitution_boundary_profile:      InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
 }
 
 #[derive(Debug, Clone)]
 pub struct PrimitiveTraceStep {
     pub primitive_step_index: usize,
-    pub command: InteractionCommand,
-    pub fused_events: Vec<FusedInputEvent>,
+    pub command:              InteractionCommand,
+    pub fused_events:         Vec<FusedInputEvent>,
 }
 
 #[derive(Debug, Clone)]
 pub struct IntentExpansionStep {
     pub primitive_offset: usize,
-    pub command: InteractionCommand,
-    pub segment: PointerPathSegment,
-    pub frame_policy: PointerFramePolicy,
+    pub command:          InteractionCommand,
+    pub segment:          PointerPathSegment,
+    pub frame_policy:     PointerFramePolicy,
 }
 
 #[derive(Debug, Clone)]
 pub struct IntentTraceStep {
-    pub intent_index: usize,
-    pub intent_command: InteractionIntentCommand,
-    pub target_trace: Vec<InteractionIntentTargetTrace>,
-    pub path_policy: Option<PointerPathPolicy>,
+    pub intent_index:            usize,
+    pub intent_command:          InteractionIntentCommand,
+    pub target_trace:            Vec<InteractionIntentTargetTrace>,
+    pub path_policy:             Option<PointerPathPolicy>,
     pub primitive_command_range: Range<usize>,
-    pub expansion_steps: Vec<IntentExpansionStep>,
+    pub expansion_steps:         Vec<IntentExpansionStep>,
 }
 
 #[derive(Debug)]
 pub struct InteractionDriver {
-    config: InteractionDriverConfig,
-    fusion: InputFusion,
-    base_time: Instant,
-    tick: u64,
-    pointer_pos: Point,
-    fused_events: Vec<FusedInputEvent>,
-    next_intent_index: usize,
-    intent_trace: Vec<IntentTraceStep>,
-    coverage: InteractionCoverage,
+    config:                    InteractionDriverConfig,
+    fusion:                    InputFusion,
+    base_time:                 Instant,
+    tick:                      u64,
+    pointer_pos:               Point,
+    fused_events:              Vec<FusedInputEvent>,
+    next_intent_index:         usize,
+    intent_trace:              Vec<IntentTraceStep>,
+    coverage:                  InteractionCoverage,
     next_primitive_step_index: usize,
-    primitive_trace: Vec<PrimitiveTraceStep>,
+    primitive_trace:           Vec<PrimitiveTraceStep>,
 }
 
 impl InteractionDriver {
@@ -3202,10 +2839,7 @@ impl InteractionDriver {
             .expect("interaction command must not send non-finite values to runtime sinks")
     }
 
-    pub fn try_execute(
-        &mut self,
-        command: InteractionCommand,
-    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+    pub fn try_execute(&mut self, command: InteractionCommand) -> InteractionDriverResult<Vec<FusedInputEvent>> {
         validate_interaction_command(&command, self.next_primitive_step_index)?;
         Ok(self.execute_traced(command))
     }
@@ -3218,10 +2852,7 @@ impl InteractionDriver {
             .expect("interaction command sequence must not send non-finite values to runtime sinks")
     }
 
-    pub fn try_execute_all<I>(
-        &mut self,
-        commands: I,
-    ) -> InteractionDriverResult<Vec<FusedInputEvent>>
+    pub fn try_execute_all<I>(&mut self, commands: I) -> InteractionDriverResult<Vec<FusedInputEvent>>
     where
         I: IntoIterator<Item = InteractionCommand>,
     {
@@ -3235,28 +2866,19 @@ impl InteractionDriver {
         Ok(self.fused_events[start..].to_vec())
     }
 
-    pub fn execute_intent(
-        &mut self,
-        intent_command: InteractionIntentCommand,
-    ) -> Vec<FusedInputEvent> {
+    pub fn execute_intent(&mut self, intent_command: InteractionIntentCommand) -> Vec<FusedInputEvent> {
         self.try_execute_intent(intent_command)
             .expect("interaction intent must not expand non-finite values into runtime sinks")
     }
 
-    pub fn try_execute_intent(
-        &mut self,
-        intent_command: InteractionIntentCommand,
-    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+    pub fn try_execute_intent(&mut self, intent_command: InteractionIntentCommand) -> InteractionDriverResult<Vec<FusedInputEvent>> {
         let fused_start = self.fused_events.len();
         let intent_index = self.next_intent_index;
 
         let primitive_start = self.next_primitive_step_index;
         let path_policy = intent_command.pointer_path_policy().cloned();
         let expansion_steps = self.expand_intent(&intent_command);
-        validate_interaction_commands(
-            expansion_steps.iter().map(|step| &step.command),
-            self.next_primitive_step_index,
-        )?;
+        validate_interaction_commands(expansion_steps.iter().map(|step| &step.command), self.next_primitive_step_index)?;
 
         self.next_intent_index += 1;
 
@@ -3381,27 +3003,13 @@ impl InteractionDriver {
                     position,
                 });
             }
-            InteractionCommand::WheelPixels {
-                x,
-                y,
-                delta_x,
-                delta_y,
-            } => {
+            InteractionCommand::WheelPixels { x, y, delta_x, delta_y } => {
                 self.push_wheel(x, y, WheelDelta::Pixels(delta_x, delta_y));
             }
-            InteractionCommand::WheelLines {
-                x,
-                y,
-                delta_x,
-                delta_y,
-            } => {
+            InteractionCommand::WheelLines { x, y, delta_x, delta_y } => {
                 self.push_wheel(x, y, WheelDelta::Lines(delta_x, delta_y));
             }
-            InteractionCommand::KeyDown {
-                key_code,
-                modifiers,
-                repeat,
-            } => {
+            InteractionCommand::KeyDown { key_code, modifiers, repeat } => {
                 let time = self.next_time();
                 self.push_raw(RawInputEvent::Key {
                     window_id: self.config.window_id,
@@ -3414,10 +3022,7 @@ impl InteractionDriver {
                     modifiers,
                 });
             }
-            InteractionCommand::KeyUp {
-                key_code,
-                modifiers,
-            } => {
+            InteractionCommand::KeyUp { key_code, modifiers } => {
                 let time = self.next_time();
                 self.push_raw(RawInputEvent::Key {
                     window_id: self.config.window_id,
@@ -3465,104 +3070,62 @@ impl InteractionDriver {
 
     fn expand_intent(&self, intent_command: &InteractionIntentCommand) -> Vec<IntentExpansionStep> {
         match intent_command {
-            InteractionIntentCommand::MovePointerTo {
-                target,
-                path_policy,
-            } => {
+            InteractionIntentCommand::MovePointerTo { target, path_policy } => {
                 let mut steps = Vec::new();
                 let target_point = target.resolved_point;
-                self.expand_pointer_path(
-                    self.pointer_pos,
-                    target_point,
-                    path_policy,
-                    PointerPathSegment::Move,
-                    &mut steps,
-                );
+                self.expand_pointer_path(self.pointer_pos, target_point, path_policy, PointerPathSegment::Move, &mut steps);
                 steps
             }
-            InteractionIntentCommand::ClickTarget {
-                target,
-                button,
-                path_policy,
-            } => {
+            InteractionIntentCommand::ClickTarget { target, button, path_policy } => {
                 let mut steps = Vec::new();
                 let target_point = target.resolved_point;
-                self.expand_pointer_path(
-                    self.pointer_pos,
-                    target_point,
-                    path_policy,
-                    PointerPathSegment::Approach,
-                    &mut steps,
-                );
+                self.expand_pointer_path(self.pointer_pos, target_point, path_policy, PointerPathSegment::Approach, &mut steps);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerDown {
-                        x: target_point.x,
-                        y: target_point.y,
+                        x:      target_point.x,
+                        y:      target_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Press,
                     PointerFramePolicy::FrameSeparated,
                 );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::Press,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::Press, PointerFramePolicy::FrameSeparated);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerUp {
-                        x: target_point.x,
-                        y: target_point.y,
+                        x:      target_point.x,
+                        y:      target_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Release,
                     PointerFramePolicy::FrameSeparated,
                 );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::Release,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::Release, PointerFramePolicy::FrameSeparated);
                 steps
             }
-            InteractionIntentCommand::DragPointerTo {
-                from,
-                to,
-                button,
-                path_policy,
-            } => {
+            InteractionIntentCommand::DragPointerTo { from, to, button, path_policy } => {
                 let mut steps = Vec::new();
                 let from_point = from.resolved_point;
                 let to_point = to.resolved_point;
-                self.expand_pointer_path(
-                    self.pointer_pos,
-                    from_point,
-                    path_policy,
-                    PointerPathSegment::Approach,
-                    &mut steps,
-                );
+                self.expand_pointer_path(self.pointer_pos, from_point, path_policy, PointerPathSegment::Approach, &mut steps);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerDown {
-                        x: from_point.x,
-                        y: from_point.y,
+                        x:      from_point.x,
+                        y:      from_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Press,
                     PointerFramePolicy::FrameSeparated,
                 );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::Press,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::Press, PointerFramePolicy::FrameSeparated);
                 self.expand_drag_path(from_point, to_point, path_policy, &mut steps);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerUp {
-                        x: to_point.x,
-                        y: to_point.y,
+                        x:      to_point.x,
+                        y:      to_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Release,
@@ -3579,62 +3142,34 @@ impl InteractionDriver {
             } => {
                 let mut steps = Vec::new();
                 let target_point = target.resolved_point;
-                self.expand_pointer_path(
-                    self.pointer_pos,
-                    target_point,
-                    path_policy,
-                    PointerPathSegment::Approach,
-                    &mut steps,
-                );
+                self.expand_pointer_path(self.pointer_pos, target_point, path_policy, PointerPathSegment::Approach, &mut steps);
                 let command = match delta_mode {
                     WheelDeltaMode::Pixels => InteractionCommand::WheelPixels {
-                        x: target_point.x,
-                        y: target_point.y,
+                        x:       target_point.x,
+                        y:       target_point.y,
                         delta_x: *delta_x,
                         delta_y: *delta_y,
                     },
                     WheelDeltaMode::Lines => InteractionCommand::WheelLines {
-                        x: target_point.x,
-                        y: target_point.y,
+                        x:       target_point.x,
+                        y:       target_point.y,
                         delta_x: *delta_x,
                         delta_y: *delta_y,
                     },
                 };
-                push_expansion_step(
-                    &mut steps,
-                    command,
-                    PointerPathSegment::Wheel,
-                    PointerFramePolicy::FrameSeparated,
-                );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::Wheel,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_expansion_step(&mut steps, command, PointerPathSegment::Wheel, PointerFramePolicy::FrameSeparated);
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::Wheel, PointerFramePolicy::FrameSeparated);
                 steps
             }
             InteractionIntentCommand::KeyboardNavigation {
-                keys,
-                activation,
-                modifiers,
-                ..
+                keys, activation, modifiers, ..
             } => {
                 let mut steps = Vec::new();
                 for key_code in keys.iter().copied() {
-                    push_keyboard_key(
-                        &mut steps,
-                        key_code,
-                        *modifiers,
-                        PointerPathSegment::KeyboardTraversal,
-                    );
+                    push_keyboard_key(&mut steps, key_code, *modifiers, PointerPathSegment::KeyboardTraversal);
                 }
                 if let Some(key_code) = activation {
-                    push_keyboard_key(
-                        &mut steps,
-                        *key_code,
-                        *modifiers,
-                        PointerPathSegment::KeyboardActivation,
-                    );
+                    push_keyboard_key(&mut steps, *key_code, *modifiers, PointerPathSegment::KeyboardActivation);
                 }
                 steps
             }
@@ -3646,69 +3181,45 @@ impl InteractionDriver {
             } => {
                 let mut steps = Vec::new();
                 let target_point = target.resolved_point;
-                self.expand_pointer_path(
-                    self.pointer_pos,
-                    target_point,
-                    path_policy,
-                    PointerPathSegment::Approach,
-                    &mut steps,
-                );
+                self.expand_pointer_path(self.pointer_pos, target_point, path_policy, PointerPathSegment::Approach, &mut steps);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerDown {
-                        x: target_point.x,
-                        y: target_point.y,
+                        x:      target_point.x,
+                        y:      target_point.y,
                         button: PointerButton::Primary,
                     },
                     PointerPathSegment::Press,
                     PointerFramePolicy::FrameSeparated,
                 );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::Press,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::Press, PointerFramePolicy::FrameSeparated);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerUp {
-                        x: target_point.x,
-                        y: target_point.y,
+                        x:      target_point.x,
+                        y:      target_point.y,
                         button: PointerButton::Primary,
                     },
                     PointerPathSegment::Release,
                     PointerFramePolicy::FrameSeparated,
                 );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::Release,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::Release, PointerFramePolicy::FrameSeparated);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::TextInput {
-                        text: text.clone(),
+                        text:      text.clone(),
                         modifiers: *modifiers,
                     },
                     PointerPathSegment::TextInput,
                     PointerFramePolicy::FrameSeparated,
                 );
-                push_frame_policy_boundary(
-                    &mut steps,
-                    PointerPathSegment::TextInput,
-                    PointerFramePolicy::FrameSeparated,
-                );
+                push_frame_policy_boundary(&mut steps, PointerPathSegment::TextInput, PointerFramePolicy::FrameSeparated);
                 steps
             }
         }
     }
 
-    fn expand_drag_path(
-        &self,
-        from: Point,
-        to: Point,
-        path_policy: &PointerPathPolicy,
-        out: &mut Vec<IntentExpansionStep>,
-    ) {
+    fn expand_drag_path(&self, from: Point, to: Point, path_policy: &PointerPathPolicy, out: &mut Vec<IntentExpansionStep>) {
         let samples = pointer_path_samples(from, to, path_policy);
         let mut threshold_crossed = false;
         for (sample, mut frame_policy) in samples {
@@ -3726,14 +3237,7 @@ impl InteractionDriver {
         }
     }
 
-    fn expand_pointer_path(
-        &self,
-        from: Point,
-        to: Point,
-        path_policy: &PointerPathPolicy,
-        segment: PointerPathSegment,
-        out: &mut Vec<IntentExpansionStep>,
-    ) {
+    fn expand_pointer_path(&self, from: Point, to: Point, path_policy: &PointerPathPolicy, segment: PointerPathSegment, out: &mut Vec<IntentExpansionStep>) {
         for (sample, frame_policy) in pointer_path_samples(from, to, path_policy) {
             push_pointer_sample(out, sample, segment, frame_policy);
         }
@@ -3767,10 +3271,7 @@ impl InteractionDriver {
     }
 }
 
-fn validate_interaction_commands<'a, I>(
-    commands: I,
-    first_primitive_step_index: usize,
-) -> InteractionDriverResult<()>
+fn validate_interaction_commands<'a, I>(commands: I, first_primitive_step_index: usize) -> InteractionDriverResult<()>
 where
     I: IntoIterator<Item = &'a InteractionCommand>,
 {
@@ -3780,32 +3281,17 @@ where
     Ok(())
 }
 
-fn validate_interaction_command(
-    command: &InteractionCommand,
-    primitive_step_index: usize,
-) -> InteractionDriverResult<()> {
+fn validate_interaction_command(command: &InteractionCommand, primitive_step_index: usize) -> InteractionDriverResult<()> {
     match command {
         InteractionCommand::PointerMove { x, y } => {
             validate_finite_sink_field(command, primitive_step_index, "x", *x)?;
             validate_finite_sink_field(command, primitive_step_index, "y", *y)?;
         }
-        InteractionCommand::PointerDown { x, y, .. }
-        | InteractionCommand::PointerUp { x, y, .. } => {
+        InteractionCommand::PointerDown { x, y, .. } | InteractionCommand::PointerUp { x, y, .. } => {
             validate_finite_sink_field(command, primitive_step_index, "x", *x)?;
             validate_finite_sink_field(command, primitive_step_index, "y", *y)?;
         }
-        InteractionCommand::WheelPixels {
-            x,
-            y,
-            delta_x,
-            delta_y,
-        }
-        | InteractionCommand::WheelLines {
-            x,
-            y,
-            delta_x,
-            delta_y,
-        } => {
+        InteractionCommand::WheelPixels { x, y, delta_x, delta_y } | InteractionCommand::WheelLines { x, y, delta_x, delta_y } => {
             validate_finite_sink_field(command, primitive_step_index, "x", *x)?;
             validate_finite_sink_field(command, primitive_step_index, "y", *y)?;
             validate_finite_sink_field(command, primitive_step_index, "delta_x", *delta_x)?;
@@ -3816,12 +3302,7 @@ fn validate_interaction_command(
             validate_finite_sink_field(command, primitive_step_index, "height", *height)?;
         }
         InteractionCommand::SetScaleFactor { scale_factor } => {
-            validate_finite_sink_field(
-                command,
-                primitive_step_index,
-                "scale_factor",
-                *scale_factor,
-            )?;
+            validate_finite_sink_field(command, primitive_step_index, "scale_factor", *scale_factor)?;
         }
         InteractionCommand::KeyDown { .. }
         | InteractionCommand::KeyUp { .. }
@@ -3832,12 +3313,7 @@ fn validate_interaction_command(
     Ok(())
 }
 
-fn validate_finite_sink_field(
-    command: &InteractionCommand,
-    primitive_step_index: usize,
-    field: &'static str,
-    value: f32,
-) -> InteractionDriverResult<()> {
+fn validate_finite_sink_field(command: &InteractionCommand, primitive_step_index: usize, field: &'static str, value: f32) -> InteractionDriverResult<()> {
     if value.is_finite() {
         Ok(())
     } else {
@@ -3852,30 +3328,12 @@ fn validate_finite_sink_field(
 
 const FUSION_DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
 
-fn push_pointer_sample(
-    out: &mut Vec<IntentExpansionStep>,
-    sample: Point,
-    segment: PointerPathSegment,
-    frame_policy: PointerFramePolicy,
-) {
-    push_expansion_step(
-        out,
-        InteractionCommand::PointerMove {
-            x: sample.x,
-            y: sample.y,
-        },
-        segment,
-        frame_policy,
-    );
+fn push_pointer_sample(out: &mut Vec<IntentExpansionStep>, sample: Point, segment: PointerPathSegment, frame_policy: PointerFramePolicy) {
+    push_expansion_step(out, InteractionCommand::PointerMove { x: sample.x, y: sample.y }, segment, frame_policy);
     push_frame_policy_boundary(out, segment, frame_policy);
 }
 
-fn push_keyboard_key(
-    out: &mut Vec<IntentExpansionStep>,
-    key_code: KeyCode,
-    modifiers: Modifiers,
-    segment: PointerPathSegment,
-) {
+fn push_keyboard_key(out: &mut Vec<IntentExpansionStep>, key_code: KeyCode, modifiers: Modifiers, segment: PointerPathSegment) {
     push_expansion_step(
         out,
         InteractionCommand::KeyDown {
@@ -3886,28 +3344,11 @@ fn push_keyboard_key(
         segment,
         PointerFramePolicy::ReconcileSeparated,
     );
-    push_expansion_step(
-        out,
-        InteractionCommand::KeyUp {
-            key_code,
-            modifiers,
-        },
-        segment,
-        PointerFramePolicy::ReconcileSeparated,
-    );
-    push_expansion_step(
-        out,
-        InteractionCommand::Reconcile,
-        segment,
-        PointerFramePolicy::ReconcileSeparated,
-    );
+    push_expansion_step(out, InteractionCommand::KeyUp { key_code, modifiers }, segment, PointerFramePolicy::ReconcileSeparated);
+    push_expansion_step(out, InteractionCommand::Reconcile, segment, PointerFramePolicy::ReconcileSeparated);
 }
 
-fn push_frame_policy_boundary(
-    out: &mut Vec<IntentExpansionStep>,
-    segment: PointerPathSegment,
-    frame_policy: PointerFramePolicy,
-) {
+fn push_frame_policy_boundary(out: &mut Vec<IntentExpansionStep>, segment: PointerPathSegment, frame_policy: PointerFramePolicy) {
     match frame_policy {
         PointerFramePolicy::SameFrameCoalesced => {}
         PointerFramePolicy::FrameSeparated | PointerFramePolicy::ThresholdCrossing => {
@@ -3915,12 +3356,7 @@ fn push_frame_policy_boundary(
         }
         PointerFramePolicy::HoverSettled { frames } => {
             if frames > 0 {
-                push_expansion_step(
-                    out,
-                    InteractionCommand::Frame { count: frames },
-                    segment,
-                    frame_policy,
-                );
+                push_expansion_step(out, InteractionCommand::Frame { count: frames }, segment, frame_policy);
             }
         }
         PointerFramePolicy::ReconcileSeparated => {
@@ -3929,12 +3365,7 @@ fn push_frame_policy_boundary(
     }
 }
 
-fn push_expansion_step(
-    out: &mut Vec<IntentExpansionStep>,
-    command: InteractionCommand,
-    segment: PointerPathSegment,
-    frame_policy: PointerFramePolicy,
-) {
+fn push_expansion_step(out: &mut Vec<IntentExpansionStep>, command: InteractionCommand, segment: PointerPathSegment, frame_policy: PointerFramePolicy) {
     let primitive_offset = out.len();
     out.push(IntentExpansionStep {
         primitive_offset,
@@ -3944,59 +3375,26 @@ fn push_expansion_step(
     });
 }
 
-fn pointer_path_samples(
-    from: Point,
-    to: Point,
-    path_policy: &PointerPathPolicy,
-) -> Vec<(Point, PointerFramePolicy)> {
+fn pointer_path_samples(from: Point, to: Point, path_policy: &PointerPathPolicy) -> Vec<(Point, PointerFramePolicy)> {
     match path_policy {
         PointerPathPolicy::Instant => {
             vec![(to, PointerFramePolicy::SameFrameCoalesced)]
         }
-        PointerPathPolicy::Linear { steps } => linear_samples(
-            from,
-            to,
-            (*steps).max(1),
-            PointerFramePolicy::FrameSeparated,
-        ),
-        PointerPathPolicy::Jittered {
-            steps,
-            amplitude,
-            seed,
-        } => jittered_samples(from, to, (*steps).max(1), *amplitude, *seed),
-        PointerPathPolicy::EdgeAware { approach, steps } => {
-            edge_aware_samples(from, to, *approach, (*steps).max(2))
-        }
-        PointerPathPolicy::OvershootCorrect {
-            overshoot,
-            correction_steps,
-        } => overshoot_samples(from, to, *overshoot, (*correction_steps).max(1)),
-        PointerPathPolicy::HoverPause {
-            steps,
-            hover_frames,
-        } => {
-            let mut samples = linear_samples(
-                from,
-                to,
-                (*steps).max(1),
-                PointerFramePolicy::FrameSeparated,
-            );
+        PointerPathPolicy::Linear { steps } => linear_samples(from, to, (*steps).max(1), PointerFramePolicy::FrameSeparated),
+        PointerPathPolicy::Jittered { steps, amplitude, seed } => jittered_samples(from, to, (*steps).max(1), *amplitude, *seed),
+        PointerPathPolicy::EdgeAware { approach, steps } => edge_aware_samples(from, to, *approach, (*steps).max(2)),
+        PointerPathPolicy::OvershootCorrect { overshoot, correction_steps } => overshoot_samples(from, to, *overshoot, (*correction_steps).max(1)),
+        PointerPathPolicy::HoverPause { steps, hover_frames } => {
+            let mut samples = linear_samples(from, to, (*steps).max(1), PointerFramePolicy::FrameSeparated);
             if let Some(last) = samples.last_mut() {
-                last.1 = PointerFramePolicy::HoverSettled {
-                    frames: *hover_frames,
-                };
+                last.1 = PointerFramePolicy::HoverSettled { frames: *hover_frames };
             }
             samples
         }
     }
 }
 
-fn linear_samples(
-    from: Point,
-    to: Point,
-    steps: u32,
-    frame_policy: PointerFramePolicy,
-) -> Vec<(Point, PointerFramePolicy)> {
+fn linear_samples(from: Point, to: Point, steps: u32, frame_policy: PointerFramePolicy) -> Vec<(Point, PointerFramePolicy)> {
     (1..=steps)
         .map(|step| {
             let t = step as f32 / steps as f32;
@@ -4005,13 +3403,7 @@ fn linear_samples(
         .collect()
 }
 
-fn jittered_samples(
-    from: Point,
-    to: Point,
-    steps: u32,
-    amplitude: f32,
-    seed: u64,
-) -> Vec<(Point, PointerFramePolicy)> {
+fn jittered_samples(from: Point, to: Point, steps: u32, amplitude: f32, seed: u64) -> Vec<(Point, PointerFramePolicy)> {
     (1..=steps)
         .map(|step| {
             let t = step as f32 / steps as f32;
@@ -4026,61 +3418,28 @@ fn jittered_samples(
         .collect()
 }
 
-fn edge_aware_samples(
-    from: Point,
-    to: Point,
-    approach: PointerApproach,
-    steps: u32,
-) -> Vec<(Point, PointerFramePolicy)> {
+fn edge_aware_samples(from: Point, to: Point, approach: PointerApproach, steps: u32) -> Vec<(Point, PointerFramePolicy)> {
     let corner = match approach {
         PointerApproach::HorizontalFirst => Point::new(to.x, from.y),
         PointerApproach::VerticalFirst => Point::new(from.x, to.y),
     };
     let first_steps = steps / 2;
     let second_steps = steps - first_steps;
-    let mut samples = linear_samples(
-        from,
-        corner,
-        first_steps.max(1),
-        PointerFramePolicy::FrameSeparated,
-    );
-    samples.extend(linear_samples(
-        corner,
-        to,
-        second_steps.max(1),
-        PointerFramePolicy::FrameSeparated,
-    ));
+    let mut samples = linear_samples(from, corner, first_steps.max(1), PointerFramePolicy::FrameSeparated);
+    samples.extend(linear_samples(corner, to, second_steps.max(1), PointerFramePolicy::FrameSeparated));
     samples
 }
 
-fn overshoot_samples(
-    from: Point,
-    to: Point,
-    overshoot: f32,
-    correction_steps: u32,
-) -> Vec<(Point, PointerFramePolicy)> {
+fn overshoot_samples(from: Point, to: Point, overshoot: f32, correction_steps: u32) -> Vec<(Point, PointerFramePolicy)> {
     let dx = to.x - from.x;
     let dy = to.y - from.y;
     let length = (dx * dx + dy * dy).sqrt();
     if length == 0.0 {
         return vec![(to, PointerFramePolicy::FrameSeparated)];
     }
-    let overshoot_target = Point::new(
-        to.x + dx / length * overshoot,
-        to.y + dy / length * overshoot,
-    );
-    let mut samples = linear_samples(
-        from,
-        overshoot_target,
-        correction_steps,
-        PointerFramePolicy::FrameSeparated,
-    );
-    samples.extend(linear_samples(
-        overshoot_target,
-        to,
-        correction_steps,
-        PointerFramePolicy::ReconcileSeparated,
-    ));
+    let overshoot_target = Point::new(to.x + dx / length * overshoot, to.y + dy / length * overshoot);
+    let mut samples = linear_samples(from, overshoot_target, correction_steps, PointerFramePolicy::FrameSeparated);
+    samples.extend(linear_samples(overshoot_target, to, correction_steps, PointerFramePolicy::ReconcileSeparated));
     samples
 }
 
@@ -4114,82 +3473,82 @@ mod tests {
     fn test_timeout_policy() -> InteractionTimeoutPolicy {
         InteractionTimeoutPolicy {
             per_transaction_timeout_ms: 250,
-            run_timeout_ms: 10_000,
-            settle_iteration_budget: 8,
-            frame_progress_budget: 8,
-            no_progress_frame_budget: 4,
-            no_progress_settle_budget: 4,
-            monotonic_clock_seed: 42,
+            run_timeout_ms:             10_000,
+            settle_iteration_budget:    8,
+            frame_progress_budget:      8,
+            no_progress_frame_budget:   4,
+            no_progress_settle_budget:  4,
+            monotonic_clock_seed:       42,
         }
     }
 
     fn test_visual_diagnostics_policy() -> InteractionVisualDiagnosticsPolicy {
         InteractionVisualDiagnosticsPolicy {
-            capture_enabled: false,
-            headless: true,
+            capture_enabled:     false,
+            headless:            true,
             rendering_available: false,
         }
     }
 
     fn test_constitution_boundary_profile() -> InteractionConstitutionBoundaryProfile {
         InteractionConstitutionBoundaryProfile {
-            input_fusion_owner: "InputFusion".to_string(),
-            event_routing_owner: "EventRouter".to_string(),
-            capture_owner: "PointerCapture".to_string(),
-            focus_owner: "FocusManager".to_string(),
-            layout_owner: "Layout".to_string(),
-            scene_build_owner: "SceneGraph".to_string(),
-            rendering_owner: "Renderer".to_string(),
-            scroll_owner: "Scroll".to_string(),
-            identity_owner: "WidgetIdentity".to_string(),
-            probe_owner: "interaction_probe".to_string(),
-            oracle_owner: "interaction_oracle".to_string(),
-            shrinking_owner: "interaction_shrinker".to_string(),
-            replay_owner: "interaction_replay".to_string(),
-            reporting_owner: "interaction_reporter".to_string(),
+            input_fusion_owner:       "InputFusion".to_string(),
+            event_routing_owner:      "EventRouter".to_string(),
+            capture_owner:            "PointerCapture".to_string(),
+            focus_owner:              "FocusManager".to_string(),
+            layout_owner:             "Layout".to_string(),
+            scene_build_owner:        "SceneGraph".to_string(),
+            rendering_owner:          "Renderer".to_string(),
+            scroll_owner:             "Scroll".to_string(),
+            identity_owner:           "WidgetIdentity".to_string(),
+            probe_owner:              "interaction_probe".to_string(),
+            oracle_owner:             "interaction_oracle".to_string(),
+            shrinking_owner:          "interaction_shrinker".to_string(),
+            replay_owner:             "interaction_replay".to_string(),
+            reporting_owner:          "interaction_reporter".to_string(),
             visual_diagnostics_owner: "interaction_visual_diagnostics".to_string(),
         }
     }
 
     fn test_constitution_boundary_check_status() -> InteractionConstitutionBoundaryCheckStatus {
         InteractionConstitutionBoundaryCheckStatus {
-            passed: true,
+            passed:        true,
             failed_checks: Vec::new(),
         }
     }
 
     fn test_profile() -> InteractionFuzzProfile {
         InteractionFuzzProfile {
-            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
-            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
-            profile_id: "test-profile".to_string(),
-            mode: InteractionFuzzMode::ContractSmoke,
-            artifact_dir: "target/interaction-fuzz/test-profile".to_string(),
-            injection_path: InteractionInjectionPath::IntentExpansion,
-            settle_boundary: InteractionSettleBoundary::Frame,
-            fixture_ids: vec!["lv1".to_string()],
-            chaos_surface_ids: Vec::new(),
-            generator_ids: vec!["pth1".to_string()],
-            chaos_stream_generator_ids: Vec::new(),
-            generator_versions: vec![InteractionGeneratorVersionRecord {
+            schema_version:                  INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema:                          INTERACTION_FUZZ_SCHEMA.to_string(),
+            profile_id:                      "test-profile".to_string(),
+            mode:                            InteractionFuzzMode::ContractSmoke,
+            artifact_dir:                    "target/interaction-fuzz/test-profile".to_string(),
+            injection_path:                  InteractionInjectionPath::IntentExpansion,
+            settle_boundary:                 InteractionSettleBoundary::Frame,
+            fixture_ids:                     vec!["lv1".to_string()],
+            chaos_surface_ids:               Vec::new(),
+            generator_ids:                   vec!["pth1".to_string()],
+            chaos_stream_generator_ids:      Vec::new(),
+            generator_versions:              vec![InteractionGeneratorVersionRecord {
                 generator_id: "pth1".to_string(),
-                version: "1".to_string(),
+                version:      "1".to_string(),
             }],
             chaos_stream_generator_versions: Vec::new(),
-            oracle_ids: vec!["oracle-346-u11".to_string()],
-            hard_failure_oracle_ids: vec!["oracle-346-u11".to_string()],
-            root_seed: 42,
-            seed_set: vec![42],
-            rng_algorithm: "halcyon-fixed-seed".to_string(),
-            rng_version: "1".to_string(),
-            command_budget: 64,
-            transaction_budget: 8,
-            coverage_window: 2,
-            timeout_policy: test_timeout_policy(),
-            visual_diagnostics_policy: test_visual_diagnostics_policy(),
-            constitution_boundary_profile: test_constitution_boundary_profile(),
-            disabled_domains: Vec::new(),
-            expected_unsupported_domains: Vec::new(),
+            oracle_ids:                      vec!["oracle-346-u11".to_string()],
+            hard_failure_oracle_ids:         vec!["oracle-346-u11".to_string()],
+            root_seed:                       42,
+            seed_set:                        vec![42],
+            rng_algorithm:                   "halcyon-fixed-seed".to_string(),
+            rng_version:                     "1".to_string(),
+            command_budget:                  64,
+            transaction_budget:              8,
+            coverage_window:                 2,
+            timeout_policy:                  test_timeout_policy(),
+            visual_diagnostics_policy:       test_visual_diagnostics_policy(),
+            constitution_boundary_profile:   test_constitution_boundary_profile(),
+            disabled_domains:                Vec::new(),
+            expected_unsupported_domains:    Vec::new(),
         }
     }
 
@@ -4245,12 +3604,7 @@ mod tests {
         let flushed = driver.execute(InteractionCommand::frame());
         assert_eq!(flushed.len(), 1);
         match &flushed[0] {
-            FusedInputEvent::PointerMove {
-                pos,
-                delta,
-                buttons,
-                ..
-            } => {
+            FusedInputEvent::PointerMove { pos, delta, buttons, .. } => {
                 assert_eq!((pos.x, pos.y), (10.0, 20.0));
                 assert_eq!(*delta, (10.0, 20.0));
                 assert!(!buttons.any_pressed());
@@ -4263,10 +3617,7 @@ mod tests {
     fn pointer_down_flushes_pending_move_before_press() {
         let mut driver = InteractionDriver::new();
 
-        let events = driver.execute_all([
-            InteractionCommand::pointer_move(10.0, 20.0),
-            InteractionCommand::pointer_down(10.0, 20.0),
-        ]);
+        let events = driver.execute_all([InteractionCommand::pointer_move(10.0, 20.0), InteractionCommand::pointer_down(10.0, 20.0)]);
 
         assert_eq!(events.len(), 2);
         assert!(matches!(events[0], FusedInputEvent::PointerMove { .. }));
@@ -4303,12 +3654,7 @@ mod tests {
         }
 
         match &events[4] {
-            FusedInputEvent::DragUpdate {
-                origin,
-                current,
-                delta,
-                ..
-            } => {
+            FusedInputEvent::DragUpdate { origin, current, delta, .. } => {
                 assert_eq!((origin.x, origin.y), (10.0, 10.0));
                 assert_eq!((current.x, current.y), (25.0, 10.0));
                 assert_eq!(*delta, (10.0, 0.0));
@@ -4340,15 +3686,9 @@ mod tests {
         }
         assert!(trace[0].fused_events.is_empty());
 
-        assert!(matches!(
-            trace[1].command,
-            InteractionCommand::Frame { count: 1 }
-        ));
+        assert!(matches!(trace[1].command, InteractionCommand::Frame { count: 1 }));
         assert_eq!(trace[1].fused_events.len(), 1);
-        assert!(matches!(
-            trace[1].fused_events[0],
-            FusedInputEvent::PointerMove { .. }
-        ));
+        assert!(matches!(trace[1].fused_events[0], FusedInputEvent::PointerMove { .. }));
     }
 
     #[test]
@@ -4365,21 +3705,14 @@ mod tests {
         let trace = driver.primitive_trace();
         assert_eq!(trace.len(), 1);
         assert_eq!(trace[0].primitive_step_index, 1);
-        assert!(matches!(
-            trace[0].command,
-            InteractionCommand::PointerUp { .. }
-        ));
+        assert!(matches!(trace[0].command, InteractionCommand::PointerUp { .. }));
     }
 
     #[test]
     fn linear_pointer_intent_records_frame_separated_expansion() {
         let mut driver = InteractionDriver::new();
 
-        let events = driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 3 },
-        ));
+        let events = driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Linear { steps: 3 }));
 
         assert_eq!(events.len(), 3);
         assert_eq!(driver.primitive_trace().len(), 6);
@@ -4391,14 +3724,8 @@ mod tests {
         assert_eq!(intent_trace[0].expansion_steps.len(), 6);
 
         for pair in intent_trace[0].expansion_steps.chunks_exact(2) {
-            assert!(matches!(
-                pair[0].command,
-                InteractionCommand::PointerMove { .. }
-            ));
-            assert!(matches!(
-                pair[1].command,
-                InteractionCommand::Frame { count: 1 }
-            ));
+            assert!(matches!(pair[0].command, InteractionCommand::PointerMove { .. }));
+            assert!(matches!(pair[1].command, InteractionCommand::Frame { count: 1 }));
             assert_eq!(pair[0].segment, PointerPathSegment::Move);
             assert_eq!(pair[0].frame_policy, PointerFramePolicy::FrameSeparated);
         }
@@ -4416,13 +3743,7 @@ mod tests {
     fn drag_intent_records_threshold_crossing_segment() {
         let mut driver = InteractionDriver::new();
 
-        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
-            0.0,
-            0.0,
-            10.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 5 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(0.0, 0.0, 10.0, 0.0, PointerPathPolicy::Linear { steps: 5 }));
 
         let intent_trace = driver.intent_trace();
         assert_eq!(intent_trace.len(), 1);
@@ -4430,19 +3751,19 @@ mod tests {
             intent_trace[0]
                 .expansion_steps
                 .iter()
-                .any(|step| step.segment == PointerPathSegment::Press
-                    && matches!(step.command, InteractionCommand::PointerDown { .. }))
+                .any(|step| step.segment == PointerPathSegment::Press && matches!(step.command, InteractionCommand::PointerDown { .. }))
         );
-        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
-            step.segment == PointerPathSegment::ThresholdCrossing
-                && step.frame_policy == PointerFramePolicy::ThresholdCrossing
-        }));
         assert!(
             intent_trace[0]
                 .expansion_steps
                 .iter()
-                .any(|step| step.segment == PointerPathSegment::Release
-                    && matches!(step.command, InteractionCommand::PointerUp { .. }))
+                .any(|step| { step.segment == PointerPathSegment::ThresholdCrossing && step.frame_policy == PointerFramePolicy::ThresholdCrossing })
+        );
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| step.segment == PointerPathSegment::Release && matches!(step.command, InteractionCommand::PointerUp { .. }))
         );
     }
 
@@ -4450,32 +3771,16 @@ mod tests {
     fn pointer_intent_records_sampled_path_coverage() {
         let mut driver = InteractionDriver::new();
 
-        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 3 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Linear { steps: 3 }));
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
-            IntentCommandClass::MovePointerTo
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
-            PointerPathPolicyClass::Linear
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathSampleCountClass(
-            PointerPathSampleCountClass::MultiSample
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
-            PointerFramePolicy::FrameSeparated
-        )));
-        assert!(coverage.contains(&CoverageKey::CoalescedMoveClass(
-            PointerMoveExposureClass::FrameSeparated
-        )));
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(IntentCommandClass::MovePointerTo)));
+        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::Linear)));
+        assert!(coverage.contains(&CoverageKey::PointerPathSampleCountClass(PointerPathSampleCountClass::MultiSample)));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(PointerFramePolicy::FrameSeparated)));
+        assert!(coverage.contains(&CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::FrameSeparated)));
         assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::Move)));
-        assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
-            EndpointTeleportationMode::SampledPath
-        )));
+        assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath)));
     }
 
     #[test]
@@ -4506,10 +3811,12 @@ mod tests {
                 .count(),
             2
         );
-        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
-            step.segment == PointerPathSegment::Wheel
-                && matches!(step.command, InteractionCommand::WheelPixels { .. })
-        }));
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| { step.segment == PointerPathSegment::Wheel && matches!(step.command, InteractionCommand::WheelPixels { .. }) })
+        );
 
         match events.last().expect("wheel frame must emit scroll") {
             FusedInputEvent::Scroll { pos, delta, .. } => {
@@ -4520,28 +3827,14 @@ mod tests {
         }
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
-            IntentCommandClass::WheelAtTarget
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
-            PointerPathPolicyClass::Linear
-        )));
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(IntentCommandClass::WheelAtTarget)));
+        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::Linear)));
         assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::Wheel)));
-        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
-            PointerFramePolicy::FrameSeparated
-        )));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(PointerFramePolicy::FrameSeparated)));
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
-        let decoded: InteractionReplayArtifact = serde_json::from_str(
-            &serde_json::to_string(&artifact).expect("wheel artifact should serialize"),
-        )
-        .expect("wheel artifact should deserialize");
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&serde_json::to_string(&artifact).expect("wheel artifact should serialize")).expect("wheel artifact should deserialize");
         assert!(matches!(
             decoded.intent_trace[0].intent_command,
             ReplayInteractionIntentCommand::WheelAtTarget {
@@ -4556,21 +3849,14 @@ mod tests {
             .replay_into(&mut replay_driver)
             .expect("wheel artifact should replay through primitive injection");
         assert_eq!(replay_events.len(), events.len());
-        assert!(matches!(
-            replay_events.last().expect("replay must emit scroll"),
-            FusedInputEvent::Scroll { .. }
-        ));
+        assert!(matches!(replay_events.last().expect("replay must emit scroll"), FusedInputEvent::Scroll { .. }));
     }
 
     #[test]
     fn click_target_intent_records_click_expansion_and_replays() {
         let mut driver = InteractionDriver::new();
 
-        let events = driver.execute_intent(InteractionIntentCommand::click_target(
-            20.0,
-            10.0,
-            PointerPathPolicy::Linear { steps: 2 },
-        ));
+        let events = driver.execute_intent(InteractionIntentCommand::click_target(20.0, 10.0, PointerPathPolicy::Linear { steps: 2 }));
 
         assert_eq!(events.len(), 4);
         assert_eq!(driver.primitive_trace().len(), 8);
@@ -4578,18 +3864,19 @@ mod tests {
         let intent_trace = driver.intent_trace();
         assert_eq!(intent_trace.len(), 1);
         assert_eq!(intent_trace[0].primitive_command_range, 0..8);
-        assert_eq!(
-            intent_trace[0].intent_command.command_class(),
-            IntentCommandClass::ClickTarget
+        assert_eq!(intent_trace[0].intent_command.command_class(), IntentCommandClass::ClickTarget);
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| { step.segment == PointerPathSegment::Press && matches!(step.command, InteractionCommand::PointerDown { .. }) })
         );
-        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
-            step.segment == PointerPathSegment::Press
-                && matches!(step.command, InteractionCommand::PointerDown { .. })
-        }));
-        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
-            step.segment == PointerPathSegment::Release
-                && matches!(step.command, InteractionCommand::PointerUp { .. })
-        }));
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| { step.segment == PointerPathSegment::Release && matches!(step.command, InteractionCommand::PointerUp { .. }) })
+        );
 
         assert!(matches!(events[0], FusedInputEvent::PointerMove { .. }));
         assert!(matches!(events[1], FusedInputEvent::PointerMove { .. }));
@@ -4597,57 +3884,30 @@ mod tests {
         assert!(matches!(events[3], FusedInputEvent::PointerUp { .. }));
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
-            IntentCommandClass::ClickTarget
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathSegment(
-            PointerPathSegment::Approach
-        )));
-        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
-            PointerCaptureTransitionClass::PointerDown
-        )));
-        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
-            PointerCaptureTransitionClass::PointerUp
-        )));
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(IntentCommandClass::ClickTarget)));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::Approach)));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown)));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp)));
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
-        let decoded: InteractionReplayArtifact = serde_json::from_str(
-            &serde_json::to_string(&artifact).expect("click artifact should serialize"),
-        )
-        .expect("click artifact should deserialize");
-        assert!(matches!(
-            decoded.intent_trace[0].intent_command,
-            ReplayInteractionIntentCommand::ClickTarget { .. }
-        ));
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&serde_json::to_string(&artifact).expect("click artifact should serialize")).expect("click artifact should deserialize");
+        assert!(matches!(decoded.intent_trace[0].intent_command, ReplayInteractionIntentCommand::ClickTarget { .. }));
 
         let mut replay_driver = InteractionDriver::new();
         let replay_events = decoded
             .replay_into(&mut replay_driver)
             .expect("click artifact should replay through primitive injection");
         assert_eq!(replay_events.len(), events.len());
-        assert!(matches!(
-            replay_events.last().expect("replay must emit pointer up"),
-            FusedInputEvent::PointerUp { .. }
-        ));
+        assert!(matches!(replay_events.last().expect("replay must emit pointer up"), FusedInputEvent::PointerUp { .. }));
     }
 
     #[test]
     fn text_at_target_intent_records_focus_click_text_expansion_and_replays() {
         let mut driver = InteractionDriver::new();
 
-        let events = driver.execute_intent(InteractionIntentCommand::text_at_target(
-            32.0,
-            14.0,
-            "abc",
-            Modifiers::default(),
-            PointerPathPolicy::Linear { steps: 1 },
-        ));
+        let events =
+            driver.execute_intent(InteractionIntentCommand::text_at_target(32.0, 14.0, "abc", Modifiers::default(), PointerPathPolicy::Linear { steps: 1 }));
 
         assert_eq!(events.len(), 4);
         assert_eq!(driver.primitive_trace().len(), 8);
@@ -4655,14 +3915,13 @@ mod tests {
         let intent_trace = driver.intent_trace();
         assert_eq!(intent_trace.len(), 1);
         assert_eq!(intent_trace[0].primitive_command_range, 0..8);
-        assert_eq!(
-            intent_trace[0].intent_command.command_class(),
-            IntentCommandClass::TextAtTarget
+        assert_eq!(intent_trace[0].intent_command.command_class(), IntentCommandClass::TextAtTarget);
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| { step.segment == PointerPathSegment::TextInput && matches!(step.command, InteractionCommand::TextInput { .. }) })
         );
-        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
-            step.segment == PointerPathSegment::TextInput
-                && matches!(step.command, InteractionCommand::TextInput { .. })
-        }));
 
         assert!(matches!(events[0], FusedInputEvent::PointerMove { .. }));
         assert!(matches!(events[1], FusedInputEvent::PointerDown { .. }));
@@ -4673,27 +3932,13 @@ mod tests {
         }
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
-            IntentCommandClass::TextAtTarget
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathSegment(
-            PointerPathSegment::TextInput
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
-            PointerFramePolicy::FrameSeparated
-        )));
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(IntentCommandClass::TextAtTarget)));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::TextInput)));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(PointerFramePolicy::FrameSeparated)));
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
-        let decoded: InteractionReplayArtifact = serde_json::from_str(
-            &serde_json::to_string(&artifact).expect("text artifact should serialize"),
-        )
-        .expect("text artifact should deserialize");
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&serde_json::to_string(&artifact).expect("text artifact should serialize")).expect("text artifact should deserialize");
         assert!(matches!(
             decoded.intent_trace[0].intent_command,
             ReplayInteractionIntentCommand::TextAtTarget { ref text, .. } if text == "abc"
@@ -4704,69 +3949,36 @@ mod tests {
             .replay_into(&mut replay_driver)
             .expect("text artifact should replay through primitive injection");
         assert_eq!(replay_events.len(), events.len());
-        assert!(matches!(
-            replay_events.last().expect("replay must emit text input"),
-            FusedInputEvent::TextInput { .. }
-        ));
+        assert!(matches!(replay_events.last().expect("replay must emit text input"), FusedInputEvent::TextInput { .. }));
     }
 
     #[test]
     fn instant_pointer_intent_records_endpoint_teleportation_coverage() {
         let mut driver = InteractionDriver::new();
 
-        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Instant,
-        ));
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Instant));
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
-            PointerPathPolicyClass::Instant
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathSampleCountClass(
-            PointerPathSampleCountClass::SingleSample
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
-            PointerFramePolicy::SameFrameCoalesced
-        )));
-        assert!(coverage.contains(&CoverageKey::CoalescedMoveClass(
-            PointerMoveExposureClass::SameFrameCoalesced
-        )));
-        assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
-            EndpointTeleportationMode::EndpointTeleportation
-        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::Instant)));
+        assert!(coverage.contains(&CoverageKey::PointerPathSampleCountClass(PointerPathSampleCountClass::SingleSample)));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(PointerFramePolicy::SameFrameCoalesced)));
+        assert!(coverage.contains(&CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::SameFrameCoalesced)));
+        assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::EndpointTeleportation)));
     }
 
     #[test]
     fn drag_intent_records_threshold_crossing_coverage() {
         let mut driver = InteractionDriver::new();
 
-        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
-            0.0,
-            0.0,
-            10.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 5 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(0.0, 0.0, 10.0, 0.0, PointerPathPolicy::Linear { steps: 5 }));
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
-            IntentCommandClass::DragPointerTo
-        )));
-        assert!(coverage.contains(&CoverageKey::PointerPathSegment(
-            PointerPathSegment::ThresholdCrossing
-        )));
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(IntentCommandClass::DragPointerTo)));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::ThresholdCrossing)));
         assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
-        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
-            PointerCaptureTransitionClass::PointerDown
-        )));
-        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
-            PointerCaptureTransitionClass::DragThresholdCrossed
-        )));
-        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
-            PointerCaptureTransitionClass::PointerUp
-        )));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown)));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::DragThresholdCrossed)));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp)));
     }
 
     #[test]
@@ -4823,15 +4035,9 @@ mod tests {
         );
 
         let coverage = driver.coverage();
-        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
-            IntentCommandClass::KeyboardNavigation
-        )));
-        assert!(coverage.contains(&CoverageKey::KeyboardNavigationPolicy(
-            KeyboardNavigationPolicy::TraversalBeforeActivation
-        )));
-        assert!(!coverage.contains(&CoverageKey::EndpointTeleportationMode(
-            EndpointTeleportationMode::EndpointTeleportation
-        )));
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(IntentCommandClass::KeyboardNavigation)));
+        assert!(coverage.contains(&CoverageKey::KeyboardNavigationPolicy(KeyboardNavigationPolicy::TraversalBeforeActivation)));
+        assert!(!coverage.contains(&CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::EndpointTeleportation)));
 
         let metrics = driver.trace_metrics();
         assert_eq!(metrics.intent_count, 1);
@@ -4840,39 +4046,21 @@ mod tests {
         assert_eq!(metrics.endpoint_teleportation_intent_count, 0);
         assert_eq!(metrics.sampled_path_intent_count, 0);
         assert_eq!(metrics.intent_steps[0].path_policy_class, None);
-        assert_eq!(
-            metrics.intent_steps[0].keyboard_navigation_policy,
-            Some(KeyboardNavigationPolicy::TraversalBeforeActivation)
-        );
+        assert_eq!(metrics.intent_steps[0].keyboard_navigation_policy, Some(KeyboardNavigationPolicy::TraversalBeforeActivation));
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
-        let decoded: InteractionReplayArtifact = serde_json::from_str(
-            &serde_json::to_string(&artifact).expect("artifact should serialize"),
-        )
-        .expect("artifact should deserialize");
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&serde_json::to_string(&artifact).expect("artifact should serialize")).expect("artifact should deserialize");
         assert_eq!(decoded.intent_trace.len(), 1);
         assert_eq!(decoded.intent_trace[0].path_policy, None);
-        assert!(matches!(
-            decoded.intent_trace[0].intent_command,
-            ReplayInteractionIntentCommand::KeyboardNavigation { .. }
-        ));
+        assert!(matches!(decoded.intent_trace[0].intent_command, ReplayInteractionIntentCommand::KeyboardNavigation { .. }));
     }
 
     #[test]
     fn trace_metrics_record_sampled_pointer_intent_counts() {
         let mut driver = InteractionDriver::new();
 
-        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 3 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Linear { steps: 3 }));
 
         let metrics = driver.trace_metrics();
         assert_eq!(metrics.primitive_step_count, 6);
@@ -4886,21 +4074,14 @@ mod tests {
         assert_eq!(metrics.sampled_path_intent_count, 1);
         assert_eq!(metrics.primitive_steps.len(), 6);
         assert_eq!(metrics.intent_steps.len(), 1);
-        assert_eq!(
-            metrics.intent_steps[0].path_policy_class,
-            Some(PointerPathPolicyClass::Linear)
-        );
+        assert_eq!(metrics.intent_steps[0].path_policy_class, Some(PointerPathPolicyClass::Linear));
     }
 
     #[test]
     fn trace_metrics_record_endpoint_teleportation_inputs() {
         let mut driver = InteractionDriver::new();
 
-        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Instant,
-        ));
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Instant));
 
         let metrics = driver.trace_metrics();
         assert_eq!(metrics.primitive_step_count, 1);
@@ -4915,23 +4096,15 @@ mod tests {
     #[test]
     fn shrunk_trace_replay_artifact_round_trips_and_replays() {
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
-            0.0,
-            0.0,
-            12.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 4 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(0.0, 0.0, 12.0, 0.0, PointerPathPolicy::Linear { steps: 4 }));
 
         let artifact = InteractionReplayArtifact::from_shrunk_driver("lv1", 42, 7, &driver);
         assert_eq!(artifact.replay_mode, ReplayMode::ShrunkTrace);
         assert_eq!(artifact.shrink_seed, Some(7));
         assert!(artifact.is_supported_schema());
 
-        let json =
-            serde_json::to_string(&artifact).expect("shrunk trace artifact should serialize");
-        let decoded: InteractionReplayArtifact =
-            serde_json::from_str(&json).expect("shrunk trace artifact should deserialize");
+        let json = serde_json::to_string(&artifact).expect("shrunk trace artifact should serialize");
+        let decoded: InteractionReplayArtifact = serde_json::from_str(&json).expect("shrunk trace artifact should deserialize");
 
         let mut replay_driver = InteractionDriver::new();
         let events = decoded
@@ -4939,10 +4112,7 @@ mod tests {
             .expect("shrunk trace should replay through primitive injection");
 
         assert!(!events.is_empty());
-        assert_eq!(
-            replay_driver.primitive_trace().len(),
-            decoded.primitive_trace.len()
-        );
+        assert_eq!(replay_driver.primitive_trace().len(), decoded.primitive_trace.len());
         let pointer = replay_driver.pointer_position();
         assert_eq!((pointer.x, pointer.y), (12.0, 0.0));
     }
@@ -4981,8 +4151,8 @@ mod tests {
             .try_execute_all([
                 InteractionCommand::pointer_move(10.0, 20.0),
                 InteractionCommand::WheelPixels {
-                    x: 10.0,
-                    y: 20.0,
+                    x:       10.0,
+                    y:       20.0,
                     delta_x: f32::INFINITY,
                     delta_y: 0.0,
                 },
@@ -4993,14 +4163,14 @@ mod tests {
             error,
             InteractionDriverError::NonFiniteSinkValue {
                 primitive_step_index: 1,
-                command: ReplayInteractionCommand::WheelPixels {
-                    x: 10.0,
-                    y: 20.0,
+                command:              ReplayInteractionCommand::WheelPixels {
+                    x:       10.0,
+                    y:       20.0,
                     delta_x: f32::INFINITY,
                     delta_y: 0.0,
                 },
-                field: "delta_x",
-                value: f32::INFINITY,
+                field:                "delta_x",
+                value:                f32::INFINITY,
             }
         );
         assert!(driver.primitive_trace().is_empty());
@@ -5014,11 +4184,7 @@ mod tests {
         let mut driver = InteractionDriver::new();
 
         let error = driver
-            .try_execute_intent(InteractionIntentCommand::move_pointer_to(
-                f32::INFINITY,
-                0.0,
-                PointerPathPolicy::Linear { steps: 3 },
-            ))
+            .try_execute_intent(InteractionIntentCommand::move_pointer_to(f32::INFINITY, 0.0, PointerPathPolicy::Linear { steps: 3 }))
             .expect_err("non-finite expanded pointer sample must be rejected");
 
         assert_eq!(driver.intent_trace().len(), 0);
@@ -5038,24 +4204,9 @@ mod tests {
     #[test]
     fn finite_sink_geometry_oracle_passes_finite_samples() {
         let evaluation = evaluate_finite_sink_geometry([
-            FiniteSinkGeometrySample::new(
-                FiniteGeometrySink::FinalWidgetRect,
-                "list_view.rect.x",
-                "layout",
-                10.0,
-            ),
-            FiniteSinkGeometrySample::new(
-                FiniteGeometrySink::SeparatorGeometry,
-                "list_view.columns[0].separator_x",
-                "list_view_probe",
-                127.0,
-            ),
-            FiniteSinkGeometrySample::new(
-                FiniteGeometrySink::HitTestBounds,
-                "list_view.header.hit_bounds.right",
-                "hit_test",
-                240.0,
-            ),
+            FiniteSinkGeometrySample::new(FiniteGeometrySink::FinalWidgetRect, "list_view.rect.x", "layout", 10.0),
+            FiniteSinkGeometrySample::new(FiniteGeometrySink::SeparatorGeometry, "list_view.columns[0].separator_x", "list_view_probe", 127.0),
+            FiniteSinkGeometrySample::new(FiniteGeometrySink::HitTestBounds, "list_view.header.hit_bounds.right", "hit_test", 240.0),
         ]);
 
         assert!(evaluation.passed());
@@ -5063,68 +4214,31 @@ mod tests {
         assert_eq!(evaluation.oracle_name, ORACLE_346_U1_NAME);
         assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
         assert_eq!(evaluation.failure_layer, None);
-        assert_eq!(
-            evaluation.derived_values.get("sample_count"),
-            Some(&"3".to_string())
-        );
-        assert_eq!(
-            evaluation.derived_values.get("non_finite_count"),
-            Some(&"0".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("sample_count"), Some(&"3".to_string()));
+        assert_eq!(evaluation.derived_values.get("non_finite_count"), Some(&"0".to_string()));
     }
 
     #[test]
     fn finite_sink_geometry_oracle_reports_first_non_finite_sink() {
         let evaluation = evaluate_finite_sink_geometry([
-            FiniteSinkGeometrySample::new(
-                FiniteGeometrySink::FinalWidgetRect,
-                "list_view.rect.x",
-                "layout",
-                10.0,
-            ),
-            FiniteSinkGeometrySample::new(
-                FiniteGeometrySink::SeparatorGeometry,
-                "list_view.columns[0].separator_x",
-                "list_view_probe",
-                f32::INFINITY,
-            ),
-            FiniteSinkGeometrySample::new(
-                FiniteGeometrySink::HitTestBounds,
-                "list_view.header.hit_bounds.right",
-                "hit_test",
-                f32::NAN,
-            ),
+            FiniteSinkGeometrySample::new(FiniteGeometrySink::FinalWidgetRect, "list_view.rect.x", "layout", 10.0),
+            FiniteSinkGeometrySample::new(FiniteGeometrySink::SeparatorGeometry, "list_view.columns[0].separator_x", "list_view_probe", f32::INFINITY),
+            FiniteSinkGeometrySample::new(FiniteGeometrySink::HitTestBounds, "list_view.header.hit_bounds.right", "hit_test", f32::NAN),
         ]);
 
         assert!(!evaluation.passed());
         assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
-        assert_eq!(
-            evaluation.failure_layer,
-            Some(InteractionFailureLayer::Layout)
-        );
-        assert_eq!(
-            evaluation.failed_sink,
-            Some(FiniteGeometrySink::SeparatorGeometry)
-        );
-        assert_eq!(
-            evaluation.failed_field_path,
-            Some("list_view.columns[0].separator_x".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_authority,
-            Some("list_view_probe".to_string())
-        );
+        assert_eq!(evaluation.failure_layer, Some(InteractionFailureLayer::Layout));
+        assert_eq!(evaluation.failed_sink, Some(FiniteGeometrySink::SeparatorGeometry));
+        assert_eq!(evaluation.failed_field_path, Some("list_view.columns[0].separator_x".to_string()));
+        assert_eq!(evaluation.failed_authority, Some("list_view_probe".to_string()));
         assert_eq!(evaluation.failed_value, Some("inf".to_string()));
-        assert_eq!(
-            evaluation.derived_values.get("non_finite_count"),
-            Some(&"2".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("non_finite_count"), Some(&"2".to_string()));
 
         let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
         assert!(!json.contains("Infinity"));
         assert!(!json.contains("NaN"));
-        let decoded: InteractionOracleEvaluation =
-            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        let decoded: InteractionOracleEvaluation = serde_json::from_str(&json).expect("oracle evaluation should deserialize");
         assert_eq!(decoded.failed_value, Some("inf".to_string()));
     }
 
@@ -5146,14 +4260,8 @@ mod tests {
         assert_eq!(evaluation.oracle_name, ORACLE_346_U3_NAME);
         assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
         assert_eq!(evaluation.failure_layer, None);
-        assert_eq!(
-            evaluation.derived_values.get("capture_exists"),
-            Some(&"true".to_string())
-        );
-        assert_eq!(
-            evaluation.derived_values.get("owner_id"),
-            Some(&"list_view.header.separator.0".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("capture_exists"), Some(&"true".to_string()));
+        assert_eq!(evaluation.derived_values.get("owner_id"), Some(&"list_view.header.separator.0".to_string()));
     }
 
     #[test]
@@ -5171,55 +4279,27 @@ mod tests {
 
         assert!(!evaluation.passed());
         assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
-        assert_eq!(
-            evaluation.failure_layer,
-            Some(InteractionFailureLayer::EventRouting)
-        );
-        assert_eq!(
-            evaluation.failed_subject,
-            Some("list_view.header.separator.0".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_requirement,
-            Some("capture_owner_received_release_or_cancel".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_authority,
-            Some("event_router".to_string())
-        );
+        assert_eq!(evaluation.failure_layer, Some(InteractionFailureLayer::EventRouting));
+        assert_eq!(evaluation.failed_subject, Some("list_view.header.separator.0".to_string()));
+        assert_eq!(evaluation.failed_requirement, Some("capture_owner_received_release_or_cancel".to_string()));
+        assert_eq!(evaluation.failed_authority, Some("event_router".to_string()));
 
         let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
-        let decoded: InteractionOracleEvaluation =
-            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
-        assert_eq!(
-            decoded.failed_requirement,
-            Some("capture_owner_received_release_or_cancel".to_string())
-        );
+        let decoded: InteractionOracleEvaluation = serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        assert_eq!(decoded.failed_requirement, Some("capture_owner_received_release_or_cancel".to_string()));
     }
 
     #[test]
     fn layout_settled_oracle_passes_clean_settle_boundary() {
-        let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(
-            InteractionSettleBoundary::Reconcile,
-            false,
-            Vec::new(),
-            false,
-            "layout_engine",
-        ));
+        let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(InteractionSettleBoundary::Reconcile, false, Vec::new(), false, "layout_engine"));
 
         assert!(evaluation.passed());
         assert_eq!(evaluation.oracle_id, ORACLE_346_U7_ID);
         assert_eq!(evaluation.oracle_name, ORACLE_346_U7_NAME);
         assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
         assert_eq!(evaluation.failure_layer, None);
-        assert_eq!(
-            evaluation.derived_values.get("settle_boundary"),
-            Some(&"Reconcile".to_string())
-        );
-        assert_eq!(
-            evaluation.derived_values.get("layout_dirty"),
-            Some(&"false".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("settle_boundary"), Some(&"Reconcile".to_string()));
+        assert_eq!(evaluation.derived_values.get("layout_dirty"), Some(&"false".to_string()));
     }
 
     #[test]
@@ -5234,16 +4314,8 @@ mod tests {
 
         assert!(evaluation.passed());
         assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
-        assert_eq!(
-            evaluation
-                .derived_values
-                .get("continuous_layout_invalidation_allowed"),
-            Some(&"true".to_string())
-        );
-        assert_eq!(
-            evaluation.derived_values.get("dirty_reasons"),
-            Some(&"animated_overlay".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("continuous_layout_invalidation_allowed"), Some(&"true".to_string()));
+        assert_eq!(evaluation.derived_values.get("dirty_reasons"), Some(&"animated_overlay".to_string()));
     }
 
     #[test]
@@ -5258,37 +4330,20 @@ mod tests {
 
         assert!(!evaluation.passed());
         assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
-        assert_eq!(
-            evaluation.failure_layer,
-            Some(InteractionFailureLayer::Layout)
-        );
+        assert_eq!(evaluation.failure_layer, Some(InteractionFailureLayer::Layout));
         assert_eq!(evaluation.failed_subject, Some("Reconcile".to_string()));
-        assert_eq!(
-            evaluation.failed_requirement,
-            Some("layout_clean_at_settle_boundary".to_string())
-        );
+        assert_eq!(evaluation.failed_requirement, Some("layout_clean_at_settle_boundary".to_string()));
         assert_eq!(evaluation.failed_value, Some("layout_dirty".to_string()));
-        assert_eq!(
-            evaluation.derived_values.get("dirty_reasons"),
-            Some(&"column_resize".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("dirty_reasons"), Some(&"column_resize".to_string()));
 
         let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
-        let decoded: InteractionOracleEvaluation =
-            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
-        assert_eq!(
-            decoded.failed_requirement,
-            Some("layout_clean_at_settle_boundary".to_string())
-        );
+        let decoded: InteractionOracleEvaluation = serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        assert_eq!(decoded.failed_requirement, Some("layout_clean_at_settle_boundary".to_string()));
     }
 
     #[test]
     fn incidental_navigation_integrity_oracle_passes_valid_incidental_target() {
-        let active_intent = InteractionIntentCommand::move_pointer_to(
-            100.0,
-            20.0,
-            PointerPathPolicy::Linear { steps: 4 },
-        );
+        let active_intent = InteractionIntentCommand::move_pointer_to(100.0, 20.0, PointerPathPolicy::Linear { steps: 4 });
         let universal = evaluate_finite_sink_geometry([FiniteSinkGeometrySample::new(
             FiniteGeometrySink::HitTestBounds,
             "row.3.hit_bounds.left",
@@ -5297,42 +4352,31 @@ mod tests {
         )]);
 
         let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
-            active_intent_index: 2,
-            primitive_step_index: 7,
-            active_intent_command: Some(ReplayInteractionIntentCommand::from(&active_intent)),
-            intended_target: InteractionTargetSnapshot {
-                target_id: Some("header.separator.0".to_string()),
-                target_kind: "separator".to_string(),
+            active_intent_index:          2,
+            primitive_step_index:         7,
+            active_intent_command:        Some(ReplayInteractionIntentCommand::from(&active_intent)),
+            intended_target:              InteractionTargetSnapshot {
+                target_id:    Some("header.separator.0".to_string()),
+                target_kind:  "separator".to_string(),
                 target_class: Some("header_separator".to_string()),
             },
-            incidental_target: InteractionTargetSnapshot {
-                target_id: Some("row.3.cell.name".to_string()),
-                target_kind: "cell".to_string(),
+            incidental_target:            InteractionTargetSnapshot {
+                target_id:    Some("row.3.cell.name".to_string()),
+                target_kind:  "cell".to_string(),
                 target_class: Some("body_cell".to_string()),
             },
-            path_policy: Some(PointerPathPolicy::Linear { steps: 4 }),
-            side_effects_suppressed: false,
+            path_policy:                  Some(PointerPathPolicy::Linear { steps: 4 }),
+            side_effects_suppressed:      false,
             universal_oracle_evaluations: vec![universal],
-            authority: "interaction_runner".to_string(),
+            authority:                    "interaction_runner".to_string(),
         });
 
         assert!(evaluation.passed());
         assert_eq!(evaluation.oracle_id, ORACLE_346_U11_ID);
         assert_eq!(evaluation.oracle_name, ORACLE_346_U11_NAME);
-        assert_eq!(
-            evaluation.derived_values.get("active_intent_command_class"),
-            Some(&"move_pointer_to".to_string())
-        );
-        assert_eq!(
-            evaluation.derived_values.get("incidental_target"),
-            Some(&"row.3.cell.name".to_string())
-        );
-        assert_eq!(
-            evaluation
-                .derived_values
-                .get("universal_oracle_failure_count"),
-            Some(&"0".to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("active_intent_command_class"), Some(&"move_pointer_to".to_string()));
+        assert_eq!(evaluation.derived_values.get("incidental_target"), Some(&"row.3.cell.name".to_string()));
+        assert_eq!(evaluation.derived_values.get("universal_oracle_failure_count"), Some(&"0".to_string()));
     }
 
     #[test]
@@ -5345,118 +4389,85 @@ mod tests {
         )]);
 
         let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
-            active_intent_index: 0,
-            primitive_step_index: 4,
-            active_intent_command: None,
-            intended_target: InteractionTargetSnapshot {
-                target_id: Some("header.separator.0".to_string()),
-                target_kind: "separator".to_string(),
+            active_intent_index:          0,
+            primitive_step_index:         4,
+            active_intent_command:        None,
+            intended_target:              InteractionTargetSnapshot {
+                target_id:    Some("header.separator.0".to_string()),
+                target_kind:  "separator".to_string(),
                 target_class: Some("header_separator".to_string()),
             },
-            incidental_target: InteractionTargetSnapshot {
-                target_id: Some("row.3.cell.name".to_string()),
-                target_kind: "cell".to_string(),
+            incidental_target:            InteractionTargetSnapshot {
+                target_id:    Some("row.3.cell.name".to_string()),
+                target_kind:  "cell".to_string(),
                 target_class: Some("body_cell".to_string()),
             },
-            path_policy: Some(PointerPathPolicy::Jittered {
-                steps: 5,
+            path_policy:                  Some(PointerPathPolicy::Jittered {
+                steps:     5,
                 amplitude: 1.0,
-                seed: 9,
+                seed:      9,
             }),
-            side_effects_suppressed: false,
+            side_effects_suppressed:      false,
             universal_oracle_evaluations: vec![failed_universal],
-            authority: "interaction_runner".to_string(),
+            authority:                    "interaction_runner".to_string(),
         });
 
         assert!(!evaluation.passed());
         assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
-        assert_eq!(
-            evaluation.failure_layer,
-            Some(InteractionFailureLayer::IncidentalInteraction)
-        );
-        assert_eq!(
-            evaluation.failed_subject,
-            Some("row.3.cell.name".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_requirement,
-            Some("incidental_target_satisfies_universal_oracles".to_string())
-        );
+        assert_eq!(evaluation.failure_layer, Some(InteractionFailureLayer::IncidentalInteraction));
+        assert_eq!(evaluation.failed_subject, Some("row.3.cell.name".to_string()));
+        assert_eq!(evaluation.failed_requirement, Some("incidental_target_satisfies_universal_oracles".to_string()));
         assert_eq!(evaluation.failed_value, Some(ORACLE_346_U1_ID.to_string()));
-        assert_eq!(
-            evaluation.derived_values.get("failed_universal_oracle_id"),
-            Some(&ORACLE_346_U1_ID.to_string())
-        );
+        assert_eq!(evaluation.derived_values.get("failed_universal_oracle_id"), Some(&ORACLE_346_U1_ID.to_string()));
 
         let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
-        let decoded: InteractionOracleEvaluation =
-            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        let decoded: InteractionOracleEvaluation = serde_json::from_str(&json).expect("oracle evaluation should deserialize");
         assert_eq!(decoded.failed_value, Some(ORACLE_346_U1_ID.to_string()));
     }
 
     #[test]
     fn incidental_navigation_integrity_oracle_reports_suppressed_side_effects() {
         let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
-            active_intent_index: 1,
-            primitive_step_index: 3,
-            active_intent_command: None,
-            intended_target: InteractionTargetSnapshot {
-                target_id: Some("header.separator.0".to_string()),
-                target_kind: "separator".to_string(),
+            active_intent_index:          1,
+            primitive_step_index:         3,
+            active_intent_command:        None,
+            intended_target:              InteractionTargetSnapshot {
+                target_id:    Some("header.separator.0".to_string()),
+                target_kind:  "separator".to_string(),
                 target_class: Some("header_separator".to_string()),
             },
-            incidental_target: InteractionTargetSnapshot {
-                target_id: Some("row.1.cell.name".to_string()),
-                target_kind: "cell".to_string(),
+            incidental_target:            InteractionTargetSnapshot {
+                target_id:    Some("row.1.cell.name".to_string()),
+                target_kind:  "cell".to_string(),
                 target_class: Some("body_cell".to_string()),
             },
-            path_policy: Some(PointerPathPolicy::EdgeAware {
+            path_policy:                  Some(PointerPathPolicy::EdgeAware {
                 approach: PointerApproach::HorizontalFirst,
-                steps: 4,
+                steps:    4,
             }),
-            side_effects_suppressed: true,
+            side_effects_suppressed:      true,
             universal_oracle_evaluations: Vec::new(),
-            authority: "interaction_runner".to_string(),
+            authority:                    "interaction_runner".to_string(),
         });
 
         assert!(!evaluation.passed());
-        assert_eq!(
-            evaluation.failed_requirement,
-            Some("incidental_side_effects_not_suppressed".to_string())
-        );
-        assert_eq!(
-            evaluation.failed_value,
-            Some("side_effects_suppressed".to_string())
-        );
-        assert_eq!(
-            evaluation.derived_values.get("side_effects_suppressed"),
-            Some(&"true".to_string())
-        );
+        assert_eq!(evaluation.failed_requirement, Some("incidental_side_effects_not_suppressed".to_string()));
+        assert_eq!(evaluation.failed_value, Some("side_effects_suppressed".to_string()));
+        assert_eq!(evaluation.derived_values.get("side_effects_suppressed"), Some(&"true".to_string()));
     }
 
     #[test]
     fn replay_artifact_round_trips_and_replays_primitive_commands() {
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 3 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Linear { steps: 3 }));
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
         assert!(artifact.is_supported_schema());
         assert_eq!(artifact.intent_trace.len(), 1);
         assert_eq!(artifact.primitive_trace.len(), 6);
 
         let json = serde_json::to_string(&artifact).expect("artifact should serialize");
-        let decoded: InteractionReplayArtifact =
-            serde_json::from_str(&json).expect("artifact should deserialize");
+        let decoded: InteractionReplayArtifact = serde_json::from_str(&json).expect("artifact should deserialize");
 
         let mut replay_driver = InteractionDriver::new();
         replay_driver.execute_all(decoded.primitive_commands());
@@ -5469,16 +4480,9 @@ mod tests {
     #[test]
     fn intent_trace_records_click_target_metadata_in_replay_artifact() {
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::click_target(
-            12.5,
-            7.25,
-            PointerPathPolicy::Linear { steps: 2 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::click_target(12.5, 7.25, PointerPathPolicy::Linear { steps: 2 }));
 
-        let trace = driver
-            .intent_trace()
-            .first()
-            .expect("intent trace should record click target");
+        let trace = driver.intent_trace().first().expect("intent trace should record click target");
         assert_eq!(trace.target_trace.len(), 1);
 
         let target = &trace.target_trace[0];
@@ -5486,37 +4490,18 @@ mod tests {
         assert_eq!(target.target_kind, "click_target");
         assert_eq!(target.target_class, Some("click_target".to_string()));
         assert_eq!(target.coordinate_space, "logical_window");
-        assert_eq!(
-            (target.resolved_point.x, target.resolved_point.y),
-            (12.5, 7.25)
-        );
-        assert_eq!(
-            target.source_probe_id,
-            "interaction_driver.synthetic_point_target"
-        );
+        assert_eq!((target.resolved_point.x, target.resolved_point.y), (12.5, 7.25));
+        assert_eq!(target.source_probe_id, "interaction_driver.synthetic_point_target");
         assert_eq!(target.probe_epoch, 0);
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
         assert_eq!(artifact.intent_trace[0].target_trace, trace.target_trace);
 
         let json = serde_json::to_string(&artifact).expect("artifact should serialize");
         assert!(json.contains("\"target_trace\""));
-        let decoded: InteractionReplayArtifact =
-            serde_json::from_str(&json).expect("artifact should deserialize");
-        assert_eq!(
-            decoded.intent_trace[0].target_trace[0].target_id,
-            "click_target:logical_window:12.500:7.250"
-        );
-        assert_eq!(
-            decoded.intent_trace[0].target_trace[0].source_probe_id,
-            "interaction_driver.synthetic_point_target"
-        );
+        let decoded: InteractionReplayArtifact = serde_json::from_str(&json).expect("artifact should deserialize");
+        assert_eq!(decoded.intent_trace[0].target_trace[0].target_id, "click_target:logical_window:12.500:7.250");
+        assert_eq!(decoded.intent_trace[0].target_trace[0].source_probe_id, "interaction_driver.synthetic_point_target");
     }
 
     #[test]
@@ -5531,10 +4516,7 @@ mod tests {
             17,
         );
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::click_interaction_target(
-            target.clone(),
-            PointerPathPolicy::Linear { steps: 2 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::click_interaction_target(target.clone(), PointerPathPolicy::Linear { steps: 2 }));
 
         match &driver.intent_trace()[0].intent_command {
             InteractionIntentCommand::ClickTarget { target, .. } => {
@@ -5545,31 +4527,21 @@ mod tests {
             other => panic!("expected click target intent, got {other:?}"),
         }
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            None,
-            &driver,
-        );
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, None, &driver);
         match &artifact.intent_trace[0].intent_command {
             ReplayInteractionIntentCommand::ClickTarget { target, .. } => {
                 assert_eq!(target.target_id, "lv1.column_separator.index_name");
                 assert_eq!(target.target_kind, "column_separator");
                 assert_eq!(target.target_class, Some("header_separator".to_string()));
                 assert_eq!(target.coordinate_space, "logical_window");
-                assert_eq!(
-                    (target.resolved_point.x, target.resolved_point.y),
-                    (99.0, 12.0)
-                );
+                assert_eq!((target.resolved_point.x, target.resolved_point.y), (99.0, 12.0));
                 assert_eq!(target.source_probe_id, "list_view_resize_probe");
                 assert_eq!(target.probe_epoch, 17);
             }
             other => panic!("expected replay click target intent, got {other:?}"),
         }
 
-        let replay_intent =
-            InteractionIntentCommand::from(&artifact.intent_trace[0].intent_command);
+        let replay_intent = InteractionIntentCommand::from(&artifact.intent_trace[0].intent_command);
         match replay_intent {
             InteractionIntentCommand::ClickTarget { target, .. } => {
                 assert_eq!(target.target_id, "lv1.column_separator.index_name");
@@ -5581,10 +4553,7 @@ mod tests {
 
         let value = serde_json::to_value(&artifact).expect("artifact should convert to JSON value");
         let command_target = &value["intent_trace"][0]["intent_command"]["target"];
-        assert_eq!(
-            command_target["target_id"],
-            "lv1.column_separator.index_name"
-        );
+        assert_eq!(command_target["target_id"], "lv1.column_separator.index_name");
         assert_eq!(command_target["source_probe_id"], "list_view_resize_probe");
         assert!(command_target.get("x").is_none());
         assert_eq!(command_target["resolved_point"]["x"], 99.0);
@@ -5594,105 +4563,38 @@ mod tests {
     #[test]
     fn intent_trace_records_drag_endpoint_target_metadata() {
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
-            1.0,
-            2.0,
-            11.0,
-            12.0,
-            PointerPathPolicy::Linear { steps: 4 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(1.0, 2.0, 11.0, 12.0, PointerPathPolicy::Linear { steps: 4 }));
 
-        let trace = driver
-            .intent_trace()
-            .first()
-            .expect("intent trace should record drag target endpoints");
+        let trace = driver.intent_trace().first().expect("intent trace should record drag target endpoints");
         assert_eq!(trace.target_trace.len(), 2);
 
-        assert_eq!(
-            trace.target_trace[0].target_id,
-            "drag_from:logical_window:1.000:2.000"
-        );
+        assert_eq!(trace.target_trace[0].target_id, "drag_from:logical_window:1.000:2.000");
         assert_eq!(trace.target_trace[0].target_kind, "drag_from");
-        assert_eq!(
-            trace.target_trace[0].target_class,
-            Some("drag_start_target".to_string())
-        );
-        assert_eq!(
-            (
-                trace.target_trace[0].resolved_point.x,
-                trace.target_trace[0].resolved_point.y,
-            ),
-            (1.0, 2.0)
-        );
+        assert_eq!(trace.target_trace[0].target_class, Some("drag_start_target".to_string()));
+        assert_eq!((trace.target_trace[0].resolved_point.x, trace.target_trace[0].resolved_point.y,), (1.0, 2.0));
 
-        assert_eq!(
-            trace.target_trace[1].target_id,
-            "drag_to:logical_window:11.000:12.000"
-        );
+        assert_eq!(trace.target_trace[1].target_id, "drag_to:logical_window:11.000:12.000");
         assert_eq!(trace.target_trace[1].target_kind, "drag_to");
-        assert_eq!(
-            trace.target_trace[1].target_class,
-            Some("drag_end_target".to_string())
-        );
-        assert_eq!(
-            (
-                trace.target_trace[1].resolved_point.x,
-                trace.target_trace[1].resolved_point.y,
-            ),
-            (11.0, 12.0)
-        );
+        assert_eq!(trace.target_trace[1].target_class, Some("drag_end_target".to_string()));
+        assert_eq!((trace.target_trace[1].resolved_point.x, trace.target_trace[1].resolved_point.y,), (11.0, 12.0));
     }
 
     #[test]
     fn confidence_packet_records_path_and_incidental_coverage() {
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
-            30.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 3 },
-        ));
-        driver.record_coverage_key(CoverageKey::CrossedHoverTargetClass(
-            "body_cell".to_string(),
-        ));
-        driver.record_coverage_key(CoverageKey::CrossedSeparatorClass(
-            "header_separator".to_string(),
-        ));
-        driver.record_coverage_key(CoverageKey::IncidentalRouteTargetClass(
-            "body_cell".to_string(),
-        ));
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(30.0, 0.0, PointerPathPolicy::Linear { steps: 3 }));
+        driver.record_coverage_key(CoverageKey::CrossedHoverTargetClass("body_cell".to_string()));
+        driver.record_coverage_key(CoverageKey::CrossedSeparatorClass("header_separator".to_string()));
+        driver.record_coverage_key(CoverageKey::IncidentalRouteTargetClass("body_cell".to_string()));
 
-        let coverage_summary = InteractionCoverageSummary::from_coverage(
-            driver.coverage(),
-            ["header_separator", "header_separator", "body_cell"],
-        );
-        assert_eq!(
-            coverage_summary.path_policy_classes,
-            vec![PointerPathPolicyClass::Linear]
-        );
-        assert_eq!(
-            coverage_summary.incidental_target_classes,
-            vec!["body_cell".to_string(), "header_separator".to_string()]
-        );
-        assert_eq!(
-            coverage_summary.path_sample_count_classes,
-            vec![PointerPathSampleCountClass::MultiSample]
-        );
-        assert_eq!(
-            coverage_summary.coalesced_move_classes,
-            vec![PointerMoveExposureClass::FrameSeparated]
-        );
-        assert_eq!(
-            coverage_summary.crossed_hover_target_classes,
-            vec!["body_cell".to_string()]
-        );
-        assert_eq!(
-            coverage_summary.crossed_separator_classes,
-            vec!["header_separator".to_string()]
-        );
-        assert_eq!(
-            coverage_summary.incidental_route_target_classes,
-            vec!["body_cell".to_string()]
-        );
+        let coverage_summary = InteractionCoverageSummary::from_coverage(driver.coverage(), ["header_separator", "header_separator", "body_cell"]);
+        assert_eq!(coverage_summary.path_policy_classes, vec![PointerPathPolicyClass::Linear]);
+        assert_eq!(coverage_summary.incidental_target_classes, vec!["body_cell".to_string(), "header_separator".to_string()]);
+        assert_eq!(coverage_summary.path_sample_count_classes, vec![PointerPathSampleCountClass::MultiSample]);
+        assert_eq!(coverage_summary.coalesced_move_classes, vec![PointerMoveExposureClass::FrameSeparated]);
+        assert_eq!(coverage_summary.crossed_hover_target_classes, vec!["body_cell".to_string()]);
+        assert_eq!(coverage_summary.crossed_separator_classes, vec!["header_separator".to_string()]);
+        assert_eq!(coverage_summary.incidental_route_target_classes, vec!["body_cell".to_string()]);
 
         let profile = test_profile();
         let packet = InteractionConfidencePacket::from_input(InteractionConfidencePacketInput {
@@ -5710,9 +4612,9 @@ mod tests {
             transaction_count: 1,
             coverage_summary,
             saturation_summary: InteractionSaturationSummary {
-                frontier_keys_seen: driver.coverage().total_keys(),
+                frontier_keys_seen:     driver.coverage().total_keys(),
                 frontier_keys_required: driver.coverage().total_keys(),
-                frontier_saturated: true,
+                frontier_saturated:     true,
             },
             elapsed_time: InteractionElapsedTime { milliseconds: 12 },
             failure_count: 0,
@@ -5726,51 +4628,26 @@ mod tests {
         });
 
         let json = serde_json::to_string(&packet).expect("confidence packet should serialize");
-        let decoded: InteractionConfidencePacket =
-            serde_json::from_str(&json).expect("confidence packet should deserialize");
+        let decoded: InteractionConfidencePacket = serde_json::from_str(&json).expect("confidence packet should deserialize");
 
         assert_eq!(decoded.failure_count, 0);
         assert_eq!(decoded.run_profile_id, "test-profile");
         assert!(decoded.run_profile_hash.starts_with("sha256:"));
         assert_eq!(decoded.timeout_policy, test_timeout_policy());
         assert!(decoded.visual_diagnostics_status.unavailable);
-        assert_eq!(
-            decoded.constitution_boundary_profile.input_fusion_owner,
-            "InputFusion"
-        );
+        assert_eq!(decoded.constitution_boundary_profile.input_fusion_owner, "InputFusion");
         assert!(decoded.constitution_boundary_check_status.passed);
-        assert_eq!(
-            decoded.positive_claim,
-            INTERACTION_CONFIDENCE_POSITIVE_CLAIM
-        );
-        assert_eq!(
-            decoded.coverage_summary.path_policy_classes,
-            vec![PointerPathPolicyClass::Linear]
-        );
-        assert_eq!(
-            decoded.coverage_summary.incidental_target_classes,
-            vec!["body_cell".to_string(), "header_separator".to_string()]
-        );
+        assert_eq!(decoded.positive_claim, INTERACTION_CONFIDENCE_POSITIVE_CLAIM);
+        assert_eq!(decoded.coverage_summary.path_policy_classes, vec![PointerPathPolicyClass::Linear]);
+        assert_eq!(decoded.coverage_summary.incidental_target_classes, vec!["body_cell".to_string(), "header_separator".to_string()]);
     }
 
     #[test]
     fn failure_packet_schema_records_replayable_intent_and_primitive_traces() {
         let mut driver = InteractionDriver::new();
-        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
-            0.0,
-            0.0,
-            10.0,
-            0.0,
-            PointerPathPolicy::Linear { steps: 5 },
-        ));
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(0.0, 0.0, 10.0, 0.0, PointerPathPolicy::Linear { steps: 5 }));
 
-        let artifact = InteractionReplayArtifact::from_driver(
-            ReplayMode::ExactIntent,
-            "lv1",
-            42,
-            Some(7),
-            &driver,
-        );
+        let artifact = InteractionReplayArtifact::from_driver(ReplayMode::ExactIntent, "lv1", 42, Some(7), &driver);
         let mut pre_fields = BTreeMap::new();
         pre_fields.insert("width".to_string(), "100".to_string());
         let mut post_fields = BTreeMap::new();
@@ -5778,110 +4655,99 @@ mod tests {
         let profile = test_profile();
 
         let packet = InteractionFailurePacket {
-            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
-            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
-            failure_id: "failure-1".to_string(),
-            run_profile_id: profile.profile_id.clone(),
-            run_profile_hash: profile.profile_hash(),
-            invariant_id: "ORACLE-346-R4".to_string(),
-            invariant_name: "No Opposite-Direction First Drag".to_string(),
-            severity: InteractionFailureSeverity::P1,
-            fixture_id: "lv1".to_string(),
-            root_seed: 42,
-            shrink_seed: Some(7),
-            replay_command: "cargo test interaction_fuzz_replay -- failure-1".to_string(),
-            injection_path: InteractionInjectionPath::IntentExpansion,
-            settle_boundary: InteractionSettleBoundary::Frame,
-            failing_intent_index: Some(0),
-            failing_transaction_index: Some(0),
-            failing_primitive_step_index: Some(4),
-            active_intent_command: artifact
-                .intent_trace
-                .first()
-                .map(|trace| trace.intent_command.clone()),
-            command_that_failed: artifact
-                .primitive_trace
-                .get(4)
-                .map(|trace| trace.command.clone()),
-            intended_target: Some(InteractionTargetSnapshot {
-                target_id: Some("column-0-separator".to_string()),
-                target_kind: "separator".to_string(),
+            schema_version:                     INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema:                             INTERACTION_FUZZ_SCHEMA.to_string(),
+            failure_id:                         "failure-1".to_string(),
+            run_profile_id:                     profile.profile_id.clone(),
+            run_profile_hash:                   profile.profile_hash(),
+            invariant_id:                       "ORACLE-346-R4".to_string(),
+            invariant_name:                     "No Opposite-Direction First Drag".to_string(),
+            severity:                           InteractionFailureSeverity::P1,
+            fixture_id:                         "lv1".to_string(),
+            root_seed:                          42,
+            shrink_seed:                        Some(7),
+            replay_command:                     "cargo test interaction_fuzz_replay -- failure-1".to_string(),
+            injection_path:                     InteractionInjectionPath::IntentExpansion,
+            settle_boundary:                    InteractionSettleBoundary::Frame,
+            failing_intent_index:               Some(0),
+            failing_transaction_index:          Some(0),
+            failing_primitive_step_index:       Some(4),
+            active_intent_command:              artifact.intent_trace.first().map(|trace| trace.intent_command.clone()),
+            command_that_failed:                artifact.primitive_trace.get(4).map(|trace| trace.command.clone()),
+            intended_target:                    Some(InteractionTargetSnapshot {
+                target_id:    Some("column-0-separator".to_string()),
+                target_kind:  "separator".to_string(),
                 target_class: Some("header_separator".to_string()),
             }),
-            resolved_target: Some(InteractionTargetSnapshot {
-                target_id: Some("column-0-separator".to_string()),
-                target_kind: "separator".to_string(),
+            resolved_target:                    Some(InteractionTargetSnapshot {
+                target_id:    Some("column-0-separator".to_string()),
+                target_kind:  "separator".to_string(),
                 target_class: Some("header_separator".to_string()),
             }),
-            incidental_target: None,
-            path_policy: Some(PointerPathPolicy::Linear { steps: 5 }),
-            intent_trace: artifact.intent_trace.clone(),
-            primitive_trace: artifact.primitive_trace.clone(),
-            shrunk_trace: artifact.clone(),
-            unshrunk_trace_reference: Some("failure-1.unshrunk.json".to_string()),
-            pre_state: InteractionStateSnapshot {
+            incidental_target:                  None,
+            path_policy:                        Some(PointerPathPolicy::Linear { steps: 5 }),
+            intent_trace:                       artifact.intent_trace.clone(),
+            primitive_trace:                    artifact.primitive_trace.clone(),
+            shrunk_trace:                       artifact.clone(),
+            unshrunk_trace_reference:           Some("failure-1.unshrunk.json".to_string()),
+            pre_state:                          InteractionStateSnapshot {
                 state_id: "pre".to_string(),
-                fields: pre_fields,
+                fields:   pre_fields,
             },
-            post_state: InteractionStateSnapshot {
+            post_state:                         InteractionStateSnapshot {
                 state_id: "post".to_string(),
-                fields: post_fields.clone(),
+                fields:   post_fields.clone(),
             },
-            expected_state: InteractionStateSnapshot {
+            expected_state:                     InteractionStateSnapshot {
                 state_id: "expected".to_string(),
-                fields: post_fields.clone(),
+                fields:   post_fields.clone(),
             },
-            observed_state: InteractionStateSnapshot {
+            observed_state:                     InteractionStateSnapshot {
                 state_id: "observed".to_string(),
-                fields: post_fields,
+                fields:   post_fields,
             },
-            probe_snapshots: vec![InteractionProbeSnapshotArtifact {
-                source_layer: "widget_probe".to_string(),
-                source_owner: "ListViewResizeProbe".to_string(),
-                layout_epoch: 1,
-                frame_number: 2,
+            probe_snapshots:                    vec![InteractionProbeSnapshotArtifact {
+                source_layer:    "widget_probe".to_string(),
+                source_owner:    "ListViewResizeProbe".to_string(),
+                layout_epoch:    1,
+                frame_number:    2,
                 settle_boundary: InteractionSettleBoundary::Frame,
                 snapshot_reason: "oracle_failure_context".to_string(),
-                payload: serde_json::json!({
+                payload:         serde_json::json!({
                     "widget_id": 1,
                     "resize_state": "dragging"
                 }),
             }],
-            layer_classification: InteractionFailureLayer::WidgetState,
-            ownership_chain: vec![
-                "generator".to_string(),
-                "driver".to_string(),
-                "oracle".to_string(),
-            ],
-            coverage_key: Some(CoverageKey::ThresholdCrossing),
-            timeout_policy: profile.timeout_policy.clone(),
-            progress_marker_history: vec![InteractionProgressMarker {
-                command_index: 4,
-                frame_index: 2,
-                layout_epoch: 1,
-                scene_epoch: 1,
-                dirty_state_hash: "clean".to_string(),
+            layer_classification:               InteractionFailureLayer::WidgetState,
+            ownership_chain:                    vec!["generator".to_string(), "driver".to_string(), "oracle".to_string()],
+            coverage_key:                       Some(CoverageKey::ThresholdCrossing),
+            timeout_policy:                     profile.timeout_policy.clone(),
+            progress_marker_history:            vec![InteractionProgressMarker {
+                command_index:           4,
+                frame_index:             2,
+                layout_epoch:            1,
+                scene_epoch:             1,
+                dirty_state_hash:        "clean".to_string(),
                 deferred_mutation_count: 0,
-                capture_owner_class: "separator".to_string(),
-                focus_owner_class: "list_view".to_string(),
-                routed_target_class: "header_separator".to_string(),
+                capture_owner_class:     "separator".to_string(),
+                focus_owner_class:       "list_view".to_string(),
+                routed_target_class:     "header_separator".to_string(),
             }],
-            visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
-            visual_trace_artifacts: vec![InteractionVisualTraceArtifact {
+            visual_diagnostics_status:          profile.visual_diagnostics_policy.status(),
+            visual_trace_artifacts:             vec![InteractionVisualTraceArtifact {
                 artifact_kind: "pointer_path_svg".to_string(),
-                path: "diagnostics/pointer-path.svg".to_string(),
-                detector_id: "ORACLE-346-R4".to_string(),
+                path:          "diagnostics/pointer-path.svg".to_string(),
+                detector_id:   "ORACLE-346-R4".to_string(),
             }],
-            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_profile:      profile.constitution_boundary_profile.clone(),
             constitution_boundary_check_status: test_constitution_boundary_check_status(),
-            chaos_failure_fields: None,
-            related_specs: vec!["SPEC-HAL-346".to_string()],
-            promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+            chaos_failure_fields:               None,
+            related_specs:                      vec!["SPEC-HAL-346".to_string()],
+            promotion_target:                   Some("src/tests/interaction_fuzz".to_string()),
         };
 
         let json = serde_json::to_string(&packet).expect("failure packet should serialize");
-        let decoded: InteractionFailurePacket =
-            serde_json::from_str(&json).expect("failure packet should deserialize");
+        let decoded: InteractionFailurePacket = serde_json::from_str(&json).expect("failure packet should deserialize");
 
         assert_eq!(decoded.intent_trace.len(), 1);
         assert!(!decoded.primitive_trace.is_empty());
@@ -5893,37 +4759,19 @@ mod tests {
         assert_eq!(decoded.progress_marker_history.len(), 1);
         assert_eq!(decoded.probe_snapshots.len(), 1);
         assert_eq!(decoded.probe_snapshots[0].source_layer, "widget_probe");
-        assert_eq!(
-            decoded.probe_snapshots[0].source_owner,
-            "ListViewResizeProbe"
-        );
+        assert_eq!(decoded.probe_snapshots[0].source_owner, "ListViewResizeProbe");
         assert_eq!(decoded.probe_snapshots[0].layout_epoch, 1);
         assert_eq!(decoded.probe_snapshots[0].frame_number, 2);
-        assert_eq!(
-            decoded.probe_snapshots[0].settle_boundary,
-            InteractionSettleBoundary::Frame
-        );
-        assert_eq!(
-            decoded.probe_snapshots[0].snapshot_reason,
-            "oracle_failure_context"
-        );
+        assert_eq!(decoded.probe_snapshots[0].settle_boundary, InteractionSettleBoundary::Frame);
+        assert_eq!(decoded.probe_snapshots[0].snapshot_reason, "oracle_failure_context");
         assert_eq!(decoded.probe_snapshots[0].payload["widget_id"], 1);
-        assert_eq!(
-            decoded.probe_snapshots[0].payload["resize_state"],
-            "dragging"
-        );
+        assert_eq!(decoded.probe_snapshots[0].payload["resize_state"], "dragging");
         assert!(decoded.visual_diagnostics_status.unavailable);
-        assert_eq!(
-            decoded.visual_diagnostics_status.reason,
-            Some("headless".to_string())
-        );
+        assert_eq!(decoded.visual_diagnostics_status.reason, Some("headless".to_string()));
         assert_eq!(decoded.visual_diagnostics_status.profile_policy, "headless");
         assert_eq!(decoded.visual_trace_artifacts.len(), 1);
         assert!(decoded.constitution_boundary_check_status.passed);
         assert!(decoded.chaos_failure_fields.is_none());
-        assert_eq!(
-            decoded.shrunk_trace.primitive_commands().len(),
-            decoded.primitive_trace.len()
-        );
+        assert_eq!(decoded.shrunk_trace.primitive_commands().len(), decoded.primitive_trace.len());
     }
 }

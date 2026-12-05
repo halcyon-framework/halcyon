@@ -5,17 +5,21 @@
 // Shares Vertex, Uniforms, and OVERLAY_SHADER with CandleSeries.
 
 use super::{PhysicalRect, Series};
-use crate::core::paint::Color;
-use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
-use crate::plot::transform::Transform;
+use crate::{
+    core::paint::Color,
+    plot::{
+        series::candle::{OVERLAY_SHADER, Uniforms, Vertex},
+        transform::Transform,
+    },
+};
 
 /// A single bar data point.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BarPoint {
     /// X-axis center of the bar (time, index, etc.).
-    pub x: f64,
+    pub x:     f64,
     /// Bar value (height extends from baseline to this value).
-    pub y: f64,
+    pub y:     f64,
     /// Optional per-bar color override. None = use series default.
     pub color: Option<Color>,
 }
@@ -24,12 +28,12 @@ pub struct BarPoint {
 #[derive(Debug, Clone)]
 pub struct BarStyle {
     /// Default bar color RGBA (used when BarPoint.color is None).
-    pub color: Color,
+    pub color:             Color,
     /// Bar width as a fraction of the interval between adjacent bars.
     /// 1.0 = bars touch, 0.8 = 20% gap between bars. Default 0.8.
-    pub width_fraction: f32,
+    pub width_fraction:    f32,
     /// Y value where bars start. Default 0.0 (bars grow upward from zero).
-    pub baseline: f64,
+    pub baseline:          f64,
     /// If set, bars ignore the chart's Y axis and instead normalize
     /// to occupy this fraction of the viewport height, anchored to
     /// the bottom. E.g. 0.2 = bars fill the bottom 20% of the chart.
@@ -40,9 +44,9 @@ pub struct BarStyle {
 impl Default for BarStyle {
     fn default() -> Self {
         Self {
-            color: Color::from_srgb(0.3, 0.5, 1.0, 0.7),
-            width_fraction: 0.8,
-            baseline: 0.0,
+            color:             Color::from_srgb(0.3, 0.5, 1.0, 0.7),
+            width_fraction:    0.8,
+            baseline:          0.0,
             viewport_fraction: None,
         }
     }
@@ -50,41 +54,41 @@ impl Default for BarStyle {
 
 pub struct BarSeries {
     // Data
-    points: Vec<BarPoint>,
-    style: BarStyle,
-    z: u32,
-    auto_scale: bool,
-    theme_style: bool,
-    volume_ratios: Option<Vec<f32>>,
+    points:               Vec<BarPoint>,
+    style:                BarStyle,
+    z:                    u32,
+    auto_scale:           bool,
+    theme_style:          bool,
+    volume_ratios:        Option<Vec<f32>>,
     viewport_scrim_color: Color,
     theme_viewport_scrim: bool,
 
     // GPU resources (created in init)
-    pipeline: Option<wgpu::RenderPipeline>,
-    uniform_buffer: Option<wgpu::Buffer>,
+    pipeline:           Option<wgpu::RenderPipeline>,
+    uniform_buffer:     Option<wgpu::Buffer>,
     uniform_bind_group: Option<wgpu::BindGroup>,
 
     // Per-frame buffers
     vertex_buffer: Option<wgpu::Buffer>,
-    vertex_count: u32,
+    vertex_count:  u32,
 }
 
 impl BarSeries {
     pub fn new() -> Self {
         Self {
-            points: Vec::new(),
-            style: BarStyle::default(),
-            z: 1,
-            auto_scale: true,
-            theme_style: true,
-            volume_ratios: None,
+            points:               Vec::new(),
+            style:                BarStyle::default(),
+            z:                    1,
+            auto_scale:           true,
+            theme_style:          true,
+            volume_ratios:        None,
             viewport_scrim_color: Color::from_linear(0.0, 0.0, 0.0, 0.65),
             theme_viewport_scrim: true,
-            pipeline: None,
-            uniform_buffer: None,
-            uniform_bind_group: None,
-            vertex_buffer: None,
-            vertex_count: 0,
+            pipeline:             None,
+            uniform_buffer:       None,
+            uniform_bind_group:   None,
+            vertex_buffer:        None,
+            vertex_count:         0,
         }
     }
 
@@ -144,12 +148,7 @@ impl BarSeries {
         if self.points.len() < 2 {
             return 1.0;
         }
-        let mut intervals: Vec<f64> = self
-            .points
-            .windows(2)
-            .map(|w| (w[1].x - w[0].x).abs())
-            .filter(|&d| d > 0.0)
-            .collect();
+        let mut intervals: Vec<f64> = self.points.windows(2).map(|w| (w[1].x - w[0].x).abs()).filter(|&d| d > 0.0).collect();
 
         if intervals.is_empty() {
             return 1.0;
@@ -158,12 +157,7 @@ impl BarSeries {
         intervals[intervals.len() / 2] * self.style.width_fraction as f64
     }
 
-    fn build_vertices(
-        &self,
-        transform: &Transform,
-        viewport_width: f32,
-        viewport_height: f32,
-    ) -> Vec<Vertex> {
+    fn build_vertices(&self, transform: &Transform, viewport_width: f32, viewport_height: f32) -> Vec<Vertex> {
         if self.points.is_empty() {
             return Vec::new();
         }
@@ -191,27 +185,27 @@ impl BarSeries {
             let scrim_color = self.viewport_scrim_color.to_array();
             verts.push(Vertex {
                 position: [0.0, scrim_top],
-                color: scrim_color,
+                color:    scrim_color,
             });
             verts.push(Vertex {
                 position: [viewport_width, scrim_top],
-                color: scrim_color,
+                color:    scrim_color,
             });
             verts.push(Vertex {
                 position: [0.0, viewport_height],
-                color: scrim_color,
+                color:    scrim_color,
             });
             verts.push(Vertex {
                 position: [0.0, viewport_height],
-                color: scrim_color,
+                color:    scrim_color,
             });
             verts.push(Vertex {
                 position: [viewport_width, scrim_top],
-                color: scrim_color,
+                color:    scrim_color,
             });
             verts.push(Vertex {
                 position: [viewport_width, viewport_height],
-                color: scrim_color,
+                color:    scrim_color,
             });
         }
 
@@ -220,10 +214,7 @@ impl BarSeries {
                 continue;
             }
 
-            let (Some(x1), Some(x2)) = (
-                transform.x_to_px_checked(p.x - half_w),
-                transform.x_to_px_checked(p.x + half_w),
-            ) else {
+            let (Some(x1), Some(x2)) = (transform.x_to_px_checked(p.x - half_w), transform.x_to_px_checked(p.x + half_w)) else {
                 continue;
             };
 
@@ -234,10 +225,7 @@ impl BarSeries {
                 let top_y = bottom - bar_height;
                 (top_y, bottom)
             } else {
-                let (Some(y_val), Some(y_base)) = (
-                    transform.y_to_px_checked(p.y),
-                    transform.y_to_px_checked(self.style.baseline),
-                ) else {
+                let (Some(y_val), Some(y_base)) = (transform.y_to_px_checked(p.y), transform.y_to_px_checked(self.style.baseline)) else {
                     continue;
                 };
                 (y_val.min(y_base), y_val.max(y_base))
@@ -249,30 +237,12 @@ impl BarSeries {
 
             let color = p.color.unwrap_or(self.style.color).to_array();
 
-            verts.push(Vertex {
-                position: [x1, top],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x2, top],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x1, bot],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x1, bot],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x2, top],
-                color,
-            });
-            verts.push(Vertex {
-                position: [x2, bot],
-                color,
-            });
+            verts.push(Vertex { position: [x1, top], color });
+            verts.push(Vertex { position: [x2, top], color });
+            verts.push(Vertex { position: [x1, bot], color });
+            verts.push(Vertex { position: [x1, bot], color });
+            verts.push(Vertex { position: [x2, top], color });
+            verts.push(Vertex { position: [x2, bot], color });
         }
 
         verts
@@ -282,78 +252,78 @@ impl BarSeries {
 impl Series for BarSeries {
     fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("BarSeries Uniform Buffer"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            label:              Some("BarSeries Uniform Buffer"),
+            size:               std::mem::size_of::<Uniforms>() as u64,
+            usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("BarSeries Bind Group Layout"),
+            label:   Some("BarSeries Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+                binding:    0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                ty:         wgpu::BindingType::Buffer {
+                    ty:                 wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: None,
+                    min_binding_size:   None,
                 },
-                count: None,
+                count:      None,
             }],
         });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("BarSeries Bind Group"),
-            layout: &bind_group_layout,
+            label:   Some("BarSeries Bind Group"),
+            layout:  &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                binding:  0,
                 resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("BarSeries Pipeline Layout"),
+            label:              Some("BarSeries Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
+            immediate_size:     0,
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("BarSeries Overlay Shader"),
+            label:  Some("BarSeries Overlay Shader"),
             source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("BarSeries Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(Vertex::desc())],
+            label:          Some("BarSeries Pipeline"),
+            layout:         Some(&pipeline_layout),
+            vertex:         wgpu::VertexState {
+                module:              &shader,
+                entry_point:         Some("vs_main"),
+                buffers:             &[Some(Vertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
+            fragment:       Some(wgpu::FragmentState {
+                module:              &shader,
+                entry_point:         Some("fs_main"),
+                targets:             &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
+            primitive:      wgpu::PrimitiveState {
+                topology:           wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
+                front_face:         wgpu::FrontFace::Ccw,
+                cull_mode:          None,
+                unclipped_depth:    false,
+                polygon_mode:       wgpu::PolygonMode::Fill,
+                conservative:       false,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil:  None,
+            multisample:    wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache:          None,
         });
 
         self.pipeline = Some(pipeline);
@@ -361,13 +331,7 @@ impl Series for BarSeries {
         self.uniform_bind_group = Some(uniform_bind_group);
     }
 
-    fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        transform: &Transform,
-        viewport: PhysicalRect,
-    ) {
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, transform: &Transform, viewport: PhysicalRect) {
         if let Some(ref buf) = self.uniform_buffer {
             let uniforms = Uniforms {
                 viewport_size: [viewport.width as f32, viewport.height as f32],
@@ -391,13 +355,11 @@ impl Series for BarSeries {
             }
             _ => {
                 use wgpu::util::DeviceExt;
-                self.vertex_buffer = Some(device.create_buffer_init(
-                    &wgpu::util::BufferInitDescriptor {
-                        label: Some("BarSeries Vertex Buffer"),
-                        contents: data,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    },
-                ));
+                self.vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label:    Some("BarSeries Vertex Buffer"),
+                    contents: data,
+                    usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                }));
             }
         }
     }
@@ -407,11 +369,7 @@ impl Series for BarSeries {
             return;
         }
 
-        if let (Some(pipeline), Some(bind_group), Some(buf)) = (
-            &self.pipeline,
-            &self.uniform_bind_group,
-            &self.vertex_buffer,
-        ) {
+        if let (Some(pipeline), Some(bind_group), Some(buf)) = (&self.pipeline, &self.uniform_bind_group, &self.vertex_buffer) {
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(0, bind_group, &[]);
             render_pass.set_vertex_buffer(0, buf.slice(..));
@@ -436,17 +394,9 @@ impl Series for BarSeries {
         {
             for (point, ratio) in self.points.iter_mut().zip(ratios.iter().copied()) {
                 let (start, end, t) = if ratio >= 0.5 {
-                    (
-                        scheme.volume_neutral_bullish,
-                        scheme.volume_bullish,
-                        (ratio - 0.5) * 2.0,
-                    )
+                    (scheme.volume_neutral_bullish, scheme.volume_bullish, (ratio - 0.5) * 2.0)
                 } else {
-                    (
-                        scheme.volume_bearish,
-                        scheme.volume_neutral_bearish,
-                        ratio * 2.0,
-                    )
+                    (scheme.volume_bearish, scheme.volume_neutral_bearish, ratio * 2.0)
                 };
                 point.color = Some(crate::core::paint::Color::from_linear(
                     start.r + (end.r - start.r) * t,
@@ -484,9 +434,7 @@ impl Series for BarSeries {
     }
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
-        crate::plot::hit_proxy::HitProxy::Bar {
-            points: self.points.clone(),
-        }
+        crate::plot::hit_proxy::HitProxy::Bar { points: self.points.clone() }
     }
 
     fn apply_data(&mut self, data: &super::SeriesData) -> bool {

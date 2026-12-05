@@ -3,15 +3,20 @@
 //
 // Every item is a real command — no placeholder entries.
 
-use halcyon::core::app::{AppContext, ScreenContext};
-use halcyon::core::event::KeyCode;
-use halcyon::model::menu_item::{MenuItem, MenuItemId};
-use halcyon::model::menu_model::MenuModel;
-use halcyon::runtime::actions::{
-    Action, ActionDefinition, ActionExposure, ActionId, ActionKey, ActionRegistry, ActionScope,
-    ActionTarget, Shortcut,
+use halcyon::{
+    core::{
+        app::{AppContext, ScreenContext},
+        event::KeyCode,
+    },
+    model::{
+        menu_item::{MenuItem, MenuItemId},
+        menu_model::MenuModel,
+    },
+    runtime::{
+        actions::{Action, ActionDefinition, ActionExposure, ActionId, ActionKey, ActionRegistry, ActionScope, ActionTarget, Shortcut},
+        binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern},
+    },
 };
-use halcyon::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
 
 // Item ids — Showcase menu block.
 const ITEM_FILE_EXIT: MenuItemId = 101;
@@ -27,12 +32,7 @@ pub(super) const TOGGLE_TOAST_ENABLED: ActionKey<()> = ActionKey::unit(ActionId(
 const ACTION_ABOUT: ActionId = ActionId(3004);
 
 pub(super) const TOAST_ACTIONS: &[ActionDefinition] = &[
-    PUSH_TOAST.definition(
-        "showcase.push-toast",
-        "Push Toast",
-        "Push a toast on the Showcase",
-        "Showcase Menu",
-    ),
+    PUSH_TOAST.definition("showcase.push-toast", "Push Toast", "Push a toast on the Showcase", "Showcase Menu"),
     TOGGLE_TOAST_ENABLED.definition(
         "showcase.toggle-push-toast-enabled",
         "Toggle \"Push Toast\" Enabled",
@@ -60,29 +60,29 @@ pub fn ensure_main_menu(cx: &mut ScreenContext<'_>) {
 
 fn register_menu_actions(app: &mut AppContext) {
     app.registry.add(Action {
-        id: ACTION_EXIT,
-        name: "Exit",
+        id:          ACTION_EXIT,
+        name:        "Exit",
         description: "Exit the Showcase",
-        category: "Showcase Menu",
-        shortcut: None,
-        scope: ActionScope::Global,
-        handler: handle_exit,
+        category:    "Showcase Menu",
+        shortcut:    None,
+        scope:       ActionScope::Global,
+        handler:     handle_exit,
     });
     app.registry.binding_registry.add(Binding {
-        pattern: InputPattern::from(&Shortcut::new(KeyCode::F8, false, false, true, false)),
+        pattern:   InputPattern::from(&Shortcut::new(KeyCode::F8, false, false, true, false)),
         action_id: PUSH_TOAST.id(),
-        layer: BindingLayer::App,
-        priority: BindingPriority::Normal,
-        tag: None,
+        layer:     BindingLayer::App,
+        priority:  BindingPriority::Normal,
+        tag:       None,
     });
     app.registry.add(Action {
-        id: ACTION_ABOUT,
-        name: "About Halcyon",
+        id:          ACTION_ABOUT,
+        name:        "About Halcyon",
         description: "About the Halcyon Showcase",
-        category: "Showcase Menu",
-        shortcut: None,
-        scope: ActionScope::Global,
-        handler: handle_about,
+        category:    "Showcase Menu",
+        shortcut:    None,
+        scope:       ActionScope::Global,
+        handler:     handle_about,
     });
 }
 
@@ -103,9 +103,11 @@ fn build_model() -> MenuModel {
 
 fn bind_model(model: &mut MenuModel, registry: &ActionRegistry) {
     model.bind(ITEM_FILE_EXIT, ACTION_EXIT, registry);
-    model.bind_action(ITEM_DEMO_PUSH_TOAST, toast_action(PUSH_TOAST))
+    model
+        .bind_action(ITEM_DEMO_PUSH_TOAST, toast_action(PUSH_TOAST))
         .expect("Push Toast is an authored command leaf");
-    model.bind_action(ITEM_DEMO_TOGGLE_TOAST_ENABLED, toast_action(TOGGLE_TOAST_ENABLED))
+    model
+        .bind_action(ITEM_DEMO_TOGGLE_TOAST_ENABLED, toast_action(TOGGLE_TOAST_ENABLED))
         .expect("Toggle Push Toast Enabled is an authored command leaf");
     model.bind(ITEM_HELP_ABOUT, ACTION_ABOUT, registry);
 }
@@ -130,9 +132,5 @@ fn handle_exit(cx: &mut AppContext) {
 }
 
 fn handle_about(cx: &mut AppContext) {
-    let _ = cx.push_toast(
-        "Halcyon Showcase \u{2014} GPU-first professional UI framework",
-        4000,
-        None,
-    );
+    let _ = cx.push_toast("Halcyon Showcase \u{2014} GPU-first professional UI framework", 4000, None);
 }

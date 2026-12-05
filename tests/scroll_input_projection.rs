@@ -7,37 +7,37 @@
 // INV-INPUT-PROJ-2: No widget outside viewport is unclickable if visible.
 // INV-INPUT-PROJ-3: No double-application of scroll offset.
 
-use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState,
-    PointerDevice, PointerEventKind, WindowId,
+use halcyon::{
+    core::{
+        app::{compute_absolute_paint_rects, compute_absolute_positions},
+        event::{Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice, PointerEventKind, WindowId},
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::WidgetInternalId,
 };
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::WidgetInternalId;
-use std::cell::RefCell;
-use std::time::Instant;
+use std::{cell::RefCell, time::Instant};
 
 // ============================================================================
 // Test Widget: A simple scroll container that provides scroll_offset
 // ============================================================================
 
 struct ScrollContainer {
-    id: WidgetInternalId,
-    size: Size,
+    id:       WidgetInternalId,
+    size:     Size,
     scroll_y: f32,
 }
 
 impl ScrollContainer {
     fn new(width: f32, height: f32) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            size: Size::new(width, height),
+            id:       WidgetInternalId::new(),
+            size:     Size::new(width, height),
             scroll_y: 0.0,
         }
     }
@@ -57,12 +57,7 @@ impl WidgetDowncast for ScrollContainer {
 }
 
 impl Widget for ScrollContainer {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(self.size)
     }
 
@@ -91,19 +86,19 @@ impl Widget for ScrollContainer {
 // ============================================================================
 
 struct TrackingWidget {
-    id: WidgetInternalId,
-    size: Size,
+    id:                 WidgetInternalId,
+    size:               Size,
     received_local_pos: RefCell<Option<(f32, f32)>>,
-    received_events: RefCell<Vec<PointerEventKind>>,
+    received_events:    RefCell<Vec<PointerEventKind>>,
 }
 
 impl TrackingWidget {
     fn new(width: f32, height: f32) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            size: Size::new(width, height),
+            id:                 WidgetInternalId::new(),
+            size:               Size::new(width, height),
             received_local_pos: RefCell::new(None),
-            received_events: RefCell::new(Vec::new()),
+            received_events:    RefCell::new(Vec::new()),
         }
     }
 
@@ -132,12 +127,7 @@ impl WidgetDowncast for TrackingWidget {
 }
 
 impl Widget for TrackingWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(self.size)
     }
 
@@ -205,22 +195,18 @@ fn test_scrolled_widget_receives_correct_local_pos() {
     // Set scroll offset to 250
     {
         let node = tree.node_mut(scroll_node).unwrap();
-        let scroll = node
-            .widget_mut()
-            .as_any_mut()
-            .downcast_mut::<ScrollContainer>()
-            .unwrap();
+        let scroll = node.widget_mut().as_any_mut().downcast_mut::<ScrollContainer>().unwrap();
         scroll.set_scroll_y(250.0);
     }
 
     // Send click at screen position (100, 50)
     // Content y = screen_y + scroll_offset = 50 + 250 = 300
     let event = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(100.0, 50.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(100.0, 50.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
 
@@ -236,16 +222,9 @@ fn test_scrolled_widget_receives_correct_local_pos() {
 
     // Verify the tracking widget received the event
     let tracking_data = tree.node(tracking_node).unwrap();
-    let tracking = tracking_data
-        .widget()
-        .as_any()
-        .downcast_ref::<TrackingWidget>()
-        .unwrap();
+    let tracking = tracking_data.widget().as_any().downcast_ref::<TrackingWidget>().unwrap();
 
-    assert!(
-        tracking.event_count() > 0,
-        "Widget should have received pointer event"
-    );
+    assert!(tracking.event_count() > 0, "Widget should have received pointer event");
 
     let local = tracking.last_local_pos().expect("Should have local_pos");
 
@@ -253,16 +232,8 @@ fn test_scrolled_widget_receives_correct_local_pos() {
     // Screen click at y=50, scroll offset is 250, so content y = 50 + 250 = 300
     // Tracking widget origin is at y=0 in content space
     // So local_y should be 300
-    assert!(
-        (local.1 - 300.0).abs() < 1.0,
-        "local_pos.y should be ~300 (scroll-projected), got {}",
-        local.1
-    );
-    assert!(
-        (local.0 - 100.0).abs() < 1.0,
-        "local_pos.x should be ~100, got {}",
-        local.0
-    );
+    assert!((local.1 - 300.0).abs() < 1.0, "local_pos.y should be ~300 (scroll-projected), got {}", local.1);
+    assert!((local.0 - 100.0).abs() < 1.0, "local_pos.x should be ~100, got {}", local.0);
 }
 
 // ============================================================================
@@ -299,22 +270,18 @@ fn test_scrolled_widget_hover() {
     // Set scroll offset to 200
     {
         let node = tree.node_mut(scroll_node).unwrap();
-        let scroll = node
-            .widget_mut()
-            .as_any_mut()
-            .downcast_mut::<ScrollContainer>()
-            .unwrap();
+        let scroll = node.widget_mut().as_any_mut().downcast_mut::<ScrollContainer>().unwrap();
         scroll.set_scroll_y(200.0);
     }
 
     // Send hover at screen y=80
     let event = FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(50.0, 80.0),
-        delta: (0.0, 0.0),
-        device: PointerDevice::Mouse,
-        buttons: PointerButtonsState::new(),
+        time:      Instant::now(),
+        pos:       Point::new(50.0, 80.0),
+        delta:     (0.0, 0.0),
+        device:    PointerDevice::Mouse,
+        buttons:   PointerButtonsState::new(),
     };
 
     router.route_input_event(
@@ -329,25 +296,14 @@ fn test_scrolled_widget_hover() {
 
     // Verify event received with correct local_pos
     let tracking_data = tree.node(tracking_node).unwrap();
-    let tracking = tracking_data
-        .widget()
-        .as_any()
-        .downcast_ref::<TrackingWidget>()
-        .unwrap();
+    let tracking = tracking_data.widget().as_any().downcast_ref::<TrackingWidget>().unwrap();
 
-    assert!(
-        tracking.event_count() > 0,
-        "Widget should have received hover event"
-    );
+    assert!(tracking.event_count() > 0, "Widget should have received hover event");
 
     let local = tracking.last_local_pos().expect("Should have local_pos");
 
     // Screen y=80, scroll=200, content y = 280
-    assert!(
-        (local.1 - 280.0).abs() < 1.0,
-        "local_pos.y should be ~280, got {}",
-        local.1
-    );
+    assert!((local.1 - 280.0).abs() < 1.0, "local_pos.y should be ~280, got {}", local.1);
 }
 
 // ============================================================================
@@ -381,11 +337,11 @@ fn test_unscrolled_widget() {
 
     // No scroll - click at screen y=30
     let event = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(100.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(100.0, 30.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
 
@@ -400,25 +356,14 @@ fn test_unscrolled_widget() {
     );
 
     let tracking_data = tree.node(tracking_node).unwrap();
-    let tracking = tracking_data
-        .widget()
-        .as_any()
-        .downcast_ref::<TrackingWidget>()
-        .unwrap();
+    let tracking = tracking_data.widget().as_any().downcast_ref::<TrackingWidget>().unwrap();
 
-    assert!(
-        tracking.event_count() > 0,
-        "Widget should have received event"
-    );
+    assert!(tracking.event_count() > 0, "Widget should have received event");
 
     let local = tracking.last_local_pos().expect("Should have local_pos");
 
     // No scroll, so local_y = screen_y = 30
-    assert!(
-        (local.1 - 30.0).abs() < 1.0,
-        "local_pos.y should be ~30, got {}",
-        local.1
-    );
+    assert!((local.1 - 30.0).abs() < 1.0, "local_pos.y should be ~30, got {}", local.1);
 }
 
 // ============================================================================
@@ -450,21 +395,17 @@ fn test_small_scroll_offset() {
     // Small scroll: 15px
     {
         let node = tree.node_mut(scroll_node).unwrap();
-        let scroll = node
-            .widget_mut()
-            .as_any_mut()
-            .downcast_mut::<ScrollContainer>()
-            .unwrap();
+        let scroll = node.widget_mut().as_any_mut().downcast_mut::<ScrollContainer>().unwrap();
         scroll.set_scroll_y(15.0);
     }
 
     // Click at screen y=50
     let event = FusedInputEvent::PointerDown {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(100.0, 50.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
+        window_id:   WindowId::PRIMARY,
+        time:        Instant::now(),
+        pos:         Point::new(100.0, 50.0),
+        device:      PointerDevice::Mouse,
+        button:      PointerButton::Primary,
         click_count: 1,
     };
 
@@ -479,23 +420,12 @@ fn test_small_scroll_offset() {
     );
 
     let tracking_data = tree.node(tracking_node).unwrap();
-    let tracking = tracking_data
-        .widget()
-        .as_any()
-        .downcast_ref::<TrackingWidget>()
-        .unwrap();
+    let tracking = tracking_data.widget().as_any().downcast_ref::<TrackingWidget>().unwrap();
 
-    assert!(
-        tracking.event_count() > 0,
-        "Widget should have received event after small scroll"
-    );
+    assert!(tracking.event_count() > 0, "Widget should have received event after small scroll");
 
     let local = tracking.last_local_pos().expect("Should have local_pos");
 
     // screen y=50, scroll=15, content y = 65
-    assert!(
-        (local.1 - 65.0).abs() < 1.0,
-        "local_pos.y should be ~65, got {}",
-        local.1
-    );
+    assert!((local.1 - 65.0).abs() < 1.0, "local_pos.y should be ~65, got {}", local.1);
 }

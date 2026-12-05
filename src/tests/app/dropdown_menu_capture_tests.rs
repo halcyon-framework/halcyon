@@ -1,14 +1,20 @@
 use super::*;
-use crate::core::event::{PhysicalKeyCode, UiInteractionPolicy};
-use crate::core::layout::{Alignment, FlexParams};
-use crate::model::dropdown_menu::{DropdownMenuHandle, SelectionSink, dropdown_menu_handle};
-use crate::model::menu_item::MenuItem;
-use crate::widgets::{button::Button, dropdown_menu::DropdownMenu, flex::Flex};
+use crate::{
+    core::{
+        event::{PhysicalKeyCode, UiInteractionPolicy},
+        layout::{Alignment, FlexParams},
+    },
+    model::{
+        dropdown_menu::{DropdownMenuHandle, SelectionSink, dropdown_menu_handle},
+        menu_item::MenuItem,
+    },
+    widgets::{button::Button, dropdown_menu::DropdownMenu, flex::Flex},
+};
 
 struct CommandScreen {
-    host: ScreenHost,
-    nodes: Rc<Cell<Option<[NodeId; 3]>>>,
-    handles: [DropdownMenuHandle; 2],
+    host:       ScreenHost,
+    nodes:      Rc<Cell<Option<[NodeId; 3]>>>,
+    handles:    [DropdownMenuHandle; 2],
     background: Rc<Cell<usize>>,
 }
 impl Screen for CommandScreen {
@@ -16,11 +22,7 @@ impl Screen for CommandScreen {
         false
     }
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let root = cx.mount_child(Box::new(
-            Flex::row()
-                .with_spacing(8.0)
-                .with_align_items(Alignment::Start),
-        ));
+        let root = cx.mount_child(Box::new(Flex::row().with_spacing(8.0).with_align_items(Alignment::Start)));
         let menus = ["Actions", "Sort"]
             .into_iter()
             .enumerate()
@@ -29,12 +31,12 @@ impl Screen for CommandScreen {
                 menu.set_actions(
                     (0..3)
                         .map(|item| MenuItem::ActionRow {
-                            id: 7 + item,
-                            label: format!("Command {item}"),
-                            icon: None,
+                            id:       7 + item,
+                            label:    format!("Command {item}"),
+                            icon:     None,
                             shortcut: None,
                             disabled: item == 1,
-                            submenu: None,
+                            submenu:  None,
                         })
                         .collect(),
                 );
@@ -44,12 +46,9 @@ impl Screen for CommandScreen {
             })
             .collect::<Vec<_>>();
         let calls = self.background.clone();
-        let button = cx.tree.add_child(
-            root,
-            Box::new(Button::with_text("Background").on_click(move || calls.set(calls.get() + 1))),
-            None,
-            0,
-        );
+        let button = cx
+            .tree
+            .add_child(root, Box::new(Button::with_text("Background").on_click(move || calls.set(calls.get() + 1))), None, 0);
         cx.tree.set_flex(button, FlexParams::fixed(100.0));
         self.nodes.set(Some([menus[0], menus[1], button]));
         &mut self.host
@@ -59,16 +58,7 @@ impl Screen for CommandScreen {
     }
 }
 
-fn fixture(
-    policy: UiInteractionPolicy,
-    modal: bool,
-) -> (
-    BrowserInputOrderFixture,
-    [NodeId; 3],
-    [DropdownMenuHandle; 2],
-    [SelectionSink; 2],
-    Rc<Cell<usize>>,
-) {
+fn fixture(policy: UiInteractionPolicy, modal: bool) -> (BrowserInputOrderFixture, [NodeId; 3], [DropdownMenuHandle; 2], [SelectionSink; 2], Rc<Cell<usize>>) {
     let mut f = BrowserInputOrderFixture::new();
     f.router.handle_engine_action(
         &mut f.tree,
@@ -86,9 +76,9 @@ fn fixture(
     let nodes = Rc::new(Cell::new(None));
     let background = Rc::new(Cell::new(0));
     let screen = Box::new(CommandScreen {
-        host: ScreenHost::new(),
-        nodes: nodes.clone(),
-        handles: handles.clone(),
+        host:       ScreenHost::new(),
+        nodes:      nodes.clone(),
+        handles:    handles.clone(),
         background: background.clone(),
     });
     if modal {
@@ -117,12 +107,7 @@ fn frame_size(f: &mut BrowserInputOrderFixture, width: f32, height: f32) -> Reta
     )
 }
 
-fn command(
-    id: crate::model::menu_item::MenuItemId,
-    label: &str,
-    submenu: Option<Vec<MenuItem>>,
-    disabled: bool,
-) -> MenuItem {
+fn command(id: crate::model::menu_item::MenuItemId, label: &str, submenu: Option<Vec<MenuItem>>, disabled: bool) -> MenuItem {
     MenuItem::ActionRow {
         id,
         label: label.into(),
@@ -144,22 +129,9 @@ fn cascade() -> Vec<MenuItem> {
             ]),
             false,
         ),
-        command(
-            200,
-            "Direction",
-            Some(vec![
-                command(21, "Ascending", None, false),
-                command(22, "Descending", None, false),
-            ]),
-            false,
-        ),
+        command(200, "Direction", Some(vec![command(21, "Ascending", None, false), command(22, "Descending", None, false)]), false),
         command(300, "Empty", Some(Vec::new()), false),
-        command(
-            400,
-            "Disabled",
-            Some(vec![command(41, "Never", None, false)]),
-            true,
-        ),
+        command(400, "Disabled", Some(vec![command(41, "Never", None, false)]), true),
     ]
 }
 fn install_cascade(f: &mut BrowserInputOrderFixture, node: NodeId) {
@@ -189,14 +161,25 @@ fn dropdown_menu_app_third_level_icon_alignment_and_leaf_once() {
         }
     }
     for width in [640.0, 320.0] {
-        let (mut f, nodes, handles, sinks, background) =
-            fixture(UiInteractionPolicy::NavigationAndCapture, false);
+        let (mut f, nodes, handles, sinks, background) = fixture(UiInteractionPolicy::NavigationAndCapture, false);
         let mut ascending = command(720, "Ascending", None, false);
-        if let MenuItem::ActionRow { icon, .. } = &mut ascending { *icon = Some(IconId::CHECK); }
-        let items = vec![command(700, "Field and direction", Some(vec![command(710, "Task",
-            Some(vec![ascending, command(721, "Descending", None, false)]), false)]), false)];
-        f.tree.node_mut(nodes[1]).unwrap().widget.as_any_mut().downcast_mut::<DropdownMenu>()
-            .unwrap().set_actions(items);
+        if let MenuItem::ActionRow { icon, .. } = &mut ascending {
+            *icon = Some(IconId::CHECK);
+        }
+        let items = vec![command(
+            700,
+            "Field and direction",
+            Some(vec![command(710, "Task", Some(vec![ascending, command(721, "Descending", None, false)]), false)]),
+            false,
+        )];
+        f.tree
+            .node_mut(nodes[1])
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<DropdownMenu>()
+            .unwrap()
+            .set_actions(items);
         frame_size(&mut f, width, 180.0);
         let trigger = point(&f, nodes[1]);
         pointer(&mut f, trigger, true);
@@ -264,11 +247,7 @@ fn menu_rect(frame: &RetainedSceneTestFrame, depth: u32) -> RectF {
         }
         None
     }
-    find(
-        &frame.scene_root,
-        crate::core::paint::LAYER_OVERLAY + depth * 8 + 1,
-    )
-    .expect("actual menu background")
+    find(&frame.scene_root, crate::core::paint::LAYER_OVERLAY + depth * 8 + 1).expect("actual menu background")
 }
 fn motion(f: &mut BrowserInputOrderFixture, pos: Point) {
     dispatch_physical_raw(
@@ -280,10 +259,10 @@ fn motion(f: &mut BrowserInputOrderFixture, pos: Point) {
         &mut f.text,
         RawInputEvent::PointerMoved {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            position: pos,
-            delta: (0.0, 0.0),
-            device: PointerDevice::Mouse,
+            time:      Instant::now(),
+            position:  pos,
+            delta:     (0.0, 0.0),
+            device:    PointerDevice::Mouse,
         },
     );
 }
@@ -297,11 +276,11 @@ fn pointer(f: &mut BrowserInputOrderFixture, pos: Point, down: bool) {
         &mut f.text,
         RawInputEvent::PointerButton {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            position: pos,
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
-            state: if down {
+            time:      Instant::now(),
+            position:  pos,
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
+            state:     if down {
                 crate::core::event::RawButtonState::Pressed
             } else {
                 crate::core::event::RawButtonState::Released
@@ -312,8 +291,7 @@ fn pointer(f: &mut BrowserInputOrderFixture, pos: Point, down: bool) {
 
 #[test]
 fn dropdown_menu_app_cascade_pointer_geometry_sibling_replacement_disarm_and_retirement() {
-    let (mut f, nodes, handles, sinks, background) =
-        fixture(UiInteractionPolicy::NavigationAndCapture, false);
+    let (mut f, nodes, handles, sinks, background) = fixture(UiInteractionPolicy::NavigationAndCapture, false);
     install_cascade(&mut f, nodes[0]);
     let trigger = point(&f, nodes[0]);
     click(&mut f, trigger);
@@ -325,10 +303,7 @@ fn dropdown_menu_app_cascade_pointer_geometry_sibling_replacement_disarm_and_ret
     assert!(child.right() <= 320.0 && child.bottom() <= 180.0);
     assert_eq!(sinks[0].get(), None, "branch hover never emits");
     let leaf = Point::new(child.x + 10.0, child.y + 12.0);
-    assert_eq!(
-        f.tree.hit_test(leaf.x, leaf.y).unwrap().widget_id,
-        f.tree.widget_id_for_node(nodes[0]).unwrap()
-    );
+    assert_eq!(f.tree.hit_test(leaf.x, leaf.y).unwrap().widget_id, f.tree.widget_id_for_node(nodes[0]).unwrap());
     pointer(&mut f, leaf, true);
     frame(&mut f);
     motion(&mut f, Point::new(319.0, 179.0));
@@ -337,11 +312,7 @@ fn dropdown_menu_app_cascade_pointer_geometry_sibling_replacement_disarm_and_ret
     frame(&mut f);
     pointer(&mut f, leaf, false);
     frame(&mut f);
-    assert_eq!(
-        sinks[0].get(),
-        None,
-        "first exit permanently disarms that press"
-    );
+    assert_eq!(sinks[0].get(), None, "first exit permanently disarms that press");
     let direction = Point::new(root.x + 10.0, root.y + 36.0);
     motion(&mut f, direction);
     let second = menu_rect(&frame(&mut f), 1);
@@ -351,27 +322,18 @@ fn dropdown_menu_app_cascade_pointer_geometry_sibling_replacement_disarm_and_ret
     assert_eq!(sinks[0].take(), Some(22));
     assert_eq!(sinks[0].take(), None);
     assert!(!handles[0].borrow().is_open());
-    assert_eq!(
-        f.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
     click(&mut f, trigger);
     motion(&mut f, first);
     let child = menu_rect(&frame(&mut f), 1);
     let leaf = Point::new(child.x + 10.0, child.y + 12.0);
     pointer(&mut f, leaf, true);
     frame(&mut f);
-    handles[0]
-        .borrow_mut()
-        .show(f.tree.get_absolute_paint_rect(nodes[0]).unwrap(), cascade());
+    handles[0].borrow_mut().show(f.tree.get_absolute_paint_rect(nodes[0]).unwrap(), cascade());
     frame(&mut f);
     pointer(&mut f, leaf, false);
     frame(&mut f);
-    assert_eq!(
-        sinks[0].get(),
-        None,
-        "replacement session cannot inherit an armed press"
-    );
+    assert_eq!(sinks[0].get(), None, "replacement session cannot inherit an armed press");
     let outside = point(&f, nodes[2]);
     click(&mut f, outside);
     assert!(!handles[0].borrow().is_open());
@@ -380,14 +342,19 @@ fn dropdown_menu_app_cascade_pointer_geometry_sibling_replacement_disarm_and_ret
 
 #[test]
 fn dropdown_menu_app_same_session_branch_replacement_retires_armed_leaf() {
-    let (mut f, nodes, handles, sinks, _) =
-        fixture(UiInteractionPolicy::NavigationAndCapture, false);
+    let (mut f, nodes, handles, sinks, _) = fixture(UiInteractionPolicy::NavigationAndCapture, false);
     let actions = vec![
         command(100, "First", Some(vec![command(7, "Shared leaf", None, false)]), false),
         command(200, "Second", Some(vec![command(7, "Shared leaf", None, false)]), false),
     ];
-    f.tree.node_mut(nodes[0]).unwrap().widget.as_any_mut()
-        .downcast_mut::<DropdownMenu>().unwrap().set_actions(actions);
+    f.tree
+        .node_mut(nodes[0])
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<DropdownMenu>()
+        .unwrap()
+        .set_actions(actions);
     let trigger = point(&f, nodes[0]);
     click(&mut f, trigger);
     let root = menu_rect(&frame(&mut f), 0);
@@ -405,7 +372,13 @@ fn dropdown_menu_app_same_session_branch_replacement_retires_armed_leaf() {
     pointer(&mut f, Point::new(child.x + 10.0, child.y + 12.0), false);
     frame(&mut f);
     assert_eq!(sinks[0].get(), None, "same ID/index/depth cannot inherit an older branch press");
-    assert_eq!(f.domains.primary_state().pointer_capture_manager.current_capture(crate::core::event::PointerId::MOUSE), None);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(crate::core::event::PointerId::MOUSE),
+        None
+    );
     assert!(handles[0].borrow().is_open());
     let leaf = Point::new(child.x + 10.0, child.y + 12.0);
     pointer(&mut f, leaf, true);
@@ -419,8 +392,7 @@ fn dropdown_menu_app_same_session_branch_replacement_retires_armed_leaf() {
 
 #[test]
 fn dropdown_menu_app_cascade_branch_motion_down_up_before_next_frame() {
-    let (mut f, nodes, handles, sinks, _) =
-        fixture(UiInteractionPolicy::NavigationAndCapture, false);
+    let (mut f, nodes, handles, sinks, _) = fixture(UiInteractionPolicy::NavigationAndCapture, false);
     install_cascade(&mut f, nodes[0]);
     let trigger = point(&f, nodes[0]);
     click(&mut f, trigger);
@@ -431,10 +403,7 @@ fn dropdown_menu_app_cascade_branch_motion_down_up_before_next_frame() {
     motion(&mut f, branch);
     assert_eq!(handles[0].borrow().surface().level_count(), 2);
     pointer(&mut f, branch, true);
-    assert!(
-        handles[0].borrow().is_open(),
-        "a still-current parent is not an outside click"
-    );
+    assert!(handles[0].borrow().is_open(), "a still-current parent is not an outside click");
     pointer(&mut f, branch, false);
     assert!(handles[0].borrow().is_open());
     assert_eq!(sinks[0].get(), None, "a branch cannot emit a command");
@@ -450,23 +419,17 @@ fn dropdown_menu_app_cascade_branch_motion_down_up_before_next_frame() {
 
 #[test]
 fn dropdown_menu_app_cascade_keyboard_modal_escape_disabled_and_unchanged_hover() {
-    let (mut f, nodes, handles, sinks, _) =
-        fixture(UiInteractionPolicy::NavigationAndCapture, true);
+    let (mut f, nodes, handles, sinks, _) = fixture(UiInteractionPolicy::NavigationAndCapture, true);
     install_cascade(&mut f, nodes[0]);
     let owner = f.tree.widget_id_for_node(nodes[0]).unwrap();
-    f.router
-        .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
     key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
     key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown);
     key(&mut f, KeyCode::Right, PhysicalKeyCode::ArrowRight);
     assert_eq!(handles[0].borrow().surface().level_count(), 2);
     assert_eq!(sinks[0].get(), None);
     key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown);
-    assert_eq!(
-        handles[0].borrow().surface().highlighted_at_level(1),
-        Some(2),
-        "disabled child skipped"
-    );
+    assert_eq!(handles[0].borrow().surface().highlighted_at_level(1), Some(2), "disabled child skipped");
     key(&mut f, KeyCode::Left, PhysicalKeyCode::ArrowLeft);
     assert_eq!(handles[0].borrow().surface().level_count(), 1);
     key(&mut f, KeyCode::Left, PhysicalKeyCode::ArrowLeft);
@@ -480,10 +443,7 @@ fn dropdown_menu_app_cascade_keyboard_modal_escape_disabled_and_unchanged_hover(
     key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
     let root = menu_rect(&frame(&mut f), 0);
     for row in [2.0, 3.0] {
-        motion(
-            &mut f,
-            Point::new(root.x + 10.0, root.y + row * 24.0 + 12.0),
-        );
+        motion(&mut f, Point::new(root.x + 10.0, root.y + row * 24.0 + 12.0));
         frame(&mut f);
         assert_eq!(handles[0].borrow().surface().level_count(), 1);
         assert_eq!(sinks[0].get(), None);
@@ -494,28 +454,16 @@ fn dropdown_menu_app_cascade_keyboard_modal_escape_disabled_and_unchanged_hover(
     let revision = handles[0].borrow().surface().projection_revision();
     let visual_revision = handles[0].borrow().surface().visual_revision();
     motion(&mut f, hover);
-    assert_eq!(
-        handles[0].borrow().surface().projection_revision(),
-        revision
-    );
-    assert_eq!(
-        handles[0].borrow().surface().visual_revision(),
-        visual_revision
-    );
-    assert!(
-        !f.tree.node(nodes[0]).unwrap().dirty_layout,
-        "unchanged hover never changes layout"
-    );
+    assert_eq!(handles[0].borrow().surface().projection_revision(), revision);
+    assert_eq!(handles[0].borrow().surface().visual_revision(), visual_revision);
+    assert!(!f.tree.node(nodes[0]).unwrap().dirty_layout, "unchanged hover never changes layout");
     // Ordinary handled dispatch retains its existing owner-Paint invalidation.
     // The menu does not change its projection or request idle continuation.
     let before_resize = menu_rect(&frame(&mut f), 1);
     let resized = frame_size(&mut f, 200.0, 180.0);
     let child = menu_rect(&resized, 1);
     assert!(child.x >= 0.0 && child.right() <= 200.0 && child.bottom() <= 180.0);
-    assert!(
-        child.x < before_resize.x,
-        "actual narrow window flips the child left"
-    );
+    assert!(child.x < before_resize.x, "actual narrow window flips the child left");
     assert!(
         f.tree
             .hit_test(before_resize.right() - 2.0, before_resize.y + 12.0)
@@ -534,10 +482,7 @@ fn dropdown_menu_app_cascade_keyboard_modal_escape_disabled_and_unchanged_hover(
     let expected_band = f.tree.modal_band(owner);
     assert!(expected_band.is_some());
     assert!(
-        resized
-            .scene_root
-            .iter()
-            .any(|node| matches!(node, SceneNode::RetainedFragment(n)
+        resized.scene_root.iter().any(|node| matches!(node, SceneNode::RetainedFragment(n)
         if n.modal_band == expected_band && has_background(&n.children))),
         "popup retains its actual modal owner band"
     );
@@ -561,60 +506,33 @@ fn point(f: &BrowserInputOrderFixture, node: NodeId) -> Point {
 
 fn key(f: &mut BrowserInputOrderFixture, logical: KeyCode, physical: PhysicalKeyCode) {
     let down = physical_raw_key(logical, physical, Modifiers::default(), false, None);
-    dispatch_physical_raw(
-        &mut f.app,
-        &mut f.tree,
-        &mut f.router,
-        f.domains.primary_state_mut(),
-        &mut f.fusion,
-        &mut f.text,
-        down,
-    );
+    dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(), &mut f.fusion, &mut f.text, down);
     let mut up = physical_raw_key(logical, physical, Modifiers::default(), false, None);
     if let RawInputEvent::Key { state, .. } = &mut up {
         *state = crate::core::event::KeyState::Up;
     }
-    dispatch_physical_raw(
-        &mut f.app,
-        &mut f.tree,
-        &mut f.router,
-        f.domains.primary_state_mut(),
-        &mut f.fusion,
-        &mut f.text,
-        up,
-    );
+    dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(), &mut f.fusion, &mut f.text, up);
     frame(f);
 }
 
 #[test]
 fn dropdown_menu_app_capture_escape_then_other_menu_and_once_only_selection() {
-    let (mut f, nodes, handles, sinks, background) =
-        fixture(UiInteractionPolicy::NavigationAndCapture, false);
+    let (mut f, nodes, handles, sinks, background) = fixture(UiInteractionPolicy::NavigationAndCapture, false);
     let first = point(&f, nodes[0]);
     click(&mut f, first);
     assert!(handles[0].borrow().is_open());
-    assert_eq!(
-        f.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Capture
-    );
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
     key(&mut f, KeyCode::Escape, PhysicalKeyCode::Escape);
     assert!(!handles[0].borrow().is_open());
     assert_eq!(sinks[0].get(), None);
-    assert_eq!(
-        f.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
     let second = point(&f, nodes[1]);
     click(&mut f, second);
     assert!(handles[1].borrow().is_open());
     key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown);
     key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown);
     key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
-    assert_eq!(
-        sinks[1].take(),
-        Some(9),
-        "disabled item skipped; exactly one enabled command"
-    );
+    assert_eq!(sinks[1].take(), Some(9), "disabled item skipped; exactly one enabled command");
     assert_eq!(sinks[1].take(), None);
     assert!(!handles[1].borrow().is_open());
     assert_eq!(background.get(), 0);
@@ -628,15 +546,10 @@ fn dropdown_menu_app_capture_escape_then_other_menu_and_once_only_selection() {
 
 #[test]
 fn dropdown_menu_app_enter_space_disabled_pointer_policy_and_modal_precedence() {
-    let (mut f, nodes, handles, sinks, _) =
-        fixture(UiInteractionPolicy::NavigationAndCapture, true);
+    let (mut f, nodes, handles, sinks, _) = fixture(UiInteractionPolicy::NavigationAndCapture, true);
     let owner = f.tree.widget_id_for_node(nodes[0]).unwrap();
-    f.router
-        .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
-    for (logical, physical) in [
-        (KeyCode::Enter, PhysicalKeyCode::Enter),
-        (KeyCode::Space, PhysicalKeyCode::Space),
-    ] {
+    f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    for (logical, physical) in [(KeyCode::Enter, PhysicalKeyCode::Enter), (KeyCode::Space, PhysicalKeyCode::Space)] {
         key(&mut f, logical, physical);
         assert!(handles[0].borrow().is_open());
         let modal = f.app.active_modal_input_root_node();
@@ -657,15 +570,11 @@ fn dropdown_menu_app_enter_space_disabled_pointer_policy_and_modal_precedence() 
         &mut f.text,
     );
     assert!(!handles[0].borrow().is_open());
-    assert_eq!(
-        f.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
     assert_eq!(sinks[0].get(), None);
     let (mut f, nodes, handles, sinks, _) = fixture(UiInteractionPolicy::PointerDriven, false);
     let owner = f.tree.widget_id_for_node(nodes[0]).unwrap();
-    f.router
-        .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
     key(&mut f, KeyCode::Space, PhysicalKeyCode::Space);
     assert!(!handles[0].borrow().is_open());
     let p = point(&f, nodes[0]);

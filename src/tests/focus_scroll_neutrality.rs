@@ -12,20 +12,24 @@
 //
 // Fix: request_focus_for_widget only sets pending_focus_reveal when old_focus.is_some()
 
-use crate::core::event::InteractionDomainState;
-use crate::core::event_router::EventRouter;
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::rect_authority::LayoutAuthorityGuard;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::prelude::ScrollArea;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::{
+    core::{
+        event::InteractionDomainState,
+        event_router::EventRouter,
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        rect_authority::LayoutAuthorityGuard,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    prelude::ScrollArea,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+};
 
 /// Focusable test widget for verifying focus behavior.
 struct FocusableWidget {
     internal_id: WidgetInternalId,
-    focusable: bool,
+    focusable:   bool,
 }
 
 impl FocusableWidget {
@@ -47,12 +51,7 @@ impl WidgetDowncast for FocusableWidget {
 }
 
 impl Widget for FocusableWidget {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        _constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(100.0, 50.0))
     }
 
@@ -101,10 +100,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
     }
 
     // 4. Verify focus is None (precondition)
-    assert!(
-        domain_state.focus_manager.focused().is_none(),
-        "Precondition: focus must be None before first focus"
-    );
+    assert!(domain_state.focus_manager.focused().is_none(), "Precondition: focus must be None before first focus");
 
     // 5. Get the TreeWidgetId of the child widget
     let child_widget_id = tree.node(child_id).unwrap().widget.id();
@@ -125,11 +121,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
     );
 
     // 8. Verify focus was actually assigned
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(child_tree_widget_id),
-        "Focus must be assigned to the widget"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(child_tree_widget_id), "Focus must be assigned to the widget");
 }
 
 /// Verify that focus CHANGE (old_focus.is_some()) DOES set pending_reveal.
@@ -164,10 +156,7 @@ fn test_focus_change_does_set_pending_reveal() {
     // First focus - should NOT set pending_reveal
     router.request_focus_for_widget(&mut tree, child1_widget_id, &mut domain_state);
     let pending = router.take_pending_focus_reveal();
-    assert!(
-        pending.is_none(),
-        "First focus should not set pending_reveal"
-    );
+    assert!(pending.is_none(), "First focus should not set pending_reveal");
 
     // Change focus - SHOULD set pending_reveal (for keyboard navigation scroll-into-view)
     router.request_focus_for_widget(&mut tree, child2_widget_id, &mut domain_state);
@@ -218,10 +207,7 @@ fn test_first_focus_scroll_offset_unchanged() {
     // CRITICAL: pending_focus_reveal must be None on first focus
     // This is the invariant that prevents scroll jumps
     let pending = router.take_pending_focus_reveal();
-    assert!(
-        pending.is_none(),
-        "INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: First focus must not set pending_reveal"
-    );
+    assert!(pending.is_none(), "INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: First focus must not set pending_reveal");
 
     // Verify scroll offset unchanged (no side effects from focus request)
     let offset_after = tree
@@ -283,10 +269,7 @@ fn test_programmatic_focus_on_scrolled_unfocused_container() {
         .unwrap_or((0.0, 0.0));
 
     // Precondition: focus is None
-    assert!(
-        domain_state.focus_manager.focused().is_none(),
-        "Precondition: focus must be None before programmatic focus"
-    );
+    assert!(domain_state.focus_manager.focused().is_none(), "Precondition: focus must be None before programmatic focus");
 
     // Programmatically focus the child (simulates any code path that calls request_focus_for_widget)
     let child_widget_id = TreeWidgetId(tree.node(child_id).unwrap().widget.id().0);
@@ -318,9 +301,5 @@ fn test_programmatic_focus_on_scrolled_unfocused_container() {
     );
 
     // Verify focus was assigned
-    assert_eq!(
-        domain_state.focus_manager.focused(),
-        Some(child_widget_id),
-        "Focus must be assigned to the widget after programmatic focus"
-    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(child_widget_id), "Focus must be assigned to the widget after programmatic focus");
 }

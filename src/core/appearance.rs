@@ -5,20 +5,22 @@
 //! preparation do not publish a configuration or admit renderer/resource use.
 //! No value here creates a widget, member, input target, geometry or lifecycle.
 
-use crate::core::event::{
-    InteractionDomainId, InteractionDomains, KeyboardAuthorityMode, WindowId,
+use crate::{
+    core::{
+        event::{InteractionDomainId, InteractionDomains, KeyboardAuthorityMode, WindowId},
+        focus_authority::FocusDomainId,
+        layout::Padding,
+        paint::{Color, SurfaceGradient},
+        widget_tree::WidgetTree,
+    },
+    utils::id::TreeWidgetId,
 };
-use crate::core::focus_authority::FocusDomainId;
-use crate::core::layout::Padding;
-use crate::core::paint::{Color, SurfaceGradient};
-use crate::core::widget_tree::WidgetTree;
-use crate::utils::id::TreeWidgetId;
 use std::collections::{HashMap, HashSet};
 
 mod contrast;
-pub(crate) use contrast::contrasted_color;
 #[cfg(test)]
 pub(crate) use contrast::contrast_ratio;
+pub(crate) use contrast::contrasted_color;
 mod readout;
 pub use readout::{ReadoutAppearance, ReadoutMetrics, ReadoutPaintValues, ReadoutRegionPaint};
 
@@ -34,9 +36,9 @@ pub enum ButtonMaterialPolicy {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwitchAppearance {
     off_track: Color,
-    on_track: Color,
+    on_track:  Color,
     off_thumb: Color,
-    on_thumb: Color,
+    on_thumb:  Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,16 +55,8 @@ impl std::fmt::Display for SwitchAppearanceError {
 impl std::error::Error for SwitchAppearanceError {}
 
 impl SwitchAppearance {
-    pub fn try_new(
-        off_track: Color,
-        on_track: Color,
-        off_thumb: Color,
-        on_thumb: Color,
-    ) -> Result<Self, SwitchAppearanceError> {
-        if ![off_track, on_track, off_thumb, on_thumb]
-            .into_iter()
-            .all(valid_color)
-        {
+    pub fn try_new(off_track: Color, on_track: Color, off_thumb: Color, on_thumb: Color) -> Result<Self, SwitchAppearanceError> {
+        if ![off_track, on_track, off_thumb, on_thumb].into_iter().all(valid_color) {
             return Err(SwitchAppearanceError::InvalidColor);
         }
         Ok(Self {
@@ -99,16 +93,16 @@ impl SwitchAppearance {
 /// their existing authority. No value changes layout, hit regions or editing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputSurfaceAppearance {
-    surface: SurfaceGradient,
-    border: Color,
-    inner_edge: Color,
-    affordance: Color,
-    popup_surface: Color,
+    surface:         SurfaceGradient,
+    border:          Color,
+    inner_edge:      Color,
+    affordance:      Color,
+    popup_surface:   Color,
     popup_highlight: Color,
-    radius: f32,
-    focus_colors: Option<(Color, Color)>,
-    state_surfaces: Option<(SurfaceGradient, SurfaceGradient)>,
-    open_surface: Option<SurfaceGradient>,
+    radius:          f32,
+    focus_colors:    Option<(Color, Color)>,
+    state_surfaces:  Option<(SurfaceGradient, SurfaceGradient)>,
+    open_surface:    Option<SurfaceGradient>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,15 +115,9 @@ pub enum InputSurfaceAppearanceError {
 impl std::fmt::Display for InputSurfaceAppearanceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidColor => write!(
-                f,
-                "input surface colors must be finite linear RGBA in 0..=1"
-            ),
+            Self::InvalidColor => write!(f, "input surface colors must be finite linear RGBA in 0..=1"),
             Self::InvalidRadius => write!(f, "input surface radius must be finite and in 0..=64"),
-            Self::InvalidFocusColors => write!(
-                f,
-                "focus and capture borders must be finite colors, distinct when both are visible"
-            ),
+            Self::InvalidFocusColors => write!(f, "focus and capture borders must be finite colors, distinct when both are visible"),
         }
     }
 }
@@ -146,16 +134,7 @@ impl InputSurfaceAppearance {
         popup_highlight: Color,
         radius: f32,
     ) -> Result<Self, InputSurfaceAppearanceError> {
-        if ![
-            border,
-            inner_edge,
-            affordance,
-            popup_surface,
-            popup_highlight,
-        ]
-        .into_iter()
-        .all(valid_color)
-        {
+        if ![border, inner_edge, affordance, popup_surface, popup_highlight].into_iter().all(valid_color) {
             return Err(InputSurfaceAppearanceError::InvalidColor);
         }
         if !radius.is_finite() || !(0.0..=64.0).contains(&radius) {
@@ -179,15 +158,8 @@ impl InputSurfaceAppearance {
     /// Visible colors must differ. An explicit zero-alpha color omits that
     /// ComboBox perimeter; its existing caret then distinguishes Focus/Capture.
     /// TextField retains its required border fallback for an absent perimeter.
-    pub fn try_with_focus_colors(
-        mut self,
-        focused: Color,
-        captured: Color,
-    ) -> Result<Self, InputSurfaceAppearanceError> {
-        if !valid_color(focused)
-            || !valid_color(captured)
-            || (focused.a > 0.0 && captured.a > 0.0 && focused == captured)
-        {
+    pub fn try_with_focus_colors(mut self, focused: Color, captured: Color) -> Result<Self, InputSurfaceAppearanceError> {
+        if !valid_color(focused) || !valid_color(captured) || (focused.a > 0.0 && captured.a > 0.0 && focused == captured) {
             return Err(InputSurfaceAppearanceError::InvalidFocusColors);
         }
         self.focus_colors = Some((focused, captured));
@@ -198,10 +170,7 @@ impl InputSurfaceAppearance {
         self.focus_colors
     }
 
-    pub(crate) fn focus_border(
-        &self,
-        state: crate::core::theme::ControlChromeState,
-    ) -> Option<Color> {
+    pub(crate) fn focus_border(&self, state: crate::core::theme::ControlChromeState) -> Option<Color> {
         let (focused, captured) = self.focus_colors?;
         let color = match state {
             crate::core::theme::ControlChromeState::Focused => Some(focused),
@@ -238,12 +207,7 @@ impl InputSurfaceAppearance {
         self.state_surfaces.is_some()
     }
 
-    pub(crate) fn surface_for_interaction(
-        &self,
-        hovered: bool,
-        active: bool,
-        popup_visible: bool,
-    ) -> &SurfaceGradient {
+    pub(crate) fn surface_for_interaction(&self, hovered: bool, active: bool, popup_visible: bool) -> &SurfaceGradient {
         if popup_visible {
             if let Some(surface) = &self.open_surface {
                 return surface;
@@ -286,7 +250,7 @@ pub(crate) enum CellEditorPresentation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CellEditorVisualFacts {
     pub disabled: bool,
-    pub hovered: bool,
+    pub hovered:  bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,52 +263,52 @@ pub(crate) enum CellEditorPresentationRefusal {
 /// Immutable same-frame evidence; no geometry or editing authority is stored here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CellEdgePresentation {
-    pub row: u64,
-    pub column: crate::model::tabular::column::ColumnId,
-    pub editor: crate::core::widget_tree::WidgetMountToken,
+    pub row:      u64,
+    pub column:   crate::model::tabular::column::ColumnId,
+    pub editor:   crate::core::widget_tree::WidgetMountToken,
     pub consumer: crate::core::widget_tree::WidgetMountToken,
-    pub window: WindowId,
-    pub domain: InteractionDomainId,
-    pub state: crate::core::theme::ControlChromeState,
+    pub window:   WindowId,
+    pub domain:   InteractionDomainId,
+    pub state:    crate::core::theme::ControlChromeState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CellEditorEmbedding {
-    pub row: u64,
-    pub column: crate::model::tabular::column::ColumnId,
-    pub editor: crate::core::widget_tree::WidgetMountToken,
+    pub row:      u64,
+    pub column:   crate::model::tabular::column::ColumnId,
+    pub editor:   crate::core::widget_tree::WidgetMountToken,
     pub consumer: crate::core::widget_tree::WidgetMountToken,
 }
 
 /// Closed ListView/header -> its wired ScrollArea -> its own CMS body relation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewCellEdgeDeclaration {
-    pub header: crate::core::widget_tree::WidgetMountToken,
-    pub scroll: crate::core::widget_tree::WidgetMountToken,
-    pub body: crate::core::widget_tree::WidgetMountToken,
-    pub header_height: f32,
+    pub header:                    crate::core::widget_tree::WidgetMountToken,
+    pub scroll:                    crate::core::widget_tree::WidgetMountToken,
+    pub body:                      crate::core::widget_tree::WidgetMountToken,
+    pub header_height:             f32,
     pub leading_cell_edge_at_rest: bool,
-    pub exterior_edges: bool,
+    pub exterior_edges:            bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewCellEdgeAllocation {
-    pub row: u64,
-    pub column: crate::model::tabular::column::ColumnId,
-    pub rect: crate::core::math::RectF,
-    pub clip: crate::core::math::RectF,
-    pub selected: bool,
-    pub hovered: bool,
-    pub pinned: bool,
-    pub row_hovered: bool,
+    pub row:               u64,
+    pub column:            crate::model::tabular::column::ColumnId,
+    pub rect:              crate::core::math::RectF,
+    pub clip:              crate::core::math::RectF,
+    pub selected:          bool,
+    pub hovered:           bool,
+    pub pinned:            bool,
+    pub row_hovered:       bool,
     pub full_surface_bool: bool,
     pub display_only_date: bool,
 }
 
 pub(crate) struct ListViewCellEdgeInput {
-    pub declaration: ListViewCellEdgeDeclaration,
-    pub scale_factor: f32,
-    pub allocations: Vec<ListViewCellEdgeAllocation>,
+    pub declaration:      ListViewCellEdgeDeclaration,
+    pub scale_factor:     f32,
+    pub allocations:      Vec<ListViewCellEdgeAllocation>,
     pub focused_row_rect: Option<crate::core::math::RectF>,
 }
 
@@ -366,40 +330,38 @@ impl ListViewHeaderEdge {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewHeaderEdgeSpan {
     pub start: f32,
-    pub end: f32,
-    pub edge: ListViewHeaderEdge,
+    pub end:   f32,
+    pub edge:  ListViewHeaderEdge,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewLeadingEdgeSpan {
     pub position: f32,
-    pub start: f32,
-    pub end: f32,
+    pub start:    f32,
+    pub end:      f32,
 }
 
 /// One completed publication consumed by both retained fragments. Coordinates
 /// of boundary spans are window space; allocations remain body paint space.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewCellEdgeProjection {
-    pub declaration: ListViewCellEdgeDeclaration,
-    pub window: WindowId,
-    pub domain: InteractionDomainId,
-    pub scale_factor: f32,
-    pub body_scroll: (f32, f32),
-    pub boundary: Option<f32>,
-    pub exterior_body: Option<crate::core::math::RectF>,
-    pub spans: Vec<ListViewHeaderEdgeSpan>,
+    pub declaration:          ListViewCellEdgeDeclaration,
+    pub window:               WindowId,
+    pub domain:               InteractionDomainId,
+    pub scale_factor:         f32,
+    pub body_scroll:          (f32, f32),
+    pub boundary:             Option<f32>,
+    pub exterior_body:        Option<crate::core::math::RectF>,
+    pub spans:                Vec<ListViewHeaderEdgeSpan>,
     /// The portion of the focused row's top edge owned by the fixed header.
     pub row_cursor_at_header: Option<(f32, f32)>,
-    pub leading_idle_spans: Vec<ListViewLeadingEdgeSpan>,
-    pub row_hovered_editors: HashMap<TreeWidgetId, crate::core::widget_tree::WidgetMountToken>,
-    pub display_only_dates: HashSet<(u64, crate::model::tabular::column::ColumnId)>,
-    pub allocations: Vec<ListViewCellEdgeAllocation>,
+    pub leading_idle_spans:   Vec<ListViewLeadingEdgeSpan>,
+    pub row_hovered_editors:  HashMap<TreeWidgetId, crate::core::widget_tree::WidgetMountToken>,
+    pub display_only_dates:   HashSet<(u64, crate::model::tabular::column::ColumnId)>,
+    pub allocations:          Vec<ListViewCellEdgeAllocation>,
 }
 
-pub(crate) fn cell_edge_state(
-    state: crate::core::theme::ControlChromeState, selected: bool, hovered: bool,
-) -> crate::core::theme::ControlChromeState {
+pub(crate) fn cell_edge_state(state: crate::core::theme::ControlChromeState, selected: bool, hovered: bool) -> crate::core::theme::ControlChromeState {
     use crate::core::theme::ControlChromeState as State;
     match state {
         State::Idle if selected => State::Selected,
@@ -411,8 +373,12 @@ pub(crate) fn cell_edge_state(
 pub(crate) fn cell_edge_priority(state: crate::core::theme::ControlChromeState) -> u8 {
     use crate::core::theme::ControlChromeState as State;
     match state {
-        State::Disabled => 6, State::Captured => 5, State::Focused => 4,
-        State::Selected => 3, State::Hovered | State::Pressed => 2, State::Idle => 1,
+        State::Disabled => 6,
+        State::Captured => 5,
+        State::Focused => 4,
+        State::Selected => 3,
+        State::Hovered | State::Pressed => 2,
+        State::Idle => 1,
     }
 }
 
@@ -428,41 +394,32 @@ pub struct ProductAppearanceOwner(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ComponentAddress {
     Button,
-    Product {
-        owner: ProductAppearanceOwner,
-        key: u32,
-    },
+    Product { owner: ProductAppearanceOwner, key: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum VisualPart {
     Body,
-    Product {
-        owner: ProductAppearanceOwner,
-        key: u32,
-    },
+    Product { owner: ProductAppearanceOwner, key: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceAddress {
     pub component: ComponentAddress,
-    pub part: VisualPart,
+    pub part:      VisualPart,
 }
 
 impl AppearanceAddress {
     pub const BUTTON_BODY: Self = Self {
         component: ComponentAddress::Button,
-        part: VisualPart::Body,
+        part:      VisualPart::Body,
     };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AppearanceVariant {
     Default,
-    Product {
-        owner: ProductAppearanceOwner,
-        key: u32,
-    },
+    Product { owner: ProductAppearanceOwner, key: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -476,44 +433,33 @@ pub enum QualifierValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceQualifier {
     pub owner: ProductAppearanceOwner,
-    pub key: u32,
+    pub key:   u32,
     pub value: QualifierValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceSelector {
-    address: AppearanceAddress,
-    variant: AppearanceVariant,
+    address:    AppearanceAddress,
+    variant:    AppearanceVariant,
     qualifiers: Vec<AppearanceQualifier>,
 }
 
 impl AppearanceSelector {
-    pub fn new(
-        address: AppearanceAddress,
-        variant: AppearanceVariant,
-        mut qualifiers: Vec<AppearanceQualifier>,
-    ) -> Result<Self, AppearanceProblem> {
+    pub fn new(address: AppearanceAddress, variant: AppearanceVariant, mut qualifiers: Vec<AppearanceQualifier>) -> Result<Self, AppearanceProblem> {
         if qualifiers.len() > MAX_APPEARANCE_QUALIFIERS {
             return Err(AppearanceProblem::DeclarationLimit);
         }
         qualifiers.sort();
-        if qualifiers
-            .windows(2)
-            .any(|pair| pair[0].owner == pair[1].owner && pair[0].key == pair[1].key)
-        {
+        if qualifiers.windows(2).any(|pair| pair[0].owner == pair[1].owner && pair[0].key == pair[1].key) {
             return Err(AppearanceProblem::DuplicateQualifier);
         }
-        Ok(Self {
-            address,
-            variant,
-            qualifiers,
-        })
+        Ok(Self { address, variant, qualifiers })
     }
 
     pub fn button() -> Self {
         Self {
-            address: AppearanceAddress::BUTTON_BODY,
-            variant: AppearanceVariant::Default,
+            address:    AppearanceAddress::BUTTON_BODY,
+            variant:    AppearanceVariant::Default,
             qualifiers: Vec::new(),
         }
     }
@@ -533,37 +479,28 @@ impl AppearanceSelector {
 /// defaults. Optional selection is a product fact, not a new Button behavior.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ButtonAppearanceContract {
-    selectors: Vec<AppearanceSelector>,
+    selectors:       Vec<AppearanceSelector>,
     selection_owner: Option<ProductAppearanceOwner>,
 }
 
 impl ButtonAppearanceContract {
-    pub fn new(
-        mut selectors: Vec<AppearanceSelector>,
-        selection_owner: Option<ProductAppearanceOwner>,
-    ) -> Result<Self, AppearanceProblem> {
+    pub fn new(mut selectors: Vec<AppearanceSelector>, selection_owner: Option<ProductAppearanceOwner>) -> Result<Self, AppearanceProblem> {
         if selectors.is_empty() || selectors.len() > MAX_APPEARANCE_SELECTORS {
             return Err(AppearanceProblem::DeclarationLimit);
         }
-        if selectors
-            .iter()
-            .any(|s| s.address != AppearanceAddress::BUTTON_BODY)
-        {
+        if selectors.iter().any(|s| s.address != AppearanceAddress::BUTTON_BODY) {
             return Err(AppearanceProblem::UnknownAddress);
         }
         selectors.sort();
         if selectors.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(AppearanceProblem::DuplicateSelector);
         }
-        Ok(Self {
-            selectors,
-            selection_owner,
-        })
+        Ok(Self { selectors, selection_owner })
     }
 
     pub fn standard() -> Self {
         Self {
-            selectors: vec![AppearanceSelector::button()],
+            selectors:       vec![AppearanceSelector::button()],
             selection_owner: None,
         }
     }
@@ -582,18 +519,18 @@ impl ButtonAppearanceContract {
 /// whether some other owner in a window holds focus/capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameworkAppearanceFacts {
-    pub(crate) window: WindowId,
-    pub(crate) interaction_domain: InteractionDomainId,
+    pub(crate) window:                    WindowId,
+    pub(crate) interaction_domain:        InteractionDomainId,
     /// Mirrors the focus authority's absent active-domain state without a sentinel.
-    pub(crate) focus_domain: Option<FocusDomainId>,
-    pub(crate) window_active: bool,
+    pub(crate) focus_domain:              Option<FocusDomainId>,
+    pub(crate) window_active:             bool,
     pub(crate) interaction_domain_active: bool,
-    pub(crate) focused: bool,
-    pub(crate) navigation_cue_eligible: bool,
-    keyboard_focus_cue: bool,
-    pub(crate) keyboard_captured: bool,
-    pub(crate) pointer_captured: bool,
-    pub(crate) scroll_captured: bool,
+    pub(crate) focused:                   bool,
+    pub(crate) navigation_cue_eligible:   bool,
+    keyboard_focus_cue:                   bool,
+    pub(crate) keyboard_captured:         bool,
+    pub(crate) pointer_captured:          bool,
+    pub(crate) scroll_captured:           bool,
 }
 
 impl FrameworkAppearanceFacts {
@@ -665,43 +602,33 @@ impl FrameworkAppearanceFacts {
 /// publication is retained only to invalidate paint, never to route input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FrameworkAppearanceSnapshot {
-    window: WindowId,
-    interaction_domain: InteractionDomainId,
-    active_window: Option<WindowId>,
+    window:                    WindowId,
+    interaction_domain:        InteractionDomainId,
+    active_window:             Option<WindowId>,
     active_interaction_domain: Option<InteractionDomainId>,
-    focus_domain: Option<FocusDomainId>,
-    focused_owner: Option<TreeWidgetId>,
-    keyboard_mode: KeyboardAuthorityMode,
-    navigation_cue_eligible: bool,
-    navigation_cue_dismissed: bool,
-    keyboard_focus_cue: bool,
-    pointer_capture_owners: Vec<TreeWidgetId>,
-    scroll_capture_owner: Option<TreeWidgetId>,
+    focus_domain:              Option<FocusDomainId>,
+    focused_owner:             Option<TreeWidgetId>,
+    keyboard_mode:             KeyboardAuthorityMode,
+    navigation_cue_eligible:   bool,
+    navigation_cue_dismissed:  bool,
+    keyboard_focus_cue:        bool,
+    pointer_capture_owners:    Vec<TreeWidgetId>,
+    scroll_capture_owner:      Option<TreeWidgetId>,
 }
 
 impl FrameworkAppearanceSnapshot {
-    pub(crate) fn capture(
-        domains: &InteractionDomains,
-        window: WindowId,
-        tree: &WidgetTree,
-    ) -> Option<Self> {
+    pub(crate) fn capture(domains: &InteractionDomains, window: WindowId, tree: &WidgetTree) -> Option<Self> {
         Self::capture_for_root(domains, window, tree, tree.root()?)
     }
 
-    pub(crate) fn capture_for_root(
-        domains: &InteractionDomains,
-        window: WindowId,
-        tree: &WidgetTree,
-        root: crate::core::widget_tree::NodeId,
-    ) -> Option<Self> {
+    pub(crate) fn capture_for_root(domains: &InteractionDomains, window: WindowId, tree: &WidgetTree, root: crate::core::widget_tree::NodeId) -> Option<Self> {
         tree.node(root)?;
         let interaction_domain = domains.domain_for_window(window)?;
         let state = domains.state(interaction_domain)?;
         let active_window = domains.active_window();
         // Defensive read-side filtering only. Production removal cleanup and
         // focus recovery own teardown; this projection cannot repair authority.
-        let live_owner = |owner| tree.find_by_id(owner)
-            .is_some_and(|node| tree.is_descendant_or_same(node, root));
+        let live_owner = |owner| tree.find_by_id(owner).is_some_and(|node| tree.is_descendant_or_same(node, root));
         let mut pointer_capture_owners: Vec<_> = state
             .pointer_capture_manager
             .active_pointers()
@@ -715,22 +642,15 @@ impl FrameworkAppearanceSnapshot {
             window,
             interaction_domain,
             active_window,
-            active_interaction_domain: active_window
-                .and_then(|active| domains.domain_for_window(active)),
+            active_interaction_domain: active_window.and_then(|active| domains.domain_for_window(active)),
             focus_domain: state.focus_manager.active_focus_domain(),
-            focused_owner: state
-                .focus_manager
-                .focused()
-                .filter(|owner| live_owner(*owner)),
+            focused_owner: state.focus_manager.focused().filter(|owner| live_owner(*owner)),
             keyboard_mode: state.keyboard_mode,
-            navigation_cue_eligible: state.ui_interaction_policy()
-                == crate::core::event::UiInteractionPolicy::NavigationAndCapture,
+            navigation_cue_eligible: state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::NavigationAndCapture,
             navigation_cue_dismissed: state.focus_manager.navigation_cue_dismissed(tree),
             keyboard_focus_cue: state.focus_manager.keyboard_focus_cue(tree),
             pointer_capture_owners,
-            scroll_capture_owner: state
-                .scroll_capture_owner
-                .filter(|owner| live_owner(*owner)),
+            scroll_capture_owner: state.scroll_capture_owner.filter(|owner| live_owner(*owner)),
         })
     }
 
@@ -743,8 +663,7 @@ impl FrameworkAppearanceSnapshot {
     }
 
     fn is_active(&self) -> bool {
-        self.active_window == Some(self.window)
-            && self.active_interaction_domain == Some(self.interaction_domain)
+        self.active_window == Some(self.window) && self.active_interaction_domain == Some(self.interaction_domain)
     }
 
     pub(crate) fn for_owner(&self, owner: TreeWidgetId) -> FrameworkAppearanceFacts {
@@ -755,11 +674,9 @@ impl FrameworkAppearanceSnapshot {
             interaction_domain: self.interaction_domain,
             focus_domain: self.focus_domain,
             window_active: self.active_window == Some(self.window),
-            interaction_domain_active: self.active_interaction_domain
-                == Some(self.interaction_domain),
+            interaction_domain_active: self.active_interaction_domain == Some(self.interaction_domain),
             focused,
-            navigation_cue_eligible: self.navigation_cue_eligible
-                && (!focused || !self.navigation_cue_dismissed),
+            navigation_cue_eligible: self.navigation_cue_eligible && (!focused || !self.navigation_cue_dismissed),
             keyboard_focus_cue: focused && self.keyboard_focus_cue,
             keyboard_captured: focused && self.keyboard_mode == KeyboardAuthorityMode::Capture,
             pointer_captured: active && self.pointer_capture_owners.contains(&owner),
@@ -795,7 +712,7 @@ impl Default for ButtonAppearanceFacts {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProductSelectionFact {
-    pub owner: ProductAppearanceOwner,
+    pub owner:    ProductAppearanceOwner,
     pub selected: bool,
 }
 
@@ -814,18 +731,14 @@ pub enum FocusCueModality {
 /// resolved values retain it only as read-only provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceResolutionInput {
-    framework: FrameworkAppearanceFacts,
-    button: ButtonAppearanceFacts,
-    selection: Option<ProductSelectionFact>,
+    framework:          FrameworkAppearanceFacts,
+    button:             ButtonAppearanceFacts,
+    selection:          Option<ProductSelectionFact>,
     focus_cue_modality: FocusCueModality,
 }
 
 impl AppearanceResolutionInput {
-    pub fn new(
-        framework: FrameworkAppearanceFacts,
-        button: ButtonAppearanceFacts,
-        selection: Option<ProductSelectionFact>,
-    ) -> Self {
+    pub fn new(framework: FrameworkAppearanceFacts, button: ButtonAppearanceFacts, selection: Option<ProductSelectionFact>) -> Self {
         Self {
             framework,
             button,
@@ -860,14 +773,14 @@ pub enum AppearanceConfigurationOwner {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceConfigurationId {
-    pub owner: AppearanceConfigurationOwner,
+    pub owner:      AppearanceConfigurationOwner,
     pub generation: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageResourceReference {
     pub owner: ProductAppearanceOwner,
-    pub key: u64,
+    pub key:   u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -906,25 +819,25 @@ pub struct ButtonInstanceAppearance {
 /// permitted absence for underlay, border and overlay, never for the surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonPaintValues {
-    pub surface: AppearanceSurface,
-    pub radius: f32,
+    pub surface:       AppearanceSurface,
+    pub radius:        f32,
     pub content_color: Color,
-    pub underlay: Option<AppearanceSurface>,
-    pub border: Option<AppearanceStroke>,
-    pub overlay: Option<AppearanceStroke>,
+    pub underlay:      Option<AppearanceSurface>,
+    pub border:        Option<AppearanceStroke>,
+    pub overlay:       Option<AppearanceStroke>,
 }
 
 /// Authoring inputs may be incomplete. Freezing a configuration does not call
 /// that configuration complete; resolve/prepare return missing-value outcomes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceValues {
-    pub metrics: Option<ButtonAppearanceMetrics>,
-    pub resting: Option<ButtonPaintValues>,
-    pub hovered: Option<ButtonPaintValues>,
-    pub pressed: Option<ButtonPaintValues>,
+    pub metrics:  Option<ButtonAppearanceMetrics>,
+    pub resting:  Option<ButtonPaintValues>,
+    pub hovered:  Option<ButtonPaintValues>,
+    pub pressed:  Option<ButtonPaintValues>,
     pub disabled: Option<ButtonPaintValues>,
     pub selected: Option<ButtonPaintValues>,
-    pub focus: Option<AppearanceStroke>,
+    pub focus:    Option<AppearanceStroke>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -937,9 +850,17 @@ pub enum ButtonPaintCase {
 }
 
 pub(crate) fn component_paint_case(enabled: bool, pressed: bool, hovered: bool, selected: bool) -> ButtonPaintCase {
-    if !enabled { ButtonPaintCase::Disabled } else if pressed { ButtonPaintCase::Pressed }
-    else if hovered { ButtonPaintCase::Hovered } else if selected { ButtonPaintCase::Selected }
-    else { ButtonPaintCase::Resting }
+    if !enabled {
+        ButtonPaintCase::Disabled
+    } else if pressed {
+        ButtonPaintCase::Pressed
+    } else if hovered {
+        ButtonPaintCase::Hovered
+    } else if selected {
+        ButtonPaintCase::Selected
+    } else {
+        ButtonPaintCase::Resting
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -981,7 +902,7 @@ pub enum AppearanceProblem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceFallbackId {
     pub owner: ProductAppearanceOwner,
-    pub key: u32,
+    pub key:   u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -994,32 +915,32 @@ pub enum AppearanceFallbackPolicy {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceDefinition {
     pub selector: AppearanceSelector,
-    pub values: ButtonAppearanceValues,
+    pub values:   ButtonAppearanceValues,
 }
 
 /// Applies only to the exact declared selector, after its primary definition
 /// fails semantic value resolution. Resource failure is not handled here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceFallback {
-    pub id: AppearanceFallbackId,
+    pub id:       AppearanceFallbackId,
     pub selector: AppearanceSelector,
-    pub values: ButtonAppearanceValues,
+    pub values:   ButtonAppearanceValues,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceRequest {
     pub configuration: AppearanceConfigurationId,
-    pub selector: AppearanceSelector,
-    pub input: AppearanceResolutionInput,
-    pub instance: ButtonInstanceAppearance,
-    pub fallback: AppearanceFallbackPolicy,
+    pub selector:      AppearanceSelector,
+    pub input:         AppearanceResolutionInput,
+    pub instance:      ButtonInstanceAppearance,
+    pub fallback:      AppearanceFallbackPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceCoverage {
     Explicit,
     Fallback {
-        id: AppearanceFallbackId,
+        id:              AppearanceFallbackId,
         primary_problem: AppearanceProblem,
     },
 }
@@ -1063,7 +984,7 @@ pub enum AppearancePrimitive {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceLayer {
-    pub role: AppearanceRole,
+    pub role:      AppearanceRole,
     pub primitive: AppearancePrimitive,
 }
 
@@ -1071,14 +992,14 @@ pub struct AppearanceLayer {
 /// read-only and the value owns every dependency needed to describe its result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedButtonAppearance {
-    request: AppearanceRequest,
-    metrics: ButtonAppearanceMetrics,
-    paint_case: ButtonPaintCase,
-    radius: f32,
-    content_color: Color,
-    composition: Vec<AppearanceLayer>,
+    request:           AppearanceRequest,
+    metrics:           ButtonAppearanceMetrics,
+    paint_case:        ButtonPaintCase,
+    radius:            f32,
+    content_color:     Color,
+    composition:       Vec<AppearanceLayer>,
     optional_absences: Vec<AppearanceRole>,
-    coverage: AppearanceCoverage,
+    coverage:          AppearanceCoverage,
 }
 
 impl ResolvedButtonAppearance {
@@ -1113,8 +1034,8 @@ impl ResolvedButtonAppearance {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnresolvedAppearance {
-    pub request: AppearanceRequest,
-    pub problem: AppearanceProblem,
+    pub request:         AppearanceRequest,
+    pub problem:         AppearanceProblem,
     /// Preserves why a specifically approved fallback was attempted.
     pub primary_problem: Option<AppearanceProblem>,
 }
@@ -1128,7 +1049,7 @@ pub enum AppearanceValueResolution {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedAppearanceValues {
     configuration: AppearanceConfigurationId,
-    values: Vec<ResolvedButtonAppearance>,
+    values:        Vec<ResolvedButtonAppearance>,
 }
 
 impl PreparedAppearanceValues {
@@ -1148,13 +1069,13 @@ pub enum AppearancePreparationFailure {
     DeclarationLimit,
     Unresolved {
         request_index: usize,
-        failure: UnresolvedAppearance,
+        failure:       UnresolvedAppearance,
     },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnresolvedButtonStyle {
-    pub problem: AppearanceProblem,
+    pub problem:         AppearanceProblem,
     pub primary_problem: Option<AppearanceProblem>,
 }
 
@@ -1164,13 +1085,13 @@ pub struct UnresolvedButtonStyle {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedButtonStyle {
     configuration: AppearanceConfigurationId,
-    contract: ButtonAppearanceContract,
-    selector: AppearanceSelector,
-    instance: ButtonInstanceAppearance,
-    fallback: AppearanceFallbackPolicy,
-    values: ButtonAppearanceValues,
-    metrics: ButtonAppearanceMetrics,
-    coverage: AppearanceCoverage,
+    contract:      ButtonAppearanceContract,
+    selector:      AppearanceSelector,
+    instance:      ButtonInstanceAppearance,
+    fallback:      AppearanceFallbackPolicy,
+    values:        ButtonAppearanceValues,
+    metrics:       ButtonAppearanceMetrics,
+    coverage:      AppearanceCoverage,
 }
 
 impl PreparedButtonStyle {
@@ -1178,10 +1099,7 @@ impl PreparedButtonStyle {
         self.metrics
     }
 
-    pub(crate) fn with_instance(
-        mut self,
-        instance: ButtonInstanceAppearance,
-    ) -> Result<Self, AppearanceProblem> {
+    pub(crate) fn with_instance(mut self, instance: ButtonInstanceAppearance) -> Result<Self, AppearanceProblem> {
         self.metrics = validate_values(&self.contract, &self.values, instance)?;
         self.instance = instance;
         Ok(self)
@@ -1202,10 +1120,7 @@ impl PreparedButtonStyle {
         .cloned()
     }
 
-    pub fn validate_selection(
-        &self,
-        selection: Option<ProductSelectionFact>,
-    ) -> Result<(), AppearanceProblem> {
+    pub fn validate_selection(&self, selection: Option<ProductSelectionFact>) -> Result<(), AppearanceProblem> {
         validate_selection(&self.contract, selection)
     }
 
@@ -1238,10 +1153,10 @@ impl PreparedButtonStyle {
 /// publication state, resource access or fallback guessing exists here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceConfiguration {
-    id: AppearanceConfigurationId,
-    contract: ButtonAppearanceContract,
+    id:          AppearanceConfigurationId,
+    contract:    ButtonAppearanceContract,
     definitions: Vec<ButtonAppearanceDefinition>,
-    fallbacks: Vec<ButtonAppearanceFallback>,
+    fallbacks:   Vec<ButtonAppearanceFallback>,
 }
 
 impl ButtonAppearanceConfiguration {
@@ -1251,24 +1166,15 @@ impl ButtonAppearanceConfiguration {
         mut definitions: Vec<ButtonAppearanceDefinition>,
         mut fallbacks: Vec<ButtonAppearanceFallback>,
     ) -> Result<Self, AppearanceProblem> {
-        if definitions.len() > MAX_APPEARANCE_SELECTORS
-            || fallbacks.len() > MAX_APPEARANCE_SELECTORS
-        {
+        if definitions.len() > MAX_APPEARANCE_SELECTORS || fallbacks.len() > MAX_APPEARANCE_SELECTORS {
             return Err(AppearanceProblem::DeclarationLimit);
         }
-        for selector in definitions
-            .iter()
-            .map(|d| &d.selector)
-            .chain(fallbacks.iter().map(|f| &f.selector))
-        {
+        for selector in definitions.iter().map(|d| &d.selector).chain(fallbacks.iter().map(|f| &f.selector)) {
             validate_selector(&contract, selector)?;
         }
         definitions.sort_by(|a, b| a.selector.cmp(&b.selector));
         fallbacks.sort_by(|a, b| (&a.selector, a.id).cmp(&(&b.selector, b.id)));
-        if definitions
-            .windows(2)
-            .any(|pair| pair[0].selector == pair[1].selector)
-        {
+        if definitions.windows(2).any(|pair| pair[0].selector == pair[1].selector) {
             return Err(AppearanceProblem::DuplicateSelector);
         }
         if fallbacks
@@ -1294,11 +1200,7 @@ impl ButtonAppearanceConfiguration {
 
     /// Prepare the declared style without widget-instance properties. The
     /// consuming Button applies its own explicit padding at publication.
-    pub fn prepare_style(
-        &self,
-        selector: AppearanceSelector,
-        fallback: AppearanceFallbackPolicy,
-    ) -> Result<PreparedButtonStyle, UnresolvedButtonStyle> {
+    pub fn prepare_style(&self, selector: AppearanceSelector, fallback: AppearanceFallbackPolicy) -> Result<PreparedButtonStyle, UnresolvedButtonStyle> {
         self.prepare_style_with_instance(selector, ButtonInstanceAppearance::default(), fallback)
     }
 
@@ -1313,25 +1215,15 @@ impl ButtonAppearanceConfiguration {
             primary_problem: None,
         };
         validate_selector(&self.contract, &selector).map_err(failure)?;
-        if instance
-            .padding
-            .is_some_and(|padding| !valid_padding(padding))
-        {
-            return Err(failure(AppearanceProblem::Invalid(
-                InvalidAppearanceValue::Metrics,
-            )));
+        if instance.padding.is_some_and(|padding| !valid_padding(padding)) {
+            return Err(failure(AppearanceProblem::Invalid(InvalidAppearanceValue::Metrics)));
         }
         let primary = self
             .definitions
             .iter()
             .find(|definition| definition.selector == selector)
-            .ok_or(AppearanceProblem::Missing(
-                MissingAppearanceValue::Definition,
-            ))
-            .and_then(|definition| {
-                validate_values(&self.contract, &definition.values, instance)
-                    .map(|metrics| (&definition.values, metrics))
-            });
+            .ok_or(AppearanceProblem::Missing(MissingAppearanceValue::Definition))
+            .and_then(|definition| validate_values(&self.contract, &definition.values, instance).map(|metrics| (&definition.values, metrics)));
         let (values, metrics, coverage) = match primary {
             Ok((values, metrics)) => (values, metrics, AppearanceCoverage::Explicit),
             Err(primary_problem) => {
@@ -1347,16 +1239,8 @@ impl ButtonAppearanceConfiguration {
                     .iter()
                     .find(|value| value.selector == selector && value.id == id)
                     .ok_or_else(|| fallback_failure(AppearanceProblem::FallbackNotDeclared))?;
-                let metrics = validate_values(&self.contract, &declared.values, instance)
-                    .map_err(fallback_failure)?;
-                (
-                    &declared.values,
-                    metrics,
-                    AppearanceCoverage::Fallback {
-                        id,
-                        primary_problem,
-                    },
-                )
+                let metrics = validate_values(&self.contract, &declared.values, instance).map_err(fallback_failure)?;
+                (&declared.values, metrics, AppearanceCoverage::Fallback { id, primary_problem })
             }
         };
         Ok(PreparedButtonStyle {
@@ -1382,11 +1266,7 @@ impl ButtonAppearanceConfiguration {
         if let Err(problem) = self.validate_request(request) {
             return unresolved(problem, None);
         }
-        match self.prepare_style_with_instance(
-            request.selector.clone(),
-            request.instance,
-            request.fallback,
-        ) {
+        match self.prepare_style_with_instance(request.selector.clone(), request.instance, request.fallback) {
             Ok(style) => style.resolve(request.input),
             Err(failure) => unresolved(failure.problem, failure.primary_problem),
         }
@@ -1394,10 +1274,7 @@ impl ButtonAppearanceConfiguration {
 
     /// Validate an explicit, bounded set of used requests atomically. Failure
     /// returns no partially prepared values. This is not runtime activation.
-    pub fn prepare(
-        &self,
-        requests: &[AppearanceRequest],
-    ) -> Result<PreparedAppearanceValues, AppearancePreparationFailure> {
+    pub fn prepare(&self, requests: &[AppearanceRequest]) -> Result<PreparedAppearanceValues, AppearancePreparationFailure> {
         if requests.is_empty() || requests.len() > MAX_PREPARED_APPEARANCE_REQUESTS {
             return Err(AppearancePreparationFailure::DeclarationLimit);
         }
@@ -1406,10 +1283,7 @@ impl ButtonAppearanceConfiguration {
             match self.resolve(request) {
                 AppearanceValueResolution::Resolved(value) => values.push(value),
                 AppearanceValueResolution::Unresolved(failure) => {
-                    return Err(AppearancePreparationFailure::Unresolved {
-                        request_index,
-                        failure,
-                    });
+                    return Err(AppearancePreparationFailure::Unresolved { request_index, failure });
                 }
             }
         }
@@ -1437,24 +1311,16 @@ impl ButtonAppearanceConfiguration {
     }
 }
 
-fn validate_selection(
-    contract: &ButtonAppearanceContract,
-    selection: Option<ProductSelectionFact>,
-) -> Result<(), AppearanceProblem> {
+fn validate_selection(contract: &ButtonAppearanceContract, selection: Option<ProductSelectionFact>) -> Result<(), AppearanceProblem> {
     match (contract.selection_owner, selection) {
         (None, Some(_)) => Err(AppearanceProblem::UndeclaredSelection),
         (Some(_), None) => Err(AppearanceProblem::MissingSelectionFact),
-        (Some(owner), Some(fact)) if owner != fact.owner => {
-            Err(AppearanceProblem::WrongSelectionOwner)
-        }
+        (Some(owner), Some(fact)) if owner != fact.owner => Err(AppearanceProblem::WrongSelectionOwner),
         _ => Ok(()),
     }
 }
 
-fn validate_selector(
-    contract: &ButtonAppearanceContract,
-    selector: &AppearanceSelector,
-) -> Result<(), AppearanceProblem> {
+fn validate_selector(contract: &ButtonAppearanceContract, selector: &AppearanceSelector) -> Result<(), AppearanceProblem> {
     if selector.address != AppearanceAddress::BUTTON_BODY {
         return Err(AppearanceProblem::UnknownAddress);
     }
@@ -1471,9 +1337,7 @@ fn validate_values(
 ) -> Result<ButtonAppearanceMetrics, AppearanceProblem> {
     let missing = |value| AppearanceProblem::Missing(value);
     let invalid = |value| AppearanceProblem::Invalid(value);
-    let mut metrics = values
-        .metrics
-        .ok_or(missing(MissingAppearanceValue::Metrics))?;
+    let mut metrics = values.metrics.ok_or(missing(MissingAppearanceValue::Metrics))?;
     if !valid_padding(metrics.padding) {
         return Err(invalid(InvalidAppearanceValue::Metrics));
     }
@@ -1489,16 +1353,12 @@ fn validate_values(
     match (contract.selection_owner, values.selected.as_ref()) {
         (Some(_), Some(paint)) => validate_paint(paint)?,
         (Some(_), None) => {
-            return Err(missing(MissingAppearanceValue::Paint(
-                ButtonPaintCase::Selected,
-            )));
+            return Err(missing(MissingAppearanceValue::Paint(ButtonPaintCase::Selected)));
         }
         (None, Some(_)) => return Err(AppearanceProblem::UndeclaredSelection),
         (None, None) => {}
     }
-    let focus = values
-        .focus
-        .ok_or(missing(MissingAppearanceValue::FocusCue))?;
+    let focus = values.focus.ok_or(missing(MissingAppearanceValue::FocusCue))?;
     if !valid_stroke(focus) || focus.color.a == 0.0 {
         return Err(invalid(InvalidAppearanceValue::FocusCue));
     }
@@ -1519,17 +1379,21 @@ fn resolve_values(
 ) -> Result<ResolvedButtonAppearance, AppearanceProblem> {
     let metrics = validate_values(contract, values, request.instance)?;
     let missing = |value| AppearanceProblem::Missing(value);
-    let focus = values
-        .focus
-        .ok_or(missing(MissingAppearanceValue::FocusCue))?;
+    let focus = values.focus.ok_or(missing(MissingAppearanceValue::FocusCue))?;
 
     // Property precedence chooses paint values only; no fact is collapsed or
     // consumed. Framework cue eligibility remains independent of focus truth.
-    let paint_case = component_paint_case(request.input.button.enabled, request.input.button.pressed,
-        request.input.button.hovered, request.input.selection.is_some_and(|fact| fact.selected));
+    let paint_case = component_paint_case(
+        request.input.button.enabled,
+        request.input.button.pressed,
+        request.input.button.hovered,
+        request.input.selection.is_some_and(|fact| fact.selected),
+    );
     let paint = match paint_case {
-        ButtonPaintCase::Disabled => values.disabled.as_ref(), ButtonPaintCase::Pressed => values.pressed.as_ref(),
-        ButtonPaintCase::Hovered => values.hovered.as_ref(), ButtonPaintCase::Selected => values.selected.as_ref(),
+        ButtonPaintCase::Disabled => values.disabled.as_ref(),
+        ButtonPaintCase::Pressed => values.pressed.as_ref(),
+        ButtonPaintCase::Hovered => values.hovered.as_ref(),
+        ButtonPaintCase::Selected => values.selected.as_ref(),
         ButtonPaintCase::Resting => values.resting.as_ref(),
     };
     let paint = paint.ok_or(missing(MissingAppearanceValue::Paint(paint_case)))?;
@@ -1542,18 +1406,12 @@ fn resolve_values(
             optional_absences.push(role);
         }
     };
-    optional(
-        AppearanceRole::Underlay,
-        paint.underlay.clone().map(AppearancePrimitive::Surface),
-    );
+    optional(AppearanceRole::Underlay, paint.underlay.clone().map(AppearancePrimitive::Surface));
     composition.push(AppearanceLayer {
-        role: AppearanceRole::Surface,
+        role:      AppearanceRole::Surface,
         primitive: AppearancePrimitive::Surface(paint.surface.clone()),
     });
-    for (role, stroke) in [
-        (AppearanceRole::Border, paint.border),
-        (AppearanceRole::Overlay, paint.overlay),
-    ] {
+    for (role, stroke) in [(AppearanceRole::Border, paint.border), (AppearanceRole::Overlay, paint.overlay)] {
         if let Some(stroke) = stroke {
             composition.push(AppearanceLayer {
                 role,
@@ -1564,12 +1422,10 @@ fn resolve_values(
         }
     }
     let framework = request.input.framework;
-    let modality_allows_cue = request.input.focus_cue_modality == FocusCueModality::Default
-        || framework.keyboard_focus_cue
-        || framework.keyboard_captured;
+    let modality_allows_cue = request.input.focus_cue_modality == FocusCueModality::Default || framework.keyboard_focus_cue || framework.keyboard_captured;
     if framework.focus_cue_visible() && modality_allows_cue {
         composition.push(AppearanceLayer {
-            role: AppearanceRole::FocusCue,
+            role:      AppearanceRole::FocusCue,
             primitive: AppearancePrimitive::Stroke(focus),
         });
     }
@@ -1592,9 +1448,7 @@ fn positive(value: f32) -> bool {
     value.is_finite() && value > 0.0
 }
 fn valid_padding(padding: Padding) -> bool {
-    [padding.top, padding.right, padding.bottom, padding.left]
-        .into_iter()
-        .all(nonnegative)
+    [padding.top, padding.right, padding.bottom, padding.left].into_iter().all(nonnegative)
         && padding.horizontal().is_finite()
         && padding.vertical().is_finite()
 }
@@ -1625,8 +1479,7 @@ fn valid_surface(surface: &AppearanceSurface) -> bool {
 }
 fn validate_paint(paint: &ButtonPaintValues) -> Result<(), AppearanceProblem> {
     let invalid = |value| AppearanceProblem::Invalid(value);
-    if !valid_surface(&paint.surface) || paint.underlay.as_ref().is_some_and(|v| !valid_surface(v))
-    {
+    if !valid_surface(&paint.surface) || paint.underlay.as_ref().is_some_and(|v| !valid_surface(v)) {
         return Err(invalid(InvalidAppearanceValue::Surface));
     }
     if !nonnegative(paint.radius) {
@@ -1635,11 +1488,7 @@ fn validate_paint(paint: &ButtonPaintValues) -> Result<(), AppearanceProblem> {
     if !valid_color(paint.content_color) {
         return Err(invalid(InvalidAppearanceValue::ContentColor));
     }
-    if [paint.border, paint.overlay]
-        .into_iter()
-        .flatten()
-        .any(|s| !valid_stroke(s))
-    {
+    if [paint.border, paint.overlay].into_iter().flatten().any(|s| !valid_stroke(s)) {
         return Err(invalid(InvalidAppearanceValue::Stroke));
     }
     Ok(())

@@ -29,31 +29,27 @@
 // - [ ] Fast scroll → no popping, no snapping
 // - [ ] Disable virtualization → identical visual behavior
 
-use std::cell::Cell;
-use std::collections::VecDeque;
-use std::rc::Rc;
+use std::{cell::Cell, collections::VecDeque, rc::Rc};
 use web_time::{Duration, Instant};
 
-use crate::core::deferred_wiring::{Deferred, DeferredWiring};
-use crate::core::event::{
-    Event, EventPhase, GestureAxis, GestureKind, PointerEvent, PointerEventKind, PointerType,
-    QualifiedTouchMotion, ScrollIntentAdmission, TouchPressIdentity, TouchScrollMotion,
-};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{Color, LAYER_SCROLLBAR};
-use crate::core::scroll_container::{HorizontalScrollLink, ScrollContainer, VerticalScrollLink};
-use crate::core::scroll_link::ScrollAxis;
-use crate::core::scroll_state::{
-    AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
-};
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
-};
-use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::scrollbar::{
-    OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarH, ScrollbarLayout, ScrollbarState, ScrollbarV,
+use crate::{
+    core::{
+        deferred_wiring::{Deferred, DeferredWiring},
+        event::{
+            Event, EventPhase, GestureAxis, GestureKind, PointerEvent, PointerEventKind, PointerType, QualifiedTouchMotion, ScrollIntentAdmission,
+            TouchPressIdentity, TouchScrollMotion,
+        },
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        paint::{Color, LAYER_SCROLLBAR},
+        scroll_container::{HorizontalScrollLink, ScrollContainer, VerticalScrollLink},
+        scroll_link::ScrollAxis,
+        scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, OverlayHitRegion},
+    },
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::scrollbar::{OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarH, ScrollbarLayout, ScrollbarState, ScrollbarV},
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -68,15 +64,15 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 #[derive(Debug, Clone)]
 struct ProximityScrollState {
     /// Whether proximity scrolling is currently active
-    active: bool,
+    active:        bool,
     /// Cursor position at moment of activation (local coords) — displacement anchor
-    anchor: (f32, f32),
+    anchor:        (f32, f32),
     /// Scroll offset at moment of activation — for future peek/return mode
     scroll_origin: (f32, f32),
     /// Last known cursor position in local coordinates
-    cursor_pos: (f32, f32),
+    cursor_pos:    (f32, f32),
     /// Activation source
-    source: ProximityScrollSource,
+    source:        ProximityScrollSource,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,11 +86,11 @@ enum ProximityScrollSource {
 impl Default for ProximityScrollState {
     fn default() -> Self {
         Self {
-            active: false,
-            anchor: (0.0, 0.0),
+            active:        false,
+            anchor:        (0.0, 0.0),
             scroll_origin: (0.0, 0.0),
-            cursor_pos: (0.0, 0.0),
-            source: ProximityScrollSource::None,
+            cursor_pos:    (0.0, 0.0),
+            source:        ProximityScrollSource::None,
         }
     }
 }
@@ -111,24 +107,24 @@ pub enum LayoutScrollAnchorIntent {
 /// Engine-owned pre-layout snapshot for one layout-change anchor transaction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LayoutScrollAnchorTransaction {
-    pub anchor: TreeWidgetId,
-    pub affected_region: TreeWidgetId,
-    pub intent: LayoutScrollAnchorIntent,
+    pub anchor:                TreeWidgetId,
+    pub affected_region:       TreeWidgetId,
+    pub intent:                LayoutScrollAnchorIntent,
     pub pre_anchor_viewport_y: f32,
-    pub scrollport_size: Size,
+    pub scrollport_size:       Size,
 }
 
 /// Engine-owned post-layout geometry used to resolve one transaction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LayoutScrollAnchorResolution {
-    pub anchor_content_y: f32,
+    pub anchor_content_y:         f32,
     pub affected_region_bottom_y: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ActiveLayoutAnchorSlack {
     preserved_effective_y: f32,
-    tail_slack_y: f32,
+    tail_slack_y:          f32,
 }
 
 /// Scrolling container for large content.
@@ -156,11 +152,11 @@ pub enum ScrollAreaScrollbarRevealPolicy {
 }
 
 struct TouchScroll {
-    press: TouchPressIdentity,
-    axis: GestureAxis,
+    press:           TouchPressIdentity,
+    axis:            GestureAxis,
     original_offset: f32,
     original_anchor: Option<ScrollAnchor>,
-    samples: TouchScrollSamples,
+    samples:         TouchScrollSamples,
 }
 
 const TOUCH_SAMPLE_HISTORY: Duration = Duration::from_millis(80);
@@ -206,9 +202,7 @@ impl TouchScrollSamples {
         let &(start, first) = self.0.front()?;
         let &(end, last) = self.0.back()?;
         let span = end - start;
-        if span < TOUCH_SAMPLE_MIN_SPAN
-            || release < end || release - end > TOUCH_RELEASE_MAX_GAP
-        {
+        if span < TOUCH_SAMPLE_MIN_SPAN || release < end || release - end > TOUCH_RELEASE_MAX_GAP {
             return None;
         }
         let velocity = (first - last) / span.as_secs_f32();
@@ -221,11 +215,11 @@ impl TouchScrollSamples {
 }
 
 struct KineticTouchScroll {
-    press: TouchPressIdentity,
-    axis: GestureAxis,
+    press:       TouchPressIdentity,
+    axis:        GestureAxis,
     released_at: Instant,
-    origin: f32,
-    velocity: f32,
+    origin:      f32,
+    velocity:    f32,
 }
 
 impl KineticTouchScroll {
@@ -238,58 +232,57 @@ impl KineticTouchScroll {
         let fraction = if terminal { 1.0 } else { 1.0 - residual };
         let position = (origin + (velocity / TOUCH_KINETIC_DECAY) * fraction) as f32;
         let position = position.clamp(0.0, maximum);
-        let at_bound = (self.velocity > 0.0 && position >= maximum)
-            || (self.velocity < 0.0 && position <= 0.0);
+        let at_bound = (self.velocity > 0.0 && position >= maximum) || (self.velocity < 0.0 && position <= 0.0);
         (position, terminal || at_bound)
     }
 }
 
 /// See SPEC-HAL-088 Section 15 for full documentation.
 pub struct ScrollArea {
-    id: WidgetInternalId,
+    id:                          WidgetInternalId,
     /// SPEC-HAL-154: Content NodeId with deferred wiring.
     /// Wired at construction via new(content) or post-mount via wire_content().
-    content: Deferred<NodeId>,
-    toolbar_axis: Option<crate::core::layout::Axis>,
+    content:                     Deferred<NodeId>,
+    toolbar_axis:                Option<crate::core::layout::Axis>,
     /// Trailing viewport clearance for the toolbar's actual scrollbar
     /// hit coverage. Ordinary fill-style viewports retain zero clearance.
-    toolbar_clearance: Size,
+    toolbar_clearance:           Size,
     /// SPEC-HAL-154: Sealed after first layout.
-    sealed: bool,
+    sealed:                      bool,
     /// SPEC-HAL-131A: Canonical scroll state (sole owner)
-    state: ScrollState,
-    pub show_scrollbars: bool,
+    state:                       ScrollState,
+    pub show_scrollbars:         bool,
     /// Enable vertical scrollbar (default: true)
-    enable_scrollbar_v: bool,
+    enable_scrollbar_v:          bool,
     /// Enable horizontal scrollbar (default: false for now)
-    enable_scrollbar_h: bool,
+    enable_scrollbar_h:          bool,
     // Configured viewport size (if set, enforces fixed viewport)
-    configured_viewport: Option<Size>,
+    configured_viewport:         Option<Size>,
     /// SPEC-HAL-086 Stage 8: Vertical scrollbar state
-    scrollbar_v: ScrollbarV,
+    scrollbar_v:                 ScrollbarV,
     /// SPEC-HAL-086 Stage 8: Horizontal scrollbar state
-    scrollbar_h: ScrollbarH,
+    scrollbar_h:                 ScrollbarH,
     /// SPEC-HAL-133: Optional scroll group for linked scrolling
-    scroll_group: Option<ScrollGroupId>,
+    scroll_group:                Option<ScrollGroupId>,
     /// SPEC-HAL-133: Frame token for loop prevention in linked scrolling
-    link_frame_token: u64,
+    link_frame_token:            u64,
     /// Frame-driven smooth scrolling container.
     /// Input events update state.logical_offset (the target), frame loop smooths
     /// visual_offset toward it via update_visual(). scroll_offset() returns visual.
-    smooth: ScrollContainer,
-    scroll_intent_admission: ScrollIntentAdmission,
-    touch_scroll: Option<TouchScroll>,
-    kinetic_touch_scroll: Option<KineticTouchScroll>,
+    smooth:                      ScrollContainer,
+    scroll_intent_admission:     ScrollIntentAdmission,
+    touch_scroll:                Option<TouchScroll>,
+    kinetic_touch_scroll:        Option<KineticTouchScroll>,
     /// SPEC-HAL-086 Stage N: Optional horizontal scroll link for external alignment.
     /// When set, ScrollArea writes its visual horizontal offset to this link.
     /// Header/footer widgets read it to apply the same X translation.
-    horizontal_scroll_link: Option<HorizontalScrollLink>,
+    horizontal_scroll_link:      Option<HorizontalScrollLink>,
     /// SPEC-HAL-366: Suppress publication until first tight X restoration.
-    pending_horizontal_restore: bool,
+    pending_horizontal_restore:  bool,
     /// Retained vertical coordinate shared with a sequential replacement.
-    vertical_scroll_link: Option<VerticalScrollLink>,
+    vertical_scroll_link:        Option<VerticalScrollLink>,
     /// True until the first tight layout consumes the retained coordinate.
-    pending_vertical_restore: bool,
+    pending_vertical_restore:    bool,
     /// Debug-only: Track if we've warned about missing tight constraints.
     /// Rate-limits the warning to once per instance until a final pass occurs.
     #[cfg(debug_assertions)]
@@ -308,45 +301,45 @@ pub struct ScrollArea {
     // =========================================================================
     /// Full container size (for scrollbar hit testing).
     /// SPEC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE: Scrollbars use this, not viewport_extent.
-    container_size: Size,
+    container_size:              Size,
     /// Content offset from container origin (root_inset).
     /// INV-ROOT-INSET-SCROLLABLE: Used to position child at (root_inset, root_inset).
     /// Clip origin is (0, 0), so the inset is visible at scroll=0 and scrolls away.
-    content_offset: f32,
+    content_offset:              f32,
     /// Retained separator centerlines relative to the content geometry origin.
     /// Post-layout sync stores this compatibility geometry projection.
-    cached_separator_bands: Vec<f32>,
+    cached_separator_bands:      Vec<f32>,
 
     /// External freeze signal for horizontal scroll (e.g., during column resize).
     /// When set and true, delta_x is zeroed in scroll events.
     /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
-    horizontal_freeze: Option<Rc<Cell<bool>>>,
+    horizontal_freeze:                  Option<Rc<Cell<bool>>>,
     /// SPEC-HAL-268: Proximity scroll state
-    proximity: ProximityScrollState,
-    scrollbar_reveal_policy: ScrollAreaScrollbarRevealPolicy,
+    proximity:                          ProximityScrollState,
+    scrollbar_reveal_policy:            ScrollAreaScrollbarRevealPolicy,
     /// Scrollbar auto-hide: countdown timer (seconds). Resets on activity.
-    scrollbar_hide_timer: f32,
+    scrollbar_hide_timer:               f32,
     /// Scrollbar auto-hide: current opacity (0.0–1.0).
-    scrollbar_fade_alpha: f32,
+    scrollbar_fade_alpha:               f32,
     /// Scrollbar auto-hide: true when scroll activity occurred this frame.
-    scrollbar_activity: bool,
+    scrollbar_activity:                 bool,
     /// SPEC-HAL-319: Standalone empty mode for runtime composition.
     /// When true, layout/paint render an empty viewport without requiring
     /// content to be wired. Not produced by `new()` or `new_unwired()`;
     /// only via `empty()`.
-    standalone_empty: bool,
+    standalone_empty:                   bool,
     /// SPEC-PM-017 R1b: when true, the wired content widget performs its
     /// own vertical translation (f64, viewport-relative paint) and the
     /// scene Scroll node translates X only — scroll_offset() reports
     /// (visual_x, 0.0). Vertical scroll state, domain, scrollbars,
     /// smoothing, reveal, and sync_scroll dispatch are unchanged.
-    content_owns_vertical_translation: bool,
+    content_owns_vertical_translation:  bool,
     /// SPEC-HAL-352: One explicit transaction awaiting post-layout resolution.
-    pending_layout_anchor: Option<LayoutScrollAnchorTransaction>,
+    pending_layout_anchor:              Option<LayoutScrollAnchorTransaction>,
     /// SPEC-HAL-352: Active tail slack preserving an effective vertical offset.
-    active_layout_anchor: Option<ActiveLayoutAnchorSlack>,
+    active_layout_anchor:               Option<ActiveLayoutAnchorSlack>,
     /// True only when the most recent layout call finalized tight-pass scroll metrics.
-    layout_anchor_metrics_finalized: bool,
+    layout_anchor_metrics_finalized:    bool,
     /// Last tight-pass container size. Measurement-pass allocations are not
     /// resize testimony for SPEC-HAL-352 transactions.
     layout_anchor_final_container_size: Size,
@@ -368,45 +361,45 @@ impl ScrollArea {
     /// Layout will panic if content is not wired.
     pub fn new_unwired() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            content: Deferred::new(),
-            toolbar_axis: None,
-            toolbar_clearance: Size::zero(),
-            sealed: false,
-            state: ScrollState::new(),
-            show_scrollbars: true,
-            enable_scrollbar_v: true,
-            enable_scrollbar_h: false,
-            configured_viewport: None,
-            scrollbar_v: ScrollbarV::new(),
-            scrollbar_h: ScrollbarH::new(),
-            scroll_group: None,
-            link_frame_token: 0,
-            smooth: ScrollContainer::new(),
-            scroll_intent_admission: ScrollIntentAdmission::default(),
-            touch_scroll: None,
-            kinetic_touch_scroll: None,
-            horizontal_scroll_link: None,
-            pending_horizontal_restore: false,
-            vertical_scroll_link: None,
-            pending_vertical_restore: false,
+            id:                                                   WidgetInternalId::new(),
+            content:                                              Deferred::new(),
+            toolbar_axis:                                         None,
+            toolbar_clearance:                                    Size::zero(),
+            sealed:                                               false,
+            state:                                                ScrollState::new(),
+            show_scrollbars:                                      true,
+            enable_scrollbar_v:                                   true,
+            enable_scrollbar_h:                                   false,
+            configured_viewport:                                  None,
+            scrollbar_v:                                          ScrollbarV::new(),
+            scrollbar_h:                                          ScrollbarH::new(),
+            scroll_group:                                         None,
+            link_frame_token:                                     0,
+            smooth:                                               ScrollContainer::new(),
+            scroll_intent_admission:                              ScrollIntentAdmission::default(),
+            touch_scroll:                                         None,
+            kinetic_touch_scroll:                                 None,
+            horizontal_scroll_link:                               None,
+            pending_horizontal_restore:                           false,
+            vertical_scroll_link:                                 None,
+            pending_vertical_restore:                             false,
             #[cfg(debug_assertions)]
-            warned_no_tight_constraints: false,
-            container_size: Size::zero(),
-            content_offset: 0.0,
-            cached_separator_bands: Vec::new(),
-            horizontal_freeze: None,
-            proximity: ProximityScrollState::default(),
-            scrollbar_reveal_policy: ScrollAreaScrollbarRevealPolicy::default(),
-            scrollbar_hide_timer: OVERLAY_SCROLLBAR_HIDE_DELAY_SECS,
-            scrollbar_fade_alpha: 1.0,
-            scrollbar_activity: false,
-            standalone_empty: false,
-            content_owns_vertical_translation: false,
-            pending_layout_anchor: None,
-            active_layout_anchor: None,
-            layout_anchor_metrics_finalized: false,
-            layout_anchor_final_container_size: Size::zero(),
+            warned_no_tight_constraints:                          false,
+            container_size:                                       Size::zero(),
+            content_offset:                                       0.0,
+            cached_separator_bands:                               Vec::new(),
+            horizontal_freeze:                                    None,
+            proximity:                                            ProximityScrollState::default(),
+            scrollbar_reveal_policy:                              ScrollAreaScrollbarRevealPolicy::default(),
+            scrollbar_hide_timer:                                 OVERLAY_SCROLLBAR_HIDE_DELAY_SECS,
+            scrollbar_fade_alpha:                                 1.0,
+            scrollbar_activity:                                   false,
+            standalone_empty:                                     false,
+            content_owns_vertical_translation:                    false,
+            pending_layout_anchor:                                None,
+            active_layout_anchor:                                 None,
+            layout_anchor_metrics_finalized:                      false,
+            layout_anchor_final_container_size:                   Size::zero(),
         }
     }
 
@@ -434,10 +427,7 @@ impl ScrollArea {
     /// Panics if called after seal (SPEC-HAL-154: wiring phase violation).
     /// Panics if called twice (SPEC-HAL-154: single-assignment violation).
     pub fn wire_content(&mut self, content: NodeId) {
-        assert!(
-            !self.is_sealed(),
-            "ScrollArea::wire_content called after seal (SPEC-HAL-154: wiring phase violation)"
-        );
+        assert!(!self.is_sealed(), "ScrollArea::wire_content called after seal (SPEC-HAL-154: wiring phase violation)");
         self.clear_layout_anchor();
         self.content.set(content);
     }
@@ -473,15 +463,8 @@ impl ScrollArea {
             // clearance against the actual final strip, within this layout;
             // never use a separate overflow tolerance or a later frame.
             for _ in 0..=2 {
-                let clearance = Size::new(
-                    if required.0 { vertical_coverage } else { 0.0 },
-                    if required.1 { horizontal_coverage } else { 0.0 },
-                );
-                let requested_main = if main_max.is_finite() {
-                    main_extent
-                } else {
-                    main(natural) + main(clearance)
-                };
+                let clearance = Size::new(if required.0 { vertical_coverage } else { 0.0 }, if required.1 { horizontal_coverage } else { 0.0 });
+                let requested_main = if main_max.is_finite() { main_extent } else { main(natural) + main(clearance) };
                 let size = constraints.constrain(axes(requested_main, cross(natural) + cross(clearance)));
                 let usable = Size::new((size.width - clearance.width).max(0.0), (size.height - clearance.height).max(0.0));
                 let result = cx.layout_child_full(content, offer(usable));
@@ -509,7 +492,9 @@ impl ScrollArea {
             self.retire_scrollbar_drags_after_shrink(old_content, content_size);
         }
         LayoutResult {
-            size, content_size, viewport_size: Some(usable),
+            size,
+            content_size,
+            viewport_size: Some(usable),
             scroll_offset: self.scroll_offset(),
         }
     }
@@ -540,10 +525,7 @@ impl ScrollArea {
     /// SPEC-HAL-352: Current effective vertical offset used by the active
     /// translation owner. Tail slack is local and never changes true extent.
     pub(crate) fn effective_visual_scroll_y(&self) -> f32 {
-        self.smooth.visual_offset().1
-            + self
-                .active_layout_anchor
-                .map_or(0.0, |anchor| anchor.tail_slack_y)
+        self.smooth.visual_offset().1 + self.active_layout_anchor.map_or(0.0, |anchor| anchor.tail_slack_y)
     }
 
     /// SPEC-HAL-352: Read-only owner-local snapshot used by WidgetTree before
@@ -555,28 +537,16 @@ impl ScrollArea {
             || self.smooth.needs_animation()
             || self.scroll_intent_admission.blocks_competing_scroll();
         let size = self.layout_anchor_final_container_size;
-        if blocked
-            || !size.width.is_finite()
-            || !size.height.is_finite()
-            || size.width <= 0.0
-            || size.height <= 0.0
-        {
+        if blocked || !size.width.is_finite() || !size.height.is_finite() || size.width <= 0.0 || size.height <= 0.0 {
             return None;
         }
 
-        Some((
-            self.smooth.visual_offset().0,
-            self.effective_visual_scroll_y(),
-            size,
-        ))
+        Some((self.smooth.visual_offset().0, self.effective_visual_scroll_y(), size))
     }
 
     /// SPEC-HAL-352: Install one explicit transaction after WidgetTree has
     /// validated and snapshotted the pre-mutation geometry.
-    pub(crate) fn begin_layout_anchor_transaction(
-        &mut self,
-        transaction: LayoutScrollAnchorTransaction,
-    ) {
+    pub(crate) fn begin_layout_anchor_transaction(&mut self, transaction: LayoutScrollAnchorTransaction) {
         self.cancel_pending_retained_restore();
         self.state.clear_anchor();
         self.active_layout_anchor = None;
@@ -609,13 +579,7 @@ impl ScrollArea {
 
     /// HAL-396: the winning axis tracks the finger immediately. The existing
     /// scroll state clamps against current metrics, including after relayout.
-    fn jump_touch_scroll(
-        &mut self,
-        cx: &mut EventContext,
-        axis: GestureAxis,
-        position: f32,
-        previous: Point,
-    ) {
+    fn jump_touch_scroll(&mut self, cx: &mut EventContext, axis: GestureAxis, position: f32, previous: Point) {
         self.set_touch_scroll_offset(axis, position);
         let current = self.touch_scroll_visual_offset();
         if current != previous {
@@ -666,18 +630,10 @@ impl ScrollArea {
     }
 
     fn touch_scroll_visual_offset(&self) -> Point {
-        Point::new(
-            self.smooth.visual_offset().0,
-            self.effective_visual_scroll_y(),
-        )
+        Point::new(self.smooth.visual_offset().0, self.effective_visual_scroll_y())
     }
 
-    fn apply_touch_scroll_motion(
-        &mut self,
-        cx: &mut EventContext,
-        motion: TouchScrollMotion,
-        previous: Point,
-    ) {
+    fn apply_touch_scroll_motion(&mut self, cx: &mut EventContext, motion: TouchScrollMotion, previous: Point) {
         let position = match motion.axis {
             GestureAxis::Horizontal => previous.x - motion.delta.x,
             GestureAxis::Vertical => previous.y - motion.delta.y,
@@ -695,9 +651,7 @@ impl ScrollArea {
 
     fn pending_retained_horizontal_offset(&self) -> Option<f32> {
         if self.pending_horizontal_restore {
-            self.horizontal_scroll_link
-                .as_ref()
-                .map(HorizontalScrollLink::get)
+            self.horizontal_scroll_link.as_ref().map(HorizontalScrollLink::get)
         } else {
             None
         }
@@ -705,9 +659,7 @@ impl ScrollArea {
 
     fn pending_retained_vertical_offset(&self) -> Option<f32> {
         if self.pending_vertical_restore {
-            self.vertical_scroll_link
-                .as_ref()
-                .map(VerticalScrollLink::retained_offset)
+            self.vertical_scroll_link.as_ref().map(VerticalScrollLink::retained_offset)
         } else {
             None
         }
@@ -764,29 +716,16 @@ impl ScrollArea {
         // Opposing overlays extend genuine overflow; they must not create it
         // on a fitting axis. Ordinary layout and restoration use current metrics.
         let bar_thickness = self.scrollbar_v.config.thickness;
-        let vbar_occludes =
-            self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
-        let hbar_occludes =
-            self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
+        let vbar_occludes = self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
+        let hbar_occludes = self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
         *domain_viewport = if self.toolbar_axis.is_some() {
-            Size::new((container_size.width - self.toolbar_clearance.width).max(0.0),
-                (container_size.height - self.toolbar_clearance.height).max(0.0))
-        } else { Size::new(
-            (container_size.width
-                - if vbar_occludes && content_size.width > container_size.width {
-                    bar_thickness
-                } else {
-                    0.0
-                })
-            .max(0.0),
-            (container_size.height
-                - if hbar_occludes && content_size.height > container_size.height {
-                    bar_thickness
-                } else {
-                    0.0
-                })
-            .max(0.0),
-        ) };
+            Size::new((container_size.width - self.toolbar_clearance.width).max(0.0), (container_size.height - self.toolbar_clearance.height).max(0.0))
+        } else {
+            Size::new(
+                (container_size.width - if vbar_occludes && content_size.width > container_size.width { bar_thickness } else { 0.0 }).max(0.0),
+                (container_size.height - if hbar_occludes && content_size.height > container_size.height { bar_thickness } else { 0.0 }).max(0.0),
+            )
+        };
 
         // =======================================================================
         // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
@@ -858,8 +797,7 @@ impl ScrollArea {
         let previous = self.layout_anchor_final_container_size;
         let resized = previous.width > 0.0
             && previous.height > 0.0
-            && ((previous.width - container_size.width).abs() > 0.01
-                || (previous.height - container_size.height).abs() > 0.01);
+            && ((previous.width - container_size.width).abs() > 0.01 || (previous.height - container_size.height).abs() > 0.01);
         self.layout_anchor_final_container_size = container_size;
         if resized {
             self.clear_layout_anchor();
@@ -882,33 +820,19 @@ impl ScrollArea {
         self.smooth.jump_to_offset_y(base_y);
         active.tail_slack_y = (active.preserved_effective_y - base_y).max(0.0);
 
-        self.active_layout_anchor = if active.tail_slack_y > 0.01 {
-            Some(active)
-        } else {
-            None
-        };
+        self.active_layout_anchor = if active.tail_slack_y > 0.01 { Some(active) } else { None };
     }
 
     /// SPEC-HAL-352: Resolve one transaction from completed post-layout geometry.
-    pub(crate) fn resolve_layout_anchor_transaction(
-        &mut self,
-        resolution: LayoutScrollAnchorResolution,
-    ) {
+    pub(crate) fn resolve_layout_anchor_transaction(&mut self, resolution: LayoutScrollAnchorResolution) {
         let Some(transaction) = self.pending_layout_anchor.take() else {
             return;
         };
 
-        let size_matches = (transaction.scrollport_size.width
-            - self.layout_anchor_final_container_size.width)
-            .abs()
-            <= 0.01
-            && (transaction.scrollport_size.height
-                - self.layout_anchor_final_container_size.height)
-                .abs()
-                <= 0.01;
-        let finite = resolution.anchor_content_y.is_finite()
-            && resolution.affected_region_bottom_y.is_finite()
-            && self.state.viewport_extent.height.is_finite();
+        let size_matches = (transaction.scrollport_size.width - self.layout_anchor_final_container_size.width).abs() <= 0.01
+            && (transaction.scrollport_size.height - self.layout_anchor_final_container_size.height).abs() <= 0.01;
+        let finite =
+            resolution.anchor_content_y.is_finite() && resolution.affected_region_bottom_y.is_finite() && self.state.viewport_extent.height.is_finite();
         if !self.layout_anchor_metrics_finalized || !size_matches || !finite {
             self.active_layout_anchor = None;
             self.state.clamp_offset_on_resize();
@@ -920,12 +844,8 @@ impl ScrollArea {
         let desired_y = match transaction.intent {
             LayoutScrollAnchorIntent::CollapsePreserveHeader => preserve_y.max(0.0),
             LayoutScrollAnchorIntent::ExpandRevealRegion => {
-                let reveal_bottom_y =
-                    resolution.affected_region_bottom_y - self.state.viewport_extent.height;
-                preserve_y
-                    .max(reveal_bottom_y)
-                    .min(resolution.anchor_content_y)
-                    .max(0.0)
+                let reveal_bottom_y = resolution.affected_region_bottom_y - self.state.viewport_extent.height;
+                preserve_y.max(reveal_bottom_y).min(resolution.anchor_content_y).max(0.0)
             }
         };
         let base_y = desired_y.min(self.state.max_scroll().y);
@@ -947,12 +867,7 @@ impl ScrollArea {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_set_final_layout_anchor_metrics(
-        &mut self,
-        container_size: Size,
-        viewport_extent: Size,
-        content_extent: Size,
-    ) {
+    pub(crate) fn test_set_final_layout_anchor_metrics(&mut self, container_size: Size, viewport_extent: Size, content_extent: Size) {
         self.container_size = container_size;
         self.record_final_layout_anchor_container_size(container_size);
         self.state.set_viewport_extent(viewport_extent);
@@ -966,8 +881,7 @@ impl ScrollArea {
 
     #[cfg(test)]
     pub(crate) fn test_tail_slack_y(&self) -> f32 {
-        self.active_layout_anchor
-            .map_or(0.0, |anchor| anchor.tail_slack_y)
+        self.active_layout_anchor.map_or(0.0, |anchor| anchor.tail_slack_y)
     }
 
     #[cfg(test)]
@@ -1002,18 +916,13 @@ impl ScrollArea {
         if self.scrollbar_reveal_policy != policy {
             self.scrollbar_reveal_policy = policy;
             (self.scrollbar_hide_timer, self.scrollbar_fade_alpha) =
-                if self.auto_hides_scrollbars() {
-                    (0.0, 0.0)
-                } else {
-                    (OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, 1.0)
-                };
+                if self.auto_hides_scrollbars() { (0.0, 0.0) } else { (OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, 1.0) };
         }
         self
     }
 
     pub(crate) fn auto_hides_scrollbars(&self) -> bool {
-        self.scrollbar_reveal_policy
-            == ScrollAreaScrollbarRevealPolicy::AutoHideOnScrollOrRailProximity
+        self.scrollbar_reveal_policy == ScrollAreaScrollbarRevealPolicy::AutoHideOnScrollOrRailProximity
     }
 
     /// SPEC-HAL-086 Stage 8: Enable vertical scrollbar
@@ -1121,10 +1030,7 @@ impl ScrollArea {
     ///
     /// The query subtracts the content offset and adds the visual horizontal
     /// scroll offset to compare against the centerlines in content coordinates.
-    #[allow(
-        dead_code,
-        reason = "Retained legacy separator-band geometry query; not part of pointer routing"
-    )]
+    #[allow(dead_code, reason = "Retained legacy separator-band geometry query; not part of pointer routing")]
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
         // Convert from ScrollArea-local to geometry-origin.
         // Bands are in geometry-origin space (body-local). Subtract content_offset
@@ -1178,9 +1084,7 @@ impl ScrollArea {
     /// Returns true if offset changed.
     pub fn receive_linked_offset(&mut self, offset: Point, frame_token: u64) -> bool {
         // INV-LINK-LOOP-1: Skip if already processed this frame
-        if self.link_frame_token == frame_token
-            || self.scroll_intent_admission.blocks_competing_scroll()
-        {
+        if self.link_frame_token == frame_token || self.scroll_intent_admission.blocks_competing_scroll() {
             return false;
         }
         self.link_frame_token = frame_token;
@@ -1352,9 +1256,7 @@ impl ScrollArea {
         self.cancel_pending_retained_restore();
         let max = self.state.max_scroll();
         let clamped = Point::new(x.clamp(0.0, max.x), y.clamp(0.0, max.y));
-        if (clamped.x - self.state.logical_offset.x).abs() > 0.001
-            || (clamped.y - self.state.logical_offset.y).abs() > 0.001
-        {
+        if (clamped.x - self.state.logical_offset.x).abs() > 0.001 || (clamped.y - self.state.logical_offset.y).abs() > 0.001 {
             self.retire_layout_anchor_for_scroll_intent();
         }
         self.state.set_offset(Point::new(x, y));
@@ -1391,16 +1293,14 @@ impl ScrollArea {
     ///
     /// SPEC-HAL-114 Stage 8: For integration tests.
     pub fn target_scroll_y(&self) -> f32 {
-        self.pending_retained_vertical_offset()
-            .unwrap_or(self.state.logical_offset.y)
+        self.pending_retained_vertical_offset().unwrap_or(self.state.logical_offset.y)
     }
 
     /// Get the current visual scroll Y offset.
     ///
     /// Returns the smoothed visual position (converges toward target each frame).
     pub fn visual_scroll_y(&self) -> f32 {
-        self.pending_retained_vertical_offset()
-            .unwrap_or_else(|| self.effective_visual_scroll_y())
+        self.pending_retained_vertical_offset().unwrap_or_else(|| self.effective_visual_scroll_y())
     }
 
     /// Current content extent height (read-only).
@@ -1429,19 +1329,19 @@ impl ScrollArea {
     /// * `Start` - Align rect.top to viewport.top
     /// * `End` - Align rect.bottom to viewport.bottom
     /// * `Center` - Center rect vertically in viewport
-    pub fn resolve_reveal_rect(
-        &mut self,
-        rect: crate::core::math::RectF,
-        align: crate::core::event::ScrollAlign,
-    ) {
+    pub fn resolve_reveal_rect(&mut self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) {
         let target_y = self.reveal_scroll_target_on_axis(rect, align, false);
         let target_x = self.toolbar_axis.and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true));
         if target_x.is_none() && target_y.is_none() {
             return;
         }
         self.retire_layout_anchor_for_scroll_intent();
-        if let Some(target) = target_y { self.state.set_offset_y(target); }
-        if let Some(target) = target_x { self.state.set_offset_x(target); }
+        if let Some(target) = target_y {
+            self.state.set_offset_y(target);
+        }
+        if let Some(target) = target_x {
+            self.state.set_offset_x(target);
+        }
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
         self.publish_vertical_scroll_position();
@@ -1455,23 +1355,16 @@ impl ScrollArea {
             || self.smooth.visual_offset() != self.smooth.target_offset()
     }
 
-    pub(crate) fn reveal_would_change_geometry(
-        &self,
-        rect: crate::core::math::RectF,
-        align: crate::core::event::ScrollAlign,
-    ) -> bool {
+    pub(crate) fn reveal_would_change_geometry(&self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) -> bool {
         self.reveal_scroll_target_on_axis(rect, align, false)
             .is_some_and(|target| target != self.effective_visual_scroll_y())
-            || self.toolbar_axis.and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true))
+            || self
+                .toolbar_axis
+                .and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true))
                 .is_some_and(|target| target != self.smooth.visual_offset().0)
     }
 
-    fn reveal_scroll_target_on_axis(
-        &self,
-        rect: crate::core::math::RectF,
-        align: crate::core::event::ScrollAlign,
-        horizontal: bool,
-    ) -> Option<f32> {
+    fn reveal_scroll_target_on_axis(&self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign, horizontal: bool) -> Option<f32> {
         if self.scroll_intent_admission.blocks_competing_scroll() {
             return None;
         }
@@ -1484,11 +1377,16 @@ impl ScrollArea {
         // The fit-sized toolbar uses this same reveal owner on both axes.
         // Ordinary fill-style ScrollArea retains its existing vertical route.
         let (start, extent, viewport, content_extent, current_scroll, max_scroll) = if horizontal {
-            (rect.x, rect.width, self.state.viewport_extent.width, self.state.content_extent.width,
-                self.smooth.visual_offset().0, self.state.max_scroll().x)
+            (rect.x, rect.width, self.state.viewport_extent.width, self.state.content_extent.width, self.smooth.visual_offset().0, self.state.max_scroll().x)
         } else {
-            (rect.y, rect.height, self.state.viewport_extent.height, self.state.content_extent.height,
-                self.effective_visual_scroll_y(), self.state.max_scroll().y)
+            (
+                rect.y,
+                rect.height,
+                self.state.viewport_extent.height,
+                self.state.content_extent.height,
+                self.effective_visual_scroll_y(),
+                self.state.max_scroll().y,
+            )
         };
         let visible_viewport_height = (viewport - 2.0 * self.content_offset).max(0.0);
 
@@ -1580,11 +1478,7 @@ impl ScrollArea {
             return;
         }
         self.retire_layout_anchor_for_scroll_intent();
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(target_id),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, viewport_y),
-        );
+        let anchor = ScrollAnchor::new(AnchorId::new(target_id), Point::new(0.0, 0.0), Point::new(0.0, viewport_y));
         self.state.set_anchor(anchor);
     }
 
@@ -1623,10 +1517,7 @@ impl ScrollArea {
         }
         // INV-LINK-CONTRACT-1: Reject if no scroll group
         if self.scroll_group.is_none() {
-            debug_assert!(
-                false,
-                "SPEC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group"
-            );
+            debug_assert!(false, "SPEC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group");
             return;
         }
 
@@ -1643,11 +1534,7 @@ impl ScrollArea {
         };
 
         if !axis_compatible {
-            debug_assert!(
-                false,
-                "SPEC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}",
-                intent_axis, supported_axis
-            );
+            debug_assert!(false, "SPEC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}", intent_axis, supported_axis);
             return;
         }
 
@@ -1655,16 +1542,8 @@ impl ScrollArea {
 
         // SPEC-HAL-133 Phase 2: Filter anchor components by axis
         let filtered_anchor = match intent_axis {
-            ScrollAxis::Vertical => ScrollAnchor::new(
-                anchor.target_id,
-                Point::new(0.0, anchor.target_offset.y),
-                Point::new(0.0, anchor.viewport_offset.y),
-            ),
-            ScrollAxis::Horizontal => ScrollAnchor::new(
-                anchor.target_id,
-                Point::new(anchor.target_offset.x, 0.0),
-                Point::new(anchor.viewport_offset.x, 0.0),
-            ),
+            ScrollAxis::Vertical => ScrollAnchor::new(anchor.target_id, Point::new(0.0, anchor.target_offset.y), Point::new(0.0, anchor.viewport_offset.y)),
+            ScrollAxis::Horizontal => ScrollAnchor::new(anchor.target_id, Point::new(anchor.target_offset.x, 0.0), Point::new(anchor.viewport_offset.x, 0.0)),
             ScrollAxis::Both => anchor,
         };
 
@@ -1723,11 +1602,7 @@ impl ScrollArea {
     /// SPEC-HAL-131A Stage 8: Advanced/internal API. Prefer `jump_to_anchor_and_keep`
     /// or `jump_to_anchor_and_clear` for explicit ownership intent.
     #[doc(hidden)]
-    pub fn resolve_and_jump_anchor(
-        &mut self,
-        resolver: &dyn AnchorResolver,
-        clear_after: bool,
-    ) -> bool {
+    pub fn resolve_and_jump_anchor(&mut self, resolver: &dyn AnchorResolver, clear_after: bool) -> bool {
         self.state.resolve_and_jump_anchor(resolver, clear_after)
     }
 
@@ -1988,10 +1863,7 @@ impl DeferredWiring for ScrollArea {
     }
 
     fn seal(&mut self) {
-        assert!(
-            self.is_fully_wired(),
-            "ScrollArea::seal called before fully wired (SPEC-HAL-154: wiring incomplete)"
-        );
+        assert!(self.is_fully_wired(), "ScrollArea::seal called before fully wired (SPEC-HAL-154: wiring incomplete)");
         // SPEC-HAL-319: For standalone_empty, the Deferred is intentionally
         // unset; sealing it would panic.
         if !self.standalone_empty {
@@ -2008,11 +1880,7 @@ impl DeferredWiring for ScrollArea {
 // SPEC-HAL-268: Proximity scroll helpers
 impl ScrollArea {
     /// SPEC-HAL-268: Check proximity scroll activation conditions
-    fn check_proximity_activation(
-        &self,
-        modifiers: &crate::core::event::Modifiers,
-        ctrl_double_tap: bool,
-    ) -> ProximityScrollSource {
+    fn check_proximity_activation(&self, modifiers: &crate::core::event::Modifiers, ctrl_double_tap: bool) -> ProximityScrollSource {
         if ctrl_double_tap {
             return ProximityScrollSource::CtrlDoubleTap;
         }
@@ -2037,16 +1905,8 @@ impl ScrollArea {
         // Cap ratio so large content doesn't cause teleportation.
         // Max ratio 8: 100px mouse displacement = 800px content scroll (~1.5 viewports).
         const MAX_RATIO: f32 = 8.0;
-        let ratio_x = if vw > 0.0 {
-            (cw / vw).min(MAX_RATIO)
-        } else {
-            0.0
-        };
-        let ratio_y = if vh > 0.0 {
-            (ch / vh).min(MAX_RATIO)
-        } else {
-            0.0
-        };
+        let ratio_x = if vw > 0.0 { (cw / vw).min(MAX_RATIO) } else { 0.0 };
+        let ratio_y = if vh > 0.0 { (ch / vh).min(MAX_RATIO) } else { 0.0 };
 
         let new_x = self.proximity.scroll_origin.0 + dx * ratio_x;
         let new_y = self.proximity.scroll_origin.1 + dy * ratio_y;
@@ -2073,12 +1933,7 @@ impl ScrollArea {
 }
 
 impl Widget for ScrollArea {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // =======================================================================
         // INV-SCROLLBAR-GEOM-1: Scrollbar config sync (CANONICAL LOCATION)
         // =======================================================================
@@ -2115,20 +1970,14 @@ impl Widget for ScrollArea {
         // live tree after construction (composition path), stack them
         // vertically inside the viewport; otherwise return zero content.
         if self.standalone_empty {
-            let size = Size::new(
-                finite_extent(constraints.min_width, constraints.max_width),
-                finite_extent(constraints.min_height, constraints.max_height),
-            );
+            let size = Size::new(finite_extent(constraints.min_width, constraints.max_width), finite_extent(constraints.min_height, constraints.max_height));
             self.container_size = size;
             if !children.is_empty() {
                 let inner = Constraints::new(0.0, size.width, 0.0, f32::INFINITY);
                 let mut total = 0.0_f32;
                 for &child_id in children {
                     let child_size = cx.layout_child(child_id, inner);
-                    cx.set_child_rect(
-                        child_id,
-                        RectF::new(0.0, total, size.width, child_size.height),
-                    );
+                    cx.set_child_rect(child_id, RectF::new(0.0, total, size.width, child_size.height));
                     total += child_size.height;
                 }
                 let content = Size::new(size.width, total.max(size.height));
@@ -2162,17 +2011,12 @@ impl Widget for ScrollArea {
         // Configured viewport extents remain authoritative when present; an
         // otherwise unbounded measurement axis retains only its finite minimum.
         let requested_container = if let Some(config) = self.configured_viewport {
-            Size::new(
-                config.width.min(constraints.max_width),
-                config.height.min(constraints.max_height),
-            )
+            Size::new(config.width.min(constraints.max_width), config.height.min(constraints.max_height))
         } else {
             Size::new(constraints.max_width, constraints.max_height)
         };
-        let container_size = Size::new(
-            finite_extent(constraints.min_width, requested_container.width),
-            finite_extent(constraints.min_height, requested_container.height),
-        );
+        let container_size =
+            Size::new(finite_extent(constraints.min_width, requested_container.width), finite_extent(constraints.min_height, requested_container.height));
 
         // =======================================================================
         // Child-facing viewport: the full container. Child constraints and
@@ -2189,10 +2033,8 @@ impl Widget for ScrollArea {
         // (SPEC-PM-005 discipline). Only the scroll domain changes; child
         // layout is untouched.
         let bar_thickness = self.scrollbar_v.config.thickness;
-        let hbar_occludes =
-            self.enable_scrollbar_h && self.state.content_extent.width > container_size.width + 0.5;
-        let vbar_occludes = self.enable_scrollbar_v
-            && self.state.content_extent.height > container_size.height + 0.5;
+        let hbar_occludes = self.enable_scrollbar_h && self.state.content_extent.width > container_size.width + 0.5;
+        let vbar_occludes = self.enable_scrollbar_v && self.state.content_extent.height > container_size.height + 0.5;
         let mut domain_viewport = Size::new(
             container_size.width - if vbar_occludes { bar_thickness } else { 0.0 },
             container_size.height - if hbar_occludes { bar_thickness } else { 0.0 },
@@ -2243,34 +2085,16 @@ impl Widget for ScrollArea {
         // SPEC-HAL-131A: Get content size from child layout result
         // SPEC-HAL-134: Use engine helper to ensure pre_layout() is called.
         // INV-PHASE-TRANSITION-1: No widget calls another widget's pre_layout() directly.
-        let retained_horizontal_offset = if is_final_pass {
-            self.pending_retained_horizontal_offset()
-        } else {
-            None
-        };
-        let retained_vertical_offset = if is_final_pass {
-            self.pending_retained_vertical_offset()
-        } else {
-            None
-        };
+        let retained_horizontal_offset = if is_final_pass { self.pending_retained_horizontal_offset() } else { None };
+        let retained_vertical_offset = if is_final_pass { self.pending_retained_vertical_offset() } else { None };
         let content_owned_layout = is_final_pass && self.content_owns_vertical_translation;
         let mut settled_before_realization = false;
         let mut layout_content = |cx: &mut LayoutContext| {
             if retained_horizontal_offset.is_some() || retained_vertical_offset.is_some() {
-                cx.layout_child_full_with_scroll_settlement(
-                    content,
-                    content_constraints,
-                    |extent| {
-                        settled_before_realization = true;
-                        self.finalize_scroll_geometry(
-                            container_size,
-                            extent,
-                            &mut domain_viewport,
-                            retained_horizontal_offset,
-                            retained_vertical_offset,
-                        )
-                    },
-                )
+                cx.layout_child_full_with_scroll_settlement(content, content_constraints, |extent| {
+                    settled_before_realization = true;
+                    self.finalize_scroll_geometry(container_size, extent, &mut domain_viewport, retained_horizontal_offset, retained_vertical_offset)
+                })
             } else {
                 cx.layout_child_full(content, content_constraints)
             }
@@ -2302,23 +2126,14 @@ impl Widget for ScrollArea {
             content_viewport_size.height
         );
 
-        cx.set_child_rect(
-            content,
-            RectF::new(0.0, 0.0, child_rect_width, child_rect_height),
-        );
+        cx.set_child_rect(content, RectF::new(0.0, 0.0, child_rect_width, child_rect_height));
 
         // Stage 2.8: Only update scroll metrics on the final/tight pass.
         // In measurement passes (loose constraints), skip all state mutations to avoid
         // premature clamping based on incorrect max_scroll values.
         if is_final_pass {
             if !settled_before_realization {
-                self.finalize_scroll_geometry(
-                    container_size,
-                    content_size,
-                    &mut domain_viewport,
-                    retained_horizontal_offset,
-                    retained_vertical_offset,
-                );
+                self.finalize_scroll_geometry(container_size, content_size, &mut domain_viewport, retained_horizontal_offset, retained_vertical_offset);
             }
 
             // SPEC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
@@ -2347,21 +2162,12 @@ impl Widget for ScrollArea {
         // unbounded measurement pass, return the finite retained viewport
         // extent rather than leaking measurement capability into tree geometry.
         // If horizontal scrolling is enabled, only content width may overflow.
-        let assigned_width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            container_size.width
-        };
-        let assigned_height = if constraints.max_height.is_finite() {
-            constraints.max_height
-        } else {
-            container_size.height
-        };
+        let assigned_width = if constraints.max_width.is_finite() { constraints.max_width } else { container_size.width };
+        let assigned_height = if constraints.max_height.is_finite() { constraints.max_height } else { container_size.height };
 
         // FIX #6: Runtime assertions (strict)
         debug_assert!(
-            !constraints.max_width.is_finite()
-                || (assigned_width - constraints.max_width).abs() < 0.1,
+            !constraints.max_width.is_finite() || (assigned_width - constraints.max_width).abs() < 0.1,
             "ScrollArea: returned width ({}) must equal constraints.max_width ({})",
             assigned_width,
             constraints.max_width
@@ -2463,8 +2269,7 @@ impl Widget for ScrollArea {
             } else {
                 // Check if content exceeds viewport and we haven't warned yet
                 let content_exceeds_v = content_size.height > content_viewport_size.height + 0.5;
-                let content_exceeds_h = self.enable_scrollbar_h
-                    && content_size.width > content_viewport_size.width + 0.5;
+                let content_exceeds_h = self.enable_scrollbar_h && content_size.width > content_viewport_size.width + 0.5;
 
                 if (content_exceeds_v || content_exceeds_h) && !self.warned_no_tight_constraints {
                     // Only warn if env var is set
@@ -2488,11 +2293,7 @@ impl Widget for ScrollArea {
         // SPEC-HAL-131A: Return LayoutResult with scroll info for position computation.
         // No smoothing - logical_offset is the visual offset.
         let offset = self.state.logical_offset;
-        LayoutResult::scroll(
-            Size::new(assigned_width, assigned_height),
-            content_size,
-            (offset.x, offset.y),
-        )
+        LayoutResult::scroll(Size::new(assigned_width, assigned_height), content_size, (offset.x, offset.y))
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
@@ -2520,12 +2321,7 @@ impl Widget for ScrollArea {
         match event {
             Event::Pointer(pe) => {
                 let competing_scroll = self.scroll_intent_admission.blocks_competing_scroll();
-                if competing_scroll
-                    && matches!(
-                        pe.kind,
-                        PointerEventKind::Down | PointerEventKind::Scroll { .. }
-                    )
-                {
+                if competing_scroll && matches!(pe.kind, PointerEventKind::Down | PointerEventKind::Scroll { .. }) {
                     return false;
                 }
                 // A descendant overlay is logically parented through this
@@ -2595,15 +2391,8 @@ impl Widget for ScrollArea {
                         cx.request_cursor(crate::core::event::CursorIcon::Hidden);
 
                         // Check modifier release for modifier-activated modes
-                        if matches!(
-                            self.proximity.source,
-                            ProximityScrollSource::CtrlDoubleTap
-                                | ProximityScrollSource::ModifierCombo
-                        ) {
-                            let source = self.check_proximity_activation(
-                                &pe.modifiers,
-                                cx.ctrl_double_tap_active(),
-                            );
+                        if matches!(self.proximity.source, ProximityScrollSource::CtrlDoubleTap | ProximityScrollSource::ModifierCombo) {
+                            let source = self.check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
                             if source == ProximityScrollSource::None {
                                 // Modifiers released — deactivate
                                 cx.request_cursor(crate::core::event::CursorIcon::Default);
@@ -2614,15 +2403,13 @@ impl Widget for ScrollArea {
                     }
                     // Not active: check for new activation (only when no capture held)
                     else if !cx.has_pointer_capture() && !competing_scroll {
-                        let source = self
-                            .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
+                        let source = self.check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
                         if source != ProximityScrollSource::None {
                             self.retire_layout_anchor_for_scroll_intent();
                             self.proximity.active = true;
                             self.proximity.source = source;
                             self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
-                            self.proximity.scroll_origin =
-                                (self.state.logical_offset.x, self.state.logical_offset.y);
+                            self.proximity.scroll_origin = (self.state.logical_offset.x, self.state.logical_offset.y);
                             self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                             self.smooth.begin_drag();
                             self.smooth.set_force_animate(true);
@@ -2634,16 +2421,12 @@ impl Widget for ScrollArea {
 
                 // SPEC-HAL-268: Middle mouse proximity scroll — runs in all phases
                 if let PointerEventKind::Down = pe.kind {
-                    if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
-                        && !cx.has_pointer_capture()
-                        && !self.proximity.active
-                    {
+                    if pe.button == Some(crate::core::event::PointerButton::Auxiliary) && !cx.has_pointer_capture() && !self.proximity.active {
                         self.retire_layout_anchor_for_scroll_intent();
                         self.proximity.active = true;
                         self.proximity.source = ProximityScrollSource::MiddleMouse;
                         self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
-                        self.proximity.scroll_origin =
-                            (self.state.logical_offset.x, self.state.logical_offset.y);
+                        self.proximity.scroll_origin = (self.state.logical_offset.x, self.state.logical_offset.y);
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                         self.smooth.begin_drag();
                         self.smooth.set_force_animate(true);
@@ -2668,18 +2451,13 @@ impl Widget for ScrollArea {
                 if phase == EventPhase::Target {
                     if let PointerEventKind::Down = pe.kind {
                         #[cfg(debug_assertions)]
-                        tracing::debug!(
-                            "[SCROLLAREA] Target phase Down: calling handle_scrollbar_down"
-                        );
+                        tracing::debug!("[SCROLLAREA] Target phase Down: calling handle_scrollbar_down");
                         if self.handle_scrollbar_down(cx, pe) {
                             if !self.auto_hides_scrollbars() {
                                 cx.invalidate_paint();
                             }
                             #[cfg(debug_assertions)]
-                            tracing::debug!(
-                                "[SCROLLAREA] handle_scrollbar_down returned true, v_drag={}",
-                                self.scrollbar_v.dragging
-                            );
+                            tracing::debug!("[SCROLLAREA] handle_scrollbar_down returned true, v_drag={}", self.scrollbar_v.dragging);
                             return true;
                         }
                     }
@@ -2718,11 +2496,7 @@ impl Widget for ScrollArea {
                         // SHIFT+scroll: swap axes for horizontal scrolling.
                         // Standard platform behavior (Windows, macOS).
                         // Only swap when delta_x is zero (pure vertical input).
-                        let (delta_x, delta_y) = if pe.modifiers.shift && delta_x == 0.0 {
-                            (delta_y, 0.0)
-                        } else {
-                            (delta_x, delta_y)
-                        };
+                        let (delta_x, delta_y) = if pe.modifiers.shift && delta_x == 0.0 { (delta_y, 0.0) } else { (delta_x, delta_y) };
 
                         // INV-RESIZE-HSCROLL-2: Zero delta_x when horizontal scroll is frozen
                         // (e.g., during column resize drag).
@@ -2732,8 +2506,7 @@ impl Widget for ScrollArea {
                         // SPEC-HAL-131A: Use scroll_by for incremental scroll
                         self.retire_layout_anchor_for_scroll_intent();
                         let previous = self.state.logical_offset;
-                        self.state
-                            .scroll_by(Point::new(-effective_delta_x, -delta_y));
+                        self.state.scroll_by(Point::new(-effective_delta_x, -delta_y));
                         // Sync target to smooth container for frame-driven convergence
                         let offset = self.state.logical_offset;
                         self.smooth.set_target_offset((offset.x, offset.y));
@@ -2752,12 +2525,7 @@ impl Widget for ScrollArea {
                             if matches!(phase, EventPhase::Capture | EventPhase::Target) {
                                 self.observe_scrollbar_rail(cx, pe);
                             }
-                        } else if self.show_scrollbars
-                            && self.update_scrollbar_hover(
-                                Point::new(pe.local_pos.0, pe.local_pos.1),
-                                self.container_size,
-                            )
-                        {
+                        } else if self.show_scrollbars && self.update_scrollbar_hover(Point::new(pe.local_pos.0, pe.local_pos.1), self.container_size) {
                             cx.invalidate_paint();
                         }
                         if cx.has_pointer_capture() {
@@ -2792,12 +2560,7 @@ impl Widget for ScrollArea {
         }
     }
 
-    fn on_pointer_capture_cancel(
-        &mut self,
-        cx: &mut EventContext,
-        _pointer: crate::core::event::PointerId,
-        _reason: crate::core::event::CancellationReason,
-    ) {
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _pointer: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
         if self.auto_hides_scrollbars() && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
             self.finish_scrollbar_drag();
             cx.invalidate_paint();
@@ -2829,8 +2592,7 @@ impl Widget for ScrollArea {
         } else if self.scrollbar_hide_timer > 0.0 {
             self.scrollbar_hide_timer -= dt;
         } else if self.scrollbar_fade_alpha > 0.0 {
-            self.scrollbar_fade_alpha =
-                (self.scrollbar_fade_alpha - dt / SCROLLBAR_FADE_SECS).max(0.0);
+            self.scrollbar_fade_alpha = (self.scrollbar_fade_alpha - dt / SCROLLBAR_FADE_SECS).max(0.0);
         }
         if self.scrollbar_fade_alpha != previous_alpha {
             let (vertical, horizontal) = self.overflowing_scrollbar_axes();
@@ -2843,14 +2605,10 @@ impl Widget for ScrollArea {
     fn needs_update(&self) -> bool {
         if !self.auto_hides_scrollbars() {
             // An unchanged hold still counts down without invalidating the scene.
-            return self.scrollbar_activity
-                || self.scrollbar_hide_timer > 0.0
-                || self.scrollbar_fade_alpha > 0.0;
+            return self.scrollbar_activity || self.scrollbar_hide_timer > 0.0 || self.scrollbar_fade_alpha > 0.0;
         }
         let axes = self.overflowing_scrollbar_axes();
-        (axes.0 || axes.1)
-            && (self.scrollbar_activity
-                || (self.scrollbar_fade_alpha > 0.0 && !self.scrollbar_engaged(axes)))
+        (axes.0 || axes.1) && (self.scrollbar_activity || (self.scrollbar_fade_alpha > 0.0 && !self.scrollbar_engaged(axes)))
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -2933,9 +2691,7 @@ impl Widget for ScrollArea {
         let max = self.state.max_scroll();
         match axis {
             GestureAxis::Horizontal => self.enable_scrollbar_h && max.x > 0.0,
-            GestureAxis::Vertical => {
-                self.supported_scroll_axis() != ScrollAxis::Horizontal && max.y > 0.0
-            }
+            GestureAxis::Vertical => self.supported_scroll_axis() != ScrollAxis::Horizontal && max.y > 0.0,
             GestureAxis::Any => false,
         }
     }
@@ -2981,9 +2737,7 @@ impl Widget for ScrollArea {
         let Some(motion) = cx.touch_scroll_motion() else {
             return;
         };
-        let Some(pan) = self.touch_scroll.as_mut()
-            .filter(|pan| pan.press == motion.press && pan.axis == motion.axis) else
-        {
+        let Some(pan) = self.touch_scroll.as_mut().filter(|pan| pan.press == motion.press && pan.axis == motion.axis) else {
             return;
         };
         pan.samples.record(motion.axis, motion.sample.time, motion.sample.position);
@@ -2995,8 +2749,11 @@ impl Widget for ScrollArea {
                 let maximum = TouchScrollSamples::axis_position(motion.axis, self.state.max_scroll());
                 if (velocity < 0.0 && origin > 0.0) || (velocity > 0.0 && origin < maximum) {
                     self.kinetic_touch_scroll = Some(KineticTouchScroll {
-                        press: motion.press, axis: motion.axis, released_at: motion.sample.time,
-                        origin, velocity,
+                        press: motion.press,
+                        axis: motion.axis,
+                        released_at: motion.sample.time,
+                        origin,
+                        velocity,
                     });
                     cx.request_kinetic_scroll();
                 }
@@ -3005,19 +2762,9 @@ impl Widget for ScrollArea {
     }
 
     fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
-        if kind == GestureKind::Scroll
-            && self
-                .touch_scroll
-                .as_ref()
-                .is_some_and(|pan| Some(pan.press) == cx.touch_gesture_press())
-        {
+        if kind == GestureKind::Scroll && self.touch_scroll.as_ref().is_some_and(|pan| Some(pan.press) == cx.touch_gesture_press()) {
             let pan = self.touch_scroll.take().expect("same qualified pan");
-            self.jump_touch_scroll(
-                cx,
-                pan.axis,
-                pan.original_offset,
-                self.touch_scroll_visual_offset(),
-            );
+            self.jump_touch_scroll(cx, pan.axis, pan.original_offset, self.touch_scroll_visual_offset());
             if let Some(anchor) = pan.original_anchor {
                 self.state.set_anchor(anchor);
             }
@@ -3042,9 +2789,7 @@ impl Widget for ScrollArea {
 
     /// SPEC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
     /// INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
-    fn deferred_wiring_mut(
-        &mut self,
-    ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+    fn deferred_wiring_mut(&mut self) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
         Some(self)
     }
 
@@ -3057,12 +2802,8 @@ impl Widget for ScrollArea {
 impl ScrollArea {
     fn scrollbar_axes_for(&self, content: Size, viewport: Size) -> (bool, bool) {
         (
-            self.show_scrollbars
-                && self.enable_scrollbar_v
-                && self.scrollbar_v.is_visible(content.height, viewport.height),
-            self.show_scrollbars
-                && self.enable_scrollbar_h
-                && self.scrollbar_h.is_visible(content.width, viewport.width),
+            self.show_scrollbars && self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height),
+            self.show_scrollbars && self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width),
         )
     }
 
@@ -3071,8 +2812,7 @@ impl ScrollArea {
     }
 
     fn scrollbar_engaged(&self, (vertical, horizontal): (bool, bool)) -> bool {
-        (vertical && self.scrollbar_v.state != ScrollbarState::Normal)
-            || (horizontal && self.scrollbar_h.state != ScrollbarState::Normal)
+        (vertical && self.scrollbar_v.state != ScrollbarState::Normal) || (horizontal && self.scrollbar_h.state != ScrollbarState::Normal)
     }
 
     fn update_scrollbar_reveal(&mut self, dt: f32, cx: &mut UpdateContext) {
@@ -3108,10 +2848,7 @@ impl ScrollArea {
 
     /// Container-space geometry before applying the horizontal content inset or
     /// ancestor scroll. Paint and input use the same presented scroll offset.
-    fn scrollbar_layouts(
-        &self,
-        container: Size,
-    ) -> (Option<ScrollbarLayout>, Option<ScrollbarLayout>) {
+    fn scrollbar_layouts(&self, container: Size) -> (Option<ScrollbarLayout>, Option<ScrollbarLayout>) {
         let (vertical_overflow, horizontal_overflow) = self.overflowing_scrollbar_axes();
         let viewport = self.state.viewport_extent;
         let content = self.state.content_extent;
@@ -3121,49 +2858,41 @@ impl ScrollArea {
         let toolbar = self.toolbar_axis.is_some();
         let bounds = RectF::new(0.0, 0.0, container.width.max(0.0), height);
         let bound_layout = |layout: ScrollbarLayout| -> Option<ScrollbarLayout> {
-            if !toolbar { return Some(layout); }
+            if !toolbar {
+                return Some(layout);
+            }
             Some(ScrollbarLayout {
-                track: layout.track.intersection(&bounds)?,
-                thumb: layout.thumb.intersection(&bounds)?,
+                track:    layout.track.intersection(&bounds)?,
+                thumb:    layout.thumb.intersection(&bounds)?,
                 hit_rect: layout.hit_rect.intersection(&bounds)?,
             })
         };
-        let vertical = vertical_overflow.then(|| {
-            let track_limit = if horizontal_overflow {
-                height - self.scrollbar_h.config.thickness
-            } else {
-                height
-            };
-            let track_limit = if toolbar { track_limit.clamp(0.0, height) } else { track_limit };
-            if toolbar && (track_limit <= 0.0 || bounds.width < self.scrollbar_v.config.thickness) {
-                return None;
-            }
-            bound_layout(self.scrollbar_v.layout(
-                RectF::new(0.0, 0.0, container.width, height),
-                track_limit,
-                content.height,
-                viewport.height,
-                scroll_y,
-            ))
-        }).flatten();
-        let horizontal = horizontal_overflow.then(|| {
-            let track_limit = if vertical_overflow {
-                inset_width - self.scrollbar_v.config.thickness
-            } else {
-                inset_width
-            };
-            let track_limit = if toolbar { track_limit.clamp(0.0, inset_width) } else { track_limit };
-            if toolbar && (track_limit <= 0.0 || height < self.scrollbar_h.config.thickness) {
-                return None;
-            }
-            bound_layout(self.scrollbar_h.layout(
-                RectF::new(0.0, 0.0, inset_width, height),
-                track_limit,
-                content.width,
-                viewport.width,
-                scroll_x,
-            ))
-        }).flatten();
+        let vertical = vertical_overflow
+            .then(|| {
+                let track_limit = if horizontal_overflow { height - self.scrollbar_h.config.thickness } else { height };
+                let track_limit = if toolbar { track_limit.clamp(0.0, height) } else { track_limit };
+                if toolbar && (track_limit <= 0.0 || bounds.width < self.scrollbar_v.config.thickness) {
+                    return None;
+                }
+                bound_layout(
+                    self.scrollbar_v
+                        .layout(RectF::new(0.0, 0.0, container.width, height), track_limit, content.height, viewport.height, scroll_y),
+                )
+            })
+            .flatten();
+        let horizontal = horizontal_overflow
+            .then(|| {
+                let track_limit = if vertical_overflow { inset_width - self.scrollbar_v.config.thickness } else { inset_width };
+                let track_limit = if toolbar { track_limit.clamp(0.0, inset_width) } else { track_limit };
+                if toolbar && (track_limit <= 0.0 || height < self.scrollbar_h.config.thickness) {
+                    return None;
+                }
+                bound_layout(
+                    self.scrollbar_h
+                        .layout(RectF::new(0.0, 0.0, inset_width, height), track_limit, content.width, viewport.width, scroll_x),
+                )
+            })
+            .flatten();
         (vertical, horizontal)
     }
 
@@ -3196,12 +2925,7 @@ impl ScrollArea {
 
         // INV-ROOT-INSET-SCROLLABLE: scrollbar geometry stays in container
         // space even when viewport is reduced for occlusion-aware scroll math.
-        debug_assert!(
-            rect.width >= viewport.width - 0.1,
-            "ScrollArea paint: rect.width ({}) must be >= viewport.width ({})",
-            rect.width,
-            viewport.width
-        );
+        debug_assert!(rect.width >= viewport.width - 0.1, "ScrollArea paint: rect.width ({}) must be >= viewport.width ({})", rect.width, viewport.width);
 
         let (vertical, horizontal) = self.scrollbar_layouts(Size::new(rect.width, rect.height));
         let interactive = self.auto_hides_scrollbars() || self.scrollbar_fade_alpha > 0.01;
@@ -3210,23 +2934,19 @@ impl ScrollArea {
             let layout = layout.translated(rect.x, rect.y);
             if interactive {
                 cx.register_overlay_hit_region(OverlayHitRegion {
-                    abs_rect: layout.hit_rect,
+                    abs_rect:       layout.hit_rect,
                     owner_abs_rect: rect,
-                    widget_id: tree_widget_id,
+                    widget_id:      tree_widget_id,
                 });
             }
 
             let abs_thumb = layout.thumb;
-            let thumb_color = self
-                .scrollbar_v
-                .thumb_color(&cx.theme.colors)
-                .with_alpha(self.scrollbar_fade_alpha);
+            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors).with_alpha(self.scrollbar_fade_alpha);
             // SPEC-HAL-093 v3 §2 R-0: scrollbar thumb is chrome on a base surface,
             // not a floating element - sharp 0px corners. R-XS (2px) and above are
             // reserved for overlays only (§2 Rule 3).
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene
-                .push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
+            cx.scene.push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
 
             // SPEC-HAL-093 v3: subtle grip ridges — barely-visible tonal
             // shift of the thumb color (≈6% in linear) per ridge.
@@ -3247,32 +2967,16 @@ impl ScrollArea {
                 let thumb_center_y = abs_thumb.y + abs_thumb.height / 2.0;
                 let grip_start_y = thumb_center_y - grip_total_height / 2.0;
                 let grip_x = thumb_center_x - grip_width / 2.0;
-                let grip_color_dark = Color::from_linear(
-                    (thumb_color.r - 0.06).max(0.0),
-                    (thumb_color.g - 0.06).max(0.0),
-                    (thumb_color.b - 0.06).max(0.0),
-                    thumb_color.a,
-                );
-                let grip_color_light = Color::from_linear(
-                    (thumb_color.r + 0.06).min(1.0),
-                    (thumb_color.g + 0.06).min(1.0),
-                    (thumb_color.b + 0.06).min(1.0),
-                    thumb_color.a,
-                );
+                let grip_color_dark =
+                    Color::from_linear((thumb_color.r - 0.06).max(0.0), (thumb_color.g - 0.06).max(0.0), (thumb_color.b - 0.06).max(0.0), thumb_color.a);
+                let grip_color_light =
+                    Color::from_linear((thumb_color.r + 0.06).min(1.0), (thumb_color.g + 0.06).min(1.0), (thumb_color.b + 0.06).min(1.0), thumb_color.a);
                 for i in 0..grip_count {
                     let y = grip_start_y + i as f32 * grip_spacing;
-                    cx.scene.push_rect(
-                        RectF::new(grip_x, y, grip_width, 1.0),
-                        grip_color_dark,
-                        LAYER_SCROLLBAR,
-                        cx.scene_key,
-                    );
-                    cx.scene.push_rect(
-                        RectF::new(grip_x, y + 1.0, grip_width, 1.0),
-                        grip_color_light,
-                        LAYER_SCROLLBAR,
-                        cx.scene_key,
-                    );
+                    cx.scene
+                        .push_rect(RectF::new(grip_x, y, grip_width, 1.0), grip_color_dark, LAYER_SCROLLBAR, cx.scene_key);
+                    cx.scene
+                        .push_rect(RectF::new(grip_x, y + 1.0, grip_width, 1.0), grip_color_light, LAYER_SCROLLBAR, cx.scene_key);
                 }
             }
         }
@@ -3281,23 +2985,19 @@ impl ScrollArea {
             let layout = layout.translated(rect.x + self.content_offset, rect.y);
             if interactive {
                 cx.register_overlay_hit_region(OverlayHitRegion {
-                    abs_rect: layout.hit_rect,
+                    abs_rect:       layout.hit_rect,
                     owner_abs_rect: rect,
-                    widget_id: tree_widget_id,
+                    widget_id:      tree_widget_id,
                 });
             }
 
             let abs_thumb = layout.thumb;
-            let thumb_color = self
-                .scrollbar_h
-                .thumb_color(&cx.theme.colors)
-                .with_alpha(self.scrollbar_fade_alpha);
+            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors).with_alpha(self.scrollbar_fade_alpha);
             // SPEC-HAL-093 v3 §2 R-0: scrollbar thumb is chrome on a base surface,
             // not a floating element - sharp 0px corners. R-XS (2px) and above are
             // reserved for overlays only (§2 Rule 3).
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene
-                .push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
+            cx.scene.push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
 
             // SPEC-HAL-093 v3: subtle grip ridges (vertical, on horizontal
             // thumb) — barely-visible tonal shift of the thumb color
@@ -3317,32 +3017,16 @@ impl ScrollArea {
                 let thumb_center_y = abs_thumb.y + abs_thumb.height / 2.0;
                 let grip_start_x = thumb_center_x - grip_total_width / 2.0;
                 let grip_y = thumb_center_y - grip_height / 2.0;
-                let grip_color_dark = Color::from_linear(
-                    (thumb_color.r - 0.06).max(0.0),
-                    (thumb_color.g - 0.06).max(0.0),
-                    (thumb_color.b - 0.06).max(0.0),
-                    thumb_color.a,
-                );
-                let grip_color_light = Color::from_linear(
-                    (thumb_color.r + 0.06).min(1.0),
-                    (thumb_color.g + 0.06).min(1.0),
-                    (thumb_color.b + 0.06).min(1.0),
-                    thumb_color.a,
-                );
+                let grip_color_dark =
+                    Color::from_linear((thumb_color.r - 0.06).max(0.0), (thumb_color.g - 0.06).max(0.0), (thumb_color.b - 0.06).max(0.0), thumb_color.a);
+                let grip_color_light =
+                    Color::from_linear((thumb_color.r + 0.06).min(1.0), (thumb_color.g + 0.06).min(1.0), (thumb_color.b + 0.06).min(1.0), thumb_color.a);
                 for i in 0..grip_count {
                     let x = grip_start_x + i as f32 * grip_spacing;
-                    cx.scene.push_rect(
-                        RectF::new(x, grip_y, 1.0, grip_height),
-                        grip_color_dark,
-                        LAYER_SCROLLBAR,
-                        cx.scene_key,
-                    );
-                    cx.scene.push_rect(
-                        RectF::new(x + 1.0, grip_y, 1.0, grip_height),
-                        grip_color_light,
-                        LAYER_SCROLLBAR,
-                        cx.scene_key,
-                    );
+                    cx.scene
+                        .push_rect(RectF::new(x, grip_y, 1.0, grip_height), grip_color_dark, LAYER_SCROLLBAR, cx.scene_key);
+                    cx.scene
+                        .push_rect(RectF::new(x + 1.0, grip_y, 1.0, grip_height), grip_color_light, LAYER_SCROLLBAR, cx.scene_key);
                 }
             }
         }
@@ -3352,24 +3036,16 @@ impl ScrollArea {
     ///
     /// SPEC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
     /// Uses container_size for scrollbar geometry, matching paint_scrollbars().
-    fn handle_scrollbar_down(
-        &mut self,
-        cx: &mut EventContext,
-        pe: &crate::core::event::PointerEvent,
-    ) -> bool {
+    fn handle_scrollbar_down(&mut self, cx: &mut EventContext, pe: &crate::core::event::PointerEvent) -> bool {
         if !self.show_scrollbars {
             #[cfg(debug_assertions)]
-            tracing::debug!(
-                "[SCROLLAREA] handle_scrollbar_down: show_scrollbars=false, returning false"
-            );
+            tracing::debug!("[SCROLLAREA] handle_scrollbar_down: show_scrollbars=false, returning false");
             return false;
         }
 
         let (local_x, local_y) = pe.local_pos;
         let (global_x, global_y) = pe.global_pos;
-        if self.auto_hides_scrollbars()
-            && (self.scrollbar_fade_alpha <= 0.0 || !cx.pointer_route_is_overlay())
-        {
+        if self.auto_hides_scrollbars() && (self.scrollbar_fade_alpha <= 0.0 || !cx.pointer_route_is_overlay()) {
             return false;
         }
         #[cfg(debug_assertions)]
@@ -3396,11 +3072,7 @@ impl ScrollArea {
         };
 
         let auto_hide = self.auto_hides_scrollbars();
-        let container = if auto_hide {
-            global_rect.size()
-        } else {
-            self.container_size
-        };
+        let container = if auto_hide { global_rect.size() } else { self.container_size };
         let inset = self.content_offset;
         let (vertical, horizontal) = self.scrollbar_layouts(container);
         let point = Point::new(local_x, local_y);
@@ -3450,24 +3122,13 @@ impl ScrollArea {
                 #[cfg(debug_assertions)]
                 tracing::debug!("[SCROLLAREA] V thumb HIT! Calling begin_drag and capture_pointer");
                 self.retire_layout_anchor_for_scroll_intent();
-                self.scrollbar_v.begin_drag(
-                    global_y,
-                    scroll_y,
-                    track_top,
-                    track_bottom,
-                    thumb_len,
-                    max_y,
-                );
+                self.scrollbar_v.begin_drag(global_y, scroll_y, track_top, track_bottom, thumb_len, max_y);
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 self.scrollbar_activity = true;
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                     #[cfg(debug_assertions)]
-                    tracing::debug!(
-                        "[SCROLLAREA] capture_pointer called with button={:?}, v_dragging={}",
-                        button,
-                        self.scrollbar_v.dragging
-                    );
+                    tracing::debug!("[SCROLLAREA] capture_pointer called with button={:?}, v_dragging={}", button, self.scrollbar_v.dragging);
                 }
                 return true;
             } else if hit_area_contains {
@@ -3485,14 +3146,7 @@ impl ScrollArea {
                 self.scrollbar_activity = true;
 
                 // Begin drag session with the NEW scroll position
-                self.scrollbar_v.begin_drag(
-                    global_y,
-                    new_scroll,
-                    track_top,
-                    track_bottom,
-                    thumb_len,
-                    max_y,
-                );
+                self.scrollbar_v.begin_drag(global_y, new_scroll, track_top, track_bottom, thumb_len, max_y);
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
@@ -3514,14 +3168,7 @@ impl ScrollArea {
 
             if thumb_hit {
                 self.retire_layout_anchor_for_scroll_intent();
-                self.scrollbar_h.begin_drag(
-                    global_x,
-                    scroll_x,
-                    track_left,
-                    track_right,
-                    thumb_len,
-                    max_x,
-                );
+                self.scrollbar_h.begin_drag(global_x, scroll_x, track_left, track_right, thumb_len, max_x);
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 self.scrollbar_activity = true;
                 if let Some(button) = pe.button {
@@ -3544,14 +3191,7 @@ impl ScrollArea {
                 self.scrollbar_activity = true;
 
                 // Begin drag session with the NEW scroll position
-                self.scrollbar_h.begin_drag(
-                    global_x,
-                    new_scroll,
-                    track_left,
-                    track_right,
-                    thumb_len,
-                    max_x,
-                );
+                self.scrollbar_h.begin_drag(global_x, new_scroll, track_left, track_right, thumb_len, max_x);
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
@@ -3567,11 +3207,7 @@ impl ScrollArea {
     ///
     /// SPEC-HAL-131A: Scrollbar uses captured values from begin_drag() for stable ratio.
     /// Scrollbar drag uses snappier smoothing via smooth.begin_drag() mode.
-    fn handle_scrollbar_drag(
-        &mut self,
-        cx: &mut EventContext,
-        pe: &crate::core::event::PointerEvent,
-    ) -> bool {
+    fn handle_scrollbar_drag(&mut self, cx: &mut EventContext, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
 
         if self.scrollbar_v.dragging {
@@ -3615,9 +3251,7 @@ impl ScrollArea {
             if auto_hide { layout.hit_rect } else { layout.thumb }
         };
         let vertical = vertical.is_some_and(|layout| hover_region(layout).contains(point));
-        let horizontal = horizontal.is_some_and(|layout| {
-            hover_region(layout).contains(Point::new(point.x - self.content_offset, point.y))
-        });
+        let horizontal = horizontal.is_some_and(|layout| hover_region(layout).contains(Point::new(point.x - self.content_offset, point.y)));
         self.set_scrollbar_hover(vertical, horizontal)
     }
 
@@ -3633,17 +3267,11 @@ impl ScrollArea {
     }
 
     pub(crate) fn clear_scrollbar_rail_hover(&mut self) -> bool {
-        self.auto_hides_scrollbars()
-            && !self.scrollbar_v.dragging
-            && !self.scrollbar_h.dragging
-            && self.set_scrollbar_hover(false, false)
+        self.auto_hides_scrollbars() && !self.scrollbar_v.dragging && !self.scrollbar_h.dragging && self.set_scrollbar_hover(false, false)
     }
 
     fn observe_scrollbar_rail(&mut self, cx: &mut EventContext, pe: &PointerEvent) {
-        if pe.pointer_type == PointerType::Touch
-            || self.scrollbar_v.dragging
-            || self.scrollbar_h.dragging
-        {
+        if pe.pointer_type == PointerType::Touch || self.scrollbar_v.dragging || self.scrollbar_h.dragging {
             return;
         }
         // Capture delivers moves before a descendant can consume them. Use the
@@ -3672,7 +3300,9 @@ impl ScrollArea {
     fn settle_native_user_scroll_input(&mut self, cx: &mut EventContext, horizontal: bool, vertical: bool) {
         if self.settle_native_user_scroll_axes(horizontal, vertical) {
             cx.invalidate_paint();
-            if vertical { cx.invalidate_scroll_dependent_ancestor_layout(); }
+            if vertical {
+                cx.invalidate_scroll_dependent_ancestor_layout();
+            }
         }
     }
 
@@ -3681,37 +3311,54 @@ impl ScrollArea {
         {
             let before = self.smooth.visual_offset();
             let offset = self.state.logical_offset;
-            if horizontal { self.smooth.jump_to_offset_x(offset.x); }
-            if vertical { self.smooth.jump_to_offset_y(offset.y); }
+            if horizontal {
+                self.smooth.jump_to_offset_x(offset.x);
+            }
+            if vertical {
+                self.smooth.jump_to_offset_y(offset.y);
+            }
             before != self.smooth.visual_offset()
         }
         #[cfg(target_arch = "wasm32")]
-        { let _ = (horizontal, vertical); false }
+        {
+            let _ = (horizontal, vertical);
+            false
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::RetainedSceneTestHarness;
-    use crate::core::event::{FusedInputEvent, InteractionDomains, ScrollSource, WindowId};
-    use crate::core::event_router::EventRouter;
-    use crate::core::icon::IconRegistry;
-    use crate::core::layout::FlexParams;
-    use crate::core::rect_authority::UpdateAuthorityGuard;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::widgets::flex::Flex;
-    use crate::widgets::gauge::{Gauge, GaugeConfig};
-    use crate::widgets::groupbox::GroupBox;
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            event::{FusedInputEvent, InteractionDomains, ScrollSource, WindowId},
+            event_router::EventRouter,
+            icon::IconRegistry,
+            layout::FlexParams,
+            rect_authority::UpdateAuthorityGuard,
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{
+            flex::Flex,
+            gauge::{Gauge, GaugeConfig},
+            groupbox::GroupBox,
+        },
+    };
     use std::time::Instant;
 
     #[test]
     fn toolbar_fractional_overflow_and_degenerate_rails_match_final_geometry() {
-        use crate::core::layout::{Alignment, Axis, EdgeInsets};
-        use crate::core::scene::SceneNode;
-        use crate::widgets::{Toolbar, button::Button};
+        use crate::{
+            core::{
+                layout::{Alignment, Axis, EdgeInsets},
+                scene::SceneNode,
+            },
+            widgets::{Toolbar, button::Button},
+        };
 
         fn painted_rails(nodes: &[SceneNode], out: &mut Vec<RectF>) {
             for node in nodes {
@@ -3728,8 +3375,10 @@ mod tests {
         let contained = |rect: RectF, bounds: RectF| {
             assert!(rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite());
             assert!(rect.width > 0.0 && rect.height > 0.0, "no degenerate rail is emitted: {rect:?}");
-            assert!(rect.x >= bounds.x && rect.y >= bounds.y && rect.right() <= bounds.right() && rect.bottom() <= bounds.bottom(),
-                "rail {rect:?} escapes its allocation {bounds:?}");
+            assert!(
+                rect.x >= bounds.x && rect.y >= bounds.y && rect.right() <= bounds.right() && rect.bottom() <= bounds.bottom(),
+                "rail {rect:?} escapes its allocation {bounds:?}"
+            );
         };
         for axis in [Axis::Horizontal, Axis::Vertical] {
             let axes = |main, cross| if axis == Axis::Horizontal { Size::new(main, cross) } else { Size::new(cross, main) };
@@ -3775,13 +3424,17 @@ mod tests {
                 let (vertical, horizontal) = area.scrollbar_layouts(allocation);
                 let bounds = RectF::new(0.0, 0.0, allocation.width, allocation.height);
                 for layout in vertical.iter().chain(horizontal.iter()) {
-                    for rect in [layout.track, layout.thumb, layout.hit_rect] { contained(rect, bounds); }
+                    for rect in [layout.track, layout.thumb, layout.hit_rect] {
+                        contained(rect, bounds);
+                    }
                     let point = layout.thumb.center();
                     assert_eq!(tree.hit_test(point.x, point.y).unwrap().widget_id, scroll_owner);
                 }
                 let mut ink = Vec::new();
                 painted_rails(&frame.scene_root, &mut ink);
-                for rect in &ink { contained(*rect, bounds); }
+                for rect in &ink {
+                    contained(*rect, bounds);
+                }
                 if allocation.width <= tiny && allocation.height <= tiny {
                     assert!(vertical.is_none() && horizontal.is_none());
                     assert!(ink.is_empty(), "a physically absent rail produces no paint");
@@ -3793,12 +3446,18 @@ mod tests {
                         assert_eq!(tree.hit_test(point.x, point.y).unwrap().widget_id, button_owner);
                     }
                 }
-                for point in [Point::new(-0.25, allocation.height * 0.5), Point::new(allocation.width + 0.25, allocation.height * 0.5),
-                    Point::new(allocation.width * 0.5, -0.25), Point::new(allocation.width * 0.5, allocation.height + 0.25)] {
+                for point in [
+                    Point::new(-0.25, allocation.height * 0.5),
+                    Point::new(allocation.width + 0.25, allocation.height * 0.5),
+                    Point::new(allocation.width * 0.5, -0.25),
+                    Point::new(allocation.width * 0.5, allocation.height + 0.25),
+                ] {
                     assert!(tree.hit_test(point.x, point.y).is_none_or(|hit| hit.widget_id != scroll_owner), "rail hit escaped {bounds:?}");
                 }
                 let area = tree.node_mut(bar.scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap();
-                if expected == (false, false) { assert_eq!((area.target_scroll_x(), area.target_scroll_y()), (0.0, 0.0)); }
+                if expected == (false, false) {
+                    assert_eq!((area.target_scroll_x(), area.target_scroll_y()), (0.0, 0.0));
+                }
                 area.scroll_to(10_000.0, 10_000.0);
             }
         }
@@ -3806,23 +3465,23 @@ mod tests {
 
     #[test]
     fn scroll_area_scrollbar_reveal_policy_preserves_retained_paint_and_input() {
-        use crate::core::app::{FrameReason, FrameTime, test_begin_frame_layout_tracking};
-        use crate::core::event::{
-            CancellationReason, PointerButton, PointerButtonsState, PointerDevice, PointerId,
-            PointerRouteOrigin,
+        use crate::{
+            core::{
+                app::{FrameReason, FrameTime, test_begin_frame_layout_tracking},
+                event::{CancellationReason, PointerButton, PointerButtonsState, PointerDevice, PointerId, PointerRouteOrigin},
+                input_fusion::InputFusion,
+                layout::EdgeInsets,
+                scene::{RectNode, SceneNode},
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::container::Container,
         };
-        use crate::core::input_fusion::InputFusion;
-        use crate::core::layout::EdgeInsets;
-        use crate::core::scene::{RectNode, SceneNode};
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::container::Container;
-        use std::sync::Arc;
-        use std::time::Duration;
+        use std::{sync::Arc, time::Duration};
 
         struct RailContent {
-            id: WidgetInternalId,
-            height: f32,
-            moves: usize,
+            id:      WidgetInternalId,
+            height:  f32,
+            moves:   usize,
             presses: usize,
         }
         impl WidgetDowncast for RailContent {
@@ -3839,12 +3498,7 @@ mod tests {
                 self.id
             }
 
-            fn layout(
-                &mut self,
-                _: &mut LayoutContext,
-                constraints: Constraints,
-                _: &[NodeId],
-            ) -> LayoutResult {
+            fn layout(&mut self, _: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
                 LayoutResult::fit(constraints.constrain(Size::new(220.0, self.height)))
             }
 
@@ -3852,12 +3506,7 @@ mod tests {
                 cx.scene.push_rect(rect, Color::WHITE, 0, None);
             }
 
-            fn handle_event(
-                &mut self,
-                cx: &mut EventContext,
-                event: &Event,
-                phase: EventPhase,
-            ) -> bool {
+            fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
                 let Event::Pointer(pointer) = event else {
                     return false;
                 };
@@ -3902,34 +3551,25 @@ mod tests {
             (AutoHideOnScrollOrRailProximity, true),
         ] {
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(
-                Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
-                None,
-                0,
-            );
+            let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
             let (parent, outer) = if nested {
-                let outer = tree.add_child(
-                    root,
-                    Box::new(ScrollArea::new_unwired().with_viewport_size(220.0, 200.0).with_scrollbars(false)),
-                    None,
-                    0,
-                );
+                let outer = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_viewport_size(220.0, 200.0).with_scrollbars(false)), None, 0);
                 let body = tree.add_child(outer, Box::new(Flex::column()), None, 0);
                 tree.add_child(body, Box::new(Container::empty().with_height(70.0)), None, 0);
-                tree.node_mut(outer).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>()
-                    .unwrap().wire_content(body);
+                tree.node_mut(outer)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .wire_content(body);
                 (body, Some(outer))
             } else {
                 (root, None)
             };
             let bounded = nested || policy == DefaultLegacy;
             let area_parent = if bounded {
-                tree.add_child(
-                    parent,
-                    Box::new(Container::empty().with_width(220.0).with_height(150.0)),
-                    None,
-                    0,
-                )
+                tree.add_child(parent, Box::new(Container::empty().with_width(220.0).with_height(150.0)), None, 0)
             } else {
                 parent
             };
@@ -3943,23 +3583,29 @@ mod tests {
             if bounded {
                 // Give the non-configured legacy viewport and the nested
                 // reveal fixture the tight allocation their input uses.
-                crate::replace_widget!(
-                    tree,
-                    area_parent,
-                    Container::new(area, 0.0).with_width(220.0).with_height(150.0)
-                );
+                crate::replace_widget!(tree, area_parent, Container::new(area, 0.0).with_width(220.0).with_height(150.0));
                 if nested {
                     tree.add_child(parent, Box::new(Container::empty().with_height(260.0)), None, 0);
                 }
             }
             let content = tree.add_child(
                 area,
-                Box::new(RailContent { id: WidgetInternalId::new(), height: 480.0, moves: 0, presses: 0 }),
+                Box::new(RailContent {
+                    id:      WidgetInternalId::new(),
+                    height:  480.0,
+                    moves:   0,
+                    presses: 0,
+                }),
                 None,
                 0,
             );
-            tree.node_mut(area).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>()
-                .unwrap().wire_content(content);
+            tree.node_mut(area)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(content);
 
             let owner = tree.node(area).unwrap().id;
             let content_owner = tree.node(content).unwrap().id;
@@ -3972,13 +3618,15 @@ mod tests {
             let mut domains = InteractionDomains::new();
             let mut bindings = BindingRegistry::new();
             let mut time = FrameTime {
-                now: Instant::now(),
-                dt: Duration::ZERO,
+                now:         Instant::now(),
+                dt:          Duration::ZERO,
                 frame_index: 0,
-                reason: FrameReason::Animation,
+                reason:      FrameReason::Animation,
             };
             macro_rules! scroll_area {
-                () => { tree.node(area).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap() };
+                () => {
+                    tree.node(area).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap()
+                };
             }
             macro_rules! frame {
                 ($dt:expr) => {{
@@ -3991,17 +3639,31 @@ mod tests {
                     }
                     test_begin_frame_layout_tracking();
                     harness.frame_with_gesture_sessions(
-                        &mut tree, root, Constraints::tight(Size::new(256.0, 238.0)),
-                        &theme, &mut text, &icons, &time, None, &mut domains,
-                        WindowId::PRIMARY, &mut router, &mut fusion,
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(256.0, 238.0)),
+                        &theme,
+                        &mut text,
+                        &icons,
+                        &time,
+                        None,
+                        &mut domains,
+                        WindowId::PRIMARY,
+                        &mut router,
+                        &mut fusion,
                     )
                 }};
             }
             macro_rules! route {
                 ($event:expr) => {
                     router.route_input_event(
-                        &mut tree, $event, Some(root), &mut text,
-                        Some(harness.animation_context()), domains.primary_state_mut(), &mut bindings,
+                        &mut tree,
+                        $event,
+                        Some(root),
+                        &mut text,
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
                     )
                 };
             }
@@ -4043,8 +3705,13 @@ mod tests {
                 assert!(painted.iter().all(|rect| (rect.color.a - alpha).abs() < 0.0001));
             };
             let jump_outer = |tree: &mut WidgetTree, outer, y| {
-                tree.node_mut(outer).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>()
-                    .unwrap().jump_to_y(y);
+                tree.node_mut(outer)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .jump_to_y(y);
                 tree.mark_paint_dirty(outer);
             };
 
@@ -4107,17 +3774,12 @@ mod tests {
             assert!(!scroll_area!().needs_update());
             assert_eq!(tree.hit_test(gutter.x, gutter.y).unwrap().widget_id, content_owner);
             route!(down(gutter));
-            let capture = |domains: &InteractionDomains| {
-                domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE)
-            };
+            let capture = |domains: &InteractionDomains| domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE);
             assert_eq!(capture(&domains), Some(content_owner));
             assert!(!scroll_area!().scrollbar_v.dragging);
             route!(up(gutter));
             assert_eq!(capture(&domains), None);
-            assert_eq!(
-                tree.node(content).unwrap().widget.as_any().downcast_ref::<RailContent>().unwrap().presses,
-                1
-            );
+            assert_eq!(tree.node(content).unwrap().widget.as_any().downcast_ref::<RailContent>().unwrap().presses, 1);
             frame!(0.0);
             assert!(bars(&overlay(&harness)).is_empty());
 
@@ -4156,10 +3818,7 @@ mod tests {
                 assert!(!bar.thumb.contains(Point::new(rail.x - rect.x, y)));
                 let moves = tree.node(content).unwrap().widget.as_any().downcast_ref::<RailContent>().unwrap().moves;
                 route!(move_pointer(rail, false));
-                assert_eq!(
-                    tree.node(content).unwrap().widget.as_any().downcast_ref::<RailContent>().unwrap().moves,
-                    moves + 1,
-                );
+                assert_eq!(tree.node(content).unwrap().widget.as_any().downcast_ref::<RailContent>().unwrap().moves, moves + 1,);
                 assert_eq!(tree.hit_test(rail.x, rail.y).unwrap().widget_id, content_owner);
                 frame!(0.0);
                 assert_paint(&harness, local_layout!().translated(unscrolled.x, unscrolled.y), 1.0_f32);
@@ -4200,18 +3859,12 @@ mod tests {
             let bar = local_layout!().translated(rect.x, rect.y);
             let thumb = Point::new(bar.thumb.x + 2.0, bar.thumb.y + bar.thumb.height * 0.5);
             assert_eq!(
-                tree.hit_test_for_routing(thumb.x, thumb.y)
-                    .map(|(hit, origin)| (hit.widget_id, origin)),
+                tree.hit_test_for_routing(thumb.x, thumb.y).map(|(hit, origin)| (hit.widget_id, origin)),
                 Some((owner, PointerRouteOrigin::Overlay)),
                 "painted thumb {bar:?} and mounted container {rect:?}"
             );
             route!(down(thumb));
-            assert_eq!(
-                capture(&domains),
-                Some(owner),
-                "scrollbar drag started: {}",
-                scroll_area!().scrollbar_v.dragging
-            );
+            assert_eq!(capture(&domains), Some(owner), "scrollbar drag started: {}", scroll_area!().scrollbar_v.dragging);
             let below = Point::new(thumb.x, rect.bottom() + 100.0);
             route!(move_pointer(below, true));
             frame!(2.0);
@@ -4237,14 +3890,17 @@ mod tests {
             route!(down(track));
             assert_eq!(capture(&domains), Some(owner));
             assert!(scroll_area!().target_scroll_y() < previous);
-            router.cancel_pointer_session_with_tree(
-                &mut tree, PointerId::MOUSE, CancellationReason::SystemCancel, domains.primary_state_mut(),
-            );
+            router.cancel_pointer_session_with_tree(&mut tree, PointerId::MOUSE, CancellationReason::SystemCancel, domains.primary_state_mut());
             assert!(!scroll_area!().scrollbar_v.dragging && capture(&domains).is_none());
             frame!(0.0);
 
-            tree.node_mut(content).unwrap().widget.as_any_mut().downcast_mut::<RailContent>()
-                .unwrap().height = 90.0;
+            tree.node_mut(content)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<RailContent>()
+                .unwrap()
+                .height = 90.0;
             tree.mark_layout_dirty(content);
             frame!(0.0);
             route!(move_pointer(gutter, false));
@@ -4261,25 +3917,12 @@ mod tests {
         let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
         tree.set_flex(scroll, FlexParams::flexible(1.0));
         let dashboard = tree.add_child(scroll, Box::new(Flex::column()), None, 0);
-        let group = tree.add_child(
-            dashboard,
-            Box::new(GroupBox::new(NodeId(0), "System Gauges")),
-            None,
-            0,
-        );
+        let group = tree.add_child(dashboard, Box::new(GroupBox::new(NodeId(0), "System Gauges")), None, 0);
         let content = tree.add_child(group, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         crate::replace_widget!(tree, group, GroupBox::new(content, "System Gauges"));
         let mut first_gauge = None;
-        for (row, labels) in [&["CPU", "MEMORY", "DISK I/O"][..], &["NETWORK", "GPU"][..]]
-            .into_iter()
-            .enumerate()
-        {
-            let row = tree.add_child(
-                content,
-                Box::new(Flex::row().with_spacing(8.0)),
-                None,
-                row as i16,
-            );
+        for (row, labels) in [&["CPU", "MEMORY", "DISK I/O"][..], &["NETWORK", "GPU"][..]].into_iter().enumerate() {
+            let row = tree.add_child(content, Box::new(Flex::row().with_spacing(8.0)), None, row as i16);
             for (index, label) in labels.iter().enumerate() {
                 let gauge = tree.add_child(
                     row,
@@ -4308,14 +3951,7 @@ mod tests {
         let mut harness = RetainedSceneTestHarness::new();
         // A real resize gives the scroll owner prior vertical-overflow metrics.
         for width in [806.0, 800.0] {
-            harness.frame(
-                &mut tree,
-                root,
-                Constraints::tight(Size::new(width, 600.0)),
-                &theme,
-                &mut text,
-                &icons,
-            );
+            harness.frame(&mut tree, root, Constraints::tight(Size::new(width, 600.0)), &theme, &mut text, &icons);
         }
         let bounds = tree.get_rect(scroll).unwrap();
         let content_size = tree.get_content_size(dashboard).unwrap();
@@ -4329,10 +3965,10 @@ mod tests {
             &mut tree,
             FusedInputEvent::Scroll {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: Point::new(gauge.x + gauge.width / 2.0, gauge.y + gauge.height / 2.0),
-                delta: (-40.0, -40.0),
-                source: ScrollSource::Wheel,
+                time:      Instant::now(),
+                pos:       Point::new(gauge.x + gauge.width / 2.0, gauge.y + gauge.height / 2.0),
+                delta:     (-40.0, -40.0),
+                source:    ScrollSource::Wheel,
             },
             Some(root),
             &mut text,
@@ -4344,13 +3980,7 @@ mod tests {
             let _update = UpdateAuthorityGuard::enter();
             tree.update_scroll_animations(1.0 / 60.0);
         }
-        let area = tree
-            .node(scroll)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ScrollArea>()
-            .unwrap();
+        let area = tree.node(scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
         let scroll = area.scroll_container().unwrap();
         eprintln!(
             "Gauges allocation={bounds:?}, content={content_size:?}, domain={:?}, max={:?}, target=({}, {}), visual={:?}",
@@ -4361,11 +3991,7 @@ mod tests {
             area.scroll_offset(),
         );
         assert!(area.target_scroll_y() > 0.0 && area.visual_scroll_y() > 0.0);
-        assert_eq!(
-            area.target_scroll_x(),
-            0.0,
-            "fitting content must not acquire X movement"
-        );
+        assert_eq!(area.target_scroll_x(), 0.0, "fitting content must not acquire X movement");
         assert_eq!(area.horizontal_scroll_offset(), 0.0);
         assert_eq!(scroll.max_scroll().0, 0.0);
     }

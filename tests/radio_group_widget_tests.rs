@@ -1,18 +1,24 @@
 // SPEC-HAL-130/131 Stage 2: RadioGroup Widget Tests
 // Tests for the widget shell (not reducer — see radio_group_reducer_tests.rs).
 
-use halcyon::core::event::KeyboardAuthorityMode;
-use halcyon::core::layout::Constraints;
-use halcyon::core::math::RectF;
-use halcyon::core::rect_authority::PaintAuthorityGuard;
-use halcyon::core::scene::SceneBuilder;
-use halcyon::core::theme::Theme;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
-use halcyon::core::widget_tree::{OverlayHitRegion, WidgetTree};
-use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::utils::id::TreeWidgetId;
-use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
-use halcyon::widgets::radio_group_widget::RadioGroup;
+use halcyon::{
+    core::{
+        event::KeyboardAuthorityMode,
+        layout::Constraints,
+        math::RectF,
+        rect_authority::PaintAuthorityGuard,
+        scene::SceneBuilder,
+        theme::Theme,
+        widget::{LayoutContext, PaintContext, Widget},
+        widget_tree::{OverlayHitRegion, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    utils::id::TreeWidgetId,
+    widgets::{
+        radio_group::{RadioGroupEvent, RadioId},
+        radio_group_widget::RadioGroup,
+    },
+};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -44,11 +50,7 @@ fn initial_members_stored() {
 fn initial_state_empty_group() {
     let group = RadioGroup::new(&[]);
 
-    assert_eq!(
-        group.members().len(),
-        0,
-        "Empty group should have no members"
-    );
+    assert_eq!(group.members().len(), 0, "Empty group should have no members");
     assert_eq!(group.state().selected, None);
 }
 
@@ -63,8 +65,8 @@ fn layout_includes_hairline_gap_between_options() {
     let result = group.layout(
         &mut cx,
         Constraints {
-            min_width: 0.0,
-            max_width: 160.0,
+            min_width:  0.0,
+            max_width:  160.0,
             min_height: 0.0,
             max_height: 200.0,
         },
@@ -109,11 +111,7 @@ fn select_updates_group_state() {
 
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(2)));
 
-    assert_eq!(
-        group.state().selected,
-        Some(RadioId(2)),
-        "Select should update selected"
-    );
+    assert_eq!(group.state().selected, Some(RadioId(2)), "Select should update selected");
 }
 
 #[test]
@@ -122,11 +120,7 @@ fn activate_updates_group_state() {
 
     group.on_semantic_event(RadioGroupEvent::Activate(RadioId(1)));
 
-    assert_eq!(
-        group.state().selected,
-        Some(RadioId(1)),
-        "Activate should update selected"
-    );
+    assert_eq!(group.state().selected, Some(RadioId(1)), "Activate should update selected");
 }
 
 #[test]
@@ -135,11 +129,7 @@ fn focus_gain_updates_group_state() {
 
     group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(2)));
 
-    assert_eq!(
-        group.state().focused,
-        Some(RadioId(2)),
-        "FocusGain should update focused"
-    );
+    assert_eq!(group.state().focused, Some(RadioId(2)), "FocusGain should update focused");
 }
 
 #[test]
@@ -314,11 +304,7 @@ fn paint_does_not_mutate_state() {
     let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut cx, rect, &[]);
 
-    assert_eq!(
-        group.state(),
-        &state_before,
-        "Paint should not mutate state"
-    );
+    assert_eq!(group.state(), &state_before, "Paint should not mutate state");
 }
 
 #[test]
@@ -357,11 +343,7 @@ fn paint_does_not_mutate_members() {
     let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut cx, rect, &[]);
 
-    assert_eq!(
-        group.members(),
-        &members_before[..],
-        "Paint should not mutate members"
-    );
+    assert_eq!(group.members(), &members_before[..], "Paint should not mutate members");
 }
 
 // ============================================================================
@@ -376,11 +358,7 @@ fn disabled_group_blocks_select() {
     let result = group.on_semantic_event(RadioGroupEvent::Select(RadioId(1)));
 
     assert!(result.is_none(), "Disabled: Select should not emit");
-    assert_eq!(
-        group.state().selected,
-        None,
-        "Disabled: selected should not change"
-    );
+    assert_eq!(group.state().selected, None, "Disabled: selected should not change");
 }
 
 #[test]
@@ -391,11 +369,7 @@ fn disabled_group_blocks_activate() {
     let result = group.on_semantic_event(RadioGroupEvent::Activate(RadioId(1)));
 
     assert!(result.is_none(), "Disabled: Activate should not emit");
-    assert_eq!(
-        group.state().selected,
-        None,
-        "Disabled: selected should not change"
-    );
+    assert_eq!(group.state().selected, None, "Disabled: selected should not change");
 }
 
 #[test]
@@ -405,11 +379,7 @@ fn disabled_group_blocks_focus_gain() {
 
     group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(1)));
 
-    assert_eq!(
-        group.state().focused,
-        None,
-        "Disabled: focused should not change"
-    );
+    assert_eq!(group.state().focused, None, "Disabled: focused should not change");
 }
 
 #[test]
@@ -423,19 +393,11 @@ fn disabled_group_preserves_selection() {
     group.set_disabled(true);
 
     // Selection preserved
-    assert_eq!(
-        group.state().selected,
-        Some(RadioId(1)),
-        "Disabled should preserve selection"
-    );
+    assert_eq!(group.state().selected, Some(RadioId(1)), "Disabled should preserve selection");
 
     // Cannot change selection while disabled
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(2)));
-    assert_eq!(
-        group.state().selected,
-        Some(RadioId(1)),
-        "Cannot change selection while disabled"
-    );
+    assert_eq!(group.state().selected, Some(RadioId(1)), "Cannot change selection while disabled");
 }
 
 #[test]
@@ -445,16 +407,10 @@ fn is_disabled_reflects_state() {
     assert!(!group.is_disabled(), "Initial: should not be disabled");
 
     group.set_disabled(true);
-    assert!(
-        group.is_disabled(),
-        "After set_disabled(true): should be disabled"
-    );
+    assert!(group.is_disabled(), "After set_disabled(true): should be disabled");
 
     group.set_disabled(false);
-    assert!(
-        !group.is_disabled(),
-        "After set_disabled(false): should not be disabled"
-    );
+    assert!(!group.is_disabled(), "After set_disabled(false): should not be disabled");
 }
 
 // ============================================================================
@@ -468,11 +424,7 @@ fn selected_helper() {
     assert_eq!(group.selected(), None, "Initial: selected() should be None");
 
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(1)));
-    assert_eq!(
-        group.selected(),
-        Some(RadioId(1)),
-        "After select: selected() should return RadioId(1)"
-    );
+    assert_eq!(group.selected(), Some(RadioId(1)), "After select: selected() should return RadioId(1)");
 }
 
 #[test]
@@ -482,9 +434,5 @@ fn set_selected_bypasses_reducer() {
     // set_selected is for initialization, bypasses reducer
     group.set_selected(Some(RadioId(2)));
 
-    assert_eq!(
-        group.state().selected,
-        Some(RadioId(2)),
-        "set_selected should directly set selection"
-    );
+    assert_eq!(group.state().selected, Some(RadioId(2)), "set_selected should directly set selection");
 }

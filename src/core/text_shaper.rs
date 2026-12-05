@@ -59,17 +59,17 @@ impl std::error::Error for TextInputError {}
 /// Ephemeral source mapping in visual order; positions exclude a terminal gap.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceCluster {
-    pub source: std::ops::Range<usize>,
-    pub x_start: f32,
-    pub x_end: f32,
+    pub source:    std::ops::Range<usize>,
+    pub x_start:   f32,
+    pub x_end:     f32,
     pub direction: TextDirection,
 }
 
 #[derive(Debug)]
 pub struct SpacedShape {
-    pub glyphs: Vec<ShapedCluster>,
+    pub glyphs:   Vec<ShapedCluster>,
     pub clusters: Vec<SourceCluster>,
-    pub width: f32,
+    pub width:    f32,
 }
 
 /// Text direction for shaping.
@@ -142,21 +142,21 @@ fn unicode_bidi_class(ch: char) -> BidiClass {
 #[derive(Debug, Clone, Copy)]
 pub struct ShapedCluster {
     /// Glyph ID from the font (for rasterization)
-    pub glyph_id: u32,
+    pub glyph_id:      u32,
     /// X offset from pen position in physical pixels (raw from HarfBuzz)
     pub x_offset_phys: f32,
     /// Y offset from baseline in physical pixels (raw from HarfBuzz)
     pub y_offset_phys: f32,
     /// Horizontal advance to next glyph in physical pixels (raw from HarfBuzz)
-    pub advance_phys: f32,
+    pub advance_phys:  f32,
     /// Original cluster index (byte offset in source text)
-    pub cluster: u32,
+    pub cluster:       u32,
     /// X offset in physical pixels (f32 to preserve subpixel precision)
-    pub x_offset_px: f32,
+    pub x_offset_px:   f32,
     /// Y offset in physical pixels (f32 to preserve subpixel precision)
-    pub y_offset_px: f32,
+    pub y_offset_px:   f32,
     /// Advance in physical pixels (f32 to preserve subpixel precision)
-    pub advance_px: f32,
+    pub advance_px:    f32,
 }
 
 /// Unified text shaper using rustybuzz.
@@ -166,18 +166,16 @@ pub struct ShapedCluster {
 pub struct TextShaper {
     /// The rustybuzz Face for shaping.
     /// Lifetime is 'static because we own the font data via Arc.
-    face: Face<'static>,
+    face:         Face<'static>,
     /// Font units per em (for converting design units to pixels)
     units_per_em: u16,
     /// Owned font data (keeps Face valid)
-    _font_data: Arc<Vec<u8>>,
+    _font_data:   Arc<Vec<u8>>,
 }
 
 impl std::fmt::Debug for TextShaper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TextShaper")
-            .field("units_per_em", &self.units_per_em)
-            .finish()
+        f.debug_struct("TextShaper").field("units_per_em", &self.units_per_em).finish()
     }
 }
 
@@ -238,13 +236,7 @@ impl TextShaper {
     /// - `x_offset_phys`: horizontal offset from current pen position
     /// - `y_offset_phys`: vertical offset from baseline (positive = up)
     /// - `advance_phys`: horizontal distance to move pen after this glyph
-    pub fn shape(
-        &self,
-        text: &str,
-        font_size: f32,
-        device_scale: f32,
-        direction: TextDirection,
-    ) -> Vec<ShapedCluster> {
+    pub fn shape(&self, text: &str, font_size: f32, device_scale: f32, direction: TextDirection) -> Vec<ShapedCluster> {
         if text.is_empty() {
             return Vec::new();
         }
@@ -305,20 +297,8 @@ impl TextShaper {
     }
 
     /// Shape the whole string, then space consecutive visual source groups.
-    pub fn shape_with_gap(
-        &self,
-        text: &str,
-        font_size: f32,
-        device_scale: f32,
-        gap: ClusterGap,
-    ) -> Result<SpacedShape, TextInputError> {
-        self.shape_with_gap_direction(
-            text,
-            font_size,
-            device_scale,
-            gap,
-            TextDirection::detect(text),
-        )
+    pub fn shape_with_gap(&self, text: &str, font_size: f32, device_scale: f32, gap: ClusterGap) -> Result<SpacedShape, TextInputError> {
+        self.shape_with_gap_direction(text, font_size, device_scale, gap, TextDirection::detect(text))
     }
 
     /// The paragraph owner preserves its original span direction across face runs.
@@ -344,8 +324,7 @@ impl TextShaper {
             return Err(TextInputError::PositionOverflow);
         }
         let mut glyphs = self.shape(text, font_size, device_scale, direction);
-        let starts: std::collections::BTreeSet<usize> =
-            glyphs.iter().map(|glyph| glyph.cluster as usize).collect();
+        let starts: std::collections::BTreeSet<usize> = glyphs.iter().map(|glyph| glyph.cluster as usize).collect();
         let mut clusters = Vec::new();
         let mut pen = 0.0_f32;
         let mut first = 0;
@@ -355,21 +334,12 @@ impl TextShaper {
             while end < glyphs.len() && glyphs[end].cluster == glyphs[first].cluster {
                 end += 1;
             }
-            let source_end = starts
-                .range((source_start + 1)..)
-                .next()
-                .copied()
-                .unwrap_or(text.len());
+            let source_end = starts.range((source_start + 1)..).next().copied().unwrap_or(text.len());
             let x_start = pen / device_scale;
             for glyph in &glyphs[first..end] {
-                if ![
-                    glyph.advance_phys,
-                    glyph.x_offset_phys,
-                    glyph.y_offset_phys,
-                    pen + glyph.x_offset_phys,
-                ]
-                .iter()
-                .all(|v| v.is_finite())
+                if ![glyph.advance_phys, glyph.x_offset_phys, glyph.y_offset_phys, pen + glyph.x_offset_phys]
+                    .iter()
+                    .all(|v| v.is_finite())
                 {
                     return Err(TextInputError::PositionOverflow);
                 }
@@ -412,36 +382,17 @@ mod tests {
 
     #[test]
     fn ui_typography_cluster_gap_preserves_shaping() {
-        let shaper = TextShaper::from_data(Arc::new(
-            include_bytes!("../../assets/fonts/Inter/InterVariable.ttf").to_vec(),
-        ))
-        .unwrap();
-        for text in [
-            "",
-            "A",
-            "AV",
-            "office",
-            "e\u{301}x",
-            "Привет мир",
-            "a  b",
-            "שלום",
-        ] {
+        let shaper = TextShaper::from_data(Arc::new(include_bytes!("../../assets/fonts/Inter/InterVariable.ttf").to_vec())).unwrap();
+        for text in ["", "A", "AV", "office", "e\u{301}x", "Привет мир", "a  b", "שלום"] {
             for scale in [1.0, 1.25, 2.0] {
                 let plain = shaper.shape_auto(text, 24.0, scale);
-                let zero = shaper
-                    .shape_with_gap(text, 24.0, scale, ClusterGap::default())
-                    .unwrap();
-                let spaced = shaper
-                    .shape_with_gap(text, 24.0, scale, ClusterGap::new(2.5).unwrap())
-                    .unwrap();
+                let zero = shaper.shape_with_gap(text, 24.0, scale, ClusterGap::default()).unwrap();
+                let spaced = shaper.shape_with_gap(text, 24.0, scale, ClusterGap::new(2.5).unwrap()).unwrap();
                 assert_eq!(plain.len(), zero.glyphs.len());
                 for ((a, b), c) in plain.iter().zip(&zero.glyphs).zip(&spaced.glyphs) {
                     assert_eq!((a.glyph_id, a.cluster), (b.glyph_id, b.cluster));
                     assert_eq!((a.glyph_id, a.cluster), (c.glyph_id, c.cluster));
-                    assert_eq!(
-                        (a.x_offset_phys, a.y_offset_phys),
-                        (c.x_offset_phys, c.y_offset_phys)
-                    );
+                    assert_eq!((a.x_offset_phys, a.y_offset_phys), (c.x_offset_phys, c.y_offset_phys));
                     assert_eq!(a.advance_phys, b.advance_phys);
                 }
                 let gaps = spaced.clusters.len().saturating_sub(1) as f32;
@@ -453,38 +404,17 @@ mod tests {
         }
         #[cfg(target_os = "macos")]
         {
-            let ligature_shaper = TextShaper::from_data(Arc::new(
-                std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf").unwrap(),
-            ))
-            .unwrap();
-            let plain = ligature_shaper
-                .shape_with_gap("ffi", 24.0, 1.0, ClusterGap::default())
-                .unwrap();
-            let ligature = ligature_shaper
-                .shape_with_gap("ffi", 24.0, 1.0, ClusterGap::new(5.0).unwrap())
-                .unwrap();
-            assert!(
-                ligature.clusters.len() < 3,
-                "the whole string must retain the font's ligature"
-            );
+            let ligature_shaper = TextShaper::from_data(Arc::new(std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf").unwrap())).unwrap();
+            let plain = ligature_shaper.shape_with_gap("ffi", 24.0, 1.0, ClusterGap::default()).unwrap();
+            let ligature = ligature_shaper.shape_with_gap("ffi", 24.0, 1.0, ClusterGap::new(5.0).unwrap()).unwrap();
+            assert!(ligature.clusters.len() < 3, "the whole string must retain the font's ligature");
             assert_eq!(plain.clusters.len(), ligature.clusters.len());
-            assert!(
-                (ligature.width
-                    - plain.width
-                    - ligature.clusters.len().saturating_sub(1) as f32 * 5.0)
-                    .abs()
-                    < 0.002
-            );
+            assert!((ligature.width - plain.width - ligature.clusters.len().saturating_sub(1) as f32 * 5.0).abs() < 0.002);
         }
         assert!(ClusterGap::new(-1.0).is_err());
         assert!(ClusterGap::new(f32::NAN).is_err());
         assert!(ClusterGap::new(f32::INFINITY).is_err());
-        assert_eq!(
-            shaper
-                .shape_with_gap("abc", 24.0, 2.0, ClusterGap::new(f32::MAX).unwrap())
-                .unwrap_err(),
-            TextInputError::PositionOverflow
-        );
+        assert_eq!(shaper.shape_with_gap("abc", 24.0, 2.0, ClusterGap::new(f32::MAX).unwrap()).unwrap_err(), TextInputError::PositionOverflow);
     }
 
     #[test]
@@ -499,14 +429,8 @@ mod tests {
         assert_eq!(TextDirection::detect("שלום"), TextDirection::RightToLeft);
 
         // Mixed (first strong character wins)
-        assert_eq!(
-            TextDirection::detect("Hello مرحبا"),
-            TextDirection::LeftToRight
-        );
-        assert_eq!(
-            TextDirection::detect("مرحبا Hello"),
-            TextDirection::RightToLeft
-        );
+        assert_eq!(TextDirection::detect("Hello مرحبا"), TextDirection::LeftToRight);
+        assert_eq!(TextDirection::detect("مرحبا Hello"), TextDirection::RightToLeft);
 
         // Numbers only (no strong character, defaults to LTR)
         assert_eq!(TextDirection::detect("12345"), TextDirection::LeftToRight);

@@ -1,20 +1,22 @@
 // SPEC-HAL-274: SegmentedControl Widget
 // Horizontal bar of mutually exclusive option segments.
 
-use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
-use crate::core::paragraph::TextStyle;
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+use crate::{
+    core::{
+        animation::{Animation, AnimationSample, Easing, TransitionHandle},
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT, RoundedCorners},
+        paragraph::TextStyle,
+        text_engine::compute_control_text_baseline_y,
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    platform::font_manager::FontWeight,
+    utils::id::{TreeWidgetId, WidgetInternalId},
 };
-use crate::core::widget_tree::NodeId;
-use crate::platform::font_manager::FontWeight;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 // ============================================================================
 // Segment Definition
@@ -22,14 +24,14 @@ use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 #[derive(Clone)]
 pub struct Segment {
-    pub label: String,
+    pub label:   String,
     pub enabled: bool,
 }
 
 impl Segment {
     pub fn new(label: &str) -> Self {
         Self {
-            label: label.to_string(),
+            label:   label.to_string(),
             enabled: true,
         }
     }
@@ -45,24 +47,24 @@ impl Segment {
 // ============================================================================
 
 pub struct SegmentedControl {
-    id: WidgetInternalId,
-    segments: Vec<Segment>,
-    selected: usize,
-    focused: bool,
-    focused_index: Option<usize>,
-    hovered_index: Option<usize>,
-    on_change: Option<Box<dyn FnMut(usize)>>,
-    equal_width: bool,
-    fill_width: bool,
+    id:                 WidgetInternalId,
+    segments:           Vec<Segment>,
+    selected:           usize,
+    focused:            bool,
+    focused_index:      Option<usize>,
+    hovered_index:      Option<usize>,
+    on_change:          Option<Box<dyn FnMut(usize)>>,
+    equal_width:        bool,
+    fill_width:         bool,
     // Cached layout data
-    segment_widths: Vec<f32>,
-    segment_x_offsets: Vec<f32>,
-    total_width: f32,
+    segment_widths:     Vec<f32>,
+    segment_x_offsets:  Vec<f32>,
+    total_width:        f32,
     // Animation
-    hover_t: f32,
-    hover_target: f32,
-    hover_anim: Option<TransitionHandle>,
-    hover_retiring: Option<TransitionHandle>,
+    hover_t:            f32,
+    hover_target:       f32,
+    hover_anim:         Option<TransitionHandle>,
+    hover_retiring:     Option<TransitionHandle>,
     /// Sibling widgets to mark layout-dirty when the selection changes.
     /// Populated by tab-layout assemblies so that switching tabs forces the
     /// linked TabSwitcher to re-run its layout (otherwise it would be skipped
@@ -72,10 +74,7 @@ pub struct SegmentedControl {
 
 impl SegmentedControl {
     pub fn new(segments: Vec<Segment>, selected: usize) -> Self {
-        debug_assert!(
-            segments.len() >= 2,
-            "SegmentedControl requires at least 2 segments"
-        );
+        debug_assert!(segments.len() >= 2, "SegmentedControl requires at least 2 segments");
         debug_assert!(selected < segments.len(), "selected index out of bounds");
         Self {
             id: WidgetInternalId::new(),
@@ -144,12 +143,7 @@ impl SegmentedControl {
     }
 
     fn index_at_x(&self, local_x: f32) -> Option<usize> {
-        for (i, (&offset, &width)) in self
-            .segment_x_offsets
-            .iter()
-            .zip(self.segment_widths.iter())
-            .enumerate()
-        {
+        for (i, (&offset, &width)) in self.segment_x_offsets.iter().zip(self.segment_widths.iter()).enumerate() {
             if local_x >= offset && local_x < offset + width {
                 return Some(i);
             }
@@ -160,11 +154,7 @@ impl SegmentedControl {
     fn next_enabled(&self, from: usize, forward: bool) -> Option<usize> {
         let n = self.segments.len();
         for step in 1..=n {
-            let idx = if forward {
-                (from + step) % n
-            } else {
-                (from + n - step) % n
-            };
+            let idx = if forward { (from + step) % n } else { (from + n - step) % n };
             if self.segments[idx].enabled {
                 return Some(idx);
             }
@@ -183,10 +173,7 @@ impl SegmentedControl {
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
         if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()]
-                .into_iter()
-                .flatten()
-            {
+            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
             self.hover_anim = cx.start_animation(Animation {
@@ -221,15 +208,14 @@ impl WidgetDowncast for SegmentedControl {
 }
 
 impl Widget for SegmentedControl {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.segmented_control;
         let font_size = cx.theme.typography.font_size;
-        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let medium = TextStyle {
+            font_size,
+            weight: FontWeight::Medium,
+            ..TextStyle::default()
+        };
         let reserve_medium = !cx.theme.is_dark() && cx.theme.ordinary_segmented_control();
 
         // Measure each segment
@@ -237,7 +223,8 @@ impl Widget for SegmentedControl {
         for seg in &self.segments {
             let run = cx.text_engine.shape(&seg.label, font_size);
             let width = if reserve_medium && seg.enabled {
-                cx.text_engine.shape_styled(&seg.label, Some(&medium), font_size)
+                cx.text_engine
+                    .shape_styled(&seg.label, Some(&medium), font_size)
                     .map_or(run.width, |medium_run| run.width.max(medium_run.width))
             } else {
                 run.width
@@ -287,20 +274,14 @@ impl Widget for SegmentedControl {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let geom = &cx.theme.geometry.segmented_control;
-        let radius =
-            cx.theme
-                .chrome_radius(ControlChromeCategory::BinarySelector, geom.radius, false);
+        let radius = cx.theme.chrome_radius(ControlChromeCategory::BinarySelector, geom.radius, false);
         let font_size = cx.theme.typography.font_size;
-        let selector_chrome = cx.theme.control_chrome(
-            ControlChromeCategory::BinarySelector,
-            ControlChromeState::Idle,
-            ControlValidationState::Neutral,
-        );
-        let selected_chrome = cx.theme.control_chrome(
-            ControlChromeCategory::RaisedClickable,
-            ControlChromeState::Idle,
-            ControlValidationState::Neutral,
-        );
+        let selector_chrome = cx
+            .theme
+            .control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Idle, ControlValidationState::Neutral);
+        let selected_chrome = cx
+            .theme
+            .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Idle, ControlValidationState::Neutral);
         let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
         let mechanical = recipe.is_some();
 
@@ -315,10 +296,8 @@ impl Widget for SegmentedControl {
         if let Some(recipe) = &recipe {
             cx.scene.push_gradient_rect(rect, radius, &recipe.face, LAYER_CONTENT, None);
         } else {
-            cx.scene.push_rounded_rect(
-                rect, cx.theme.colors.surfaces.content, RoundedCorners::uniform(radius),
-                LAYER_CONTENT, None,
-            );
+            cx.scene
+                .push_rounded_rect(rect, cx.theme.colors.surfaces.content, RoundedCorners::uniform(radius), LAYER_CONTENT, None);
         }
 
         // Selected segment fill
@@ -329,15 +308,11 @@ impl Widget for SegmentedControl {
             let corners = self.selected_corners(self.selected, radius);
             if let Some(recipe) = &recipe {
                 cx.scene.begin_clip(seg_rect, Some(corners));
-                cx.scene.push_gradient_rect(
-                    seg_rect, 0.0, &recipe.selected, LAYER_CONTENT + 1, None,
-                );
+                cx.scene.push_gradient_rect(seg_rect, 0.0, &recipe.selected, LAYER_CONTENT + 1, None);
                 cx.scene.end_clip();
             } else {
-                cx.scene.push_rounded_rect(
-                    seg_rect, selected_chrome.fill.unwrap_or(cx.theme.colors.controls.background),
-                    corners, LAYER_CONTENT + 1, None,
-                );
+                cx.scene
+                    .push_rounded_rect(seg_rect, selected_chrome.fill.unwrap_or(cx.theme.colors.controls.background), corners, LAYER_CONTENT + 1, None);
             }
         }
 
@@ -356,11 +331,8 @@ impl Widget for SegmentedControl {
                 } else {
                     Color::from_srgb(1.0, 1.0, 1.0, alpha)
                 };
-                cx.scene
-                    .begin_clip(rect, Some(RoundedCorners::uniform(radius)));
-                cx.scene
-                    .push_rect(seg_rect, overlay_color,
-                        LAYER_CONTENT + 1 + u32::from(mechanical), None);
+                cx.scene.begin_clip(rect, Some(RoundedCorners::uniform(radius)));
+                cx.scene.push_rect(seg_rect, overlay_color, LAYER_CONTENT + 1 + u32::from(mechanical), None);
                 cx.scene.end_clip();
             }
         }
@@ -372,18 +344,9 @@ impl Widget for SegmentedControl {
             }
             let sep_x = rect.x + self.segment_x_offsets[i] + self.segment_widths[i];
             let sep_inset = rect.height * 0.2;
-            let sep_rect = RectF::new(
-                sep_x,
-                rect.y + sep_inset,
-                geom.separator_width,
-                rect.height - 2.0 * sep_inset,
-            );
-            cx.scene.push_rect(
-                sep_rect,
-                cx.theme.colors.borders.default,
-                LAYER_CONTENT + 1 + 2 * u32::from(mechanical),
-                None,
-            );
+            let sep_rect = RectF::new(sep_x, rect.y + sep_inset, geom.separator_width, rect.height - 2.0 * sep_inset);
+            cx.scene
+                .push_rect(sep_rect, cx.theme.colors.borders.default, LAYER_CONTENT + 1 + 2 * u32::from(mechanical), None);
         }
 
         // Outer border
@@ -396,13 +359,14 @@ impl Widget for SegmentedControl {
             None,
         );
         if let Some(recipe) = &recipe {
-            let selected_rect = RectF::new(
-                rect.x + self.segment_x_offsets[self.selected], rect.y,
-                self.segment_widths[self.selected], rect.height,
-            );
+            let selected_rect = RectF::new(rect.x + self.segment_x_offsets[self.selected], rect.y, self.segment_widths[self.selected], rect.height);
             cx.scene.push_border_rounded_rect(
-                selected_rect, recipe.selected_edge, cx.one_px(),
-                self.selected_corners(self.selected, radius), LAYER_CONTENT + 4, None,
+                selected_rect,
+                recipe.selected_edge,
+                cx.one_px(),
+                self.selected_corners(self.selected, radius),
+                LAYER_CONTENT + 4,
+                None,
             );
         }
 
@@ -411,16 +375,10 @@ impl Widget for SegmentedControl {
         if cx.has_focus_cue() {
             if let Some(fi) = self.focused_index {
                 if fi < self.segment_x_offsets.len() {
-                    let chrome = cx.theme.control_chrome(
-                        ControlChromeCategory::BinarySelector,
-                        ControlChromeState::Focused,
-                        ControlValidationState::Neutral,
-                    );
-                    let ring_radius = cx.theme.chrome_radius(
-                        ControlChromeCategory::BinarySelector,
-                        radius,
-                        false,
-                    );
+                    let chrome = cx
+                        .theme
+                        .control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Focused, ControlValidationState::Neutral);
+                    let ring_radius = cx.theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
                     let seg_x = rect.x + self.segment_x_offsets[fi];
                     let seg_w = self.segment_widths[fi];
                     let focus_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
@@ -439,13 +397,7 @@ impl Widget for SegmentedControl {
 
         // Labels
         let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y
-            + compute_control_text_baseline_y(
-                rect.height,
-                metrics.ascent,
-                metrics.descent,
-                cx.theme.typography.baseline_offset,
-            );
+        let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
         let label_y = baseline_y - metrics.ascent;
 
         for (i, seg) in self.segments.iter().enumerate() {
@@ -472,15 +424,8 @@ impl Widget for SegmentedControl {
                 }
             }
 
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                text_x,
-                label_y,
-                text_color,
-                vec![],
-                LAYER_CONTENT + 2 + 4 * u32::from(mechanical),
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&run, text_x, label_y, text_color, vec![], LAYER_CONTENT + 2 + 4 * u32::from(mechanical), None);
         }
         if clip_to_allocation {
             cx.scene.end_clip();
@@ -499,19 +444,13 @@ impl Widget for SegmentedControl {
                 match pe.kind {
                     PointerEventKind::Move => {
                         let prev = self.hovered_index;
-                        self.hovered_index = if ly >= 0.0 && ly <= self.total_width.max(1.0) {
-                            self.index_at_x(lx)
-                        } else {
-                            None
-                        };
+                        self.hovered_index = if ly >= 0.0 && ly <= self.total_width.max(1.0) { self.index_at_x(lx) } else { None };
                         if prev != self.hovered_index {
                             // Hover changed — handled by on_hover_enter/leave at widget level
                         }
                         true
                     }
-                    PointerEventKind::Down
-                    | PointerEventKind::DoubleClick
-                    | PointerEventKind::TripleClick => {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
@@ -695,46 +634,36 @@ impl Widget for SegmentedControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-    use crate::core::text_engine::TextEngine;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::WidgetTree;
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::widgets::{flex::Flex, groupbox::GroupBox, tooltip_host::TooltipHost};
+    use crate::{
+        core::{
+            app::{layout_tree, test_begin_frame_layout_tracking},
+            text_engine::TextEngine,
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{flex::Flex, groupbox::GroupBox, tooltip_host::TooltipHost},
+    };
 
     #[test]
     fn segmented_control_fill_width_preserves_intrinsic_and_segment_geometry() {
-        fn measure(
-            control: &mut SegmentedControl,
-            theme: &Theme,
-            text: &mut dyn TextEngine,
-            max_width: f32,
-        ) -> LayoutResult {
+        fn measure(control: &mut SegmentedControl, theme: &Theme, text: &mut dyn TextEngine, max_width: f32) -> LayoutResult {
             let mut tree = WidgetTree::new();
             let mut cx = LayoutContext::new(&mut tree, text, theme);
-            control.layout(
-                &mut cx,
-                Constraints::new(0.0, max_width, 0.0, f32::INFINITY),
-                &[],
-            )
+            control.layout(&mut cx, Constraints::new(0.0, max_width, 0.0, f32::INFINITY), &[])
         }
 
         let theme = Theme::default();
         let mut text = FontManagerTextEngine::new();
         let labels = ["Live", "Replay", "Canary", "Locked"];
-        let make = || {
-            SegmentedControl::new(
-                labels
-                    .iter()
-                    .enumerate()
-                    .map(|(i, label)| Segment::new(label).with_enabled(i != 3))
-                    .collect(),
-                1,
-            )
-        };
+        let make = || SegmentedControl::new(labels.iter().enumerate().map(|(i, label)| Segment::new(label).with_enabled(i != 3)).collect(), 1);
         let geom = &theme.geometry.segmented_control;
         let size = theme.typography.font_size;
-        let medium = TextStyle { font_size: size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let medium = TextStyle {
+            font_size: size,
+            weight: FontWeight::Medium,
+            ..TextStyle::default()
+        };
         let measured: Vec<f32> = labels
             .iter()
             .enumerate()
@@ -777,9 +706,7 @@ mod tests {
         assert!((filled.content_size.width - offered).abs() < 0.001);
         let segment_width = (offered - separators) / labels.len() as f32;
         assert_eq!(fill.segment_widths, vec![segment_width; labels.len()]);
-        assert!(
-            (fill.segment_widths.iter().sum::<f32>() + separators - fill.total_width).abs() < 0.001
-        );
+        assert!((fill.segment_widths.iter().sum::<f32>() + separators - fill.total_width).abs() < 0.001);
         for i in 0..labels.len() {
             let start = fill.segment_x_offsets[i];
             let end = start + fill.segment_widths[i];
@@ -814,41 +741,19 @@ mod tests {
         assert_eq!(fill.focused_index, Some(2));
         assert_eq!(fill.hovered_index, Some(3));
         assert!(!fill.segments[3].enabled);
-        let mut legacy_again = make()
-            .with_equal_width(true)
-            .with_fill_width(true)
-            .with_fill_width(false);
-        assert_eq!(
-            measure(&mut legacy_again, &theme, &mut text, offered).size,
-            legacy.size
-        );
+        let mut legacy_again = make().with_equal_width(true).with_fill_width(true).with_fill_width(false);
+        assert_eq!(measure(&mut legacy_again, &theme, &mut text, offered).size, legacy.size);
 
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(
-            Box::new(GroupBox::new(NodeId(0), "Execution Flags")),
-            None,
-            0,
-        );
+        let root = tree.create_root(Box::new(GroupBox::new(NodeId(0), "Execution Flags")), None, 0);
         let column = tree.add_child(root, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         crate::replace_widget!(tree, root, GroupBox::new(column, "Execution Flags"));
-        let tip = tree.add_child(
-            column,
-            Box::new(TooltipHost::new("Execution mode for the session")),
-            None,
-            0,
-        );
+        let tip = tree.add_child(column, Box::new(TooltipHost::new("Execution mode for the session")), None, 0);
         let control = tree.add_child(tip, Box::new(make().with_fill_width(true)), None, 0);
         test_begin_frame_layout_tracking();
         {
             let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
-            layout_tree(
-                &mut tree,
-                root,
-                Constraints::new(offered + 100.0, offered + 100.0, 0.0, f32::INFINITY),
-                &theme,
-                &mut text,
-                None,
-            );
+            layout_tree(&mut tree, root, Constraints::new(offered + 100.0, offered + 100.0, 0.0, f32::INFINITY), &theme, &mut text, None);
         }
         let column_rect = tree.get_absolute_paint_rect(column).unwrap();
         let tip_rect = tree.get_absolute_paint_rect(tip).unwrap();
@@ -856,20 +761,14 @@ mod tests {
         assert!((control_rect.width - column_rect.width).abs() < 0.001);
         assert_eq!(control_rect.x, column_rect.x);
         assert_eq!(control_rect, tip_rect);
-        let mounted = tree
-            .node(control)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<SegmentedControl>()
-            .unwrap();
+        let mounted = tree.node(control).unwrap().widget.as_any().downcast_ref::<SegmentedControl>().unwrap();
         assert!((mounted.total_width - control_rect.width).abs() < 0.001);
         assert!(mounted.segment_widths.iter().all(|width| *width >= widest));
 
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::layout::FlexParams;
-        use crate::core::scene::SceneNode;
-        use crate::widgets::label::Label;
+        use crate::{
+            core::{app::RetainedSceneTestHarness, layout::FlexParams, scene::SceneNode},
+            widgets::label::Label,
+        };
 
         let spacing = 8.0;
         let summary_width = 80.0;
@@ -893,8 +792,7 @@ mod tests {
         let summary = tree.get_absolute_paint_rect(summary).unwrap();
         assert!((bounds.width - partial_width).abs() < 0.001);
         assert!((summary.x - bounds.right() - spacing).abs() < 0.001);
-        let mounted = tree.node(control).unwrap().widget.as_any()
-            .downcast_ref::<SegmentedControl>().unwrap();
+        let mounted = tree.node(control).unwrap().widget.as_any().downcast_ref::<SegmentedControl>().unwrap();
         assert_eq!(mounted.segment_widths, measured);
         assert_eq!(mounted.selected(), 1);
         let owner = tree.widget_id_for_node(control).unwrap();
@@ -904,42 +802,41 @@ mod tests {
         assert_ne!(tree.hit_test(summary.x, bounds.center().y).map(|hit| hit.widget_id), Some(owner));
 
         let paint = harness.local_fragment(owner).unwrap();
-        let [SceneNode::Clip(clip)] = paint.as_ref() else { panic!("ordinary bar must clip its allocation") };
+        let [SceneNode::Clip(clip)] = paint.as_ref() else {
+            panic!("ordinary bar must clip its allocation")
+        };
         assert_eq!(clip.rect, bounds);
         assert!(clip.children.iter().any(|node| matches!(
             node, SceneNode::BorderRect(border) if border.rect.right() > bounds.right()
         )));
-        let labels: Vec<_> = clip.children.iter().filter_map(|node| match node {
-            SceneNode::Text(label) => Some(label.text.as_str()),
-            _ => None,
-        }).collect();
+        let labels: Vec<_> = clip
+            .children
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Text(label) => Some(label.text.as_str()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(labels, ["Live"]);
     }
 
     #[test]
     fn segmented_control_focus_cue_follows_framework_owner_and_policy() {
-        use crate::core::app::{RetainedSceneTestFrame, RetainedSceneTestHarness};
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerId,
-            UiInteractionPolicy, WindowId,
+        use crate::{
+            core::{
+                app::{RetainedSceneTestFrame, RetainedSceneTestHarness},
+                event::{FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerId, UiInteractionPolicy, WindowId},
+                event_router::EventRouter,
+                math::Point,
+                scene::SceneNode,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::label::Label,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::math::Point;
-        use crate::core::scene::SceneNode;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::label::Label;
-        use std::cell::Cell;
-        use std::rc::Rc;
-        use std::sync::Arc;
-        use std::time::Instant;
+        use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
         fn selector(tree: &WidgetTree, node: NodeId) -> &SegmentedControl {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
         fn composition(frame: &RetainedSceneTestFrame) -> Arc<[SceneNode]> {
             let [SceneNode::RetainedFragment(root)] = frame.scene_root.as_slice() else {
@@ -960,12 +857,7 @@ mod tests {
         let geometry = |tree: &WidgetTree| {
             [root, node, peer].map(|id| {
                 let entry = tree.node(id).unwrap();
-                (
-                    entry.id,
-                    entry.widget.id(),
-                    tree.get_absolute_paint_rect(id).unwrap(),
-                    entry.layout_epoch,
-                )
+                (entry.id, entry.widget.id(), tree.get_absolute_paint_rect(id).unwrap(), entry.layout_epoch)
             })
         };
         let stable_state = |tree: &WidgetTree| {
@@ -1007,12 +899,8 @@ mod tests {
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(rect) => {
-                        Some((rect.rect, rect.color, rect.radius, rect.z_index))
-                    }
-                    SceneNode::GradientRect(rect) => Some((
-                        rect.rect, rect.gradient.stops[0].color.into(), rect.radius, rect.z_index,
-                    )),
+                    SceneNode::RoundedRect(rect) => Some((rect.rect, rect.color, rect.radius, rect.z_index)),
+                    SceneNode::GradientRect(rect) => Some((rect.rect, rect.gradient.stops[0].color.into(), rect.radius, rect.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1026,27 +914,16 @@ mod tests {
             let borders = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index != focus_layer => Some((
-                        border.rect,
-                        border.fill_color,
-                        border.border_color,
-                        border.border_width,
-                        border.radius,
-                        border.z_index,
-                    )),
+                    SceneNode::BorderRect(border) if border.z_index != focus_layer => {
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             let labels = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Text(label) => Some((
-                        label.text.clone(),
-                        label.position,
-                        label.font_size,
-                        label.color,
-                        label.z_index,
-                    )),
+                    SceneNode::Text(label) => Some((label.text.clone(), label.position, label.font_size, label.color, label.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1058,22 +935,9 @@ mod tests {
         let mut harness = RetainedSceneTestHarness::new();
         let mut router = EventRouter::new();
         let mut bindings = BindingRegistry::new();
-        let mut pointer_domains =
-            InteractionDomains::with_ui_interaction_policy(UiInteractionPolicy::PointerDriven);
-        let frame = |tree: &mut WidgetTree,
-                     harness: &mut RetainedSceneTestHarness,
-                     text: &mut FontManagerTextEngine,
-                     domains: &InteractionDomains| {
-            harness.frame_with_appearance(
-                tree,
-                root,
-                Constraints::tight(Size::new(400.0, 120.0)),
-                &theme,
-                text,
-                &icons,
-                domains,
-                WindowId::PRIMARY,
-            )
+        let mut pointer_domains = InteractionDomains::with_ui_interaction_policy(UiInteractionPolicy::PointerDriven);
+        let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
+            harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(400.0, 120.0)), &theme, text, &icons, domains, WindowId::PRIMARY)
         };
         let first = frame(&mut tree, &mut harness, &mut text, &pointer_domains);
         assert!(first.scene_built && !first.needs_next_frame);
@@ -1087,19 +951,9 @@ mod tests {
         assert!(control.fill_width);
         assert_eq!(control.total_width, origin.width);
         assert_eq!(control.segment_widths[0], control.segment_widths[1]);
-        assert_eq!(
-            control.segment_x_offsets[1],
-            control.segment_widths[0] + theme.geometry.segmented_control.separator_width
-        );
+        assert_eq!(control.segment_x_offsets[1], control.segment_widths[0] + theme.geometry.segmented_control.separator_width);
         let targets = (0..2)
-            .map(|index| {
-                RectF::new(
-                    origin.x + control.segment_x_offsets[index],
-                    origin.y,
-                    control.segment_widths[index],
-                    origin.height,
-                )
-            })
+            .map(|index| RectF::new(origin.x + control.segment_x_offsets[index], origin.y, control.segment_widths[index], origin.height))
             .collect::<Vec<_>>();
         let points = targets
             .iter()
@@ -1119,21 +973,13 @@ mod tests {
         for (index, point) in points.iter().enumerate() {
             assert_eq!(control.index_at_x(point.x - origin.x), Some(index));
         }
-        let selected = resting
-            .0
-            .iter()
-            .filter(|rect| rect.3 == LAYER_CONTENT + 1)
-            .collect::<Vec<_>>();
+        let selected = resting.0.iter().filter(|rect| rect.3 == LAYER_CONTENT + 1).collect::<Vec<_>>();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].0, targets[0]);
         let recipe = theme.segmented_control_recipe(true).unwrap();
         assert_eq!(selected[0].1, recipe.selected.stops[0].color.into());
         assert_eq!(resting.3.len(), 2);
-        let radius = theme.chrome_radius(
-            ControlChromeCategory::BinarySelector,
-            theme.geometry.segmented_control.radius,
-            false,
-        );
+        let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
         let ring_radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
         let ring_radii = (0..2)
             .map(|index| control.selected_corners(index, ring_radius).max_radius())
@@ -1144,59 +990,34 @@ mod tests {
             let rings = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index == focus_layer => {
-                        Some(border)
-                    }
+                    SceneNode::BorderRect(border) if border.z_index == focus_layer => Some(border),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(
-                rings.len(),
-                usize::from(target.is_some()),
-                "{phase}: segment cue must follow current framework owner and policy"
-            );
+            assert_eq!(rings.len(), usize::from(target.is_some()), "{phase}: segment cue must follow current framework owner and policy");
             if let Some(index) = target {
                 let ring = rings[0];
-                let chrome = theme.control_chrome(
-                    ControlChromeCategory::BinarySelector,
-                    ControlChromeState::Focused,
-                    ControlValidationState::Neutral,
-                );
+                let chrome = theme.control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Focused, ControlValidationState::Neutral);
                 assert_eq!(ring.rect, targets[index]);
                 assert_eq!(ring.border_color, chrome.focus_color.into());
                 assert_eq!(ring.border_width, chrome.focus_width);
                 assert_eq!(ring.radius, ring_radii[index]);
                 assert_eq!(ring.fill_color.a, 0.0);
                 assert_eq!(ring.z_index, focus_layer);
-                assert!(
-                    ring.rect.x >= origin.x
-                        && ring.rect.x + ring.rect.width <= origin.x + origin.width
-                );
+                assert!(ring.rect.x >= origin.x && ring.rect.x + ring.rect.width <= origin.x + origin.width);
                 assert!(resting.0.iter().all(|rect| rect.3 < ring.z_index));
                 assert!(resting.2.iter().all(|border| border.5 < ring.z_index));
                 assert!(resting.3.iter().all(|label| label.4 < ring.z_index));
             }
             assert_eq!(ordinary(nodes), resting);
         };
-        let check_changed = |result: &RetainedSceneTestFrame,
-                             harness: &RetainedSceneTestHarness,
-                             previous: &Arc<[SceneNode]>,
-                             composed: &Arc<[SceneNode]>| {
+        let check_changed = |result: &RetainedSceneTestFrame, harness: &RetainedSceneTestHarness, previous: &Arc<[SceneNode]>, composed: &Arc<[SceneNode]>| {
             assert!(result.scene_built && !result.needs_next_frame);
-            assert!(!Arc::ptr_eq(
-                previous,
-                &harness.local_fragment(owner).unwrap()
-            ));
+            assert!(!Arc::ptr_eq(previous, &harness.local_fragment(owner).unwrap()));
             let next = composition(result);
             assert!(!Arc::ptr_eq(composed, &next));
-            assert!(Arc::ptr_eq(
-                &peer_fragment,
-                &harness.local_fragment(peer_id).unwrap()
-            ));
-            assert!(Arc::ptr_eq(
-                &root_fragment,
-                &harness.local_fragment(root_id).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
             next
         };
         let check_stable = |tree: &WidgetTree| {
@@ -1222,10 +1043,7 @@ mod tests {
         check_projection(&previous, None, "unfocused PointerDriven");
 
         router.request_focus_for_widget(&mut tree, owner, pointer_domains.primary_state_mut());
-        assert_eq!(
-            pointer_domains.primary_state().focus_manager.focused(),
-            Some(owner)
-        );
+        assert_eq!(pointer_domains.primary_state().focus_manager.focused(), Some(owner));
         assert_eq!(internal_target(&tree), (true, Some(0)));
         let pointer = frame(&mut tree, &mut harness, &mut text, &pointer_domains);
         let fragment = harness.local_fragment(owner).unwrap();
@@ -1234,48 +1052,29 @@ mod tests {
         composed = check_changed(&pointer, &harness, &previous, &composed);
         previous = fragment;
         assert!(router.continuous_frames_requested());
-        settle(
-            &mut tree,
-            &mut harness,
-            &mut text,
-            &pointer_domains,
-            &mut router,
-        );
+        settle(&mut tree, &mut harness, &mut text, &pointer_domains, &mut router);
 
         let mut navigation_domains = InteractionDomains::new();
         router.request_focus_for_widget(&mut tree, owner, navigation_domains.primary_state_mut());
-        assert_eq!(
-            navigation_domains.primary_state().focus_manager.focused(),
-            Some(owner)
-        );
+        assert_eq!(navigation_domains.primary_state().focus_manager.focused(), Some(owner));
         let navigation = frame(&mut tree, &mut harness, &mut text, &navigation_domains);
         let fragment = harness.local_fragment(owner).unwrap();
-        check_projection(
-            &fragment,
-            Some(0),
-            "first focused NavigationAndCapture frame",
-        );
+        check_projection(&fragment, Some(0), "first focused NavigationAndCapture frame");
         composed = check_changed(&navigation, &harness, &previous, &composed);
         previous = fragment;
         assert!(router.continuous_frames_requested());
-        settle(
-            &mut tree,
-            &mut harness,
-            &mut text,
-            &navigation_domains,
-            &mut router,
-        );
+        settle(&mut tree, &mut harness, &mut text, &navigation_domains, &mut router);
 
         router.route_input_event(
             &mut tree,
             FusedInputEvent::KeyDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                key_code: KeyCode::Right,
+                window_id:    WindowId::PRIMARY,
+                time:         Instant::now(),
+                key_code:     KeyCode::Right,
                 physical_key: PhysicalKeyCode::ArrowRight,
-                reservation: None,
-                modifiers: Modifiers::default(),
-                repeat: false,
+                reservation:  None,
+                modifiers:    Modifiers::default(),
+                repeat:       false,
             },
             Some(root),
             &mut text,
@@ -1290,18 +1089,9 @@ mod tests {
         composed = check_changed(&moved, &harness, &previous, &composed);
         previous = fragment;
         assert!(router.continuous_frames_requested());
-        settle(
-            &mut tree,
-            &mut harness,
-            &mut text,
-            &navigation_domains,
-            &mut router,
-        );
+        settle(&mut tree, &mut harness, &mut text, &navigation_domains, &mut router);
 
-        navigation_domains
-            .primary_state_mut()
-            .focus_manager
-            .set_focus(None);
+        navigation_domains.primary_state_mut().focus_manager.set_focus(None);
         assert_eq!(internal_target(&tree), (true, Some(1)));
         assert!(!tree.node(node).unwrap().dirty_paint);
         assert!(!tree.node(root).unwrap().dirty_composition);
@@ -1311,41 +1101,19 @@ mod tests {
         assert_eq!(internal_target(&tree), (true, Some(1)));
         composed = check_changed(&lost, &harness, &previous, &composed);
         previous = fragment;
-        settle(
-            &mut tree,
-            &mut harness,
-            &mut text,
-            &navigation_domains,
-            &mut router,
-        );
+        settle(&mut tree, &mut harness, &mut text, &navigation_domains, &mut router);
 
-        navigation_domains
-            .primary_state_mut()
-            .focus_manager
-            .set_focus(Some(owner));
+        navigation_domains.primary_state_mut().focus_manager.set_focus(Some(owner));
         assert_eq!(internal_target(&tree), (true, Some(1)));
         assert!(!tree.node(node).unwrap().dirty_paint);
         assert!(!tree.node(root).unwrap().dirty_composition);
         let restored = frame(&mut tree, &mut harness, &mut text, &navigation_domains);
         let fragment = harness.local_fragment(owner).unwrap();
-        check_projection(
-            &fragment,
-            Some(1),
-            "actual owner restored without widget callback",
-        );
+        check_projection(&fragment, Some(1), "actual owner restored without widget callback");
         assert_eq!(internal_target(&tree), (true, Some(1)));
         check_changed(&restored, &harness, &previous, &composed);
-        settle(
-            &mut tree,
-            &mut harness,
-            &mut text,
-            &navigation_domains,
-            &mut router,
-        );
-        assert_eq!(
-            navigation_domains.primary_state().focus_manager.focused(),
-            Some(owner)
-        );
+        settle(&mut tree, &mut harness, &mut text, &navigation_domains, &mut router);
+        assert_eq!(navigation_domains.primary_state().focus_manager.focused(), Some(owner));
         assert!(
             navigation_domains
                 .primary_state()
@@ -1357,41 +1125,30 @@ mod tests {
 
     #[test]
     fn segmented_control_hover_updates_stationary_retained_owner() {
-        use crate::core::animation::{AnimationContext, AnimationSample, Timeline};
-        use crate::core::app::RetainedSceneTestHarness;
-        use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerButtonsState,
-            PointerDevice, PointerId, WindowId,
+        use crate::{
+            core::{
+                animation::{AnimationContext, AnimationSample, Timeline},
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerButtonsState, PointerDevice, PointerId, WindowId},
+                event_router::EventRouter,
+                math::Point,
+                rect_authority::{PaintAuthorityGuard, UpdateAuthorityGuard},
+                scene::{RectNode, SceneBuilder, SceneNode},
+                widget::UpdateContext,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::label::Label,
         };
-        use crate::core::event_router::EventRouter;
-        use crate::core::math::Point;
-        use crate::core::rect_authority::{PaintAuthorityGuard, UpdateAuthorityGuard};
-        use crate::core::scene::{RectNode, SceneBuilder, SceneNode};
-        use crate::core::widget::UpdateContext;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::label::Label;
-        use std::cell::Cell;
-        use std::rc::Rc;
-        use std::sync::Arc;
-        use std::time::Instant;
+        use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
         fn selector(tree: &WidgetTree, node: NodeId) -> &SegmentedControl {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
         }
         fn published(tree: &WidgetTree, node: NodeId) -> (f32, Option<TransitionHandle>) {
             let value = selector(tree, node);
             (value.hover_t, value.hover_anim)
         }
-        fn publish(
-            tree: &mut WidgetTree,
-            node: NodeId,
-            animation: Option<AnimationContext<'_>>,
-        ) -> bool {
+        fn publish(tree: &mut WidgetTree, node: NodeId, animation: Option<AnimationContext<'_>>) -> bool {
             let _update = UpdateAuthorityGuard::enter();
             let mut cx = UpdateContext::new(animation);
             cx.begin_widget_update_for_owner(tree.node(node).unwrap().id);
@@ -1411,22 +1168,14 @@ mod tests {
                 let [SceneNode::Rect(surface)] = clip.children.as_slice() else {
                     panic!("hover clip must retain its one overlay")
                 };
-                Some((
-                    clip.rect,
-                    clip.rounded
-                        .as_ref()
-                        .map(|corners| [corners.tl, corners.tr, corners.bl, corners.br]),
-                    surface.clone(),
-                ))
+                Some((clip.rect, clip.rounded.as_ref().map(|corners| [corners.tl, corners.tr, corners.bl, corners.br]), surface.clone()))
             })
         }
         let ordinary = |nodes: &[SceneNode]| {
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(rect) => {
-                        Some((rect.rect, rect.color, rect.radius, rect.z_index))
-                    }
+                    SceneNode::RoundedRect(rect) => Some((rect.rect, rect.color, rect.radius, rect.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1440,27 +1189,16 @@ mod tests {
             let borders = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) => Some((
-                        border.rect,
-                        border.fill_color,
-                        border.border_color,
-                        border.border_width,
-                        border.radius,
-                        border.z_index,
-                    )),
+                    SceneNode::BorderRect(border) => {
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             let labels = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Text(text) => Some((
-                        text.text.clone(),
-                        text.position,
-                        text.font_size,
-                        text.color,
-                        text.z_index,
-                    )),
+                    SceneNode::Text(text) => Some((text.text.clone(), text.position, text.font_size, text.color, text.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1479,12 +1217,7 @@ mod tests {
         let geometry = |tree: &WidgetTree| {
             [root, node, peer].map(|id| {
                 let entry = tree.node(id).unwrap();
-                (
-                    entry.id,
-                    entry.widget.id(),
-                    tree.get_absolute_paint_rect(id).unwrap(),
-                    entry.layout_epoch,
-                )
+                (entry.id, entry.widget.id(), tree.get_absolute_paint_rect(id).unwrap(), entry.layout_epoch)
             })
         };
         let semantic = |tree: &WidgetTree| {
@@ -1513,20 +1246,8 @@ mod tests {
         let mut router = EventRouter::new();
         let mut bindings = BindingRegistry::new();
         let mut harness = RetainedSceneTestHarness::new();
-        let frame = |tree: &mut WidgetTree,
-                     harness: &mut RetainedSceneTestHarness,
-                     text: &mut FontManagerTextEngine,
-                     domains: &InteractionDomains| {
-            harness.frame_with_appearance(
-                tree,
-                root,
-                Constraints::tight(Size::new(400.0, 120.0)),
-                &theme,
-                text,
-                &icons,
-                domains,
-                WindowId::PRIMARY,
-            )
+        let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
+            harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(400.0, 120.0)), &theme, text, &icons, domains, WindowId::PRIMARY)
         };
         let route = |pos: Point,
                      tree: &mut WidgetTree,
@@ -1544,7 +1265,7 @@ mod tests {
                     delta: (0.0, 0.0),
                     device: PointerDevice::Mouse,
                     buttons: PointerButtonsState {
-                        primary: false,
+                        primary:   false,
                         secondary: false,
                         auxiliary: false,
                     },
@@ -1567,16 +1288,8 @@ mod tests {
         let origin = bounds[1].2;
         let control = selector(&tree, node);
         assert_eq!(control.total_width, origin.width);
-        let target = RectF::new(
-            origin.x + control.segment_x_offsets[1],
-            origin.y,
-            control.segment_widths[1],
-            origin.height,
-        );
-        let point = Point::new(
-            target.x + target.width * 0.5,
-            target.y + target.height * 0.5,
-        );
+        let target = RectF::new(origin.x + control.segment_x_offsets[1], origin.y, control.segment_widths[1], origin.height);
+        let point = Point::new(target.x + target.width * 0.5, target.y + target.height * 0.5);
         let outside = Point::new(origin.x - 2.0, origin.y - 2.0);
         let hit = |tree: &WidgetTree| {
             let result = tree.hit_test(point.x, point.y).unwrap();
@@ -1585,14 +1298,7 @@ mod tests {
         let original_hit = hit(&tree);
         let original = harness.local_fragment(owner).unwrap();
         let resting = ordinary(&original);
-        assert_eq!(
-            resting
-                .2
-                .iter()
-                .filter(|border| border.5 == LAYER_CONTENT + 3)
-                .count(),
-            1
-        );
+        assert_eq!(resting.2.iter().filter(|border| border.5 == LAYER_CONTENT + 3).count(), 1);
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_overlay = |nodes: &[SceneNode], progress: Option<f32>| {
@@ -1601,11 +1307,7 @@ mod tests {
             if let Some(progress) = progress {
                 let (clip, rounded, surface) = actual.unwrap();
                 assert_eq!(clip, origin);
-                let radius = theme.chrome_radius(
-                    ControlChromeCategory::BinarySelector,
-                    theme.geometry.segmented_control.radius,
-                    false,
-                );
+                let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
                 assert_eq!(rounded, Some(RoundedCorners::uniform(radius).to_array()));
                 assert_eq!(surface.rect, target);
                 let alpha = progress * progress * theme.styles.hover.max_alpha;
@@ -1619,33 +1321,16 @@ mod tests {
             assert_eq!(hit(tree), original_hit);
             assert_eq!(calls.get(), 0);
             assert!(!tree.node(node).unwrap().dirty_layout);
-            assert!(Arc::ptr_eq(
-                &peer_fragment,
-                &harness.local_fragment(peer_id).unwrap()
-            ));
-            assert!(Arc::ptr_eq(
-                &root_fragment,
-                &harness.local_fragment(root_id).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
             assert_eq!(ordinary(&harness.local_fragment(owner).unwrap()), resting);
         };
 
-        route(
-            point,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            Some(harness.animation_context()),
-        );
+        route(point, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, Some(harness.animation_context()));
         assert_eq!(domains.primary_state().hovered_widget, Some(owner));
         assert_eq!(selector(&tree, node).hovered_index, Some(1));
         let entered = published(&tree, node).1.unwrap();
-        assert_eq!(
-            harness.animation_context().sample::<f32>(entered),
-            AnimationSample::Active(0.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(entered), AnimationSample::Active(0.0));
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_overlay(&harness.local_fragment(owner).unwrap(), None);
         frame(&mut tree, &mut harness, &mut text, &domains);
@@ -1664,8 +1349,7 @@ mod tests {
             observed_alpha.is_some_and(|alpha| alpha > 0.0),
             "stationary admitted time must progress the actual retained clipped hover overlay without another input or forced dirtiness"
         );
-        let AnimationSample::Active(value) = harness.animation_context().sample::<f32>(entered)
-        else {
+        let AnimationSample::Active(value) = harness.animation_context().sample::<f32>(entered) else {
             panic!()
         };
         assert!(value > 0.0 && value < 1.0);
@@ -1675,20 +1359,14 @@ mod tests {
         check_stable(&tree, &harness);
         let equal = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!equal.scene_built && !equal.visual_changed);
-        assert!(Arc::ptr_eq(
-            &progressing,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&progressing, &harness.local_fragment(owner).unwrap()));
         assert!(selector(&tree, node).needs_update());
 
         harness.advance_transition_time(0.09);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         let before_paint = published(&tree, node);
         assert!(before_paint.0 > value && before_paint.0 < 1.0);
-        assert!(Arc::ptr_eq(
-            &progressing,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&progressing, &harness.local_fragment(owner).unwrap()));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
         for _ in 0..2 {
             let mut scene = SceneBuilder::new();
@@ -1720,16 +1398,10 @@ mod tests {
             assert_eq!(semantic(&tree), state);
         }
         frame(&mut tree, &mut harness, &mut text, &domains);
-        check_overlay(
-            &harness.local_fragment(owner).unwrap(),
-            Some(before_paint.0),
-        );
+        check_overlay(&harness.local_fragment(owner).unwrap(), Some(before_paint.0));
         check_stable(&tree, &harness);
         harness.advance_transition_time(0.13);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(entered),
-            AnimationSample::Completed(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(entered), AnimationSample::Completed(1.0));
         frame(&mut tree, &mut harness, &mut text, &domains);
         assert_eq!(published(&tree, node), (1.0, None));
         check_overlay(&harness.local_fragment(owner).unwrap(), Some(1.0));
@@ -1737,20 +1409,9 @@ mod tests {
         let terminal = harness.local_fragment(owner).unwrap();
         let idle = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!idle.scene_built && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &terminal,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&terminal, &harness.local_fragment(owner).unwrap()));
 
-        route(
-            outside,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            Some(harness.animation_context()),
-        );
+        route(outside, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, Some(harness.animation_context()));
         assert_eq!(selector(&tree, node).hovered_index, None);
         let leaving = published(&tree, node).1.unwrap();
         frame(&mut tree, &mut harness, &mut text, &domains);
@@ -1759,37 +1420,17 @@ mod tests {
         frame(&mut tree, &mut harness, &mut text, &domains);
         let reversing_from = published(&tree, node).0;
         assert!(reversing_from > 0.0 && reversing_from < 1.0);
-        route(
-            point,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            Some(harness.animation_context()),
-        );
-        assert_eq!(
-            harness.animation_context().sample::<f32>(leaving),
-            AnimationSample::Cancelled
-        );
+        route(point, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, Some(harness.animation_context()));
+        assert_eq!(harness.animation_context().sample::<f32>(leaving), AnimationSample::Cancelled);
         let reversed = published(&tree, node).1.unwrap();
-        assert_eq!(
-            harness.animation_context().sample::<f32>(reversed),
-            AnimationSample::Active(reversing_from)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(reversed), AnimationSample::Active(reversing_from));
         frame(&mut tree, &mut harness, &mut text, &domains);
-        check_overlay(
-            &harness.local_fragment(owner).unwrap(),
-            Some(reversing_from),
-        );
+        check_overlay(&harness.local_fragment(owner).unwrap(), Some(reversing_from));
         harness.advance_transition_time(0.20);
         frame(&mut tree, &mut harness, &mut text, &domains);
         let retained = published(&tree, node).0;
         harness.animation_context().cancel(reversed);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(reversed),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(reversed), AnimationSample::Cancelled);
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(published(&tree, node), (retained, None));
         assert!(!selector(&tree, node).needs_update());
@@ -1797,119 +1438,45 @@ mod tests {
         assert!(!cancelled.scene_built && !cancelled.needs_next_frame);
         check_overlay(&harness.local_fragment(owner).unwrap(), Some(retained));
 
-        route(
-            outside,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            Some(harness.animation_context()),
-        );
+        route(outside, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, Some(harness.animation_context()));
         let missed = published(&tree, node).1.unwrap();
         harness.advance_transition_time(0.40);
         harness.advance_transition_time(0.41);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(missed),
-            AnimationSample::Missing
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(missed), AnimationSample::Missing);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         assert_eq!(published(&tree, node), (0.0, None));
         assert!(!selector(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_overlay(&harness.local_fragment(owner).unwrap(), None);
 
-        route(
-            point,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            None,
-        );
+        route(point, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, None);
         assert_eq!(published(&tree, node), (1.0, None));
         assert!(!selector(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_overlay(&harness.local_fragment(owner).unwrap(), Some(1.0));
-        route(
-            outside,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            Some(harness.animation_context()),
-        );
+        route(outside, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, Some(harness.animation_context()));
         let event_retiring = published(&tree, node).1.unwrap();
-        route(
-            point,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            None,
-        );
-        route(
-            outside,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            None,
-        );
-        route(
-            point,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            None,
-        );
+        route(point, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, None);
+        route(outside, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, None);
+        route(point, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, None);
         assert_eq!(published(&tree, node), (1.0, None));
         assert!(selector(&tree, node).needs_update());
         assert!(!publish(&mut tree, node, None));
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(event_retiring),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Active(1.0));
         assert!(selector(&tree, node).needs_update());
-        route(
-            outside,
-            &mut tree,
-            &mut router,
-            &mut text,
-            &mut domains,
-            &mut bindings,
-            Some(harness.animation_context()),
-        );
+        route(outside, &mut tree, &mut router, &mut text, &mut domains, &mut bindings, Some(harness.animation_context()));
         let replacement = published(&tree, node).1.unwrap();
         assert_ne!(replacement, event_retiring);
-        assert_eq!(
-            harness.animation_context().sample::<f32>(event_retiring),
-            AnimationSample::Cancelled
-        );
-        assert_eq!(
-            harness.animation_context().sample::<f32>(replacement),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Cancelled);
+        assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Active(1.0));
         assert!(publish(&mut tree, node, None));
         assert_eq!(published(&tree, node), (0.0, None));
         assert!(selector(&tree, node).needs_update());
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(replacement),
-            AnimationSample::Active(1.0)
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Active(1.0));
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(
-            harness.animation_context().sample::<f32>(replacement),
-            AnimationSample::Cancelled
-        );
+        assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Cancelled);
         assert!(!selector(&tree, node).needs_update());
         assert!(!selector(&tree, node).needs_animation());
         frame(&mut tree, &mut harness, &mut text, &domains);
@@ -1918,18 +1485,9 @@ mod tests {
         check_stable(&tree, &harness);
         let idle = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
-        assert!(Arc::ptr_eq(
-            &final_owner,
-            &harness.local_fragment(owner).unwrap()
-        ));
+        assert!(Arc::ptr_eq(&final_owner, &harness.local_fragment(owner).unwrap()));
         assert!(!router.continuous_frames_requested());
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
-        assert!(
-            domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE)
-                .is_none()
-        );
+        assert!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
     }
 }

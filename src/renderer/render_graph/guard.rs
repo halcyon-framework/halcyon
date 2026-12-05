@@ -43,23 +43,29 @@
 #[cfg(test)]
 mod tests {
     // Module-relative imports: super::super:: reaches render_graph module
-    use super::super::GraphError;
-    use super::super::builder::RenderGraphBuilder;
-    use super::super::executor::{
-        BoundResources, CompiledGraph, FrameConstants, PassDrawScope, TargetDrawContext,
+    use super::super::{
+        GraphError,
+        builder::RenderGraphBuilder,
+        executor::{BoundResources, CompiledGraph, FrameConstants, PassDrawScope, TargetDrawContext},
+        graph::RenderGraph,
+        pass::{PassExecutionError, RenderPassNodeId},
+        resources::{AttachmentHandle, BufferHandle},
+        topology::RenderGraphTopology,
     };
-    use super::super::graph::RenderGraph;
-    use super::super::pass::{PassExecutionError, RenderPassNodeId};
-    use super::super::resources::{AttachmentHandle, BufferHandle};
-    use super::super::topology::RenderGraphTopology;
 
-    use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey};
-    use crate::core::math::RectF;
-    use crate::core::scene::{Color, SceneGraph};
-    use crate::renderer::draw_plan::DrawPlan;
-    use crate::renderer::draw_plan_builder::DrawPlanBuilder;
-    use crate::renderer::mesh_cache::MeshCache;
-    use crate::renderer::path::{PathDraw, PathMesh};
+    use crate::{
+        compositor::{Compositor, MultiSurfaceContract, SceneKey},
+        core::{
+            math::RectF,
+            scene::{Color, SceneGraph},
+        },
+        renderer::{
+            draw_plan::DrawPlan,
+            draw_plan_builder::DrawPlanBuilder,
+            mesh_cache::MeshCache,
+            path::{PathDraw, PathMesh},
+        },
+    };
     use std::collections::HashMap;
 
     /// Helper to create a DrawPlan via compositor path (SPEC-HAL-081B mandatory).
@@ -67,19 +73,12 @@ mod tests {
         let scene = SceneGraph::new();
         let mut plan_builder = DrawPlanBuilder::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id =
-            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         plan_builder
-            .build_multi(
-                &surface_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| 1.0,
-                0,
-            )
+            .build_multi(&surface_scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
             .expect("scene must satisfy DrawPlan Build admission")
     }
 
@@ -89,8 +88,8 @@ mod tests {
             control_subtree_order: None,
             mesh: PathMesh {
                 vertices: Vec::new(),
-                indices: Vec::new(),
-                bounds: RectF::zero(),
+                indices:  Vec::new(),
+                bounds:   RectF::zero(),
             },
             color: [1.0, 1.0, 1.0, 1.0],
             gradient: None,
@@ -144,13 +143,13 @@ mod tests {
         let topology = builder.build(&plan).unwrap();
 
         let constants = FrameConstants {
-            viewport_size: [800.0, 600.0],
-            physical_width: 800,
+            viewport_size:   [800.0, 600.0],
+            physical_width:  800,
             physical_height: 600,
-            logical_width: 800.0,
-            logical_height: 600.0,
-            scale_factor: 1.0,
-            clear_color: Color::BLACK,
+            logical_width:   800.0,
+            logical_height:  600.0,
+            scale_factor:    1.0,
+            clear_color:     Color::BLACK,
         };
 
         let compiled = RenderGraph::compile(&topology, constants, HashMap::new());
@@ -169,13 +168,13 @@ mod tests {
     #[test]
     fn frame_constants_abi_frozen() {
         let constants = FrameConstants {
-            viewport_size: [800.0, 600.0],
-            physical_width: 800,
+            viewport_size:   [800.0, 600.0],
+            physical_width:  800,
             physical_height: 600,
-            logical_width: 800.0,
-            logical_height: 600.0,
-            scale_factor: 1.0,
-            clear_color: Color::BLACK,
+            logical_width:   800.0,
+            logical_height:  600.0,
+            scale_factor:    1.0,
+            clear_color:     Color::BLACK,
         };
 
         // Exhaustive destructuring - compile fails if fields added/removed
@@ -204,8 +203,7 @@ mod tests {
             clear_color: Color::BLACK,
         };
 
-        let scissor =
-            constants.clip_rect_to_scissor(Some(&RectF::new(0.0, 0.0, logical_width, 100.0)));
+        let scissor = constants.clip_rect_to_scissor(Some(&RectF::new(0.0, 0.0, logical_width, 100.0)));
 
         assert_eq!(scissor.0, 0);
         assert_eq!(scissor.2, 1201);
@@ -286,22 +284,13 @@ mod tests {
     fn pass_execution_error_abi_frozen() {
         fn assert_shape(error: PassExecutionError) {
             match error {
-                PassExecutionError::MissingAttachment {
-                    pass: _,
-                    attachment: _,
-                } => {}
+                PassExecutionError::MissingAttachment { pass: _, attachment: _ } => {}
                 PassExecutionError::MissingBuffer { pass: _, buffer: _ } => {}
             }
         }
 
-        assert_shape(PassExecutionError::missing_attachment(
-            "main_pass",
-            AttachmentHandle(0),
-        ));
-        assert_shape(PassExecutionError::missing_buffer(
-            "main_pass",
-            BufferHandle(0),
-        ));
+        assert_shape(PassExecutionError::missing_attachment("main_pass", AttachmentHandle(0)));
+        assert_shape(PassExecutionError::missing_buffer("main_pass", BufferHandle(0)));
     }
 
     // ========================================================================
@@ -313,11 +302,7 @@ mod tests {
     fn render_graph_builder_size_bounded() {
         let size = std::mem::size_of::<RenderGraphBuilder>();
         // Contains: Vec + Vec + HashSet + 3 u32s
-        assert!(
-            size <= 256,
-            "RenderGraphBuilder size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 256, "RenderGraphBuilder size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Size assertion for RenderGraphTopology.
@@ -325,11 +310,7 @@ mod tests {
     fn render_graph_topology_size_bounded() {
         let size = std::mem::size_of::<RenderGraphTopology>();
         // Contains: Vec + Vec + Vec
-        assert!(
-            size <= 128,
-            "RenderGraphTopology size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 128, "RenderGraphTopology size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Size assertion for CompiledGraph.
@@ -337,11 +318,7 @@ mod tests {
     fn compiled_graph_size_bounded() {
         let size = std::mem::size_of::<CompiledGraph>();
         // Contains: RenderGraphTopology + BoundResources + FrameConstants
-        assert!(
-            size <= 256,
-            "CompiledGraph size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 256, "CompiledGraph size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Size assertion for FrameConstants.
@@ -349,11 +326,7 @@ mod tests {
     fn frame_constants_size_bounded() {
         let size = std::mem::size_of::<FrameConstants>();
         // Contains: [f32;2] + 2 u32s + 3 f32s + Color
-        assert!(
-            size <= 64,
-            "FrameConstants size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 64, "FrameConstants size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Size assertion for PassExecutionError.
@@ -361,33 +334,21 @@ mod tests {
     fn pass_execution_error_size_bounded() {
         let size = std::mem::size_of::<PassExecutionError>();
         // Contains: enum discriminant + pass label + one u32 handle.
-        assert!(
-            size <= 40,
-            "PassExecutionError size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 40, "PassExecutionError size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Size assertion for PassDrawScope.
     #[test]
     fn pass_draw_scope_size_bounded() {
         let size = std::mem::size_of::<PassDrawScope>();
-        assert!(
-            size <= 1,
-            "PassDrawScope size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 1, "PassDrawScope size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     /// Size assertion for TargetDrawContext.
     #[test]
     fn target_draw_context_size_bounded() {
         let size = std::mem::size_of::<TargetDrawContext>();
-        assert!(
-            size <= 16,
-            "TargetDrawContext size changed unexpectedly: {} bytes. ABI drift?",
-            size
-        );
+        assert!(size <= 16, "TargetDrawContext size changed unexpectedly: {} bytes. ABI drift?", size);
     }
 
     // ========================================================================
@@ -682,13 +643,13 @@ mod tests {
         let topology: RenderGraphTopology = graph_builder.build(&plan).unwrap();
 
         let constants = FrameConstants {
-            viewport_size: [800.0, 600.0],
-            physical_width: 800,
+            viewport_size:   [800.0, 600.0],
+            physical_width:  800,
             physical_height: 600,
-            logical_width: 800.0,
-            logical_height: 600.0,
-            scale_factor: 1.0,
-            clear_color: Color::BLACK,
+            logical_width:   800.0,
+            logical_height:  600.0,
+            scale_factor:    1.0,
+            clear_color:     Color::BLACK,
         };
 
         // RenderGraph::compile() takes:

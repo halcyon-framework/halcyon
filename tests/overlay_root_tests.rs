@@ -15,8 +15,10 @@
 // - S2.INV2: Identity stability (stable IDs, mounted_node updates)
 // ============================================================================
 
-use halcyon::core::overlay_root::{DismissPolicy, OverlayId, OverlayKind, OverlayRoot};
-use halcyon::core::widget_tree::NodeId;
+use halcyon::core::{
+    overlay_root::{DismissPolicy, OverlayId, OverlayKind, OverlayRoot},
+    widget_tree::NodeId,
+};
 
 /// S1.INV4: Push and pop follow LIFO semantics.
 #[test]
@@ -434,24 +436,12 @@ fn s3_shielding_check_is_readonly() {
     let _top_id = root.top_id();
 
     // Verify state unchanged after read-only check
-    assert_eq!(
-        root.len(),
-        len_before,
-        "S3.INV3: len must not change during shielding check"
-    );
-    assert_eq!(
-        root.top_id(),
-        top_id_before,
-        "S3.INV3: top must not change during shielding check"
-    );
+    assert_eq!(root.len(), len_before, "S3.INV3: len must not change during shielding check");
+    assert_eq!(root.top_id(), top_id_before, "S3.INV3: top must not change during shielding check");
 
     // Verify all entries still accessible in correct order
     let ids: Vec<OverlayId> = root.iter().map(|e| e.id).collect();
-    assert_eq!(
-        ids,
-        vec![id1, id2, id3],
-        "S3.INV3: order must not change during shielding check"
-    );
+    assert_eq!(ids, vec![id1, id2, id3], "S3.INV3: order must not change during shielding check");
 }
 
 /// S3.INV4: Scroll and pointer shielding use the same authority.
@@ -515,14 +505,8 @@ fn s4_routing_can_query_policy() {
 
     // After push, policy is queryable
     root.push_modal(None, DismissPolicy::popup_default());
-    let on_outside = root
-        .top()
-        .map(|e| e.dismiss_policy.on_outside_click)
-        .unwrap_or(false);
-    let on_escape = root
-        .top()
-        .map(|e| e.dismiss_policy.on_escape)
-        .unwrap_or(false);
+    let on_outside = root.top().map(|e| e.dismiss_policy.on_outside_click).unwrap_or(false);
+    let on_escape = root.top().map(|e| e.dismiss_policy.on_escape).unwrap_or(false);
     assert!(on_outside);
     assert!(on_escape);
 

@@ -1,22 +1,14 @@
 //! Checked compound Path fill geometry (SPEC-R-004 §13).
 
-use lyon_tessellation::math::point;
-use lyon_tessellation::{
-    BuffersBuilder, FillOptions, FillRule as LyonFillRule, FillTessellator, FillVertex,
-    VertexBuffers,
-};
+use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule as LyonFillRule, FillTessellator, FillVertex, VertexBuffers, math::point};
 
-use super::{
-    FillRule, Path, PathCommand, PathFillError, PathMesh, adaptive_flatten, compute_bounds,
-    finite_point,
-};
-use crate::core::math::RectF;
-use crate::renderer::mesh_cache::PixelSnapMode;
+use super::{FillRule, Path, PathCommand, PathFillError, PathMesh, adaptive_flatten, compute_bounds, finite_point};
+use crate::{core::math::RectF, renderer::mesh_cache::PixelSnapMode};
 
 /// Flattened source points with explicit MoveTo boundaries.
 pub(in crate::renderer) struct FillContours {
-    points: Vec<[f32; 2]>,
-    starts: Vec<usize>,
+    points:                         Vec<[f32; 2]>,
+    starts:                         Vec<usize>,
     pub(in crate::renderer) bounds: RectF,
 }
 
@@ -54,11 +46,7 @@ impl FillContours {
         if !bounds.width.is_finite() || !bounds.height.is_finite() {
             return Err(PathFillError::InvalidSource);
         }
-        Ok(Self {
-            points,
-            starts,
-            bounds,
-        })
+        Ok(Self { points, starts, bounds })
     }
 
     pub(in crate::renderer) fn validate_scale(dpr: f32) -> Result<(), PathFillError> {
@@ -68,21 +56,12 @@ impl FillContours {
         Ok(())
     }
 
-    pub(in crate::renderer) fn tessellate(
-        mut self,
-        rule: FillRule,
-        snap_mode: PixelSnapMode,
-        dpr: f32,
-    ) -> Result<PathMesh, PathFillError> {
+    pub(in crate::renderer) fn tessellate(mut self, rule: FillRule, snap_mode: PixelSnapMode, dpr: f32) -> Result<PathMesh, PathFillError> {
         self.project(snap_mode, dpr)?;
         self.tessellate_projected(rule)
     }
 
-    pub(in crate::renderer) fn project(
-        &mut self,
-        snap_mode: PixelSnapMode,
-        dpr: f32,
-    ) -> Result<(), PathFillError> {
+    pub(in crate::renderer) fn project(&mut self, snap_mode: PixelSnapMode, dpr: f32) -> Result<(), PathFillError> {
         Self::validate_scale(dpr)?;
         // INV-R004-ONE-COVERAGE: project the authored edges before the sweep.
         // The sweep's intersection vertices are left in their computed positions.
@@ -107,33 +86,18 @@ impl FillContours {
     }
 
     fn contours(&self) -> impl Iterator<Item = &[[f32; 2]]> {
-        let ends = self
-            .starts
-            .iter()
-            .copied()
-            .skip(1)
-            .chain([self.points.len()]);
-        self.starts
-            .iter()
-            .copied()
-            .zip(ends)
-            .map(|(start, end)| &self.points[start..end])
+        let ends = self.starts.iter().copied().skip(1).chain([self.points.len()]);
+        self.starts.iter().copied().zip(ends).map(|(start, end)| &self.points[start..end])
     }
 
     pub(in crate::renderer) fn edges(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
         self.contours().flat_map(|contour| {
             let points = contour.iter().copied();
-            points
-                .clone()
-                .zip(points.cycle().skip(1))
-                .filter(|(a, b)| a != b)
+            points.clone().zip(points.cycle().skip(1)).filter(|(a, b)| a != b)
         })
     }
 
-    pub(in crate::renderer) fn tessellate_projected(
-        &self,
-        rule: FillRule,
-    ) -> Result<PathMesh, PathFillError> {
+    pub(in crate::renderer) fn tessellate_projected(&self, rule: FillRule) -> Result<PathMesh, PathFillError> {
         let mut path = lyon_tessellation::path::Path::builder();
         for contour in self.contours() {
             if contour.len() < 3 {
@@ -173,9 +137,7 @@ impl FillContours {
 }
 
 fn checked_point(x: f32, y: f32) -> Result<[f32; 2], PathFillError> {
-    finite_point([x, y])
-        .then_some([x, y])
-        .ok_or(PathFillError::InvalidSource)
+    finite_point([x, y]).then_some([x, y]).ok_or(PathFillError::InvalidSource)
 }
 
 fn current_point(points: &[[f32; 2]]) -> Result<[f32; 2], PathFillError> {
@@ -184,10 +146,7 @@ fn current_point(points: &[[f32; 2]]) -> Result<[f32; 2], PathFillError> {
 
 fn validate_mesh(buffers: VertexBuffers<[f32; 2], u32>) -> Result<PathMesh, PathFillError> {
     let triangles = buffers.indices.chunks_exact(3);
-    if !triangles.remainder().is_empty()
-        || u32::try_from(buffers.indices.len()).is_err()
-        || !buffers.vertices.iter().copied().all(finite_point)
-    {
+    if !triangles.remainder().is_empty() || u32::try_from(buffers.indices.len()).is_err() || !buffers.vertices.iter().copied().all(finite_point) {
         return Err(PathFillError::InvalidMesh);
     }
 
@@ -197,8 +156,7 @@ fn validate_mesh(buffers: VertexBuffers<[f32; 2], u32>) -> Result<PathMesh, Path
     let mut remap = vec![u32::MAX; buffers.vertices.len()];
     for triangle in triangles {
         let mut corners = [triangle[0], triangle[1], triangle[2]];
-        let [Some(a), Some(b), Some(c)] = corners.map(|index| buffers.vertices.get(index as usize))
-        else {
+        let [Some(a), Some(b), Some(c)] = corners.map(|index| buffers.vertices.get(index as usize)) else {
             return Err(PathFillError::InvalidMesh);
         };
         let [ax, ay] = a.map(f64::from);
@@ -224,9 +182,5 @@ fn validate_mesh(buffers: VertexBuffers<[f32; 2], u32>) -> Result<PathMesh, Path
     if !bounds.width.is_finite() || !bounds.height.is_finite() {
         return Err(PathFillError::InvalidMesh);
     }
-    Ok(PathMesh {
-        vertices,
-        indices,
-        bounds,
-    })
+    Ok(PathMesh { vertices, indices, bounds })
 }

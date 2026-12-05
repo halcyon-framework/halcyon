@@ -18,15 +18,18 @@
 // INV-H1: Deterministic rendering.
 // INV-H2: Zero allocation steady state.
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
-use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle},
+        style::{BorderStyle, DecorationStack, DecorationState},
+        text_engine::compute_control_text_baseline_y,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 // ============================================================================
 // Widget (SPEC-HAL-211)
@@ -39,13 +42,13 @@ use crate::utils::id::WidgetInternalId;
 ///
 /// This widget never accepts input, never emits events, never owns timing.
 pub struct ProgressBar {
-    id: WidgetInternalId,
+    id:            WidgetInternalId,
     /// Progress value in 0.0..=1.0. Clamped on set (INV-B2: explicit, documented).
-    value: f32,
+    value:         f32,
     /// SPEC-HAL-208: Owned label text. Visual only (INV-D3).
-    label: Option<String>,
+    label:         Option<String>,
     /// Visual-only disabled state (INV-G1).
-    disabled: bool,
+    disabled:      bool,
     display_style: TrackDisplayStyle,
 }
 
@@ -53,10 +56,10 @@ impl ProgressBar {
     /// Create a new ProgressBar with value 0.0.
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            value: 0.0,
-            label: None,
-            disabled: false,
+            id:            WidgetInternalId::new(),
+            value:         0.0,
+            label:         None,
+            disabled:      false,
             display_style: TrackDisplayStyle::Track,
         }
     }
@@ -102,27 +105,10 @@ impl ProgressBar {
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
             let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine.draw(
-                &run,
-                text_x,
-                label_y,
-                text_color,
-                LAYER_CONTENT + 2,
-                cx.scene,
-            );
+            let text_color = if self.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            cx.text_engine.draw(&run, text_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
     }
 
@@ -142,14 +128,12 @@ impl ProgressBar {
         let track_bg = theme.colors.surfaces.content;
         let track_border = theme.colors.borders.default;
 
-        let stack = DecorationStack::background(track_bg, track_radius).with_border(
-            BorderStyle::new(geom.border_thickness, track_border, track_radius),
-        );
+        let stack = DecorationStack::background(track_bg, track_radius).with_border(BorderStyle::new(geom.border_thickness, track_border, track_radius));
 
         let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
+            focused:    false,
+            focus_t:    0.0,
+            hover_t:    0.0,
             draw_hover: false,
         };
         stack.paint(cx.scene, track_rect, deco_state, 2);
@@ -160,13 +144,8 @@ impl ProgressBar {
             let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
             if self.disabled {
                 let fill_color = theme.colors.borders.default;
-                cx.scene.push_rounded_rect(
-                    fill_rect,
-                    fill_color,
-                    RoundedCorners::uniform(track_radius),
-                    3,
-                    None,
-                );
+                cx.scene
+                    .push_rounded_rect(fill_rect, fill_color, RoundedCorners::uniform(track_radius), 3, None);
             } else {
                 cx.paint_linear_gradient(
                     fill_rect,
@@ -176,11 +155,11 @@ impl ProgressBar {
                     &[
                         crate::core::paint::ColorStop {
                             offset: 0.0,
-                            color: theme.colors.accents.primary,
+                            color:  theme.colors.accents.primary,
                         },
                         crate::core::paint::ColorStop {
                             offset: 1.0,
-                            color: theme.colors.accents.hover,
+                            color:  theme.colors.accents.hover,
                         },
                     ],
                     3,
@@ -201,20 +180,14 @@ impl ProgressBar {
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
         // Background (rect pipeline only!)
-        cx.scene
-            .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
-        cx.scene
-            .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
+        cx.scene.push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
+        cx.scene.push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
 
         // Fill
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, bar_y, fill_width, bar_height);
-            let fill_color = if self.disabled {
-                theme.colors.borders.default
-            } else {
-                theme.colors.accents.primary
-            };
+            let fill_color = if self.disabled { theme.colors.borders.default } else { theme.colors.accents.primary };
             cx.scene.push_rect(fill_rect, fill_color, 3, None);
         }
 
@@ -233,28 +206,15 @@ impl ProgressBar {
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
         // Background (path pipeline only!)
-        cx.scene
-            .push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
-        cx.scene.push_border_rounded_rect(
-            bar_rect,
-            theme.colors.borders.default,
-            1.0,
-            corners,
-            2,
-            None,
-        );
+        cx.scene.push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
+        cx.scene.push_border_rounded_rect(bar_rect, theme.colors.borders.default, 1.0, corners, 2, None);
 
         // Fill
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, bar_y, fill_width, bar_height);
-            let fill_color = if self.disabled {
-                theme.colors.borders.default
-            } else {
-                theme.colors.accents.primary
-            };
-            cx.scene
-                .push_rounded_rect(fill_rect, fill_color, corners, 3, None);
+            let fill_color = if self.disabled { theme.colors.borders.default } else { theme.colors.accents.primary };
+            cx.scene.push_rounded_rect(fill_rect, fill_color, corners, 3, None);
         }
 
         self.paint_label(cx, rect, track_length);
@@ -265,11 +225,7 @@ impl ProgressBar {
         let size = theme.geometry.track_bar.bar_height * 2.0;
 
         let track_color = theme.colors.surfaces.content;
-        let fill_color = if self.disabled {
-            theme.colors.borders.default
-        } else {
-            theme.colors.accents.primary
-        };
+        let fill_color = if self.disabled { theme.colors.borders.default } else { theme.colors.accents.primary };
 
         let gauge_rect = RectF::new(rect.x, rect.y, size, size);
         let empty_zones = [(0.0, 0.0, [0.0; 4]); 4];
@@ -316,12 +272,7 @@ impl WidgetDowncast for ProgressBar {
 }
 
 impl Widget for ProgressBar {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.progress_bar;
         if self.display_style == TrackDisplayStyle::Radial {
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
@@ -345,9 +296,7 @@ impl Widget for ProgressBar {
 
         let track_height = match self.display_style {
             TrackDisplayStyle::Track => geom.track_thickness,
-            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                cx.theme.geometry.track_bar.bar_height
-            }
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => cx.theme.geometry.track_bar.bar_height,
             TrackDisplayStyle::Radial => unreachable!(),
         };
         let track_width = geom.track_length;

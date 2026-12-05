@@ -7,17 +7,25 @@
 //! Left drag = pan, scroll = zoom, right drag = box zoom
 //! Double-click = reset to latest, Escape = exit
 
-use halcyon::plot::series::candle::{CandleSeries, RenderCandle, Vertex};
-use halcyon::plot::series::{PhysicalRect, Series};
-use halcyon::plot::transform::Transform;
-use halcyon::plot::view_state::ViewState;
-use halcyon::winit;
+use halcyon::{
+    plot::{
+        series::{
+            PhysicalRect, Series,
+            candle::{CandleSeries, RenderCandle, Vertex},
+        },
+        transform::Transform,
+        view_state::ViewState,
+    },
+    winit,
+};
 use std::sync::Arc;
-use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::{Window, WindowAttributes, WindowId},
+};
 
 fn main() {
     println!("=== SPEC-HAL-296: Plot Demo (Direct Surface) ===");
@@ -53,10 +61,7 @@ fn generate_candles(count: usize, base_price: f64) -> Vec<RenderCandle> {
 
         let (high, low) = if rand2 > 0.4 {
             let body_size = (body_top - body_bottom).abs().max(price * 0.0001);
-            (
-                body_top + body_size * rand3 * 3.0,
-                body_bottom - body_size * rand4 * 3.0,
-            )
+            (body_top + body_size * rand3 * 3.0, body_bottom - body_size * rand4 * 3.0)
         } else {
             (body_top, body_bottom)
         };
@@ -103,32 +108,32 @@ fn ensure_buffer_capacity<T: bytemuck::Pod>(
 
 struct App {
     // Window + GPU
-    window: Option<Arc<Window>>,
+    window:  Option<Arc<Window>>,
     surface: Option<wgpu::Surface<'static>>,
-    device: Option<wgpu::Device>,
-    queue: Option<wgpu::Queue>,
-    config: Option<wgpu::SurfaceConfiguration>,
-    size: PhysicalSize<u32>,
+    device:  Option<wgpu::Device>,
+    queue:   Option<wgpu::Queue>,
+    config:  Option<wgpu::SurfaceConfiguration>,
+    size:    PhysicalSize<u32>,
 
     // Data
-    series: CandleSeries,
-    view_state: ViewState,
+    series:             CandleSeries,
+    view_state:         ViewState,
     initial_view_state: ViewState,
-    data_x_min: f64,
-    data_x_max: f64,
+    data_x_min:         f64,
+    data_x_max:         f64,
 
     // Overlay buffers
-    crosshair_buffer: Option<wgpu::Buffer>,
+    crosshair_buffer:   Option<wgpu::Buffer>,
     crosshair_capacity: usize,
-    box_buffer: Option<wgpu::Buffer>,
-    box_capacity: usize,
+    box_buffer:         Option<wgpu::Buffer>,
+    box_capacity:       usize,
 
     // Interaction
-    mouse_pos: Option<(f32, f32)>,
-    is_dragging: bool,
-    prev_mouse_pos: Option<(f32, f32)>,
+    mouse_pos:       Option<(f32, f32)>,
+    is_dragging:     bool,
+    prev_mouse_pos:  Option<(f32, f32)>,
     box_zoom_active: bool,
-    box_zoom_start: Option<(f32, f32)>,
+    box_zoom_start:  Option<(f32, f32)>,
     last_click_time: Option<std::time::Instant>,
 }
 
@@ -197,10 +202,7 @@ impl App {
     }
 
     fn auto_scale_y(&mut self) {
-        if let Some((lo, hi)) = self
-            .series
-            .visible_y_range(self.view_state.x_min, self.view_state.x_max)
-        {
+        if let Some((lo, hi)) = self.series.visible_y_range(self.view_state.x_min, self.view_state.x_max) {
             self.view_state.fit_y_to_range(lo, hi, 0.05);
         }
     }
@@ -208,9 +210,7 @@ impl App {
     fn resize(&mut self, new_size: PhysicalSize<u32>) {
         if new_size.width > 0 && new_size.height > 0 {
             self.size = new_size;
-            if let (Some(surface), Some(device), Some(config)) =
-                (&self.surface, &self.device, &mut self.config)
-            {
+            if let (Some(surface), Some(device), Some(config)) = (&self.surface, &self.device, &mut self.config) {
                 config.width = new_size.width;
                 config.height = new_size.height;
                 surface.configure(device, config);
@@ -229,9 +229,9 @@ impl App {
         // Transform + prepare
         let transform = Transform::from_view_state(&self.view_state, w, h);
         let viewport = PhysicalRect {
-            x: 0,
-            y: 0,
-            width: self.size.width,
+            x:      0,
+            y:      0,
+            width:  self.size.width,
             height: self.size.height,
         };
         self.series.prepare(device, queue, &transform, viewport);
@@ -304,14 +304,7 @@ impl App {
                 let top = start.1.min(end.1);
                 let bottom = start.1.max(end.1);
 
-                fn hrect(
-                    verts: &mut Vec<Vertex>,
-                    x1: f32,
-                    x2: f32,
-                    y: f32,
-                    lw: f32,
-                    color: [f32; 4],
-                ) {
+                fn hrect(verts: &mut Vec<Vertex>, x1: f32, x2: f32, y: f32, lw: f32, color: [f32; 4]) {
                     verts.push(Vertex {
                         position: [x1, y - lw * 0.5],
                         color,
@@ -337,14 +330,7 @@ impl App {
                         color,
                     });
                 }
-                fn vrect(
-                    verts: &mut Vec<Vertex>,
-                    x: f32,
-                    y1: f32,
-                    y2: f32,
-                    lw: f32,
-                    color: [f32; 4],
-                ) {
+                fn vrect(verts: &mut Vec<Vertex>, x: f32, y1: f32, y2: f32, lw: f32, color: [f32; 4]) {
                     verts.push(Vertex {
                         position: [x - lw * 0.5, y1],
                         color,
@@ -394,11 +380,7 @@ impl App {
                 "Crosshair Buffer",
                 wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             );
-            queue.write_buffer(
-                self.crosshair_buffer.as_ref().unwrap(),
-                0,
-                bytemuck::cast_slice(verts),
-            );
+            queue.write_buffer(self.crosshair_buffer.as_ref().unwrap(), 0, bytemuck::cast_slice(verts));
         }
         if let Some(ref verts) = box_verts {
             ensure_buffer_capacity::<Vertex>(
@@ -409,11 +391,7 @@ impl App {
                 "Box Select Buffer",
                 wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             );
-            queue.write_buffer(
-                self.box_buffer.as_ref().unwrap(),
-                0,
-                bytemuck::cast_slice(verts),
-            );
+            queue.write_buffer(self.box_buffer.as_ref().unwrap(), 0, bytemuck::cast_slice(verts));
         }
 
         // Update series uniforms
@@ -432,22 +410,18 @@ impl App {
             }
         };
 
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Render Encoder"),
-        });
+        let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Render Encoder") });
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    depth_slice: None,
-                    view: &view,
+                label:                    Some("Render Pass"),
+                color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice:    None,
+                    view:           &view,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                    ops:            wgpu::Operations {
+                        load:  wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.0,
                             g: 0.0,
                             b: 0.0,
@@ -457,9 +431,9 @@ impl App {
                     },
                 })],
                 depth_stencil_attachment: None,
-                multiview_mask: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
+                multiview_mask:           None,
+                occlusion_query_set:      None,
+                timestamp_writes:         None,
             });
 
             // Draw candles (wicks first, then bodies — handled internally)
@@ -467,11 +441,9 @@ impl App {
 
             // Draw crosshair
             if let Some(ref verts) = crosshair_verts {
-                if let (Some(pipeline), Some(bind_group), Some(buf)) = (
-                    self.series.overlay_pipeline(),
-                    self.series.uniform_bind_group(),
-                    &self.crosshair_buffer,
-                ) {
+                if let (Some(pipeline), Some(bind_group), Some(buf)) =
+                    (self.series.overlay_pipeline(), self.series.uniform_bind_group(), &self.crosshair_buffer)
+                {
                     let data_len = (verts.len() * std::mem::size_of::<Vertex>()) as u64;
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
@@ -482,11 +454,7 @@ impl App {
 
             // Draw box selection
             if let Some(ref verts) = box_verts {
-                if let (Some(pipeline), Some(bind_group), Some(buf)) = (
-                    self.series.overlay_pipeline(),
-                    self.series.uniform_bind_group(),
-                    &self.box_buffer,
-                ) {
+                if let (Some(pipeline), Some(bind_group), Some(buf)) = (self.series.overlay_pipeline(), self.series.uniform_bind_group(), &self.box_buffer) {
                     let data_len = (verts.len() * std::mem::size_of::<Vertex>()) as u64;
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
@@ -531,23 +499,23 @@ impl ApplicationHandler for App {
         let surface = instance.create_surface(window.clone()).unwrap();
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            apply_limit_buckets: false,
+            power_preference:       wgpu::PowerPreference::HighPerformance,
+            compatible_surface:     Some(&surface),
+            apply_limit_buckets:    false,
             force_fallback_adapter: false,
         }))
         .unwrap();
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits {
+            label:                 Some("Device"),
+            required_features:     wgpu::Features::empty(),
+            required_limits:       wgpu::Limits {
                 max_buffer_size: 4_294_967_296, // 4 GB
                 ..wgpu::Limits::default()
             },
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            memory_hints: Default::default(),
-            trace: Default::default(),
+            memory_hints:          Default::default(),
+            trace:                 Default::default(),
         }))
         .unwrap();
 
@@ -561,14 +529,14 @@ impl ApplicationHandler for App {
             .unwrap_or(surface_caps.formats[0]);
 
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: surface_format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: size.width,
-            height: size.height,
-            present_mode: wgpu::PresentMode::AutoVsync,
-            alpha_mode: surface_caps.alpha_modes[0],
-            view_formats: vec![],
+            usage:                         wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format:                        surface_format,
+            color_space:                   wgpu::SurfaceColorSpace::Auto,
+            width:                         size.width,
+            height:                        size.height,
+            present_mode:                  wgpu::PresentMode::AutoVsync,
+            alpha_mode:                    surface_caps.alpha_modes[0],
+            view_formats:                  vec![],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
@@ -587,9 +555,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.physical_key
-                    == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
-                {
+                if event.physical_key == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape) {
                     event_loop.exit();
                 }
             }
@@ -629,10 +595,7 @@ impl ApplicationHandler for App {
                     match state {
                         ElementState::Pressed => {
                             let now = std::time::Instant::now();
-                            let is_double = self
-                                .last_click_time
-                                .map(|t| now.duration_since(t).as_millis() < 300)
-                                .unwrap_or(false);
+                            let is_double = self.last_click_time.map(|t| now.duration_since(t).as_millis() < 300).unwrap_or(false);
 
                             if is_double {
                                 // Reset to latest candles
@@ -661,15 +624,13 @@ impl ApplicationHandler for App {
                             self.box_zoom_start = self.mouse_pos;
                         }
                         ElementState::Released => {
-                            if let (Some(start), Some(end)) = (self.box_zoom_start, self.mouse_pos)
-                            {
+                            if let (Some(start), Some(end)) = (self.box_zoom_start, self.mouse_pos) {
                                 let bw = (end.0 - start.0).abs();
                                 let bh = (end.1 - start.1).abs();
                                 if bw >= 10.0 && bh >= 10.0 {
                                     let w = self.size.width as f32;
                                     let h = self.size.height as f32;
-                                    let transform =
-                                        Transform::from_view_state(&self.view_state, w, h);
+                                    let transform = Transform::from_view_state(&self.view_state, w, h);
                                     let x1 = transform.px_to_x(start.0.min(end.0));
                                     let x2 = transform.px_to_x(start.0.max(end.0));
                                     let y_top = transform.px_to_y(start.1.min(end.1));

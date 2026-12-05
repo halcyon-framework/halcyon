@@ -14,10 +14,14 @@
 // - Hooks do NOT resolve anchor
 // - Hooks do NOT clear anchor
 
-use halcyon::core::math::{Point, Size};
-use halcyon::core::scroll_state::{AnchorResolver, ScrollAnchor};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{
+        math::{Point, Size},
+        scroll_state::{AnchorResolver, ScrollAnchor},
+        widget_tree::NodeId,
+    },
+    widgets::scroll_area::ScrollArea,
+};
 use std::cell::Cell;
 
 // =============================================================================
@@ -25,7 +29,7 @@ use std::cell::Cell;
 // =============================================================================
 
 struct TestResolver {
-    position: Point,
+    position:   Point,
     call_count: Cell<usize>,
 }
 
@@ -68,17 +72,11 @@ fn on_items_inserted_marks_dirty_with_anchor() {
     scroll_area.set_anchor_at_viewport_y(42, 50.0);
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "Anchor must be clean after resolution"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "Anchor must be clean after resolution");
 
     // on_items_inserted marks dirty
     scroll_area.on_items_inserted();
-    assert!(
-        scroll_area.is_anchor_dirty(),
-        "on_items_inserted must mark anchor dirty"
-    );
+    assert!(scroll_area.is_anchor_dirty(), "on_items_inserted must mark anchor dirty");
     assert!(scroll_area.has_anchor(), "Anchor must still exist");
 }
 
@@ -101,10 +99,7 @@ fn on_items_removed_marks_dirty_with_anchor() {
 
     // on_items_removed marks dirty
     scroll_area.on_items_removed();
-    assert!(
-        scroll_area.is_anchor_dirty(),
-        "on_items_removed must mark anchor dirty"
-    );
+    assert!(scroll_area.is_anchor_dirty(), "on_items_removed must mark anchor dirty");
     assert!(scroll_area.has_anchor(), "Anchor must still exist");
 }
 
@@ -127,10 +122,7 @@ fn on_items_resized_marks_dirty_with_anchor() {
 
     // on_items_resized marks dirty
     scroll_area.on_items_resized();
-    assert!(
-        scroll_area.is_anchor_dirty(),
-        "on_items_resized must mark anchor dirty"
-    );
+    assert!(scroll_area.is_anchor_dirty(), "on_items_resized must mark anchor dirty");
     assert!(scroll_area.has_anchor(), "Anchor must still exist");
 }
 
@@ -150,10 +142,7 @@ fn on_items_inserted_noop_without_anchor() {
 
     scroll_area.on_items_inserted();
 
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "No anchor: dirty flag must remain false"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "No anchor: dirty flag must remain false");
     assert!(!scroll_area.has_anchor());
 }
 
@@ -173,10 +162,7 @@ fn on_items_removed_noop_without_anchor() {
 
     scroll_area.on_items_removed();
 
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "No anchor: dirty flag must remain false"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "No anchor: dirty flag must remain false");
     assert!(!scroll_area.has_anchor());
 }
 
@@ -196,10 +182,7 @@ fn on_items_resized_noop_without_anchor() {
 
     scroll_area.on_items_resized();
 
-    assert!(
-        !scroll_area.is_anchor_dirty(),
-        "No anchor: dirty flag must remain false"
-    );
+    assert!(!scroll_area.is_anchor_dirty(), "No anchor: dirty flag must remain false");
     assert!(!scroll_area.has_anchor());
 }
 
@@ -230,11 +213,7 @@ fn hooks_do_not_resolve_anchor() {
     assert_eq!(resolver.call_count(), 0, "Hooks must NOT call resolver");
 
     // Offset unchanged (no resolution happened)
-    assert_eq!(
-        scroll_area.logical_offset(),
-        offset_before,
-        "Offset must be unchanged"
-    );
+    assert_eq!(scroll_area.logical_offset(), offset_before, "Offset must be unchanged");
 
     // Anchor still exists and still dirty
     assert!(scroll_area.has_anchor());
@@ -261,28 +240,19 @@ fn hooks_do_not_clear_anchor() {
 
     // Call all three hooks - none should clear anchor
     scroll_area.on_items_inserted();
-    assert!(
-        scroll_area.has_anchor(),
-        "on_items_inserted must NOT clear anchor"
-    );
+    assert!(scroll_area.has_anchor(), "on_items_inserted must NOT clear anchor");
 
     // Reset to clean for next test
     scroll_area.resolve_anchor_if_needed(&resolver);
 
     scroll_area.on_items_removed();
-    assert!(
-        scroll_area.has_anchor(),
-        "on_items_removed must NOT clear anchor"
-    );
+    assert!(scroll_area.has_anchor(), "on_items_removed must NOT clear anchor");
 
     // Reset to clean for next test
     scroll_area.resolve_anchor_if_needed(&resolver);
 
     scroll_area.on_items_resized();
-    assert!(
-        scroll_area.has_anchor(),
-        "on_items_resized must NOT clear anchor"
-    );
+    assert!(scroll_area.has_anchor(), "on_items_resized must NOT clear anchor");
 }
 
 // =============================================================================
@@ -312,11 +282,7 @@ fn multiple_hook_calls_idempotent() {
     // Still only need one resolution
     assert!(scroll_area.is_anchor_dirty());
     scroll_area.resolve_anchor_if_needed(&resolver);
-    assert_eq!(
-        resolver.call_count(),
-        2,
-        "Multiple dirty marks → one resolution"
-    );
+    assert_eq!(resolver.call_count(), 2, "Multiple dirty marks → one resolution");
     assert!(!scroll_area.is_anchor_dirty());
 }
 

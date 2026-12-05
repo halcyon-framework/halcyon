@@ -22,8 +22,8 @@ use crate::engines::hierarchical::SharedHts;
 /// it, so the old import path remains valid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowGeometry {
-    pub id: u64,
-    pub y: f32,
+    pub id:     u64,
+    pub y:      f32,
     pub height: f32,
 }
 

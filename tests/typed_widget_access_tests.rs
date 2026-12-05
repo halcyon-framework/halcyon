@@ -1,21 +1,21 @@
 //! External HAL-407 consumer qualification; no private access or caller downcasts.
 
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::RectF;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree};
-use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::{button::Button, flex::Flex, label::Label};
-use std::any::Any;
-use std::cell::Cell;
-use std::collections::HashSet;
-use std::hash::Hash;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::RectF,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
+    },
+    utils::id::WidgetInternalId,
+    widgets::{button::Button, flex::Flex, label::Label},
+};
+use std::{any::Any, cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
 // Deliberately not Clone/Eq/Hash/Send/Sync: the handle must not inherit bounds.
 struct ExternalWidget {
-    id: WidgetInternalId,
-    value: String,
+    id:      WidgetInternalId,
+    value:   String,
     dropped: Rc<Cell<usize>>,
 }
 impl Drop for ExternalWidget {
@@ -49,8 +49,8 @@ fn hal407_external_widget_and_label_use_checked_public_access() {
     let node = tree.add_child(
         root,
         Box::new(ExternalWidget {
-            id: WidgetInternalId::new(),
-            value: "before".into(),
+            id:      WidgetInternalId::new(),
+            value:   "before".into(),
             dropped: dropped.clone(),
         }),
         None,
@@ -69,38 +69,14 @@ fn hal407_external_widget_and_label_use_checked_public_access() {
         widget.set_text("after");
     })
     .unwrap();
-    assert_eq!(
-        tree.read_widget(&custom, |widget| widget.value.clone())
-            .unwrap(),
-        "after"
-    );
-    assert_eq!(
-        tree.read_widget(&label, |widget| widget.text.clone())
-            .unwrap(),
-        "after"
-    );
-    assert!(matches!(
-        tree.widget_handle::<Button>(label_node),
-        Err(WidgetAccessError::TypeMismatch { .. })
-    ));
-    assert!(matches!(
-        tree.typed_widget_handle::<Button>(&label.erase()),
-        Err(WidgetAccessError::TypeMismatch { .. })
-    ));
-    assert_eq!(
-        tree.widget_handle::<Label>(NodeId(usize::MAX)),
-        Err(WidgetAccessError::NodeMissing)
-    );
-    assert_eq!(
-        tree.any_widget_handle(NodeId(usize::MAX)),
-        Err(WidgetAccessError::NodeMissing)
-    );
+    assert_eq!(tree.read_widget(&custom, |widget| widget.value.clone()).unwrap(), "after");
+    assert_eq!(tree.read_widget(&label, |widget| widget.text.clone()).unwrap(), "after");
+    assert!(matches!(tree.widget_handle::<Button>(label_node), Err(WidgetAccessError::TypeMismatch { .. })));
+    assert!(matches!(tree.typed_widget_handle::<Button>(&label.erase()), Err(WidgetAccessError::TypeMismatch { .. })));
+    assert_eq!(tree.widget_handle::<Label>(NodeId(usize::MAX)), Err(WidgetAccessError::NodeMissing));
+    assert_eq!(tree.any_widget_handle(NodeId(usize::MAX)), Err(WidgetAccessError::NodeMissing));
     drop(tree);
-    assert_eq!(
-        dropped.get(),
-        1,
-        "retained identity does not retain widget resources"
-    );
+    assert_eq!(dropped.get(), 1, "retained identity does not retain widget resources");
     drop(custom);
     assert_eq!(dropped.get(), 1);
 }
@@ -122,24 +98,12 @@ fn hal407_metadata_bounds_erasure_hashing_and_thread_transport_are_independent_o
     let mut other = WidgetTree::new();
     let other_node = other.create_root(Box::new(Label::new("other")), None, 0);
     assert_eq!(node, other_node);
-    assert_eq!(
-        tree.widget_id_for_node(node),
-        other.widget_id_for_node(other_node)
-    );
+    assert_eq!(tree.widget_id_for_node(node), other.widget_id_for_node(other_node));
     assert!(set.insert(other.widget_handle::<Label>(other_node).unwrap()));
-    assert_eq!(
-        other.resolve_widget(&label),
-        Err(WidgetAccessError::WrongTree)
-    );
+    assert_eq!(other.resolve_widget(&label), Err(WidgetAccessError::WrongTree));
     let calls = Cell::new(0);
-    assert_eq!(
-        other.read_widget(&label, |_| calls.set(1)),
-        Err(WidgetAccessError::WrongTree)
-    );
-    assert_eq!(
-        other.update_widget(&label, |_, _| calls.set(1)),
-        Err(WidgetAccessError::WrongTree)
-    );
+    assert_eq!(other.read_widget(&label, |_| calls.set(1)), Err(WidgetAccessError::WrongTree));
+    assert_eq!(other.update_widget(&label, |_, _| calls.set(1)), Err(WidgetAccessError::WrongTree));
     assert_eq!(calls.get(), 0);
 }
 
@@ -155,45 +119,25 @@ fn hal407_true_same_type_replacement_and_reused_slot_never_revive_old_handles() 
     let current = tree.widget_handle::<Label>(node).unwrap();
     assert_ne!(old, current);
     let calls = Cell::new(0);
-    assert_eq!(
-        tree.read_widget(&old, |_| calls.set(1)),
-        Err(WidgetAccessError::RetiredMount)
-    );
-    assert_eq!(
-        tree.update_widget(&old, |_, _| calls.set(1)),
-        Err(WidgetAccessError::RetiredMount)
-    );
-    assert_eq!(
-        tree.typed_widget_handle::<Label>(&old.erase()),
-        Err(WidgetAccessError::RetiredMount)
-    );
+    assert_eq!(tree.read_widget(&old, |_| calls.set(1)), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.update_widget(&old, |_, _| calls.set(1)), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.typed_widget_handle::<Label>(&old.erase()), Err(WidgetAccessError::RetiredMount));
     tree.remove_node(node);
-    assert_eq!(
-        tree.any_widget_handle(node),
-        Err(WidgetAccessError::NodeMissing)
-    );
+    assert_eq!(tree.any_widget_handle(node), Err(WidgetAccessError::NodeMissing));
     let reused = tree.add_child(root, Box::new(Label::new("successor")), None, 0);
     assert_eq!(reused, node);
+    assert_eq!(tree.resolve_widget(&current), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&old), Err(WidgetAccessError::RetiredMount));
     assert_eq!(
-        tree.resolve_widget(&current),
-        Err(WidgetAccessError::RetiredMount)
-    );
-    assert_eq!(
-        tree.resolve_widget(&old),
-        Err(WidgetAccessError::RetiredMount)
-    );
-    assert_eq!(
-        tree.read_widget(&tree.widget_handle::<Label>(reused).unwrap(), |widget| {
-            widget.text.clone()
-        })
-        .unwrap(),
+        tree.read_widget(&tree.widget_handle::<Label>(reused).unwrap(), |widget| { widget.text.clone() })
+            .unwrap(),
         "successor"
     );
     assert_eq!(calls.get(), 0);
 }
 
 struct Inspector {
-    root: WidgetHandle<Flex>,
+    root:  WidgetHandle<Flex>,
     value: WidgetHandle<Label>,
 }
 impl Inspector {
@@ -201,7 +145,7 @@ impl Inspector {
         let root = tree.add_child(parent, Box::new(Flex::column()), None, 0);
         let value = tree.add_child(root, Box::new(Label::new(caption)), None, 0);
         Self {
-            root: tree.widget_handle(root).unwrap(),
+            root:  tree.widget_handle(root).unwrap(),
             value: tree.widget_handle(value).unwrap(),
         }
     }
@@ -225,23 +169,13 @@ fn hal407_nested_independent_inspectors_reject_delayed_results_after_recreation(
     let nested = Inspector::mount(&mut tree, nested_parent, "nested A");
     left.project(&mut tree, "A2").unwrap();
     nested.project(&mut tree, "nested A2").unwrap();
-    assert_eq!(
-        tree.read_widget(&right.value, |label| label.text.clone())
-            .unwrap(),
-        "B"
-    );
+    assert_eq!(tree.read_widget(&right.value, |label| label.text.clone()).unwrap(), "B");
     let delayed_target = left.value.clone();
     let old_root = tree.resolve_widget(&left.root).unwrap();
     tree.remove_node(old_root);
     let reopened = Inspector::mount(&mut tree, root, "new A");
-    assert_eq!(
-        left.project(&mut tree, "late old A"),
-        Err(WidgetAccessError::RetiredMount)
-    );
-    assert_eq!(
-        nested.project(&mut tree, "late nested A"),
-        Err(WidgetAccessError::RetiredMount)
-    );
+    assert_eq!(left.project(&mut tree, "late old A"), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(nested.project(&mut tree, "late nested A"), Err(WidgetAccessError::RetiredMount));
     assert_eq!(
         tree.update_widget(&delayed_target, |label, effects| {
             effects.invalidate_layout();
@@ -250,16 +184,8 @@ fn hal407_nested_independent_inspectors_reject_delayed_results_after_recreation(
         Err(WidgetAccessError::RetiredMount)
     );
     reopened.project(&mut tree, "new A2").unwrap();
-    assert_eq!(
-        tree.read_widget(&reopened.value, |label| label.text.clone())
-            .unwrap(),
-        "new A2"
-    );
-    assert_eq!(
-        tree.read_widget(&right.value, |label| label.text.clone())
-            .unwrap(),
-        "B"
-    );
+    assert_eq!(tree.read_widget(&reopened.value, |label| label.text.clone()).unwrap(), "new A2");
+    assert_eq!(tree.read_widget(&right.value, |label| label.text.clone()).unwrap(), "B");
 }
 
 #[test]
@@ -272,8 +198,8 @@ fn hal407_repeated_retirement_drops_real_widgets_while_handle_metadata_survives(
         let node = tree.add_child(
             root,
             Box::new(ExternalWidget {
-                id: WidgetInternalId::new(),
-                value: i.to_string(),
+                id:      WidgetInternalId::new(),
+                value:   i.to_string(),
                 dropped: dropped.clone(),
             }),
             None,
@@ -283,15 +209,9 @@ fn hal407_repeated_retirement_drops_real_widgets_while_handle_metadata_survives(
         tree.remove_node(node);
         assert_eq!(tree.node_count(), 1);
         assert_eq!(dropped.get(), i + 1);
-        assert_eq!(
-            tree.resolve_widget(old.last().unwrap()),
-            Err(WidgetAccessError::RetiredMount)
-        );
+        assert_eq!(tree.resolve_widget(old.last().unwrap()), Err(WidgetAccessError::RetiredMount));
     }
-    assert!(
-        old.iter()
-            .all(|handle| tree.resolve_widget(handle) == Err(WidgetAccessError::RetiredMount))
-    );
+    assert!(old.iter().all(|handle| tree.resolve_widget(handle) == Err(WidgetAccessError::RetiredMount)));
     drop(tree);
     assert_eq!(dropped.get(), 64);
 }

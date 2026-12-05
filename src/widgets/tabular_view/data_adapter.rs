@@ -47,9 +47,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-use super::column::ColumnId;
-use super::intents::SortDirection;
-use super::row::RowId;
+use super::{column::ColumnId, intents::SortDirection, row::RowId};
 
 // =============================================================================
 // SPEC-HAL-188 Contract Types (Re-exported for adapter consumers)
@@ -175,8 +173,8 @@ pub enum SortKey {
 /// One ordered term in a provider sort specification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SortTerm {
-    pub key: SortKey,
-    pub direction: SortDirection,
+    pub key:        SortKey,
+    pub direction:  SortDirection,
     #[serde(default)]
     pub parameters: serde_json::Value,
 }
@@ -195,15 +193,12 @@ impl SortTerm {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SortSpec {
     pub baseline: BaselineOrderId,
-    pub terms: Vec<SortTerm>,
+    pub terms:    Vec<SortTerm>,
 }
 
 impl SortSpec {
     pub fn baseline(baseline: BaselineOrderId) -> Self {
-        Self {
-            baseline,
-            terms: Vec::new(),
-        }
+        Self { baseline, terms: Vec::new() }
     }
 }
 
@@ -221,8 +216,8 @@ pub struct OrderRevision(pub u64);
 /// Provider-confirmed applied sorting testimony.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppliedSortSnapshot {
-    pub spec: SortSpec,
-    pub exactness: SortExactness,
+    pub spec:           SortSpec,
+    pub exactness:      SortExactness,
     pub order_revision: OrderRevision,
 }
 
@@ -236,9 +231,9 @@ pub enum SortOperation {
     CycleReplace(SortKey),
     CycleAdditive(SortKey),
     SetDirection {
-        key: SortKey,
+        key:       SortKey,
         direction: SortDirection,
-        additive: bool,
+        additive:  bool,
     },
     RemoveTerm(SortKey),
     ClearToBaseline(BaselineOrderId),
@@ -250,7 +245,7 @@ pub enum SortOperation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SortRequest {
     pub request_id: SortRequestId,
-    pub operation: SortOperation,
+    pub operation:  SortOperation,
 }
 
 /// Provider outcome for a semantic sort request.
@@ -258,19 +253,19 @@ pub struct SortRequest {
 pub enum SortRequestOutcome {
     Applied {
         request_id: SortRequestId,
-        snapshot: AppliedSortSnapshot,
+        snapshot:   AppliedSortSnapshot,
     },
     Pending {
-        request_id: SortRequestId,
+        request_id:       SortRequestId,
         current_snapshot: Option<AppliedSortSnapshot>,
     },
     Rejected {
-        request_id: SortRequestId,
-        reason: String,
+        request_id:       SortRequestId,
+        reason:           String,
         current_snapshot: Option<AppliedSortSnapshot>,
     },
     Unsupported {
-        request_id: SortRequestId,
+        request_id:       SortRequestId,
         current_snapshot: Option<AppliedSortSnapshot>,
     },
 }
@@ -278,10 +273,9 @@ pub enum SortRequestOutcome {
 impl SortRequestOutcome {
     pub fn request_id(&self) -> SortRequestId {
         match self {
-            Self::Applied { request_id, .. }
-            | Self::Pending { request_id, .. }
-            | Self::Rejected { request_id, .. }
-            | Self::Unsupported { request_id, .. } => *request_id,
+            Self::Applied { request_id, .. } | Self::Pending { request_id, .. } | Self::Rejected { request_id, .. } | Self::Unsupported { request_id, .. } => {
+                *request_id
+            }
         }
     }
 }
@@ -295,7 +289,7 @@ pub enum SortCapability {
     },
     Allowed {
         directions: Vec<SortDirection>,
-        exactness: SortExactness,
+        exactness:  SortExactness,
     },
 }
 
@@ -303,7 +297,7 @@ impl SortCapability {
     pub fn exact() -> Self {
         Self::Allowed {
             directions: vec![SortDirection::Ascending, SortDirection::Descending],
-            exactness: SortExactness::Exact,
+            exactness:  SortExactness::Exact,
         }
     }
 
@@ -320,16 +314,16 @@ impl SortCapability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrderWindowRequest {
     pub revision: OrderRevision,
-    pub start: usize,
-    pub length: usize,
+    pub start:    usize,
+    pub length:   usize,
 }
 
 /// Bounded RowId projection returned by the provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderWindow {
     pub revision: OrderRevision,
-    pub start: usize,
-    pub row_ids: Vec<RowId>,
+    pub start:    usize,
+    pub row_ids:  Vec<RowId>,
 }
 
 impl OrderWindow {
@@ -338,9 +332,7 @@ impl OrderWindow {
     }
 
     pub fn row_at(&self, ordinal: usize) -> Option<RowId> {
-        ordinal
-            .checked_sub(self.start)
-            .and_then(|offset| self.row_ids.get(offset).copied())
+        ordinal.checked_sub(self.start).and_then(|offset| self.row_ids.get(offset).copied())
     }
 }
 
@@ -350,15 +342,15 @@ impl OrderWindow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellCapabilities {
     /// Cell may be rendered at all.
-    pub visible: bool,
+    pub visible:     bool,
     /// Cell value may be read.
-    pub readable: bool,
+    pub readable:    bool,
     /// Cell may enter edit mode.
-    pub editable: bool,
+    pub editable:    bool,
     /// Cell edit may be committed now.
     pub committable: bool,
     /// Cell is visible but content is masked.
-    pub redacted: bool,
+    pub redacted:    bool,
 }
 
 impl Default for CellCapabilities {
@@ -366,11 +358,11 @@ impl Default for CellCapabilities {
     /// visible: true, readable: true, editable: false, committable: false, redacted: false
     fn default() -> Self {
         Self {
-            visible: true,
-            readable: true,
-            editable: false,
+            visible:     true,
+            readable:    true,
+            editable:    false,
             committable: false,
-            redacted: false,
+            redacted:    false,
         }
     }
 }
@@ -389,20 +381,29 @@ pub enum CellValue {
 /// Display-only base-row treatment. Selection and hover retain their own policy.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ListViewRowPresentation {
-    Subdued { strength: f32 },
-    Tint { severity: crate::engines::cell_source::Severity, strength: f32 },
+    Subdued {
+        strength: f32,
+    },
+    Tint {
+        severity: crate::engines::cell_source::Severity,
+        strength: f32,
+    },
 }
 
 impl ListViewRowPresentation {
     fn valid(self) -> bool {
-        let strength = match self { Self::Subdued { strength } | Self::Tint { strength, .. } => strength };
+        let strength = match self {
+            Self::Subdued { strength } | Self::Tint { strength, .. } => strength,
+        };
         strength.is_finite() && (0.0..=1.0).contains(&strength)
     }
 }
 
 pub(crate) fn date_time_cell_text(value: crate::model::date_time::DateTimeSelection) -> String {
     use crate::model::date_time::DateTimeEndpoint;
-    if value.validate().is_err() { return "[invalid date/time]".to_owned(); }
+    if value.validate().is_err() {
+        return "[invalid date/time]".to_owned();
+    }
     let endpoint = |which| {
         let date = value.date(which).map(|date| date.to_iso8601());
         let time = value.time(which).map(|time| time.format_24h());
@@ -414,8 +415,11 @@ pub(crate) fn date_time_cell_text(value: crate::model::date_time::DateTimeSelect
         }
     };
     let start = endpoint(DateTimeEndpoint::Start);
-    if value.mode().is_range() { format!("{start} – {}", endpoint(DateTimeEndpoint::End)) }
-    else { start }
+    if value.mode().is_range() {
+        format!("{start} – {}", endpoint(DateTimeEndpoint::End))
+    } else {
+        start
+    }
 }
 
 /// Invalidation event from the data layer (SPEC-HAL-188 §9.1).
@@ -431,10 +435,7 @@ pub enum DataInvalidationEvent {
     /// Rows no longer exist.
     RowsRemoved { rows: Vec<RowId> },
     /// Specific cell values have changed.
-    CellsInvalidated {
-        rows: Vec<RowId>,
-        columns: ColumnInvalidationScope,
-    },
+    CellsInvalidated { rows: Vec<RowId>, columns: ColumnInvalidationScope },
     /// Capabilities have changed.
     PolicyInvalidated { scope: PolicyInvalidationScope },
     /// Row count has changed without base-order replacement.
@@ -535,11 +536,7 @@ pub trait DataSource {
                 error: Some("stale order revision".to_string()),
             };
         }
-        ValueState::Ready(
-            self.row_ids()
-                .iter()
-                .position(|candidate| *candidate == row_id),
-        )
+        ValueState::Ready(self.row_ids().iter().position(|candidate| *candidate == row_id))
     }
 
     /// Testify to a former-position neighbor after confirmed row removal (HAL-178A).
@@ -548,11 +545,7 @@ pub trait DataSource {
     /// `Ready(Some(row))` proposes a current survivor; the adapter revalidates it.
     /// `Ready(None)` confirms no neighbor. `Missing` (the compatibility default)
     /// supplies no former-position testimony and does not imply an empty universe.
-    fn removal_neighbor(
-        &self,
-        _revision: OrderRevision,
-        _removed_row: RowId,
-    ) -> ValueState<Option<RowId>> {
+    fn removal_neighbor(&self, _revision: OrderRevision, _removed_row: RowId) -> ValueState<Option<RowId>> {
         ValueState::Missing
     }
 
@@ -574,7 +567,7 @@ pub trait DataSource {
     /// Submit one semantic sort request.
     fn request_sort(&mut self, request: SortRequest) -> SortRequestOutcome {
         SortRequestOutcome::Unsupported {
-            request_id: request.request_id,
+            request_id:       request.request_id,
             current_snapshot: self.applied_sort(),
         }
     }
@@ -589,16 +582,14 @@ pub trait DataSource {
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue>;
 
     /// Display-only facts read by the adapter with the current typed value.
-    fn date_time_cell_presentation(
-        &self,
-        _row: RowId,
-        _column: ColumnId,
-    ) -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
+    fn date_time_cell_presentation(&self, _row: RowId, _column: ColumnId) -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
         None
     }
 
     /// Optional provider-prepared row appearance; never queried by Paint.
-    fn row_presentation(&self, _row: RowId) -> Option<ListViewRowPresentation> { None }
+    fn row_presentation(&self, _row: RowId) -> Option<ListViewRowPresentation> {
+        None
+    }
 
     /// Get capabilities for a cell.
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities;
@@ -730,11 +721,7 @@ impl<S: DataSource> DataAdapter<S> {
             length,
         };
         match self.source.order_window(request) {
-            ValueState::Ready(window)
-                if window.revision == self.current_order_revision
-                    && window.start == start
-                    && window.row_ids.len() <= length =>
-            {
+            ValueState::Ready(window) if window.revision == self.current_order_revision && window.start == start && window.row_ids.len() <= length => {
                 self.cached_order_window = Some(window.clone());
                 ValueState::Ready(window)
             }
@@ -763,12 +750,10 @@ impl<S: DataSource> DataAdapter<S> {
 
         match self.source.order_window(OrderWindowRequest {
             revision: self.current_order_revision,
-            start: ordinal,
-            length: 1,
+            start:    ordinal,
+            length:   1,
         }) {
-            ValueState::Ready(window) if window.revision == self.current_order_revision => {
-                ValueState::Ready(window.row_at(ordinal))
-            }
+            ValueState::Ready(window) if window.revision == self.current_order_revision => ValueState::Ready(window.row_at(ordinal)),
             ValueState::Ready(_) => ValueState::Error {
                 error: Some("provider returned a stale order window".to_string()),
             },
@@ -790,8 +775,7 @@ impl<S: DataSource> DataAdapter<S> {
         if self.source.order_revision() != revision {
             return None;
         }
-        let ValueState::Ready(Some(candidate)) = self.source.removal_neighbor(revision, removed)
-        else {
+        let ValueState::Ready(Some(candidate)) = self.source.removal_neighbor(revision, removed) else {
             return None;
         };
         if dead.contains(&candidate) || self.source.order_revision() != revision {
@@ -810,11 +794,8 @@ impl<S: DataSource> DataAdapter<S> {
         }) else {
             return None;
         };
-        (self.source.order_revision() == revision
-            && window.revision == revision
-            && window.start == ordinal
-            && window.row_ids.as_slice() == [candidate])
-        .then_some(candidate)
+        (self.source.order_revision() == revision && window.revision == revision && window.start == ordinal && window.row_ids.as_slice() == [candidate])
+            .then_some(candidate)
     }
 
     pub fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
@@ -833,10 +814,7 @@ impl<S: DataSource> DataAdapter<S> {
     pub fn request_sort(&mut self, operation: SortOperation) -> SortRequestOutcome {
         let request_id = SortRequestId(self.next_sort_request_id);
         self.next_sort_request_id = self.next_sort_request_id.saturating_add(1);
-        self.source.request_sort(SortRequest {
-            request_id,
-            operation,
-        })
+        self.source.request_sort(SortRequest { request_id, operation })
     }
 
     /// Get the extent from the data source.
@@ -869,20 +847,21 @@ impl<S: DataSource> DataAdapter<S> {
     ) -> Option<crate::engines::cell_source::DateTimeCellEditorSpec> {
         let revision = self.current_order_revision;
         let capabilities = self.capabilities(row, column);
-        if !(capabilities.visible && capabilities.readable && !capabilities.redacted)
-            || value.validate().is_err() || self.source.order_revision() != revision
-        {
+        if !(capabilities.visible && capabilities.readable && !capabilities.redacted) || value.validate().is_err() || self.source.order_revision() != revision {
             return None;
         }
         let presentation = self.source.date_time_cell_presentation(row, column);
-        (self.source.order_revision() == revision).then_some(
-            crate::engines::cell_source::DateTimeCellEditorSpec { current_value: value, presentation },
-        )
+        (self.source.order_revision() == revision).then_some(crate::engines::cell_source::DateTimeCellEditorSpec {
+            current_value: value,
+            presentation,
+        })
     }
 
     pub(crate) fn prepare_row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
         let revision = self.current_order_revision;
-        if self.source.order_revision() != revision { return None; }
+        if self.source.order_revision() != revision {
+            return None;
+        }
         let presentation = self.source.row_presentation(row)?;
         (presentation.valid() && self.source.order_revision() == revision).then_some(presentation)
     }
@@ -991,35 +970,31 @@ pub struct AdapterInvalidationResult {
     /// Base order was replaced (triggers epoch bump).
     pub base_order_replaced: bool,
     /// Rows that were added.
-    pub added_rows: Vec<RowId>,
+    pub added_rows:          Vec<RowId>,
     /// Rows that were removed.
-    pub removed_rows: Vec<RowId>,
+    pub removed_rows:        Vec<RowId>,
     /// Cells were invalidated (need re-read).
-    pub cells_invalidated: bool,
+    pub cells_invalidated:   bool,
     /// Rows with invalidated cells.
-    pub invalidated_rows: Vec<RowId>,
+    pub invalidated_rows:    Vec<RowId>,
     /// Columns with invalidated cells.
     pub invalidated_columns: Option<ColumnInvalidationScope>,
     /// Policy was invalidated (need re-query capabilities).
-    pub policy_invalidated: bool,
+    pub policy_invalidated:  bool,
     /// Scope of policy invalidation.
-    pub policy_scope: Option<PolicyInvalidationScope>,
+    pub policy_scope:        Option<PolicyInvalidationScope>,
     /// Extent changed.
-    pub extent_changed: bool,
+    pub extent_changed:      bool,
     /// Row heights changed (SPEC-HAL-312A).
     pub row_heights_changed: bool,
     /// Height changes: (RowId, new_height).
-    pub height_changes: Vec<(RowId, f32)>,
+    pub height_changes:      Vec<(RowId, f32)>,
 }
 
 impl AdapterInvalidationResult {
     /// Check if any invalidation occurred.
     pub fn has_changes(&self) -> bool {
-        self.base_order_replaced
-            || self.cells_invalidated
-            || self.policy_invalidated
-            || self.extent_changed
-            || self.row_heights_changed
+        self.base_order_replaced || self.cells_invalidated || self.policy_invalidated || self.extent_changed || self.row_heights_changed
     }
 }
 
@@ -1033,14 +1008,14 @@ mod tests {
 
     /// Minimal test data source for adapter tests.
     struct TestDataSource {
-        rows: Vec<RowId>,
+        rows:   Vec<RowId>,
         events: Vec<DataInvalidationEvent>,
     }
 
     impl TestDataSource {
         fn new() -> Self {
             Self {
-                rows: Vec::new(),
+                rows:   Vec::new(),
                 events: Vec::new(),
             }
         }
@@ -1081,11 +1056,11 @@ mod tests {
 
         fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
             CellCapabilities {
-                visible: true,
-                readable: true,
-                editable: true,
+                visible:     true,
+                readable:    true,
+                editable:    true,
                 committable: true,
-                redacted: false,
+                redacted:    false,
             }
         }
 
@@ -1216,8 +1191,7 @@ mod tests {
         // - Cell read returns Ready values
         // - No index-based leakage
 
-        use super::super::TabularSubstrate;
-        use super::super::column::Column;
+        use super::super::{TabularSubstrate, column::Column};
 
         // Create a test data source that wraps similar logic to baseline oracle
         let mut source = TestDataSource::new();

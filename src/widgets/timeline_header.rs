@@ -12,19 +12,22 @@
 //
 // Not focusable, not hit-testable, emits nothing.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::engines::temporal::TemporalSubstrate;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::LAYER_CONTENT,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    engines::temporal::TemporalSubstrate,
+    utils::id::WidgetInternalId,
+};
 
 pub struct TimelineHeader {
-    id: WidgetInternalId,
+    id:        WidgetInternalId,
     substrate: Rc<RefCell<TemporalSubstrate>>,
 }
 
@@ -47,20 +50,11 @@ impl WidgetDowncast for TimelineHeader {
 }
 
 impl Widget for TimelineHeader {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let tier_h = cx.theme.list_geom.row_height;
         let tier_count = self.substrate.borrow().resolution().tiers.len().max(1) as f32;
         let height = (tier_count * tier_h).clamp(constraints.min_height, constraints.max_height);
-        let width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            constraints.min_width
-        };
+        let width = if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width };
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -86,34 +80,18 @@ impl Widget for TimelineHeader {
 
                 // Cell boundary tick at the cell start, when inside the viewport.
                 if cell.x >= 0.0 && cell.x <= rect.width {
-                    cx.scene.push_rect(
-                        RectF::new(cell_x, row_y, 1.0, tier_h),
-                        separator,
-                        LAYER_CONTENT,
-                        None,
-                    );
+                    cx.scene.push_rect(RectF::new(cell_x, row_y, 1.0, tier_h), separator, LAYER_CONTENT, None);
                 }
 
                 let run = cx.text_engine.shape(&cell.label, font_size);
                 let text_x = cell_x + pad;
                 let text_y = row_y + (tier_h - run.height) / 2.0;
-                cx.text_engine.draw(
-                    &run,
-                    text_x,
-                    text_y,
-                    text_color,
-                    LAYER_CONTENT + 1,
-                    cx.scene,
-                );
+                cx.text_engine.draw(&run, text_x, text_y, text_color, LAYER_CONTENT + 1, cx.scene);
             }
 
             // Tier separator under the row.
-            cx.scene.push_rect(
-                RectF::new(rect.x, row_y + tier_h - 1.0, rect.width, 1.0),
-                separator,
-                LAYER_CONTENT,
-                None,
-            );
+            cx.scene
+                .push_rect(RectF::new(rect.x, row_y + tier_h - 1.0, rect.width, 1.0), separator, LAYER_CONTENT, None);
         }
 
         cx.scene.end_clip();

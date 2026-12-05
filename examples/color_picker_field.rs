@@ -1,16 +1,18 @@
 // SPEC-HAL-272: ColorPickerField Demo
 // Demonstrates the compact swatch trigger with popup color picker.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::color_picker_field::ColorPickerField;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::color_picker_field::ColorPickerField,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Color Picker Field Demo ===");
     println!("Features:");
@@ -26,14 +28,14 @@ fn main() {
 
 struct ColorPickerFieldDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl ColorPickerFieldDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -43,32 +45,19 @@ impl Screen for ColorPickerFieldDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(12.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(40.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(40.0)), None, 0);
 
         // Row with color picker field
-        let field_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 1);
-        cx.tree
-            .add_child(field_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree
-            .add_child(field_row, Box::new(Label::new("Color:")), None, 1);
-        cx.tree
-            .add_child(field_row, Box::new(ColorPickerField::new()), None, 2);
+        let field_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 1);
+        cx.tree.add_child(field_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(field_row, Box::new(Label::new("Color:")), None, 1);
+        cx.tree.add_child(field_row, Box::new(ColorPickerField::new()), None, 2);
 
         // Help text
-        let help_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 2);
+        let help_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 2);
+        cx.tree.add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree
-            .add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree.add_child(
-            help_row,
-            Box::new(Label::new("Click the swatch to open the color picker")),
-            None,
-            1,
-        );
+            .add_child(help_row, Box::new(Label::new("Click the swatch to open the color picker")), None, 1);
 
         &mut self.placeholder
     }

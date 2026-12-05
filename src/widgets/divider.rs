@@ -1,13 +1,17 @@
 // SPEC-HAL-213: Divider Primitive
 // Visual-only separation element. Zero interaction, zero state, zero semantics.
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        event::{Event, EventPhase},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT},
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    utils::id::WidgetInternalId,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
@@ -17,26 +21,26 @@ pub enum Orientation {
 
 /// Purely visual separator line. Theme-driven geometry, no interaction, no state.
 pub struct Divider {
-    id: WidgetInternalId,
+    id:          WidgetInternalId,
     orientation: Orientation,
     /// Optional color override. None = theme.colors.borders.default.
-    color: Option<Color>,
+    color:       Option<Color>,
 }
 
 impl Divider {
     pub fn horizontal() -> Self {
         Self {
-            id: WidgetInternalId::new(),
+            id:          WidgetInternalId::new(),
             orientation: Orientation::Horizontal,
-            color: None,
+            color:       None,
         }
     }
 
     pub fn vertical() -> Self {
         Self {
-            id: WidgetInternalId::new(),
+            id:          WidgetInternalId::new(),
             orientation: Orientation::Vertical,
-            color: None,
+            color:       None,
         }
     }
 
@@ -56,32 +60,13 @@ impl WidgetDowncast for Divider {
 }
 
 impl Widget for Divider {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let thickness = cx.theme.geometry.divider.thickness;
-        let span_width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            constraints.min_width
-        };
-        let span_height = if constraints.max_height.is_finite() {
-            constraints.max_height
-        } else {
-            constraints.min_height
-        };
+        let span_width = if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width };
+        let span_height = if constraints.max_height.is_finite() { constraints.max_height } else { constraints.min_height };
         let size = match self.orientation {
-            Orientation::Horizontal => Size::new(
-                span_width,
-                thickness.clamp(constraints.min_height, constraints.max_height),
-            ),
-            Orientation::Vertical => Size::new(
-                thickness.clamp(constraints.min_width, constraints.max_width),
-                span_height,
-            ),
+            Orientation::Horizontal => Size::new(span_width, thickness.clamp(constraints.min_height, constraints.max_height)),
+            Orientation::Vertical => Size::new(thickness.clamp(constraints.min_width, constraints.max_width), span_height),
         };
         LayoutResult::fit(size)
     }

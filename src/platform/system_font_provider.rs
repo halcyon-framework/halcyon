@@ -25,11 +25,11 @@ pub struct SystemFontDescriptor {
     /// Font family name (e.g., "Inter", "SF Pro")
     pub family_name: String,
     /// Font weight
-    pub weight: FontWeight,
+    pub weight:      FontWeight,
     /// Whether the font is italic
-    pub italic: bool,
+    pub italic:      bool,
     /// Raw font file data (TTF/OTF)
-    pub data: Arc<Vec<u8>>,
+    pub data:        Arc<Vec<u8>>,
 }
 
 /// Load the native OS system UI font.
@@ -84,11 +84,7 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
 
     // 3. Select Regular, non-italic face
     let font = family
-        .first_matching_font(
-            DWriteFontWeight::Regular,
-            FontStretch::Normal,
-            FontStyle::Normal,
-        )
+        .first_matching_font(DWriteFontWeight::Regular, FontStretch::Normal, FontStyle::Normal)
         .ok()?;
 
     // 4. Get FontFace and extract files
@@ -111,9 +107,9 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
 
     let descriptor = SystemFontDescriptor {
         family_name: "Segoe UI".to_string(),
-        weight: FontWeight::Regular,
-        italic: false,
-        data: Arc::new(data),
+        weight:      FontWeight::Regular,
+        italic:      false,
+        data:        Arc::new(data),
     };
 
     Some(descriptor)
@@ -134,33 +130,20 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
 /// Returns `None` on any failure.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
-    use core_foundation::base::TCFType;
-    use core_foundation::data::CFData;
-    use core_foundation::string::CFString;
+    use core_foundation::{base::TCFType, data::CFData, string::CFString};
     use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType};
 
     // FFI for CoreText functions
     unsafe extern "C" {
-        fn CTFontCreateUIFontForLanguage(
-            ui_type: u32,
-            size: f64,
-            language: *const std::ffi::c_void,
-        ) -> CTFontRef;
+        fn CTFontCreateUIFontForLanguage(ui_type: u32, size: f64, language: *const std::ffi::c_void) -> CTFontRef;
         fn CTFontCopyFamilyName(font: CTFontRef) -> core_foundation::string::CFStringRef;
-        fn CTFontCopyGraphicsFont(
-            font: CTFontRef,
-            attributes: *const std::ffi::c_void,
-        ) -> *mut std::ffi::c_void;
+        fn CTFontCopyGraphicsFont(font: CTFontRef, attributes: *const std::ffi::c_void) -> *mut std::ffi::c_void;
         fn CGFontCopyTableTags(font: *const std::ffi::c_void) -> *const std::ffi::c_void;
-        fn CGFontCopyTableForTag(
-            font: *const std::ffi::c_void,
-            tag: u32,
-        ) -> *const std::ffi::c_void;
+        fn CGFontCopyTableForTag(font: *const std::ffi::c_void, tag: u32) -> *const std::ffi::c_void;
     }
 
     // 1. Create system UI font
-    let ct_font_ref =
-        unsafe { CTFontCreateUIFontForLanguage(kCTFontSystemFontType, 12.0, std::ptr::null()) };
+    let ct_font_ref = unsafe { CTFontCreateUIFontForLanguage(kCTFontSystemFontType, 12.0, std::ptr::null()) };
     if ct_font_ref.is_null() {
         return None;
     }
@@ -187,9 +170,7 @@ fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
     if tags_array_ptr.is_null() {
         return None;
     }
-    let tags_array = unsafe {
-        core_foundation::array::CFArray::<u32>::wrap_under_create_rule(tags_array_ptr as _)
-    };
+    let tags_array = unsafe { core_foundation::array::CFArray::<u32>::wrap_under_create_rule(tags_array_ptr as _) };
 
     // 5. Collect all tables
     let mut tables: Vec<(u32, Vec<u8>)> = Vec::new();
@@ -211,9 +192,9 @@ fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
 
     let descriptor = SystemFontDescriptor {
         family_name: family_name.clone(),
-        weight: FontWeight::Regular,
-        italic: false,
-        data: Arc::new(data),
+        weight:      FontWeight::Regular,
+        italic:      false,
+        data:        Arc::new(data),
     };
 
     Some(descriptor)
@@ -289,12 +270,7 @@ fn calculate_table_checksum(data: &[u8]) -> u32 {
     let mut sum = 0u32;
     let mut i = 0;
     while i + 4 <= data.len() {
-        sum = sum.wrapping_add(u32::from_be_bytes([
-            data[i],
-            data[i + 1],
-            data[i + 2],
-            data[i + 3],
-        ]));
+        sum = sum.wrapping_add(u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]));
         i += 4;
     }
     // Handle remaining bytes
@@ -320,9 +296,9 @@ fn calculate_table_checksum(data: &[u8]) -> u32 {
 pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
     SystemFontDescriptor {
         family_name: "Inter".to_string(),
-        weight: FontWeight::Regular,
-        italic: false,
-        data: Arc::new(EMBEDDED_INTER_FONT.to_vec()),
+        weight:      FontWeight::Regular,
+        italic:      false,
+        data:        Arc::new(EMBEDDED_INTER_FONT.to_vec()),
     }
 }
 
@@ -338,21 +314,9 @@ pub(crate) fn load_embedded_inter_medium_475() -> Arc<Vec<u8>> {
 /// Static faces carry their actual outlines/metrics; no synthetic weight or slant.
 pub(crate) fn load_legacy_embedded_inter_styles() -> [SystemFontDescriptor; 3] {
     [
-        (
-            FontWeight::Bold,
-            false,
-            include_bytes!("../../assets/fonts/Inter/Inter-Bold.ttf").as_slice(),
-        ),
-        (
-            FontWeight::Regular,
-            true,
-            include_bytes!("../../assets/fonts/Inter/Inter-Italic.ttf").as_slice(),
-        ),
-        (
-            FontWeight::Bold,
-            true,
-            include_bytes!("../../assets/fonts/Inter/Inter-BoldItalic.ttf").as_slice(),
-        ),
+        (FontWeight::Bold, false, include_bytes!("../../assets/fonts/Inter/Inter-Bold.ttf").as_slice()),
+        (FontWeight::Regular, true, include_bytes!("../../assets/fonts/Inter/Inter-Italic.ttf").as_slice()),
+        (FontWeight::Bold, true, include_bytes!("../../assets/fonts/Inter/Inter-BoldItalic.ttf").as_slice()),
     ]
     .map(|(weight, italic, data)| SystemFontDescriptor {
         family_name: "Inter".to_string(),
@@ -371,10 +335,7 @@ mod tests {
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     fn test_load_default_system_ui_font_returns_none_on_linux() {
         // SPEC-HAL-103 Stage 6: Linux not yet implemented
-        assert!(
-            load_default_system_ui_font().is_none(),
-            "Linux should return None until Stage 6"
-        );
+        assert!(load_default_system_ui_font().is_none(), "Linux should return None until Stage 6");
     }
 
     /// On macOS, load_default_system_ui_font returns the system UI font
@@ -387,10 +348,7 @@ mod tests {
 
         let descriptor = descriptor.unwrap();
         // Family name is typically ".AppleSystemUIFont" or "SF Pro"
-        assert!(
-            !descriptor.family_name.is_empty(),
-            "Family name should not be empty"
-        );
+        assert!(!descriptor.family_name.is_empty(), "Family name should not be empty");
         assert_eq!(descriptor.weight, FontWeight::Regular);
         assert!(!descriptor.italic);
         assert!(!descriptor.data.is_empty(), "Font data should not be empty");

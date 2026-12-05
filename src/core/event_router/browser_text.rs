@@ -1,17 +1,21 @@
 //! HAL-398. A browser observes a projection of one engine-owned edit session.
 
 use super::EventRouter;
-use crate::core::event::{
-    Event, EventPhase, ImeEvent, InputPipelinePhase, InteractionDomainId, InteractionDomains,
-    KeyboardAuthorityMode, Modifiers, PointerId, PointerRouteOrigin, TextInputEvent, WindowId,
+use crate::{
+    core::{
+        event::{
+            Event, EventPhase, ImeEvent, InputPipelinePhase, InteractionDomainId, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerId,
+            PointerRouteOrigin, RawInputEvent, TextInputEvent, WindowId,
+        },
+        math::Size,
+        text_engine::TextEngine,
+        widget::{EventContext, Widget},
+        widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree},
+    },
+    utils::id::TreeWidgetId,
+    widgets::{combo_box::ComboBox, text_area::TextArea, text_field::TextField},
 };
-use crate::core::{event::RawInputEvent, math::Size};
 use std::rc::Rc;
-use crate::core::text_engine::TextEngine;
-use crate::core::widget::{EventContext, Widget};
-use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::{combo_box::ComboBox, text_area::TextArea, text_field::TextField};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,27 +29,20 @@ pub(crate) enum BrowserTextKind {
 /// Password projections have the same boundaries, without the original text.
 #[derive(PartialEq, Eq)]
 pub(crate) struct BrowserTextProjection {
-    pub(crate) value: String,
+    pub(crate) value:     String,
     pub(crate) selection: (u32, u32),
-    pub(crate) kind: BrowserTextKind,
+    pub(crate) kind:      BrowserTextKind,
     pub(crate) composing: bool,
-    revision: u64,
-    document_selection: (usize, usize),
+    revision:             u64,
+    document_selection:   (usize, usize),
     // Byte offsets in the host value and in the actual document.
-    boundaries: Vec<(usize, usize)>,
+    boundaries:           Vec<(usize, usize)>,
 }
 
 #[derive(Clone)]
 pub(crate) enum BrowserTextAction {
-    Select {
-        anchor: usize,
-        head: usize,
-    },
-    Replace {
-        start: usize,
-        end: usize,
-        text: String,
-    },
+    Select { anchor: usize, head: usize },
+    Replace { start: usize, end: usize, text: String },
     Cut,
     Composition(ImeEvent),
 }
@@ -57,13 +54,7 @@ impl std::fmt::Debug for BrowserTextAction {
 }
 
 impl BrowserTextProjection {
-    pub(crate) fn new(
-        document: &str,
-        revision: u64,
-        selection: (usize, usize),
-        kind: BrowserTextKind,
-        composing: bool,
-    ) -> Option<Self> {
+    pub(crate) fn new(document: &str, revision: u64, selection: (usize, usize), kind: BrowserTextKind, composing: bool) -> Option<Self> {
         let (anchor, head) = selection;
         let low = anchor.min(head);
         let high = anchor.max(head);
@@ -72,11 +63,7 @@ impl BrowserTextProjection {
         }
         const CONTEXT_BYTES: usize = 128;
         let low = grapheme_floor(document, low)?;
-        let high = if anchor == head {
-            low
-        } else {
-            grapheme_ceil(document, high)?
-        };
+        let high = if anchor == head { low } else { grapheme_ceil(document, high)? };
         let first = grapheme_ceil(document, low.saturating_sub(CONTEXT_BYTES))?.min(low);
         let last = grapheme_floor(document, high.saturating_add(CONTEXT_BYTES))?.max(high);
         let mut value = String::new();
@@ -109,11 +96,7 @@ impl BrowserTextProjection {
         boundaries.push((value.len(), last));
         Some(Self {
             value,
-            selection: if anchor <= head {
-                (lower, upper)
-            } else {
-                (upper, lower)
-            },
+            selection: if anchor <= head { (lower, upper) } else { (upper, lower) },
             kind,
             composing,
             revision,
@@ -133,18 +116,13 @@ impl BrowserTextProjection {
         };
         Some(BrowserTextAction::Select {
             anchor: source(anchor)?,
-            head: source(head)?,
+            head:   source(head)?,
         })
     }
 
     /// Reconcile an actual after-input observation. Apply whole source
     /// graphemes even if the host removed only part of a cluster.
-    fn reconcile_at(
-        &self,
-        value: &str,
-        deletion: bool,
-        hint: Option<u32>,
-    ) -> Option<BrowserTextAction> {
+    fn reconcile_at(&self, value: &str, deletion: bool, hint: Option<u32>) -> Option<BrowserTextAction> {
         if self.value == value {
             return None;
         }
@@ -155,10 +133,7 @@ impl BrowserTextProjection {
             .take_while(|(old, new)| old == new)
             .map(|(c, _)| c.len_utf8())
             .sum::<usize>();
-        let prefix = prefix.min(
-            hint.and_then(|units| utf16_to_byte(&self.value, units))
-                .unwrap_or(prefix),
-        );
+        let prefix = prefix.min(hint.and_then(|units| utf16_to_byte(&self.value, units)).unwrap_or(prefix));
         let suffix = self.value[prefix..]
             .chars()
             .rev()
@@ -166,12 +141,7 @@ impl BrowserTextProjection {
             .take_while(|(old, new)| old == new)
             .map(|(c, _)| c.len_utf8())
             .sum::<usize>();
-        let (from, start) = self
-            .boundaries
-            .iter()
-            .rev()
-            .find(|&&(projected, _)| projected <= prefix)
-            .copied()?;
+        let (from, start) = self.boundaries.iter().rev().find(|&&(projected, _)| projected <= prefix).copied()?;
         let (to, end) = self
             .boundaries
             .iter()
@@ -183,11 +153,7 @@ impl BrowserTextProjection {
             let new_end = value.len().checked_sub(self.value.len() - to)?;
             value.get(from..new_end)?.to_owned()
         };
-        Some(BrowserTextAction::Replace {
-            start,
-            end,
-            text: inserted,
-        })
+        Some(BrowserTextAction::Replace { start, end, text: inserted })
     }
 }
 
@@ -231,28 +197,28 @@ fn utf16_to_byte(value: &str, position: u32) -> Option<usize> {
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct BrowserTextTarget {
-    window: WindowId,
-    domain: InteractionDomainId,
-    root: WidgetMountToken,
-    owner: WidgetMountToken,
-    editor: WidgetMountToken,
+    window:            WindowId,
+    domain:            InteractionDomainId,
+    root:              WidgetMountToken,
+    owner:             WidgetMountToken,
+    editor:            WidgetMountToken,
     composite_session: Option<u64>,
-    focus_epoch: u64,
+    focus_epoch:       u64,
 }
 
 pub(crate) struct BrowserTextSession {
-    pub(crate) target: BrowserTextTarget,
+    pub(crate) target:     BrowserTextTarget,
     pub(crate) projection: BrowserTextProjection,
-    before_input: Option<(u64, (usize, usize))>,
-    composition_source: Option<(u64, (usize, usize))>,
-    composition_tail: bool,
-    lease: Rc<()>,
+    before_input:          Option<(u64, (usize, usize))>,
+    composition_source:    Option<(u64, (usize, usize))>,
+    composition_tail:      bool,
+    lease:                 Rc<()>,
 }
 
 /// Facts from the last engine projection offered to this specific proxy lease.
 pub(crate) struct BrowserTextSource {
-    lease: Rc<()>,
-    revision: u64,
+    lease:     Rc<()>,
+    revision:  u64,
     selection: (usize, usize),
 }
 
@@ -260,8 +226,8 @@ pub(crate) struct BrowserTextSource {
 pub(crate) enum BrowserTextReport {
     BeforeInput,
     Input {
-        value: String,
-        kind: String,
+        value:     String,
+        kind:      String,
         composing: bool,
         selection: Option<(u32, u32)>,
     },
@@ -269,7 +235,7 @@ pub(crate) enum BrowserTextReport {
     Commit(String),
     Select(u32, u32),
     Key {
-        key: RawInputEvent,
+        key:           RawInputEvent,
         shortcut_text: Option<RawInputEvent>,
     },
     Blur,
@@ -290,8 +256,8 @@ impl BrowserTextSession {
 
     pub(crate) fn source(&self) -> BrowserTextSource {
         BrowserTextSource {
-            lease: self.lease.clone(),
-            revision: self.projection.revision,
+            lease:     self.lease.clone(),
+            revision:  self.projection.revision,
             selection: self.projection.document_selection,
         }
     }
@@ -320,26 +286,16 @@ impl BrowserTextSession {
         self.composition_tail = true;
         self.before_input = None;
         let current = (self.projection.revision, self.projection.document_selection);
-        Some(BrowserTextAction::Composition(
-            if text.is_empty() || source != Some(current) {
-                ImeEvent::Cancel
-            } else {
-                ImeEvent::Commit { text }
-            },
-        ))
+        Some(BrowserTextAction::Composition(if text.is_empty() || source != Some(current) {
+            ImeEvent::Cancel
+        } else {
+            ImeEvent::Commit { text }
+        }))
     }
 
-    pub(crate) fn after_input(
-        &mut self,
-        value: &str,
-        kind: &str,
-        composing: bool,
-        selection: Option<(u32, u32)>,
-    ) -> Option<BrowserTextAction> {
+    pub(crate) fn after_input(&mut self, value: &str, kind: &str, composing: bool, selection: Option<(u32, u32)>) -> Option<BrowserTextAction> {
         let before = self.before_input.take();
-        if before.is_some_and(|source| {
-            source != (self.projection.revision, self.projection.document_selection)
-        }) {
+        if before.is_some_and(|source| source != (self.projection.revision, self.projection.document_selection)) {
             return None;
         }
         if composing || self.projection.composing {
@@ -347,22 +303,13 @@ impl BrowserTextSession {
         }
         let after_composition = std::mem::take(&mut self.composition_tail);
         if (after_composition && before.is_none())
-            || matches!(
-                kind,
-                "insertCompositionText"
-                    | "insertFromComposition"
-                    | "insertFromPaste"
-                    | "insertFromDrop"
-                    | "deleteByCut"
-            )
+            || matches!(kind, "insertCompositionText" | "insertFromComposition" | "insertFromPaste" | "insertFromDrop" | "deleteByCut")
         {
             return None;
         }
         let deletion = kind.starts_with("delete");
         let hint = match kind {
-            "insertText" | "insertLineBreak" | "insertParagraph" => {
-                Some(self.projection.selection.0.min(self.projection.selection.1))
-            }
+            "insertText" | "insertLineBreak" | "insertParagraph" => Some(self.projection.selection.0.min(self.projection.selection.1)),
             _ if deletion => selection.map(|(anchor, head)| anchor.min(head)),
             _ => None,
         };
@@ -403,12 +350,7 @@ impl BrowserTextTarget {
         Some((domain, state.focus_manager.browser_focus_epoch(), node))
     }
 
-    pub(crate) fn qualify(
-        tree: &WidgetTree,
-        domains: &InteractionDomains,
-        window: WindowId,
-        root: NodeId,
-    ) -> Option<(Self, BrowserTextProjection)> {
+    pub(crate) fn qualify(tree: &WidgetTree, domains: &InteractionDomains, window: WindowId, root: NodeId) -> Option<(Self, BrowserTextProjection)> {
         let (domain, focus_epoch, node) = Self::focused_editor(tree, domains, window, root)?;
         let owner = node.id;
         let mut editor = owner;
@@ -470,18 +412,10 @@ impl BrowserTextTarget {
             // do not need an editable DOM projection to authorize that read.
             Self::focused_editor(tree, domains, window, root)?.2
         };
-        node.widget
-            .as_any()
-            .downcast_ref::<TextField>()?
-            .browser_clipboard_selection(false)
+        node.widget.as_any().downcast_ref::<TextField>()?.browser_clipboard_selection(false)
     }
 
-    pub(crate) fn current_projection(
-        &self,
-        tree: &WidgetTree,
-        domains: &InteractionDomains,
-        root: NodeId,
-    ) -> Option<BrowserTextProjection> {
+    pub(crate) fn current_projection(&self, tree: &WidgetTree, domains: &InteractionDomains, root: NodeId) -> Option<BrowserTextProjection> {
         let (target, projection) = Self::qualify(tree, domains, self.window, root)?;
         (self == &target).then_some(projection)
     }
@@ -501,9 +435,7 @@ impl EventRouter {
         let Some((target, before)) = BrowserTextTarget::qualify(tree, domains, window, root) else {
             return false;
         };
-        if proxy_session.is_some_and(|session| {
-            session.target != target || !session.source().matches_projection(&before)
-        }) {
+        if proxy_session.is_some_and(|session| session.target != target || !session.source().matches_projection(&before)) {
             return false;
         }
         let Some(selection) = tree
@@ -519,15 +451,11 @@ impl EventRouter {
         }
         // The ordinary browser edit route requalifies the exact mount, focus
         // epoch, revision and selection before dispatching the one Cut.
-        self.route_browser_text(
-            tree, domains, root, &target, &before, &BrowserTextAction::Cut, text_engine,
-        )
-        .is_some_and(|after| after.revision != before.revision)
+        self.route_browser_text(tree, domains, root, &target, &before, &BrowserTextAction::Cut, text_engine)
+            .is_some_and(|after| after.revision != before.revision)
     }
 
-    pub(crate) fn take_touch_keyboard_activation(
-        &mut self,
-    ) -> Option<(crate::core::event::QualifiedTouchMotion, TreeWidgetId)> {
+    pub(crate) fn take_touch_keyboard_activation(&mut self) -> Option<(crate::core::event::QualifiedTouchMotion, TreeWidgetId)> {
         self.touch_keyboard_activation.take()
     }
 
@@ -556,7 +484,7 @@ impl EventRouter {
         let event = match action {
             BrowserTextAction::Composition(ime) => Event::Ime(ime.clone()),
             _ => Event::Text(TextInputEvent {
-                text: String::new(),
+                text:      String::new(),
                 modifiers: Modifiers::default(),
             }),
         };
@@ -582,11 +510,7 @@ impl EventRouter {
     }
 }
 
-pub(super) fn dispatch_text(
-    widget: &mut dyn Widget,
-    cx: &mut EventContext,
-    action: BrowserTextAction,
-) -> bool {
+pub(super) fn dispatch_text(widget: &mut dyn Widget, cx: &mut EventContext, action: BrowserTextAction) -> bool {
     if let Some(field) = widget.as_any_mut().downcast_mut::<TextField>() {
         return field.handle_browser_text(cx, action);
     }
@@ -606,41 +530,20 @@ mod tests {
     #[test]
     fn hal398_after_input_preserves_graphemes_and_password_boundaries() {
         let source = "a👩‍🚀e\u{301}z";
-        let projection =
-            BrowserTextProjection::new(source, 0, (12, 12), BrowserTextKind::Line, false).unwrap();
+        let projection = BrowserTextProjection::new(source, 0, (12, 12), BrowserTextKind::Line, false).unwrap();
         assert!(matches!(projection.reconcile_at("ae\u{301}z", true, None),
             Some(BrowserTextAction::Replace { start: 1, end: 12, text }) if text.is_empty()));
         assert!(matches!(projection.reconcile_at("a👩‍🚀éz", false, None),
             Some(BrowserTextAction::Replace { start: 12, end: 15, text }) if text == "é"));
-        assert!(
-            projection.select(2, 2).is_none(),
-            "a surrogate pair is indivisible"
-        );
-        let password =
-            BrowserTextProjection::new(source, 0, (12, 12), BrowserTextKind::Password, false)
-                .unwrap();
+        assert!(projection.select(2, 2).is_none(), "a surrogate pair is indivisible");
+        let password = BrowserTextProjection::new(source, 0, (12, 12), BrowserTextKind::Password, false).unwrap();
         assert_eq!(password.value, "••••");
         assert_eq!(password.selection, (2, 2));
-        assert!(matches!(
-            password.select(1, 2),
-            Some(BrowserTextAction::Select {
-                anchor: 1,
-                head: 12
-            })
-        ));
+        assert!(matches!(password.select(1, 2), Some(BrowserTextAction::Select { anchor: 1, head: 12 })));
         let document = "a".repeat(2048);
-        let projection = BrowserTextProjection::new(
-            &document,
-            0,
-            (0, document.len()),
-            BrowserTextKind::Multiline,
-            false,
-        )
-        .unwrap();
+        let projection = BrowserTextProjection::new(&document, 0, (0, document.len()), BrowserTextKind::Multiline, false).unwrap();
         assert_eq!(projection.value, "\u{fffc}");
-        assert!(
-            matches!(projection.reconcile_at("replacement", false, Some(0)),
-            Some(BrowserTextAction::Replace { start: 0, end: 2048, text }) if text == "replacement")
-        );
+        assert!(matches!(projection.reconcile_at("replacement", false, Some(0)),
+            Some(BrowserTextAction::Replace { start: 0, end: 2048, text }) if text == "replacement"));
     }
 }

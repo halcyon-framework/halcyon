@@ -1,83 +1,65 @@
-use crate::core::app::app_root_overlay_input_tests::{RecordingInputScreen, dispatch_physical_raw};
-use crate::core::app::{
-    AppConfig, AppContext, AppRoot, RetainedSceneTestHarness, Shortcut, UiThreadConfig,
+use crate::{
+    core::{
+        app::{
+            AppConfig, AppContext, AppRoot, RetainedSceneTestHarness, Shortcut, UiThreadConfig,
+            app_root_overlay_input_tests::{RecordingInputScreen, dispatch_physical_raw},
+        },
+        appearance::{AppearanceRole, ButtonPaintCase, FrameworkAppearanceSnapshot},
+        event::{
+            BindingKey, FusedInputEvent, InteractionDomains, KeyCode, KeyState, KeyboardAuthorityMode, KeyboardKeyReservation, Modifiers, PhysicalKeyCode,
+            PointerButton, PointerDevice, RawButtonState, RawInputEvent, UiInteractionPolicy, WindowId,
+        },
+        event_router::EventRouter,
+        icon::IconRegistry,
+        input_fusion::InputFusion,
+        layout::Constraints,
+        math::{Point, Size},
+        theme::Theme,
+        widget::Widget,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{button::Button, flex::Flex, keybind_editor::KeybindEditor, screen_host::ScreenHost, text_field::TextField},
 };
-use crate::core::appearance::{AppearanceRole, ButtonPaintCase, FrameworkAppearanceSnapshot};
-use crate::core::event::{
-    BindingKey, FusedInputEvent, InteractionDomains, KeyCode, KeyState, KeyboardAuthorityMode,
-    KeyboardKeyReservation, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice,
-    RawButtonState, RawInputEvent, UiInteractionPolicy, WindowId,
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
 };
-use crate::core::event_router::EventRouter;
-use crate::core::icon::IconRegistry;
-use crate::core::input_fusion::InputFusion;
-use crate::core::layout::Constraints;
-use crate::core::math::{Point, Size};
-use crate::core::theme::Theme;
-use crate::core::widget::Widget;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::button::Button;
-use crate::widgets::flex::Flex;
-use crate::widgets::keybind_editor::KeybindEditor;
-use crate::widgets::screen_host::ScreenHost;
-use crate::widgets::text_field::TextField;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use std::time::Instant;
 
 #[test]
 fn pointer_driven_treeview_activation() {
     use crate::tests::treeview_smoke::TreeActivationFixture;
-    for policy in [
-        UiInteractionPolicy::NavigationAndCapture,
-        UiInteractionPolicy::PointerDriven,
-    ] {
+    for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
         let mut fixture = TreeActivationFixture::new(policy, true);
         fixture.click(1);
         assert_eq!(&*fixture.pending.borrow(), &[1]);
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            Some(fixture.owner(fixture.tree_node))
-        );
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(fixture.tree_node)));
         fixture.key(KeyCode::Enter, true, false, Modifiers::default());
-        let expected = if policy == UiInteractionPolicy::NavigationAndCapture {
-            2
-        } else {
-            1
-        };
+        let expected = if policy == UiInteractionPolicy::NavigationAndCapture { 2 } else { 1 };
         assert_eq!(fixture.pending.borrow().len(), expected);
-        let neighbor = fixture
-            .tree
-            .get_absolute_paint_rect(fixture.neighbor)
-            .unwrap();
-        let p = Point::new(
-            neighbor.x + neighbor.width * 0.5,
-            neighbor.y + neighbor.height * 0.5,
-        );
+        let neighbor = fixture.tree.get_absolute_paint_rect(fixture.neighbor).unwrap();
+        let p = Point::new(neighbor.x + neighbor.width * 0.5, neighbor.y + neighbor.height * 0.5);
         fixture.button(p, true);
         fixture.button(p, false);
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            Some(fixture.owner(fixture.neighbor))
-        );
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(fixture.neighbor)));
         fixture.key(KeyCode::Enter, true, false, Modifiers::default());
         assert_eq!(fixture.pending.borrow().len(), expected);
     }
 }
 
 struct Fixture {
-    tree: WidgetTree,
-    root: NodeId,
-    nodes: [NodeId; 5],
-    domains: InteractionDomains,
-    app: AppRoot,
-    router: EventRouter,
-    fusion: InputFusion,
-    text: FontManagerTextEngine,
-    retained: RetainedSceneTestHarness,
-    clicks: Rc<Cell<usize>>,
-    recordings: Rc<RefCell<Vec<Option<crate::runtime::actions::Shortcut>>>>,
+    tree:          WidgetTree,
+    root:          NodeId,
+    nodes:         [NodeId; 5],
+    domains:       InteractionDomains,
+    app:           AppRoot,
+    router:        EventRouter,
+    fusion:        InputFusion,
+    text:          FontManagerTextEngine,
+    retained:      RetainedSceneTestHarness,
+    clicks:        Rc<Cell<usize>>,
+    recordings:    Rc<RefCell<Vec<Option<crate::runtime::actions::Shortcut>>>>,
     screen_events: Rc<RefCell<Vec<FusedInputEvent>>>,
 }
 
@@ -90,22 +72,10 @@ impl Fixture {
         let recordings = Rc::new(RefCell::new(Vec::new()));
         let recorded = Rc::clone(&recordings);
         let nodes = [
-            tree.add_child(
-                root,
-                Box::new(
-                    Button::with_text("First").on_click(move || clicked.set(clicked.get() + 1)),
-                ),
-                None,
-                0,
-            ),
+            tree.add_child(root, Box::new(Button::with_text("First").on_click(move || clicked.set(clicked.get() + 1))), None, 0),
             tree.add_child(root, Box::new(Button::with_text("Second")), None, 0),
             tree.add_child(root, Box::new(TextField::new().with_text("kept")), None, 0),
-            tree.add_child(
-                root,
-                Box::new(TextField::new().with_text("neighbor")),
-                None,
-                0,
-            ),
+            tree.add_child(root, Box::new(TextField::new().with_text("neighbor")), None, 0),
             tree.add_child(
                 root,
                 Box::new(
@@ -120,16 +90,14 @@ impl Fixture {
         let screen_events = Rc::new(RefCell::new(Vec::new()));
         let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
         app.push_screen(Box::new(RecordingInputScreen {
-            host: ScreenHost::new(),
+            host:   ScreenHost::new(),
             events: Rc::clone(&screen_events),
         }));
         let mut fixture = Self {
             tree,
             root,
             nodes,
-            domains: AppConfig::default()
-                .with_ui_interaction_policy(policy)
-                .interaction_domains(),
+            domains: AppConfig::default().with_ui_interaction_policy(policy).interaction_domains(),
             app,
             router: EventRouter::new(),
             fusion: InputFusion::new(),
@@ -157,15 +125,7 @@ impl Fixture {
     }
 
     fn raw(&mut self, event: RawInputEvent) {
-        dispatch_physical_raw(
-            &mut self.app,
-            &mut self.tree,
-            &mut self.router,
-            self.domains.primary_state_mut(),
-            &mut self.fusion,
-            &mut self.text,
-            event,
-        );
+        dispatch_physical_raw(&mut self.app, &mut self.tree, &mut self.router, self.domains.primary_state_mut(), &mut self.fusion, &mut self.text, event);
     }
 
     fn button_event(&mut self, node: usize, state: RawButtonState) {
@@ -199,13 +159,7 @@ impl Fixture {
     }
 
     fn widget<W: Widget + 'static>(&self, node: usize) -> &W {
-        self.tree
-            .node(self.nodes[node])
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref()
-            .unwrap()
+        self.tree.node(self.nodes[node]).unwrap().widget.as_any().downcast_ref().unwrap()
     }
 
     fn owner(&self, node: usize) -> crate::utils::id::TreeWidgetId {
@@ -221,26 +175,22 @@ impl Fixture {
 
 #[test]
 fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
-    use crate::core::appearance::{
-        AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
-        ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
-        FocusCueModality, ProductAppearanceOwner,
+    use crate::core::{
+        appearance::{
+            AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy, ButtonAppearanceConfiguration, ButtonAppearanceContract,
+            ButtonAppearanceDefinition, FocusCueModality, ProductAppearanceOwner,
+        },
+        paint::{Color, LAYER_FOCUS},
+        scene::SceneNode,
     };
-    use crate::core::paint::{Color, LAYER_FOCUS};
-    use crate::core::scene::SceneNode;
 
     let mut f = Fixture::new(UiInteractionPolicy::NavigationAndCapture);
     let contract = ButtonAppearanceContract::standard();
     let selector = contract.selectors()[0].clone();
     let mut values = Theme::dark().button_appearance_values(&contract);
-    for paint in [
-        &mut values.resting,
-        &mut values.hovered,
-        &mut values.pressed,
-        &mut values.disabled,
-    ]
-    .into_iter()
-    .flatten()
+    for paint in [&mut values.resting, &mut values.hovered, &mut values.pressed, &mut values.disabled]
+        .into_iter()
+        .flatten()
     {
         paint.radius = 6.0;
     }
@@ -248,7 +198,7 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     values.focus.as_mut().unwrap().color = gold;
     let style = ButtonAppearanceConfiguration::new(
         AppearanceConfigurationId {
-            owner: AppearanceConfigurationOwner::Product(ProductAppearanceOwner(42)),
+            owner:      AppearanceConfigurationOwner::Product(ProductAppearanceOwner(42)),
             generation: 1,
         },
         contract,
@@ -275,16 +225,10 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     let owner = f.owner(0);
     let rect = f.tree.get_absolute_paint_rect(f.nodes[0]).unwrap();
     let cue = |f: &Fixture, node| {
-        f.retained
-            .local_fragment(f.owner(node))
-            .unwrap()
-            .iter()
-            .find_map(|node| match node {
-                SceneNode::BorderRect(ring) if ring.z_index == LAYER_FOCUS + 1 => {
-                    Some((ring.rect, ring.radius, ring.border_color))
-                }
-                _ => None,
-            })
+        f.retained.local_fragment(f.owner(node)).unwrap().iter().find_map(|node| match node {
+            SceneNode::BorderRect(ring) if ring.z_index == LAYER_FOCUS + 1 => Some((ring.rect, ring.radius, ring.border_color)),
+            _ => None,
+        })
     };
     let gold_ring = Some((rect, 6.0, gold.into()));
     let key = |f: &mut Fixture, key_code, physical_key, state, shift| {
@@ -296,10 +240,7 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
             reservation: None,
             state,
             repeat: false,
-            modifiers: Modifiers {
-                shift,
-                ..Modifiers::default()
-            },
+            modifiers: Modifiers { shift, ..Modifiers::default() },
         });
     };
     let tab = |f: &mut Fixture, shift| {
@@ -312,10 +253,10 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     let leave = |f: &mut Fixture| {
         f.raw(RawInputEvent::PointerMoved {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            device: PointerDevice::Mouse,
-            position: off,
-            delta: (400.0, 400.0),
+            time:      Instant::now(),
+            device:    PointerDevice::Mouse,
+            position:  off,
+            delta:     (400.0, 400.0),
         });
     };
 
@@ -334,10 +275,7 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     assert!(f.facts(1).focused());
     f.click(1);
     f.frame();
-    assert!(
-        cue(&f, 1).is_some(),
-        "default Button cue still shows after a click"
-    );
+    assert!(cue(&f, 1).is_some(), "default Button cue still shows after a click");
     tab(&mut f, true);
     assert!(f.facts(0).focused());
     assert_eq!(cue(&f, 0), gold_ring);
@@ -346,11 +284,11 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     leave(&mut f);
     f.raw(RawInputEvent::PointerButton {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
-        state: RawButtonState::Released,
-        position: off,
+        time:      Instant::now(),
+        device:    PointerDevice::Mouse,
+        button:    PointerButton::Primary,
+        state:     RawButtonState::Released,
+        position:  off,
     });
     f.frame();
     assert_eq!(clicks.get(), 1, "release outside cancels activation");
@@ -358,21 +296,14 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     assert!(!f.facts(0).pointer_captured());
     assert_eq!(cue(&f, 0), None);
 
-    for (code, physical) in [
-        (KeyCode::Enter, PhysicalKeyCode::Enter),
-        (KeyCode::Space, PhysicalKeyCode::Space),
-    ] {
+    for (code, physical) in [(KeyCode::Enter, PhysicalKeyCode::Enter), (KeyCode::Space, PhysicalKeyCode::Space)] {
         assert_eq!(cue(&f, 0), None);
         let before = clicks.get();
         key(&mut f, code, physical, KeyState::Down, false);
         f.frame();
         assert_eq!(clicks.get(), before);
         assert_eq!(f.owner(0), owner);
-        assert_eq!(
-            cue(&f, 0),
-            gold_ring,
-            "keyboard cue appears on the same focused owner"
-        );
+        assert_eq!(cue(&f, 0), gold_ring, "keyboard cue appears on the same focused owner");
         key(&mut f, code, physical, KeyState::Up, false);
         f.frame();
         assert_eq!(clicks.get(), before + 1);
@@ -394,69 +325,36 @@ fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
     tab(&mut f, true);
     assert_eq!(cue(&f, 0), gold_ring);
     for active in [false, true] {
-        crate::core::app::handle_window_focus_changed(
-            &mut f.domains,
-            &mut f.router,
-            &mut f.tree,
-            WindowId::PRIMARY,
-            active,
-            &mut f.text,
-        );
+        crate::core::app::handle_window_focus_changed(&mut f.domains, &mut f.router, &mut f.tree, WindowId::PRIMARY, active, &mut f.text);
         f.frame();
         assert_eq!(cue(&f, 0), None);
     }
-    f.router
-        .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
     f.frame();
     assert!(f.facts(0).focused());
-    assert_eq!(
-        cue(&f, 0),
-        None,
-        "programmatic focus has no keyboard provenance"
-    );
+    assert_eq!(cue(&f, 0), None, "programmatic focus has no keyboard provenance");
 }
 
 #[test]
 fn pointer_driven_button_pointer_lifecycle_and_keyboard_boundary() {
     let mut fixture = Fixture::new(UiInteractionPolicy::PointerDriven);
-    let rect = fixture
-        .tree
-        .get_absolute_paint_rect(fixture.nodes[0])
-        .unwrap();
+    let rect = fixture.tree.get_absolute_paint_rect(fixture.nodes[0]).unwrap();
     fixture.raw(RawInputEvent::PointerMoved {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        device: PointerDevice::Mouse,
-        position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5),
-        delta: (1.0, 1.0),
+        time:      Instant::now(),
+        device:    PointerDevice::Mouse,
+        position:  Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5),
+        delta:     (1.0, 1.0),
     });
     fixture.frame();
-    assert_eq!(
-        fixture
-            .widget::<Button>(0)
-            .resolved_appearance()
-            .unwrap()
-            .paint_case(),
-        ButtonPaintCase::Hovered
-    );
+    assert_eq!(fixture.widget::<Button>(0).resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Hovered);
     fixture.button_event(0, RawButtonState::Pressed);
     fixture.frame();
     let appearance = fixture.widget::<Button>(0).resolved_appearance().unwrap();
     assert_eq!(appearance.paint_case(), ButtonPaintCase::Pressed);
     assert!(appearance.request().input.framework().focused());
-    assert!(
-        !appearance
-            .request()
-            .input
-            .framework()
-            .navigation_cue_eligible()
-    );
-    assert!(
-        !appearance
-            .composition()
-            .iter()
-            .any(|layer| layer.role == AppearanceRole::FocusCue)
-    );
+    assert!(!appearance.request().input.framework().navigation_cue_eligible());
+    assert!(!appearance.composition().iter().any(|layer| layer.role == AppearanceRole::FocusCue));
     fixture.button_event(0, RawButtonState::Released);
     fixture.frame();
     assert_eq!(fixture.clicks.get(), 1);
@@ -514,25 +412,17 @@ fn pointer_driven_button_pointer_lifecycle_and_keyboard_boundary() {
             repeat: false,
             modifiers: Modifiers::default(),
         });
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            Some(fixture.owner(0))
-        );
-        assert_eq!(
-            fixture.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Navigation
-        );
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(0)));
+        assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
         assert_eq!(fixture.clicks.get(), 1);
         assert!(!fixture.widget::<Button>(0).keyboard_pulse_active.get());
     }
     let commands = Rc::new(Cell::new(0));
     let count = Rc::clone(&commands);
-    fixture
-        .app
-        .bind_shortcut(Shortcut::key(KeyCode::Enter), move |_| {
-            count.set(count.get() + 1);
-            true
-        });
+    fixture.app.bind_shortcut(Shortcut::key(KeyCode::Enter), move |_| {
+        count.set(count.get() + 1);
+        true
+    });
     fixture.key(KeyCode::Enter);
     assert_eq!(commands.get(), 1);
     assert_eq!(fixture.clicks.get(), 1);
@@ -542,20 +432,18 @@ fn pointer_driven_button_pointer_lifecycle_and_keyboard_boundary() {
         ..Default::default()
     };
     fixture.raw(RawInputEvent::Key {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Character('h'),
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Character('h'),
         physical_key: PhysicalKeyCode::KeyH,
-        reservation: None,
-        state: KeyState::Down,
-        repeat: true,
-        modifiers: original,
+        reservation:  None,
+        state:        KeyState::Down,
+        repeat:       true,
+        modifiers:    original,
     });
-    assert!(
-        matches!(fixture.screen_events.borrow().last(), Some(FusedInputEvent::KeyDown {
+    assert!(matches!(fixture.screen_events.borrow().last(), Some(FusedInputEvent::KeyDown {
         key_code: KeyCode::Character('h'), physical_key: PhysicalKeyCode::KeyH, modifiers, repeat: true, ..
-    }) if *modifiers == original)
-    );
+    }) if *modifiers == original));
 }
 
 #[test]
@@ -575,35 +463,23 @@ fn pointer_driven_preserves_default_navigation_activation_and_cue() {
     fixture.key(KeyCode::Enter);
     assert!(fixture.widget::<Button>(0).keyboard_pulse_active.get());
     fixture.raw(RawInputEvent::Key {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::Enter,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Enter,
         physical_key: PhysicalKeyCode::Enter,
-        reservation: None,
-        state: KeyState::Up,
-        repeat: false,
-        modifiers: Modifiers::default(),
+        reservation:  None,
+        state:        KeyState::Up,
+        repeat:       false,
+        modifiers:    Modifiers::default(),
     });
     assert_eq!(fixture.clicks.get(), 2);
     fixture.key(KeyCode::Tab);
-    assert_eq!(
-        fixture.domains.primary_state().focus_manager.focused(),
-        Some(fixture.owner(1))
-    );
+    assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(1)));
     fixture.click(2);
-    assert_eq!(
-        fixture.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Capture
-    );
+    assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
     fixture.key(KeyCode::Tab);
-    assert_eq!(
-        fixture.domains.primary_state().focus_manager.focused(),
-        Some(fixture.owner(3))
-    );
-    assert_eq!(
-        fixture.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Capture
-    );
+    assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(3)));
+    assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
 }
 
 #[test]
@@ -616,8 +492,8 @@ fn pointer_driven_text_capture_edit_escape_and_unhandled_tab() {
     fixture.key(KeyCode::End);
     fixture.raw(RawInputEvent::TextInput {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        text: "漢x".into(),
+        time:      Instant::now(),
+        text:      "漢x".into(),
         modifiers: Modifiers::default(),
     });
     assert_eq!(fixture.widget::<TextField>(2).text(), "kept漢x");
@@ -625,19 +501,13 @@ fn pointer_driven_text_capture_edit_escape_and_unhandled_tab() {
     fixture.key(KeyCode::Escape);
     assert!(fixture.screen_events.borrow().is_empty());
     assert_eq!(fixture.widget::<TextField>(2).text(), "kept漢x");
-    assert_eq!(
-        fixture.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
-    assert_eq!(
-        fixture.domains.primary_state().focus_manager.focused(),
-        Some(fixture.owner(2))
-    );
+    assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+    assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(2)));
     fixture.key(KeyCode::Character('i'));
     fixture.raw(RawInputEvent::TextInput {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        text: "leak".into(),
+        time:      Instant::now(),
+        text:      "leak".into(),
         modifiers: Modifiers::default(),
     });
     assert_eq!(fixture.widget::<TextField>(2).text(), "kept漢x");
@@ -647,26 +517,14 @@ fn pointer_driven_text_capture_edit_escape_and_unhandled_tab() {
             .screen_events
             .borrow()
             .iter()
-            .filter(|event| matches!(
-                event,
-                FusedInputEvent::KeyDown {
-                    key_code: KeyCode::Escape,
-                    ..
-                }
-            ))
+            .filter(|event| matches!(event, FusedInputEvent::KeyDown { key_code: KeyCode::Escape, .. }))
             .count(),
         1
     );
     fixture.click(2);
     fixture.key(KeyCode::Tab);
-    assert_eq!(
-        fixture.domains.primary_state().focus_manager.focused(),
-        Some(fixture.owner(2))
-    );
-    assert_eq!(
-        fixture.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(2)));
+    assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
     assert_eq!(fixture.widget::<TextField>(2).text(), "kept漢x");
     assert_eq!(fixture.widget::<TextField>(3).text(), "neighbor");
     fixture.frame();
@@ -715,80 +573,50 @@ fn pointer_driven_physical_editor_records_once_and_preserves_reserved_cancel() {
         fixture.click(4);
         fixture.key(key);
         assert_eq!(fixture.widget::<KeybindEditor>(4).value(), Some(recorded));
-        assert_eq!(
-            fixture.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Navigation
-        );
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            Some(fixture.owner(4))
-        );
+        assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(4)));
     }
     fixture.click(4);
     fixture.raw(RawInputEvent::Key {
-        window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        key_code: KeyCode::F11,
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::F11,
         physical_key: PhysicalKeyCode::F11,
-        reservation: Some(KeyboardKeyReservation::Fullscreen),
-        state: KeyState::Down,
-        repeat: false,
-        modifiers: Modifiers::default(),
+        reservation:  Some(KeyboardKeyReservation::Fullscreen),
+        state:        KeyState::Down,
+        repeat:       false,
+        modifiers:    Modifiers::default(),
     });
     assert_eq!(fixture.widget::<KeybindEditor>(4).value(), Some(recorded));
     assert_eq!(fixture.recordings.borrow().len(), 1);
-    assert_eq!(
-        fixture.domains.primary_state().keyboard_mode,
-        KeyboardAuthorityMode::Navigation
-    );
+    assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
 }
 
 #[test]
 fn pointer_driven_public_configs_propagate_to_primary_and_registered_domains() {
-    for policy in [
-        UiInteractionPolicy::NavigationAndCapture,
-        UiInteractionPolicy::PointerDriven,
-    ] {
+    for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
         let app = AppConfig::default().with_ui_interaction_policy(policy);
-        let ui = UiThreadConfig::new(
-            Theme::dark(),
-            Box::new(FontManagerTextEngine::new()),
-            Constraints::loose(Size::new(100.0, 100.0)),
-        )
-        .with_ui_interaction_policy(policy);
+        let ui = UiThreadConfig::new(Theme::dark(), Box::new(FontManagerTextEngine::new()), Constraints::loose(Size::new(100.0, 100.0)))
+            .with_ui_interaction_policy(policy);
         for mut domains in [app.interaction_domains(), ui.interaction_domains()] {
             assert_eq!(domains.primary_state().ui_interaction_policy(), policy);
             let registered = domains.register_window(WindowId(42));
-            assert_eq!(
-                domains.state(registered).unwrap().ui_interaction_policy(),
-                policy
-            );
-            assert_eq!(
-                domains.state(registered).unwrap().keyboard_mode,
-                KeyboardAuthorityMode::Navigation
-            );
+            assert_eq!(domains.state(registered).unwrap().ui_interaction_policy(), policy);
+            assert_eq!(domains.state(registered).unwrap().keyboard_mode, KeyboardAuthorityMode::Navigation);
             assert!(!domains.should_route_event(&FusedInputEvent::KeyDown {
-                window_id: WindowId(42),
-                time: Instant::now(),
-                key_code: KeyCode::Enter,
+                window_id:    WindowId(42),
+                time:         Instant::now(),
+                key_code:     KeyCode::Enter,
                 physical_key: PhysicalKeyCode::Enter,
-                reservation: None,
-                modifiers: Modifiers::default(),
-                repeat: false,
+                reservation:  None,
+                modifiers:    Modifiers::default(),
+                repeat:       false,
             }));
         }
     }
+    assert_eq!(AppConfig::new("default").ui_interaction_policy, UiInteractionPolicy::NavigationAndCapture);
     assert_eq!(
-        AppConfig::new("default").ui_interaction_policy,
-        UiInteractionPolicy::NavigationAndCapture
-    );
-    assert_eq!(
-        UiThreadConfig::new(
-            Theme::dark(),
-            Box::new(FontManagerTextEngine::new()),
-            Constraints::loose(Size::new(100.0, 100.0))
-        )
-        .ui_interaction_policy,
+        UiThreadConfig::new(Theme::dark(), Box::new(FontManagerTextEngine::new()), Constraints::loose(Size::new(100.0, 100.0))).ui_interaction_policy,
         UiInteractionPolicy::NavigationAndCapture
     );
 }

@@ -14,27 +14,31 @@
 
 use std::collections::HashMap;
 
-use crate::model::tree::Tree;
-use crate::model::tree_row_provider::{TreeListProjection, TreeRowProvider};
-use crate::model::tree_types::{TreeAdapter, TreeNodeId};
-use crate::widgets::tabular_view::row::RowId;
+use crate::{
+    model::{
+        tree::Tree,
+        tree_row_provider::{TreeListProjection, TreeRowProvider},
+        tree_types::{TreeAdapter, TreeNodeId},
+    },
+    widgets::tabular_view::row::RowId,
+};
 
 // =============================================================================
 // Test Adapter (same shape as tree.rs tests)
 // =============================================================================
 
 struct TestAdapter {
-    roots: Vec<TreeNodeId>,
+    roots:        Vec<TreeNodeId>,
     children_map: HashMap<TreeNodeId, Vec<TreeNodeId>>,
-    rev: u64,
+    rev:          u64,
 }
 
 impl TestAdapter {
     fn new() -> Self {
         Self {
-            roots: Vec::new(),
+            roots:        Vec::new(),
             children_map: HashMap::new(),
-            rev: 1,
+            rev:          1,
         }
     }
 
@@ -89,9 +93,7 @@ fn build_tree() -> TestAdapter {
 
 /// Materialize RowIds from a TreeRowProvider (for row identity verification).
 fn materialize_row_ids(provider: &dyn TreeRowProvider) -> Vec<RowId> {
-    (0..provider.row_count())
-        .map(|i| RowId::from_raw(provider.node_id_at(i).raw()))
-        .collect()
+    (0..provider.row_count()).map(|i| RowId::from_raw(provider.node_id_at(i).raw())).collect()
 }
 
 // =============================================================================

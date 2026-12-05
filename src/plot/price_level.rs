@@ -32,16 +32,16 @@ impl Default for TagSide {
 /// A single line of text inside a tag.
 #[derive(Debug, Clone)]
 pub struct TagLine {
-    pub text: String,
-    pub color: Option<Color>,
+    pub text:   String,
+    pub color:  Option<Color>,
     pub dimmed: bool,
 }
 
 impl TagLine {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
-            color: None,
+            text:   text.into(),
+            color:  None,
             dimmed: false,
         }
     }
@@ -60,31 +60,31 @@ impl TagLine {
 /// A horizontal price line with an attached tag.
 #[derive(Debug, Clone)]
 pub struct PriceLevel {
-    pub id: u64,
-    pub y: f64,
+    pub id:         u64,
+    pub y:          f64,
     /// Smoothed display position. Lerps toward `y` each frame.
     /// Rendering reads this, not `y`. Initialized to `y`.
-    pub display_y: f64,
-    pub color: Color,
+    pub display_y:  f64,
+    pub color:      Color,
     pub line_style: PriceLevelLine,
-    pub tag_side: TagSide,
-    pub tag: Vec<TagLine>,
-    pub draggable: bool,
-    pub group: Option<String>,
+    pub tag_side:   TagSide,
+    pub tag:        Vec<TagLine>,
+    pub draggable:  bool,
+    pub group:      Option<String>,
 }
 
 impl Default for PriceLevel {
     fn default() -> Self {
         Self {
-            id: 0,
-            y: 0.0,
-            display_y: 0.0,
-            color: Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+            id:         0,
+            y:          0.0,
+            display_y:  0.0,
+            color:      Color::from_srgb(0.5, 0.5, 0.5, 0.8),
             line_style: PriceLevelLine::Solid,
-            tag_side: TagSide::Right,
-            tag: Vec::new(),
-            draggable: false,
-            group: None,
+            tag_side:   TagSide::Right,
+            tag:        Vec::new(),
+            draggable:  false,
+            group:      None,
         }
     }
 }
@@ -116,22 +116,22 @@ impl Default for TagAnchor {
 /// Freestanding label at world coordinates.
 #[derive(Debug, Clone)]
 pub struct PlotTag {
-    pub id: u64,
-    pub x: f64,
-    pub y: f64,
-    pub tag: Vec<TagLine>,
-    pub color: Color,
+    pub id:     u64,
+    pub x:      f64,
+    pub y:      f64,
+    pub tag:    Vec<TagLine>,
+    pub color:  Color,
     pub anchor: TagAnchor,
 }
 
 impl Default for PlotTag {
     fn default() -> Self {
         Self {
-            id: 0,
-            x: 0.0,
-            y: 0.0,
-            tag: Vec::new(),
-            color: Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+            id:     0,
+            x:      0.0,
+            y:      0.0,
+            tag:    Vec::new(),
+            color:  Color::from_srgb(0.5, 0.5, 0.5, 0.8),
             anchor: TagAnchor::Above,
         }
     }
@@ -141,35 +141,35 @@ impl Default for PlotTag {
 /// None bounds span the full viewport dimension.
 #[derive(Debug, Clone)]
 pub struct PlotRegion {
-    pub id: u64,
+    pub id:           u64,
     /// World X bounds. None = span full viewport width.
-    pub x_min: Option<f64>,
-    pub x_max: Option<f64>,
+    pub x_min:        Option<f64>,
+    pub x_max:        Option<f64>,
     /// World Y bounds. None = span full viewport height.
-    pub y_min: Option<f64>,
-    pub y_max: Option<f64>,
+    pub y_min:        Option<f64>,
+    pub y_max:        Option<f64>,
     /// Fill color (typically semi-transparent).
-    pub fill_color: Color,
+    pub fill_color:   Color,
     /// Optional border color. None = no border.
     pub border_color: Option<Color>,
     /// Optional label (rendered at region center).
-    pub label: Option<String>,
+    pub label:        Option<String>,
     /// Optional group for batch removal.
-    pub group: Option<String>,
+    pub group:        Option<String>,
 }
 
 impl Default for PlotRegion {
     fn default() -> Self {
         Self {
-            id: 0,
-            x_min: None,
-            x_max: None,
-            y_min: None,
-            y_max: None,
-            fill_color: Color::from_srgb(0.5, 0.5, 0.5, 0.1),
+            id:           0,
+            x_min:        None,
+            x_max:        None,
+            y_min:        None,
+            y_max:        None,
+            fill_color:   Color::from_srgb(0.5, 0.5, 0.5, 0.1),
             border_color: None,
-            label: None,
-            group: None,
+            label:        None,
+            group:        None,
         }
     }
 }
@@ -178,28 +178,28 @@ impl Default for PlotRegion {
 /// Rendered at screen-space radius via SDF circle shader.
 #[derive(Debug, Clone)]
 pub struct PlotCircle {
-    pub id: u64,
-    pub x: f64,
-    pub y: f64,
-    pub radius: f32,
-    pub fill_color: Color,
+    pub id:           u64,
+    pub x:            f64,
+    pub y:            f64,
+    pub radius:       f32,
+    pub fill_color:   Color,
     pub border_color: Color,
     pub border_width: f32,
     /// Optional group for batch removal.
-    pub group: Option<String>,
+    pub group:        Option<String>,
 }
 
 impl Default for PlotCircle {
     fn default() -> Self {
         Self {
-            id: 0,
-            x: 0.0,
-            y: 0.0,
-            radius: 8.0,
-            fill_color: Color::TRANSPARENT,
+            id:           0,
+            x:            0.0,
+            y:            0.0,
+            radius:       8.0,
+            fill_color:   Color::TRANSPARENT,
             border_color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
             border_width: 1.5,
-            group: None,
+            group:        None,
         }
     }
 }
@@ -230,35 +230,35 @@ impl Default for PlotLineStyle {
 /// Same pattern as PriceLevel/PlotCircle — ID-based, plot-level.
 #[derive(Debug, Clone)]
 pub struct PlotLine {
-    pub id: u64,
-    pub x1: f64,
-    pub y1: f64,
-    pub x2: f64,
-    pub y2: f64,
-    pub color: Color,
-    pub width: f32,
-    pub line_style: PlotLineStyle,
+    pub id:          u64,
+    pub x1:          f64,
+    pub y1:          f64,
+    pub x2:          f64,
+    pub y2:          f64,
+    pub color:       Color,
+    pub width:       f32,
+    pub line_style:  PlotLineStyle,
     pub arrow_start: bool,
-    pub arrow_end: bool,
-    pub arrow_size: f32,
-    pub group: Option<String>,
+    pub arrow_end:   bool,
+    pub arrow_size:  f32,
+    pub group:       Option<String>,
 }
 
 impl Default for PlotLine {
     fn default() -> Self {
         Self {
-            id: 0,
-            x1: 0.0,
-            y1: 0.0,
-            x2: 0.0,
-            y2: 0.0,
-            color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-            width: 1.0,
-            line_style: PlotLineStyle::Solid,
+            id:          0,
+            x1:          0.0,
+            y1:          0.0,
+            x2:          0.0,
+            y2:          0.0,
+            color:       Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            width:       1.0,
+            line_style:  PlotLineStyle::Solid,
             arrow_start: false,
-            arrow_end: false,
-            arrow_size: 8.0,
-            group: None,
+            arrow_end:   false,
+            arrow_size:  8.0,
+            group:       None,
         }
     }
 }
@@ -275,47 +275,47 @@ pub enum PlotLineEvent {
 /// Same marker pattern as PlotLine/PlotCircle — ID-based, plot-level.
 #[derive(Debug, Clone)]
 pub struct PlotBezier {
-    pub id: u64,
+    pub id:          u64,
     /// Start point (world coordinates).
-    pub x1: f64,
-    pub y1: f64,
+    pub x1:          f64,
+    pub y1:          f64,
     /// Control point 1 (world coordinates).
-    pub cx1: f64,
-    pub cy1: f64,
+    pub cx1:         f64,
+    pub cy1:         f64,
     /// Control point 2 (world coordinates).
-    pub cx2: f64,
-    pub cy2: f64,
+    pub cx2:         f64,
+    pub cy2:         f64,
     /// End point (world coordinates).
-    pub x2: f64,
-    pub y2: f64,
+    pub x2:          f64,
+    pub y2:          f64,
     /// Visual properties.
-    pub color: Color,
-    pub width: f32,
+    pub color:       Color,
+    pub width:       f32,
     pub arrow_start: bool,
-    pub arrow_end: bool,
-    pub arrow_size: f32,
+    pub arrow_end:   bool,
+    pub arrow_size:  f32,
     /// Optional group for batch removal.
-    pub group: Option<String>,
+    pub group:       Option<String>,
 }
 
 impl Default for PlotBezier {
     fn default() -> Self {
         Self {
-            id: 0,
-            x1: 0.0,
-            y1: 0.0,
-            cx1: 0.0,
-            cy1: 0.0,
-            cx2: 0.0,
-            cy2: 0.0,
-            x2: 0.0,
-            y2: 0.0,
-            color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-            width: 1.0,
+            id:          0,
+            x1:          0.0,
+            y1:          0.0,
+            cx1:         0.0,
+            cy1:         0.0,
+            cx2:         0.0,
+            cy2:         0.0,
+            x2:          0.0,
+            y2:          0.0,
+            color:       Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            width:       1.0,
             arrow_start: false,
-            arrow_end: false,
-            arrow_size: 8.0,
-            group: None,
+            arrow_end:   false,
+            arrow_size:  8.0,
+            group:       None,
         }
     }
 }
@@ -374,10 +374,10 @@ pub enum PlotBezierEvent {
 /// Style properties apply to the segment FROM this point TO the next.
 #[derive(Debug, Clone)]
 pub struct StyledSegment {
-    pub x: f64,
-    pub y: f64,
-    pub color: Color,
-    pub width: f32,
+    pub x:          f64,
+    pub y:          f64,
+    pub color:      Color,
+    pub width:      f32,
     pub line_style: PlotLineStyle,
 }
 
@@ -386,10 +386,10 @@ pub struct StyledSegment {
 /// Same marker pattern as PlotLine/PlotBezier — ID-based, plot-level.
 #[derive(Debug, Clone)]
 pub struct PlotStyledPath {
-    pub id: u64,
+    pub id:       u64,
     pub segments: Vec<StyledSegment>,
     /// Optional group for batch removal.
-    pub group: Option<String>,
+    pub group:    Option<String>,
 }
 
 /// Events emitted by styled path interaction.
@@ -404,29 +404,29 @@ pub enum PlotStyledPathEvent {
 /// Rendering target for PlotRouter-produced paths and manual annotations.
 #[derive(Debug, Clone)]
 pub struct PlotPath {
-    pub id: u64,
-    pub points: Vec<(f64, f64)>,
-    pub color: Color,
-    pub width: f32,
+    pub id:         u64,
+    pub points:     Vec<(f64, f64)>,
+    pub color:      Color,
+    pub width:      f32,
     pub line_style: PlotLineStyle,
-    pub closed: bool,
-    pub arrow_end: bool,
+    pub closed:     bool,
+    pub arrow_end:  bool,
     pub arrow_size: f32,
-    pub group: Option<String>,
+    pub group:      Option<String>,
 }
 
 impl Default for PlotPath {
     fn default() -> Self {
         Self {
-            id: 0,
-            points: Vec::new(),
-            color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-            width: 1.0,
+            id:         0,
+            points:     Vec::new(),
+            color:      Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            width:      1.0,
             line_style: PlotLineStyle::Solid,
-            closed: false,
-            arrow_end: false,
+            closed:     false,
+            arrow_end:  false,
             arrow_size: 8.0,
-            group: None,
+            group:      None,
         }
     }
 }

@@ -1,32 +1,34 @@
-use crate::core::app::RetainedSceneTestHarness;
-use crate::core::event::{
-    FusedInputEvent, InteractionDomains, KeyCode, KeyboardAuthorityMode, Modifiers,
-    PhysicalKeyCode, WindowId,
+use crate::{
+    core::{
+        app::RetainedSceneTestHarness,
+        event::{FusedInputEvent, InteractionDomains, KeyCode, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, WindowId},
+        event_router::EventRouter,
+        icon::IconRegistry,
+        layout::Constraints,
+        math::Size,
+        theme::Theme,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    model::{
+        default_selection_resolver::DefaultSelectionResolver,
+        search_projection_harness::SearchProjectionHarness,
+        selection_resolver::{CommittedValue, OptionId, ResolverHandle},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::{actions::ActionId, binding_registry::BindingRegistry},
+    widgets::{ComboBox, flex::Flex, text_field::TextField},
 };
-use crate::core::event_router::EventRouter;
-use crate::core::icon::IconRegistry;
-use crate::core::layout::Constraints;
-use crate::core::math::Size;
-use crate::core::theme::Theme;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::model::default_selection_resolver::DefaultSelectionResolver;
-use crate::model::search_projection_harness::SearchProjectionHarness;
-use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::actions::ActionId;
-use crate::runtime::binding_registry::BindingRegistry;
-use crate::widgets::{ComboBox, flex::Flex, text_field::TextField};
 use web_time::Instant;
 
 struct Harness {
-    tree: WidgetTree,
-    root: NodeId,
-    combo_node: NodeId,
+    tree:        WidgetTree,
+    root:        NodeId,
+    combo_node:  NodeId,
     text_engine: FontManagerTextEngine,
-    frame: RetainedSceneTestHarness,
-    router: EventRouter,
-    domains: InteractionDomains,
-    bindings: BindingRegistry,
+    frame:       RetainedSceneTestHarness,
+    router:      EventRouter,
+    domains:     InteractionDomains,
+    bindings:    BindingRegistry,
 }
 
 impl Harness {
@@ -49,10 +51,7 @@ impl Harness {
         let owner = tree.node(combo_node).unwrap().id;
         let children = tree.children(combo_node);
         assert_eq!(children.len(), 1, "ComboBox must mount its TextField");
-        assert!(
-            tree.node(children[0]).unwrap().widget.as_any().is::<TextField>(),
-            "the mounted child must be the actual editor"
-        );
+        assert!(tree.node(children[0]).unwrap().widget.as_any().is::<TextField>(), "the mounted child must be the actual editor");
 
         let mut text_engine = FontManagerTextEngine::new();
         let mut frame = RetainedSceneTestHarness::new();
@@ -71,14 +70,7 @@ impl Harness {
         let mut router = EventRouter::new();
         let domain = domains.primary_state_mut();
         router.request_focus_for_widget(&mut tree, owner, domain);
-        assert!(router.handle_engine_action(
-            &mut tree,
-            ActionId::ENTER_WIDGET,
-            Some(root),
-            domain,
-            &mut text_engine,
-            Some(frame.animation_context()),
-        ));
+        assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root), domain, &mut text_engine, Some(frame.animation_context()),));
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
 
@@ -95,13 +87,7 @@ impl Harness {
     }
 
     fn combo(&self) -> &ComboBox {
-        self.tree
-            .node(self.combo_node)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ComboBox>()
-            .unwrap()
+        self.tree.node(self.combo_node).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap()
     }
 
     fn combo_mut(&mut self) -> &mut ComboBox {
@@ -130,8 +116,8 @@ impl Harness {
         for character in text.chars() {
             self.dispatch(FusedInputEvent::TextInput {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                text: character.to_string(),
+                time:      Instant::now(),
+                text:      character.to_string(),
                 modifiers: Modifiers::default(),
             });
         }
@@ -166,11 +152,7 @@ fn combo_box_text_input_updates_search_and_completion_without_leaving_typing() {
         assert_eq!(harness.combo_mut().take_committed(), None);
 
         harness.key(KeyCode::Enter, PhysicalKeyCode::Enter);
-        assert_eq!(
-            harness.combo_mut().take_committed(),
-            None,
-            "a search hint must not turn strict InputConfirm into Selection"
-        );
+        assert_eq!(harness.combo_mut().take_committed(), None, "a search hint must not turn strict InputConfirm into Selection");
         assert_eq!(harness.combo().input_text(), "jki");
     }
 }
@@ -188,10 +170,7 @@ fn combo_box_option_list_jki_navigates_and_commits_without_typing() {
     assert_eq!(harness.combo().input_text(), "");
 
     harness.text("i");
-    assert_eq!(
-        harness.combo_mut().take_committed(),
-        Some(CommittedValue::ExistingOption(OptionId::from_raw(0)))
-    );
+    assert_eq!(harness.combo_mut().take_committed(), Some(CommittedValue::ExistingOption(OptionId::from_raw(0))));
     assert_eq!(harness.combo().input_text(), "Alpha");
 }
 

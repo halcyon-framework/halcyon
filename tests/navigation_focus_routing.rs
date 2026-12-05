@@ -1,14 +1,13 @@
 // SPEC-HAL-235: Focus Resolution and Routing Authority
 // Integration tests proving focus routing is explicit, deterministic, and navigation-owned.
 
-use halcyon::compositor::Compositor;
-use halcyon::core::math::RectF;
-use halcyon::core::navigation_orchestrator::{
-    FocusTransition, IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator,
-};
-use halcyon::model::navigation_host::{
-    GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent,
-    NavigationNodeId, NavigationState,
+use halcyon::{
+    compositor::Compositor,
+    core::{
+        math::RectF,
+        navigation_orchestrator::{FocusTransition, IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator},
+    },
+    model::navigation_host::{GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent, NavigationNodeId, NavigationState},
 };
 use std::any::Any;
 
@@ -45,12 +44,7 @@ fn initial_focus_assigned_to_root_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
     assert_eq!(orch.focused_surface(), Some(root_surface));
@@ -62,12 +56,7 @@ fn advance_transfers_focus_to_new_surface() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
     let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
@@ -77,7 +66,7 @@ fn advance_transfers_focus_to_new_surface() {
         result.focus_transition,
         Some(FocusTransition::Transferred {
             from: root_surface,
-            to: new_surface,
+            to:   new_surface,
         })
     );
     assert_eq!(orch.focused_surface(), Some(new_surface));
@@ -89,12 +78,7 @@ fn retreat_transfers_focus_back() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
@@ -106,7 +90,7 @@ fn retreat_transfers_focus_back() {
         result.focus_transition,
         Some(FocusTransition::Transferred {
             from: surface_2,
-            to: surface_1,
+            to:   surface_1,
         })
     );
     assert_eq!(orch.focused_surface(), Some(surface_1));
@@ -118,12 +102,7 @@ fn replace_transfers_focus_correctly() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
@@ -139,7 +118,7 @@ fn replace_transfers_focus_correctly() {
         result.focus_transition,
         Some(FocusTransition::Transferred {
             from: surface_4,
-            to: surface_2,
+            to:   surface_2,
         })
     );
     assert_eq!(orch.focused_surface(), Some(surface_2));
@@ -152,12 +131,7 @@ fn deny_produces_no_focus_transition() {
     let mut host = NavigationHost::new(nid(1));
     host.set_guard(Box::new(DenyAllGuard));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
 
@@ -175,12 +149,7 @@ fn root_reset_transfers_focus_to_root() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
@@ -195,7 +164,7 @@ fn root_reset_transfers_focus_to_root() {
         result.focus_transition,
         Some(FocusTransition::Transferred {
             from: surface_3,
-            to: surface_1,
+            to:   surface_1,
         })
     );
     assert_eq!(orch.focused_surface(), Some(surface_1));
@@ -207,12 +176,7 @@ fn terminated_surface_never_remains_focused() {
     let mut compositor = Compositor::new(test_viewport());
     let host = NavigationHost::new(nid(1));
 
-    let mut orch = NavigationSurfaceOrchestrator::new(
-        host,
-        test_viewport(),
-        &mut compositor,
-        default_allocator(),
-    );
+    let mut orch = NavigationSurfaceOrchestrator::new(host, test_viewport(), &mut compositor, default_allocator());
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
@@ -228,11 +192,7 @@ fn terminated_surface_never_remains_focused() {
     assert_eq!(orch.focused_surface(), Some(surface_1));
 
     // Verify via terminated list
-    let terminated_ids: Vec<_> = result
-        .terminated_surfaces
-        .iter()
-        .map(|&(id, _)| id)
-        .collect();
+    let terminated_ids: Vec<_> = result.terminated_surfaces.iter().map(|&(id, _)| id).collect();
     assert!(terminated_ids.contains(&surface_2));
     // Focused surface is NOT in terminated list
     assert!(!terminated_ids.contains(&orch.focused_surface().unwrap()));

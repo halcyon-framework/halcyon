@@ -3,17 +3,18 @@
 //! Click to focus and place the caret. Type or delete text, or drag to select
 //! a range. The status label counts the field's text-change notifications.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use std::cell::Cell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    prelude::*,
+};
+use std::{cell::Cell, rc::Rc};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== TextField Editing Demo ===");
     println!("Click the field to focus it and place the blinking caret.");
@@ -26,20 +27,20 @@ fn main() {
 }
 
 struct TextFieldDemoScreen {
-    needs_rebuild: bool,
-    placeholder: Label,
-    text_changes: Rc<Cell<u64>>,
-    change_status: Option<NodeId>,
+    needs_rebuild:     bool,
+    placeholder:       Label,
+    text_changes:      Rc<Cell<u64>>,
+    change_status:     Option<NodeId>,
     displayed_changes: u64,
 }
 
 impl TextFieldDemoScreen {
     fn new() -> Self {
         Self {
-            needs_rebuild: true,
-            placeholder: Label::new(""),
-            text_changes: Rc::new(Cell::new(0)),
-            change_status: None,
+            needs_rebuild:     true,
+            placeholder:       Label::new(""),
+            text_changes:      Rc::new(Cell::new(0)),
+            change_status:     None,
             displayed_changes: 0,
         }
     }
@@ -51,54 +52,38 @@ impl Screen for TextFieldDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
         // Top spacer for vertical centering
-        let spacer1 = cx
-            .tree
-            .add_child(root, Box::new(FlexSpacer::new()), None, 0);
+        let spacer1 = cx.tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(spacer1, FlexParams::flexible(1.0));
 
         // Create a row to hold the text field with horizontal margins
-        let row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
+        let row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
 
         // Left margin
-        cx.tree
-            .add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 0);
+        cx.tree.add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 0);
 
-        let mut field = TextField::new()
-            .with_text("Click here and select some text")
-            .with_placeholder("Enter text...");
+        let mut field = TextField::new().with_text("Click here and select some text").with_placeholder("Enter text...");
         let changes = Rc::clone(&self.text_changes);
         field.set_on_change(move |_| {
-            let next = changes
-                .get()
-                .checked_add(1)
-                .expect("text change count overflow");
+            let next = changes.get().checked_add(1).expect("text change count overflow");
             changes.set(next);
         });
         cx.tree.add_child(row, Box::new(field), None, 1);
 
         // Right margin
-        cx.tree
-            .add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 2);
+        cx.tree.add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 2);
 
         // Bottom spacer for vertical centering
-        let spacer2 = cx
-            .tree
-            .add_child(root, Box::new(FlexSpacer::new()), None, 2);
+        let spacer2 = cx.tree.add_child(root, Box::new(FlexSpacer::new()), None, 2);
         cx.tree.set_flex(spacer2, FlexParams::flexible(1.0));
 
         self.displayed_changes = self.text_changes.get();
-        self.change_status = Some(cx.tree.add_child(
-            root,
-            Box::new(Label::new(format!("Text changes: {}", self.displayed_changes))),
-            None,
-            3,
-        ));
+        self.change_status = Some(
+            cx.tree
+                .add_child(root, Box::new(Label::new(format!("Text changes: {}", self.displayed_changes))), None, 3),
+        );
 
         // Bottom padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
 
         &mut self.placeholder
     }
@@ -140,13 +125,15 @@ impl Screen for TextFieldDemoScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halcyon::core::event_router::EventRouter;
-    use halcyon::core::input_fusion::InputFusion;
-    use halcyon::core::rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard};
-    use halcyon::runtime::actions::ActionId;
-    use halcyon::runtime::binding_registry::BindingRegistry;
-    use halcyon::widgets::screen_host::ScreenHost;
-    use halcyon::widgets::text_widget_test_harness::TextWidgetTestHarnessRead;
+    use halcyon::{
+        core::{
+            event_router::EventRouter,
+            input_fusion::InputFusion,
+            rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard},
+        },
+        runtime::{actions::ActionId, binding_registry::BindingRegistry},
+        widgets::{screen_host::ScreenHost, text_widget_test_harness::TextWidgetTestHarnessRead},
+    };
     use std::time::Instant;
 
     #[test]
@@ -157,8 +144,8 @@ mod tests {
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let mut screen = TextFieldDemoScreen::new();
         screen.build(&mut ScreenFrameContext {
-            app: &mut app,
-            tree: &mut tree,
+            app:         &mut app,
+            tree:        &mut tree,
             parent_node: root,
         });
 
@@ -167,14 +154,7 @@ mod tests {
         ticker.begin_frame();
         {
             let _layout = LayoutAuthorityGuard::enter();
-            layout_tree(
-                &mut tree,
-                root,
-                Constraints::tight(Size::new(600.0, 200.0)),
-                &theme,
-                &mut text_engine,
-                None,
-            );
+            layout_tree(&mut tree, root, Constraints::tight(Size::new(600.0, 200.0)), &theme, &mut text_engine, None);
         }
         let column = tree.children(root)[0];
         let row = tree.children(column)[1];
@@ -183,14 +163,7 @@ mod tests {
         let mut domain = InteractionDomainState::new();
         let mut router = EventRouter::new();
         for action in [ActionId::FOCUS_NEXT, ActionId::ENTER_WIDGET] {
-            assert!(router.handle_engine_action(
-                &mut tree,
-                action,
-                Some(root),
-                &mut domain,
-                &mut text_engine,
-                None,
-            ));
+            assert!(router.handle_engine_action(&mut tree, action, Some(root), &mut domain, &mut text_engine, None,));
         }
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
@@ -211,33 +184,19 @@ mod tests {
             }
             fusion.flush_with_gesture_sessions(&mut events);
             for event in events {
-                router.route_session_input_event(
-                    tree,
-                    event,
-                    Some(root),
-                    &mut text_engine,
-                    None,
-                    &mut domain,
-                    &mut bindings,
-                );
+                router.route_session_input_event(tree, event, Some(root), &mut text_engine, None, &mut domain, &mut bindings);
                 assert_eq!(domain.focus_manager.focused(), Some(owner));
                 assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
             }
         };
         let insert = |text: &str| RawInputEvent::TextInput {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            text: text.into(),
+            time:      Instant::now(),
+            text:      text.into(),
             modifiers: Modifiers::default(),
         };
         let snapshot = |tree: &WidgetTree| {
-            let text_field = tree
-                .node(field)
-                .unwrap()
-                .widget()
-                .as_any()
-                .downcast_ref::<TextField>()
-                .unwrap();
+            let text_field = tree.node(field).unwrap().widget().as_any().downcast_ref::<TextField>().unwrap();
             (text_field.text().to_owned(), text_field.cursor_ref().pos)
         };
 
@@ -280,11 +239,7 @@ mod tests {
                 key(KeyState::Up, Instant::now()),
             ]
         };
-        for (redo, expected, changes) in [
-            (false, &initial, 3),
-            (true, &typed, 4),
-            (false, &initial, 5),
-        ] {
+        for (redo, expected, changes) in [(false, &initial, 3), (true, &typed, 4), (false, &initial, 5)] {
             route(&mut tree, history_shortcut(redo));
             assert_eq!(&snapshot(&tree), expected);
             assert_eq!(screen.text_changes.get(), changes);

@@ -17,37 +17,37 @@ use crate::core::event::{Event, KeyCode, KeyEvent};
 #[derive(Debug, Clone, Copy)]
 pub struct TextEditingPolicy {
     /// True for single-line widgets (TextField), false for multi-line (TextArea).
-    pub single_line: bool,
+    pub single_line:               bool,
     /// Whether Enter key inserts a newline. False for TextField.
-    pub allow_newline: bool,
+    pub allow_newline:             bool,
     /// Whether pasted newlines are normalized to spaces. True for TextField.
-    pub normalize_paste_newlines: bool,
+    pub normalize_paste_newlines:  bool,
     /// Whether Up/Down arrow navigation is enabled. False for TextField.
     pub allow_vertical_navigation: bool,
     /// Whether scroll wheel events are handled. False for TextField.
-    pub allow_vertical_scroll: bool,
+    pub allow_vertical_scroll:     bool,
 }
 
 impl TextEditingPolicy {
     /// Policy for single-line text fields.
     pub fn single_line() -> Self {
         Self {
-            single_line: true,
-            allow_newline: false,
-            normalize_paste_newlines: true,
+            single_line:               true,
+            allow_newline:             false,
+            normalize_paste_newlines:  true,
             allow_vertical_navigation: false,
-            allow_vertical_scroll: false,
+            allow_vertical_scroll:     false,
         }
     }
 
     /// Policy for multi-line text areas.
     pub fn multi_line() -> Self {
         Self {
-            single_line: false,
-            allow_newline: true,
-            normalize_paste_newlines: false,
+            single_line:               false,
+            allow_newline:             true,
+            normalize_paste_newlines:  false,
             allow_vertical_navigation: true,
-            allow_vertical_scroll: true,
+            allow_vertical_scroll:     true,
         }
     }
 }
@@ -64,7 +64,7 @@ impl Default for TextEditingPolicy {
 /// Widgets may construct this from their config fields.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextEditPolicy {
-    pub enabled: bool,
+    pub enabled:   bool,
     pub read_only: bool,
 }
 
@@ -89,10 +89,7 @@ pub fn decide_text_edit_policy(policy: &TextEditPolicy, event: &Event) -> Policy
     decide_text_edit_operation(policy, || is_mutation_event(event))
 }
 
-pub(crate) fn decide_text_edit_operation(
-    policy: &TextEditPolicy,
-    mutates_document: impl FnOnce() -> bool,
-) -> PolicyDecision {
+pub(crate) fn decide_text_edit_operation(policy: &TextEditPolicy, mutates_document: impl FnOnce() -> bool) -> PolicyDecision {
     // Rule 1: Disabled widget denies all interaction
     if !policy.enabled {
         return PolicyDecision::DenyBubble;
@@ -108,18 +105,10 @@ pub(crate) fn decide_text_edit_operation(
 }
 
 pub(crate) fn is_primary_shortcut(modifiers: crate::core::event::Modifiers) -> bool {
-    primary_shortcut_for_target(
-        modifiers,
-        cfg!(target_arch = "wasm32"),
-        cfg!(target_os = "macos"),
-    )
+    primary_shortcut_for_target(modifiers, cfg!(target_arch = "wasm32"), cfg!(target_os = "macos"))
 }
 
-fn primary_shortcut_for_target(
-    modifiers: crate::core::event::Modifiers,
-    browser: bool,
-    macos: bool,
-) -> bool {
+fn primary_shortcut_for_target(modifiers: crate::core::event::Modifiers, browser: bool, macos: bool) -> bool {
     // A browser target does not identify the host OS. Both conventional editing
     // modifiers remain qualified by the original widget's keyboard Capture.
     if browser {
@@ -132,31 +121,16 @@ fn primary_shortcut_for_target(
 }
 
 pub(crate) fn is_redo_shortcut(modifiers: crate::core::event::Modifiers, text: &str) -> bool {
-    redo_shortcut_for_target(
-        modifiers,
-        text,
-        cfg!(target_arch = "wasm32"),
-        cfg!(target_os = "macos"),
-    )
+    redo_shortcut_for_target(modifiers, text, cfg!(target_arch = "wasm32"), cfg!(target_os = "macos"))
 }
 
-fn redo_shortcut_for_target(
-    modifiers: crate::core::event::Modifiers,
-    text: &str,
-    browser: bool,
-    macos: bool,
-) -> bool {
+fn redo_shortcut_for_target(modifiers: crate::core::event::Modifiers, text: &str, browser: bool, macos: bool) -> bool {
     (modifiers.meta && (browser || macos) && modifiers.shift && text.eq_ignore_ascii_case("z"))
-        || (modifiers.ctrl
-            && (browser || !macos)
-            && (text.eq_ignore_ascii_case("y")
-                || (modifiers.shift && text.eq_ignore_ascii_case("z"))))
+        || (modifiers.ctrl && (browser || !macos) && (text.eq_ignore_ascii_case("y") || (modifiers.shift && text.eq_ignore_ascii_case("z"))))
 }
 
 fn is_mutating_shortcut(text: &str) -> bool {
-    ["x", "v", "z", "y"]
-        .iter()
-        .any(|key| text.eq_ignore_ascii_case(key))
+    ["x", "v", "z", "y"].iter().any(|key| text.eq_ignore_ascii_case(key))
 }
 
 /// Classify edits before clipboard, history, composition or caret side effects.
@@ -168,11 +142,8 @@ fn is_mutation_event(event: &Event) -> bool {
             is_down: true,
             ..
         }) => {
-            matches!(
-                key_code,
-                KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter | KeyCode::Space
-            ) || (is_primary_shortcut(*modifiers)
-                && matches!(key_code, KeyCode::Character(ch) if matches!(ch.to_ascii_lowercase(), 'x' | 'v' | 'z' | 'y')))
+            matches!(key_code, KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter | KeyCode::Space)
+                || (is_primary_shortcut(*modifiers) && matches!(key_code, KeyCode::Character(ch) if matches!(ch.to_ascii_lowercase(), 'x' | 'v' | 'z' | 'y')))
         }
         Event::Text(text_event) => {
             if is_primary_shortcut(text_event.modifiers) {
@@ -181,20 +152,14 @@ fn is_mutation_event(event: &Event) -> bool {
                 !text_event.modifiers.ctrl && !text_event.modifiers.meta
             }
         }
-        Event::Ime(
-            crate::core::event::ImeEvent::PreEdit { .. }
-            | crate::core::event::ImeEvent::Commit { .. },
-        ) => true,
+        Event::Ime(crate::core::event::ImeEvent::PreEdit { .. } | crate::core::event::ImeEvent::Commit { .. }) => true,
         _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_primary_shortcut, is_redo_shortcut, primary_shortcut_for_target,
-        redo_shortcut_for_target,
-    };
+    use super::{is_primary_shortcut, is_redo_shortcut, primary_shortcut_for_target, redo_shortcut_for_target};
     use crate::core::event::Modifiers;
 
     #[test]
@@ -213,24 +178,14 @@ mod tests {
                 alt,
                 ..Default::default()
             };
-            for (index, (browser, macos)) in [(true, false), (false, true), (false, false)]
-                .into_iter()
-                .enumerate()
-            {
+            for (index, (browser, macos)) in [(true, false), (false, true), (false, false)].into_iter().enumerate() {
                 assert_eq!(
                     primary_shortcut_for_target(modifiers, browser, macos),
                     expected[index],
                     "ctrl={ctrl} meta={meta} alt={alt} browser={browser} macos={macos}"
                 );
             }
-            assert_eq!(
-                is_primary_shortcut(modifiers),
-                primary_shortcut_for_target(
-                    modifiers,
-                    cfg!(target_arch = "wasm32"),
-                    cfg!(target_os = "macos")
-                )
-            );
+            assert_eq!(is_primary_shortcut(modifiers), primary_shortcut_for_target(modifiers, cfg!(target_arch = "wasm32"), cfg!(target_os = "macos")));
         }
     }
 
@@ -256,25 +211,14 @@ mod tests {
                 shift,
                 ..Default::default()
             };
-            for (index, (browser, macos)) in [(true, false), (false, true), (false, false)]
-                .into_iter()
-                .enumerate()
-            {
+            for (index, (browser, macos)) in [(true, false), (false, true), (false, false)].into_iter().enumerate() {
                 assert_eq!(
                     redo_shortcut_for_target(modifiers, text, browser, macos),
                     expected[index],
                     "ctrl={ctrl} meta={meta} shift={shift} text={text:?} browser={browser} macos={macos}"
                 );
             }
-            assert_eq!(
-                is_redo_shortcut(modifiers, text),
-                redo_shortcut_for_target(
-                    modifiers,
-                    text,
-                    cfg!(target_arch = "wasm32"),
-                    cfg!(target_os = "macos")
-                )
-            );
+            assert_eq!(is_redo_shortcut(modifiers, text), redo_shortcut_for_target(modifiers, text, cfg!(target_arch = "wasm32"), cfg!(target_os = "macos")));
         }
     }
 }

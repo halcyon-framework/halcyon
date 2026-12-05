@@ -132,7 +132,12 @@ impl CellPainter for TaskCellPainter {
             text_color
         };
 
-        let mut text_x = rect.x + if OPEN_TASK_EDITORS.contains(&column) { cx.theme.geometry.text_field.padding_x } else { text_padding };
+        let mut text_x = rect.x
+            + if OPEN_TASK_EDITORS.contains(&column) {
+                cx.theme.geometry.text_field.padding_x
+            } else {
+                text_padding
+            };
         if let Some(icon) = facts.icon(column) {
             if let Some(definition) = cx.icon_registry.get(icon) {
                 let size = IconSize::L.logical_px();
@@ -428,7 +433,7 @@ impl TaskSource {
                     Some(SortDirection::Descending) => {}
                 }
             }
-            SortOperation::CycleAdditive(key) =>
+            SortOperation::CycleAdditive(key) => {
                 if let Some(index) = spec.terms.iter().position(|term| term.key == key) {
                     if spec.terms[index].direction == SortDirection::Ascending {
                         spec.terms[index].direction = SortDirection::Descending;
@@ -437,7 +442,8 @@ impl TaskSource {
                     }
                 } else {
                     spec.terms.push(SortTerm::new(key, SortDirection::Ascending));
-                },
+                }
+            }
             SortOperation::SetDirection { key, direction, additive } => {
                 if !additive {
                     spec.terms.clear();

@@ -67,8 +67,8 @@ pub enum UiScaleRequestOutcome {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleRequestStatus {
     pub request_id: u64,
-    pub value: UiScale,
-    pub outcome: UiScaleRequestOutcome,
+    pub value:      UiScale,
+    pub outcome:    UiScaleRequestOutcome,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,47 +89,47 @@ pub enum UiScaleTargetOutput {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleEffectiveSnapshot {
-    pub admitted_revision: u64,
-    pub metrics_revision: u64,
-    pub surface: SurfaceId,
-    pub platform_density: f32,
-    pub physical_size: (u32, u32),
+    pub admitted_revision:      u64,
+    pub metrics_revision:       u64,
+    pub surface:                SurfaceId,
+    pub platform_density:       f32,
+    pub physical_size:          (u32, u32),
     pub effective_scale_factor: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleTargetStatus {
-    pub surface: SurfaceId,
+    pub surface:   SurfaceId,
     pub effective: Option<UiScaleEffectiveSnapshot>,
-    pub output: UiScaleTargetOutput,
+    pub output:    UiScaleTargetOutput,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleStatus {
-    pub requested: Option<UiScaleRequestStatus>,
-    pub admitted: UiScale,
+    pub requested:         Option<UiScaleRequestStatus>,
+    pub admitted:          UiScale,
     pub admitted_revision: u64,
-    pub target: Option<UiScaleTargetStatus>,
+    pub target:            Option<UiScaleTargetStatus>,
 }
 
 pub(crate) struct UiScaleState {
-    admitted: UiScale,
-    revision: u64,
-    last_request_id: u64,
+    admitted:              UiScale,
+    revision:              u64,
+    last_request_id:       u64,
     last_metrics_revision: u64,
-    requested: Option<UiScaleRequestStatus>,
-    targets: HashMap<SurfaceId, UiScaleTargetStatus>,
+    requested:             Option<UiScaleRequestStatus>,
+    targets:               HashMap<SurfaceId, UiScaleTargetStatus>,
 }
 
 impl UiScaleState {
     pub(crate) fn initial(value: UiScale) -> Self {
         Self {
-            admitted: value,
-            revision: 0,
-            last_request_id: 0,
+            admitted:              value,
+            revision:              0,
+            last_request_id:       0,
             last_metrics_revision: 0,
-            requested: None,
-            targets: HashMap::new(),
+            requested:             None,
+            targets:               HashMap::new(),
         }
     }
 
@@ -157,9 +157,8 @@ impl UiScaleState {
     }
 
     pub(crate) fn pending(&self) -> Option<UiScale> {
-        self.requested.and_then(|request| {
-            (request.outcome == UiScaleRequestOutcome::Queued).then_some(request.value)
-        })
+        self.requested
+            .and_then(|request| (request.outcome == UiScaleRequestOutcome::Queued).then_some(request.value))
     }
 
     pub(crate) fn reject_pending(&mut self, reason: UiScaleRejection) {
@@ -174,10 +173,7 @@ impl UiScaleState {
         let Some(value) = self.pending() else {
             return false;
         };
-        let revision = self
-            .revision
-            .checked_add(1)
-            .expect("queued UI scale request reserved its next revision");
+        let revision = self.revision.checked_add(1).expect("queued UI scale request reserved its next revision");
         self.admitted = value;
         self.revision = revision;
         self.requested.as_mut().unwrap().outcome = UiScaleRequestOutcome::Admitted { revision };
@@ -195,20 +191,15 @@ impl UiScaleState {
 
     pub(crate) fn status(&self, surface: Option<SurfaceId>) -> UiScaleStatus {
         UiScaleStatus {
-            requested: self.requested,
-            admitted: self.admitted,
+            requested:         self.requested,
+            admitted:          self.admitted,
             admitted_revision: self.revision,
-            target: surface.map(|surface| {
-                self.targets
-                    .get(&surface)
-                    .copied()
-                    .unwrap_or(UiScaleTargetStatus {
-                        surface,
-                        effective: None,
-                        output: UiScaleTargetOutput::Unavailable(
-                            UiScaleTargetFailure::UnknownTarget,
-                        ),
-                    })
+            target:            surface.map(|surface| {
+                self.targets.get(&surface).copied().unwrap_or(UiScaleTargetStatus {
+                    surface,
+                    effective: None,
+                    output: UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::UnknownTarget),
+                })
             }),
         }
     }
@@ -221,10 +212,7 @@ impl UiScaleState {
         effective_scale_factor: f32,
         output: UiScaleTargetOutput,
     ) {
-        let previous = self
-            .targets
-            .get(&surface)
-            .and_then(|target| target.effective);
+        let previous = self.targets.get(&surface).and_then(|target| target.effective);
         let (metrics_revision, metrics_changed) = match previous {
             Some(previous)
                 if previous.admitted_revision == self.revision
@@ -276,38 +264,39 @@ impl UiScaleState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::*;
-    use super::*;
-    use crate::core::event::{
-        CancellationReason, Event, EventPhase, GestureKind, InteractionDomains,
-        KeyboardAuthorityMode, PointerButton, PointerDevice, PointerEventKind, PointerId,
-        RawButtonState, RawInputEvent, WindowId,
+    use super::{super::*, *};
+    use crate::{
+        core::{
+            event::{
+                CancellationReason, Event, EventPhase, GestureKind, InteractionDomains, KeyboardAuthorityMode, PointerButton, PointerDevice, PointerEventKind,
+                PointerId, RawButtonState, RawInputEvent, WindowId,
+            },
+            layout::LayoutResult,
+            widget::{AbsoluteDragGeometryDependency, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        renderer::pixel_coverage::PhysicalExtent,
+        utils::id::WidgetInternalId,
+        widgets::text_field::TextField,
     };
-    use crate::core::layout::LayoutResult;
-    use crate::core::widget::{
-        AbsoluteDragGeometryDependency, EventContext, LayoutContext, PaintContext, Widget,
-        WidgetDowncast,
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        time::{Duration, Instant},
     };
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-    use crate::renderer::pixel_coverage::PhysicalExtent;
-    use crate::utils::id::WidgetInternalId;
-    use crate::widgets::text_field::TextField;
-    use std::cell::Cell;
-    use std::rc::Rc;
-    use std::time::{Duration, Instant};
 
     struct ScaleDragEditor {
-        editor: TextField,
-        dependency: Option<AbsoluteDragGeometryDependency>,
-        down: bool,
-        preview: bool,
-        paints: Cell<u32>,
+        editor:          TextField,
+        dependency:      Option<AbsoluteDragGeometryDependency>,
+        down:            bool,
+        preview:         bool,
+        paints:          Cell<u32>,
         painted_preview: Cell<bool>,
-        capture_enters: u32,
-        capture_leaves: u32,
+        capture_enters:  u32,
+        capture_leaves:  u32,
         gesture_cancels: u32,
         pointer_cancels: u32,
-        last_cancel: Option<CancellationReason>,
+        last_cancel:     Option<CancellationReason>,
         product_commits: u32,
     }
 
@@ -330,12 +319,7 @@ mod tests {
         fn capture_eligible(&self) -> bool {
             true
         }
-        fn layout(
-            &mut self,
-            cx: &mut LayoutContext,
-            constraints: Constraints,
-            children: &[NodeId],
-        ) -> LayoutResult {
+        fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
             self.editor.layout(cx, constraints, children)
         }
         fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
@@ -357,18 +341,11 @@ mod tests {
         fn absolute_drag_geometry_dependency(&self) -> Option<AbsoluteDragGeometryDependency> {
             self.dependency
         }
-        fn handle_event(
-            &mut self,
-            cx: &mut EventContext,
-            event: &Event,
-            phase: EventPhase,
-        ) -> bool {
+        fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
             if phase == EventPhase::Target {
                 if let Event::Pointer(pointer) = event {
                     match pointer.kind {
-                        PointerEventKind::Down
-                            if pointer.button == Some(PointerButton::Primary) =>
-                        {
+                        PointerEventKind::Down if pointer.button == Some(PointerButton::Primary) => {
                             self.down = true;
                             return true;
                         }
@@ -404,12 +381,7 @@ mod tests {
             self.preview = false;
             cx.invalidate_paint();
         }
-        fn on_pointer_capture_cancel(
-            &mut self,
-            cx: &mut EventContext,
-            _: PointerId,
-            reason: CancellationReason,
-        ) {
+        fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _: PointerId, reason: CancellationReason) {
             self.pointer_cancels += 1;
             self.last_cancel = Some(reason);
             self.down = false;
@@ -433,16 +405,16 @@ mod tests {
     }
 
     struct ScaleIntegration {
-        context: AppContext,
-        tree: WidgetTree,
-        root: NodeId,
-        domains: InteractionDomains,
-        router: EventRouter,
-        fusion: InputFusion,
-        text: FontManagerTextEngine,
-        harness: RetainedSceneTestHarness,
-        ticker: EngineTicker,
-        time: Instant,
+        context:          AppContext,
+        tree:             WidgetTree,
+        root:             NodeId,
+        domains:          InteractionDomains,
+        router:           EventRouter,
+        fusion:           InputFusion,
+        text:             FontManagerTextEngine,
+        harness:          RetainedSceneTestHarness,
+        ticker:           EngineTicker,
+        time:             Instant,
         editor_callbacks: Rc<Cell<(u32, u32)>>,
     }
 
@@ -487,7 +459,7 @@ mod tests {
                 .unwrap()
                 .dependency = Some(AbsoluteDragGeometryDependency {
                 viewport_owner: root,
-                reflow_root: root,
+                reflow_root:    root,
             });
             let mut context = AppContext::new(Theme::default());
             context.ui_scale_runtime = true;
@@ -511,33 +483,20 @@ mod tests {
                 fixture.time += Duration::from_millis(16);
                 fixture.raw(RawInputEvent::PointerMoved {
                     window_id: WindowId::PRIMARY,
-                    time: fixture.time,
-                    device: PointerDevice::Mouse,
-                    position: Point::new(x, 8.0),
-                    delta: (16.0, 0.0),
+                    time:      fixture.time,
+                    device:    PointerDevice::Mouse,
+                    position:  Point::new(x, 8.0),
+                    delta:     (16.0, 0.0),
                 });
             }
             let owner = fixture.tree.widget_id_for_node(root).unwrap();
-            assert_eq!(
-                fixture
-                    .domains
-                    .primary_state()
-                    .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE),
-                Some(owner)
-            );
-            fixture.router.request_focus_for_widget(
-                &mut fixture.tree,
-                owner,
-                fixture.domains.primary_state_mut(),
-            );
-            fixture.router.enter_capture_with_text_engine(
-                &mut fixture.tree,
-                owner,
-                root,
-                fixture.domains.primary_state_mut(),
-                Some(&mut fixture.text),
-            );
+            assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
+            fixture
+                .router
+                .request_focus_for_widget(&mut fixture.tree, owner, fixture.domains.primary_state_mut());
+            fixture
+                .router
+                .enter_capture_with_text_engine(&mut fixture.tree, owner, root, fixture.domains.primary_state_mut(), Some(&mut fixture.text));
             fixture
                 .tree
                 .node_mut(root)
@@ -552,34 +511,20 @@ mod tests {
             assert!(preview.scene_built);
             assert!(scene_has_drag_preview(&preview.scene_root));
             assert!(fixture.editor().painted_preview.get());
-            fixture.context.ui_scale.set_target(
-                SurfaceId::test_id(41),
-                1.0,
-                (800, 400),
-                1.0,
-                UiScaleTargetOutput::Submitted,
-            );
+            fixture
+                .context
+                .ui_scale
+                .set_target(SurfaceId::test_id(41), 1.0, (800, 400), 1.0, UiScaleTargetOutput::Submitted);
             fixture
         }
 
         fn editor(&self) -> &ScaleDragEditor {
-            self.tree
-                .node(self.root)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref()
-                .unwrap()
+            self.tree.node(self.root).unwrap().widget.as_any().downcast_ref().unwrap()
         }
 
         fn editor_value(&self) -> (String, usize, usize, usize) {
             let editor = &self.editor().editor;
-            (
-                editor.text().to_string(),
-                editor.cursor_pos(),
-                editor.selection().anchor,
-                editor.selection().head,
-            )
+            (editor.text().to_string(), editor.cursor_pos(), editor.selection().anchor, editor.selection().head)
         }
 
         fn raw(&mut self, raw: RawInputEvent) {
@@ -610,38 +555,24 @@ mod tests {
             self.time += Duration::from_secs(1);
             self.raw(RawInputEvent::PointerButton {
                 window_id: WindowId::PRIMARY,
-                time: self.time,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
-                state: if down {
-                    RawButtonState::Pressed
-                } else {
-                    RawButtonState::Released
-                },
-                position: Point::new(4.0, 8.0),
+                time:      self.time,
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
+                state:     if down { RawButtonState::Pressed } else { RawButtonState::Released },
+                position:  Point::new(4.0, 8.0),
             });
         }
 
         fn frame(&mut self, scale: f32) -> RetainedSceneTestFrame {
             let viewport = crate::utils::coords::checked_logical_viewport(800, 400, scale).unwrap();
             let constraints = Constraints::loose(viewport.size());
-            self.tree
-                .observe_geometry_allocation(self.root, constraints, scale);
-            if self
-                .domains
-                .primary_state()
-                .gesture_registry
-                .has_session(PointerId::MOUSE)
-            {
+            self.tree.observe_geometry_allocation(self.root, constraints, scale);
+            if self.domains.primary_state().gesture_registry.has_session(PointerId::MOUSE) {
                 assert_eq!(scale, 1.0);
                 self.time += Duration::from_millis(16);
                 let frame_time = self.ticker.begin_frame_at(self.time);
                 let mut events = Vec::new();
-                self.fusion.process_frame_with_gesture_sessions(
-                    &frame_time,
-                    &mut self.ticker,
-                    &mut events,
-                );
+                self.fusion.process_frame_with_gesture_sessions(&frame_time, &mut self.ticker, &mut events);
                 for event in events {
                     self.router.route_session_input_event(
                         &mut self.tree,
@@ -675,14 +606,7 @@ mod tests {
                 &Theme::default(),
                 &mut self.text,
                 &crate::core::icon::IconRegistry::new(&[]),
-                Some(
-                    CustomRenderTargetSnapshot::new(
-                        SurfaceId::test_id(41),
-                        PhysicalExtent::new(800, 400),
-                        scale,
-                    )
-                    .unwrap(),
-                ),
+                Some(CustomRenderTargetSnapshot::new(SurfaceId::test_id(41), PhysicalExtent::new(800, 400), scale).unwrap()),
                 Some((&self.domains, WindowId::PRIMARY)),
             )
         }
@@ -718,91 +642,29 @@ mod tests {
     #[test]
     fn ui_scale_settlement_retires_geometry_drag_without_committing_editor() {
         let mut fixture = ScaleIntegration::dragging_editor();
-        let captures = (
-            fixture.editor().capture_enters,
-            fixture.editor().capture_leaves,
-        );
+        let captures = (fixture.editor().capture_enters, fixture.editor().capture_leaves);
         let owner = fixture.tree.widget_id_for_node(fixture.root).unwrap();
         let editor_value = fixture.editor_value();
         let paints = fixture.editor().paints.get();
-        fixture
-            .context
-            .request_ui_scale(UiScale::try_from(2.0).unwrap())
-            .unwrap();
+        fixture.context.request_ui_scale(UiScale::try_from(2.0).unwrap()).unwrap();
         let settled = fixture.settle().unwrap();
-        assert_eq!(
-            settled,
-            vec![(
-                SurfaceId::test_id(41),
-                2.0,
-                RectF::new(0.0, 0.0, 400.0, 200.0)
-            )]
-        );
-        assert_eq!(
-            fixture
-                .context
-                .ui_scale_status(None)
-                .requested
-                .unwrap()
-                .outcome,
-            UiScaleRequestOutcome::Admitted { revision: 1 }
-        );
-        assert_eq!(
-            fixture.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            Some(owner)
-        );
-        assert_eq!(
-            fixture
-                .domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            None
-        );
-        assert!(
-            !fixture
-                .domains
-                .primary_state()
-                .gesture_registry
-                .has_session(PointerId::MOUSE)
-        );
-        assert_eq!(
-            fixture.editor().last_cancel,
-            Some(CancellationReason::SystemCancel)
-        );
-        assert_eq!(
-            (
-                fixture.editor().gesture_cancels,
-                fixture.editor().pointer_cancels
-            ),
-            (1, 1)
-        );
+        assert_eq!(settled, vec![(SurfaceId::test_id(41), 2.0, RectF::new(0.0, 0.0, 400.0, 200.0))]);
+        assert_eq!(fixture.context.ui_scale_status(None).requested.unwrap().outcome, UiScaleRequestOutcome::Admitted { revision: 1 });
+        assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), None);
+        assert!(!fixture.domains.primary_state().gesture_registry.has_session(PointerId::MOUSE));
+        assert_eq!(fixture.editor().last_cancel, Some(CancellationReason::SystemCancel));
+        assert_eq!((fixture.editor().gesture_cancels, fixture.editor().pointer_cancels), (1, 1));
         let successor = fixture.frame(settled[0].1);
         assert!(successor.scene_built);
         assert!(!scene_has_drag_preview(&successor.scene_root));
-        assert_eq!(
-            fixture
-                .tree
-                .get_absolute_paint_rect(fixture.root)
-                .unwrap()
-                .width,
-            400.0
-        );
+        assert_eq!(fixture.tree.get_absolute_paint_rect(fixture.root).unwrap().width, 400.0);
         assert!(fixture.editor().paints.get() > paints);
         assert!(!fixture.editor().painted_preview.get());
         assert_eq!(fixture.tree.widget_id_for_node(fixture.root), Some(owner));
         assert_eq!(fixture.editor_value(), editor_value);
-        assert_eq!(
-            (
-                fixture.editor().capture_enters,
-                fixture.editor().capture_leaves
-            ),
-            captures
-        );
+        assert_eq!((fixture.editor().capture_enters, fixture.editor().capture_leaves), captures);
         fixture.button(false);
         assert_eq!(fixture.editor().product_commits, 0);
         assert_eq!(fixture.editor_callbacks.get(), (0, 0));
@@ -811,82 +673,35 @@ mod tests {
     #[test]
     fn ui_scale_invalid_metrics_reject_before_tree_or_capture_mutation() {
         let mut fixture = ScaleIntegration::dragging_editor();
-        let captures = (
-            fixture.editor().capture_enters,
-            fixture.editor().capture_leaves,
-        );
+        let captures = (fixture.editor().capture_enters, fixture.editor().capture_leaves);
         let owner = fixture.tree.widget_id_for_node(fixture.root).unwrap();
-        let before = fixture
-            .context
-            .ui_scale_status(Some(SurfaceId::test_id(41)));
+        let before = fixture.context.ui_scale_status(Some(SurfaceId::test_id(41)));
         let rect = fixture.tree.get_absolute_paint_rect(fixture.root).unwrap();
         let editor_value = fixture.editor_value();
         let paints = fixture.editor().paints.get();
         assert!(!fixture.tree.node(fixture.root).unwrap().dirty_layout);
         assert!(!fixture.tree.node(fixture.root).unwrap().dirty_paint);
-        fixture
-            .context
-            .request_ui_scale(UiScale::try_from(f32::MIN_POSITIVE).unwrap())
-            .unwrap();
+        fixture.context.request_ui_scale(UiScale::try_from(f32::MIN_POSITIVE).unwrap()).unwrap();
         assert!(fixture.settle().is_none());
-        let after = fixture
-            .context
-            .ui_scale_status(Some(SurfaceId::test_id(41)));
-        assert_eq!(
-            (after.admitted, after.admitted_revision, after.target),
-            (before.admitted, before.admitted_revision, before.target)
-        );
+        let after = fixture.context.ui_scale_status(Some(SurfaceId::test_id(41)));
+        assert_eq!((after.admitted, after.admitted_revision, after.target), (before.admitted, before.admitted_revision, before.target));
         assert_eq!(
             after.requested.unwrap().outcome,
             UiScaleRequestOutcome::Rejected(UiScaleRejection::InvalidTargetMetrics {
-                surface: SurfaceId::test_id(41)
+                surface: SurfaceId::test_id(41),
             })
         );
-        assert_eq!(
-            fixture.tree.get_absolute_paint_rect(fixture.root).unwrap(),
-            rect
-        );
+        assert_eq!(fixture.tree.get_absolute_paint_rect(fixture.root).unwrap(), rect);
         assert_eq!(fixture.tree.widget_id_for_node(fixture.root), Some(owner));
         assert!(!fixture.tree.node(fixture.root).unwrap().dirty_layout);
         assert!(!fixture.tree.node(fixture.root).unwrap().dirty_paint);
-        assert_eq!(
-            fixture.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            Some(owner)
-        );
-        assert_eq!(
-            fixture
-                .domains
-                .primary_state()
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(owner)
-        );
-        assert!(
-            fixture
-                .domains
-                .primary_state()
-                .gesture_registry
-                .has_session(PointerId::MOUSE)
-        );
+        assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
+        assert!(fixture.domains.primary_state().gesture_registry.has_session(PointerId::MOUSE));
         assert!(fixture.editor().preview);
-        assert_eq!(
-            (
-                fixture.editor().gesture_cancels,
-                fixture.editor().pointer_cancels
-            ),
-            (0, 0)
-        );
-        assert_eq!(
-            (
-                fixture.editor().capture_enters,
-                fixture.editor().capture_leaves
-            ),
-            captures
-        );
+        assert_eq!((fixture.editor().gesture_cancels, fixture.editor().pointer_cancels), (0, 0));
+        assert_eq!((fixture.editor().capture_enters, fixture.editor().capture_leaves), captures);
         assert_eq!(fixture.editor().paints.get(), paints);
         assert_eq!(fixture.editor_value(), editor_value);
         assert_eq!(fixture.editor_callbacks.get(), (0, 0));
@@ -896,23 +711,12 @@ mod tests {
     fn ui_scale_value_is_checked_before_state_mutation() {
         assert_eq!(UiScale::default(), UiScale::ONE);
         assert_eq!(UiScale::ONE.get(), 1.0);
-        assert_eq!(
-            UiScale::try_from(f32::NAN),
-            Err(UiScaleValueError::NonFinite)
-        );
+        assert_eq!(UiScale::try_from(f32::NAN), Err(UiScaleValueError::NonFinite));
         assert_eq!(UiScale::try_from(0.0), Err(UiScaleValueError::NonPositive));
         assert_eq!(UiScale::try_from(1.25).unwrap().get(), 1.25);
         let mut unsupported = AppContext::new(Theme::default());
-        assert_eq!(
-            unsupported.request_ui_scale(UiScale::ONE),
-            Ok(UiScaleReceipt::Unchanged {
-                admitted_revision: 0
-            })
-        );
-        assert_eq!(
-            unsupported.request_ui_scale(UiScale::try_from(1.25).unwrap()),
-            Err(UiScaleRejection::UnsupportedRuntime)
-        );
+        assert_eq!(unsupported.request_ui_scale(UiScale::ONE), Ok(UiScaleReceipt::Unchanged { admitted_revision: 0 }));
+        assert_eq!(unsupported.request_ui_scale(UiScale::try_from(1.25).unwrap()), Err(UiScaleRejection::UnsupportedRuntime));
         assert_eq!(unsupported.ui_scale_status(None).requested, None);
     }
 
@@ -920,31 +724,17 @@ mod tests {
     fn ui_scale_request_is_bounded_and_settles_once() {
         let mut state = UiScaleState::initial(UiScale::ONE);
         let value = UiScale::try_from(1.25).unwrap();
-        assert_eq!(
-            state.request(value),
-            Ok(UiScaleReceipt::Queued { request_id: 1 })
-        );
+        assert_eq!(state.request(value), Ok(UiScaleReceipt::Queued { request_id: 1 }));
         assert_eq!(state.admitted(), UiScale::ONE);
-        assert_eq!(
-            state.request(UiScale::ONE),
-            Err(UiScaleRejection::PendingRequest)
-        );
+        assert_eq!(state.request(UiScale::ONE), Err(UiScaleRejection::PendingRequest));
         assert_eq!(state.pending(), Some(value));
         assert!(state.admit_pending());
         assert!(!state.admit_pending());
         assert_eq!(state.admitted(), value);
         assert_eq!(state.status(None).admitted_revision, 1);
-        assert_eq!(
-            state.status(None).requested.unwrap().outcome,
-            UiScaleRequestOutcome::Admitted { revision: 1 }
-        );
+        assert_eq!(state.status(None).requested.unwrap().outcome, UiScaleRequestOutcome::Admitted { revision: 1 });
         let unchanged = state.status(None);
-        assert_eq!(
-            state.request(value),
-            Ok(UiScaleReceipt::Unchanged {
-                admitted_revision: 1
-            })
-        );
+        assert_eq!(state.request(value), Ok(UiScaleReceipt::Unchanged { admitted_revision: 1 }));
         assert_eq!(state.status(None), unchanged);
     }
 
@@ -952,13 +742,7 @@ mod tests {
     fn ui_scale_deferred_rejection_preserves_admitted_and_effective_state() {
         let mut state = UiScaleState::initial(UiScale::ONE);
         let surface = SurfaceId::test_id(1);
-        state.set_target(
-            surface,
-            1.5,
-            (600, 300),
-            1.5,
-            UiScaleTargetOutput::Submitted,
-        );
+        state.set_target(surface, 1.5, (600, 300), 1.5, UiScaleTargetOutput::Submitted);
         let before = state.status(Some(surface));
         let value = UiScale::try_from(1.25).unwrap();
         state.request(value).unwrap();
@@ -970,14 +754,8 @@ mod tests {
         assert_eq!(rejected.admitted, before.admitted);
         assert_eq!(rejected.admitted_revision, before.admitted_revision);
         assert_eq!(rejected.target, before.target);
-        assert_eq!(
-            rejected.requested.unwrap().outcome,
-            UiScaleRequestOutcome::Rejected(reason)
-        );
-        assert_eq!(
-            state.request(value),
-            Ok(UiScaleReceipt::Queued { request_id: 2 })
-        );
+        assert_eq!(rejected.requested.unwrap().outcome, UiScaleRequestOutcome::Rejected(reason));
+        assert_eq!(state.request(value), Ok(UiScaleReceipt::Queued { request_id: 2 }));
     }
 
     #[test]
@@ -985,85 +763,26 @@ mod tests {
         let mut first = UiScaleState::initial(UiScale::ONE);
         let second = UiScaleState::initial(UiScale::try_from(0.75).unwrap());
         let surface = SurfaceId::test_id(1);
-        first.set_target(
-            surface,
-            1.5,
-            (600, 300),
-            1.5,
-            UiScaleTargetOutput::Submitted,
-        );
+        first.set_target(surface, 1.5, (600, 300), 1.5, UiScaleTargetOutput::Submitted);
         first.request(UiScale::try_from(1.25).unwrap()).unwrap();
         first.admit_pending();
         let waiting = first.status(Some(surface)).target.unwrap();
         assert_eq!(waiting.output, UiScaleTargetOutput::Pending);
         assert_eq!(waiting.effective.unwrap().admitted_revision, 0);
-        first.set_target(
-            surface,
-            1.5,
-            (600, 300),
-            1.875,
-            UiScaleTargetOutput::Pending,
-        );
-        let published = first
-            .status(Some(surface))
-            .target
-            .unwrap()
-            .effective
-            .unwrap();
-        first.set_target(
-            surface,
-            1.5,
-            (600, 300),
-            1.875,
-            UiScaleTargetOutput::Pending,
-        );
-        assert_eq!(
-            first
-                .status(Some(surface))
-                .target
-                .unwrap()
-                .effective
-                .unwrap()
-                .metrics_revision,
-            published.metrics_revision
-        );
+        first.set_target(surface, 1.5, (600, 300), 1.875, UiScaleTargetOutput::Pending);
+        let published = first.status(Some(surface)).target.unwrap().effective.unwrap();
+        first.set_target(surface, 1.5, (600, 300), 1.875, UiScaleTargetOutput::Pending);
+        assert_eq!(first.status(Some(surface)).target.unwrap().effective.unwrap().metrics_revision, published.metrics_revision);
         first.set_output(surface, UiScaleTargetOutput::Submitted);
-        assert_eq!(
-            first
-                .status(Some(surface))
-                .target
-                .unwrap()
-                .effective
-                .unwrap()
-                .admitted_revision,
-            1
-        );
-        first.set_target(
-            surface,
-            1.5,
-            (600, 300),
-            1.875,
-            UiScaleTargetOutput::Submitted,
-        );
-        assert_eq!(
-            first.status(Some(surface)).target.unwrap().output,
-            UiScaleTargetOutput::Submitted
-        );
-        first.set_target(
-            surface,
-            1.5,
-            (900, 300),
-            1.875,
-            UiScaleTargetOutput::Submitted,
-        );
+        assert_eq!(first.status(Some(surface)).target.unwrap().effective.unwrap().admitted_revision, 1);
+        first.set_target(surface, 1.5, (600, 300), 1.875, UiScaleTargetOutput::Submitted);
+        assert_eq!(first.status(Some(surface)).target.unwrap().output, UiScaleTargetOutput::Submitted);
+        first.set_target(surface, 1.5, (900, 300), 1.875, UiScaleTargetOutput::Submitted);
         let resized = first.status(Some(surface)).target.unwrap();
         assert_eq!(resized.output, UiScaleTargetOutput::Pending);
         assert!(resized.effective.unwrap().metrics_revision > published.metrics_revision);
         assert_eq!(second.admitted().get(), 0.75);
-        assert_eq!(
-            second.status(Some(surface)).target.unwrap().output,
-            UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::UnknownTarget)
-        );
+        assert_eq!(second.status(Some(surface)).target.unwrap().output, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::UnknownTarget));
         first.remove_target(surface);
         assert_eq!(first.status(Some(surface)).target.unwrap().effective, None);
     }

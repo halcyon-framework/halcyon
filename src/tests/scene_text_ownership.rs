@@ -1,5 +1,7 @@
-use crate::core::math::Point;
-use crate::core::scene::{Color, SceneBuilder};
+use crate::core::{
+    math::Point,
+    scene::{Color, SceneBuilder},
+};
 
 /// SPEC-HAL-159: Verify that push_text panics when called from unauthorized location.
 ///
@@ -9,14 +11,7 @@ use crate::core::scene::{Color, SceneBuilder};
 #[should_panic(expected = "SPEC-HAL-159 VIOLATION")]
 fn test_push_text_unauthorized_panics() {
     let mut builder = SceneBuilder::new();
-    builder.push_text(
-        Point::new(0.0, 0.0),
-        "test".to_string(),
-        12.0,
-        Color::WHITE,
-        0,
-        None,
-    );
+    builder.push_text(Point::new(0.0, 0.0), "test".to_string(), 12.0, Color::WHITE, 0, None);
 }
 
 /// SPEC-HAL-159: Verify that push_text_with_backgrounds panics when called from unauthorized location.
@@ -26,13 +21,5 @@ fn test_push_text_unauthorized_panics() {
 #[should_panic(expected = "SPEC-HAL-159 VIOLATION")]
 fn test_push_text_with_backgrounds_unauthorized_panics() {
     let mut builder = SceneBuilder::new();
-    builder.push_text_with_backgrounds(
-        Point::new(0.0, 0.0),
-        "test".to_string(),
-        12.0,
-        Color::WHITE,
-        vec![],
-        0,
-        None,
-    );
+    builder.push_text_with_backgrounds(Point::new(0.0, 0.0), "test".to_string(), 12.0, Color::WHITE, vec![], 0, None);
 }

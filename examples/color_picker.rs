@@ -1,16 +1,18 @@
 // SPEC-HAL-272: ColorPicker Demo
 // Demonstrates the interactive HSV color picker widget.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::color_picker::ColorPicker;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::color_picker::ColorPicker,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== Color Picker Demo ===");
     println!("Features:");
@@ -25,14 +27,14 @@ fn main() {
 
 struct ColorPickerDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl ColorPickerDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -42,49 +44,27 @@ impl Screen for ColorPickerDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(12.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
 
         // Center row for the picker
-        let center_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
-        cx.tree
-            .add_child(center_row, Box::new(FlexSpacer::new()), None, 0);
-        cx.tree
-            .add_child(center_row, Box::new(ColorPicker::new()), None, 1);
-        cx.tree
-            .add_child(center_row, Box::new(FlexSpacer::new()), None, 2);
+        let center_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
+        cx.tree.add_child(center_row, Box::new(FlexSpacer::new()), None, 0);
+        cx.tree.add_child(center_row, Box::new(ColorPicker::new()), None, 1);
+        cx.tree.add_child(center_row, Box::new(FlexSpacer::new()), None, 2);
 
         // Swatch row
-        let swatch_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 2);
+        let swatch_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 2);
+        cx.tree.add_child(swatch_row, Box::new(FlexSpacer::new()), None, 0);
         cx.tree
-            .add_child(swatch_row, Box::new(FlexSpacer::new()), None, 0);
-        cx.tree.add_child(
-            swatch_row,
-            Box::new(Label::new("Selected color swatch appears in SV area")),
-            None,
-            1,
-        );
-        cx.tree
-            .add_child(swatch_row, Box::new(FlexSpacer::new()), None, 2);
+            .add_child(swatch_row, Box::new(Label::new("Selected color swatch appears in SV area")), None, 1);
+        cx.tree.add_child(swatch_row, Box::new(FlexSpacer::new()), None, 2);
 
         // Help text
-        let help_row = cx
-            .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 3);
+        let help_row = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 3);
+        cx.tree.add_child(help_row, Box::new(FlexSpacer::new()), None, 0);
         cx.tree
-            .add_child(help_row, Box::new(FlexSpacer::new()), None, 0);
-        cx.tree.add_child(
-            help_row,
-            Box::new(Label::new("Drag SV area or hue strip to change color")),
-            None,
-            1,
-        );
-        cx.tree
-            .add_child(help_row, Box::new(FlexSpacer::new()), None, 2);
+            .add_child(help_row, Box::new(Label::new("Drag SV area or hue strip to change color")), None, 1);
+        cx.tree.add_child(help_row, Box::new(FlexSpacer::new()), None, 2);
 
         &mut self.placeholder
     }

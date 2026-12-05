@@ -3,9 +3,11 @@
 //! Pure data types for icon identity, classification, definition, and registry.
 //! Geometry and fill rules use the ordinary renderer Path types.
 
-use crate::core::scene::Color;
 pub use crate::renderer::path::FillRule;
-use crate::renderer::path::{Path, PathCommand};
+use crate::{
+    core::scene::Color,
+    renderer::path::{Path, PathCommand},
+};
 
 /// Stable identity token for icons. 4 bytes, cheap to pass everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,12 +60,7 @@ impl LayerRole {
         match self {
             LayerRole::Base => (r, g, b, a),
             LayerRole::Shadow => (r * 0.65, g * 0.65, b * 0.65, a),
-            LayerRole::Highlight => (
-                r + (1.0 - r) * 0.35,
-                g + (1.0 - g) * 0.35,
-                b + (1.0 - b) * 0.35,
-                a,
-            ),
+            LayerRole::Highlight => (r + (1.0 - r) * 0.35, g + (1.0 - g) * 0.35, b + (1.0 - b) * 0.35, a),
             LayerRole::Outline => (r * 0.45, g * 0.45, b * 0.45, a),
         }
     }
@@ -72,9 +69,9 @@ impl LayerRole {
 /// A single path layer within a multi-layer icon definition.
 #[derive(Debug, Clone)]
 pub struct IconLayer {
-    pub role: LayerRole,
-    pub path: Path,
-    pub fill_rule: FillRule,
+    pub role:           LayerRole,
+    pub path:           Path,
+    pub fill_rule:      FillRule,
     /// True for layers with computed geometry (line/circle expansion). Validator skips precision check.
     pub skip_precision: bool,
 }
@@ -121,23 +118,23 @@ impl IconSize {
 
 /// Complete definition of an icon: path geometry, metadata, and classification.
 pub struct IconDefinition {
-    pub id: IconId,
-    pub name: &'static str,
-    pub layers: Vec<IconLayer>,
-    pub viewbox_width: f32,
+    pub id:             IconId,
+    pub name:           &'static str,
+    pub layers:         Vec<IconLayer>,
+    pub viewbox_width:  f32,
     pub viewbox_height: f32,
-    pub default_mode: IconRenderMode,
-    pub role: IconRole,
-    pub path_hash: u64,
+    pub default_mode:   IconRenderMode,
+    pub role:           IconRole,
+    pub path_hash:      u64,
 }
 
 /// Widget-facing request type: "render icon X at this size/color/mode".
 pub struct IconSpec {
-    pub id: IconId,
-    pub size: f32,
-    pub color: Color,
+    pub id:           IconId,
+    pub size:         f32,
+    pub color:        Color,
     pub stroke_width: Option<f32>,
-    pub mode: IconRenderMode,
+    pub mode:         IconRenderMode,
 }
 
 /// Static lookup structure for icon definitions.
@@ -190,13 +187,11 @@ pub fn validate_icon(def: &IconDefinition) -> Result<(), Vec<IconViolation>> {
         violations.push(IconViolation::NoLayers);
     }
     if def.layers.len() > 5 {
-        violations.push(IconViolation::TooManyLayers {
-            count: def.layers.len(),
-        });
+        violations.push(IconViolation::TooManyLayers { count: def.layers.len() });
     }
     if (def.viewbox_width - 24.0).abs() > 1e-6 || (def.viewbox_height - 24.0).abs() > 1e-6 {
         violations.push(IconViolation::ViewboxNotStandard {
-            width: def.viewbox_width,
+            width:  def.viewbox_width,
             height: def.viewbox_height,
         });
     }
@@ -229,36 +224,19 @@ pub fn validate_icon(def: &IconDefinition) -> Result<(), Vec<IconViolation>> {
             }
         }
         if seg_count > 24 {
-            violations.push(IconViolation::TooManySegments {
-                layer: li,
-                count: seg_count,
-            });
+            violations.push(IconViolation::TooManySegments { layer: li, count: seg_count });
         }
         total_segments += seg_count;
     }
 
     if total_segments > 72 {
-        violations.push(IconViolation::TotalSegmentsExceeded {
-            count: total_segments,
-        });
+        violations.push(IconViolation::TotalSegmentsExceeded { count: total_segments });
     }
 
-    if violations.is_empty() {
-        Ok(())
-    } else {
-        Err(violations)
-    }
+    if violations.is_empty() { Ok(()) } else { Err(violations) }
 }
 
-fn check_coord(
-    violations: &mut Vec<IconViolation>,
-    layer: usize,
-    x: f32,
-    y: f32,
-    vw: f32,
-    vh: f32,
-    check_precision: bool,
-) {
+fn check_coord(violations: &mut Vec<IconViolation>, layer: usize, x: f32, y: f32, vw: f32, vh: f32, check_precision: bool) {
     if x < -1.0 || x >= vw + 1.0 || y < -1.0 || y >= vh + 1.0 {
         violations.push(IconViolation::CoordinateOutOfBounds { layer, x, y });
     }

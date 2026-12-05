@@ -1,11 +1,12 @@
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::model::order_book::{BookLevel, BookSide, LevelClassification};
-use halcyon::prelude::*;
-use halcyon::widgets::order_book::{OrderBook, OrderBookConfig, OrderBookUpdate, PriceDirection};
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{app::ScreenFrameContext, layout::FlexParams, widget::Widget, widget_tree::NodeId},
+    model::order_book::{BookLevel, BookSide, LevelClassification},
+    prelude::*,
+    widgets::{
+        order_book::{OrderBook, OrderBookConfig, OrderBookUpdate, PriceDirection},
+        scroll_area::ScrollArea,
+    },
+};
 use std::sync::Arc;
 
 use super::*;
@@ -20,10 +21,7 @@ use super::*;
 // 0.005 floor, flatlining the book. `rng >> 32` makes r span [0, 1) so the delta
 // is symmetric and the feed stays live indefinitely.
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn_book_ticker(
-    tx: crossbeam_channel::Sender<OrderBookUpdate>,
-    mid_price: f64,
-) -> std::thread::JoinHandle<()> {
+fn spawn_book_ticker(tx: crossbeam_channel::Sender<OrderBookUpdate>, mid_price: f64) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("showcase-book-ticker".into())
         .spawn(move || {
@@ -73,22 +71,22 @@ fn spawn_book_ticker(
 
                 let bids: Vec<BookLevel> = (0..30)
                     .map(|i| BookLevel {
-                        price: price - tick * (i + 1) as f64,
-                        quantity: bid_qtys[i],
-                        cumulative: 0.0,
-                        order_count: None,
+                        price:          price - tick * (i + 1) as f64,
+                        quantity:       bid_qtys[i],
+                        cumulative:     0.0,
+                        order_count:    None,
                         classification: LevelClassification::Normal,
-                        metadata: Vec::new(),
+                        metadata:       Vec::new(),
                     })
                     .collect();
                 let asks: Vec<BookLevel> = (0..30)
                     .map(|i| BookLevel {
-                        price: price + tick * (i + 1) as f64,
-                        quantity: ask_qtys[i],
-                        cumulative: 0.0,
-                        order_count: None,
+                        price:          price + tick * (i + 1) as f64,
+                        quantity:       ask_qtys[i],
+                        cumulative:     0.0,
+                        order_count:    None,
                         classification: LevelClassification::Normal,
-                        metadata: Vec::new(),
+                        metadata:       Vec::new(),
                     })
                     .collect();
 
@@ -101,10 +99,7 @@ fn spawn_book_ticker(
                 {
                     break;
                 }
-                if tx
-                    .send(OrderBookUpdate::LastPrice { price, direction })
-                    .is_err()
-                {
+                if tx.send(OrderBookUpdate::LastPrice { price, direction }).is_err() {
                     break;
                 }
             }
@@ -124,12 +119,12 @@ impl ShowcaseScreen {
             rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
             let r = ((rng >> 32) as f64) / (u32::MAX as f64);
             bids.push(BookLevel {
-                price: mid - tick * (i + 1) as f64,
-                quantity: 0.01 + r * 0.7,
-                cumulative: 0.0,
-                order_count: None,
+                price:          mid - tick * (i + 1) as f64,
+                quantity:       0.01 + r * 0.7,
+                cumulative:     0.0,
+                order_count:    None,
                 classification: LevelClassification::Normal,
-                metadata: Vec::new(),
+                metadata:       Vec::new(),
             });
         }
 
@@ -138,12 +133,12 @@ impl ShowcaseScreen {
             rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
             let r = ((rng >> 32) as f64) / (u32::MAX as f64);
             asks.push(BookLevel {
-                price: mid + tick * (i + 1) as f64,
-                quantity: 0.01 + r * 0.7,
-                cumulative: 0.0,
-                order_count: None,
+                price:          mid + tick * (i + 1) as f64,
+                quantity:       0.01 + r * 0.7,
+                cumulative:     0.0,
+                order_count:    None,
                 classification: LevelClassification::Normal,
-                metadata: Vec::new(),
+                metadata:       Vec::new(),
             });
         }
 
@@ -169,14 +164,8 @@ impl ShowcaseScreen {
         #[cfg(target_arch = "wasm32")]
         {
             drop(update_tx);
-            cx.tree.add_child(
-                parent,
-                Box::new(Label::new(
-                    "Initial book only: the mock live feed requires native worker threads.",
-                )),
-                None,
-                0,
-            );
+            cx.tree
+                .add_child(parent, Box::new(Label::new("Initial book only: the mock live feed requires native worker threads.")), None, 0);
         }
 
         // Wire tree: OrderBook -> ScrollArea -> OrderBookBody, filling the tab.

@@ -1,27 +1,28 @@
 // Order Book Demo — tabular bid/ask ladder with live mock data
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::widget::Widget;
-use halcyon::model::order_book::{BookLevel, BookSide, LevelClassification};
-use halcyon::prelude::*;
-use halcyon::widgets::order_book::{OrderBook, OrderBookConfig, OrderBookUpdate, PriceDirection};
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::FusedInputEvent,
+        widget::Widget,
+    },
+    model::order_book::{BookLevel, BookSide, LevelClassification},
+    prelude::*,
+    widgets::{
+        order_book::{OrderBook, OrderBookConfig, OrderBookUpdate, PriceDirection},
+        scroll_area::ScrollArea,
+    },
+};
 use std::sync::Arc;
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     let app = App::new(AppConfig::new("Order Book Demo").with_size(400.0, 800.0));
     app.run(OrderBookScreen::new());
 }
 
-fn spawn_book_ticker(
-    tx: crossbeam_channel::Sender<OrderBookUpdate>,
-    mid_price: f64,
-) -> std::thread::JoinHandle<()> {
+fn spawn_book_ticker(tx: crossbeam_channel::Sender<OrderBookUpdate>, mid_price: f64) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("book-ticker".into())
         .spawn(move || {
@@ -73,22 +74,22 @@ fn spawn_book_ticker(
 
                 let bids: Vec<BookLevel> = (0..30)
                     .map(|i| BookLevel {
-                        price: price - tick * (i + 1) as f64,
-                        quantity: bid_qtys[i],
-                        cumulative: 0.0,
-                        order_count: None,
+                        price:          price - tick * (i + 1) as f64,
+                        quantity:       bid_qtys[i],
+                        cumulative:     0.0,
+                        order_count:    None,
                         classification: LevelClassification::Normal,
-                        metadata: Vec::new(),
+                        metadata:       Vec::new(),
                     })
                     .collect();
                 let asks: Vec<BookLevel> = (0..30)
                     .map(|i| BookLevel {
-                        price: price + tick * (i + 1) as f64,
-                        quantity: ask_qtys[i],
-                        cumulative: 0.0,
-                        order_count: None,
+                        price:          price + tick * (i + 1) as f64,
+                        quantity:       ask_qtys[i],
+                        cumulative:     0.0,
+                        order_count:    None,
                         classification: LevelClassification::Normal,
-                        metadata: Vec::new(),
+                        metadata:       Vec::new(),
                     })
                     .collect();
 
@@ -102,10 +103,7 @@ fn spawn_book_ticker(
                     break;
                 }
 
-                if tx
-                    .send(OrderBookUpdate::LastPrice { price, direction })
-                    .is_err()
-                {
+                if tx.send(OrderBookUpdate::LastPrice { price, direction }).is_err() {
                     break;
                 }
             }
@@ -115,7 +113,7 @@ fn spawn_book_ticker(
 
 struct OrderBookScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
     ticker_handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -123,7 +121,7 @@ impl OrderBookScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
             ticker_handle: None,
         }
     }

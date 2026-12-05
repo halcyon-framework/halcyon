@@ -1,26 +1,30 @@
-use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-use crate::core::event::{
-    CursorIcon, Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyboardAuthorityMode,
-    Modifiers, PointerButton, PointerButtonsState, PointerDevice, PointerEvent, PointerEventKind,
-    PointerId, PointerType, WindowId,
+use crate::{
+    core::{
+        app::{layout_tree, test_begin_frame_layout_tracking},
+        event::{
+            CursorIcon, Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyboardAuthorityMode, Modifiers, PointerButton, PointerButtonsState,
+            PointerDevice, PointerEvent, PointerEventKind, PointerId, PointerType, WindowId,
+        },
+        event_router::EventRouter,
+        icons::builtin_registry,
+        layout::{Axis, Constraints, LayoutResult},
+        layout_transition::InterpolatedVisualRects,
+        math::{Point, RectF, Size},
+        rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
+        scene::{SceneGraph, SceneNode},
+        theme::Theme,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    runtime::binding_registry::BindingRegistry,
+    utils::id::WidgetInternalId,
+    widgets::{
+        scroll_area::ScrollArea,
+        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
+    },
 };
-use crate::core::event_router::EventRouter;
-use crate::core::icons::builtin_registry;
-use crate::core::layout::{Axis, Constraints, LayoutResult};
-use crate::core::layout_transition::InterpolatedVisualRects;
-use crate::core::math::{Point, RectF, Size};
-use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
-use crate::core::scene::{SceneGraph, SceneNode};
-use crate::core::theme::Theme;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::runtime::binding_registry::BindingRegistry;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy};
-use std::collections::HashMap;
-use std::time::Instant;
+use std::{collections::HashMap, time::Instant};
 
 const HANDLE_THICKNESS: f32 = 3.0;
 const HANDLE_HIT_THICKNESS: f32 = 9.0;
@@ -38,9 +42,7 @@ struct ViewportBoundedContent {
 
 impl ViewportBoundedContent {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -55,18 +57,10 @@ impl WidgetDowncast for ViewportBoundedContent {
 }
 
 impl Widget for ViewportBoundedContent {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         assert!(constraints.max_width.is_finite());
         assert!(constraints.max_height.is_finite());
-        LayoutResult::new(
-            Size::new(constraints.max_width, constraints.max_height),
-            Size::new(constraints.max_width, 1_200.0),
-        )
+        LayoutResult::new(Size::new(constraints.max_width, constraints.max_height), Size::new(constraints.max_width, 1_200.0))
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
@@ -82,9 +76,7 @@ impl Widget for ViewportBoundedContent {
 
 impl HitTargetPane {
     fn new() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-        }
+        Self { id: WidgetInternalId::new() }
     }
 }
 
@@ -99,12 +91,7 @@ impl WidgetDowncast for HitTargetPane {
 }
 
 impl Widget for HitTargetPane {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -120,10 +107,7 @@ impl Widget for HitTargetPane {
 }
 
 fn assert_approx_eq(actual: f32, expected: f32) {
-    assert!(
-        (actual - expected).abs() <= 0.1,
-        "expected {actual} to approximately equal {expected}"
-    );
+    assert!((actual - expected).abs() <= 0.1, "expected {actual} to approximately equal {expected}");
 }
 
 fn pointer_event(kind: PointerEventKind, local_pos: (f32, f32)) -> Event {
@@ -141,11 +125,11 @@ fn pointer_event(kind: PointerEventKind, local_pos: (f32, f32)) -> Event {
 fn pointer_move_input(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
-        time: Instant::now(),
-        pos: Point::new(x, y),
-        delta: (0.0, 0.0),
-        device: PointerDevice::Mouse,
-        buttons: PointerButtonsState::new(),
+        time:      Instant::now(),
+        pos:       Point::new(x, y),
+        delta:     (0.0, 0.0),
+        device:    PointerDevice::Mouse,
+        buttons:   PointerButtonsState::new(),
     }
 }
 
@@ -164,13 +148,7 @@ fn build_workbench_repro_split() -> (WidgetTree, NodeId, NodeId, NodeId) {
     let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
     let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
 
-    let split = tree
-        .node_mut(root)
-        .unwrap()
-        .widget
-        .as_any_mut()
-        .downcast_mut::<SplitPane>()
-        .unwrap();
+    let split = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<SplitPane>().unwrap();
     split.leading = leading;
     split.trailing = trailing;
 
@@ -182,14 +160,7 @@ fn layout_split(tree: &mut WidgetTree, root: NodeId) {
     let _guard = LayoutAuthorityGuard::enter();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
-    layout_tree(
-        tree,
-        root,
-        Constraints::tight(Size::new(WORKBENCH_REPRO_WIDTH, 240.0)),
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(tree, root, Constraints::tight(Size::new(WORKBENCH_REPRO_WIDTH, 240.0)), &theme, &mut text_engine, None);
 }
 
 fn assert_finite_rect(rect: RectF) {
@@ -222,21 +193,10 @@ fn build_wired_scroll_split() -> (WidgetTree, NodeId, [NodeId; 2], [NodeId; 2]) 
         .unwrap()
         .wire_content(trailing_body);
 
-    let split = tree
-        .node_mut(root)
-        .unwrap()
-        .widget
-        .as_any_mut()
-        .downcast_mut::<SplitPane>()
-        .unwrap();
+    let split = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<SplitPane>().unwrap();
     split.leading = leading;
     split.trailing = trailing;
-    (
-        tree,
-        root,
-        [leading, trailing],
-        [leading_body, trailing_body],
-    )
+    (tree, root, [leading, trailing], [leading_body, trailing_body])
 }
 
 fn paint_split_root(tree: &mut WidgetTree, root: NodeId) -> SceneGraph {
@@ -286,17 +246,7 @@ fn route_split_pointer_event(tree: &mut WidgetTree, root: NodeId, event: Event) 
     let root_widget_id = tree.node(root).unwrap().id;
     let tree_ptr = tree as *mut WidgetTree;
     let (mut widget, _children, rect) = tree.take_widget(root).unwrap();
-    let mut cx = EventContext::new(
-        root_widget_id,
-        tree_ptr,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    );
+    let mut cx = EventContext::new(root_widget_id, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
     let handled = widget.handle_event(&mut cx, &event, EventPhase::Target);
     {
         let _guard = LayoutAuthorityGuard::enter();
@@ -334,23 +284,13 @@ fn split_pane_wired_scroll_areas_keep_measurement_and_final_clips_finite() {
     test_begin_frame_layout_tracking();
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(
-            &mut tree,
-            root,
-            Constraints::new(345.0, 345.0, 0.0, f32::INFINITY),
-            &theme,
-            &mut text_engine,
-            None,
-        );
+        layout_tree(&mut tree, root, Constraints::new(345.0, 345.0, 0.0, f32::INFINITY), &theme, &mut text_engine, None);
     }
 
     for child in scroll_areas {
         let rect = tree.get_rect(child).expect("measured ScrollArea rect");
         assert_finite_rect(rect);
-        let clip = tree
-            .node(child)
-            .and_then(|node| node.widget.clip_bounds())
-            .expect("measured ScrollArea clip");
+        let clip = tree.node(child).and_then(|node| node.widget.clip_bounds()).expect("measured ScrollArea clip");
         assert_finite_rect(clip);
     }
     for body in bodies {
@@ -364,14 +304,7 @@ fn split_pane_wired_scroll_areas_keep_measurement_and_final_clips_finite() {
     test_begin_frame_layout_tracking();
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(
-            &mut tree,
-            root,
-            Constraints::tight(Size::new(345.0, 600.0)),
-            &theme,
-            &mut text_engine,
-            None,
-        );
+        layout_tree(&mut tree, root, Constraints::tight(Size::new(345.0, 600.0)), &theme, &mut text_engine, None);
     }
 
     for child in scroll_areas {
@@ -379,10 +312,7 @@ fn split_pane_wired_scroll_areas_keep_measurement_and_final_clips_finite() {
         assert_finite_rect(rect);
         assert!(rect.width > 0.0);
         assert!(rect.height > 0.0);
-        let clip = tree
-            .node(child)
-            .and_then(|node| node.widget.clip_bounds())
-            .expect("final ScrollArea clip");
+        let clip = tree.node(child).and_then(|node| node.widget.clip_bounds()).expect("final ScrollArea clip");
         assert_finite_rect(clip);
         assert_approx_eq(clip.width, rect.width);
         assert_approx_eq(clip.height, rect.height);
@@ -400,38 +330,12 @@ fn split_pane_drag_does_not_panic_when_minimums_exceed_available() {
     let tree_ptr = &mut tree as *mut WidgetTree;
     let (mut widget, _children, rect) = tree.take_widget(root).unwrap();
 
-    let down = pointer_event(
-        PointerEventKind::Down,
-        (leading_rect.width + 1.0, leading_rect.y + 12.0),
-    );
-    let mut cx = EventContext::new(
-        root_widget_id,
-        tree_ptr,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    );
+    let down = pointer_event(PointerEventKind::Down, (leading_rect.width + 1.0, leading_rect.y + 12.0));
+    let mut cx = EventContext::new(root_widget_id, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
     assert!(widget.handle_event(&mut cx, &down, EventPhase::Target));
 
-    let drag = pointer_event(
-        PointerEventKind::Move,
-        (leading_rect.width + 64.0, leading_rect.y + 12.0),
-    );
-    let mut cx = EventContext::new(
-        root_widget_id,
-        tree_ptr,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        true,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    );
+    let drag = pointer_event(PointerEventKind::Move, (leading_rect.width + 64.0, leading_rect.y + 12.0));
+    let mut cx = EventContext::new(root_widget_id, tree_ptr, 0, std::ptr::null_mut(), None, None, true, false, KeyboardAuthorityMode::Navigation);
     assert!(widget.handle_event(&mut cx, &drag, EventPhase::Target));
 
     {
@@ -509,25 +413,14 @@ fn split_pane_idle_separator_is_hidden_until_hover_or_active_state() {
     layout_split(&mut tree, root);
 
     let idle_graph = paint_split_root(&mut tree, root);
-    assert_eq!(
-        idle_graph.root.len(),
-        0,
-        "idle SplitPane must not add a seam line over child-owned borders"
-    );
+    assert_eq!(idle_graph.root.len(), 0, "idle SplitPane must not add a seam line over child-owned borders");
 
     let leading_rect = tree.get_rect(leading).unwrap();
-    let hover = pointer_event(
-        PointerEventKind::Move,
-        (leading_rect.width + 1.0, leading_rect.y + 12.0),
-    );
+    let hover = pointer_event(PointerEventKind::Move, (leading_rect.width + 1.0, leading_rect.y + 12.0));
     assert!(route_split_pointer_event(&mut tree, root, hover));
 
     let hover_graph = paint_split_root(&mut tree, root);
-    assert_eq!(
-        hover_graph.root.len(),
-        1,
-        "hovered SplitPane must still expose a visible handle affordance"
-    );
+    assert_eq!(hover_graph.root.len(), 1, "hovered SplitPane must still expose a visible handle affordance");
     match &hover_graph.root[0] {
         SceneNode::RoundedRect(rect) => {
             assert_approx_eq(rect.rect.width, 1.0);
@@ -552,21 +445,17 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
                     Axis::Vertical => SplitPane::vertical(NodeId(0), NodeId(0)),
                 };
                 let root = tree.create_root(
-                    Box::new(split.with_compact_gutter(compact).with_interaction_policy(
-                        SplitPaneInteractionPolicy { divider_visibility },
-                    )),
+                    Box::new(
+                        split
+                            .with_compact_gutter(compact)
+                            .with_interaction_policy(SplitPaneInteractionPolicy { divider_visibility }),
+                    ),
                     None,
                     0,
                 );
                 let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
                 let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
-                let split = tree
-                    .node_mut(root)
-                    .unwrap()
-                    .widget
-                    .as_any_mut()
-                    .downcast_mut::<SplitPane>()
-                    .unwrap();
+                let split = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<SplitPane>().unwrap();
                 split.leading = leading;
                 split.trailing = trailing;
                 layout_split(&mut tree, root);
@@ -578,19 +467,12 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
                 }
                 allocations = Some((front, back));
                 let (gutter, line, center) = match axis {
-                    Axis::Horizontal => (
-                        back.x - front.right(),
-                        RectF::new((front.right() + (gutter - 1.0) * 0.5).round(), 0.0, 1.0, 240.0),
-                        front.right() + gutter * 0.5,
-                    ),
+                    Axis::Horizontal => {
+                        (back.x - front.right(), RectF::new((front.right() + (gutter - 1.0) * 0.5).round(), 0.0, 1.0, 240.0), front.right() + gutter * 0.5)
+                    }
                     Axis::Vertical => (
                         back.y - front.bottom(),
-                        RectF::new(
-                            0.0,
-                            (front.bottom() + (gutter - 1.0) * 0.5).round(),
-                            WORKBENCH_REPRO_WIDTH,
-                            1.0,
-                        ),
+                        RectF::new(0.0, (front.bottom() + (gutter - 1.0) * 0.5).round(), WORKBENCH_REPRO_WIDTH, 1.0),
                         front.bottom() + gutter * 0.5,
                     ),
                 };
@@ -603,56 +485,37 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
                     };
                     pointer_event(kind, pos)
                 };
-                let assert_paint =
-                    |tree: &mut WidgetTree, color: Option<crate::core::paint::Color>| {
-                        let graph = paint_split_root(tree, root);
-                        let nodes = if compact && !graph.root.is_empty() {
-                            let SceneNode::Clip(clip) = &graph.root[0] else {
-                                panic!("compact divider must be clipped to its owner")
-                            };
-                            clip.children.as_slice()
-                        } else { graph.root.as_slice() };
-                        match (color, nodes) {
-                            (Some(color), [SceneNode::RoundedRect(bar)]) => {
-                                assert_eq!(bar.rect, line);
-                                assert_eq!(bar.color, color.into());
-                            }
-                            (None, []) => {}
-                            _ => panic!("unexpected divider paint: {:?}", graph.root),
-                        }
+                let assert_paint = |tree: &mut WidgetTree, color: Option<crate::core::paint::Color>| {
+                    let graph = paint_split_root(tree, root);
+                    let nodes = if compact && !graph.root.is_empty() {
+                        let SceneNode::Clip(clip) = &graph.root[0] else {
+                            panic!("compact divider must be clipped to its owner")
+                        };
+                        clip.children.as_slice()
+                    } else {
+                        graph.root.as_slice()
                     };
+                    match (color, nodes) {
+                        (Some(color), [SceneNode::RoundedRect(bar)]) => {
+                            assert_eq!(bar.rect, line);
+                            assert_eq!(bar.color, color.into());
+                        }
+                        (None, []) => {}
+                        _ => panic!("unexpected divider paint: {:?}", graph.root),
+                    }
+                };
                 let idle = (divider_visibility == Always).then_some(theme.colors.borders.default);
                 assert_paint(&mut tree, idle);
                 let edge = HANDLE_HIT_THICKNESS / 2.0;
-                assert!(!route_split_pointer_event(
-                    &mut tree,
-                    root,
-                    at(edge + 0.25, PointerEventKind::Down)
-                ));
-                assert!(route_split_pointer_event(
-                    &mut tree,
-                    root,
-                    at(edge - 0.25, PointerEventKind::Move)
-                ));
+                assert!(!route_split_pointer_event(&mut tree, root, at(edge + 0.25, PointerEventKind::Down)));
+                assert!(route_split_pointer_event(&mut tree, root, at(edge - 0.25, PointerEventKind::Move)));
                 assert_paint(&mut tree, Some(theme.colors.borders.strong));
                 route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move));
                 assert_paint(&mut tree, idle);
-                assert!(route_split_pointer_event(
-                    &mut tree,
-                    root,
-                    at(edge - 0.25, PointerEventKind::Down)
-                ));
+                assert!(route_split_pointer_event(&mut tree, root, at(edge - 0.25, PointerEventKind::Down)));
                 assert_paint(&mut tree, Some(theme.colors.accents.primary));
-                assert!(route_split_pointer_event(
-                    &mut tree,
-                    root,
-                    at(30.0, PointerEventKind::Move)
-                ));
-                assert!(route_split_pointer_event(
-                    &mut tree,
-                    root,
-                    at(30.0, PointerEventKind::Up)
-                ));
+                assert!(route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move)));
+                assert!(route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Up)));
                 layout_split(&mut tree, root);
                 let moved = tree.get_rect(leading).unwrap();
                 match axis {
@@ -680,13 +543,7 @@ fn split_pane_compact_gutter_preserves_minimum_partition_and_measurement() {
             let root = tree.create_root(Box::new(split), None, 0);
             let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
             let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
-            let split = tree
-                .node_mut(root)
-                .unwrap()
-                .widget
-                .as_any_mut()
-                .downcast_mut::<SplitPane>()
-                .unwrap();
+            let split = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<SplitPane>().unwrap();
             split.leading = leading;
             split.trailing = trailing;
             layout_split(&mut tree, root);
@@ -704,10 +561,7 @@ fn split_pane_compact_gutter_preserves_minimum_partition_and_measurement() {
             assert_eq!(first + gutter + second, total);
 
             for child in [leading, trailing] {
-                tree.replace_widget_only(
-                    child,
-                    Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(8.0, 12.0)),
-                );
+                tree.replace_widget_only(child, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(8.0, 12.0)));
             }
             test_begin_frame_layout_tracking();
             let _guard = LayoutAuthorityGuard::enter();
@@ -716,14 +570,7 @@ fn split_pane_compact_gutter_preserves_minimum_partition_and_measurement() {
                 Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, 240.0, 240.0),
                 Axis::Vertical => Constraints::new(240.0, 240.0, 0.0, f32::INFINITY),
             };
-            layout_tree(
-                &mut tree,
-                root,
-                constraints,
-                &Theme::default(),
-                &mut text,
-                None,
-            );
+            layout_tree(&mut tree, root, constraints, &Theme::default(), &mut text, None);
             let measured = tree.get_rect(root).unwrap();
             let preferred = match axis {
                 Axis::Horizontal => measured.width,
@@ -736,33 +583,35 @@ fn split_pane_compact_gutter_preserves_minimum_partition_and_measurement() {
 
 mod explicit_focus {
     use super::*;
-    use crate::core::app::app_root_overlay_input_tests::{
-        RecordingInputScreen, dispatch_physical_raw,
+    use crate::{
+        core::{
+            app::{
+                AppContext, AppRoot, RetainedSceneTestHarness,
+                app_root_overlay_input_tests::{RecordingInputScreen, dispatch_physical_raw},
+            },
+            event::{InteractionDomains, KeyCode, KeyState, PhysicalKeyCode, RawButtonState, RawInputEvent},
+            icon::IconRegistry,
+            input_fusion::InputFusion,
+            layout::FlexParams,
+        },
+        utils::id::TreeWidgetId,
+        widgets::{flex::Flex, screen_host::ScreenHost, text_field::TextField},
     };
-    use crate::core::app::{AppContext, AppRoot, RetainedSceneTestHarness};
-    use crate::core::event::{
-        InteractionDomains, KeyCode, KeyState, PhysicalKeyCode, RawButtonState, RawInputEvent,
-    };
-    use crate::core::icon::IconRegistry;
-    use crate::core::input_fusion::InputFusion;
-    use crate::core::layout::FlexParams;
-    use crate::utils::id::TreeWidgetId;
-    use crate::widgets::{flex::Flex, screen_host::ScreenHost, text_field::TextField};
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     struct Fixture {
-        tree: WidgetTree,
-        root: NodeId,
-        split: NodeId,
-        leading: NodeId,
-        field: NodeId,
-        domains: InteractionDomains,
-        app: AppRoot,
-        router: EventRouter,
-        fusion: InputFusion,
-        text: FontManagerTextEngine,
+        tree:     WidgetTree,
+        root:     NodeId,
+        split:    NodeId,
+        leading:  NodeId,
+        field:    NodeId,
+        domains:  InteractionDomains,
+        app:      AppRoot,
+        router:   EventRouter,
+        fusion:   InputFusion,
+        text:     FontManagerTextEngine,
         retained: RetainedSceneTestHarness,
-        time: Instant,
+        time:     Instant,
     }
 
     impl Fixture {
@@ -773,28 +622,17 @@ mod explicit_focus {
         fn with_compact_gutter(compact: bool) -> Self {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
-            let split = tree.add_child(
-                root,
-                Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).with_compact_gutter(compact)),
-                None,
-                0,
-            );
+            let split = tree.add_child(root, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).with_compact_gutter(compact)), None, 0);
             tree.set_flex(split, FlexParams::fixed(200.0));
             let leading = tree.add_child(split, Box::new(HitTargetPane::new()), None, 0);
             let trailing = tree.add_child(split, Box::new(HitTargetPane::new()), None, 1);
-            let pane = tree
-                .node_mut(split)
-                .unwrap()
-                .widget
-                .as_any_mut()
-                .downcast_mut::<SplitPane>()
-                .unwrap();
+            let pane = tree.node_mut(split).unwrap().widget.as_any_mut().downcast_mut::<SplitPane>().unwrap();
             pane.leading = leading;
             pane.trailing = trailing;
             let field = tree.add_child(root, Box::new(TextField::new().with_text("kept")), None, 1);
             let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
             app.push_screen(Box::new(RecordingInputScreen {
-                host: ScreenHost::new(),
+                host:   ScreenHost::new(),
                 events: Rc::new(RefCell::new(Vec::new())),
             }));
             let mut f = Self {
@@ -853,15 +691,7 @@ mod explicit_focus {
         }
 
         fn raw(&mut self, event: RawInputEvent) {
-            dispatch_physical_raw(
-                &mut self.app,
-                &mut self.tree,
-                &mut self.router,
-                self.domains.primary_state_mut(),
-                &mut self.fusion,
-                &mut self.text,
-                event,
-            );
+            dispatch_physical_raw(&mut self.app, &mut self.tree, &mut self.router, self.domains.primary_state_mut(), &mut self.fusion, &mut self.text, event);
         }
 
         fn button(&mut self, p: Point, down: bool) {
@@ -871,11 +701,7 @@ mod explicit_focus {
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
-                state: if down {
-                    RawButtonState::Pressed
-                } else {
-                    RawButtonState::Released
-                },
+                state: if down { RawButtonState::Pressed } else { RawButtonState::Released },
                 position: p,
             });
         }
@@ -902,34 +728,15 @@ mod explicit_focus {
         }
 
         fn field_text(&self) -> &str {
-            self.tree
-                .node(self.field)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<TextField>()
-                .unwrap()
-                .text()
+            self.tree.node(self.field).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap().text()
         }
 
         fn drag_divider(&mut self) {
             let p = self.divider();
             self.button(p, true);
-            assert_eq!(
-                self.domains.primary_state().focus_manager.focused(),
-                Some(self.owner(self.split))
-            );
-            assert_eq!(
-                self.domains
-                    .primary_state()
-                    .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE),
-                Some(self.owner(self.split))
-            );
-            assert_eq!(
-                self.domains.primary_state().keyboard_mode,
-                KeyboardAuthorityMode::Navigation
-            );
+            assert_eq!(self.domains.primary_state().focus_manager.focused(), Some(self.owner(self.split)));
+            assert_eq!(self.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(self.owner(self.split)));
+            assert_eq!(self.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
             let moved = Point::new(p.x + 32.0, p.y);
             let time = self.next_time();
             self.raw(RawInputEvent::PointerMoved {
@@ -940,13 +747,7 @@ mod explicit_focus {
                 delta: (32.0, 0.0),
             });
             self.button(moved, false);
-            assert_eq!(
-                self.domains
-                    .primary_state()
-                    .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE),
-                None
-            );
+            assert_eq!(self.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), None);
             self.frame();
         }
     }
@@ -958,8 +759,11 @@ mod explicit_focus {
         let move_to = |f: &mut Fixture, p: Point| {
             let time = f.next_time();
             f.raw(RawInputEvent::PointerMoved {
-                window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
-                position: p, delta: (0.0, 0.0),
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                position: p,
+                delta: (0.0, 0.0),
             });
             f.frame();
         };
@@ -985,11 +789,7 @@ mod explicit_focus {
         assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
         f.key(KeyCode::Right);
         f.frame();
-        assert_eq!(
-            f.width(),
-            312.0,
-            "panel content must not focus its SplitPane"
-        );
+        assert_eq!(f.width(), 312.0, "panel content must not focus its SplitPane");
 
         f.drag_divider();
         assert_eq!(f.width(), 344.0);
@@ -1010,14 +810,8 @@ mod explicit_focus {
     fn hal_explicit_focus_request_capture_release() {
         let mut f = Fixture::new();
         f.click(f.center(f.field));
-        assert_eq!(
-            f.domains.primary_state().focus_manager.focused(),
-            Some(f.owner(f.field))
-        );
-        assert_eq!(
-            f.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(f.owner(f.field)));
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         f.key(KeyCode::End);
         f.key(KeyCode::Backspace);
         assert_eq!(f.field_text(), "kep");
@@ -1030,35 +824,24 @@ mod explicit_focus {
         assert_eq!(f.field_text(), "kep", "old editor must no longer own keys");
 
         f.click(f.center(f.field));
-        assert_eq!(
-            f.domains.primary_state().keyboard_mode,
-            KeyboardAuthorityMode::Capture
-        );
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
         f.key(KeyCode::End);
         f.key(KeyCode::Backspace);
-        assert_eq!(
-            f.field_text(),
-            "ke",
-            "ordinary TextField Capture still edits"
-        );
+        assert_eq!(f.field_text(), "ke", "ordinary TextField Capture still edits");
         let width = f.width();
         f.key(KeyCode::Right);
         f.frame();
-        assert_eq!(
-            f.width(),
-            width,
-            "blurred SplitPane must not receive editor keys"
-        );
+        assert_eq!(f.width(), width, "blurred SplitPane must not receive editor keys");
     }
 
     #[test]
     fn hal_explicit_focus_request_capture_release_lifecycle_order() {
         type Lifecycle = (&'static str, &'static str, KeyboardAuthorityMode);
         struct Probe {
-            id: WidgetInternalId,
-            name: &'static str,
+            id:         WidgetInternalId,
+            name:       &'static str,
             capturable: bool,
-            events: Rc<RefCell<Vec<Lifecycle>>>,
+            events:     Rc<RefCell<Vec<Lifecycle>>>,
         }
         impl WidgetDowncast for Probe {
             fn as_any(&self) -> &dyn std::any::Any {
@@ -1072,24 +855,12 @@ mod explicit_focus {
             fn id(&self) -> WidgetInternalId {
                 self.id
             }
-            fn layout(
-                &mut self,
-                _cx: &mut LayoutContext,
-                _constraints: Constraints,
-                _children: &[NodeId],
-            ) -> LayoutResult {
+            fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
                 LayoutResult::fit(Size::new(100.0, 50.0))
             }
             fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
-            fn handle_event(
-                &mut self,
-                cx: &mut EventContext,
-                event: &Event,
-                phase: EventPhase,
-            ) -> bool {
-                if phase == EventPhase::Target
-                    && matches!(event, Event::Pointer(p) if p.kind == PointerEventKind::Down)
-                {
+            fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+                if phase == EventPhase::Target && matches!(event, Event::Pointer(p) if p.kind == PointerEventKind::Down) {
                     cx.request_focus();
                     if self.capturable {
                         cx.request_keyboard_capture();
@@ -1102,24 +873,16 @@ mod explicit_focus {
                 self.capturable
             }
             fn on_focus(&mut self, cx: &mut EventContext) {
-                self.events
-                    .borrow_mut()
-                    .push((self.name, "focus", cx.keyboard_mode));
+                self.events.borrow_mut().push((self.name, "focus", cx.keyboard_mode));
             }
             fn on_blur(&mut self, cx: &mut EventContext) {
-                self.events
-                    .borrow_mut()
-                    .push((self.name, "blur", cx.keyboard_mode));
+                self.events.borrow_mut().push((self.name, "blur", cx.keyboard_mode));
             }
             fn on_capture_enter(&mut self, cx: &mut EventContext) {
-                self.events
-                    .borrow_mut()
-                    .push((self.name, "enter", cx.keyboard_mode));
+                self.events.borrow_mut().push((self.name, "enter", cx.keyboard_mode));
             }
             fn on_capture_leave(&mut self, cx: &mut EventContext) {
-                self.events
-                    .borrow_mut()
-                    .push((self.name, "leave", cx.keyboard_mode));
+                self.events.borrow_mut().push((self.name, "leave", cx.keyboard_mode));
             }
         }
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -1159,11 +922,11 @@ mod explicit_focus {
             router.route_input_event(
                 &mut tree,
                 FusedInputEvent::PointerDown {
-                    window_id: WindowId::PRIMARY,
-                    time: time + Duration::from_secs(step as u64),
-                    pos: Point::new(r.x + r.width * 0.5, r.y + r.height * 0.5),
-                    device: PointerDevice::Mouse,
-                    button: PointerButton::Primary,
+                    window_id:   WindowId::PRIMARY,
+                    time:        time + Duration::from_secs(step as u64),
+                    pos:         Point::new(r.x + r.width * 0.5, r.y + r.height * 0.5),
+                    device:      PointerDevice::Mouse,
+                    button:      PointerButton::Primary,
                     click_count: 1,
                 },
                 Some(root),

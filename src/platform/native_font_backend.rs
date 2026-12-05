@@ -9,8 +9,10 @@
 //! Per SPEC-HAL-066, all backends produce normalized GlyphBitmap output
 //! with explicit format tagging for grayscale or subpixel rendering.
 
-use crate::core::text_engine::TextMetrics;
-use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
+use crate::{
+    core::text_engine::TextMetrics,
+    renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
+};
 
 /// Glyph bitmap format for atlas storage.
 ///
@@ -34,11 +36,11 @@ pub enum GlyphFormat {
 /// Pixels are tightly packed according to the format field.
 #[derive(Debug, Clone)]
 pub struct GlyphBitmap {
-    pub key: GlyphKey,
+    pub key:     GlyphKey,
     pub metrics: GlyphMetrics,
-    pub pixels: Vec<u8>,
+    pub pixels:  Vec<u8>,
     /// Pixel format (grayscale R8 or subpixel RGB).
-    pub format: GlyphFormat,
+    pub format:  GlyphFormat,
 }
 
 /// Platform-agnostic interface for font metrics and glyph rasterization.

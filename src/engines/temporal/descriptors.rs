@@ -13,8 +13,10 @@
 //              after deferred mutations.
 // =============================================================================
 
-use crate::core::paint::Color;
-use crate::model::time::{TimeRange, Timestamp};
+use crate::{
+    core::paint::Color,
+    model::time::{TimeRange, Timestamp},
+};
 
 /// Source-owned, stable interval identity. INV-335-ID1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -53,18 +55,18 @@ pub enum MarkerStyle {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntervalDescriptor {
-    pub id: IntervalId,
+    pub id:       IntervalId,
     /// Row identity (RowSource row_id). Ignored in free mode.
-    pub row: u64,
-    pub range: TimeRange,
-    pub color: Color,
-    pub label: Option<String>,
+    pub row:      u64,
+    pub range:    TimeRange,
+    pub color:    Color,
+    pub label:    Option<String>,
     /// 0.0 – 1.0.
     pub progress: f32,
-    pub style: IntervalStyle,
-    pub layer: IntervalLayer,
+    pub style:    IntervalStyle,
+    pub layer:    IntervalLayer,
     /// Explicit lane under LanePolicy::Explicit; None under Auto.
-    pub lane: Option<u8>,
+    pub lane:     Option<u8>,
 }
 
 /// Row-scoped background band: per-row non-working time, capacity strips,
@@ -72,25 +74,25 @@ pub struct IntervalDescriptor {
 /// (INV-335-G7). Painted beneath intervals.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowBandDescriptor {
-    pub row: u64,
+    pub row:   u64,
     pub range: TimeRange,
     pub color: Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArrowDescriptor {
-    pub from: IntervalId,
+    pub from:      IntervalId,
     pub from_edge: IntervalEdge,
-    pub to: IntervalId,
-    pub to_edge: IntervalEdge,
-    pub critical: bool,
-    pub color: Option<Color>,
+    pub to:        IntervalId,
+    pub to_edge:   IntervalEdge,
+    pub critical:  bool,
+    pub color:     Option<Color>,
 }
 
 /// Row-independent date annotation spanning the canvas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MarkerDescriptor {
-    pub ts: Timestamp,
+    pub ts:    Timestamp,
     pub color: Color,
     pub label: Option<String>,
     pub style: MarkerStyle,
@@ -100,9 +102,9 @@ pub struct MarkerDescriptor {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TemporalDescriptors {
     pub intervals: Vec<IntervalDescriptor>,
-    pub bands: Vec<RowBandDescriptor>,
-    pub arrows: Vec<ArrowDescriptor>,
-    pub markers: Vec<MarkerDescriptor>,
+    pub bands:     Vec<RowBandDescriptor>,
+    pub arrows:    Vec<ArrowDescriptor>,
+    pub markers:   Vec<MarkerDescriptor>,
 }
 
 impl TemporalDescriptors {

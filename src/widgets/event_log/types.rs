@@ -46,17 +46,17 @@ impl EventLogLevel {
 /// Event log entry (SPEC-HAL-312 §4.1).
 #[derive(Debug, Clone)]
 pub struct EventLogEntry {
-    pub id: EventLogEntryId,
-    pub level: EventLogLevel,
+    pub id:           EventLogEntryId,
+    pub level:        EventLogLevel,
     /// Epoch milliseconds.
     pub timestamp_ms: i64,
-    pub source: String,
-    pub message: String,
+    pub source:       String,
+    pub message:      String,
     /// Optional detail text (Phase 2 feature — present in Phase 1 for API stability,
     /// not rendered).
-    pub detail: Option<String>,
+    pub detail:       Option<String>,
     /// Optional category tag (reserved for filter bar in Phase 3).
-    pub category: Option<String>,
+    pub category:     Option<String>,
     /// Reserved for acknowledgement UI in a later phase.
     pub acknowledged: bool,
 }

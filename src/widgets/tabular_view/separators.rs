@@ -14,10 +14,8 @@
 // It does NOT access PaintSink, ColumnModel, or any mutable state.
 // =============================================================================
 
-use super::column::ColumnId;
-use super::geometry::ResolvedColumnGeometry;
-use crate::core::math::RectF;
-use crate::core::paint::Color;
+use super::{column::ColumnId, geometry::ResolvedColumnGeometry};
+use crate::core::{math::RectF, paint::Color};
 
 /// Separator line width in pixels.
 pub const SEPARATOR_WIDTH: f32 = 1.0;
@@ -52,12 +50,8 @@ pub struct SeparatorSegment {
 /// # Invariants
 /// * INV-170-1: Input is resolved geometry only.
 /// * INV-170-4: Emits exactly `columns.len() - 1` separators (0 for empty or single column).
-pub fn emit_column_separators<F>(
-    columns: &[ResolvedColumnGeometry],
-    total_height: f32,
-    active_resize_column: Option<ColumnId>,
-    mut emit: F,
-) where
+pub fn emit_column_separators<F>(columns: &[ResolvedColumnGeometry], total_height: f32, active_resize_column: Option<ColumnId>, mut emit: F)
+where
     F: FnMut(SeparatorSegment, Color),
 {
     if columns.len() <= 1 {
@@ -70,24 +64,11 @@ pub fn emit_column_separators<F>(
     // Emit separator at the right edge of each column except the last.
     for col in &columns[..expected_count] {
         let separator_x = col.x_offset + col.width;
-        let rect = RectF::new(
-            separator_x - SEPARATOR_WIDTH * 0.5,
-            0.0,
-            SEPARATOR_WIDTH,
-            total_height,
-        );
-        let color = if active_resize_column == Some(col.column_id) {
-            SEPARATOR_HOVER_COLOR
-        } else {
-            SEPARATOR_COLOR
-        };
+        let rect = RectF::new(separator_x - SEPARATOR_WIDTH * 0.5, 0.0, SEPARATOR_WIDTH, total_height);
+        let color = if active_resize_column == Some(col.column_id) { SEPARATOR_HOVER_COLOR } else { SEPARATOR_COLOR };
         emit(SeparatorSegment { rect }, color);
         emitted += 1;
     }
 
-    debug_assert_eq!(
-        emitted, expected_count,
-        "SPEC-HAL-170 INV-170-4 VIOLATION: emitted {} separators, expected {}",
-        emitted, expected_count
-    );
+    debug_assert_eq!(emitted, expected_count, "SPEC-HAL-170 INV-170-4 VIOLATION: emitted {} separators, expected {}", emitted, expected_count);
 }

@@ -4,8 +4,10 @@
 
 #![allow(non_snake_case, unused_variables)]
 
-use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, hit_test, hit_test_x_y};
-use halcyon::core::paragraph::Line;
+use halcyon::core::{
+    editing::{ClusterBoundary, Selection, TextCursor, hit_test, hit_test_x_y},
+    paragraph::Line,
+};
 
 // ============================================================================
 // Helpers
@@ -18,17 +20,17 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
     for (i, c) in text.char_indices() {
         boundaries.push(ClusterBoundary {
             byte_start: i,
-            byte_end: i + c.len_utf8(),
+            byte_end:   i + c.len_utf8(),
             line_index: 0,
-            x_logical: i as f32 * char_width,
+            x_logical:  i as f32 * char_width,
         });
     }
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: text.len(),
-        byte_end: text.len(),
+        byte_end:   text.len(),
         line_index: 0,
-        x_logical: text.len() as f32 * char_width,
+        x_logical:  text.len() as f32 * char_width,
     });
     boundaries
 }
@@ -82,13 +84,7 @@ fn make_lines(text: &str) -> Vec<Line> {
 }
 
 /// Simulate a mouse click and update cursor/selection (single-line)
-fn resolve_click_single_line(
-    x: f32,
-    boundaries: &[ClusterBoundary],
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    shift: bool,
-) {
+fn resolve_click_single_line(x: f32, boundaries: &[ClusterBoundary], cursor: &mut TextCursor, selection: &mut Selection, shift: bool) {
     let hit_pos = hit_test_x_y(boundaries, x, 0.0);
     cursor.pos = hit_pos;
     cursor.preferred_x = None;
@@ -101,15 +97,7 @@ fn resolve_click_single_line(
 }
 
 /// Simulate a mouse click and update cursor/selection (multi-line)
-fn resolve_click_multiline(
-    x: f32,
-    y: f32,
-    boundaries: &[ClusterBoundary],
-    lines: &[Line],
-    cursor: &mut TextCursor,
-    selection: &mut Selection,
-    shift: bool,
-) {
+fn resolve_click_multiline(x: f32, y: f32, boundaries: &[ClusterBoundary], lines: &[Line], cursor: &mut TextCursor, selection: &mut Selection, shift: bool) {
     let hit_pos = hit_test(boundaries, lines, x, y);
     cursor.pos = hit_pos;
     cursor.preferred_x = None;
@@ -135,19 +123,10 @@ fn mouse_click_resolves_to_single_boundary_SPEC_107_6_1() {
     for x in [0.0, 15.0, 25.0, 45.0, 100.0] {
         let hit_pos = hit_test_x_y(&boundaries, x, 0.0);
         // hit_pos must be a valid byte index
-        assert!(
-            hit_pos <= text.len(),
-            "hit_pos {} exceeds text length {}",
-            hit_pos,
-            text.len()
-        );
+        assert!(hit_pos <= text.len(), "hit_pos {} exceeds text length {}", hit_pos, text.len());
         // hit_pos must match some boundary.byte_start
         let matching = boundaries.iter().any(|b| b.byte_start == hit_pos);
-        assert!(
-            matching,
-            "hit_pos {} does not match any boundary.byte_start",
-            hit_pos
-        );
+        assert!(matching, "hit_pos {} does not match any boundary.byte_start", hit_pos);
     }
 }
 
@@ -163,12 +142,7 @@ fn mouse_click_never_lands_between_boundaries_SPEC_107_6_1() {
     // Click at many positions
     for x in (0..100).map(|i| i as f32) {
         let hit_pos = hit_test_x_y(&boundaries, x, 0.0);
-        assert!(
-            valid_positions.contains(&hit_pos),
-            "hit_pos {} is not a valid boundary position. Valid: {:?}",
-            hit_pos,
-            valid_positions
-        );
+        assert!(valid_positions.contains(&hit_pos), "hit_pos {} is not a valid boundary position. Valid: {:?}", hit_pos, valid_positions);
     }
 }
 
@@ -185,11 +159,7 @@ fn caret_position_equals_boundary_byte_start_SPEC_107_6_1() {
 
     // cursor.pos must be a boundary byte_start
     let found = boundaries.iter().any(|b| b.byte_start == cursor.pos);
-    assert!(
-        found,
-        "cursor.pos {} is not a valid boundary byte_start",
-        cursor.pos
-    );
+    assert!(found, "cursor.pos {} is not a valid boundary byte_start", cursor.pos);
 }
 
 #[test]
@@ -202,33 +172,29 @@ fn mouse_click_never_lands_inside_utf8_codepoint_SPEC_107_6_1() {
     // '日' at bytes 0..3
     boundaries.push(ClusterBoundary {
         byte_start: 0,
-        byte_end: 3,
+        byte_end:   3,
         line_index: 0,
-        x_logical: 0.0,
+        x_logical:  0.0,
     });
     // '本' at bytes 3..6
     boundaries.push(ClusterBoundary {
         byte_start: 3,
-        byte_end: 6,
+        byte_end:   6,
         line_index: 0,
-        x_logical: char_width,
+        x_logical:  char_width,
     });
     // Sentinel at end
     boundaries.push(ClusterBoundary {
         byte_start: 6,
-        byte_end: 6,
+        byte_end:   6,
         line_index: 0,
-        x_logical: char_width * 2.0,
+        x_logical:  char_width * 2.0,
     });
 
     // Click in various positions - must land on 0, 3, or 6 (never 1, 2, 4, 5)
     for x in (0..100).map(|i| i as f32) {
         let hit_pos = hit_test_x_y(&boundaries, x, 0.0);
-        assert!(
-            hit_pos == 0 || hit_pos == 3 || hit_pos == 6,
-            "hit_pos {} is inside a UTF-8 codepoint (valid: 0, 3, 6)",
-            hit_pos
-        );
+        assert!(hit_pos == 0 || hit_pos == 3 || hit_pos == 6, "hit_pos {} is inside a UTF-8 codepoint (valid: 0, 3, 6)", hit_pos);
     }
 }
 
@@ -265,10 +231,7 @@ fn mouse_click_x_clamps_left_of_line_start_SPEC_107_6_2() {
 
     // Click far left of first boundary
     let hit = hit_test_x_y(&boundaries, -100.0, 0.0);
-    assert_eq!(
-        hit, 0,
-        "click left of line start should clamp to position 0"
-    );
+    assert_eq!(hit, 0, "click left of line start should clamp to position 0");
 }
 
 #[test]
@@ -278,11 +241,7 @@ fn mouse_click_x_clamps_right_of_line_end_SPEC_107_6_2() {
 
     // Click far right of last boundary
     let hit = hit_test_x_y(&boundaries, 1000.0, 0.0);
-    assert_eq!(
-        hit,
-        text.len(),
-        "click right of line end should clamp to text.len()"
-    );
+    assert_eq!(hit, text.len(), "click right of line end should clamp to text.len()");
 }
 
 // =============================================================================
@@ -314,10 +273,7 @@ fn mouse_click_y_clamps_above_first_line_SPEC_107_6_3() {
 
     // Should resolve to first line (line_index 0)
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "click above first line should clamp to line 0"
-    );
+    assert_eq!(boundary.line_index, 0, "click above first line should clamp to line 0");
 }
 
 #[test]
@@ -331,10 +287,7 @@ fn mouse_click_y_clamps_below_last_line_SPEC_107_6_3() {
 
     // Should resolve to last line (line_index 1)
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 1,
-        "click below last line should clamp to last line"
-    );
+    assert_eq!(boundary.line_index, 1, "click below last line should clamp to last line");
 }
 
 #[test]
@@ -356,70 +309,70 @@ fn mouse_click_y_uses_per_line_bounds_not_average_SPEC_107_6_3() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // newline
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // sentinel
     ];
 
     // Lines with UNEQUAL heights (this is the key to exposing the bug)
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 40.0,
-            ascent: 30.0,
-            descent: 10.0,
-            height: 40.0, // TALL line
+            runs:     Vec::new(),
+            width:    40.0,
+            ascent:   30.0,
+            descent:  10.0,
+            height:   40.0, // TALL line
             baseline: 30.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 30.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0, // Normal line
+            runs:     Vec::new(),
+            width:    30.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0, // Normal line
             baseline: 14.0,
         },
     ];
@@ -428,10 +381,7 @@ fn mouse_click_y_uses_per_line_bounds_not_average_SPEC_107_6_3() {
     let hit = hit_test(&boundaries, &lines, 5.0, 35.0);
 
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "y=35 must resolve to line 0 (spans 0..40), not line 1. Average-height mapping is forbidden."
-    );
+    assert_eq!(boundary.line_index, 0, "y=35 must resolve to line 0 (spans 0..40), not line 1. Average-height mapping is forbidden.");
 }
 
 // =============================================================================
@@ -449,10 +399,7 @@ fn mouse_click_resolves_line_before_x_SPEC_107_6_4() {
 
     // Should clamp to end of first line, not jump to second
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "horizontal clamping should not cross lines"
-    );
+    assert_eq!(boundary.line_index, 0, "horizontal clamping should not cross lines");
 }
 
 #[test]
@@ -466,10 +413,7 @@ fn mouse_click_never_crosses_lines_SPEC_107_6_4() {
 
     // Must stay on line 0, not jump to line 1
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "click must not cross to another line"
-    );
+    assert_eq!(boundary.line_index, 0, "click must not cross to another line");
 }
 
 #[test]
@@ -491,94 +435,94 @@ fn mouse_click_x_must_not_escape_resolved_line_SPEC_107_6_4() {
         // Line 0: "ab\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // newline
         // Line 1: "cdefghij"
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 1,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         ClusterBoundary {
             byte_start: 8,
-            byte_end: 9,
+            byte_end:   9,
             line_index: 1,
-            x_logical: 50.0,
+            x_logical:  50.0,
         }, // 'h' at x=50
         ClusterBoundary {
             byte_start: 9,
-            byte_end: 10,
+            byte_end:   10,
             line_index: 1,
-            x_logical: 60.0,
+            x_logical:  60.0,
         },
         ClusterBoundary {
             byte_start: 10,
-            byte_end: 11,
+            byte_end:   11,
             line_index: 1,
-            x_logical: 70.0,
+            x_logical:  70.0,
         },
         ClusterBoundary {
             byte_start: 11,
-            byte_end: 11,
+            byte_end:   11,
             line_index: 1,
-            x_logical: 80.0,
+            x_logical:  80.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 30.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    30.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 80.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    80.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -611,70 +555,70 @@ fn mouse_click_after_line_end_places_caret_before_newline_SPEC_107_6_5() {
         // Line 0: "abc\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // 'c'
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // '\n'
         // Line 1: "def"
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'd'
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 'e'
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // 'f'
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 40.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    40.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 30.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    30.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -683,17 +627,10 @@ fn mouse_click_after_line_end_places_caret_before_newline_SPEC_107_6_5() {
     let hit = hit_test(&boundaries, &lines, 100.0, 10.0);
 
     // Must land on line 0, at or before newline boundary (byte 3)
-    assert!(
-        hit <= 3,
-        "click after line end must land at or before newline (byte 3), got {}",
-        hit
-    );
+    assert!(hit <= 3, "click after line end must land at or before newline (byte 3), got {}", hit);
 
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 0,
-        "caret must stay on line 0, not jump to line 1"
-    );
+    assert_eq!(boundary.line_index, 0, "caret must stay on line 0, not jump to line 1");
 }
 
 #[test]
@@ -709,65 +646,62 @@ fn mouse_click_on_newline_boundary_is_owned_by_previous_line_SPEC_107_6_5() {
         // Line 0: "ab\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // '\n' — MUST be line_index 0
         // Line 1: "cd"
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'c'
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 'd'
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // sentinel
     ];
 
     // Verify the newline boundary exists and is owned by line 0
     let newline_boundary = boundaries.iter().find(|b| b.byte_start == 2).unwrap();
-    assert_eq!(
-        newline_boundary.line_index, 0,
-        "newline boundary at byte 2 must be owned by line 0 (the line it terminates)"
-    );
+    assert_eq!(newline_boundary.line_index, 0, "newline boundary at byte 2 must be owned by line 0 (the line it terminates)");
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 30.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    30.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 20.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    20.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -777,10 +711,7 @@ fn mouse_click_on_newline_boundary_is_owned_by_previous_line_SPEC_107_6_5() {
 
     // Must land on newline boundary (byte 2) which is line 0
     let hit_boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        hit_boundary.line_index, 0,
-        "clicking on newline position must resolve to line 0, not line 1"
-    );
+    assert_eq!(hit_boundary.line_index, 0, "clicking on newline position must resolve to line 0, not line 1");
 }
 
 #[test]
@@ -800,70 +731,70 @@ fn mouse_click_must_not_skip_newline_to_next_line_SPEC_107_6_5() {
         // Line 0: "a\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // '\n'
         // Line 1: "bcdef"
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 'c'
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // 'd'
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // 'e'
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 40.0,
+            x_logical:  40.0,
         }, // 'f'
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 50.0,
+            x_logical:  50.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 20.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    20.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 50.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    50.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -873,17 +804,10 @@ fn mouse_click_must_not_skip_newline_to_next_line_SPEC_107_6_5() {
     let hit = hit_test(&boundaries, &lines, 5.0, 10.0);
 
     let hit_boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        hit_boundary.line_index, 0,
-        "click on line 0 must not skip newline to reach line 1's 'b' at x=0"
-    );
+    assert_eq!(hit_boundary.line_index, 0, "click on line 0 must not skip newline to reach line 1's 'b' at x=0");
 
     // Also verify we didn't somehow land on line 1's boundary
-    assert!(
-        hit < 2,
-        "hit position {} must be on line 0 (bytes 0-1), not line 1 (bytes 2+)",
-        hit
-    );
+    assert!(hit < 2, "hit position {} must be on line 0 (bytes 0-1), not line 1 (bytes 2+)", hit);
 }
 
 // =============================================================================
@@ -904,61 +828,61 @@ fn mouse_click_on_empty_line_places_caret_at_line_start_SPEC_107_6_6() {
         // Line 0: "a\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // '\n'
         // Line 1: empty line (only has the newline boundary)
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // '\n' (this IS the empty line)
         // Line 2: "b"
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 20.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    20.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 0.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    0.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         }, // empty line, width=0
         Line {
-            runs: Vec::new(),
-            width: 10.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    10.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -967,10 +891,7 @@ fn mouse_click_on_empty_line_places_caret_at_line_start_SPEC_107_6_6() {
     let hit = hit_test(&boundaries, &lines, 50.0, 30.0);
 
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 1,
-        "click on empty line must land on that empty line, not jump elsewhere"
-    );
+    assert_eq!(boundary.line_index, 1, "click on empty line must land on that empty line, not jump elsewhere");
     assert_eq!(hit, 2, "caret must land at line start (byte 2)");
 }
 
@@ -989,76 +910,76 @@ fn mouse_click_on_consecutive_empty_lines_is_deterministic_SPEC_107_6_6() {
         // Line 0: "a\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // '\n'
         // Line 1: first empty line
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // '\n'
         // Line 2: second empty line
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // '\n'
         // Line 3: "b"
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 3,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 3,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 20.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    20.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 0.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    0.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         }, // empty
         Line {
-            runs: Vec::new(),
-            width: 0.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    0.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         }, // empty
         Line {
-            runs: Vec::new(),
-            width: 10.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    10.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -1066,26 +987,17 @@ fn mouse_click_on_consecutive_empty_lines_is_deterministic_SPEC_107_6_6() {
     // Click on first empty line (line 1, y=30, in range 20..40)
     let hit1 = hit_test(&boundaries, &lines, 50.0, 30.0);
     let boundary1 = boundaries.iter().find(|b| b.byte_start == hit1).unwrap();
-    assert_eq!(
-        boundary1.line_index, 1,
-        "click on line 1 must resolve to line 1"
-    );
+    assert_eq!(boundary1.line_index, 1, "click on line 1 must resolve to line 1");
     assert_eq!(hit1, 2, "line 1 caret must be at byte 2");
 
     // Click on second empty line (line 2, y=50, in range 40..60)
     let hit2 = hit_test(&boundaries, &lines, 50.0, 50.0);
     let boundary2 = boundaries.iter().find(|b| b.byte_start == hit2).unwrap();
-    assert_eq!(
-        boundary2.line_index, 2,
-        "click on line 2 must resolve to line 2"
-    );
+    assert_eq!(boundary2.line_index, 2, "click on line 2 must resolve to line 2");
     assert_eq!(hit2, 3, "line 2 caret must be at byte 3");
 
     // Verify they are distinct
-    assert_ne!(
-        hit1, hit2,
-        "consecutive empty lines must resolve to distinct positions"
-    );
+    assert_ne!(hit1, hit2, "consecutive empty lines must resolve to distinct positions");
 }
 
 #[test]
@@ -1102,85 +1014,85 @@ fn mouse_click_on_zero_width_line_does_not_jump_SPEC_107_6_6() {
         // Line 0: "abc\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // '\n'
         // Line 1: zero-width line (has single boundary at x=0)
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // '\n' or single char
         // Line 2: "def"
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 2,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 2,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 2,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 8,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 2,
-            x_logical: 30.0,
+            x_logical:  30.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 40.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    40.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 0.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    0.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         }, // zero width!
         Line {
-            runs: Vec::new(),
-            width: 30.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    30.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -1189,10 +1101,7 @@ fn mouse_click_on_zero_width_line_does_not_jump_SPEC_107_6_6() {
     let hit = hit_test(&boundaries, &lines, 100.0, 30.0);
 
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(
-        boundary.line_index, 1,
-        "click on zero-width line must stay on that line, not jump to line 0 or 2"
-    );
+    assert_eq!(boundary.line_index, 1, "click on zero-width line must stay on that line, not jump to line 0 or 2");
     assert_eq!(hit, 4, "caret must land at line 1 start (byte 4)");
 }
 
@@ -1208,82 +1117,82 @@ fn mouse_click_past_short_line_clamps_to_last_boundary_SPEC_107_6_6() {
         // Line 0: "ab\n"
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         }, // 'a'
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 10.0,
+            x_logical:  10.0,
         }, // 'b'
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 20.0,
+            x_logical:  20.0,
         }, // '\n'
         // Line 1: "cdefgh"
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 4,
+            byte_end:   4,
             line_index: 1,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 4,
-            byte_end: 5,
+            byte_end:   5,
             line_index: 1,
-            x_logical: 10.0,
+            x_logical:  10.0,
         },
         ClusterBoundary {
             byte_start: 5,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 1,
-            x_logical: 20.0,
+            x_logical:  20.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 7,
+            byte_end:   7,
             line_index: 1,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 7,
-            byte_end: 8,
+            byte_end:   8,
             line_index: 1,
-            x_logical: 40.0,
+            x_logical:  40.0,
         },
         ClusterBoundary {
             byte_start: 8,
-            byte_end: 9,
+            byte_end:   9,
             line_index: 1,
-            x_logical: 50.0,
+            x_logical:  50.0,
         },
         ClusterBoundary {
             byte_start: 9,
-            byte_end: 9,
+            byte_end:   9,
             line_index: 1,
-            x_logical: 60.0,
+            x_logical:  60.0,
         }, // sentinel
     ];
 
     let lines = vec![
         Line {
-            runs: Vec::new(),
-            width: 30.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    30.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
         Line {
-            runs: Vec::new(),
-            width: 60.0,
-            ascent: 14.0,
-            descent: 6.0,
-            height: 20.0,
+            runs:     Vec::new(),
+            width:    60.0,
+            ascent:   14.0,
+            descent:  6.0,
+            height:   20.0,
             baseline: 14.0,
         },
     ];
@@ -1293,10 +1202,7 @@ fn mouse_click_past_short_line_clamps_to_last_boundary_SPEC_107_6_6() {
 
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
     assert_eq!(boundary.line_index, 0, "must stay on short line 0");
-    assert!(
-        hit <= 2,
-        "must clamp to last valid position on line 0 (byte 0, 1, or 2)"
-    );
+    assert!(hit <= 2, "must clamp to last valid position on line 0 (byte 0, 1, or 2)");
 }
 
 // =============================================================================
@@ -1314,14 +1220,8 @@ fn mouse_plain_click_collapses_selection_SPEC_107_6_7() {
     resolve_click_single_line(25.0, &boundaries, &mut cursor, &mut selection, false);
 
     // Selection must be collapsed: anchor == head
-    assert_eq!(
-        selection.anchor, selection.head,
-        "plain click must collapse selection"
-    );
-    assert_eq!(
-        cursor.pos, selection.anchor,
-        "cursor.pos must equal anchor after collapse"
-    );
+    assert_eq!(selection.anchor, selection.head, "plain click must collapse selection");
+    assert_eq!(cursor.pos, selection.anchor, "cursor.pos must equal anchor after collapse");
 }
 
 #[test]
@@ -1337,15 +1237,9 @@ fn mouse_shift_click_preserves_anchor_SPEC_107_6_7() {
     resolve_click_single_line(35.0, &boundaries, &mut cursor, &mut selection, true);
 
     // Anchor must be preserved
-    assert_eq!(
-        selection.anchor, original_anchor,
-        "shift-click must preserve anchor"
-    );
+    assert_eq!(selection.anchor, original_anchor, "shift-click must preserve anchor");
     // Head must have moved
-    assert_ne!(
-        selection.head, original_anchor,
-        "shift-click must move head"
-    );
+    assert_ne!(selection.head, original_anchor, "shift-click must move head");
     assert_eq!(cursor.pos, selection.head, "cursor.pos must equal new head");
 }
 
@@ -1354,19 +1248,16 @@ fn mouse_click_clears_preferred_x_SPEC_107_6_7() {
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
     let mut cursor = TextCursor {
-        pos: 0,
+        pos:         0,
         preferred_x: Some(50.0),
-        affinity: Default::default(),
+        affinity:    Default::default(),
     };
     let mut selection = Selection::default();
 
     // Any click (plain or shift) clears preferred_x
     resolve_click_single_line(25.0, &boundaries, &mut cursor, &mut selection, false);
 
-    assert_eq!(
-        cursor.preferred_x, None,
-        "mouse click must clear preferred_x"
-    );
+    assert_eq!(cursor.preferred_x, None, "mouse click must clear preferred_x");
 }
 
 // =============================================================================
@@ -1393,18 +1284,9 @@ fn mouse_resolution_independent_of_previous_cursor_position_SPEC_107_6_8() {
     let boundaries = make_ascii_boundaries(text);
 
     // Same click, different starting cursor positions
-    let mut cursor1 = TextCursor {
-        pos: 0,
-        ..Default::default()
-    };
-    let mut cursor2 = TextCursor {
-        pos: 3,
-        ..Default::default()
-    };
-    let mut cursor3 = TextCursor {
-        pos: 6,
-        ..Default::default()
-    };
+    let mut cursor1 = TextCursor { pos: 0, ..Default::default() };
+    let mut cursor2 = TextCursor { pos: 3, ..Default::default() };
+    let mut cursor3 = TextCursor { pos: 6, ..Default::default() };
     let mut sel1 = Selection::default();
     let mut sel2 = Selection::default();
     let mut sel3 = Selection::default();
@@ -1433,40 +1315,36 @@ fn mouse_click_never_lands_inside_utf8_codepoint_SPEC_107_6_9() {
     // 'a' at byte 0
     boundaries.push(ClusterBoundary {
         byte_start: 0,
-        byte_end: 1,
+        byte_end:   1,
         line_index: 0,
-        x_logical: 0.0,
+        x_logical:  0.0,
     });
     // '👋' at bytes 1..5
     boundaries.push(ClusterBoundary {
         byte_start: 1,
-        byte_end: 5,
+        byte_end:   5,
         line_index: 0,
-        x_logical: char_width,
+        x_logical:  char_width,
     });
     // 'b' at byte 5
     boundaries.push(ClusterBoundary {
         byte_start: 5,
-        byte_end: 6,
+        byte_end:   6,
         line_index: 0,
-        x_logical: char_width * 2.0,
+        x_logical:  char_width * 2.0,
     });
     // Sentinel
     boundaries.push(ClusterBoundary {
         byte_start: 6,
-        byte_end: 6,
+        byte_end:   6,
         line_index: 0,
-        x_logical: char_width * 3.0,
+        x_logical:  char_width * 3.0,
     });
 
     // Click various positions - must never land on 2, 3, 4 (inside emoji)
     for x in (0..100).map(|i| i as f32) {
         let hit = hit_test_x_y(&boundaries, x, 0.0);
-        assert!(
-            hit == 0 || hit == 1 || hit == 5 || hit == 6,
-            "hit {} is inside UTF-8 codepoint (valid: 0, 1, 5, 6)",
-            hit
-        );
+        assert!(hit == 0 || hit == 1 || hit == 5 || hit == 6, "hit {} is inside UTF-8 codepoint (valid: 0, 1, 5, 6)", hit);
     }
 }
 
@@ -1480,32 +1358,28 @@ fn mouse_hit_testing_uses_only_existing_boundaries_SPEC_107_6_10() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 3,
+            byte_end:   3,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 3,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 0,
-            x_logical: 30.0,
+            x_logical:  30.0,
         },
         ClusterBoundary {
             byte_start: 6,
-            byte_end: 6,
+            byte_end:   6,
             line_index: 0,
-            x_logical: 60.0,
+            x_logical:  60.0,
         },
     ];
 
     // Any click must land on 0, 3, or 6
     for x in (0..100).map(|i| i as f32) {
         let hit = hit_test_x_y(&boundaries, x, 0.0);
-        assert!(
-            hit == 0 || hit == 3 || hit == 6,
-            "hit {} does not match an existing boundary byte_start",
-            hit
-        );
+        assert!(hit == 0 || hit == 3 || hit == 6, "hit {} does not match an existing boundary byte_start", hit);
     }
 }
 
@@ -1515,37 +1389,29 @@ fn mouse_hit_testing_must_not_compute_new_positions_SPEC_107_6_10() {
     let boundaries = vec![
         ClusterBoundary {
             byte_start: 0,
-            byte_end: 1,
+            byte_end:   1,
             line_index: 0,
-            x_logical: 0.0,
+            x_logical:  0.0,
         },
         ClusterBoundary {
             byte_start: 1,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 100.0,
+            x_logical:  100.0,
         }, // big gap
         ClusterBoundary {
             byte_start: 2,
-            byte_end: 2,
+            byte_end:   2,
             line_index: 0,
-            x_logical: 105.0,
+            x_logical:  105.0,
         },
     ];
 
     // Click at x=50 (middle of big gap) - must still land on existing boundary
     let hit = hit_test_x_y(&boundaries, 50.0, 0.0);
-    assert!(
-        hit == 0 || hit == 1 || hit == 2,
-        "hit {} is not an existing boundary",
-        hit
-    );
+    assert!(hit == 0 || hit == 1 || hit == 2, "hit {} is not an existing boundary", hit);
 
     // Click at x=102 - should land on boundary at 100 or 105
     let hit = hit_test_x_y(&boundaries, 102.0, 0.0);
-    assert!(
-        hit == 0 || hit == 1 || hit == 2,
-        "hit {} is not an existing boundary",
-        hit
-    );
+    assert!(hit == 0 || hit == 1 || hit == 2, "hit {} is not an existing boundary", hit);
 }

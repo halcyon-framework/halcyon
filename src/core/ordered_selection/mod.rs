@@ -43,8 +43,7 @@
 //
 // =============================================================================
 
-use std::collections::HashSet;
-use std::hash::Hash;
+use std::{collections::HashSet, hash::Hash};
 
 // ============================================================================
 // OrderedIndex Trait — The Oracle
@@ -215,19 +214,19 @@ where
 {
     fn default() -> Self {
         Self {
-            focus_key: None,
-            selected_keys: HashSet::new(),
-            selection_mode: SelectionMode::None,
-            anchor_key: None,
-            range_anchor_key: None,
-            range_session_active: false,
-            range_base_selection: HashSet::new(),
-            range_last_range: None,
-            interaction_model: SelectionInteractionModel::Immediate,
-            committed_selection: HashSet::new(),
-            transaction_active: false,
+            focus_key:                None,
+            selected_keys:            HashSet::new(),
+            selection_mode:           SelectionMode::None,
+            anchor_key:               None,
+            range_anchor_key:         None,
+            range_session_active:     false,
+            range_base_selection:     HashSet::new(),
+            range_last_range:         None,
+            interaction_model:        SelectionInteractionModel::Immediate,
+            committed_selection:      HashSet::new(),
+            transaction_active:       false,
             interaction_model_locked: false,
-            disabled: false,
+            disabled:                 false,
         }
     }
 }
@@ -378,11 +377,7 @@ where
     ///
     /// Computes `selected_keys = base ∪ range(anchor..end)` for Multi mode.
     /// Returns true if selection changed.
-    fn apply_range_session<O: OrderedIndex<ItemKey>>(
-        &mut self,
-        end_key: ItemKey,
-        oracle: &O,
-    ) -> bool {
+    fn apply_range_session<O: OrderedIndex<ItemKey>>(&mut self, end_key: ItemKey, oracle: &O) -> bool {
         let anchor_key = match self.range_anchor_key {
             Some(k) => k,
             None => return false,
@@ -405,9 +400,7 @@ where
 
         // Compute range bounds
         let start = anchor_index.min(end_index);
-        let end = anchor_index
-            .max(end_index)
-            .min(item_count.saturating_sub(1));
+        let end = anchor_index.max(end_index).min(item_count.saturating_sub(1));
 
         // Record for debugging
         self.range_last_range = Some((start, end));
@@ -695,8 +688,8 @@ where
     fn default() -> Self {
         Self {
             selection_changed: false,
-            focus_changed: false,
-            new_focus: None,
+            focus_changed:     false,
+            new_focus:         None,
         }
     }
 }
@@ -1007,8 +1000,7 @@ where
         OrderedSelectionAction::DragSelect { anchor, current } => {
             if oracle.index_of(anchor).is_some() && oracle.index_of(current).is_some() {
                 // Detect new drag: no session OR anchor changed
-                let is_new_drag =
-                    !state.range_session_active || state.range_anchor_key != Some(anchor);
+                let is_new_drag = !state.range_session_active || state.range_anchor_key != Some(anchor);
 
                 if is_new_drag {
                     state.end_range_session();
@@ -1126,11 +1118,7 @@ where
 }
 
 /// Compute focus position after page movement.
-fn focus_page<ItemKey, O>(
-    state: &OrderedSelectionState<ItemKey>,
-    oracle: &O,
-    delta: isize,
-) -> Option<ItemKey>
+fn focus_page<ItemKey, O>(state: &OrderedSelectionState<ItemKey>, oracle: &O, delta: isize) -> Option<ItemKey>
 where
     ItemKey: Copy + Eq + Hash,
     O: OrderedIndex<ItemKey>,
@@ -1140,10 +1128,7 @@ where
         return None;
     }
 
-    let current_index = state
-        .focus_key
-        .and_then(|k| oracle.index_of(k))
-        .unwrap_or(0);
+    let current_index = state.focus_key.and_then(|k| oracle.index_of(k)).unwrap_or(0);
 
     let new_index = if delta < 0 {
         current_index.saturating_sub((-delta) as usize)
@@ -1203,10 +1188,7 @@ where
 }
 
 /// Find the first selected key by index order.
-fn first_selected_key<ItemKey, O>(
-    state: &OrderedSelectionState<ItemKey>,
-    oracle: &O,
-) -> Option<ItemKey>
+fn first_selected_key<ItemKey, O>(state: &OrderedSelectionState<ItemKey>, oracle: &O) -> Option<ItemKey>
 where
     ItemKey: Copy + Eq + Hash,
     O: OrderedIndex<ItemKey>,
@@ -1262,20 +1244,13 @@ mod tests {
         assert!(state.range_session_active && state.transaction_active);
         assert_eq!(state.range_last_range, None);
         assert!(state.is_interaction_model_locked());
-        assert_eq!(
-            state.interaction_model,
-            SelectionInteractionModel::Transactional
-        );
+        assert_eq!(state.interaction_model, SelectionInteractionModel::Transactional);
         assert_eq!(state.selection_mode, SelectionMode::Multi);
         state.apply_range_session(5, &Order(vec![2, 5]));
         assert_eq!(state.selected_keys, HashSet::from([2, 5, 9]));
         assert!(state.cancel_transaction());
         assert_eq!(state.selected_keys, HashSet::from([2, 9]));
-        assert_eq!(
-            emitted,
-            HashSet::from([1, 2, 9]),
-            "published command scope is immutable"
-        );
+        assert_eq!(emitted, HashSet::from([1, 2, 9]), "published command scope is immutable");
     }
 
     #[test]

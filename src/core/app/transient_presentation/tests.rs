@@ -1,55 +1,47 @@
 use super::*;
-use crate::core::animation::Easing;
-use crate::core::appearance::*;
-use crate::core::layout::Padding;
-use crate::core::paint::Color as PaintColor;
-use crate::core::scene::Color;
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::renderer::pixel_coverage::PhysicalExtent;
-use crate::widgets::{button::Button, flex::Flex, label::Label};
+use crate::{
+    core::{animation::Easing, appearance::*, layout::Padding, paint::Color as PaintColor, scene::Color},
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    renderer::pixel_coverage::PhysicalExtent,
+    widgets::{button::Button, flex::Flex, label::Label},
+};
 
 fn limits() -> PresentationLimits {
     crate::core::presentation::tests::limits()
 }
 
 struct Fixture {
-    tree: WidgetTree,
-    root: NodeId,
-    target: NodeId,
+    tree:      WidgetTree,
+    root:      NodeId,
+    target:    NodeId,
     reference: NodeId,
-    rows: [NodeId; 3],
-    harness: RetainedSceneTestHarness,
-    text: FontManagerTextEngine,
-    theme: Theme,
-    domains: InteractionDomains,
-    attempts: AppFrameAttempts,
-    cause: u64,
+    rows:      [NodeId; 3],
+    harness:   RetainedSceneTestHarness,
+    text:      FontManagerTextEngine,
+    theme:     Theme,
+    domains:   InteractionDomains,
+    attempts:  AppFrameAttempts,
+    cause:     u64,
 }
 
 impl Fixture {
     fn new(enabled: bool) -> Self {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column().with_spacing(12.0)), None, 0);
-        let reference = tree.add_child(
-            root,
-            Box::new(Button::with_text("Fixed reference")),
-            None,
-            0,
-        );
+        let reference = tree.add_child(root, Box::new(Button::with_text("Fixed reference")), None, 0);
         let target = tree.add_child(root, Box::new(Button::with_text("Target")), None, 1);
-        let rows = ["Status", "The widest middle diagnostic row", "Help"]
-            .map(|text| tree.add_child(root, Box::new(Label::new(text)), None, 2));
+        let rows = ["Status", "The widest middle diagnostic row", "Help"].map(|text| tree.add_child(root, Box::new(Label::new(text)), None, 2));
         if enabled {
             tree.configure_presentation(PresentationConfiguration {
-                owner: tree.widget_id_for_node(root).unwrap(),
+                owner:   tree.widget_id_for_node(root).unwrap(),
                 sources: std::iter::once(target)
                     .chain(rows)
                     .map(|node| PresentationSource::Widget(tree.widget_id_for_node(node).unwrap()))
                     .collect(),
-                policy: PresentationMotionPolicy {
-                    enabled: true,
+                policy:  PresentationMotionPolicy {
+                    enabled:                   true,
                     allow_nonessential_motion: true,
-                    limits: limits(),
+                    limits:                    limits(),
                 },
             })
             .unwrap();
@@ -76,31 +68,18 @@ impl Fixture {
     fn frame(&mut self, time: f64, executed: bool) -> RetainedSceneTestFrame {
         self.frame_with_text(time, executed, SurfaceId::test_id(1), None)
     }
-    fn frame_with_text(
-        &mut self,
-        time: f64,
-        executed: bool,
-        surface: SurfaceId,
-        text: Option<&mut dyn TextEngine>,
-    ) -> RetainedSceneTestFrame {
+    fn frame_with_text(&mut self, time: f64, executed: bool, surface: SurfaceId, text: Option<&mut dyn TextEngine>) -> RetainedSceneTestFrame {
         self.harness.advance_transition_time(time);
         let attempt = self.attempts.next();
-        let target = CustomRenderTargetSnapshot::new(
-            surface,
-            PhysicalExtent {
-                width: 800,
-                height: 600,
-            },
-            1.0,
-        )
-        .unwrap()
-        .with_app_frame_attempt(attempt);
+        let target = CustomRenderTargetSnapshot::new(surface, PhysicalExtent { width: 800, height: 600 }, 1.0)
+            .unwrap()
+            .with_app_frame_attempt(attempt);
         let frame = self.harness.frame_with_optional_custom_render_target(
             &mut self.tree,
             self.root,
             Constraints {
-                min_width: 0.0,
-                max_width: 800.0,
+                min_width:  0.0,
+                max_width:  800.0,
                 min_height: 0.0,
                 max_height: 600.0,
             },
@@ -118,11 +97,7 @@ impl Fixture {
         }
         frame
     }
-    fn replace(
-        &mut self,
-        product: bool,
-        replaces: Option<PresentationGroupId>,
-    ) -> PresentationTicket {
+    fn replace(&mut self, product: bool, replaces: Option<PresentationGroupId>) -> PresentationTicket {
         self.cause += 1;
         let request = PresentationRequest {
             cause: self.cause,
@@ -130,8 +105,8 @@ impl Fixture {
             easing: Easing::Linear,
             composition: PresentationComposition::Exchange(ExchangeRecipe {
                 replacement: self.source(self.target),
-                displaced: self.rows.map(|node| self.source(node)).to_vec(),
-                axis: PresentationAxis::Vertical,
+                displaced:   self.rows.map(|node| self.source(node)).to_vec(),
+                axis:        PresentationAxis::Vertical,
             }),
             replaces,
             settlement: PresentationSettlement::Canonical,
@@ -167,8 +142,7 @@ impl Fixture {
             values.metrics = Some(ButtonAppearanceMetrics {
                 padding: Padding::symmetric(32.0, 24.0),
             });
-            resting.surface =
-                AppearanceSurface::Solid(PaintColor::from_srgb(0.08, 0.24, 0.65, 1.0));
+            resting.surface = AppearanceSurface::Solid(PaintColor::from_srgb(0.08, 0.24, 0.65, 1.0));
             resting.radius = 12.0;
             resting.content_color = PaintColor::WHITE;
             resting.border = Some(AppearanceStroke {
@@ -180,7 +154,7 @@ impl Fixture {
         }
         let style = ButtonAppearanceConfiguration::new(
             AppearanceConfigurationId {
-                owner: AppearanceConfigurationOwner::Product(ProductAppearanceOwner(1)),
+                owner:      AppearanceConfigurationOwner::Product(ProductAppearanceOwner(1)),
                 generation: u64::from(product),
             },
             contract,
@@ -191,65 +165,44 @@ impl Fixture {
             vec![],
         )
         .unwrap()
-        .prepare_style(
-            AppearanceSelector::button(),
-            AppearanceFallbackPolicy::Reject,
-        )
+        .prepare_style(AppearanceSelector::button(), AppearanceFallbackPolicy::Reject)
         .unwrap();
-        self.target_button_mut()
-            .set_appearance(style, None)
-            .unwrap();
+        self.target_button_mut().set_appearance(style, None).unwrap();
     }
     fn target_button_mut(&mut self) -> &mut Button {
-        self.tree
-            .node_mut(self.target)
-            .unwrap()
-            .widget
-            .as_any_mut()
-            .downcast_mut::<Button>()
-            .unwrap()
+        self.tree.node_mut(self.target).unwrap().widget.as_any_mut().downcast_mut::<Button>().unwrap()
     }
     fn receipt(&self, ticket: PresentationTicket) -> PresentationOutcome {
-        self.tree
-            .presentation_receipts()
-            .iter()
-            .find(|value| value.ticket == ticket)
-            .unwrap()
-            .outcome
+        self.tree.presentation_receipts().iter().find(|value| value.ticket == ticket).unwrap().outcome
     }
 }
 
 #[test]
 fn transient_presentation_exchange_passes_production_dispatch_and_headless_execution() {
-    use crate::compositor::{Compositor, SceneKey};
-    use crate::core::scene_diff::{
-        BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
-        compute_scene_diff_for_cache, dispatch_cache_operations,
+    use crate::{
+        compositor::{Compositor, SceneKey},
+        core::scene_diff::{BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode, compute_scene_diff_for_cache, dispatch_cache_operations},
+        renderer::{DrawPlanBuilder, mesh_cache::MeshCache, wgpu_renderer::WgpuRenderer},
     };
-    use crate::renderer::wgpu_renderer::WgpuRenderer;
-    use crate::renderer::{DrawPlanBuilder, mesh_cache::MeshCache};
 
-    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
-        .expect("Exchange execution acceptance requires a headless GPU adapter");
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("Exchange execution acceptance requires a headless GPU adapter");
     let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
     let surface = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-    renderer
-        .register_headless_render_target(surface, (800, 600), 1.0)
-        .unwrap();
+    renderer.register_headless_render_target(surface, (800, 600), 1.0).unwrap();
     let device = renderer.device();
     let output = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Exchange execution acceptance"),
-        size: wgpu::Extent3d {
-            width: 800,
-            height: 600,
+        label:           Some("Exchange execution acceptance"),
+        size:            wgpu::Extent3d {
+            width:                 800,
+            height:                600,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: renderer.surface_format(),
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
+        sample_count:    1,
+        dimension:       wgpu::TextureDimension::D2,
+        format:          renderer.surface_format(),
+        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:    &[],
     });
     let view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let mut fixture = Fixture::new(true);
@@ -296,40 +249,18 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
                 "Exchange frame {index} must publish occurrence-qualified Button text"
             );
         }
-        let (current_keys, delta) =
-            compute_scene_diff_for_cache(previous_keys.as_ref(), &scene, &cache);
-        dispatch_cache_operations(
-            SceneCacheExecutionMode::Enabled,
-            &mut consumers,
-            &delta,
-            &scene,
-            &mut cache,
-        );
+        let (current_keys, delta) = compute_scene_diff_for_cache(previous_keys.as_ref(), &scene, &cache);
+        dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &scene, &mut cache);
         cache.assert_snapshot_stable();
         let scenes = HashMap::from([(surface, scene)]);
         let plan = builder
-            .build_multi(
-                &scenes,
-                compositor.snapshot_multi(),
-                &mut meshes,
-                |_| 1.0,
-                renderer.frame_counter(),
-            )
+            .build_multi(&scenes, compositor.snapshot_multi(), &mut meshes, |_| 1.0, renderer.frame_counter())
             .expect("scene must satisfy DrawPlan Build admission");
         let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let compiled = renderer
-            .compile_multi(&plan)
-            .unwrap()
-            .expect_ready("complete Exchange target");
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("complete Exchange target");
         assert_eq!(compiled.target_count(), 1);
         assert!(compiled.has_text());
-        assert!(
-            compiled
-                .text_realization(surface)
-                .unwrap()
-                .outcome()
-                .is_complete()
-        );
+        assert!(compiled.text_realization(surface).unwrap().outcome().is_complete());
         let commands = renderer
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .expect("complete Exchange command buffer");
@@ -371,17 +302,9 @@ fn transient_presentation_standard_gradient_source_refuses_exchange_and_keeps_ca
     fixture.frame(0.0, true);
     let source = fixture.source(fixture.target);
     let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
-    assert!(matches!(
-        runtime.sources[&source],
-        Err(PresentationFailure::PendingCapability(
-            PendingPresentationCapability::SourceProducer
-        ))
-    ));
+    assert!(matches!(runtime.sources[&source], Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer))));
     let mut standard_paint = Vec::new();
-    leaves(
-        &fixture.harness.cache.entries[&source.owner()].local,
-        &mut standard_paint,
-    );
+    leaves(&fixture.harness.cache.entries[&source.owner()].local, &mut standard_paint);
     let authored_key = standard_paint
         .iter()
         .find_map(|node| match node {
@@ -392,12 +315,7 @@ fn transient_presentation_standard_gradient_source_refuses_exchange_and_keeps_ca
 
     let ticket = fixture.replace(true, None);
     let frame = fixture.frame(0.0, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::Refused(PresentationFailure::PendingCapability(
-            PendingPresentationCapability::SourceProducer
-        ))
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Refused(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer)));
     let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
     assert!(runtime.publication.as_ref().unwrap().groups.is_empty());
     let mut painted = Vec::new();
@@ -424,9 +342,7 @@ fn transient_presentation_complete_button_stays_rigid_and_input_stays_canonical(
     fixture.set_product_appearance(true);
     fixture.frame(0.0, true);
     assert!(
-        fixture.harness.cache.presentation.as_ref().unwrap().sources
-            [&fixture.source(fixture.target)]
-            .is_ok(),
+        fixture.harness.cache.presentation.as_ref().unwrap().sources[&fixture.source(fixture.target)].is_ok(),
         "authored initial product source must be certified"
     );
     let id = fixture.tree.widget_id_for_node(fixture.target).unwrap();
@@ -434,12 +350,8 @@ fn transient_presentation_complete_button_stays_rigid_and_input_stays_canonical(
     let ticket = fixture.replace(true, None);
     fixture.frame(0.0, true);
     assert_eq!(fixture.receipt(ticket), PresentationOutcome::Reserved);
-    let canonical = fixture
-        .tree
-        .get_absolute_paint_rect(fixture.target)
-        .unwrap();
-    let current = fixture.harness.cache.presentation.as_ref().unwrap().sources
-        [&fixture.source(fixture.target)]
+    let canonical = fixture.tree.get_absolute_paint_rect(fixture.target).unwrap();
+    let current = fixture.harness.cache.presentation.as_ref().unwrap().sources[&fixture.source(fixture.target)]
         .as_ref()
         .unwrap()
         .clone();
@@ -461,31 +373,21 @@ fn transient_presentation_complete_button_stays_rigid_and_input_stays_canonical(
         let surface = painted
             .iter()
             .find_map(|node| match node {
-                SceneNode::RoundedRect(value)
-                    if value.color == Color::from_srgb(0.08, 0.24, 0.65, 1.0) =>
-                {
-                    Some(value)
-                }
+                SceneNode::RoundedRect(value) if value.color == Color::from_srgb(0.08, 0.24, 0.65, 1.0) => Some(value),
                 _ => None,
             })
             .unwrap();
         let border = painted
             .iter()
             .find_map(|node| match node {
-                SceneNode::BorderRect(value)
-                    if value.border_width == 2.0 && value.border_color == Color::WHITE =>
-                {
-                    Some(value)
-                }
+                SceneNode::BorderRect(value) if value.border_width == 2.0 && value.border_color == Color::WHITE => Some(value),
                 _ => None,
             })
             .unwrap();
         let text = painted
             .iter()
             .find_map(|node| match node {
-                SceneNode::Text(value) if value.text == "Target" && value.color == Color::WHITE => {
-                    Some(value)
-                }
+                SceneNode::Text(value) if value.text == "Target" && value.color == Color::WHITE => Some(value),
                 _ => None,
             })
             .unwrap();
@@ -495,26 +397,14 @@ fn transient_presentation_complete_button_stays_rigid_and_input_stays_canonical(
         assert_eq!(border.rect, surface.rect);
         assert_eq!(border.radius, 12.0);
         assert_eq!(text.font_size, canonical_text.font_size);
-        assert_eq!(
-            text.position.x - canonical_text.position.x,
-            surface.rect.x - canonical.x
-        );
-        assert!(
-            (text.position.y - canonical_text.position.y - (surface.rect.y - canonical.y)).abs()
-                < 0.001
-        );
+        assert_eq!(text.position.x - canonical_text.position.x, surface.rect.x - canonical.x);
+        assert!((text.position.y - canonical_text.position.y - (surface.rect.y - canonical.y)).abs() < 0.001);
         let hit = fixture
             .tree
-            .hit_test(
-                canonical.x + canonical.width * 0.5,
-                canonical.y + canonical.height * 0.5,
-            )
+            .hit_test(canonical.x + canonical.width * 0.5, canonical.y + canonical.height * 0.5)
             .unwrap();
         assert_eq!(hit.widget_id, id);
-        assert_eq!(
-            hit.absolute_bounds,
-            (canonical.x, canonical.y, canonical.width, canonical.height)
-        );
+        assert_eq!(hit.absolute_bounds, (canonical.x, canonical.y, canonical.width, canonical.height));
         assert_eq!(fixture.tree.node_count(), count);
     }
     assert_eq!(activations.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -536,44 +426,16 @@ fn transient_presentation_exchange_uses_one_progress_and_keeps_canonical_layout_
     let group = &runtime.publication.as_ref().unwrap().groups[0];
     assert_eq!(group.progress, 0.0);
     assert!(group.first);
-    assert_eq!(
-        texts(&start.scene_root)
-            .iter()
-            .find(|(text, _)| text == "Status")
-            .unwrap()
-            .1,
-        positions
-            .iter()
-            .find(|(text, _)| text == "Status")
-            .unwrap()
-            .1
-    );
-    let canonical = fixture
-        .tree
-        .get_absolute_paint_rect(fixture.rows[0])
-        .unwrap();
+    assert_eq!(texts(&start.scene_root).iter().find(|(text, _)| text == "Status").unwrap().1, positions.iter().find(|(text, _)| text == "Status").unwrap().1);
+    let canonical = fixture.tree.get_absolute_paint_rect(fixture.rows[0]).unwrap();
     let middle = fixture.frame(0.5, true);
     assert_eq!(fixture.receipt(ticket), PresentationOutcome::Admitted);
     let moved = texts(&middle.scene_root);
-    let old_y = positions
-        .iter()
-        .find(|(text, _)| text == "Status")
-        .unwrap()
-        .1
-        .y;
+    let old_y = positions.iter().find(|(text, _)| text == "Status").unwrap().1.y;
     let mid_y = moved.iter().find(|(text, _)| text == "Status").unwrap().1.y;
     assert!(mid_y > old_y);
-    assert_eq!(
-        fixture
-            .tree
-            .get_absolute_paint_rect(fixture.rows[0])
-            .unwrap(),
-        canonical
-    );
-    assert!(Arc::ptr_eq(
-        &fixture.harness.cache.entries[&reference_id].local,
-        &reference
-    ));
+    assert_eq!(fixture.tree.get_absolute_paint_rect(fixture.rows[0]).unwrap(), canonical);
+    assert!(Arc::ptr_eq(&fixture.harness.cache.entries[&reference_id].local, &reference));
     assert!(
         fixture
             .harness
@@ -601,10 +463,7 @@ fn transient_presentation_unexecuted_first_attempt_cannot_supply_a_continuation(
     let ticket = fixture.replace(true, None);
     fixture.frame(0.0, false);
     fixture.frame(0.5, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::Refused(PresentationFailure::UnavailableResource)
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Refused(PresentationFailure::UnavailableResource));
     assert!(
         fixture
             .harness
@@ -629,17 +488,11 @@ fn transient_presentation_reverse_rebases_executed_values_without_rewriting_layo
     let before_reverse = fixture.frame(0.4, true);
     let reverse = fixture.replace(false, Some(forward.group));
     let reverse_start = fixture.frame(0.4, true);
-    assert_eq!(
-        texts(&before_reverse.scene_root),
-        texts(&reverse_start.scene_root)
-    );
+    assert_eq!(texts(&before_reverse.scene_root), texts(&reverse_start.scene_root));
     fixture.frame(0.9, true);
     assert_eq!(fixture.receipt(reverse), PresentationOutcome::Admitted);
     let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
-    assert_eq!(
-        runtime.publication.as_ref().unwrap().groups[0].progress,
-        0.5
-    );
+    assert_eq!(runtime.publication.as_ref().unwrap().groups[0].progress, 0.5);
     fixture.frame(1.4, true);
     fixture.frame(1.5, true);
     assert_eq!(fixture.receipt(reverse), PresentationOutcome::Completed);
@@ -652,17 +505,10 @@ fn transient_presentation_focus_change_settles_complete_group_with_current_cue()
     let ticket = fixture.replace(true, None);
     fixture.frame(0.0, true);
     let owner = fixture.tree.widget_id_for_node(fixture.target).unwrap();
-    fixture
-        .domains
-        .primary_state_mut()
-        .focus_manager
-        .set_focus(Some(owner));
+    fixture.domains.primary_state_mut().focus_manager.set_focus(Some(owner));
     fixture.frame(0.3, true);
     fixture.frame(0.4, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::Refused(PresentationFailure::RefusedCue)
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Refused(PresentationFailure::RefusedCue));
 }
 
 #[test]
@@ -671,20 +517,12 @@ fn transient_presentation_idle_custody_reuses_certificates_when_an_unrelated_own
     fixture.frame(0.0, true);
     let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
     let visits = runtime.capture_visits;
-    let generation = runtime.sources[&fixture.source(fixture.target)]
-        .as_ref()
-        .unwrap()
-        .clone();
+    let generation = runtime.sources[&fixture.source(fixture.target)].as_ref().unwrap().clone();
     fixture.tree.mark_paint_dirty(fixture.reference);
     fixture.frame(0.1, true);
     let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
     assert_eq!(runtime.capture_visits, visits);
-    assert!(Arc::ptr_eq(
-        &generation,
-        runtime.sources[&fixture.source(fixture.target)]
-            .as_ref()
-            .unwrap()
-    ));
+    assert!(Arc::ptr_eq(&generation, runtime.sources[&fixture.source(fixture.target)].as_ref().unwrap()));
 }
 
 fn certify_font_source(
@@ -716,9 +554,7 @@ fn transient_presentation_font_non_text_source_has_no_lease_or_generation_depend
     let mut fixture = Fixture::new(false);
     let mut button = Button::with_text("");
     button.text = None;
-    fixture
-        .tree
-        .replace_widget_only(fixture.target, Box::new(button));
+    fixture.tree.replace_widget_only(fixture.target, Box::new(button));
     fixture.set_product_appearance(false);
     fixture.frame(0.0, false);
     let bytes = Arc::new(vec![0; 1024]);
@@ -727,28 +563,16 @@ fn transient_presentation_font_non_text_source_has_no_lease_or_generation_depend
     let owners = Arc::strong_count(&bytes);
     let mut limits = limits();
     limits.font_bytes = 0;
-    let source =
-        certify_font_source(&fixture, fixture.target, Some(&font), None, limits, &mut 0).unwrap();
+    let source = certify_font_source(&fixture, fixture.target, Some(&font), None, limits, &mut 0).unwrap();
     assert!(texts(&source.paint).is_empty());
     assert_eq!(source.charge.font_bytes, 0);
-    assert!(
-        source.font.is_none(),
-        "non-text source retained a font lease"
-    );
+    assert!(source.font.is_none(), "non-text source retained a font lease");
     assert_eq!(Arc::strong_count(&bytes), owners);
 
     let replacement = TextGenerationLease::new(2, Arc::new(vec![0; 2048]));
     for font in [Some(&replacement), None] {
         let mut work = 0;
-        let reused = certify_font_source(
-            &fixture,
-            fixture.target,
-            font,
-            Some(&source),
-            limits,
-            &mut work,
-        )
-        .unwrap();
+        let reused = certify_font_source(&fixture, fixture.target, font, Some(&source), limits, &mut work).unwrap();
         assert!(Arc::ptr_eq(&source, &reused));
         assert_eq!(work, 0, "unconsumed font generation caused recapture");
     }
@@ -765,51 +589,20 @@ fn transient_presentation_font_text_source_retains_charges_and_tracks_exact_gene
     let weak = Arc::downgrade(&bytes);
     let font = TextGenerationLease::new(1, bytes.clone());
     let owners = Arc::strong_count(&bytes);
-    let source = certify_font_source(
-        &fixture,
-        fixture.rows[1],
-        Some(&font),
-        None,
-        limits(),
-        &mut 0,
-    )
-    .unwrap();
+    let source = certify_font_source(&fixture, fixture.rows[1], Some(&font), None, limits(), &mut 0).unwrap();
     assert!(!texts(&source.paint).is_empty());
     assert!(source.font.as_ref().unwrap().same_generation(&font));
     assert_eq!(source.charge.font_bytes, font.retained_bytes());
     assert_eq!(Arc::strong_count(&bytes), owners + 1);
 
     let replacement = TextGenerationLease::new(2, Arc::new(vec![0; 2048]));
-    let replaced = certify_font_source(
-        &fixture,
-        fixture.rows[1],
-        Some(&replacement),
-        Some(&source),
-        limits(),
-        &mut 0,
-    )
-    .unwrap();
+    let replaced = certify_font_source(&fixture, fixture.rows[1], Some(&replacement), Some(&source), limits(), &mut 0).unwrap();
     assert_ne!(source.generation, replaced.generation);
-    assert!(
-        replaced
-            .font
-            .as_ref()
-            .unwrap()
-            .same_generation(&replacement)
-    );
+    assert!(replaced.font.as_ref().unwrap().same_generation(&replacement));
     assert_eq!(replaced.charge.font_bytes, replacement.retained_bytes());
     assert!(matches!(
-        certify_font_source(
-            &fixture,
-            fixture.rows[1],
-            None,
-            Some(&source),
-            limits(),
-            &mut 0,
-        ),
-        Err(PresentationFailure::PendingCapability(
-            PendingPresentationCapability::TextGeneration
-        ))
+        certify_font_source(&fixture, fixture.rows[1], None, Some(&source), limits(), &mut 0,),
+        Err(PresentationFailure::PendingCapability(PendingPresentationCapability::TextGeneration))
     ));
     drop(font);
     drop(bytes);
@@ -839,46 +632,31 @@ fn transient_presentation_font_text_to_non_text_replacement_keeps_historical_bac
         .unwrap()
         .text = None;
     fixture.frame(0.0, true);
-    let current = fixture.harness.cache.presentation.as_ref().unwrap().sources[&source_address]
-        .as_ref()
-        .unwrap();
+    let current = fixture.harness.cache.presentation.as_ref().unwrap().sources[&source_address].as_ref().unwrap();
     assert!(current.font.is_none());
     assert_eq!(current.charge.font_bytes, 0);
     let middle = fixture.frame(0.5, true);
     assert_eq!(fixture.receipt(ticket), PresentationOutcome::Admitted);
-    assert!(
-        texts(&middle.scene_root)
-            .iter()
-            .any(|(text, _)| text == "Target")
-    );
+    assert!(texts(&middle.scene_root).iter().any(|(text, _)| text == "Target"));
 }
 
 #[test]
 fn transient_presentation_subtree_certifies_descendant_scope_without_new_widget_identity() {
     let mut fixture = Fixture::new(false);
-    fixture
-        .tree
-        .replace_widget_only(fixture.target, Box::new(Flex::column().with_spacing(4.0)));
-    fixture
-        .tree
-        .add_child(fixture.target, Box::new(Label::new("One")), None, 0);
-    fixture
-        .tree
-        .add_child(fixture.target, Box::new(Label::new("Two")), None, 1);
-    let replacement =
-        PresentationSource::Subtree(fixture.tree.widget_id_for_node(fixture.target).unwrap());
+    fixture.tree.replace_widget_only(fixture.target, Box::new(Flex::column().with_spacing(4.0)));
+    fixture.tree.add_child(fixture.target, Box::new(Label::new("One")), None, 0);
+    fixture.tree.add_child(fixture.target, Box::new(Label::new("Two")), None, 1);
+    let replacement = PresentationSource::Subtree(fixture.tree.widget_id_for_node(fixture.target).unwrap());
     let displaced: Vec<_> = fixture.rows.map(|node| fixture.source(node)).into();
     fixture
         .tree
         .configure_presentation(PresentationConfiguration {
-            owner: fixture.tree.widget_id_for_node(fixture.root).unwrap(),
-            sources: std::iter::once(replacement)
-                .chain(displaced.iter().copied())
-                .collect(),
-            policy: PresentationMotionPolicy {
-                enabled: true,
+            owner:   fixture.tree.widget_id_for_node(fixture.root).unwrap(),
+            sources: std::iter::once(replacement).chain(displaced.iter().copied()).collect(),
+            policy:  PresentationMotionPolicy {
+                enabled:                   true,
                 allow_nonessential_motion: true,
-                limits: limits(),
+                limits:                    limits(),
             },
         })
         .unwrap();
@@ -887,16 +665,16 @@ fn transient_presentation_subtree_certifies_descendant_scope_without_new_widget_
     let ticket = fixture
         .tree
         .request_presentation(PresentationRequest {
-            cause: 1,
-            composition: PresentationComposition::Exchange(ExchangeRecipe {
+            cause:         1,
+            composition:   PresentationComposition::Exchange(ExchangeRecipe {
                 replacement,
                 displaced,
                 axis: PresentationAxis::Vertical,
             }),
             duration_secs: 1.0,
-            easing: Easing::Linear,
-            replaces: None,
-            settlement: PresentationSettlement::Canonical,
+            easing:        Easing::Linear,
+            replaces:      None,
+            settlement:    PresentationSettlement::Canonical,
         })
         .unwrap();
     fixture
@@ -913,13 +691,7 @@ fn transient_presentation_subtree_certifies_descendant_scope_without_new_widget_
     let middle = fixture.frame(0.5, true);
     assert_eq!(fixture.receipt(ticket), PresentationOutcome::Admitted);
     assert_eq!(fixture.tree.node_count(), node_count);
-    assert_eq!(
-        texts(&middle.scene_root)
-            .iter()
-            .filter(|(text, _)| text == "One")
-            .count(),
-        2
-    );
+    assert_eq!(texts(&middle.scene_root).iter().filter(|(text, _)| text == "One").count(), 2);
 }
 
 #[test]
@@ -951,10 +723,7 @@ fn transient_presentation_live_ancestor_clip_remains_at_its_current_child_scope(
         })
         .unwrap();
     assert_eq!(clip.rect, fixture.tree.get_viewport(fixture.root).unwrap());
-    assert!(
-        matches!(&root.children[0], SceneNode::RetainedFragment(_)),
-        "local paint remains before the child-only barrier"
-    );
+    assert!(matches!(&root.children[0], SceneNode::RetainedFragment(_)), "local paint remains before the child-only barrier");
 }
 
 #[test]
@@ -962,8 +731,7 @@ fn transient_presentation_completion_releases_historical_generations_and_handles
     let mut fixture = Fixture::new(true);
     fixture.frame(0.0, true);
     let old = Arc::downgrade(
-        fixture.harness.cache.presentation.as_ref().unwrap().sources
-            [&fixture.source(fixture.target)]
+        fixture.harness.cache.presentation.as_ref().unwrap().sources[&fixture.source(fixture.target)]
             .as_ref()
             .unwrap(),
     );
@@ -987,24 +755,21 @@ fn transient_presentation_zero_duration_replacement_cancels_the_old_interval() {
     let replacement = fixture
         .tree
         .request_presentation(PresentationRequest {
-            cause: 2,
-            composition: PresentationComposition::Projections(vec![PresentationProjection {
-                source: fixture.source(fixture.target),
-                transform: PresentationTransform::Identity,
-                mask: PresentationMask::None,
+            cause:         2,
+            composition:   PresentationComposition::Projections(vec![PresentationProjection {
+                source:           fixture.source(fixture.target),
+                transform:        PresentationTransform::Identity,
+                mask:             PresentationMask::None,
                 isolated_opacity: None,
             }]),
             duration_secs: 0.0,
-            easing: Easing::Linear,
-            replaces: Some(old.group),
-            settlement: PresentationSettlement::Canonical,
+            easing:        Easing::Linear,
+            replaces:      Some(old.group),
+            settlement:    PresentationSettlement::Canonical,
         })
         .unwrap();
     fixture.frame(0.2, true);
-    assert_eq!(
-        fixture.receipt(replacement),
-        PresentationOutcome::SettledCanonical
-    );
+    assert_eq!(fixture.receipt(replacement), PresentationOutcome::SettledCanonical);
     assert!(
         fixture
             .harness
@@ -1032,13 +797,7 @@ fn transient_presentation_repeated_reverse_is_bounded_and_does_not_renew_histori
         time += 0.1;
         fixture.frame(time, true);
         assert_eq!(fixture.receipt(ticket), PresentationOutcome::Admitted);
-        let inspection = fixture
-            .harness
-            .cache
-            .presentation
-            .as_ref()
-            .unwrap()
-            .inspect();
+        let inspection = fixture.harness.cache.presentation.as_ref().unwrap().inspect();
         let value = &inspection[0];
         assert_eq!(value.ticket, ticket);
         assert_eq!(value.cause, fixture.cause);
@@ -1052,9 +811,7 @@ fn transient_presentation_repeated_reverse_is_bounded_and_does_not_renew_histori
         assert!(value.frame_failure.is_none());
         let execution = value.execution.unwrap();
         assert_eq!(execution.surface, SurfaceId::test_id(1));
-        assert!(
-            execution.attempt.sequence() > value.continuation_execution.unwrap().attempt.sequence()
-        );
+        assert!(execution.attempt.sequence() > value.continuation_execution.unwrap().attempt.sequence());
         assert_eq!(execution.epoch, crate::renderer::FrameEpoch::zero());
         if index == 15 {
             eprintln!("Exchange measured conservative peak: {:?}", value.charge);
@@ -1063,20 +820,8 @@ fn transient_presentation_repeated_reverse_is_bounded_and_does_not_renew_histori
         fixture.frame(time, true);
     }
     fixture.frame(4.001, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::SettledCanonical
-    );
-    assert!(
-        fixture
-            .harness
-            .cache
-            .presentation
-            .as_ref()
-            .unwrap()
-            .inspect()
-            .is_empty()
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::SettledCanonical);
+    assert!(fixture.harness.cache.presentation.as_ref().unwrap().inspect().is_empty());
     assert!(!fixture.harness.transition_layer.has_active_animations());
 }
 
@@ -1093,36 +838,15 @@ fn transient_presentation_policy_disable_and_owner_removal_retire_without_author
             // This exercises only the presentation owner's read-side retirement.
             fixture.tree.remove_node(fixture.target);
         } else {
-            let mut configuration = fixture
-                .tree
-                .presentation_inbox
-                .as_ref()
-                .unwrap()
-                .configuration
-                .clone();
+            let mut configuration = fixture.tree.presentation_inbox.as_ref().unwrap().configuration.clone();
             configuration.policy.enabled = false;
             fixture.tree.configure_presentation(configuration).unwrap();
         }
         fixture.frame(0.3, true);
-        assert!(
-            fixture
-                .harness
-                .cache
-                .presentation
-                .as_ref()
-                .unwrap()
-                .inspect()
-                .is_empty()
-        );
+        assert!(fixture.harness.cache.presentation.as_ref().unwrap().inspect().is_empty());
         assert!(!fixture.harness.transition_layer.has_active_animations());
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            focused
-        );
-        assert!(matches!(
-            fixture.receipt(ticket),
-            PresentationOutcome::Cancelled | PresentationOutcome::SettledCanonical
-        ));
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), focused);
+        assert!(matches!(fixture.receipt(ticket), PresentationOutcome::Cancelled | PresentationOutcome::SettledCanonical));
     }
 }
 
@@ -1133,11 +857,7 @@ fn transient_presentation_removed_custody_retires_in_update_without_paint() {
         fixture.frame(0.0, true);
         let source = fixture.source(fixture.target);
         let sibling = fixture.source(fixture.rows[0]);
-        let historical = Arc::downgrade(
-            fixture.harness.cache.presentation.as_ref().unwrap().sources[&source]
-                .as_ref()
-                .unwrap(),
-        );
+        let historical = Arc::downgrade(fixture.harness.cache.presentation.as_ref().unwrap().sources[&source].as_ref().unwrap());
         let ticket = fixture.replace(true, None);
         fixture.frame(0.0, true);
         let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
@@ -1146,11 +866,7 @@ fn transient_presentation_removed_custody_retires_in_update_without_paint() {
         let focused = fixture.domains.primary_state().focus_manager.focused();
 
         // EventRouter owns authoritative teardown; this proves read-side custody retirement.
-        fixture.tree.remove_node(if remove_configuration_owner {
-            fixture.root
-        } else {
-            fixture.target
-        });
+        fixture.tree.remove_node(if remove_configuration_owner { fixture.root } else { fixture.target });
         fixture.harness.advance_transition_time(0.3);
         {
             let _update_authority = UpdateAuthorityGuard::enter();
@@ -1167,29 +883,17 @@ fn transient_presentation_removed_custody_retires_in_update_without_paint() {
         let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
         assert!(runtime.inspect().is_empty());
         assert!(!fixture.harness.transition_layer.has_active_animations());
-        assert_eq!(
-            fixture.receipt(ticket),
-            PresentationOutcome::SettledCanonical
-        );
+        assert_eq!(fixture.receipt(ticket), PresentationOutcome::SettledCanonical);
         assert!(historical.upgrade().is_none());
-        assert!(
-            current.upgrade().is_none(),
-            "removed current certificates must retire without another paint"
-        );
+        assert!(current.upgrade().is_none(), "removed current certificates must retire without another paint");
         assert!(!runtime.sources.contains_key(&source));
         if remove_configuration_owner {
             assert!(runtime.sources.is_empty());
             assert!(unchanged.upgrade().is_none());
         } else {
-            assert!(Arc::ptr_eq(
-                &unchanged.upgrade().unwrap(),
-                runtime.sources[&sibling].as_ref().unwrap(),
-            ));
+            assert!(Arc::ptr_eq(&unchanged.upgrade().unwrap(), runtime.sources[&sibling].as_ref().unwrap(),));
         }
-        assert_eq!(
-            fixture.domains.primary_state().focus_manager.focused(),
-            focused,
-        );
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), focused,);
     }
 }
 
@@ -1206,16 +910,9 @@ fn transient_presentation_wrong_execution_receipt_never_activates() {
         .presentation
         .as_mut()
         .unwrap()
-        .submitted(
-            wrong_attempt,
-            SurfaceId::test_id(2),
-            crate::renderer::FrameEpoch::zero(),
-        );
+        .submitted(wrong_attempt, SurfaceId::test_id(2), crate::renderer::FrameEpoch::zero());
     fixture.frame(0.2, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::Refused(PresentationFailure::UnavailableResource)
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Refused(PresentationFailure::UnavailableResource));
 }
 
 #[test]
@@ -1227,8 +924,8 @@ fn transient_presentation_missing_target_expires_instead_of_joining_a_later_fram
         &mut fixture.tree,
         fixture.root,
         Constraints {
-            min_width: 0.0,
-            max_width: 800.0,
+            min_width:  0.0,
+            max_width:  800.0,
             min_height: 0.0,
             max_height: 600.0,
         },
@@ -1239,22 +936,8 @@ fn transient_presentation_missing_target_expires_instead_of_joining_a_later_fram
         WindowId::PRIMARY,
     );
     fixture.frame(0.5, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::Refused(PresentationFailure::PendingCapability(
-            PendingPresentationCapability::ExecutionTarget
-        ))
-    );
-    assert!(
-        fixture
-            .harness
-            .cache
-            .presentation
-            .as_ref()
-            .unwrap()
-            .inspect()
-            .is_empty()
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Refused(PresentationFailure::PendingCapability(PendingPresentationCapability::ExecutionTarget)));
+    assert!(fixture.harness.cache.presentation.as_ref().unwrap().inspect().is_empty());
 }
 
 #[test]
@@ -1265,51 +948,24 @@ fn transient_presentation_window_suspension_retires_without_restoring_motion_on_
     fixture.frame(0.0, true);
     fixture.domains.set_active_window(None);
     fixture.frame(0.3, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::SettledCanonical
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::SettledCanonical);
     fixture.domains.set_active_window(Some(WindowId::PRIMARY));
     fixture.frame(0.6, true);
-    assert!(
-        fixture
-            .harness
-            .cache
-            .presentation
-            .as_ref()
-            .unwrap()
-            .inspect()
-            .is_empty()
-    );
+    assert!(fixture.harness.cache.presentation.as_ref().unwrap().inspect().is_empty());
     assert!(!fixture.harness.transition_layer.has_active_animations());
 }
 
 #[test]
 fn transient_presentation_first_candidate_budget_failure_is_atomic() {
     let mut fixture = Fixture::new(true);
-    let mut configuration = fixture
-        .tree
-        .presentation_inbox
-        .as_ref()
-        .unwrap()
-        .configuration
-        .clone();
+    let mut configuration = fixture.tree.presentation_inbox.as_ref().unwrap().configuration.clone();
     configuration.policy.limits.occurrences = 4; // Exchange requires five complete occurrences.
     fixture.tree.configure_presentation(configuration).unwrap();
     fixture.frame(0.0, true);
     let ticket = fixture.replace(true, None);
     let frame = fixture.frame(0.0, true);
-    assert_eq!(
-        fixture.receipt(ticket),
-        PresentationOutcome::Refused(PresentationFailure::RefusedBudget)
-    );
-    assert_eq!(
-        texts(&frame.scene_root)
-            .iter()
-            .filter(|(value, _)| value == "Target")
-            .count(),
-        1
-    );
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Refused(PresentationFailure::RefusedBudget));
+    assert_eq!(texts(&frame.scene_root).iter().filter(|(value, _)| value == "Target").count(), 1);
     assert!(!fixture.harness.transition_layer.has_active_animations());
 }
 
@@ -1324,13 +980,7 @@ fn transient_presentation_peak_depth_includes_occurrence_mask_scopes() {
     let mut limits = limits();
     limits.depth = 1; // Source leaves fit; the additional occurrence/mask scopes do not.
     assert!(matches!(
-        prepare_group(
-            group,
-            &runtime.sources,
-            fixture.text.presentation_text_generation().as_ref(),
-            RectF::new(0.0, 0.0, 800.0, 600.0),
-            limits
-        ),
+        prepare_group(group, &runtime.sources, fixture.text.presentation_text_generation().as_ref(), RectF::new(0.0, 0.0, 800.0, 600.0), limits),
         Err(PresentationFailure::RefusedBudget)
     ));
 }

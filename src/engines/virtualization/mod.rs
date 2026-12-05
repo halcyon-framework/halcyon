@@ -61,10 +61,7 @@ pub(crate) trait VirtualizationStrategy {
     ///
     /// Passthrough: substrate injects the current start/end; virtualization
     /// engine sits in the query path so future extraction can intercept here.
-    #[allow(
-        dead_code,
-        reason = "Retained virtualization-engine range query boundary"
-    )]
+    #[allow(dead_code, reason = "Retained virtualization-engine range query boundary")]
     fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize);
 }
 
@@ -79,14 +76,8 @@ impl VirtualizationStrategy for VirtualizationEngine {
     ) -> (usize, usize, f64) {
         // SPEC-PM-017: boundary shim — the legacy VirtualizationEngine
         // stays f32 internally until the rung-5 audit converts it.
-        let (first, last, y_offset) = VirtualizationEngine::compute_visible_range(
-            self,
-            viewport_top as f32,
-            viewport_bottom as f32,
-            row_heights,
-            sorted_indices,
-            topology_stamp,
-        );
+        let (first, last, y_offset) =
+            VirtualizationEngine::compute_visible_range(self, viewport_top as f32, viewport_bottom as f32, row_heights, sorted_indices, topology_stamp);
         (first, last, y_offset as f64)
     }
 
@@ -109,9 +100,9 @@ pub(crate) struct VirtualizationEngine {
     /// Prefix sum of row heights in sorted order (variable-height only).
     /// prefix_sums[i] = cumulative height of sorted rows 0..i.
     /// Length = row_count + 1 when built (prefix_sums[0] = 0).
-    prefix_sums: Vec<f32>,
+    prefix_sums:         Vec<f32>,
     /// Last seen row count for staleness detection.
-    last_row_count: usize,
+    last_row_count:      usize,
     /// Last seen RowHeights height version for staleness detection.
     last_height_version: u64,
     /// Last seen topology stamp for staleness detection.
@@ -122,8 +113,8 @@ impl VirtualizationEngine {
     /// Create an empty virtualization engine.
     pub(crate) fn new() -> Self {
         Self {
-            prefix_sums: Vec::new(),
-            last_row_count: 0,
+            prefix_sums:         Vec::new(),
+            last_row_count:      0,
             last_height_version: 0,
             last_topology_stamp: 0,
         }
@@ -160,13 +151,7 @@ impl VirtualizationEngine {
     }
 
     /// O(1) visible range for uniform row height.
-    fn compute_fixed_height(
-        &self,
-        viewport_top: f32,
-        viewport_bottom: f32,
-        h: f32,
-        row_count: usize,
-    ) -> (usize, usize, f32) {
+    fn compute_fixed_height(&self, viewport_top: f32, viewport_bottom: f32, h: f32, row_count: usize) -> (usize, usize, f32) {
         if h <= 0.0 {
             return (0, 0, 0.0);
         }
@@ -180,26 +165,15 @@ impl VirtualizationEngine {
         // Last visible (exclusive): first row whose top > viewport_bottom.
         // Row i has top = i*h. Old code processes row if top <= viewport_bottom.
         // Exclusive end = floor(viewport_bottom / h) + 1.
-        let last = ((viewport_bottom / h).floor().max(0.0) as usize)
-            .saturating_add(1)
-            .min(row_count);
+        let last = ((viewport_bottom / h).floor().max(0.0) as usize).saturating_add(1).min(row_count);
 
         let y_offset = first as f32 * h;
         (first, last, y_offset)
     }
 
     /// O(log N) visible range for variable row heights using prefix-sum binary search.
-    fn compute_variable_height(
-        &self,
-        viewport_top: f32,
-        viewport_bottom: f32,
-        row_count: usize,
-    ) -> (usize, usize, f32) {
-        debug_assert_eq!(
-            self.prefix_sums.len(),
-            row_count + 1,
-            "prefix_sums not built"
-        );
+    fn compute_variable_height(&self, viewport_top: f32, viewport_bottom: f32, row_count: usize) -> (usize, usize, f32) {
+        debug_assert_eq!(self.prefix_sums.len(), row_count + 1, "prefix_sums not built");
 
         // First visible: smallest i where prefix_sums[i+1] > viewport_top.
         // prefix_sums[1..] contains bottom edges of rows 0..row_count.
@@ -209,10 +183,7 @@ impl VirtualizationEngine {
 
         // Last visible (exclusive): first i where prefix_sums[i] > viewport_bottom.
         // prefix_sums[i] = top of row i. Old code processes row if top <= viewport_bottom.
-        let last = self
-            .prefix_sums
-            .partition_point(|&p| p <= viewport_bottom)
-            .min(row_count);
+        let last = self.prefix_sums.partition_point(|&p| p <= viewport_bottom).min(row_count);
 
         let y_offset = self.prefix_sums[first];
         (first, last, y_offset)
@@ -222,12 +193,7 @@ impl VirtualizationEngine {
     ///
     /// O(N) rebuild, but only when stale. Subsequent frames with unchanged
     /// topology/heights skip the rebuild entirely.
-    fn ensure_prefix_sums(
-        &mut self,
-        row_heights: &RowHeights,
-        sorted_indices: &[usize],
-        topology_stamp: u64,
-    ) {
+    fn ensure_prefix_sums(&mut self, row_heights: &RowHeights, sorted_indices: &[usize], topology_stamp: u64) {
         let row_count = sorted_indices.len();
         let height_version = row_heights.height_version();
 
@@ -258,10 +224,7 @@ impl VirtualizationEngine {
     ///
     /// Passthrough: substrate injects the current start/end; virtualization
     /// engine sits in the query path so future extraction can intercept here.
-    #[allow(
-        dead_code,
-        reason = "Retained virtualization-engine range query boundary"
-    )]
+    #[allow(dead_code, reason = "Retained virtualization-engine range query boundary")]
     pub(crate) fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize) {
         (start, end)
     }

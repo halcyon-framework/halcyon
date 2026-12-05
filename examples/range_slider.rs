@@ -1,16 +1,18 @@
 // SPEC-HAL-275: RangeSlider Demo
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::paint::TrackDisplayStyle;
-use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::range_slider::RangeSlider;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        paint::TrackDisplayStyle,
+        widget::Widget,
+    },
+    prelude::*,
+    widgets::range_slider::RangeSlider,
+};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== RangeSlider Demo ===");
     println!("Features:");
@@ -27,14 +29,14 @@ fn main() {
 
 struct RangeSliderDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl RangeSliderDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -44,8 +46,7 @@ impl Screen for RangeSliderDemoScreen {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(12.0)));
 
         // Top padding
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
 
         // Slider 1: Price range (continuous)
         cx.tree.add_child(
@@ -55,36 +56,26 @@ impl Screen for RangeSliderDemoScreen {
                     .with_label("Price range")
                     .with_anchors(vec![25.0, 50.0, 75.0])
                     .on_change(|rv| {
-                        println!(
-                            "[CALLBACK] Price range: low={:.1}, high={:.1}",
-                            rv.low, rv.high
-                        );
+                        println!("[CALLBACK] Price range: low={:.1}, high={:.1}", rv.low, rv.high);
                     }),
             ),
             None,
             1,
         );
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
 
         // Slider 2: Rating (stepped)
         cx.tree.add_child(
             root,
-            Box::new(
-                RangeSlider::new(0.0, 10.0, 3.0, 7.0)
-                    .with_step(1.0)
-                    .with_label("Rating")
-                    .on_change(|rv| {
-                        println!("[CALLBACK] Rating: low={:.0}, high={:.0}", rv.low, rv.high);
-                    }),
-            ),
+            Box::new(RangeSlider::new(0.0, 10.0, 3.0, 7.0).with_step(1.0).with_label("Rating").on_change(|rv| {
+                println!("[CALLBACK] Rating: low={:.0}, high={:.0}", rv.low, rv.high);
+            })),
             None,
             3,
         );
 
-        cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 4);
+        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 4);
 
         // Slider 3: Bar style (chart viewport selector)
         cx.tree.add_child(
@@ -95,10 +86,7 @@ impl Screen for RangeSliderDemoScreen {
                     .with_label("Viewport")
                     .with_anchors(vec![50.0])
                     .on_change(|rv| {
-                        println!(
-                            "[CALLBACK] Viewport: low={:.1}, high={:.1}",
-                            rv.low, rv.high
-                        );
+                        println!("[CALLBACK] Viewport: low={:.1}, high={:.1}", rv.low, rv.high);
                     }),
             ),
             None,

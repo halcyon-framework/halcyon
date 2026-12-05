@@ -1,49 +1,48 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 mod bool_editor_retirement;
 
-use crate::core::animation::Timeline;
-use crate::core::app::{
-    RetainedSceneTestFrame, RetainedSceneTestHarness, current_layout_epoch, layout_tree,
-    paint_tree, pre_layout_sync_scroll_to_lists, process_linked_scroll_intents,
-    test_begin_frame_layout_tracking,
-};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
-};
-use crate::core::icons::builtin_registry;
-use crate::core::layout::{Constraints, FlexParams};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::LAYER_SCROLLBAR;
-use crate::core::rect_authority::{
-    LayoutAuthorityGuard, PaintAuthorityGuard, UpdateAuthorityGuard,
-};
-use crate::core::scene::{RectNode, SceneNode, TextNode};
-use crate::core::scroll_container::{HorizontalScrollLink, VerticalScrollLink};
-use crate::core::scroll_link::{ScrollIntent, ScrollLinkCoordinator};
-use crate::core::scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId};
-use crate::core::theme::Theme;
-use crate::core::widget::{EventContext, LayoutContext, Widget};
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::button::Button;
-use crate::widgets::flex::Flex;
-use crate::widgets::list_view::{ListView, RowId};
-use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
-    Extent, UniverseMode, ValueState,
+use crate::{
+    core::{
+        animation::Timeline,
+        app::{
+            RetainedSceneTestFrame, RetainedSceneTestHarness, current_layout_epoch, layout_tree, paint_tree, pre_layout_sync_scroll_to_lists,
+            process_linked_scroll_intents, test_begin_frame_layout_tracking,
+        },
+        event::{
+            Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
+        },
+        icons::builtin_registry,
+        layout::{Constraints, FlexParams},
+        math::{Point, RectF, Size},
+        paint::LAYER_SCROLLBAR,
+        rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard, UpdateAuthorityGuard},
+        scene::{RectNode, SceneNode, TextNode},
+        scroll_container::{HorizontalScrollLink, VerticalScrollLink},
+        scroll_link::{ScrollIntent, ScrollLinkCoordinator},
+        scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId},
+        theme::Theme,
+        widget::{EventContext, LayoutContext, Widget},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy},
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{
+        button::Button,
+        flex::Flex,
+        list_view::{ListView, RowId},
+        scroll_area::ScrollArea,
+        tabular_view::{
+            column::{Column, ColumnId, ColumnScrollDomain},
+            data_adapter::{CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+        },
+    },
 };
 
 #[derive(Default)]
 struct DynamicSourceState {
-    rows: Vec<RowId>,
-    values: HashMap<(RowId, ColumnId), CellValue>,
+    rows:           Vec<RowId>,
+    values:         HashMap<(RowId, ColumnId), CellValue>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -54,32 +53,25 @@ impl DynamicSourceHandle {
     fn set_cell_value(&self, row: RowId, column: ColumnId, value: CellValue) {
         let mut state = self.0.borrow_mut();
         state.values.insert((row, column), value);
-        state
-            .pending_events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows: vec![row],
-                columns: ColumnInvalidationScope::Specific(vec![column]),
-            });
+        state.pending_events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
     }
 
     fn set_row_heights(&self, changes: Vec<(RowId, f32)>) {
-        self.0
-            .borrow_mut()
-            .pending_events
-            .push(DataInvalidationEvent::RowHeightsChanged { changes });
+        self.0.borrow_mut().pending_events.push(DataInvalidationEvent::RowHeightsChanged { changes });
     }
 
     fn replace_rows(&self, rows: Vec<RowId>) {
         let mut state = self.0.borrow_mut();
         state.rows = rows;
-        state
-            .pending_events
-            .push(DataInvalidationEvent::BaseOrderReplaced);
+        state.pending_events.push(DataInvalidationEvent::BaseOrderReplaced);
     }
 }
 
 struct DynamicSource {
-    shared: Rc<RefCell<DynamicSourceState>>,
+    shared:      Rc<RefCell<DynamicSourceState>>,
     cached_rows: Vec<RowId>,
 }
 
@@ -88,7 +80,7 @@ impl DynamicSource {
         let shared = Rc::new(RefCell::new(DynamicSourceState::default()));
         (
             Self {
-                shared: Rc::clone(&shared),
+                shared:      Rc::clone(&shared),
                 cached_rows: Vec::new(),
             },
             DynamicSourceHandle(shared),
@@ -152,25 +144,10 @@ fn collect_rects<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a RectNode>) {
     }
 }
 
-fn dispatch_primary_pointer(
-    tree: &mut WidgetTree,
-    node: NodeId,
-    kind: PointerEventKind,
-    position: Point,
-) -> bool {
+fn dispatch_primary_pointer(tree: &mut WidgetTree, node: NodeId, kind: PointerEventKind, position: Point) -> bool {
     let widget_id = tree.node(node).unwrap().id;
     let tree_ptr = tree as *mut WidgetTree;
-    let mut cx = EventContext::new(
-        widget_id,
-        tree_ptr,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    );
+    let mut cx = EventContext::new(widget_id, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
     let event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
         global_pos: (position.x, position.y),
@@ -180,26 +157,13 @@ fn dispatch_primary_pointer(
         modifiers: Modifiers::default(),
         pointer_type: PointerType::Mouse,
     });
-    tree.node_mut(node)
-        .unwrap()
-        .widget
-        .handle_event(&mut cx, &event, EventPhase::Target)
+    tree.node_mut(node).unwrap().widget.handle_event(&mut cx, &event, EventPhase::Target)
 }
 
 fn dispatch_key(tree: &mut WidgetTree, node: NodeId, key_code: KeyCode) -> bool {
     let widget_id = tree.node(node).unwrap().id;
     let tree_ptr = tree as *mut WidgetTree;
-    let mut cx = EventContext::new(
-        widget_id,
-        tree_ptr,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Navigation,
-    );
+    let mut cx = EventContext::new(widget_id, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
     let event = Event::Key(KeyEvent {
         key_code,
 
@@ -209,10 +173,7 @@ fn dispatch_key(tree: &mut WidgetTree, node: NodeId, key_code: KeyCode) -> bool 
         modifiers: Modifiers::default(),
         text: None,
     });
-    tree.node_mut(node)
-        .unwrap()
-        .widget
-        .handle_event(&mut cx, &event, EventPhase::Target)
+    tree.node_mut(node).unwrap().widget.handle_event(&mut cx, &event, EventPhase::Target)
 }
 
 fn collect_texts<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a TextNode>) {
@@ -228,12 +189,7 @@ fn collect_texts<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a TextNode>) {
     }
 }
 
-fn collect_text_clip_stacks(
-    nodes: &[SceneNode],
-    text: &str,
-    active_clips: &mut Vec<RectF>,
-    out: &mut Vec<(Point, Vec<RectF>)>,
-) {
+fn collect_text_clip_stacks(nodes: &[SceneNode], text: &str, active_clips: &mut Vec<RectF>, out: &mut Vec<(Point, Vec<RectF>)>) {
     for node in nodes {
         match node {
             SceneNode::Text(text_node) if text_node.text == text => {
@@ -259,16 +215,10 @@ fn collect_text_clip_stacks(
 }
 
 fn clip_contains_point(rect: RectF, point: Point) -> bool {
-    point.x >= rect.x
-        && point.x <= rect.x + rect.width
-        && point.y >= rect.y
-        && point.y <= rect.y + rect.height
+    point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height
 }
 
-fn build_retained_scroll_list(
-    link: VerticalScrollLink,
-    row_count: usize,
-) -> (WidgetTree, NodeId, NodeId, NodeId) {
+fn build_retained_scroll_list(link: VerticalScrollLink, row_count: usize) -> (WidgetTree, NodeId, NodeId, NodeId) {
     let (source, handle) = DynamicSource::new();
     let rows: Vec<RowId> = (0..row_count).map(|_| RowId::new()).collect();
     handle.replace_rows(rows);
@@ -283,16 +233,7 @@ fn build_retained_scroll_list(
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let list = tree.add_child(root, Box::new(list_view), None, 0);
     tree.set_flex(list, FlexParams::fixed(120.0));
-    let scroll = tree.add_child(
-        list,
-        Box::new(
-            ScrollArea::new_unwired()
-                .enable_vertical_scrollbar(true)
-                .with_vertical_scroll_link(link),
-        ),
-        None,
-        0,
-    );
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired().enable_vertical_scrollbar(true).with_vertical_scroll_link(link)), None, 0);
     let body = tree.add_child(scroll, Box::new(body), None, 0);
     tree.node_mut(scroll)
         .unwrap()
@@ -309,9 +250,7 @@ fn build_retained_scroll_list(
 fn collect_scroll_offsets(nodes: &[SceneNode], out: &mut Vec<(f32, f32)>) {
     for node in nodes {
         match node {
-            SceneNode::RetainedFragment(fragment) => {
-                collect_scroll_offsets(&fragment.children, out)
-            }
+            SceneNode::RetainedFragment(fragment) => collect_scroll_offsets(&fragment.children, out),
             SceneNode::Clip(clip) => collect_scroll_offsets(&clip.children, out),
             SceneNode::Layer(layer) => collect_scroll_offsets(&layer.children, out),
             SceneNode::Scroll(scroll) => {
@@ -389,14 +328,7 @@ fn hidden_listview_header_moves_owned_body_to_top_edge() {
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut tree,
-        root,
-        Constraints::tight(Size::new(320.0, 240.0)),
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut tree, root, Constraints::tight(Size::new(320.0, 240.0)), &theme, &mut text_engine, None);
 
     let scroll_rect = tree.get_rect(scroll).unwrap();
     assert_eq!(scroll_rect.y, 0.0);
@@ -421,16 +353,7 @@ fn listview_body_layout_size_stays_viewport_sized_after_hydration() {
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let list = tree.add_child(root, Box::new(list_view), None, 0);
     tree.set_flex(list, FlexParams::fixed(120.0));
-    let scroll = tree.add_child(
-        list,
-        Box::new(
-            ScrollArea::new_unwired()
-                .enable_vertical_scrollbar(true)
-                .enable_horizontal_scrollbar(true),
-        ),
-        None,
-        0,
-    );
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired().enable_vertical_scrollbar(true).enable_horizontal_scrollbar(true)), None, 0);
     let body = tree.add_child(scroll, Box::new(body), None, 0);
     tree.node_mut(scroll)
         .unwrap()
@@ -444,14 +367,7 @@ fn listview_body_layout_size_stays_viewport_sized_after_hydration() {
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut tree,
-        root,
-        Constraints::tight(Size::new(320.0, 120.0)),
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut tree, root, Constraints::tight(Size::new(320.0, 120.0)), &theme, &mut text_engine, None);
 
     let scroll_rect = tree.get_rect(scroll).unwrap();
     let body_rect = tree.get_rect(body).unwrap();
@@ -474,14 +390,7 @@ fn listview_scroll_area_reconstruction_restores_first_paint_and_thumb() {
     let (mut old_tree, old_root, old_scroll, _) = build_retained_scroll_list(link.clone(), 100);
     pre_layout_sync_scroll_to_lists(&mut old_tree);
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut old_tree,
-        old_root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut old_tree, old_root, constraints, &theme, &mut text_engine, None);
     old_tree
         .node_mut(old_scroll)
         .unwrap()
@@ -496,22 +405,9 @@ fn listview_scroll_area_reconstruction_restores_first_paint_and_thumb() {
 
     pre_layout_sync_scroll_to_lists(&mut rebuilt_tree);
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut rebuilt_tree,
-        rebuilt_root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut rebuilt_tree, rebuilt_root, constraints, &theme, &mut text_engine, None);
 
-    let scroll = rebuilt_tree
-        .node(rebuilt_scroll)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<ScrollArea>()
-        .unwrap();
+    let scroll = rebuilt_tree.node(rebuilt_scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
     assert!(approx_eq(scroll.logical_offset().y, 1200.0));
     assert!(approx_eq(scroll.visual_scroll_y(), 1200.0));
     assert_eq!(Widget::scroll_offset(scroll), Some((0.0, 1200.0)));
@@ -558,10 +454,7 @@ fn listview_scroll_area_reconstruction_restores_first_paint_and_thumb() {
         .iter()
         .find(|node| {
             node.z_index == LAYER_SCROLLBAR
-                && approx_eq(
-                    node.rect.x,
-                    scroll_rect.x + scroll_rect.width - theme.scrollbar_geom.thickness,
-                )
+                && approx_eq(node.rect.x, scroll_rect.x + scroll_rect.width - theme.scrollbar_geom.thickness)
                 && approx_eq(node.rect.width, theme.scrollbar_geom.thickness)
                 && approx_eq(node.rect.height, thumb_height)
         })
@@ -581,14 +474,7 @@ fn fresh_listview_scroll_intent_cancels_pending_reconstruction_restore() {
     let (mut old_tree, old_root, old_scroll, _) = build_retained_scroll_list(link.clone(), 100);
     pre_layout_sync_scroll_to_lists(&mut old_tree);
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut old_tree,
-        old_root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut old_tree, old_root, constraints, &theme, &mut text_engine, None);
     old_tree
         .node_mut(old_scroll)
         .unwrap()
@@ -611,22 +497,9 @@ fn fresh_listview_scroll_intent_cancels_pending_reconstruction_restore() {
 
     pre_layout_sync_scroll_to_lists(&mut rebuilt_tree);
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut rebuilt_tree,
-        rebuilt_root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut rebuilt_tree, rebuilt_root, constraints, &theme, &mut text_engine, None);
 
-    let scroll = rebuilt_tree
-        .node(rebuilt_scroll)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<ScrollArea>()
-        .unwrap();
+    let scroll = rebuilt_tree.node(rebuilt_scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
     assert!(approx_eq(scroll.logical_offset().y, 0.0));
     assert!(approx_eq(scroll.visual_scroll_y(), 0.0));
 }
@@ -640,10 +513,7 @@ fn listview_scrollable_cells_remain_inside_content_clip_after_scroll() {
     handle.replace_rows(rows);
 
     let mut list_view = ListView::new(source);
-    list_view.add_column_raw(
-        "Pinned",
-        Column::new(120.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
-    );
+    list_view.add_column_raw("Pinned", Column::new(120.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft));
     list_view.add_column("Scrollable", 180.0);
     list_view.refresh_visible_cells();
     let body = list_view.create_body_widget();
@@ -653,12 +523,7 @@ fn listview_scrollable_cells_remain_inside_content_clip_after_scroll() {
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let list = tree.add_child(root, Box::new(list_view), None, 0);
     tree.set_flex(list, FlexParams::fixed(120.0));
-    let scroll = tree.add_child(
-        list,
-        Box::new(ScrollArea::new_unwired().enable_vertical_scrollbar(true)),
-        None,
-        0,
-    );
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired().enable_vertical_scrollbar(true)), None, 0);
     let body = tree.add_child(scroll, Box::new(body), None, 0);
     tree.node_mut(scroll)
         .unwrap()
@@ -714,12 +579,7 @@ fn listview_scrollable_cells_remain_inside_content_clip_after_scroll() {
     };
 
     let mut text_clip_stacks = Vec::new();
-    collect_text_clip_stacks(
-        &graph.root,
-        &target_text,
-        &mut Vec::new(),
-        &mut text_clip_stacks,
-    );
+    collect_text_clip_stacks(&graph.root, &target_text, &mut Vec::new(), &mut text_clip_stacks);
 
     assert!(
         text_clip_stacks.iter().any(|(position, clips)| {
@@ -748,10 +608,7 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
     let horizontal = HorizontalScrollLink::new();
     let freeze = Rc::new(std::cell::Cell::new(false));
     let mut list_view = ListView::new(source);
-    list_view.add_column_raw(
-        "Pinned",
-        Column::new(80.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
-    );
+    list_view.add_column_raw("Pinned", Column::new(80.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft));
     list_view.add_column("Near", 160.0);
     list_view.add_column("Far", 160.0);
     list_view.set_horizontal_scroll_link(horizontal.clone(), freeze.clone());
@@ -790,14 +647,7 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
 
-    let first = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        &icons,
-    );
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
     assert!(first.scene_built);
     let completed_layout_epoch = current_layout_epoch();
 
@@ -812,14 +662,7 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
             .scroll_to(120.0, 0.0);
     }
 
-    let scrolled = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        &icons,
-    );
+    let scrolled = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
 
     assert!(scrolled.scene_built);
     assert!(scrolled.visual_changed);
@@ -827,20 +670,13 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
     assert_eq!(current_layout_epoch(), completed_layout_epoch);
 
     let mut text_clip_stacks = Vec::new();
-    collect_text_clip_stacks(
-        &scrolled.scene_root,
-        &target_text,
-        &mut Vec::new(),
-        &mut text_clip_stacks,
-    );
+    collect_text_clip_stacks(&scrolled.scene_root, &target_text, &mut Vec::new(), &mut text_clip_stacks);
     assert!(
         text_clip_stacks.iter().any(|(position, clips)| {
             position.x >= 240.0
-                && clips.iter().any(|clip| {
-                    approx_eq(clip.x, 200.0)
-                        && clip.width >= 179.0
-                        && clip_contains_point(*clip, *position)
-                })
+                && clips
+                    .iter()
+                    .any(|clip| approx_eq(clip.x, 200.0) && clip.width >= 179.0 && clip_contains_point(*clip, *position))
         }),
         "the newly exposed far-column cell must be inside the repainted horizontal content clip: {:?}",
         text_clip_stacks
@@ -851,11 +687,13 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
 fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
     use std::sync::Arc;
 
-    use crate::core::event::{
-        FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, WindowId,
+    use crate::{
+        core::{
+            event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, WindowId},
+            event_router::EventRouter,
+        },
+        runtime::binding_registry::BindingRegistry,
     };
-    use crate::core::event_router::EventRouter;
-    use crate::runtime::binding_registry::BindingRegistry;
     use web_time::Instant;
 
     let (source, handle) = DynamicSource::new();
@@ -897,29 +735,12 @@ fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
     let time = Instant::now();
     macro_rules! frame {
         () => {
-            frames.frame_with_appearance(
-                &mut tree,
-                root,
-                constraints,
-                &theme,
-                &mut text,
-                &icons,
-                &domains,
-                WindowId::PRIMARY,
-            )
+            frames.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY)
         };
     }
     macro_rules! route {
         ($input:expr) => {
-            router.route_input_event(
-                &mut tree,
-                $input,
-                Some(root),
-                &mut text,
-                Some(frames.animation_context()),
-                domains.primary_state_mut(),
-                &mut bindings,
-            )
+            router.route_input_event(&mut tree, $input, Some(root), &mut text, Some(frames.animation_context()), domains.primary_state_mut(), &mut bindings)
         };
     }
 
@@ -934,25 +755,14 @@ fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
             .refresh_visible_cells();
         tree.mark_paint_dirty(body);
     };
-    let capture = |domains: &InteractionDomains| {
-        domains
-            .primary_state()
-            .pointer_capture_manager
-            .current_capture(PointerId::MOUSE)
-    };
+    let capture = |domains: &InteractionDomains| domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE);
     let has_text = |nodes: &[SceneNode], expected: &str| {
         let mut texts = Vec::new();
         collect_texts(nodes, &mut texts);
         texts.iter().any(|node| node.text == expected)
     };
     let geometry = |tree: &WidgetTree| {
-        let list_view = tree
-            .node(list)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ListView<DynamicSource>>()
-            .unwrap();
+        let list_view = tree.node(list).unwrap().widget.as_any().downcast_ref::<ListView<DynamicSource>>().unwrap();
         let rows: Vec<_> = list_view
             .test_realized_row_projections()
             .into_iter()
@@ -998,10 +808,7 @@ fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
     assert!(!has_text(&original_body, "10.00"));
     assert!(has_text(&original_body, "Neighbor before"));
     frame!();
-    assert!(Arc::ptr_eq(
-        &original,
-        &frames.overlay_fragment(owner).unwrap()
-    ));
+    assert!(Arc::ptr_eq(&original, &frames.overlay_fragment(owner).unwrap()));
     let epoch = current_layout_epoch();
     let original_geometry = geometry(&tree);
 
@@ -1026,29 +833,17 @@ fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
     handle.set_cell_value(row, neighbor, CellValue::String("Neighbor only".into()));
     refresh(&mut tree);
     frame!();
-    assert!(has_text(
-        &frames.local_fragment(body_owner).unwrap(),
-        "Neighbor only"
-    ));
-    assert!(Arc::ptr_eq(
-        &refreshed,
-        &frames.overlay_fragment(owner).unwrap()
-    ));
+    assert!(has_text(&frames.local_fragment(body_owner).unwrap(), "Neighbor only"));
+    assert!(Arc::ptr_eq(&refreshed, &frames.overlay_fragment(owner).unwrap()));
 
     // A different typed value that still paints as "20.00" leaves the overlay clean.
     handle.set_cell_value(row, lifted, CellValue::Float(20.001));
     refresh(&mut tree);
     frame!();
-    assert!(Arc::ptr_eq(
-        &refreshed,
-        &frames.overlay_fragment(owner).unwrap()
-    ));
+    assert!(Arc::ptr_eq(&refreshed, &frames.overlay_fragment(owner).unwrap()));
     refresh(&mut tree);
     frame!();
-    assert!(Arc::ptr_eq(
-        &refreshed,
-        &frames.overlay_fragment(owner).unwrap()
-    ));
+    assert!(Arc::ptr_eq(&refreshed, &frames.overlay_fragment(owner).unwrap()));
     assert_eq!(capture(&domains), Some(owner));
     assert_eq!(geometry(&tree), original_geometry);
     assert_eq!(current_layout_epoch(), epoch);
@@ -1062,11 +857,7 @@ fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
             frame!();
             assert_eq!(capture(&domains), Some(owner));
         }
-        let terminal_value = if cancel {
-            "Cancel value"
-        } else {
-            "Release value"
-        };
+        let terminal_value = if cancel { "Cancel value" } else { "Release value" };
         handle.set_cell_value(row, lifted, CellValue::String(terminal_value.into()));
         refresh(&mut tree);
         if cancel {
@@ -1086,18 +877,12 @@ fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
         frame!();
         let idle = frames.overlay_fragment(owner).unwrap();
         assert!(!has_text(&idle, terminal_value));
-        assert!(has_text(
-            &frames.local_fragment(body_owner).unwrap(),
-            terminal_value
-        ));
+        assert!(has_text(&frames.local_fragment(body_owner).unwrap(), terminal_value));
 
         handle.set_cell_value(row, lifted, CellValue::String("Inactive update".into()));
         refresh(&mut tree);
         frame!();
-        assert!(has_text(
-            &frames.local_fragment(body_owner).unwrap(),
-            "Inactive update"
-        ));
+        assert!(has_text(&frames.local_fragment(body_owner).unwrap(), "Inactive update"));
         assert!(Arc::ptr_eq(&idle, &frames.overlay_fragment(owner).unwrap()));
     }
 }
@@ -1135,14 +920,7 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
 
-    let first = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        &icons,
-    );
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
     assert!(first.scene_built);
     let completed_layout_epoch = current_layout_epoch();
     let body_rect = tree.get_absolute_paint_rect(body).unwrap();
@@ -1150,19 +928,9 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
 
     dispatch_primary_pointer(&mut tree, body, PointerEventKind::Down, second_row);
 
-    assert!(
-        tree.node(body).unwrap().dirty_paint,
-        "selection intent must dirty the retained ListViewBody fragment"
-    );
+    assert!(tree.node(body).unwrap().dirty_paint, "selection intent must dirty the retained ListViewBody fragment");
 
-    let selected = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        &icons,
-    );
+    let selected = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
     assert!(selected.scene_built);
     assert!(selected.visual_changed);
     assert_eq!(current_layout_epoch(), completed_layout_epoch);
@@ -1171,9 +939,7 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
     collect_rects(&selected.scene_root, &mut rects);
     assert!(
         rects.iter().any(|rect| {
-            rect.color == theme.colors.list.row_selected_inactive.into()
-                && approx_eq(rect.rect.y, body_rect.y + 24.0)
-                && approx_eq(rect.rect.height, 24.0)
+            rect.color == theme.colors.list.row_selected_inactive.into() && approx_eq(rect.rect.y, body_rect.y + 24.0) && approx_eq(rect.rect.height, 24.0)
         }),
         "the repainted retained body must present the newly selected second row"
     );
@@ -1189,19 +955,9 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
     assert_eq!(focused_row, Some(rows[1]));
 
     assert!(dispatch_key(&mut tree, list, KeyCode::Down));
-    assert!(
-        tree.node(body).unwrap().dirty_paint,
-        "keyboard selection intent must dirty the retained ListViewBody fragment"
-    );
+    assert!(tree.node(body).unwrap().dirty_paint, "keyboard selection intent must dirty the retained ListViewBody fragment");
 
-    let keyboard_selected = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        &icons,
-    );
+    let keyboard_selected = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
     assert!(keyboard_selected.scene_built);
     assert!(keyboard_selected.visual_changed);
     assert_eq!(current_layout_epoch(), completed_layout_epoch);
@@ -1210,9 +966,7 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
     collect_rects(&keyboard_selected.scene_root, &mut rects);
     assert!(
         rects.iter().any(|rect| {
-            rect.color == theme.colors.list.row_selected_inactive.into()
-                && approx_eq(rect.rect.y, body_rect.y + 48.0)
-                && approx_eq(rect.rect.height, 24.0)
+            rect.color == theme.colors.list.row_selected_inactive.into() && approx_eq(rect.rect.y, body_rect.y + 48.0) && approx_eq(rect.rect.height, 24.0)
         }),
         "the repainted retained body must present the keyboard-selected third row"
     );
@@ -1220,10 +974,7 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
     collect_texts(&keyboard_selected.scene_root, &mut texts);
     for row_id in &rows {
         let expected = format!("Row {}", row_id.raw());
-        assert!(
-            texts.iter().any(|text| text.text == expected),
-            "selection repaint must retain the complete five-row body; missing {expected}"
-        );
+        assert!(texts.iter().any(|text| text.text == expected), "selection repaint must retain the complete five-row body; missing {expected}");
     }
 
     let focused_row = tree
@@ -1237,23 +988,10 @@ fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout(
     assert_eq!(focused_row, Some(rows[2]));
 
     dispatch_primary_pointer(&mut tree, body, PointerEventKind::Down, second_row);
-    assert!(
-        tree.node(body).unwrap().dirty_paint,
-        "changing the selection back to the second row must repaint"
-    );
-    let _ = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        &mut text_engine,
-        &icons,
-    );
+    assert!(tree.node(body).unwrap().dirty_paint, "changing the selection back to the second row must repaint");
+    let _ = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
     dispatch_primary_pointer(&mut tree, body, PointerEventKind::Down, second_row);
-    assert!(
-        !tree.node(body).unwrap().dirty_paint,
-        "reselecting the already selected row must not dirty retained paint"
-    );
+    assert!(!tree.node(body).unwrap().dirty_paint, "reselecting the already selected row must not dirty retained paint");
 }
 
 #[test]
@@ -1291,14 +1029,7 @@ fn listview_paints_fixed_header_chrome_above_hydrated_body() {
     test_begin_frame_layout_tracking();
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(
-            &mut tree,
-            root,
-            Constraints::tight(Size::new(320.0, 48.0)),
-            &theme,
-            &mut text_engine,
-            None,
-        );
+        layout_tree(&mut tree, root, Constraints::tight(Size::new(320.0, 48.0)), &theme, &mut text_engine, None);
     }
 
     assert_eq!(tree.get_rect(list).unwrap().height, 48.0);
@@ -1358,14 +1089,8 @@ fn listview_paints_fixed_header_chrome_above_hydrated_body() {
             && approx_eq(node.rect.width, 320.0)
             && approx_eq(node.rect.height, 0.5)
     });
-    let header_text = texts
-        .iter()
-        .find(|node| node.text == "Symbol" && node.position.y < 24.0)
-        .expect("header text");
-    let row_text = texts
-        .iter()
-        .find(|node| node.text == target_text)
-        .expect("hydrated row text");
+    let header_text = texts.iter().find(|node| node.text == "Symbol" && node.position.y < 24.0).expect("header text");
+    let row_text = texts.iter().find(|node| node.text == target_text).expect("hydrated row text");
 
     assert!(row_index.is_some());
     assert!(header_index.is_some());
@@ -1439,28 +1164,22 @@ fn empty_listview_realizes_rows_after_flex_height_growth() {
 }
 
 struct RetainedXYFixture {
-    tree: WidgetTree,
-    root: NodeId,
-    list: NodeId,
+    tree:   WidgetTree,
+    root:   NodeId,
+    list:   NodeId,
     scroll: NodeId,
     footer: NodeId,
-    body: NodeId,
-    rows: Vec<RowId>,
+    body:   NodeId,
+    rows:   Vec<RowId>,
     source: DynamicSourceHandle,
-    size: Size,
+    size:   Size,
 }
 
 impl RetainedXYFixture {
-    fn new(
-        horizontal: &HorizontalScrollLink,
-        area: ScrollArea,
-        rows: usize,
-        column_width: f32,
-    ) -> Self {
+    fn new(horizontal: &HorizontalScrollLink, area: ScrollArea, rows: usize, column_width: f32) -> Self {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
-        let (list, scroll, footer, body, rows, source) =
-            Self::mount(&mut tree, root, horizontal, area, rows, column_width);
+        let (list, scroll, footer, body, rows, source) = Self::mount(&mut tree, root, horizontal, area, rows, column_width);
         Self {
             tree,
             root,
@@ -1481,23 +1200,13 @@ impl RetainedXYFixture {
         area: ScrollArea,
         rows: usize,
         column_width: f32,
-    ) -> (
-        NodeId,
-        NodeId,
-        NodeId,
-        NodeId,
-        Vec<RowId>,
-        DynamicSourceHandle,
-    ) {
+    ) -> (NodeId, NodeId, NodeId, NodeId, Vec<RowId>, DynamicSourceHandle) {
         let (source, handle) = DynamicSource::new();
         let rows: Vec<_> = (0..rows).map(|_| RowId::new()).collect();
         handle.replace_rows(rows.clone());
         let freeze = Rc::new(std::cell::Cell::new(false));
         let mut list = ListView::new(source);
-        list.add_column_raw(
-            "Pinned",
-            Column::new(80.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
-        );
+        list.add_column_raw("Pinned", Column::new(80.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft));
         list.add_column("Near", column_width);
         list.add_column("Far", column_width);
         list.set_footer_height(16.0);
@@ -1520,20 +1229,9 @@ impl RetainedXYFixture {
         (list, scroll, footer, body, rows, handle)
     }
 
-    fn replace(
-        &mut self,
-        horizontal: &HorizontalScrollLink,
-        area: ScrollArea,
-        rows: usize,
-        column_width: f32,
-    ) {
+    fn replace(&mut self, horizontal: &HorizontalScrollLink, area: ScrollArea, rows: usize, column_width: f32) {
         let root_owner = self.tree.node(self.root).unwrap().id;
-        let removed: Vec<_> = self
-            .tree
-            .iter_nodes()
-            .filter(|(node, _)| *node != self.root)
-            .map(|(_, node)| node.id)
-            .collect();
+        let removed: Vec<_> = self.tree.iter_nodes().filter(|(node, _)| *node != self.root).map(|(_, node)| node.id).collect();
         self.tree.remove_node(self.list);
         assert!(self.tree.children(self.root).is_empty());
         let removals = self.tree.drain_pending_removals();
@@ -1544,21 +1242,7 @@ impl RetainedXYFixture {
         }
         assert_eq!(self.tree.drain_pending_node_removals().len(), removed.len());
 
-        (
-            self.list,
-            self.scroll,
-            self.footer,
-            self.body,
-            self.rows,
-            self.source,
-        ) = Self::mount(
-            &mut self.tree,
-            self.root,
-            horizontal,
-            area,
-            rows,
-            column_width,
-        );
+        (self.list, self.scroll, self.footer, self.body, self.rows, self.source) = Self::mount(&mut self.tree, self.root, horizontal, area, rows, column_width);
         self.tree.mark_layout_dirty(self.root);
         assert_eq!(self.tree.node(self.root).unwrap().id, root_owner);
         assert_eq!(self.tree.children(self.root), vec![self.list]);
@@ -1572,33 +1256,15 @@ impl RetainedXYFixture {
                 .count(),
             1
         );
-        assert_eq!(
-            self.tree
-                .iter_nodes()
-                .filter(|(_, node)| node.widget.as_any().is::<ScrollArea>())
-                .count(),
-            1
-        );
+        assert_eq!(self.tree.iter_nodes().filter(|(_, node)| node.widget.as_any().is::<ScrollArea>()).count(), 1);
     }
 
     fn area(&self) -> &ScrollArea {
-        self.tree
-            .node(self.scroll)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref()
-            .unwrap()
+        self.tree.node(self.scroll).unwrap().widget.as_any().downcast_ref().unwrap()
     }
 
     fn area_mut(&mut self) -> &mut ScrollArea {
-        self.tree
-            .node_mut(self.scroll)
-            .unwrap()
-            .widget
-            .as_any_mut()
-            .downcast_mut()
-            .unwrap()
+        self.tree.node_mut(self.scroll).unwrap().widget.as_any_mut().downcast_mut().unwrap()
     }
 
     fn scroll_to(&mut self, x: f32, y: f32) {
@@ -1618,37 +1284,25 @@ impl RetainedXYFixture {
 
 struct RetainedXYFrames {
     harness: RetainedSceneTestHarness,
-    theme: Theme,
-    text: FontManagerTextEngine,
+    theme:   Theme,
+    text:    FontManagerTextEngine,
 }
 
 impl RetainedXYFrames {
     fn new() -> Self {
         Self {
             harness: RetainedSceneTestHarness::new(),
-            theme: Theme::default(),
-            text: FontManagerTextEngine::new(),
+            theme:   Theme::default(),
+            text:    FontManagerTextEngine::new(),
         }
     }
 
     fn frame(&mut self, fixture: &mut RetainedXYFixture) -> RetainedSceneTestFrame {
-        self.harness.frame(
-            &mut fixture.tree,
-            fixture.root,
-            Constraints::tight(fixture.size),
-            &self.theme,
-            &mut self.text,
-            &builtin_registry(),
-        )
+        self.harness
+            .frame(&mut fixture.tree, fixture.root, Constraints::tight(fixture.size), &self.theme, &mut self.text, &builtin_registry())
     }
 
-    fn seed(
-        &mut self,
-        horizontal: &HorizontalScrollLink,
-        vertical: &VerticalScrollLink,
-        x: f32,
-        y: f32,
-    ) -> (RetainedXYFixture, Vec<SceneNode>) {
+    fn seed(&mut self, horizontal: &HorizontalScrollLink, vertical: &VerticalScrollLink, x: f32, y: f32) -> (RetainedXYFixture, Vec<SceneNode>) {
         let mut predecessor = RetainedXYFixture::new(
             horizontal,
             ScrollArea::new_unwired()
@@ -1670,24 +1324,12 @@ impl RetainedXYFrames {
     }
 }
 
-fn assert_retained_xy_scene(
-    fixture: &RetainedXYFixture,
-    frame: &RetainedSceneTestFrame,
-    theme: &Theme,
-    x: f32,
-    y: f32,
-) {
-    assert!(
-        frame.scene_built,
-        "the first restored frame must contain its scene"
-    );
+fn assert_retained_xy_scene(fixture: &RetainedXYFixture, frame: &RetainedSceneTestFrame, theme: &Theme, x: f32, y: f32) {
+    assert!(frame.scene_built, "the first restored frame must contain its scene");
     fixture.assert_settled(x, y);
     let mut offsets = Vec::new();
     collect_scroll_offsets(&frame.scene_root, &mut offsets);
-    assert!(
-        offsets.contains(&(x, y)),
-        "actual nested retained Scroll projection: {offsets:?}"
-    );
+    assert!(offsets.contains(&(x, y)), "actual nested retained Scroll projection: {offsets:?}");
     let rect = fixture.tree.get_rect(fixture.scroll).unwrap();
     let smooth = fixture.area().scroll_container().unwrap();
     let thickness = theme.scrollbar_geom.thickness;
@@ -1699,12 +1341,8 @@ fn assert_retained_xy_scene(
     let thumb_height = (track_height * track_height / smooth.content_size.height)
         .max(theme.scrollbar_geom.min_thumb_size)
         .min(track_height);
-    let thumb_x = rect.x
-        + (track_width - thumb_width) * x
-            / (smooth.content_size.width - smooth.viewport_size.width);
-    let thumb_y = rect.y
-        + (track_height - thumb_height) * y
-            / (smooth.content_size.height - smooth.viewport_size.height);
+    let thumb_x = rect.x + (track_width - thumb_width) * x / (smooth.content_size.width - smooth.viewport_size.width);
+    let thumb_y = rect.y + (track_height - thumb_height) * y / (smooth.content_size.height - smooth.viewport_size.height);
     let mut rects = Vec::new();
     collect_rects(&frame.scene_root, &mut rects);
     assert!(
@@ -1725,43 +1363,21 @@ fn assert_retained_xy_scene(
     );
     let owner = fixture.tree.node(fixture.scroll).unwrap().id;
     for (px, py) in [
-        (
-            thumb_x + thumb_width / 2.0,
-            rect.y + rect.height - thickness / 2.0,
-        ),
-        (
-            rect.x + rect.width - thickness / 2.0,
-            thumb_y + thumb_height / 2.0,
-        ),
+        (thumb_x + thumb_width / 2.0, rect.y + rect.height - thickness / 2.0),
+        (rect.x + rect.width - thickness / 2.0, thumb_y + thumb_height / 2.0),
     ] {
-        let hit = fixture
-            .tree
-            .hit_test(px, py)
-            .expect("published scrollbar overlay hit");
+        let hit = fixture.tree.hit_test(px, py).expect("published scrollbar overlay hit");
         assert_eq!(hit.widget_id, owner);
-        assert_eq!(
-            hit.absolute_bounds,
-            (rect.x, rect.y, rect.width, rect.height)
-        );
+        assert_eq!(hit.absolute_bounds, (rect.x, rect.y, rect.width, rect.height));
         assert!(approx_eq(hit.local_pos.0, px - rect.x));
         assert!(approx_eq(hit.local_pos.1, py - rect.y));
     }
 }
 
-fn assert_retained_xy_linked_chrome(
-    fixture: &RetainedXYFixture,
-    frame: &RetainedSceneTestFrame,
-    initial_near_x: f32,
-    x: f32,
-) {
+fn assert_retained_xy_linked_chrome(fixture: &RetainedXYFixture, frame: &RetainedSceneTestFrame, initial_near_x: f32, x: f32) {
     let mut texts = Vec::new();
     collect_texts(&frame.scene_root, &mut texts);
-    let near_x = texts
-        .iter()
-        .find(|text| text.text == "Near")
-        .unwrap()
-        .position
-        .x;
+    let near_x = texts.iter().find(|text| text.text == "Near").unwrap().position.x;
     assert!(approx_eq(near_x, initial_near_x - x));
     let footer_rect = fixture.tree.get_rect(fixture.footer).unwrap();
     let mut rects = Vec::new();
@@ -1783,12 +1399,7 @@ fn retained_x_reconstruction_restores_first_xy_paint_and_projections() {
     let (mut replacement, initial) = frames.seed(&horizontal, &vertical, 90.0, 240.0);
     let mut baseline_text = Vec::new();
     collect_texts(&initial, &mut baseline_text);
-    let initial_near_x = baseline_text
-        .iter()
-        .find(|text| text.text == "Near")
-        .unwrap()
-        .position
-        .x;
+    let initial_near_x = baseline_text.iter().find(|text| text.text == "Near").unwrap().position.x;
     replacement.replace(
         &horizontal,
         ScrollArea::new_unwired()
@@ -1805,10 +1416,7 @@ fn retained_x_reconstruction_restores_first_xy_paint_and_projections() {
         let _layout = LayoutAuthorityGuard::enter();
         test_begin_frame_layout_tracking();
         let mut cx = LayoutContext::new(&mut replacement.tree, &mut frames.text, &frames.theme);
-        cx.layout_child_full(
-            replacement.scroll,
-            Constraints::loose(Size::new(260.0, 80.0)),
-        );
+        cx.layout_child_full(replacement.scroll, Constraints::loose(Size::new(260.0, 80.0)));
     }
     replacement.tree.sync_linked_horizontal_scroll_projections();
     assert_eq!(horizontal.get(), 90.0);
@@ -1817,23 +1425,12 @@ fn retained_x_reconstruction_restores_first_xy_paint_and_projections() {
     assert_retained_xy_scene(&replacement, &restored, &frames.theme, 90.0, 240.0);
     assert_eq!(horizontal.get(), 90.0);
     assert_retained_xy_linked_chrome(&replacement, &restored, initial_near_x, 90.0);
-    let current_owners: Vec<_> = replacement
-        .tree
-        .iter_nodes()
-        .map(|(_, node)| node.id)
-        .collect();
+    let current_owners: Vec<_> = replacement.tree.iter_nodes().map(|(_, node)| node.id).collect();
     let epoch = current_layout_epoch();
     // frame_dt is zero; the active scrollbar timer may still request repaint.
     let unchanged_content = frames.frame(&mut replacement);
     assert_eq!(current_layout_epoch(), epoch);
-    assert_eq!(
-        replacement
-            .tree
-            .iter_nodes()
-            .map(|(_, node)| node.id)
-            .collect::<Vec<_>>(),
-        current_owners
-    );
+    assert_eq!(replacement.tree.iter_nodes().map(|(_, node)| node.id).collect::<Vec<_>>(), current_owners);
     replacement.assert_settled(90.0, 240.0);
     assert_eq!(horizontal.get(), 90.0);
     if unchanged_content.scene_built {
@@ -1863,18 +1460,9 @@ fn retained_x_reconstruction_clamps_to_final_occlusion_bounds() {
     let rect = replacement.tree.get_rect(replacement.scroll).unwrap();
     let expected_x = 300.0 - (rect.width - thickness);
     let expected_y = 240.0 - (rect.height - thickness);
-    assert_retained_xy_scene(
-        &replacement,
-        &restored,
-        &frames.theme,
-        expected_x,
-        expected_y,
-    );
+    assert_retained_xy_scene(&replacement, &restored, &frames.theme, expected_x, expected_y);
     assert_eq!(horizontal.get(), expected_x);
-    assert_eq!(
-        replacement.area().scroll_container().unwrap().viewport_size,
-        Size::new(rect.width - thickness, rect.height - thickness)
-    );
+    assert_eq!(replacement.area().scroll_container().unwrap().viewport_size, Size::new(rect.width - thickness, rect.height - thickness));
     let final_row = *replacement.rows.last().unwrap();
     assert_presented_row_and_select(&mut replacement, &restored, final_row);
 }
@@ -1921,15 +1509,7 @@ fn retained_x_reconstruction_fresh_intent_wins() {
     let token = coordinator.generate_token();
     coordinator.emit_intent(
         group,
-        ScrollIntent::horizontal_anchor_sync(
-            Some(ScrollAnchor::new(
-                AnchorId::new(366),
-                Point::new(10.0, 0.0),
-                Point::new(0.0, 0.0),
-            )),
-            10.0,
-            token,
-        ),
+        ScrollIntent::horizontal_anchor_sync(Some(ScrollAnchor::new(AnchorId::new(366), Point::new(10.0, 0.0), Point::new(0.0, 0.0))), 10.0, token),
     );
     {
         let _update = UpdateAuthorityGuard::enter();
@@ -1939,11 +1519,7 @@ fn retained_x_reconstruction_fresh_intent_wins() {
     assert!(replacement.area().has_anchor());
     let frame = frames.frame(&mut replacement);
     assert_retained_xy_scene(&replacement, &frame, &frames.theme, 0.0, 0.0);
-    assert_eq!(
-        horizontal.get(),
-        0.0,
-        "accepted linked intent retires stale restoration even when its target cannot resolve"
-    );
+    assert_eq!(horizontal.get(), 0.0, "accepted linked intent retires stale restoration even when its target cannot resolve");
 }
 
 #[test]
@@ -1967,45 +1543,23 @@ fn retained_x_reconstruction_preserves_independent_vertical_convergence() {
     {
         let _update = UpdateAuthorityGuard::enter();
         replacement.area_mut().scroll_to_y(480.0);
-        replacement
-            .area_mut()
-            .set_retained_horizontal_scroll_link(horizontal.clone());
+        replacement.area_mut().set_retained_horizontal_scroll_link(horizontal.clone());
         replacement.tree.mark_layout_dirty(replacement.scroll);
     }
-    let before = replacement
-        .area()
-        .scroll_container()
-        .unwrap()
-        .visual_offset()
-        .1;
+    let before = replacement.area().scroll_container().unwrap().visual_offset().1;
     assert!(before < 480.0);
     let frame = frames.frame(&mut replacement);
     assert!(frame.scene_built);
     let area = replacement.area();
     assert_eq!(area.logical_offset(), Point::new(90.0, 480.0));
-    assert_eq!(
-        area.scroll_container().unwrap().target_offset(),
-        (90.0, 480.0)
-    );
-    assert_eq!(
-        area.scroll_container().unwrap().visual_offset(),
-        (90.0, before)
-    );
+    assert_eq!(area.scroll_container().unwrap().target_offset(), (90.0, 480.0));
+    assert_eq!(area.scroll_container().unwrap().visual_offset(), (90.0, before));
     assert_eq!(horizontal.get(), 90.0);
     {
         let _update = UpdateAuthorityGuard::enter();
-        replacement
-            .area_mut()
-            .scroll_container_mut()
-            .unwrap()
-            .update_visual(0.016);
+        replacement.area_mut().scroll_container_mut().unwrap().update_visual(0.016);
     }
-    let after = replacement
-        .area()
-        .scroll_container()
-        .unwrap()
-        .visual_offset()
-        .1;
+    let after = replacement.area().scroll_container().unwrap().visual_offset().1;
     assert!(after > before && after < 480.0);
     assert_eq!(replacement.area().horizontal_scroll_offset(), 90.0);
 }
@@ -2051,13 +1605,7 @@ fn retained_x_reconstruction_legacy_live_alignment_stays_publish_only() {
     assert_eq!(current_layout_epoch(), epoch);
 }
 
-fn collect_presented_row_text(
-    nodes: &[SceneNode],
-    target: &str,
-    offset: (f32, f32),
-    clips: &mut Vec<RectF>,
-    out: &mut Vec<Point>,
-) {
+fn collect_presented_row_text(nodes: &[SceneNode], target: &str, offset: (f32, f32), clips: &mut Vec<RectF>, out: &mut Vec<Point>) {
     for node in nodes {
         match node {
             SceneNode::Text(text) if text.text == target => {
@@ -2073,51 +1621,25 @@ fn collect_presented_row_text(
                 collect_presented_row_text(&layer.children, target, offset, clips, out);
             }
             SceneNode::Clip(clip) => {
-                clips.push(RectF::new(
-                    clip.rect.x - offset.0,
-                    clip.rect.y - offset.1,
-                    clip.rect.width,
-                    clip.rect.height,
-                ));
+                clips.push(RectF::new(clip.rect.x - offset.0, clip.rect.y - offset.1, clip.rect.width, clip.rect.height));
                 collect_presented_row_text(&clip.children, target, offset, clips, out);
                 clips.pop();
             }
             SceneNode::Scroll(scroll) => {
-                collect_presented_row_text(
-                    &scroll.children,
-                    target,
-                    (offset.0 + scroll.offset.0, offset.1 + scroll.offset.1),
-                    clips,
-                    out,
-                );
+                collect_presented_row_text(&scroll.children, target, (offset.0 + scroll.offset.0, offset.1 + scroll.offset.1), clips, out);
             }
             _ => {}
         }
     }
 }
 
-fn assert_presented_row_and_select(
-    fixture: &mut RetainedXYFixture,
-    frame: &RetainedSceneTestFrame,
-    row_id: RowId,
-) {
-    assert!(
-        frame.scene_built,
-        "row proof uses the first canonical scene"
-    );
+fn assert_presented_row_and_select(fixture: &mut RetainedXYFixture, frame: &RetainedSceneTestFrame, row_id: RowId) {
+    assert!(frame.scene_built, "row proof uses the first canonical scene");
     let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
     let mut positions = Vec::new();
-    collect_presented_row_text(
-        &frame.scene_root,
-        &format!("Row {}", row_id.raw()),
-        (0.0, 0.0),
-        &mut Vec::new(),
-        &mut positions,
-    );
+    collect_presented_row_text(&frame.scene_root, &format!("Row {}", row_id.raw()), (0.0, 0.0), &mut Vec::new(), &mut positions);
     assert!(
-        positions
-            .iter()
-            .any(|point| clip_contains_point(body_rect, *point)),
+        positions.iter().any(|point| clip_contains_point(body_rect, *point)),
         "successor row text must actually be visible after cumulative scroll/clips: {positions:?}"
     );
     let list = fixture
@@ -2133,21 +1655,10 @@ fn assert_presented_row_and_select(
         .into_iter()
         .find(|row| row.row_id == row_id)
         .expect("current realized successor RowId");
-    let point = Point::new(
-        body_rect.x + 40.0,
-        body_rect.y + row.y_offset - fixture.area().visual_scroll_y() + 12.0,
-    );
-    let hit = fixture
-        .tree
-        .hit_test(point.x, point.y)
-        .expect("visible non-separator row hit");
+    let point = Point::new(body_rect.x + 40.0, body_rect.y + row.y_offset - fixture.area().visual_scroll_y() + 12.0);
+    let hit = fixture.tree.hit_test(point.x, point.y).expect("visible non-separator row hit");
     assert_eq!(hit.widget_id, fixture.tree.node(fixture.body).unwrap().id);
-    dispatch_primary_pointer(
-        &mut fixture.tree,
-        fixture.body,
-        PointerEventKind::Down,
-        point,
-    );
+    dispatch_primary_pointer(&mut fixture.tree, fixture.body, PointerEventKind::Down, point);
     assert_eq!(
         fixture
             .tree
@@ -2192,22 +1703,9 @@ fn retained_x_reconstruction_initializes_current_variable_metrics_before_realiza
     let expected_x = 300.0 - (rect.width - thickness);
     let expected_y = 360.0 - (rect.height - thickness);
     assert_eq!(replacement.area().content_extent_height(), 360.0);
-    assert_eq!(
-        replacement
-            .tree
-            .get_content_size(replacement.body)
-            .unwrap()
-            .height,
-        360.0
-    );
+    assert_eq!(replacement.tree.get_content_size(replacement.body).unwrap().height, 360.0);
     assert_eq!(horizontal.get(), expected_x);
-    assert_retained_xy_scene(
-        &replacement,
-        &restored,
-        &frames.theme,
-        expected_x,
-        expected_y,
-    );
+    assert_retained_xy_scene(&replacement, &restored, &frames.theme, expected_x, expected_y);
     let final_row = *replacement.rows.last().unwrap();
     assert_presented_row_and_select(&mut replacement, &restored, final_row);
 }
@@ -2236,18 +1734,12 @@ fn retained_x_reconstruction_preserves_known_expansion_metrics_before_realizatio
             .unwrap();
         list.set_expansion_policy(ExpansionPolicy::SingleExpand);
         list.set_expanded_height_policy(ExpandedHeightPolicy::Fixed(64.0));
-        list.set_row_widget_factory(|row| {
-            Box::new(Button::with_text(format!("Expanded {}", row.raw())))
-        });
+        list.set_row_widget_factory(|row| Box::new(Button::with_text(format!("Expanded {}", row.raw()))));
     }
     let initial = frames.frame(&mut fixture);
     let expanded_row = fixture.rows[0];
     assert_presented_row_and_select(&mut fixture, &initial, expanded_row);
-    assert!(dispatch_key(
-        &mut fixture.tree,
-        fixture.list,
-        KeyCode::Enter
-    ));
+    assert!(dispatch_key(&mut fixture.tree, fixture.list, KeyCode::Enter));
     let expanded = frames.frame(&mut fixture);
     assert!(expanded.scene_built);
     assert_eq!(fixture.area().content_extent_height(), 304.0);
@@ -2261,26 +1753,18 @@ fn retained_x_reconstruction_preserves_known_expansion_metrics_before_realizatio
     let child_layout_epoch = fixture.tree.node(expanded_child).unwrap().layout_epoch;
     {
         let _update = UpdateAuthorityGuard::enter();
-        fixture
-            .area_mut()
-            .set_retained_horizontal_scroll_link(horizontal.clone());
+        fixture.area_mut().set_retained_horizontal_scroll_link(horizontal.clone());
         fixture.tree.mark_layout_dirty(fixture.scroll);
     }
     let restored = frames.frame(&mut fixture);
     assert_retained_xy_scene(&fixture, &restored, &frames.theme, 90.0, 0.0);
     assert_eq!(fixture.area().content_extent_height(), 304.0);
-    assert_eq!(
-        fixture.tree.get_content_size(fixture.body).unwrap().height,
-        304.0
-    );
+    assert_eq!(fixture.tree.get_content_size(fixture.body).unwrap().height, 304.0);
     assert_eq!(fixture.tree.node(fixture.body).unwrap().id, row_owner);
     assert_eq!(fixture.tree.children(fixture.body), vec![expanded_child]);
     assert_eq!(fixture.tree.node(expanded_child).unwrap().id, child_owner);
     assert_eq!(fixture.tree.get_rect(expanded_child).unwrap().height, 64.0);
-    assert_eq!(
-        fixture.tree.node(expanded_child).unwrap().layout_epoch,
-        child_layout_epoch
-    );
+    assert_eq!(fixture.tree.node(expanded_child).unwrap().layout_epoch, child_layout_epoch);
     assert!(!fixture.tree.node(expanded_child).unwrap().dirty_layout);
     let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
     let hit = fixture

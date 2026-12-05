@@ -1,6 +1,10 @@
-use crate::core::animation::Easing;
-use crate::core::math::{Point, RectF};
-use crate::utils::id::TreeWidgetId;
+use crate::{
+    core::{
+        animation::Easing,
+        math::{Point, RectF},
+    },
+    utils::id::TreeWidgetId,
+};
 
 use super::{PendingPresentationCapability, PresentationFailure};
 
@@ -9,11 +13,7 @@ use super::{PendingPresentationCapability, PresentationFailure};
 pub enum PresentationSource {
     Widget(TreeWidgetId),
     Subtree(TreeWidgetId),
-    Member {
-        owner: TreeWidgetId,
-        key: u64,
-        lifetime: u64,
-    },
+    Member { owner: TreeWidgetId, key: u64, lifetime: u64 },
 }
 
 impl PresentationSource {
@@ -35,8 +35,8 @@ pub enum PresentationAxis {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExchangeRecipe {
     pub replacement: PresentationSource,
-    pub displaced: Vec<PresentationSource>,
-    pub axis: PresentationAxis,
+    pub displaced:   Vec<PresentationSource>,
+    pub axis:        PresentationAxis,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,9 +55,9 @@ pub enum PresentationMask {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationProjection {
-    pub source: PresentationSource,
-    pub transform: PresentationTransform,
-    pub mask: PresentationMask,
+    pub source:           PresentationSource,
+    pub transform:        PresentationTransform,
+    pub mask:             PresentationMask,
     pub isolated_opacity: Option<(f32, f32)>,
 }
 
@@ -72,13 +72,8 @@ pub enum PresentationComposition {
 impl PresentationComposition {
     fn retained_bytes(&self) -> Option<usize> {
         match self {
-            Self::Exchange(value) => value
-                .displaced
-                .capacity()
-                .checked_mul(std::mem::size_of::<PresentationSource>()),
-            Self::Projections(values) => values
-                .capacity()
-                .checked_mul(std::mem::size_of::<PresentationProjection>()),
+            Self::Exchange(value) => value.displaced.capacity().checked_mul(std::mem::size_of::<PresentationSource>()),
+            Self::Projections(values) => values.capacity().checked_mul(std::mem::size_of::<PresentationProjection>()),
         }
     }
     fn source_count(&self) -> Option<usize> {
@@ -96,23 +91,15 @@ impl PresentationComposition {
     }
     pub(crate) fn sources(&self) -> Vec<PresentationSource> {
         match self {
-            Self::Exchange(recipe) => std::iter::once(recipe.replacement)
-                .chain(recipe.displaced.iter().copied())
-                .collect(),
+            Self::Exchange(recipe) => std::iter::once(recipe.replacement).chain(recipe.displaced.iter().copied()).collect(),
             Self::Projections(values) => values.iter().map(|value| value.source).collect(),
         }
     }
 
     pub(crate) fn preliminary_admission(&self) -> Result<(), PresentationFailure> {
         use PendingPresentationCapability as Pending;
-        if self
-            .sources()
-            .iter()
-            .any(|source| matches!(source, PresentationSource::Member { .. }))
-        {
-            return Err(PresentationFailure::PendingCapability(
-                Pending::MemberSource,
-            ));
+        if self.sources().iter().any(|source| matches!(source, PresentationSource::Member { .. })) {
+            return Err(PresentationFailure::PendingCapability(Pending::MemberSource));
         }
         if let Self::Projections(values) = self {
             for value in values {
@@ -120,18 +107,13 @@ impl PresentationComposition {
                     return Err(PresentationFailure::PendingCapability(Pending::Affine));
                 }
                 if value.isolated_opacity.is_some() {
-                    return Err(PresentationFailure::PendingCapability(
-                        Pending::IsolatedOpacity,
-                    ));
+                    return Err(PresentationFailure::PendingCapability(Pending::IsolatedOpacity));
                 }
                 if matches!(value.mask, PresentationMask::RoundedRect { .. }) {
                     return Err(PresentationFailure::PendingCapability(Pending::SoftMask));
                 }
                 if let PresentationTransform::Translation { from, to } = value.transform {
-                    if ![from.x, from.y, to.x, to.y]
-                        .iter()
-                        .all(|value| value.is_finite())
-                    {
+                    if ![from.x, from.y, to.x, to.y].iter().all(|value| value.is_finite()) {
                         return Err(PresentationFailure::RefusedSource);
                     }
                     if to != Point::zero() {
@@ -148,23 +130,23 @@ impl PresentationComposition {
 /// framework timing, reduced-motion or historical-retention defaults.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationLimits {
-    pub groups: usize,
-    pub queued_requests: usize,
-    pub sources: usize,
-    pub source_widgets: usize,
-    pub occurrences: usize,
-    pub generations: usize,
-    pub nodes: usize,
-    pub depth: usize,
-    pub dependency_edges: usize,
-    pub cpu_bytes: usize,
-    pub text_bytes: usize,
-    pub font_bytes: usize,
-    pub resource_bytes: usize,
-    pub in_flight_bytes: usize,
+    pub groups:                  usize,
+    pub queued_requests:         usize,
+    pub sources:                 usize,
+    pub source_widgets:          usize,
+    pub occurrences:             usize,
+    pub generations:             usize,
+    pub nodes:                   usize,
+    pub depth:                   usize,
+    pub dependency_edges:        usize,
+    pub cpu_bytes:               usize,
+    pub text_bytes:              usize,
+    pub font_bytes:              usize,
+    pub resource_bytes:          usize,
+    pub in_flight_bytes:         usize,
     pub capture_nodes_per_frame: usize,
-    pub max_duration_secs: f32,
-    pub max_historical_age_ms: u64,
+    pub max_duration_secs:       f32,
+    pub max_historical_age_ms:   u64,
 }
 
 impl PresentationLimits {
@@ -197,19 +179,19 @@ impl PresentationLimits {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationMotionPolicy {
-    pub enabled: bool,
+    pub enabled:                   bool,
     /// Explicit owner disposition of a reduced-motion preference.
     pub allow_nonessential_motion: bool,
-    pub limits: PresentationLimits,
+    pub limits:                    PresentationLimits,
 }
 
 /// Opt-in custody of the finite source set starts at the next legal Update.
 /// It is needed before replacement so previous paint is certified when produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentationConfiguration {
-    pub owner: TreeWidgetId,
+    pub owner:   TreeWidgetId,
     pub sources: Vec<PresentationSource>,
-    pub policy: PresentationMotionPolicy,
+    pub policy:  PresentationMotionPolicy,
 }
 
 impl PresentationConfiguration {
@@ -231,9 +213,7 @@ impl PresentationConfiguration {
                 return Err(PresentationFailure::RefusedSource);
             }
             if matches!(source, PresentationSource::Member { .. }) {
-                return Err(PresentationFailure::PendingCapability(
-                    PendingPresentationCapability::MemberSource,
-                ));
+                return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::MemberSource));
             }
         }
         Ok(())
@@ -248,14 +228,14 @@ pub struct PresentationGroupId(pub(crate) u64);
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentationRequest {
     /// Monotonic within the configured owner/policy revision.
-    pub cause: u64,
-    pub composition: PresentationComposition,
+    pub cause:         u64,
+    pub composition:   PresentationComposition,
     pub duration_secs: f32,
-    pub easing: Easing,
+    pub easing:        Easing,
     /// Replace this live group, or start from canonical content if its bounded
     /// latest receipt already proves completion. Unknown groups are refused.
-    pub replaces: Option<PresentationGroupId>,
-    pub settlement: PresentationSettlement,
+    pub replaces:      Option<PresentationGroupId>,
+    pub settlement:    PresentationSettlement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +246,7 @@ pub enum PresentationSettlement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresentationTicket {
     pub request: PresentationRequestId,
-    pub group: PresentationGroupId,
+    pub group:   PresentationGroupId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,35 +263,26 @@ pub enum PresentationOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresentationReceipt {
-    pub ticket: PresentationTicket,
+    pub ticket:  PresentationTicket,
     pub outcome: PresentationOutcome,
 }
 
 /// The existing tree's deferred ingress. Playback/control stays in App Update.
 pub(crate) struct PresentationInbox {
     pub configuration: PresentationConfiguration,
-    pub revision: u64,
-    pub requests: Vec<(PresentationTicket, PresentationRequest)>,
-    pub receipts: Vec<PresentationReceipt>,
-    last_request: Option<(PresentationTicket, PresentationRequest)>,
+    pub revision:      u64,
+    pub requests:      Vec<(PresentationTicket, PresentationRequest)>,
+    pub receipts:      Vec<PresentationReceipt>,
+    last_request:      Option<(PresentationTicket, PresentationRequest)>,
 }
 
 impl PresentationInbox {
     pub(crate) fn retained_bytes(&self) -> Result<usize, PresentationFailure> {
         let mut bytes = std::mem::size_of::<Self>();
         for (capacity, size) in [
-            (
-                self.configuration.sources.capacity(),
-                2 * std::mem::size_of::<PresentationSource>(),
-            ),
-            (
-                self.requests.capacity(),
-                std::mem::size_of::<(PresentationTicket, PresentationRequest)>(),
-            ),
-            (
-                self.receipts.capacity(),
-                std::mem::size_of::<PresentationReceipt>(),
-            ),
+            (self.configuration.sources.capacity(), 2 * std::mem::size_of::<PresentationSource>()),
+            (self.requests.capacity(), std::mem::size_of::<(PresentationTicket, PresentationRequest)>()),
+            (self.receipts.capacity(), std::mem::size_of::<PresentationReceipt>()),
         ] {
             bytes = capacity
                 .checked_mul(size)
@@ -332,9 +303,7 @@ impl PresentationInbox {
         }
         Ok(bytes)
     }
-    pub(crate) fn new(
-        configuration: PresentationConfiguration,
-    ) -> Result<Self, PresentationFailure> {
+    pub(crate) fn new(configuration: PresentationConfiguration) -> Result<Self, PresentationFailure> {
         configuration.validate()?;
         Ok(Self {
             configuration,
@@ -345,18 +314,12 @@ impl PresentationInbox {
         })
     }
 
-    pub(crate) fn configure(
-        &mut self,
-        configuration: PresentationConfiguration,
-    ) -> Result<(), PresentationFailure> {
+    pub(crate) fn configure(&mut self, configuration: PresentationConfiguration) -> Result<(), PresentationFailure> {
         configuration.validate()?;
         if self.configuration == configuration {
             return Ok(());
         }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or(PresentationFailure::RefusedBudget)?;
+        let revision = self.revision.checked_add(1).ok_or(PresentationFailure::RefusedBudget)?;
         for (ticket, _) in std::mem::take(&mut self.requests) {
             self.record(PresentationReceipt {
                 ticket,
@@ -364,20 +327,14 @@ impl PresentationInbox {
             });
         }
         self.configuration = configuration;
-        let surplus = self
-            .receipts
-            .len()
-            .saturating_sub(self.configuration.policy.limits.queued_requests);
+        let surplus = self.receipts.len().saturating_sub(self.configuration.policy.limits.queued_requests);
         self.receipts.drain(..surplus);
         self.revision = revision;
         self.last_request = None;
         Ok(())
     }
 
-    pub(crate) fn request(
-        &mut self,
-        request: PresentationRequest,
-    ) -> Result<PresentationTicket, PresentationFailure> {
+    pub(crate) fn request(&mut self, request: PresentationRequest) -> Result<PresentationTicket, PresentationFailure> {
         if let Some((ticket, previous)) = &self.last_request {
             if request == *previous {
                 return Ok(*ticket);
@@ -390,27 +347,15 @@ impl PresentationInbox {
         if self.requests.len() >= limits.queued_requests {
             return Err(PresentationFailure::RefusedBudget);
         }
-        if request
-            .composition
-            .source_count()
-            .is_none_or(|count| count == 0 || count > limits.sources)
-        {
+        if request.composition.source_count().is_none_or(|count| count == 0 || count > limits.sources) {
             return Err(PresentationFailure::RefusedBudget);
         }
         let control_peak = request
             .composition
             .retained_bytes()
             .and_then(|bytes| bytes.checked_mul(2))
-            .and_then(|bytes| {
-                bytes.checked_add(
-                    2 * std::mem::size_of::<(PresentationTicket, PresentationRequest)>(),
-                )
-            })
-            .and_then(|bytes| {
-                self.retained_bytes()
-                    .ok()
-                    .and_then(|retained| bytes.checked_add(retained))
-            });
+            .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<(PresentationTicket, PresentationRequest)>()))
+            .and_then(|bytes| self.retained_bytes().ok().and_then(|retained| bytes.checked_add(retained)));
         if control_peak.is_none_or(|bytes| bytes > limits.cpu_bytes) {
             return Err(PresentationFailure::RefusedBudget);
         }
@@ -419,29 +364,18 @@ impl PresentationInbox {
         if sources.is_empty() || sources.len() > limits.sources {
             return Err(PresentationFailure::RefusedBudget);
         }
-        if sources
-            .iter()
-            .any(|source| !self.configuration.sources.contains(source))
-        {
+        if sources.iter().any(|source| !self.configuration.sources.contains(source)) {
             return Err(PresentationFailure::RefusedOwnership);
         }
-        if sources
-            .iter()
-            .enumerate()
-            .any(|(index, source)| sources[..index].contains(source))
-        {
+        if sources.iter().enumerate().any(|(index, source)| sources[..index].contains(source)) {
             return Err(PresentationFailure::RefusedOwnership);
         }
-        if request.cause == 0
-            || !request.duration_secs.is_finite()
-            || request.duration_secs < 0.0
-            || request.duration_secs > limits.max_duration_secs
-        {
+        if request.cause == 0 || !request.duration_secs.is_finite() || request.duration_secs < 0.0 || request.duration_secs > limits.max_duration_secs {
             return Err(PresentationFailure::RefusedSource);
         }
         let ticket = PresentationTicket {
             request: PresentationRequestId(super::next_value_id()?),
-            group: PresentationGroupId(super::next_value_id()?),
+            group:   PresentationGroupId(super::next_value_id()?),
         };
         self.last_request = Some((ticket, request.clone()));
         self.requests.push((ticket, request));
@@ -449,11 +383,7 @@ impl PresentationInbox {
     }
 
     pub(crate) fn record(&mut self, receipt: PresentationReceipt) {
-        if let Some(old) = self
-            .receipts
-            .iter_mut()
-            .find(|value| value.ticket == receipt.ticket)
-        {
+        if let Some(old) = self.receipts.iter_mut().find(|value| value.ticket == receipt.ticket) {
             *old = receipt;
             return;
         }

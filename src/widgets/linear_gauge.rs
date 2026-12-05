@@ -1,10 +1,14 @@
 // SPEC-HAL-311: LinearGauge — Horizontal/Vertical Bar Meter
 
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
-use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
-use crate::utils::id::WidgetInternalId;
+use crate::{
+    core::{
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT, RoundedCorners},
+        widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+    },
+    utils::id::WidgetInternalId,
+};
 use std::sync::Arc;
 
 // Reuse shared types from radial gauge (INV-311-3)
@@ -37,64 +41,64 @@ impl Default for TickSide {
 }
 
 pub struct LinearGaugeConfig {
-    pub min: f64,
-    pub max: f64,
+    pub min:           f64,
+    pub max:           f64,
     /// Fill origin. Default: min (fill from left edge).
-    pub origin: f64,
-    pub orientation: LinearGaugeOrientation,
+    pub origin:        f64,
+    pub orientation:   LinearGaugeOrientation,
     /// Maximum 4 zones. Reuses GaugeZone.
-    pub zones: Vec<GaugeZone>,
-    pub mode: GaugeMode,
-    pub fill_style: GaugeFillStyle,
-    pub show_value: bool,
-    pub formatter: Option<Arc<dyn Fn(f64) -> String>>,
-    pub label: Option<String>,
+    pub zones:         Vec<GaugeZone>,
+    pub mode:          GaugeMode,
+    pub fill_style:    GaugeFillStyle,
+    pub show_value:    bool,
+    pub formatter:     Option<Arc<dyn Fn(f64) -> String>>,
+    pub label:         Option<String>,
     /// Bar thickness in logical pixels. Default: 16.0.
-    pub bar_height: f32,
-    pub track_color: Option<Color>,
-    pub fill_color: Option<Color>,
+    pub bar_height:    f32,
+    pub track_color:   Option<Color>,
+    pub fill_color:    Option<Color>,
     /// Corner radius. Default: 2.0. Set 0 for square.
     pub corner_radius: f32,
     /// Tick marks along the bar. Default: none (0 divisions).
-    pub tick_marks: GaugeTickMarks,
+    pub tick_marks:    GaugeTickMarks,
     /// Which side ticks/labels are drawn on. Default: After (below/right).
-    pub tick_side: TickSide,
+    pub tick_side:     TickSide,
     /// Show triangle pointer above bar at value position.
-    pub show_pointer: bool,
+    pub show_pointer:  bool,
     /// If true, widget signals needs_animation() to drive continuous frames.
     /// Use for live/real-time data displays. Default: false.
-    pub live: bool,
+    pub live:          bool,
 }
 
 impl Default for LinearGaugeConfig {
     fn default() -> Self {
         Self {
-            min: 0.0,
-            max: 100.0,
-            origin: 0.0,
-            orientation: LinearGaugeOrientation::Horizontal,
-            zones: Vec::new(),
-            mode: GaugeMode::Fill,
-            fill_style: GaugeFillStyle::Solid,
-            show_value: true,
-            formatter: None,
-            label: None,
-            bar_height: 26.0,
-            track_color: None,
-            fill_color: None,
+            min:           0.0,
+            max:           100.0,
+            origin:        0.0,
+            orientation:   LinearGaugeOrientation::Horizontal,
+            zones:         Vec::new(),
+            mode:          GaugeMode::Fill,
+            fill_style:    GaugeFillStyle::Solid,
+            show_value:    true,
+            formatter:     None,
+            label:         None,
+            bar_height:    26.0,
+            track_color:   None,
+            fill_color:    None,
             corner_radius: 0.0,
-            tick_marks: GaugeTickMarks::default(),
-            tick_side: TickSide::After,
-            show_pointer: false,
-            live: false,
+            tick_marks:    GaugeTickMarks::default(),
+            tick_side:     TickSide::After,
+            show_pointer:  false,
+            live:          false,
         }
     }
 }
 
 pub struct LinearGauge {
-    id: WidgetInternalId,
+    id:     WidgetInternalId,
     config: LinearGaugeConfig,
-    value: f64,
+    value:  f64,
 }
 
 impl LinearGauge {
@@ -155,30 +159,8 @@ pub fn paint_linear_gauge(cx: &mut PaintContext, rect: RectF, cfg: &LinearGaugeC
     };
 
     match cfg.orientation {
-        LinearGaugeOrientation::Horizontal => paint_linear_gauge_horizontal(
-            cx,
-            rect,
-            cfg,
-            value,
-            range,
-            normalized,
-            origin_t,
-            radius,
-            track_color,
-            fill_color,
-        ),
-        LinearGaugeOrientation::Vertical => paint_linear_gauge_vertical(
-            cx,
-            rect,
-            cfg,
-            value,
-            range,
-            normalized,
-            origin_t,
-            radius,
-            track_color,
-            fill_color,
-        ),
+        LinearGaugeOrientation::Horizontal => paint_linear_gauge_horizontal(cx, rect, cfg, value, range, normalized, origin_t, radius, track_color, fill_color),
+        LinearGaugeOrientation::Vertical => paint_linear_gauge_vertical(cx, rect, cfg, value, range, normalized, origin_t, radius, track_color, fill_color),
     }
 }
 
@@ -204,21 +186,12 @@ fn paint_linear_gauge_horizontal(
     let pointer_space = if cfg.show_pointer { 9.0 } else { 0.0 };
 
     // Pointer on opposite side from ticks; ticks After=below → pointer above
-    let above_bar = if ticks_before {
-        tick_len + pointer_space
-    } else {
-        pointer_space
-    };
+    let above_bar = if ticks_before { tick_len + pointer_space } else { pointer_space };
     let bar_rect = RectF::new(rect.x, rect.y + above_bar, rect.width, cfg.bar_height);
 
     // 1. Track
-    cx.scene.push_rounded_rect(
-        bar_rect,
-        track_color,
-        RoundedCorners::uniform(radius),
-        LAYER_CONTENT + 2,
-        None,
-    );
+    cx.scene
+        .push_rounded_rect(bar_rect, track_color, RoundedCorners::uniform(radius), LAYER_CONTENT + 2, None);
 
     // 2. Zone backgrounds
     for zone in &cfg.zones {
@@ -232,13 +205,8 @@ fn paint_linear_gauge_horizontal(
                 GaugeFillStyle::ZoneColored => zone.color.with_alpha(0.4),
                 _ => zone.color.with_alpha(0.25),
             };
-            cx.scene.push_rounded_rect(
-                RectF::new(zx, bar_rect.y, zw, bar_rect.height),
-                zc,
-                RoundedCorners::uniform(radius),
-                LAYER_CONTENT + 2,
-                None,
-            );
+            cx.scene
+                .push_rounded_rect(RectF::new(zx, bar_rect.y, zw, bar_rect.height), zc, RoundedCorners::uniform(radius), LAYER_CONTENT + 2, None);
         }
     }
 
@@ -247,25 +215,16 @@ fn paint_linear_gauge_horizontal(
     let fx = bar_rect.x + fs * bar_rect.width;
     let fw = (fe - fs) * bar_rect.width;
     if fw > 0.5 {
-        cx.scene.push_rounded_rect(
-            RectF::new(fx, bar_rect.y, fw, bar_rect.height),
-            fill_color,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 3,
-            None,
-        );
+        cx.scene
+            .push_rounded_rect(RectF::new(fx, bar_rect.y, fw, bar_rect.height), fill_color, RoundedCorners::uniform(radius), LAYER_CONTENT + 3, None);
     }
 
     // 4. Needle
     if cfg.mode == GaugeMode::Needle {
         let nx = bar_rect.x + normalized * bar_rect.width;
         let nc = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.needle);
-        cx.scene.push_rect(
-            RectF::new(nx - 0.5, bar_rect.y, 1.0, bar_rect.height),
-            nc,
-            LAYER_CONTENT + 3,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(nx - 0.5, bar_rect.y, 1.0, bar_rect.height), nc, LAYER_CONTENT + 3, None);
     }
 
     // 5. Tick marks
@@ -274,39 +233,16 @@ fn paint_linear_gauge_horizontal(
         for i in 0..=total {
             let t = i as f32 / total as f32;
             let tx = bar_rect.x + t * bar_rect.width;
-            let ty = if ticks_before {
-                bar_rect.y - tick_len
-            } else {
-                bar_rect.y + bar_rect.height
-            };
-            cx.scene.push_rect(
-                RectF::new(tx - 0.5, ty, 1.0, tick_len),
-                cx.theme.colors.gauge.tick,
-                LAYER_CONTENT + 4,
-                None,
-            );
+            let ty = if ticks_before { bar_rect.y - tick_len } else { bar_rect.y + bar_rect.height };
+            cx.scene
+                .push_rect(RectF::new(tx - 0.5, ty, 1.0, tick_len), cx.theme.colors.gauge.tick, LAYER_CONTENT + 4, None);
             if cfg.tick_marks.show_labels {
                 let v = cfg.min + (i as f64 / total as f64) * (cfg.max - cfg.min);
-                let lt = if (cfg.max - cfg.min).abs() >= 10.0 {
-                    format!("{:.0}", v)
-                } else {
-                    format!("{:.1}", v)
-                };
+                let lt = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", v) } else { format!("{:.1}", v) };
                 let run = cx.text_engine.shape(&lt, 10.0);
                 let lx = tx - run.width * 0.5;
-                let ly = if ticks_before {
-                    ty - run.height - 1.0
-                } else {
-                    ty + tick_len + 2.0
-                };
-                cx.text_engine.draw(
-                    &run,
-                    lx,
-                    ly,
-                    cx.theme.colors.gauge.tick_label,
-                    LAYER_CONTENT + 6,
-                    cx.scene,
-                );
+                let ly = if ticks_before { ty - run.height - 1.0 } else { ty + tick_len + 2.0 };
+                cx.text_engine.draw(&run, lx, ly, cx.theme.colors.gauge.tick_label, LAYER_CONTENT + 6, cx.scene);
             }
             if i < total && cfg.tick_marks.minor_per_major > 0 {
                 let mc = cfg.tick_marks.minor_per_major;
@@ -317,17 +253,9 @@ fn paint_linear_gauge_horizontal(
                         break;
                     }
                     let mx = bar_rect.x + mt * bar_rect.width;
-                    let my = if ticks_before {
-                        bar_rect.y - ml
-                    } else {
-                        bar_rect.y + bar_rect.height
-                    };
-                    cx.scene.push_rect(
-                        RectF::new(mx - 0.5, my, 1.0, ml),
-                        cx.theme.colors.gauge.tick,
-                        LAYER_CONTENT + 4,
-                        None,
-                    );
+                    let my = if ticks_before { bar_rect.y - ml } else { bar_rect.y + bar_rect.height };
+                    cx.scene
+                        .push_rect(RectF::new(mx - 0.5, my, 1.0, ml), cx.theme.colors.gauge.tick, LAYER_CONTENT + 4, None);
                 }
             }
         }
@@ -350,8 +278,7 @@ fn paint_linear_gauge_horizontal(
             path.line_to(nx - pw * 0.5, tip - ph);
             path.line_to(nx + pw * 0.5, tip - ph);
         }
-        path.commands
-            .push(crate::renderer::path::PathCommand::Close);
+        path.commands.push(crate::renderer::path::PathCommand::Close);
         cx.scene.push_path(path, pc, LAYER_CONTENT + 5, None);
     }
 
@@ -376,33 +303,17 @@ fn paint_linear_gauge_horizontal(
         };
         let run = cx.text_engine.shape(&text, cx.theme.typography.font_size);
         let tx = bar_rect.x + (bar_rect.width - run.width) * 0.5;
-        cx.text_engine.draw(
-            &run,
-            tx,
-            text_y_base + 4.0,
-            cx.theme.colors.typography.primary,
-            LAYER_CONTENT + 6,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, tx, text_y_base + 4.0, cx.theme.colors.typography.primary, LAYER_CONTENT + 6, cx.scene);
     }
     if let Some(label) = &cfg.label {
         let fs = cx.theme.typography.font_size;
         let run = cx.text_engine.shape(label, fs);
         let tx = bar_rect.x + (bar_rect.width - run.width) * 0.5;
         let m = cx.text_engine.font_metrics(fs);
-        let off = if cfg.show_value {
-            m.ascent + m.descent.abs() + 4.0
-        } else {
-            0.0
-        };
-        cx.text_engine.draw(
-            &run,
-            tx,
-            text_y_base + 4.0 + off,
-            cx.theme.colors.typography.muted,
-            LAYER_CONTENT + 6,
-            cx.scene,
-        );
+        let off = if cfg.show_value { m.ascent + m.descent.abs() + 4.0 } else { 0.0 };
+        cx.text_engine
+            .draw(&run, tx, text_y_base + 4.0 + off, cx.theme.colors.typography.muted, LAYER_CONTENT + 6, cx.scene);
     }
 }
 
@@ -438,21 +349,12 @@ fn paint_linear_gauge_vertical(
     }
 
     // Bar x: ticks Before=left → bar shifts right; pointer on opposite side
-    let bar_x = if ticks_before {
-        rect.x + tick_space + pointer_space
-    } else {
-        rect.x + pointer_space
-    };
+    let bar_x = if ticks_before { rect.x + tick_space + pointer_space } else { rect.x + pointer_space };
     let bar_rect = RectF::new(bar_x, rect.y, bar_w, rect.height);
 
     // 1. Track
-    cx.scene.push_rounded_rect(
-        bar_rect,
-        track_color,
-        RoundedCorners::uniform(radius),
-        LAYER_CONTENT + 2,
-        None,
-    );
+    cx.scene
+        .push_rounded_rect(bar_rect, track_color, RoundedCorners::uniform(radius), LAYER_CONTENT + 2, None);
 
     // 2. Zones (bottom-to-top)
     for zone in &cfg.zones {
@@ -466,13 +368,8 @@ fn paint_linear_gauge_vertical(
                 GaugeFillStyle::ZoneColored => zone.color.with_alpha(0.4),
                 _ => zone.color.with_alpha(0.25),
             };
-            cx.scene.push_rounded_rect(
-                RectF::new(bar_rect.x, zy, bar_w, zh),
-                zc,
-                RoundedCorners::uniform(radius),
-                LAYER_CONTENT + 2,
-                None,
-            );
+            cx.scene
+                .push_rounded_rect(RectF::new(bar_rect.x, zy, bar_w, zh), zc, RoundedCorners::uniform(radius), LAYER_CONTENT + 2, None);
         }
     }
 
@@ -481,25 +378,15 @@ fn paint_linear_gauge_vertical(
     let fh = (fe - fs) * bar_rect.height;
     let fy = bar_rect.y + bar_rect.height - fe * bar_rect.height;
     if fh > 0.5 {
-        cx.scene.push_rounded_rect(
-            RectF::new(bar_rect.x, fy, bar_w, fh),
-            fill_color,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 3,
-            None,
-        );
+        cx.scene
+            .push_rounded_rect(RectF::new(bar_rect.x, fy, bar_w, fh), fill_color, RoundedCorners::uniform(radius), LAYER_CONTENT + 3, None);
     }
 
     // 4. Needle
     if cfg.mode == GaugeMode::Needle {
         let ny = bar_rect.y + bar_rect.height - normalized * bar_rect.height;
         let nc = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.needle);
-        cx.scene.push_rect(
-            RectF::new(bar_rect.x, ny - 0.5, bar_w, 1.0),
-            nc,
-            LAYER_CONTENT + 3,
-            None,
-        );
+        cx.scene.push_rect(RectF::new(bar_rect.x, ny - 0.5, bar_w, 1.0), nc, LAYER_CONTENT + 3, None);
     }
 
     // 5. Ticks
@@ -510,53 +397,25 @@ fn paint_linear_gauge_vertical(
             let ty = bar_rect.y + bar_rect.height - t * bar_rect.height;
             if ticks_before {
                 let tx = bar_rect.x - 2.0 - tick_len;
-                cx.scene.push_rect(
-                    RectF::new(tx, ty - 0.5, tick_len, 1.0),
-                    cx.theme.colors.gauge.tick,
-                    LAYER_CONTENT + 4,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(tx, ty - 0.5, tick_len, 1.0), cx.theme.colors.gauge.tick, LAYER_CONTENT + 4, None);
                 if cfg.tick_marks.show_labels {
                     let v = cfg.min + (i as f64 / total as f64) * (cfg.max - cfg.min);
-                    let lt = if (cfg.max - cfg.min).abs() >= 10.0 {
-                        format!("{:.0}", v)
-                    } else {
-                        format!("{:.1}", v)
-                    };
+                    let lt = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", v) } else { format!("{:.1}", v) };
                     let run = cx.text_engine.shape(&lt, 10.0);
-                    cx.text_engine.draw(
-                        &run,
-                        tx - run.width - 2.0,
-                        ty - run.height * 0.5,
-                        cx.theme.colors.gauge.tick_label,
-                        LAYER_CONTENT + 6,
-                        cx.scene,
-                    );
+                    cx.text_engine
+                        .draw(&run, tx - run.width - 2.0, ty - run.height * 0.5, cx.theme.colors.gauge.tick_label, LAYER_CONTENT + 6, cx.scene);
                 }
             } else {
                 let tx = bar_rect.x + bar_w + 2.0;
-                cx.scene.push_rect(
-                    RectF::new(tx, ty - 0.5, tick_len, 1.0),
-                    cx.theme.colors.gauge.tick,
-                    LAYER_CONTENT + 4,
-                    None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(tx, ty - 0.5, tick_len, 1.0), cx.theme.colors.gauge.tick, LAYER_CONTENT + 4, None);
                 if cfg.tick_marks.show_labels {
                     let v = cfg.min + (i as f64 / total as f64) * (cfg.max - cfg.min);
-                    let lt = if (cfg.max - cfg.min).abs() >= 10.0 {
-                        format!("{:.0}", v)
-                    } else {
-                        format!("{:.1}", v)
-                    };
+                    let lt = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", v) } else { format!("{:.1}", v) };
                     let run = cx.text_engine.shape(&lt, 10.0);
-                    cx.text_engine.draw(
-                        &run,
-                        tx + tick_len + 2.0,
-                        ty - run.height * 0.5,
-                        cx.theme.colors.gauge.tick_label,
-                        LAYER_CONTENT + 6,
-                        cx.scene,
-                    );
+                    cx.text_engine
+                        .draw(&run, tx + tick_len + 2.0, ty - run.height * 0.5, cx.theme.colors.gauge.tick_label, LAYER_CONTENT + 6, cx.scene);
                 }
             }
             if i < total && cfg.tick_marks.minor_per_major > 0 {
@@ -568,17 +427,9 @@ fn paint_linear_gauge_vertical(
                         break;
                     }
                     let my = bar_rect.y + bar_rect.height - mt * bar_rect.height;
-                    let mx = if ticks_before {
-                        bar_rect.x - 2.0 - ml
-                    } else {
-                        bar_rect.x + bar_w + 2.0
-                    };
-                    cx.scene.push_rect(
-                        RectF::new(mx, my - 0.5, ml, 1.0),
-                        cx.theme.colors.gauge.tick,
-                        LAYER_CONTENT + 4,
-                        None,
-                    );
+                    let mx = if ticks_before { bar_rect.x - 2.0 - ml } else { bar_rect.x + bar_w + 2.0 };
+                    cx.scene
+                        .push_rect(RectF::new(mx, my - 0.5, ml, 1.0), cx.theme.colors.gauge.tick, LAYER_CONTENT + 4, None);
                 }
             }
         }
@@ -601,8 +452,7 @@ fn paint_linear_gauge_vertical(
             path.line_to(tip - pw, ny - ph * 0.5);
             path.line_to(tip - pw, ny + ph * 0.5);
         }
-        path.commands
-            .push(crate::renderer::path::PathCommand::Close);
+        path.commands.push(crate::renderer::path::PathCommand::Close);
         cx.scene.push_path(path, pc, LAYER_CONTENT + 5, None);
     }
 
@@ -616,14 +466,8 @@ fn paint_linear_gauge_vertical(
         let run = cx.text_engine.shape(&text, font_size);
         let tx = bar_rect.x + (bar_w - run.width) * 0.5;
         let ty = bar_rect.y + bar_rect.height + 4.0;
-        cx.text_engine.draw(
-            &run,
-            tx,
-            ty,
-            cx.theme.colors.typography.primary,
-            LAYER_CONTENT + 6,
-            cx.scene,
-        );
+        cx.text_engine
+            .draw(&run, tx, ty, cx.theme.colors.typography.primary, LAYER_CONTENT + 6, cx.scene);
     }
     if let Some(label) = &cfg.label {
         let font_size = cx.theme.typography.font_size;
@@ -633,14 +477,7 @@ fn paint_linear_gauge_vertical(
         let line_h = metrics.ascent + metrics.descent.abs();
         let offset = if cfg.show_value { line_h + 4.0 } else { 0.0 };
         let ty = bar_rect.y + bar_rect.height + 4.0 + offset;
-        cx.text_engine.draw(
-            &run,
-            tx,
-            ty,
-            cx.theme.colors.typography.muted,
-            LAYER_CONTENT + 6,
-            cx.scene,
-        );
+        cx.text_engine.draw(&run, tx, ty, cx.theme.colors.typography.muted, LAYER_CONTENT + 6, cx.scene);
     }
 }
 
@@ -654,12 +491,7 @@ impl WidgetDowncast for LinearGauge {
 }
 
 impl Widget for LinearGauge {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let cfg = &self.config;
 
         match cfg.orientation {
@@ -693,11 +525,7 @@ impl Widget for LinearGauge {
                     }
                 }
 
-                let width = if constraints.max_width.is_finite() {
-                    constraints.max_width
-                } else {
-                    200.0
-                };
+                let width = if constraints.max_width.is_finite() { constraints.max_width } else { 200.0 };
 
                 LayoutResult::fit(Size::new(width, total_h))
             }
@@ -732,23 +560,14 @@ impl Widget for LinearGauge {
                     }
                 }
 
-                let height = if constraints.max_height.is_finite() {
-                    constraints.max_height
-                } else {
-                    200.0 + extra_h
-                };
+                let height = if constraints.max_height.is_finite() { constraints.max_height } else { 200.0 + extra_h };
 
                 LayoutResult::fit(Size::new(total_w, height))
             }
         }
     }
 
-    fn paint(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {
         paint_linear_gauge(cx, rect, &self.config, self.value);
     }
 

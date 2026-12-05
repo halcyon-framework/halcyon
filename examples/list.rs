@@ -3,14 +3,11 @@
 // Demonstrates List widget as a TabularSubstrate-backed list with List v1 interaction semantics.
 // Shows: selection, Shift+drag range selection, focus tracking, activation callback.
 
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::ordered_selection::SelectionMode;
-use halcyon::prelude::*;
-use halcyon::widgets::flex::Flex;
-use halcyon::widgets::label::Label;
-use halcyon::widgets::list::List;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::{
+    core::{event::FusedInputEvent, layout::FlexParams, ordered_selection::SelectionMode},
+    prelude::*,
+    widgets::{flex::Flex, label::Label, list::List, scroll_area::ScrollArea},
+};
 
 /// Number of items in the list.
 const ITEM_COUNT: usize = 1000000;
@@ -19,9 +16,7 @@ const ITEM_COUNT: usize = 1000000;
 // Compact density = 24px, Regular = 28px, Comfortable = 32px.
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
 
     println!("=== List Demo ===");
     println!("  - {} items", ITEM_COUNT);
@@ -40,14 +35,14 @@ fn main() {
 
 struct ListDemoScreen {
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
 }
 
 impl ListDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            placeholder: Label::new(""),
+            placeholder:   Label::new(""),
         }
     }
 }
@@ -61,11 +56,7 @@ impl Screen for ListDemoScreen {
         list.set_item_count(ITEM_COUNT);
 
         list.set_on_selection_changed(|selection| {
-            println!(
-                "[SELECTION] {} items: {:?}",
-                selection.len(),
-                selection.iter().take(10).collect::<Vec<_>>()
-            );
+            println!("[SELECTION] {} items: {:?}", selection.len(), selection.iter().take(10).collect::<Vec<_>>());
         });
 
         list.set_on_activate(|index| {
@@ -77,9 +68,7 @@ impl Screen for ListDemoScreen {
         //   └─ ScrollArea (flexible, fills remaining space)
         //        └─ List
         let tree_root = cx.tree.root().expect("Tree must have root");
-        let root = cx
-            .tree
-            .add_child(tree_root, Box::new(Flex::column()), None, 0);
+        let root = cx.tree.add_child(tree_root, Box::new(Flex::column()), None, 0);
 
         // ScrollArea with deferred wiring
         // SPEC-HAL-094: Use theme's Compact row_height (24.0) for content size estimate.

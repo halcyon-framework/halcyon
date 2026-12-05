@@ -16,23 +16,31 @@
 // shared-state pattern of ToastManager/ToastWidget. The WidgetTree remains
 // the sole owner of the widget; no tree access crosses the host bridge.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_model::{MenuActivation, MenuModel, find_row};
-use crate::model::menu_surface::MenuSurface;
-use crate::platform::menu_host::MenuHost as PlatformMenuHost;
-use crate::runtime::actions::{ActionMark, ActionRegistry};
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::menu_surface::MenuSurfaceOverlay;
+use crate::{
+    core::{
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{RectF, Size},
+        paint::LAYER_CONTENT,
+        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    model::{
+        menu_item::{MenuItem, MenuItemId},
+        menu_model::{MenuActivation, MenuModel, find_row},
+        menu_surface::MenuSurface,
+    },
+    platform::menu_host::MenuHost as PlatformMenuHost,
+    runtime::actions::{ActionMark, ActionRegistry},
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::menu_surface::MenuSurfaceOverlay,
+};
 
 // INV-justified literal (widgets/mod.rs geometry rule): minimum popup width,
 // mirroring DropdownMenu's POPUP_MIN_WIDTH — narrow titles ("File") must not
@@ -55,16 +63,16 @@ pub enum OpenTrigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DismissPolicy {
     pub on_click_outside: bool,
-    pub on_escape: bool,
-    pub on_activation: bool,
+    pub on_escape:        bool,
+    pub on_activation:    bool,
 }
 
 impl Default for DismissPolicy {
     fn default() -> Self {
         Self {
             on_click_outside: true,
-            on_escape: true,
-            on_activation: true,
+            on_escape:        true,
+            on_activation:    true,
         }
     }
 }
@@ -73,21 +81,21 @@ impl Default for DismissPolicy {
 /// exempt — OS-owned interaction governs native menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuBarPolicy {
-    pub open_trigger: OpenTrigger,
-    pub hover_switch_while_open: bool,
-    pub horizontal_traversal: bool,
+    pub open_trigger:              OpenTrigger,
+    pub hover_switch_while_open:   bool,
+    pub horizontal_traversal:      bool,
     pub close_on_reactivate_title: bool,
-    pub dismiss: DismissPolicy,
+    pub dismiss:                   DismissPolicy,
 }
 
 impl Default for MenuBarPolicy {
     fn default() -> Self {
         Self {
-            open_trigger: OpenTrigger::ClickToOpen,
-            hover_switch_while_open: true,
-            horizontal_traversal: true,
+            open_trigger:              OpenTrigger::ClickToOpen,
+            hover_switch_while_open:   true,
+            horizontal_traversal:      true,
             close_on_reactivate_title: true,
-            dismiss: DismissPolicy::default(),
+            dismiss:                   DismissPolicy::default(),
         }
     }
 }
@@ -101,19 +109,19 @@ pub struct BarTitle {
 
 /// Legacy item update data. Managed hosts stage complete effective rows.
 pub struct StagedItemSync {
-    pub id: MenuItemId,
+    pub id:      MenuItemId,
     pub enabled: bool,
-    pub label: String,
+    pub label:   String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct MenuRowPresentation {
-    label: String,
-    enabled: bool,
-    hidden: bool,
-    icon: Option<crate::core::icon::IconId>,
-    hint: Option<String>,
-    mark: ActionMark,
+    label:      String,
+    enabled:    bool,
+    hidden:     bool,
+    icon:       Option<crate::core::icon::IconId>,
+    hint:       Option<String>,
+    mark:       ActionMark,
     activation: Option<MenuActivation>,
 }
 
@@ -128,9 +136,9 @@ pub struct MenuBarMailbox {
     /// Full projection staged by install(); applied wholesale.
     staged_titles: Option<Vec<BarTitle>>,
     /// Per-item mirrors staged by sync_item(); applied in order.
-    staged_syncs: Vec<(MenuItemId, MenuRowPresentation)>,
+    staged_syncs:  Vec<(MenuItemId, MenuRowPresentation)>,
     /// Activations emitted by the bar (INV-E2); drained by the host.
-    activations: Vec<MenuActivation>,
+    activations:   Vec<MenuActivation>,
 }
 
 impl MenuBarMailbox {
@@ -143,38 +151,46 @@ impl MenuBarMailbox {
 }
 
 pub struct MenuBar {
-    id: WidgetInternalId,
-    policy: MenuBarPolicy,
-    titles: Vec<BarTitle>,
+    id:                WidgetInternalId,
+    policy:            MenuBarPolicy,
+    titles:            Vec<BarTitle>,
     row_presentations: HashMap<MenuItemId, MenuRowPresentation>,
     /// Index of the open title. None = no menu open.
-    open_title: Option<usize>,
+    open_title:        Option<usize>,
     /// Title under the pointer, for hover chrome. Visual only.
-    hovered_title: Option<usize>,
-    focused: bool,
+    hovered_title:     Option<usize>,
+    focused:           bool,
     /// One surface, re-shown per open title (INV-D1).
-    surface: MenuSurface,
+    surface:           MenuSurface,
     /// Selection sink shared with the surface; drained into the mailbox.
-    sink: Rc<Cell<Option<MenuItemId>>>,
-    overlay: MenuSurfaceOverlay,
+    sink:              Rc<Cell<Option<MenuItemId>>>,
+    overlay:           MenuSurfaceOverlay,
     /// Shared with InWindowMenuHost.
-    mailbox: Rc<RefCell<MenuBarMailbox>>,
+    mailbox:           Rc<RefCell<MenuBarMailbox>>,
     /// Title cell rects from layout, widget-local.
-    title_rects: Vec<RectF>,
+    title_rects:       Vec<RectF>,
     /// Bar strip height from layout (theme button height).
-    bar_height: f32,
+    bar_height:        f32,
     /// Absolute widget rect cached at paint, for popup anchoring.
-    cached_rect: Cell<RectF>,
+    cached_rect:       Cell<RectF>,
 }
 
 impl MenuBar {
-    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+    pub(crate) fn prepare_menu_surface(
+        &self,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+        theme: &crate::core::theme::Theme,
+        owner: RectF,
+        viewport: RectF,
+    ) -> bool {
         let cell = self.open_title.and_then(|index| self.title_rects.get(index));
         let anchor = cell.map_or((owner.x, owner.y), |cell| (owner.x + cell.x, owner.bottom()));
         let min_width = cell.map_or(POPUP_MIN_WIDTH, |cell| cell.width.max(POPUP_MIN_WIDTH));
         self.overlay.prepare(text, theme, &self.surface, anchor, min_width, owner, viewport)
     }
-    pub(crate) fn window_menu_open(&self) -> bool { self.overlay.window_popup_open(&self.surface) }
+    pub(crate) fn window_menu_open(&self) -> bool {
+        self.overlay.window_popup_open(&self.surface)
+    }
 
     pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         let sink: Rc<Cell<Option<MenuItemId>>> = Rc::new(Cell::new(None));
@@ -221,10 +237,7 @@ impl MenuBar {
     pub fn apply_mailbox(&mut self) -> bool {
         let (staged_titles, syncs) = {
             let mut mb = self.mailbox.borrow_mut();
-            (
-                mb.staged_titles.take(),
-                std::mem::take(&mut mb.staged_syncs),
-            )
+            (mb.staged_titles.take(), std::mem::take(&mut mb.staged_syncs))
         };
         let mut applied = staged_titles.is_some();
         if let Some(titles) = staged_titles {
@@ -239,10 +252,8 @@ impl MenuBar {
             }
             if self.open_title.is_some_and(|index| find_row(&self.titles[index].items, id).is_some()) {
                 refresh_open = true;
-                retire |= previous.is_none_or(|old| {
-                    old.activation != presentation.activation || old.enabled != presentation.enabled
-                        || old.hidden != presentation.hidden
-                });
+                retire |= previous
+                    .is_none_or(|old| old.activation != presentation.activation || old.enabled != presentation.enabled || old.hidden != presentation.hidden);
             }
             self.row_presentations.insert(id, presentation);
             applied = true;
@@ -289,7 +300,9 @@ impl MenuBar {
     /// policy; detect overlay-driven dismissal (Escape / click outside).
     fn reconcile_after_overlay(&mut self) {
         if let Some(id) = self.sink.take() {
-            let activation = self.row_presentations.get(&id)
+            let activation = self
+                .row_presentations
+                .get(&id)
                 .map_or_else(|| Some(MenuActivation::legacy_transport(id)), |row| row.activation);
             if let Some(activation) = activation {
                 self.mailbox.borrow_mut().activations.push(activation);
@@ -340,11 +353,7 @@ impl MenuBar {
 
     /// Pointer hover bookkeeping. Returns true when the hovered title changed.
     fn update_hover(&mut self, x: f32, y: f32) -> bool {
-        let new = if self.in_strip(y) {
-            self.title_index_at(x, y)
-        } else {
-            None
-        };
+        let new = if self.in_strip(y) { self.title_index_at(x, y) } else { None };
         if new != self.hovered_title {
             self.hovered_title = new;
             true
@@ -370,23 +379,14 @@ impl WidgetDowncast for MenuBar {
 }
 
 impl Widget for MenuBar {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // SPEC-HAL-333: an empty projection occupies nothing. Until an
         // application supplies a MenuModel (INV-G1), the bar collapses to
         // zero height and ScreenHost allocates no strip.
         if self.titles.is_empty() {
             self.title_rects.clear();
             self.bar_height = 0.0;
-            let width = if constraints.max_width.is_finite() {
-                constraints.max_width
-            } else {
-                0.0
-            };
+            let width = if constraints.max_width.is_finite() { constraints.max_width } else { 0.0 };
             return LayoutResult::fit(Size::new(width, 0.0));
         }
 
@@ -400,17 +400,12 @@ impl Widget for MenuBar {
         for title in &self.titles {
             let run = cx.text_engine.shape(&title.label, font_size);
             let cell_width = run.width + padding_x * 2.0;
-            self.title_rects
-                .push(RectF::new(cursor_x, 0.0, cell_width, height));
+            self.title_rects.push(RectF::new(cursor_x, 0.0, cell_width, height));
             cursor_x += cell_width;
         }
 
         // INV-G2: the bar claims the full top strip width.
-        let width = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            cursor_x
-        };
+        let width = if constraints.max_width.is_finite() { constraints.max_width } else { cursor_x };
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -426,21 +421,10 @@ impl Widget for MenuBar {
         let font_size = cx.theme.typography.font_size;
 
         // Bar background across the full strip (INV-D5: theme-resolved).
-        cx.scene
-            .push_rect(rect, controls.background, LAYER_CONTENT, None);
+        cx.scene.push_rect(rect, controls.background, LAYER_CONTENT, None);
         // Bottom hairline separating bar from content (SPEC-HAL-332).
-        let hairline = RectF::new(
-            rect.x,
-            rect.y + rect.height - HAIRLINE,
-            rect.width,
-            HAIRLINE,
-        );
-        cx.scene.push_rect(
-            hairline,
-            cx.theme.colors.borders.default,
-            LAYER_CONTENT + 1,
-            None,
-        );
+        let hairline = RectF::new(rect.x, rect.y + rect.height - HAIRLINE, rect.width, HAIRLINE);
+        cx.scene.push_rect(hairline, cx.theme.colors.borders.default, LAYER_CONTENT + 1, None);
 
         for (i, (title, cell)) in self.titles.iter().zip(self.title_rects.iter()).enumerate() {
             let abs = RectF::new(rect.x + cell.x, rect.y + cell.y, cell.width, cell.height);
@@ -452,29 +436,16 @@ impl Widget for MenuBar {
             if is_open {
                 // SPEC-HAL-333 emphasis: the open title paints the popover
                 // surface so title and popup read as one connected surface.
-                cx.scene.push_rect(
-                    abs,
-                    cx.theme.colors.surfaces.level3,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                cx.scene.push_rect(abs, cx.theme.colors.surfaces.level3, LAYER_CONTENT + 1, None);
             } else if is_hovered {
-                cx.scene
-                    .push_rect(abs, controls.background_hover, LAYER_CONTENT + 1, None);
+                cx.scene.push_rect(abs, controls.background_hover, LAYER_CONTENT + 1, None);
             }
 
             let run = cx.text_engine.shape(&title.label, font_size);
             let text_x = abs.x + (abs.width - run.width) * 0.5;
             let text_y = abs.y + (abs.height - run.height) * 0.5;
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                text_x,
-                text_y,
-                controls.text,
-                vec![],
-                LAYER_CONTENT + 2,
-                None,
-            );
+            cx.scene
+                .push_text_with_backgrounds(&run, text_x, text_y, controls.text, vec![], LAYER_CONTENT + 2, None);
         }
     }
 
@@ -494,15 +465,7 @@ impl Widget for MenuBar {
         // (title clicks and hover-switch keep working while open).
         let anchor = (rect.x + cell.x, rect.y + rect.height);
         let min_width = cell.width.max(POPUP_MIN_WIDTH);
-        self.overlay.paint(
-            cx,
-            &self.surface,
-            anchor,
-            min_width,
-            tree_widget_id,
-            Some(rect),
-            rect,
-        );
+        self.overlay.paint(cx, &self.surface, anchor, min_width, tree_widget_id, Some(rect), rect);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -562,10 +525,7 @@ impl Widget for MenuBar {
                         }
                         _ => {}
                     }
-                } else if pe.kind == PointerEventKind::Down
-                    && !self.point_in_open_popup(lx, ly)
-                    && !self.policy.dismiss.on_click_outside
-                {
+                } else if pe.kind == PointerEventKind::Down && !self.point_in_open_popup(lx, ly) && !self.policy.dismiss.on_click_outside {
                     // Policy keeps the menu open on outside clicks: do not
                     // delegate, or the overlay would dismiss.
                     return false;
@@ -579,11 +539,17 @@ impl Widget for MenuBar {
                         return false;
                     }
                     if self.policy.horizontal_traversal {
-                        let cascade = self.surface.level_count() > 1 || self.surface.items().iter()
-                            .any(|item| matches!(item, crate::model::menu_item::MenuItem::ActionRow { submenu: Some(_), .. }));
+                        let cascade = self.surface.level_count() > 1
+                            || self
+                                .surface
+                                .items()
+                                .iter()
+                                .any(|item| matches!(item, crate::model::menu_item::MenuItem::ActionRow { submenu: Some(_), .. }));
                         if cascade && matches!(ke.key_code, KeyCode::Left | KeyCode::Right) {
                             let (_, changed) = self.overlay.handle_event_observed(cx, &mut self.surface, event, true);
-                            if changed { cx.invalidate_paint(); }
+                            if changed {
+                                cx.invalidate_paint();
+                            }
                             return true;
                         }
                         match ke.key_code {
@@ -632,10 +598,7 @@ impl Widget for MenuBar {
                 }
                 false
             }
-            Event::Pointer(pe)
-                if pe.kind == PointerEventKind::Down
-                    && pe.button == Some(PointerButton::Primary) =>
-            {
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) => {
                 let (lx, ly) = pe.local_pos;
                 if self.in_strip(ly) {
                     if let Some(i) = self.title_index_at(lx, ly) {
@@ -749,19 +712,17 @@ impl PlatformMenuHost for InWindowMenuHost {
 /// copy's disabled flag (the overlay renders from MenuItem data).
 fn row_presentation(model: &MenuModel, id: MenuItemId) -> Option<MenuRowPresentation> {
     Some(MenuRowPresentation {
-        label: model.item_label(id)?.to_owned(),
-        enabled: model.item_state(id)?.enabled,
-        hidden: model.item_hidden(id),
-        icon: model.item_icon(id),
-        hint: model.item_hint(id),
-        mark: model.item_mark(id),
+        label:      model.item_label(id)?.to_owned(),
+        enabled:    model.item_state(id)?.enabled,
+        hidden:     model.item_hidden(id),
+        icon:       model.item_icon(id),
+        hint:       model.item_hint(id),
+        mark:       model.item_mark(id),
         activation: model.activation_for(id),
     })
 }
 
-fn collect_row_presentations(
-    items: &[MenuItem], model: &MenuModel, out: &mut Vec<(MenuItemId, MenuRowPresentation)>,
-) {
+fn collect_row_presentations(items: &[MenuItem], model: &MenuModel, out: &mut Vec<(MenuItemId, MenuRowPresentation)>) {
     for item in items {
         if let MenuItem::ActionRow { id, submenu, .. } = item {
             if let Some(row) = row_presentation(model, *id) {
@@ -774,9 +735,7 @@ fn collect_row_presentations(
     }
 }
 
-fn project_items(items: &[MenuItem], rows: &HashMap<MenuItemId, MenuRowPresentation>,
-    marks: &mut HashMap<MenuItemId, ActionMark>,
-) -> Vec<MenuItem> {
+fn project_items(items: &[MenuItem], rows: &HashMap<MenuItemId, MenuRowPresentation>, marks: &mut HashMap<MenuItemId, ActionMark>) -> Vec<MenuItem> {
     items
         .iter()
         .filter_map(|item| match item {
@@ -793,16 +752,18 @@ fn project_items(items: &[MenuItem], rows: &HashMap<MenuItemId, MenuRowPresentat
                 if row.is_some_and(|row| row.hidden) {
                     return None;
                 }
-                if let Some(row) = row && row.mark != ActionMark::None {
+                if let Some(row) = row
+                    && row.mark != ActionMark::None
+                {
                     marks.insert(*id, row.mark);
                 }
                 Some(MenuItem::ActionRow {
-                    id: *id,
-                    label: row.map_or_else(|| label.clone(), |row| row.label.clone()),
-                    icon: icon.or_else(|| row.and_then(|row| row.icon)),
+                    id:       *id,
+                    label:    row.map_or_else(|| label.clone(), |row| row.label.clone()),
+                    icon:     icon.or_else(|| row.and_then(|row| row.icon)),
                     shortcut: row.map_or_else(|| shortcut.clone(), |row| row.hint.clone()),
                     disabled: row.map_or(*disabled, |row| !row.enabled),
-                    submenu: submenu.as_ref().map(|c| project_items(c, rows, marks)),
+                    submenu:  submenu.as_ref().map(|c| project_items(c, rows, marks)),
                 })
             }
         })
@@ -826,10 +787,7 @@ mod tests {
 
     fn rig() -> (MenuBar, InWindowMenuHost) {
         let mailbox = Rc::new(RefCell::new(MenuBarMailbox::default()));
-        (
-            MenuBar::new(Rc::clone(&mailbox)),
-            InWindowMenuHost::new(mailbox),
-        )
+        (MenuBar::new(Rc::clone(&mailbox)), InWindowMenuHost::new(mailbox))
     }
 
     fn action_registry() -> ActionRegistry {
@@ -982,12 +940,12 @@ mod tests {
         model.add_title(
             "File",
             vec![MenuItem::ActionRow {
-                id: 1,
-                label: "Export".to_string(),
-                icon: None,
+                id:       1,
+                label:    "Export".to_string(),
+                icon:     None,
                 shortcut: None,
                 disabled: false,
-                submenu: Some(vec![row(11, "As PDF")]),
+                submenu:  Some(vec![row(11, "As PDF")]),
             }],
         );
         model.set_enabled(11, false);
@@ -1015,9 +973,7 @@ mod tests {
 
         bar.open_title_at(0);
         match find_row(bar.surface.items(), 1) {
-            Some(MenuItem::ActionRow {
-                label, disabled, ..
-            }) => {
+            Some(MenuItem::ActionRow { label, disabled, .. }) => {
                 assert_eq!(label, "Renamed");
                 assert!(*disabled);
             }
@@ -1070,16 +1026,23 @@ mod tests {
 
     #[test]
     fn managed_menu_projection_preserves_authored_identity_and_retires_activations() {
-        use crate::runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure,
-            ActionFacts, ActionId, ActionKey, ActionProjection, ActionTarget};
+        use crate::runtime::actions::{
+            ActionActivationToken, ActionAvailability, ActionExposure, ActionFacts, ActionId, ActionKey, ActionProjection, ActionTarget,
+        };
         let (mut bar, mut host) = rig();
         let mut model = two_title_model();
         let action = ActionId(2000);
-        model.bind_action(1, ActionExposure::new(ActionKey::unit(action).request(()),
-            ActionTarget::contextual())).unwrap();
+        model
+            .bind_action(1, ActionExposure::new(ActionKey::unit(action).request(()), ActionTarget::contextual()))
+            .unwrap();
         let project = |facts, serial| ActionProjection {
-            action, facts, label: "Open".into(), description: String::new(),
-            icon: None, shortcut: None, activation: ActionActivationToken(serial),
+            action,
+            facts,
+            label: "Open".into(),
+            description: String::new(),
+            icon: None,
+            shortcut: None,
+            activation: ActionActivationToken(serial),
         };
         let enabled = ActionFacts::enabled().with_mark(ActionMark::Mixed);
         model.publish_action(1, Some(project(enabled.clone(), 1)));
@@ -1101,10 +1064,16 @@ mod tests {
         assert!(find_row(bar.surface.items(), 1).is_none());
         assert!(find_row(&model.titles()[0].items, 1).is_some());
 
-        model.publish_action(1, Some(project(ActionFacts {
-            availability: ActionAvailability::Disabled(None),
-            ..enabled.clone()
-        }, 3)));
+        model.publish_action(
+            1,
+            Some(project(
+                ActionFacts {
+                    availability: ActionAvailability::Disabled(None),
+                    ..enabled.clone()
+                },
+                3,
+            )),
+        );
         host.sync_item(&model, 1);
         assert!(bar.apply_mailbox());
         assert_eq!(bar.surface.action_mark(1), ActionMark::Mixed);

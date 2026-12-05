@@ -1,39 +1,53 @@
 //! Public construction API: real external Widgets and ordinary tree ownership.
 
-use halcyon::core::composition::{Mount, MountError, build, flex, list_view, mount, widget};
-use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
-use halcyon::core::math::RectF;
-use halcyon::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree};
-use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::{button::Button, flex::Flex, label::Label};
-use std::any::Any;
-use std::cell::Cell;
-use std::rc::Rc;
-
-use halcyon::core::scroll_link::ScrollAxis;
-use halcyon::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::ColumnId;
-use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState,
+use halcyon::{
+    core::{
+        composition::{Mount, MountError, build, flex, list_view, mount, widget},
+        layout::{Constraints, FlexParams, LayoutResult},
+        math::RectF,
+        rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
+    },
+    utils::id::WidgetInternalId,
+    widgets::{button::Button, flex::Flex, label::Label},
 };
-use halcyon::widgets::tabular_view::row::RowId;
-use halcyon::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
+use std::{any::Any, cell::Cell, rc::Rc};
+
+use halcyon::{
+    core::scroll_link::ScrollAxis,
+    widgets::{
+        list_view::{ListView, ListViewBody, ListViewFooter},
+        scroll_area::ScrollArea,
+        tabular_view::{
+            column::ColumnId,
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            row::RowId,
+            view_config::{ViewConfigKey, ViewConfigStore},
+        },
+    },
+};
 
 struct ListSource(Vec<RowId>);
 impl DataSource for ListSource {
-    fn row_ids(&self) -> &[RowId] { &self.0 }
-    fn extent(&self) -> Extent { Extent::Exact(self.0.len()) }
-    fn mode(&self) -> UniverseMode { UniverseMode::Snapshot }
+    fn row_ids(&self) -> &[RowId] {
+        &self.0
+    }
+    fn extent(&self) -> Extent {
+        Extent::Exact(self.0.len())
+    }
+    fn mode(&self) -> UniverseMode {
+        UniverseMode::Snapshot
+    }
     fn read_cell(&self, _: RowId, _: ColumnId) -> ValueState<CellValue> {
         ValueState::Ready(CellValue::String("ordinary value".into()))
     }
     fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
         CellCapabilities::default()
     }
-    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> { Vec::new() }
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        Vec::new()
+    }
 }
 fn configured_list() -> ListView<ListSource> {
     let mut list = ListView::new(ListSource((0..3).map(|_| RowId::new()).collect()));
@@ -45,8 +59,7 @@ fn configured_list() -> ListView<ListSource> {
 fn list_topology(tree: &WidgetTree, host: NodeId, axis: ScrollAxis) -> NodeId {
     let children = tree.children(host);
     assert_eq!(children.len(), 2);
-    let scroll = tree.node(children[0]).unwrap().widget().as_any()
-        .downcast_ref::<ScrollArea>().unwrap();
+    let scroll = tree.node(children[0]).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
     assert_eq!(scroll.supported_scroll_axis(), axis);
     assert!(tree.node(children[1]).unwrap().widget().as_any().is::<ListViewFooter<ListSource>>());
     let body = tree.children(children[0]);
@@ -64,13 +77,26 @@ fn list_topology(tree: &WidgetTree, host: NodeId, axis: ScrollAxis) -> NodeId {
 fn list_view_recipes_install_exact_closed_roles_with_default_and_explicit_placement() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
-    let (layout, ((), captured)) = mount(&mut tree, root, flex(Flex::column(), (
-        list_view(configured_list()),
-        list_view(configured_list()).with_horizontal_scrollbar(false).with_z_order(-1)
-            .with_flex(FlexParams::fixed(60.0)).capture()
-            .with_horizontal_scrollbar(true).with_z_order(7)
-            .with_flex(FlexParams::flexible(1.0)),
-    )).capture()).unwrap();
+    let (layout, ((), captured)) = mount(
+        &mut tree,
+        root,
+        flex(
+            Flex::column(),
+            (
+                list_view(configured_list()),
+                list_view(configured_list())
+                    .with_horizontal_scrollbar(false)
+                    .with_z_order(-1)
+                    .with_flex(FlexParams::fixed(60.0))
+                    .capture()
+                    .with_horizontal_scrollbar(true)
+                    .with_z_order(7)
+                    .with_flex(FlexParams::flexible(1.0)),
+            ),
+        )
+        .capture(),
+    )
+    .unwrap();
     let layout = tree.resolve_widget(&layout).unwrap();
     let hosts = tree.children(layout);
     assert_eq!(tree.node_count(), 10, "no extra runtime/layout nodes");
@@ -85,9 +111,17 @@ fn list_view_recipes_install_exact_closed_roles_with_default_and_explicit_placem
     assert_eq!(tree.node(hosts[1]).unwrap().z_order, 7);
 
     // The uncaptured builders use the same path and last-call rules too.
-    mount(&mut tree, root, list_view(configured_list()).with_horizontal_scrollbar(true)
-        .with_horizontal_scrollbar(false).with_z_order(9).with_z_order(2)
-        .with_flex(FlexParams::fixed(31.0))).unwrap();
+    mount(
+        &mut tree,
+        root,
+        list_view(configured_list())
+            .with_horizontal_scrollbar(true)
+            .with_horizontal_scrollbar(false)
+            .with_z_order(9)
+            .with_z_order(2)
+            .with_flex(FlexParams::fixed(31.0)),
+    )
+    .unwrap();
     let host = tree.children(root)[1];
     list_topology(&tree, host, ScrollAxis::Vertical);
     assert_eq!(tree.node(host).unwrap().z_order, 2);
@@ -98,10 +132,12 @@ fn list_view_recipes_install_exact_closed_roles_with_default_and_explicit_placem
 fn list_view_mounts_are_independent_and_reject_retired_original_host_before_live_body() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
-    let (left, right) = mount(&mut tree, root, flex(Flex::row(), build(|scope| {
-        Ok((scope.mount(list_view(configured_list()).capture())?,
-            scope.mount(list_view(configured_list()).capture())?))
-    }))).unwrap();
+    let (left, right) = mount(
+        &mut tree,
+        root,
+        flex(Flex::row(), build(|scope| Ok((scope.mount(list_view(configured_list()).capture())?, scope.mount(list_view(configured_list()).capture())?)))),
+    )
+    .unwrap();
     let left_node = tree.resolve_widget(left.handle()).unwrap();
     let body = left.body_node(&tree).unwrap();
     // This existing pre-layout replacement API retires the host even when the
@@ -127,24 +163,22 @@ fn list_view_recipe_does_not_finalize_config_or_mutate_on_phase_and_parent_refus
     struct Store(Rc<Cell<usize>>);
     impl ViewConfigStore for Store {
         fn load(&self, _: &ViewConfigKey) -> Option<serde_json::Value> {
-            self.0.set(self.0.get() + 1); None
+            self.0.set(self.0.get() + 1);
+            None
         }
         fn save(&self, _: &ViewConfigKey, _: &serde_json::Value) {}
         fn clear(&self, _: &ViewConfigKey) {}
     }
     let loads = Rc::new(Cell::new(0));
-    let configured = || configured_list().with_view_id("recipe-test")
-        .with_config_store(Box::new(Store(loads.clone())));
+    let configured = || configured_list().with_view_id("recipe-test").with_config_store(Box::new(Store(loads.clone())));
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let missing = NodeId(usize::MAX);
     {
         let _phase = PaintAuthorityGuard::enter();
-        assert!(matches!(mount(&mut tree, missing, list_view(configured()).capture()),
-            Err(MountError::WrongPhase)));
+        assert!(matches!(mount(&mut tree, missing, list_view(configured()).capture()), Err(MountError::WrongPhase)));
     }
-    assert!(matches!(mount(&mut tree, missing, list_view(configured()).capture()),
-        Err(MountError::ParentMissing { .. })));
+    assert!(matches!(mount(&mut tree, missing, list_view(configured()).capture()), Err(MountError::ParentMissing { .. })));
     assert_eq!(tree.node_count(), 1);
     let list = mount(&mut tree, root, list_view(configured()).capture()).unwrap();
     assert_eq!(loads.get(), 0, "recipe must not finalize configuration");
@@ -153,19 +187,19 @@ fn list_view_recipe_does_not_finalize_config_or_mutate_on_phase_and_parent_refus
 }
 
 struct External {
-    id: WidgetInternalId,
-    mounts: Rc<Cell<usize>>,
-    unmounts: Rc<Cell<usize>>,
-    drops: Rc<Cell<usize>>,
+    id:              WidgetInternalId,
+    mounts:          Rc<Cell<usize>>,
+    unmounts:        Rc<Cell<usize>>,
+    drops:           Rc<Cell<usize>>,
     refused_adapter: Option<Label>,
 }
 impl External {
     fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            mounts: Rc::default(),
-            unmounts: Rc::default(),
-            drops: Rc::default(),
+            id:              WidgetInternalId::new(),
+            mounts:          Rc::default(),
+            unmounts:        Rc::default(),
+            drops:           Rc::default(),
             refused_adapter: None,
         }
     }
@@ -177,9 +211,7 @@ impl Drop for External {
 }
 impl WidgetDowncast for External {
     fn as_any(&self) -> &dyn Any {
-        self.refused_adapter
-            .as_ref()
-            .map_or(self, |label| label as &dyn Any)
+        self.refused_adapter.as_ref().map_or(self, |label| label as &dyn Any)
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
@@ -201,22 +233,11 @@ impl Widget for External {
     fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
 }
 
-type ComponentOutput = (
-    WidgetHandle<Flex>,
-    (WidgetHandle<Label>, WidgetHandle<External>),
-);
+type ComponentOutput = (WidgetHandle<Flex>, (WidgetHandle<Label>, WidgetHandle<External>));
 fn component(caption: &str, external: External) -> impl Mount<Output = ComponentOutput> {
-    flex(
-        Flex::column().with_spacing(7.0),
-        (
-            widget(Label::new(caption))
-                .capture()
-                .with_flex(FlexParams::fixed(23.0)),
-            widget(external).capture(),
-        ),
-    )
-    .capture()
-    .with_flex(FlexParams::flexible(1.0))
+    flex(Flex::column().with_spacing(7.0), (widget(Label::new(caption)).capture().with_flex(FlexParams::fixed(23.0)), widget(external).capture()))
+        .capture()
+        .with_flex(FlexParams::flexible(1.0))
 }
 
 #[test]
@@ -238,8 +259,7 @@ fn consumed_nested_outputs_preserve_values_order_and_exact_tree_membership() {
     .capture();
     assert_eq!(mounts.get(), 0, "preparation has no mounted effects");
     assert!(tree.children(parent).is_empty());
-    let (outer, ((), (inner, (status, external)), (), ())) =
-        mount(&mut tree, parent, recipe).unwrap();
+    let (outer, ((), (inner, (status, external)), (), ())) = mount(&mut tree, parent, recipe).unwrap();
     assert_eq!(mounts.get(), 1);
     let outer = tree.resolve_widget(&outer).unwrap();
     let inner = tree.resolve_widget(&inner).unwrap();
@@ -247,35 +267,14 @@ fn consumed_nested_outputs_preserve_values_order_and_exact_tree_membership() {
     assert_eq!(children.len(), 4);
     assert_eq!(children[1], inner);
     assert_eq!(tree.children(parent), [outer]);
-    assert_eq!(
-        tree.children(inner),
-        [
-            tree.resolve_widget(&status).unwrap(),
-            tree.resolve_widget(&external).unwrap()
-        ]
-    );
+    assert_eq!(tree.children(inner), [tree.resolve_widget(&status).unwrap(), tree.resolve_widget(&external).unwrap()]);
     assert_eq!(tree.children(children[3]), []);
-    assert_eq!(
-        tree.node(children[0]).unwrap().flex,
-        FlexParams::fixed(19.0)
-    );
+    assert_eq!(tree.node(children[0]).unwrap().flex, FlexParams::fixed(19.0));
     assert_eq!(tree.node(inner).unwrap().flex, FlexParams::flexible(1.0));
-    assert_eq!(
-        tree.read_widget(&external, Widget::id).unwrap(),
-        id,
-        "the supplied object is installed once"
-    );
-    assert_eq!(
-        tree.read_widget(&status, |label| label.text.clone())
-            .unwrap(),
-        "status"
-    );
+    assert_eq!(tree.read_widget(&external, Widget::id).unwrap(), id, "the supplied object is installed once");
+    assert_eq!(tree.read_widget(&status, |label| label.text.clone()).unwrap(), "status");
     drop((status, external));
-    assert_eq!(
-        tree.children(inner).len(),
-        2,
-        "output metadata owns no mounted Widget"
-    );
+    assert_eq!(tree.children(inner).len(), 2, "output metadata owns no mounted Widget");
 }
 
 #[test]
@@ -310,42 +309,22 @@ fn independent_instances_removal_and_same_slot_reuse_never_rebind_handles() {
     let left_node = tree.resolve_widget(&left).unwrap();
     let old_node = tree.resolve_widget(&old).unwrap();
     tree.remove_node(left_node);
-    assert_eq!(
-        tree.resolve_widget(&old),
-        Err(WidgetAccessError::RetiredMount)
-    );
-    assert_eq!(
-        tree.resolve_widget(&left),
-        Err(WidgetAccessError::RetiredMount)
-    );
+    assert_eq!(tree.resolve_widget(&old), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&left), Err(WidgetAccessError::RetiredMount));
     // Reoccupy the actual removed slots through the ordinary allocator.
     let mut successors = Vec::new();
     for _ in 0..3 {
-        successors
-            .push(mount(&mut tree, parent, widget(Label::new("successor")).capture()).unwrap());
+        successors.push(mount(&mut tree, parent, widget(Label::new("successor")).capture()).unwrap());
     }
-    assert!(
-        successors
-            .iter()
-            .any(|handle| tree.resolve_widget(handle) == Ok(old_node))
-    );
-    assert_eq!(
-        tree.resolve_widget(&old),
-        Err(WidgetAccessError::RetiredMount)
-    );
+    assert!(successors.iter().any(|handle| tree.resolve_widget(handle) == Ok(old_node)));
+    assert_eq!(tree.resolve_widget(&old), Err(WidgetAccessError::RetiredMount));
     tree.update_widget(&peer, |label, effects| {
         label.set_text("right updated");
         effects.invalidate_layout();
     })
     .unwrap();
-    assert_eq!(
-        tree.read_widget(&peer, |label| label.text.clone()).unwrap(),
-        "right updated"
-    );
-    assert_eq!(
-        tree.parent(tree.resolve_widget(&peer).unwrap()),
-        Some(tree.resolve_widget(&right).unwrap())
-    );
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "right updated");
+    assert_eq!(tree.parent(tree.resolve_widget(&peer).unwrap()), Some(tree.resolve_widget(&right).unwrap()));
 }
 
 #[test]
@@ -369,10 +348,7 @@ fn phase_then_parent_refusal_precedes_every_mount_hook_and_tree_change() {
         };
         assert_eq!(result, Err(MountError::WrongPhase));
     }
-    assert_eq!(
-        mount(&mut tree, missing, widget(external())),
-        Err(MountError::ParentMissing { parent: missing })
-    );
+    assert_eq!(mount(&mut tree, missing, widget(external())), Err(MountError::ParentMissing { parent: missing }));
     assert_eq!(calls.get(), 0);
     assert!(tree.children(root).is_empty());
 }
@@ -383,61 +359,22 @@ fn failed_nested_capture_retires_only_candidate_once_and_keeps_existing_sibling(
     let root = tree.create_root(Box::new(Flex::row()), None, 0);
     let sibling = mount(&mut tree, root, widget(Label::new("existing")).capture()).unwrap();
     let valid = External::new();
-    let valid_lifetime = (
-        valid.mounts.clone(),
-        valid.unmounts.clone(),
-        valid.drops.clone(),
-    );
+    let valid_lifetime = (valid.mounts.clone(), valid.unmounts.clone(), valid.drops.clone());
     let mut invalid = External::new();
     invalid.refused_adapter = Some(Label::new("refused"));
-    let invalid_lifetime = (
-        invalid.mounts.clone(),
-        invalid.unmounts.clone(),
-        invalid.drops.clone(),
-    );
-    let result = mount(
-        &mut tree,
-        root,
-        flex(
-            Flex::column(),
-            (
-                widget(valid).capture(),
-                flex(Flex::row(), (widget(invalid).capture(),)).capture(),
-            ),
-        )
-        .capture(),
-    );
-    assert!(matches!(
-        result,
-        Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))
-    ));
+    let invalid_lifetime = (invalid.mounts.clone(), invalid.unmounts.clone(), invalid.drops.clone());
+    let result = mount(&mut tree, root, flex(Flex::column(), (widget(valid).capture(), flex(Flex::row(), (widget(invalid).capture(),)).capture())).capture());
+    assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
     for (mounted, unmounted, dropped) in [valid_lifetime, invalid_lifetime] {
         assert_eq!((mounted.get(), unmounted.get(), dropped.get()), (1, 1, 1));
     }
-    assert_eq!(
-        tree.children(root),
-        [tree.resolve_widget(&sibling).unwrap()]
-    );
-    assert_eq!(
-        tree.read_widget(&sibling, |label| label.text.clone())
-            .unwrap(),
-        "existing"
-    );
-    assert_eq!(
-        tree.drain_pending_removals().len(),
-        4,
-        "two Flex and two leaves, each retired once"
-    );
+    assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
+    assert_eq!(tree.read_widget(&sibling, |label| label.text.clone()).unwrap(), "existing");
+    assert_eq!(tree.drain_pending_removals().len(), 4, "two Flex and two leaves, each retired once");
     let mut bad = External::new();
     bad.refused_adapter = Some(Label::new("leaf refusal"));
-    assert!(matches!(
-        mount(&mut tree, root, widget(bad).capture()),
-        Err(MountError::Access(_))
-    ));
-    assert_eq!(
-        tree.children(root),
-        [tree.resolve_widget(&sibling).unwrap()]
-    );
+    assert!(matches!(mount(&mut tree, root, widget(bad).capture()), Err(MountError::Access(_))));
+    assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
     assert_eq!(tree.drain_pending_removals().len(), 1);
 }
 
@@ -445,13 +382,9 @@ fn failed_nested_capture_retires_only_candidate_once_and_keeps_existing_sibling(
 fn scoped_named_outputs_borrow_inputs_run_once_and_install_no_extra_root() {
     struct Outputs {
         captions: Vec<WidgetHandle<Label>>,
-        custom: WidgetHandle<External>,
+        custom:   WidgetHandle<External>,
     }
-    fn component<'a>(
-        names: &'a [String],
-        calls: &'a Cell<usize>,
-        custom: External,
-    ) -> impl Mount<Output = Outputs> + 'a {
+    fn component<'a>(names: &'a [String], calls: &'a Cell<usize>, custom: External) -> impl Mount<Output = Outputs> + 'a {
         flex(
             Flex::column(),
             build(move |scope| {
@@ -462,13 +395,7 @@ fn scoped_named_outputs_borrow_inputs_run_once_and_install_no_extra_root() {
                     build(|row| {
                         let mut handles = Vec::new();
                         for (i, name) in names.iter().enumerate() {
-                            handles.push(
-                                row.mount(
-                                    widget(Label::new(name.as_str()))
-                                        .with_z_order(i as i16)
-                                        .capture(),
-                                )?,
-                            );
+                            handles.push(row.mount(widget(Label::new(name.as_str())).with_z_order(i as i16).capture())?);
                         }
                         if names.len() == 2 {
                             row.mount(widget(Button::with_text("conditional")))?;
@@ -476,10 +403,7 @@ fn scoped_named_outputs_borrow_inputs_run_once_and_install_no_extra_root() {
                         Ok(handles)
                     }),
                 ))?;
-                let (custom, ()) = scope.mount(flex(
-                    Flex::row(),
-                    (widget(custom).capture(), widget(Label::new("tuple peer"))),
-                ))?;
+                let (custom, ()) = scope.mount(flex(Flex::row(), (widget(custom).capture(), widget(Label::new("tuple peer")))))?;
                 Ok(Outputs { captions, custom })
             }),
         )
@@ -505,30 +429,13 @@ fn scoped_named_outputs_borrow_inputs_run_once_and_install_no_extra_root() {
     assert_eq!(children.len(), 3);
     let row = tree.children(children[1]);
     assert_eq!(row.len(), 3);
-    assert_eq!(
-        row[..2],
-        output
-            .captions
-            .iter()
-            .map(|h| tree.resolve_widget(h).unwrap())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(row[..2], output.captions.iter().map(|h| tree.resolve_widget(h).unwrap()).collect::<Vec<_>>());
     assert_eq!(tree.children(children[2]).len(), 2);
-    assert_eq!(
-        tree.read_widget(&output.custom, Widget::id).unwrap(),
-        custom_id
-    );
-    assert_eq!(
-        tree.read_widget(&output.captions[1], |w| w.text.clone())
-            .unwrap(),
-        "two"
-    );
+    assert_eq!(tree.read_widget(&output.custom, Widget::id).unwrap(), custom_id);
+    assert_eq!(tree.read_widget(&output.captions[1], |w| w.text.clone()).unwrap(), "two");
     let mut count = 0;
     tree.for_each_node_in_stable_order(|_| count += 1);
-    assert_eq!(
-        count, 10,
-        "root, actual column and its eight declared descendants; no build nodes"
-    );
+    assert_eq!(count, 10, "root, actual column and its eight declared descendants; no build nodes");
 }
 
 #[test]
@@ -546,18 +453,13 @@ fn recipe_z_order_last_value_and_capture_order_preserve_insertion_and_flex() {
                     .capture()
                     .with_z_order(9)
                     .with_flex(FlexParams::fixed(21.0)),
-                widget(Label::new("static"))
-                    .with_z_order(4)
-                    .with_z_order(-7),
+                widget(Label::new("static")).with_z_order(4).with_z_order(-7),
                 flex(Flex::column(), ())
                     .with_z_order(2)
                     .capture()
                     .with_flex(FlexParams::fixed(22.0))
                     .with_z_order(-3),
-                flex(Flex::column(), ())
-                    .with_z_order(5)
-                    .with_z_order(12)
-                    .with_flex(FlexParams::fixed(23.0)),
+                flex(Flex::column(), ()).with_z_order(5).with_z_order(12).with_flex(FlexParams::fixed(23.0)),
             ),
         ),
     )
@@ -566,35 +468,13 @@ fn recipe_z_order_last_value_and_capture_order_preserve_insertion_and_flex() {
     let children = tree.children(parent);
     assert_eq!(children[0], tree.resolve_widget(&a).unwrap());
     assert_eq!(children[2], tree.resolve_widget(&b).unwrap());
-    assert_eq!(
-        children
-            .iter()
-            .map(|&n| tree.node(n).unwrap().z_order)
-            .collect::<Vec<_>>(),
-        [9, -7, -3, 12]
-    );
+    assert_eq!(children.iter().map(|&n| tree.node(n).unwrap().z_order).collect::<Vec<_>>(), [9, -7, -3, 12]);
     assert_eq!(tree.node(parent).unwrap().z_order, 0);
     for (index, width) in [(0, 21.0), (2, 22.0), (3, 23.0)] {
-        assert_eq!(
-            tree.node(children[index]).unwrap().flex,
-            FlexParams::fixed(width)
-        );
+        assert_eq!(tree.node(children[index]).unwrap().flex, FlexParams::fixed(width));
     }
-    let before_capture = mount(
-        &mut tree,
-        root,
-        widget(Label::new("last"))
-            .with_z_order(8)
-            .with_flex(FlexParams::fixed(24.0))
-            .capture(),
-    )
-    .unwrap();
-    assert_eq!(
-        tree.node(tree.resolve_widget(&before_capture).unwrap())
-            .unwrap()
-            .z_order,
-        8
-    );
+    let before_capture = mount(&mut tree, root, widget(Label::new("last")).with_z_order(8).with_flex(FlexParams::fixed(24.0)).capture()).unwrap();
+    assert_eq!(tree.node(tree.resolve_widget(&before_capture).unwrap()).unwrap().z_order, 8);
 }
 
 #[test]
@@ -626,10 +506,7 @@ fn scoped_propagated_child_error_removes_enclosing_candidates_and_prior_children
             }),
         ),
     );
-    assert!(matches!(
-        result,
-        Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))
-    ));
+    assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
     assert_eq!(tree.children(root), [tree.resolve_widget(&peer).unwrap()]);
     assert_eq!(tree.drain_pending_removals().len(), 5);
     for (unmounts, drops) in [valid_life, bad_life] {
@@ -650,24 +527,15 @@ fn scoped_handled_capture_error_allows_next_mount_without_duplicate_cleanup() {
         flex(
             Flex::column(),
             build(|scope| {
-                assert!(matches!(
-                    scope.mount(widget(bad).capture()),
-                    Err(MountError::Access(_))
-                ));
+                assert!(matches!(scope.mount(widget(bad).capture()), Err(MountError::Access(_))));
                 scope.mount(widget(Label::new("following child")).capture())
             }),
         ),
     )
     .unwrap();
     let parent = tree.children(root)[0];
-    assert_eq!(
-        tree.children(parent),
-        [tree.resolve_widget(&output).unwrap()]
-    );
+    assert_eq!(tree.children(parent), [tree.resolve_widget(&output).unwrap()]);
     assert_eq!(tree.drain_pending_removals().len(), 1);
-    assert_eq!(
-        tree.read_widget(&output, |w| w.text.clone()).unwrap(),
-        "following child"
-    );
+    assert_eq!(tree.read_widget(&output, |w| w.text.clone()).unwrap(), "following child");
     assert_eq!((lifetime.0.get(), lifetime.1.get()), (1, 1));
 }

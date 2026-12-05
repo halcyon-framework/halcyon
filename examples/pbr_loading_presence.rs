@@ -3,34 +3,41 @@
 //! requests the real full PBR admission, so the unknown waiting stage can be
 //! inspected for any duration without a fake loading timer.
 //! cargo run --release --example pbr_loading_presence
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
-use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::Color;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::{Flex, Label};
-use halcyon::three_d::*;
-use halcyon::widgets::slider::Slider;
-use sha2::Digest;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, SyncSender},
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        event::{FusedInputEvent, KeyCode},
+        layout::{Constraints, EdgeInsets, FlexParams, LayoutResult},
+        math::{RectF, Size},
+        paint::Color,
+        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget_tree::NodeId,
+    },
+    prelude::{Flex, Label},
+    three_d::*,
+    widgets::slider::Slider,
 };
-use std::{cell::Cell, rc::Rc};
+use sha2::Digest;
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+};
 
 /// Example-local inherited clipping, using the ordinary Widget contract. It
 /// paints no background or Image: the one viewport output is clipped once.
 struct RoundedViewportFrame {
-    id: halcyon::utils::id::WidgetInternalId,
+    id:   halcyon::utils::id::WidgetInternalId,
     size: Size,
 }
 impl RoundedViewportFrame {
     fn new() -> Self {
         Self {
-            id: halcyon::utils::id::WidgetInternalId::new(),
+            id:   halcyon::utils::id::WidgetInternalId::new(),
             size: Size::zero(),
         }
     }
@@ -47,23 +54,10 @@ impl Widget for RoundedViewportFrame {
     fn id(&self) -> halcyon::utils::id::WidgetInternalId {
         self.id
     }
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let size = Size::new(
-            if constraints.max_width.is_finite() {
-                constraints.max_width
-            } else {
-                constraints.min_width
-            },
-            if constraints.max_height.is_finite() {
-                constraints.max_height
-            } else {
-                constraints.min_height
-            },
+            if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width },
+            if constraints.max_height.is_finite() { constraints.max_height } else { constraints.min_height },
         );
         for &child in children {
             cx.layout_child(child, Constraints::tight(size));
@@ -85,19 +79,13 @@ impl Widget for RoundedViewportFrame {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
-    App::new(AppConfig::new("Halcyon Spectral Presence").with_size(900.0, 650.0))
-        .run(PresenceScreen::new());
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
+    App::new(AppConfig::new("Halcyon Spectral Presence").with_size(900.0, 650.0)).run(PresenceScreen::new());
 }
 
 fn view() -> ViewDescriptor3 {
     ViewDescriptor3::new(
-        RigidPose3::new(
-            WorldPoint3::try_new(0.0, 0.0, 6.8).expect("fixed camera"),
-            Orientation3::identity(),
-        ),
+        RigidPose3::new(WorldPoint3::try_new(0.0, 0.0, 6.8).expect("fixed camera"), Orientation3::identity()),
         PerspectiveProjection::try_finite(40.0_f32.to_radians(), 0.1, 30.0)
             .expect("fixed perspective")
             .into(),
@@ -105,40 +93,28 @@ fn view() -> ViewDescriptor3 {
 }
 
 struct CpuFixture {
-    proxy: LoadingPresenceProxyPrepared3D,
-    geometry: Option<PbrGeometryCpuPrepared3D>,
+    proxy:     LoadingPresenceProxyPrepared3D,
+    geometry:  Option<PbrGeometryCpuPrepared3D>,
     placement: ModelPlacement3,
-    identity: u64,
-    base: [f32; 4],
+    identity:  u64,
+    base:      [f32; 4],
 }
 
 fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String> {
     let started = std::time::Instant::now();
     let id = PbrOriginalIdentity3D {
-        source: 381_100 + variant as u64,
-        revision: 1,
-        node: 0,
-        mesh: 0,
+        source:    381_100 + variant as u64,
+        revision:  1,
+        node:      0,
+        mesh:      0,
         primitive: 0,
     };
     // Two independently authored closed annular solids. The through-holes,
     // uneven lobes and recessed stations belong to the original geometry.
     let (radius, hole, half_depth) = if variant == 0 {
-        (
-            [
-                1.35, 1.50, 1.24, 0.98, 0.95, 1.27, 1.36, 1.30, 1.00, 1.10, 1.42, 1.52,
-            ],
-            [0.10, 0.08],
-            0.23,
-        )
+        ([1.35, 1.50, 1.24, 0.98, 0.95, 1.27, 1.36, 1.30, 1.00, 1.10, 1.42, 1.52], [0.10, 0.08], 0.23)
     } else {
-        (
-            [
-                1.36, 1.20, 1.06, 1.43, 1.49, 1.09, 1.09, 1.38, 1.40, 0.90, 1.08, 1.24,
-            ],
-            [-0.14, 0.03],
-            0.31,
-        )
+        ([1.36, 1.20, 1.06, 1.43, 1.49, 1.09, 1.09, 1.38, 1.40, 0.90, 1.08, 1.24], [-0.14, 0.03], 0.31)
     };
     let (outer, inner): (Vec<[f32; 2]>, Vec<[f32; 2]>) = radius
         .into_iter()
@@ -193,7 +169,7 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
                     certificate_revision: 1,
                     frame: PbrFrameCertificate3D::NormalOnly {
                         separator: original_normal.as_dvec3().to_array(),
-                        lower: [0.5; 3],
+                        lower:     [0.5; 3],
                     },
                 });
             }
@@ -203,25 +179,11 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
     let yaw = -32.0_f32.to_radians() * 0.5;
     let rotation = Orientation3::try_from_xyzw(pitch.sin(), 0.0, 0.0, pitch.cos())
         .map_err(|e| e.to_string())?
-        .compose_local(
-            Orientation3::try_from_xyzw(0.0, yaw.sin(), 0.0, yaw.cos())
-                .map_err(|e| e.to_string())?,
-        )
+        .compose_local(Orientation3::try_from_xyzw(0.0, yaw.sin(), 0.0, yaw.cos()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let placement =
-        ModelPlacement3::try_new(WorldPoint3::origin(), rotation, PositiveScale3::one())
-            .map_err(|e| e.to_string())?;
-    let identity = ModelPlacement3::try_new(
-        WorldPoint3::origin(),
-        Orientation3::identity(),
-        PositiveScale3::one(),
-    )
-    .map_err(|e| e.to_string())?;
-    let base: [f32; 4] = if variant == 0 {
-        [0.88, 0.27, 0.055, 1.0]
-    } else {
-        [0.045, 0.34, 0.88, 1.0]
-    };
+    let placement = ModelPlacement3::try_new(WorldPoint3::origin(), rotation, PositiveScale3::one()).map_err(|e| e.to_string())?;
+    let identity = ModelPlacement3::try_new(WorldPoint3::origin(), Orientation3::identity(), PositiveScale3::one()).map_err(|e| e.to_string())?;
+    let base: [f32; 4] = if variant == 0 { [0.88, 0.27, 0.055, 1.0] } else { [0.045, 0.34, 0.88, 1.0] };
     // Canonical bytes of this owned fixture recipe. The actual proxy is the
     // identity triangle derivative of the SAME original array, never its AABB.
     let mut root = sha2::Sha256::new();
@@ -243,10 +205,7 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
             lo[c] = lo[c].min(vertex.position[c]);
             hi[c] = hi[c].max(vertex.position[c]);
         }
-        positions.push(
-            LocalPoint3::try_new(vertex.position[0], vertex.position[1], vertex.position[2])
-                .map_err(|e| e.to_string())?,
-        );
+        positions.push(LocalPoint3::try_new(vertex.position[0], vertex.position[1], vertex.position[2]).map_err(|e| e.to_string())?);
     }
     for c in base.into_iter().chain([pitch, yaw]) {
         root.update(c.to_bits().to_le_bytes());
@@ -254,29 +213,18 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
     let root: [u8; 32] = root.finalize().into();
     let hash: [u8; 32] = hash.finalize().into();
     let proxy = LoadingPresenceProxyPrepared3D::prepare(
-        Arc::new(
-            GeometrySourceDescriptor::try_new(
-                positions,
-                None,
-                None,
-                None,
-                GeometryIndices::Unindexed,
-            )
-            .map_err(|e| e.to_string())?,
-        ),
+        Arc::new(GeometrySourceDescriptor::try_new(positions, None, None, None, GeometryIndices::Unindexed).map_err(|e| e.to_string())?),
         LoadingPresenceSource3D {
-            original_binding: root,
-            source_revision: std::num::NonZeroU64::new(1).expect("fixed revision"),
-            source_generation: std::num::NonZeroU64::new(1).expect("fixed generation"),
-            original_root: format!("HAL381 owned source {}", id.source).into(),
-            original_resource: "original immutable annular solid triangles".into(),
-            proxy_hash_algorithm: "SHA256 LE f32 position bits, unindexed triangle order".into(),
-            proxy_byte_hash: Arc::from(hash),
-            qualification_receipt:
-                "HAL-owned exact original triangle derivative; not manufacturer/HAC provenance"
-                    .into(),
-            model_frame_origin: WorldPoint3::origin(),
-            source_to_proxy: identity,
+            original_binding:      root,
+            source_revision:       std::num::NonZeroU64::new(1).expect("fixed revision"),
+            source_generation:     std::num::NonZeroU64::new(1).expect("fixed generation"),
+            original_root:         format!("HAL381 owned source {}", id.source).into(),
+            original_resource:     "original immutable annular solid triangles".into(),
+            proxy_hash_algorithm:  "SHA256 LE f32 position bits, unindexed triangle order".into(),
+            proxy_byte_hash:       Arc::from(hash),
+            qualification_receipt: "HAL-owned exact original triangle derivative; not manufacturer/HAC provenance".into(),
+            model_frame_origin:    WorldPoint3::origin(),
+            source_to_proxy:       identity,
         },
         placement,
         (lo, hi),
@@ -288,19 +236,19 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
     let proxy_cpu_bytes = proxy.retained_cpu_bytes();
     let geometry = PbrGeometryCpuPrepared3D::prepare(
         PbrGeometryDescriptor3D {
-            original: PbrOriginalGeometry3D {
-                identity: id,
-                vertices: original.into(),
-                indices: GeometryIndices::Unindexed,
-                signed_tangents: Arc::from([]),
+            original:                   PbrOriginalGeometry3D {
+                identity:           id,
+                vertices:           original.into(),
+                indices:            GeometryIndices::Unindexed,
+                signed_tangents:    Arc::from([]),
                 tangent_provenance: PbrTangentProvenance3D::Authored,
             },
-            render: render.into(),
-            render_indices: GeometryIndices::Unindexed,
-            render_vertex_sources: mapping,
-            triangles: certificates.into(),
-            mapped: false,
-            maximum_certificate_bytes: 65_536,
+            render:                     render.into(),
+            render_indices:             GeometryIndices::Unindexed,
+            render_vertex_sources:      mapping,
+            triangles:                  certificates.into(),
+            mapped:                     false,
+            maximum_certificate_bytes:  65_536,
             maximum_verification_items: 10_000,
         },
         1 << 20,
@@ -318,19 +266,12 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
     })
 }
 
-fn full_source(
-    context: &Context3D,
-    geometry: PbrGeometry3D,
-    input: &CpuFixture,
-    samples: SampleCount3D,
-) -> Result<PbrScene3D, String> {
+fn full_source(context: &Context3D, geometry: PbrGeometry3D, input: &CpuFixture, samples: SampleCount3D) -> Result<PbrScene3D, String> {
     let mut material = PbrMaterialDescriptor3D::new(input.identity, 1, PbrSamplingFamily3D::V1);
     material.base_rgba = input.base;
     material.metallic = 0.15;
     material.roughness = 0.65;
-    let material = context
-        .admit_pbr_material(material, None)
-        .map_err(|e| e.to_string())?;
+    let material = context.admit_pbr_material(material, None).map_err(|e| e.to_string())?;
     let snapshot = context
         .admit_pbr_snapshot(
             StructuralRevision::new(1),
@@ -348,21 +289,21 @@ fn full_source(
     let inv = 14.0_f64.sqrt().recip();
     let direct = PbrDirectSource3D::capture(
         PbrDirectDescriptor3D {
-            identity: input.identity,
-            revision: 1,
+            identity:              input.identity,
+            revision:              1,
             meters_per_scene_unit: 1.0,
-            directional: Some(PbrDirectionalLight3D {
+            directional:           Some(PbrDirectionalLight3D {
                 surface_to_source: [-1.0, 2.0, 3.0].map(|v| v * inv),
-                irradiance: [3.0, 2.8, 2.5],
-                shadow_far_m: 24.0,
+                irradiance:        [3.0, 2.8, 2.5],
+                shadow_far_m:      24.0,
             }),
-            points: Arc::from([PbrPointLight3D {
-                position: WorldPoint3::try_new(3.0, 1.0, 4.0).expect("fixed light"),
+            points:                Arc::from([PbrPointLight3D {
+                position:  WorldPoint3::try_new(3.0, 1.0, 4.0).expect("fixed light"),
                 intensity: [6.0, 8.0, 10.0],
-                radius_m: 0.5,
-                range_m: 24.0,
+                radius_m:  0.5,
+                range_m:   24.0,
             }]),
-            spots: Arc::from([]),
+            spots:                 Arc::from([]),
         },
         &snapshot,
         &model,
@@ -374,8 +315,8 @@ fn full_source(
             snapshot,
             model,
             hdr: PbrHdrSource3D {
-                identity: input.identity,
-                revision: 1,
+                identity:    input.identity,
+                revision:    1,
                 exposure_ev: 0.0,
                 maximum_rgb: [256.0; 3],
             },
@@ -387,46 +328,38 @@ fn full_source(
 }
 
 enum Work {
-    Geometry(
-        usize,
-        PbrGeometryCpuSuccessorJob3D,
-        LoadingPresenceRequest3D,
-    ),
+    Geometry(usize, PbrGeometryCpuSuccessorJob3D, LoadingPresenceRequest3D),
 }
 enum Ready {
     Initial(Result<[CpuFixture; 2], String>),
-    Geometry(
-        usize,
-        Result<PbrGeometryCpuResult3D, String>,
-        LoadingPresenceRequest3D,
-    ),
+    Geometry(usize, Result<PbrGeometryCpuResult3D, String>, LoadingPresenceRequest3D),
 }
 
 pub(crate) struct PresenceScreen {
-    placeholder: Label,
-    built: bool,
-    context: Option<Arc<Context3D>>,
-    input: Option<[CpuFixture; 2]>,
-    proxies: Option<[LoadingPresenceProxy3D; 2]>,
-    scenes: [Option<PbrScene3D>; 2],
-    pending: [Option<PbrGeometryCpuPending3D>; 2],
-    work: Option<SyncSender<Work>>,
-    ready: Option<Receiver<Ready>>,
-    stop: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
+    placeholder:         Label,
+    built:               bool,
+    context:             Option<Arc<Context3D>>,
+    input:               Option<[CpuFixture; 2]>,
+    proxies:             Option<[LoadingPresenceProxy3D; 2]>,
+    scenes:              [Option<PbrScene3D>; 2],
+    pending:             [Option<PbrGeometryCpuPending3D>; 2],
+    work:                Option<SyncSender<Work>>,
+    ready:               Option<Receiver<Ready>>,
+    stop:                Arc<AtomicBool>,
+    worker:              Option<std::thread::JoinHandle<()>>,
     pub(crate) viewport: Option<NodeId>,
-    status: Option<NodeId>,
-    transition_legend: Option<NodeId>,
-    transition_choice: Rc<Cell<LoadingPresenceTransitionDuration3D>>,
-    shown_transition: (LoadingPresenceTransitionDuration3D, bool),
-    selected: usize,
-    pub(crate) desired: usize,
+    status:              Option<NodeId>,
+    transition_legend:   Option<NodeId>,
+    transition_choice:   Rc<Cell<LoadingPresenceTransitionDuration3D>>,
+    shown_transition:    (LoadingPresenceTransitionDuration3D, bool),
+    selected:            usize,
+    pub(crate) desired:  usize,
     pub(crate) complete: bool,
-    cpu_active: bool,
-    message: String,
-    shown_message: String,
-    reported: Option<(usize, bool)>,
-    samples: SampleCount3D,
+    cpu_active:          bool,
+    message:             String,
+    shown_message:       String,
+    reported:            Option<(usize, bool)>,
+    samples:             SampleCount3D,
 }
 impl PresenceScreen {
     fn new() -> Self {
@@ -461,21 +394,9 @@ impl PresenceScreen {
         }
     }
 
-    fn transition_caption(
-        &self,
-        duration: LoadingPresenceTransitionDuration3D,
-        next: bool,
-    ) -> String {
-        let suffix = if next {
-            " · applies to next selection"
-        } else {
-            ""
-        };
-        format!(
-            "Ghost preview → Full PBR | duration {} ms{suffix} · N{} reverse-Z",
-            duration.as_millis(),
-            self.samples.value()
-        )
+    fn transition_caption(&self, duration: LoadingPresenceTransitionDuration3D, next: bool) -> String {
+        let suffix = if next { " · applies to next selection" } else { "" };
+        format!("Ghost preview → Full PBR | duration {} ms{suffix} · N{} reverse-Z", duration.as_millis(), self.samples.value())
     }
 
     fn begin_full(&mut self, viewport: &mut Viewport3D) -> Result<bool, String> {
@@ -485,26 +406,16 @@ impl PresenceScreen {
             .map_err(|e| e.to_string())?;
         if let Some(scene) = &self.scenes[self.selected] {
             viewport
-                .request_loading_presence_pbr(
-                    scene.clone(),
-                    &request,
-                    Viewport3DViewRevision::new(1),
-                    view(),
-                )
+                .request_loading_presence_pbr(scene.clone(), &request, Viewport3DViewRevision::new(1), view())
                 .map_err(|e| e.to_string())?;
             return Ok(true);
         }
         if self.cpu_active {
             return Ok(false);
         }
-        let prepared = input[self.selected]
-            .geometry
-            .take()
-            .ok_or("source geometry already consumed")?;
+        let prepared = input[self.selected].geometry.take().ok_or("source geometry already consumed")?;
         let context = self.context.as_ref().ok_or("Context retired")?;
-        let (job, pending) = context
-            .begin_pbr_geometry_cpu_admission(prepared, None)
-            .map_err(|e| e.to_string())?;
+        let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, None).map_err(|e| e.to_string())?;
         self.pending[self.selected] = Some(pending);
         if let Err(error) = self
             .work
@@ -516,9 +427,7 @@ impl PresenceScreen {
             return Err(error.to_string());
         }
         self.cpu_active = true;
-        self.message =
-            "Full source requested · materialization waits for its real registered PBR front"
-                .into();
+        self.message = "Full source requested · materialization waits for its real registered PBR front".into();
         Ok(true)
     }
 }
@@ -600,10 +509,7 @@ impl Screen for PresenceScreen {
         );
         cx.tree.add_child(
             root,
-            Box::new(
-                Label::new("1 / 2: choose source     Space: request full PBR     Esc: exit")
-                    .with_color(Color::from_hex(0xB2C1D3)),
-            ),
+            Box::new(Label::new("1 / 2: choose source     Space: request full PBR     Esc: exit").with_color(Color::from_hex(0xB2C1D3))),
             None,
             1,
         );
@@ -617,32 +523,22 @@ impl Screen for PresenceScreen {
             .on_value_changed(move |value| {
                 let millis = value as u32;
                 if value == millis as f32
-                    && let Ok(duration) =
-                        LoadingPresenceTransitionDuration3D::try_from_millis(millis)
+                    && let Ok(duration) = LoadingPresenceTransitionDuration3D::try_from_millis(millis)
                 {
                     choice.set(duration);
                 }
             });
         cx.tree.add_child(root, Box::new(slider), None, 2);
-        let frame = cx
-            .tree
-            .add_child(root, Box::new(RoundedViewportFrame::new()), None, 3);
+        let frame = cx.tree.add_child(root, Box::new(RoundedViewportFrame::new()), None, 3);
         cx.tree.set_flex(frame, FlexParams::flexible(1.0));
-        let viewport = cx.tree.add_child(
-            frame,
-            Box::new(Label::new(
-                "Preparing the actual original/proxy CPU geometry",
-            )),
-            None,
-            0,
-        );
+        let viewport = cx
+            .tree
+            .add_child(frame, Box::new(Label::new("Preparing the actual original/proxy CPU geometry")), None, 0);
         self.viewport = Some(viewport);
-        self.status = Some(cx.tree.add_child(
-            root,
-            Box::new(Label::new(&self.message).with_color(Color::from_hex(0xD6DFEA))),
-            None,
-            4,
-        ));
+        self.status = Some(
+            cx.tree
+                .add_child(root, Box::new(Label::new(&self.message).with_color(Color::from_hex(0xD6DFEA))), None, 4),
+        );
         self.transition_legend = Some(
             cx.tree.add_child(
                 root,
@@ -658,12 +554,7 @@ impl Screen for PresenceScreen {
         &mut self.placeholder
     }
     fn handle_input(&mut self, event: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
-        let FusedInputEvent::KeyDown {
-            key_code,
-            repeat: false,
-            ..
-        } = event
-        else {
+        let FusedInputEvent::KeyDown { key_code, repeat: false, .. } = event else {
             return false;
         };
         match key_code {
@@ -689,12 +580,8 @@ impl Screen for PresenceScreen {
                         let input = result?;
                         let context = self.context.as_ref().ok_or("native Context unavailable")?;
                         let proxies = [
-                            context
-                                .admit_loading_presence_proxy(&input[0].proxy)
-                                .map_err(|e| e.to_string())?,
-                            context
-                                .admit_loading_presence_proxy(&input[1].proxy)
-                                .map_err(|e| e.to_string())?,
+                            context.admit_loading_presence_proxy(&input[0].proxy).map_err(|e| e.to_string())?,
+                            context.admit_loading_presence_proxy(&input[1].proxy).map_err(|e| e.to_string())?,
                         ];
                         let viewport = Viewport3D::new_loading_presence(
                             context.clone(),
@@ -707,52 +594,28 @@ impl Screen for PresenceScreen {
                             },
                         )
                         .map_err(|e| e.to_string())?;
-                        tree.replace_widget_only(
-                            self.viewport.ok_or("viewport mount unavailable")?,
-                            Box::new(viewport),
-                        );
+                        tree.replace_widget_only(self.viewport.ok_or("viewport mount unavailable")?, Box::new(viewport));
                         new_occurrence = true;
                         self.selected = self.desired;
                         self.input = Some(input);
                         self.proxies = Some(proxies);
-                        tracing::info!(
-                            ui_us = admission.elapsed().as_micros(),
-                            "Two immutable proxy resources admitted; GPU target preparation is separate"
-                        );
-                        self.message =
-                            "Qualified spectral presence · Space requests the real full source"
-                                .into();
+                        tracing::info!(ui_us = admission.elapsed().as_micros(), "Two immutable proxy resources admitted; GPU target preparation is separate");
+                        self.message = "Qualified spectral presence · Space requests the real full source".into();
                     }
                     Ready::Geometry(i, result, request) => {
                         self.cpu_active = false;
-                        let pending = self.pending[i]
-                            .take()
-                            .ok_or("CPU result has no UI reservation")?;
+                        let pending = self.pending[i].take().ok_or("CPU result has no UI reservation")?;
                         let result = result?;
                         let context = self.context.as_ref().ok_or("Context retired")?;
-                        let geometry = context
-                            .finish_pbr_geometry_cpu_admission(pending, result, None)
-                            .map_err(|e| e.to_string())?;
-                        let scene = full_source(
-                            context,
-                            geometry,
-                            &self.input.as_ref().ok_or("CPU source retired")?[i],
-                            self.samples,
-                        )?;
+                        let geometry = context.finish_pbr_geometry_cpu_admission(pending, result, None).map_err(|e| e.to_string())?;
+                        let scene = full_source(context, geometry, &self.input.as_ref().ok_or("CPU source retired")?[i], self.samples)?;
                         self.scenes[i] = Some(scene.clone());
                         if self.selected == i && self.desired == i {
                             let viewport = tree
                                 .node_mut(self.viewport.ok_or("viewport retired")?)
-                                .and_then(|n| {
-                                    n.widget_mut().as_any_mut().downcast_mut::<Viewport3D>()
-                                })
+                                .and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Viewport3D>())
                                 .ok_or("viewport owner replaced")?;
-                            if let Err(error) = viewport.request_loading_presence_pbr(
-                                scene,
-                                &request,
-                                Viewport3DViewRevision::new(1),
-                                view(),
-                            ) {
+                            if let Err(error) = viewport.request_loading_presence_pbr(scene, &request, Viewport3DViewRevision::new(1), view()) {
                                 self.message = format!("Obsolete completion refused: {error}");
                             }
                         }
@@ -762,17 +625,13 @@ impl Screen for PresenceScreen {
             let Some(node) = self.viewport else {
                 return Ok(());
             };
-            let Some(viewport) = tree
-                .node_mut(node)
-                .and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Viewport3D>())
-            else {
+            let Some(viewport) = tree.node_mut(node).and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Viewport3D>()) else {
                 return Ok(());
             };
             if self.desired != self.selected {
                 new_occurrence |= viewport
                     .request_loading_presence(
-                        self.proxies.as_ref().ok_or("proxy source unavailable")?[self.desired]
-                            .clone(),
+                        self.proxies.as_ref().ok_or("proxy source unavailable")?[self.desired].clone(),
                         Viewport3DViewRevision::new(1),
                         view(),
                         self.samples,
@@ -784,14 +643,10 @@ impl Screen for PresenceScreen {
                 self.selected = self.desired;
                 self.complete = false;
                 self.reported = None;
-                self.message =
-                    "New original source · qualified spectral presence · Space requests full PBR"
-                        .into();
+                self.message = "New original source · qualified spectral presence · Space requests full PBR".into();
             }
             if new_occurrence {
-                viewport
-                    .set_loading_presence_transition_duration(duration)
-                    .map_err(|e| e.to_string())?;
+                viewport.set_loading_presence_transition_duration(duration).map_err(|e| e.to_string())?;
                 duration_for_next_selection = false;
             } else if duration != self.shown_transition.0 && !duration_for_next_selection {
                 duration_for_next_selection = if self.reported == Some((self.selected, false)) {
@@ -814,11 +669,11 @@ impl Screen for PresenceScreen {
                 if let Some(error) = viewport.pbr_failure(target.surface_id()) {
                     return Err(error.to_string());
                 }
-                if target.status().pbr_committed().is_some_and(|tuple| {
-                    self.scenes[self.selected]
-                        .as_ref()
-                        .is_some_and(|s| tuple.source().same_identity(s))
-                }) {
+                if target
+                    .status()
+                    .pbr_committed()
+                    .is_some_and(|tuple| self.scenes[self.selected].as_ref().is_some_and(|s| tuple.source().same_identity(s)))
+                {
                     let state = (self.selected, viewport.needs_update());
                     if self.reported != Some(state) {
                         tracing::info!(
@@ -830,8 +685,7 @@ impl Screen for PresenceScreen {
                         self.message = if state.1 {
                             "Registered full source · materializing".into()
                         } else {
-                            "Full PBR · settled · choose the other source to inspect another wait"
-                                .into()
+                            "Full PBR · settled · choose the other source to inspect another wait".into()
                         };
                     }
                 }
@@ -844,10 +698,7 @@ impl Screen for PresenceScreen {
         }
         if self.message != self.shown_message {
             if let (Some(tree), Some(status)) = (cx.tree.as_deref_mut(), self.status) {
-                if let Some(label) = tree
-                    .node_mut(status)
-                    .and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Label>())
-                {
+                if let Some(label) = tree.node_mut(status).and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Label>()) {
                     label.set_text(&self.message);
                 }
                 tree.mark_layout_dirty(status);
@@ -858,10 +709,7 @@ impl Screen for PresenceScreen {
         if self.shown_transition != transition
             && let (Some(tree), Some(id)) = (cx.tree.as_deref_mut(), self.transition_legend)
         {
-            if let Some(label) = tree
-                .node_mut(id)
-                .and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Label>())
-            {
+            if let Some(label) = tree.node_mut(id).and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Label>()) {
                 label.set_text(self.transition_caption(duration, duration_for_next_selection));
             }
             tree.mark_layout_dirty(id);

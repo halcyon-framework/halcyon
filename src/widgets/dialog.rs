@@ -4,48 +4,49 @@
 // bypassing standard child widget paint. Identical model to menu_surface.rs.
 // Opened via `cx.nav_open_modal()`, closed via button press or DismissPolicy.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use crate::core::event::{
-    Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEventKind,
+use crate::{
+    core::{
+        app::{Screen, ScreenContext, ScreenFrameContext},
+        event::{Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEventKind},
+        layout::{Constraints, LayoutResult},
+        math::{Point, RectF, Size},
+        overlay_root::DismissPolicy,
+        paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan},
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+        widget::{EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{NodeId, OverlayHitRegion},
+    },
+    model::dialog::DialogHandle,
+    utils::id::{TreeWidgetId, WidgetInternalId},
+    widgets::label::Label,
 };
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::overlay_root::DismissPolicy;
-use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{
-    EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, UpdateContext, Widget,
-    WidgetDowncast,
-};
-use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::model::dialog::DialogHandle;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::label::Label;
 
 // ============================================================================
 // Config types
 // ============================================================================
 
 pub struct DialogConfig {
-    pub title: String,
-    pub body: String,
-    pub buttons: Vec<DialogButton>,
-    pub dismiss_on_escape: bool,
+    pub title:                    String,
+    pub body:                     String,
+    pub buttons:                  Vec<DialogButton>,
+    pub dismiss_on_escape:        bool,
     pub dismiss_on_outside_click: bool,
 }
 
 pub struct DialogButton {
-    pub label: String,
-    pub key: String,
+    pub label:      String,
+    pub key:        String,
     pub is_default: bool,
-    pub is_cancel: bool,
+    pub is_cancel:  bool,
 }
 
 struct DialogBody {
-    text: String,
+    text:   String,
     update: Option<Box<dyn FnMut(f32) -> Option<String>>>,
 }
 
@@ -76,27 +77,22 @@ const BUTTON_PADDING_X: f32 = 12.0;
 // ============================================================================
 
 struct DialogWidget {
-    id: WidgetInternalId,
-    config: Rc<DialogConfig>,
-    body: Rc<RefCell<DialogBody>>,
-    pressed_index: Rc<Cell<Option<usize>>>,
-    panel_rect_shared: Rc<Cell<RectF>>,
-    hover_index: Cell<Option<usize>>,
-    active_press_index: Cell<Option<usize>>,
+    id:                   WidgetInternalId,
+    config:               Rc<DialogConfig>,
+    body:                 Rc<RefCell<DialogBody>>,
+    pressed_index:        Rc<Cell<Option<usize>>>,
+    panel_rect_shared:    Rc<Cell<RectF>>,
+    hover_index:          Cell<Option<usize>>,
+    active_press_index:   Cell<Option<usize>>,
     focused_button_index: Cell<Option<usize>>,
     // Geometry cached in layout, consumed in paint and handle_event
-    panel_rect: Cell<RectF>,
-    button_rects: RefCell<Vec<RectF>>,
-    body_lines: RefCell<Vec<String>>,
+    panel_rect:           Cell<RectF>,
+    button_rects:         RefCell<Vec<RectF>>,
+    body_lines:           RefCell<Vec<String>>,
 }
 
 impl DialogWidget {
-    fn new(
-        config: Rc<DialogConfig>,
-        body: Rc<RefCell<DialogBody>>,
-        pressed_index: Rc<Cell<Option<usize>>>,
-        panel_rect_shared: Rc<Cell<RectF>>,
-    ) -> Self {
+    fn new(config: Rc<DialogConfig>, body: Rc<RefCell<DialogBody>>, pressed_index: Rc<Cell<Option<usize>>>, panel_rect_shared: Rc<Cell<RectF>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
             config,
@@ -114,9 +110,10 @@ impl DialogWidget {
 
     fn button_at(&self, local_pos: (f32, f32)) -> Option<usize> {
         let (px, py) = local_pos;
-        self.button_rects.borrow().iter().position(|rect| {
-            px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height
-        })
+        self.button_rects
+            .borrow()
+            .iter()
+            .position(|rect| px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height)
     }
 
     fn default_focus_index(&self) -> Option<usize> {
@@ -124,12 +121,7 @@ impl DialogWidget {
             .buttons
             .iter()
             .position(|button| button.is_default)
-            .or_else(|| {
-                self.config
-                    .buttons
-                    .iter()
-                    .position(|button| button.is_cancel)
-            })
+            .or_else(|| self.config.buttons.iter().position(|button| button.is_cancel))
             .or_else(|| (!self.config.buttons.is_empty()).then_some(0))
     }
 
@@ -140,15 +132,8 @@ impl DialogWidget {
             return;
         }
 
-        let current = self
-            .focused_button_index
-            .get()
-            .unwrap_or_else(|| self.default_focus_index().unwrap_or(0));
-        let next = if reverse {
-            if current == 0 { count - 1 } else { current - 1 }
-        } else {
-            (current + 1) % count
-        };
+        let current = self.focused_button_index.get().unwrap_or_else(|| self.default_focus_index().unwrap_or(0));
+        let next = if reverse { if current == 0 { count - 1 } else { current - 1 } } else { (current + 1) % count };
         self.focused_button_index.set(Some(next));
     }
 
@@ -190,12 +175,7 @@ impl Widget for DialogWidget {
         self.body.borrow().update.is_some()
     }
 
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let screen_size = Size::new(constraints.max_width, constraints.max_height);
         let font_size = cx.theme.typography.font_size;
         let content_width = PANEL_WIDTH - PANEL_PADDING * 2.0;
@@ -247,12 +227,7 @@ impl Widget for DialogWidget {
         }
 
         // Panel height
-        let panel_height = PANEL_PADDING
-            + TITLE_BAND_HEIGHT
-            + body_height
-            + BUTTON_SPACING
-            + BUTTON_HEIGHT
-            + PANEL_PADDING;
+        let panel_height = PANEL_PADDING + TITLE_BAND_HEIGHT + body_height + BUTTON_SPACING + BUTTON_HEIGHT + PANEL_PADDING;
 
         // Center panel
         let panel_x = (screen_size.width - PANEL_WIDTH) / 2.0;
@@ -267,12 +242,7 @@ impl Widget for DialogWidget {
         let mut rects = Vec::new();
         for i in (0..button_widths.len()).rev() {
             btn_x -= button_widths[i];
-            rects.push(RectF::new(
-                btn_x,
-                button_row_y,
-                button_widths[i],
-                BUTTON_HEIGHT,
-            ));
+            rects.push(RectF::new(btn_x, button_row_y, button_widths[i], BUTTON_HEIGHT));
             btn_x -= BUTTON_GAP;
         }
         rects.reverse();
@@ -306,9 +276,9 @@ impl Widget for DialogWidget {
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
-                width: rect.width,
-                height: rect.height,
-                color: Color::from_srgb(0.0, 0.0, 0.0, 0.65),
+                width:    rect.width,
+                height:   rect.height,
+                color:    Color::from_srgb(0.0, 0.0, 0.0, 0.65),
             }],
             LAYER_OVERLAY,
             None,
@@ -354,9 +324,9 @@ impl Widget for DialogWidget {
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
-                width: panel_abs_rect.width,
-                height: panel_abs_rect.height,
-                color: panel_bg,
+                width:    panel_abs_rect.width,
+                height:   panel_abs_rect.height,
+                color:    panel_bg,
             }],
             DIALOG_BG_LAYER,
             None,
@@ -372,29 +342,19 @@ impl Widget for DialogWidget {
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
-                width: panel_abs_rect.width,
-                height: TITLE_BAND_HEIGHT,
-                color: title_bg,
+                width:    panel_abs_rect.width,
+                height:   TITLE_BAND_HEIGHT,
+                color:    title_bg,
             }],
             DIALOG_BG_LAYER,
             None,
         );
 
         // Panel border (push_border_rect is safe at overlay z — outline only, doesn't fill)
-        cx.scene.push_border_rect(
-            panel_abs_rect,
-            cx.theme.colors.borders.strong,
-            1.0,
-            LAYER_OVERLAY,
-            None,
-        );
+        cx.scene
+            .push_border_rect(panel_abs_rect, cx.theme.colors.borders.strong, 1.0, LAYER_OVERLAY, None);
         cx.scene.push_rect(
-            RectF::new(
-                panel_abs_rect.x,
-                panel_abs_rect.y + TITLE_BAND_HEIGHT,
-                panel_abs_rect.width,
-                1.0,
-            ),
+            RectF::new(panel_abs_rect.x, panel_abs_rect.y + TITLE_BAND_HEIGHT, panel_abs_rect.width, 1.0),
             cx.theme.colors.borders.strong,
             LAYER_OVERLAY,
             None,
@@ -449,40 +409,24 @@ impl Widget for DialogWidget {
             } else {
                 ControlChromeState::Idle
             };
-            let chrome = cx.theme.control_chrome(
-                ControlChromeCategory::RaisedClickable,
-                chrome_state,
-                ControlValidationState::Neutral,
-            );
-            let radius = cx.theme.chrome_radius(
-                ControlChromeCategory::RaisedClickable,
-                cx.theme.geometry.button.radius,
-                false,
-            );
+            let chrome = cx
+                .theme
+                .control_chrome(ControlChromeCategory::RaisedClickable, chrome_state, ControlValidationState::Neutral);
+            let radius = cx
+                .theme
+                .chrome_radius(ControlChromeCategory::RaisedClickable, cx.theme.geometry.button.radius, false);
 
             let (bg_color, border_color, text_color) = if btn.is_default {
                 let fill = if is_pressed {
                     cx.theme.colors.accents.hover
                 } else if is_hovered {
-                    cx.theme
-                        .colors
-                        .accents
-                        .primary
-                        .lerp(cx.theme.colors.accents.hover, 0.5)
+                    cx.theme.colors.accents.primary.lerp(cx.theme.colors.accents.hover, 0.5)
                 } else {
                     cx.theme.colors.accents.primary
                 };
-                (
-                    fill,
-                    chrome.border_color,
-                    cx.theme.colors.typography.inverse,
-                )
+                (fill, chrome.border_color, cx.theme.colors.typography.inverse)
             } else {
-                (
-                    chrome.fill.unwrap_or(cx.theme.colors.controls.background),
-                    chrome.border_color,
-                    cx.theme.colors.controls.text,
-                )
+                (chrome.fill.unwrap_or(cx.theme.colors.controls.background), chrome.border_color, cx.theme.colors.controls.text)
             };
 
             let run = cx.text_engine.shape(&btn.label, font_size);
@@ -496,22 +440,16 @@ impl Widget for DialogWidget {
                 vec![TextBackgroundSpan {
                     x_offset: -(tx - btn_rect.x),
                     y_offset: -(ty - btn_rect.y),
-                    width: btn_rect.width,
-                    height: btn_rect.height,
-                    color: bg_color,
+                    width:    btn_rect.width,
+                    height:   btn_rect.height,
+                    color:    bg_color,
                 }],
                 DIALOG_TEXT_LAYER,
                 None,
             );
 
-            cx.scene.push_border_rounded_rect(
-                btn_rect,
-                border_color,
-                chrome.border_width,
-                RoundedCorners::uniform(radius),
-                DIALOG_TEXT_LAYER + 1,
-                None,
-            );
+            cx.scene
+                .push_border_rounded_rect(btn_rect, border_color, chrome.border_width, RoundedCorners::uniform(radius), DIALOG_TEXT_LAYER + 1, None);
         }
     }
 
@@ -522,9 +460,9 @@ impl Widget for DialogWidget {
 
         // Full-screen overlay hit region: captures all pointer events for the dialog
         cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
+            abs_rect:       RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
             owner_abs_rect: rect,
-            widget_id: tree_widget_id,
+            widget_id:      tree_widget_id,
         });
     }
 
@@ -539,9 +477,7 @@ impl Widget for DialogWidget {
                     }
                     true
                 }
-                PointerEventKind::Down
-                | PointerEventKind::DoubleClick
-                | PointerEventKind::TripleClick => {
+                PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                     if pe.button == Some(PointerButton::Primary) {
                         let next_press = self.button_at(pe.local_pos);
                         self.hover_index.set(next_press);
@@ -655,13 +591,13 @@ impl Widget for DialogWidget {
 // ============================================================================
 
 pub struct Dialog {
-    config: Rc<DialogConfig>,
-    body: Rc<RefCell<DialogBody>>,
-    handle: DialogHandle,
+    config:        Rc<DialogConfig>,
+    body:          Rc<RefCell<DialogBody>>,
+    handle:        DialogHandle,
     needs_rebuild: bool,
-    placeholder: Label,
+    placeholder:   Label,
     pressed_index: Rc<Cell<Option<usize>>>,
-    panel_rect: Rc<Cell<RectF>>,
+    panel_rect:    Rc<Cell<RectF>>,
 }
 
 impl Dialog {
@@ -703,12 +639,7 @@ impl Drop for Dialog {
 
 impl Screen for Dialog {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let widget = DialogWidget::new(
-            self.config.clone(),
-            self.body.clone(),
-            self.pressed_index.clone(),
-            self.panel_rect.clone(),
-        );
+        let widget = DialogWidget::new(self.config.clone(), self.body.clone(), self.pressed_index.clone(), self.panel_rect.clone());
         let _root = cx.mount_child(Box::new(widget));
         &mut self.placeholder
     }
@@ -738,7 +669,7 @@ impl Screen for Dialog {
 
     fn dismiss_policy(&self) -> DismissPolicy {
         DismissPolicy {
-            on_escape: self.config.dismiss_on_escape,
+            on_escape:        self.config.dismiss_on_escape,
             on_outside_click: self.config.dismiss_on_outside_click,
         }
     }
@@ -773,26 +704,20 @@ impl Screen for Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::event::{KeyEvent, KeyboardAuthorityMode, Modifiers};
-    use crate::core::rect_authority::{enter_paint_authority, exit_paint_authority};
-    use crate::core::scene::SceneBuilder;
-    use crate::core::theme::Theme;
-    use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
-    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::{
+        core::{
+            event::{KeyEvent, KeyboardAuthorityMode, Modifiers},
+            rect_authority::{enter_paint_authority, exit_paint_authority},
+            scene::SceneBuilder,
+            theme::Theme,
+            widget_tree::{OverlayHitRegion, WidgetTree},
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
     use std::collections::HashMap;
 
     fn test_context<'a>(tree: &'a mut WidgetTree, widget_id: TreeWidgetId) -> EventContext<'a> {
-        EventContext::new(
-            widget_id,
-            tree as *mut WidgetTree,
-            0,
-            std::ptr::null_mut(),
-            None,
-            None,
-            false,
-            false,
-            KeyboardAuthorityMode::Navigation,
-        )
+        EventContext::new(widget_id, tree as *mut WidgetTree, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation)
     }
 
     fn key_event(key_code: KeyCode, shift: bool) -> Event {
@@ -801,10 +726,7 @@ mod tests {
             physical_key: crate::core::event::PhysicalKeyCode::Unknown,
             is_down: true,
             is_repeat: false,
-            modifiers: Modifiers {
-                shift,
-                ..Modifiers::default()
-            },
+            modifiers: Modifiers { shift, ..Modifiers::default() },
             text: None,
         })
     }
@@ -814,23 +736,23 @@ mod tests {
         let pressed = Rc::new(Cell::new(None));
         let panel_rect = Rc::new(Cell::new(RectF::zero()));
         let config = Rc::new(DialogConfig {
-            title: "Confirm".to_string(),
-            body: "Proceed?".to_string(),
-            buttons: vec![
+            title:                    "Confirm".to_string(),
+            body:                     "Proceed?".to_string(),
+            buttons:                  vec![
                 DialogButton {
-                    label: "Cancel".to_string(),
-                    key: "cancel".to_string(),
+                    label:      "Cancel".to_string(),
+                    key:        "cancel".to_string(),
                     is_default: false,
-                    is_cancel: true,
+                    is_cancel:  true,
                 },
                 DialogButton {
-                    label: "OK".to_string(),
-                    key: "ok".to_string(),
+                    label:      "OK".to_string(),
+                    key:        "ok".to_string(),
                     is_default: true,
-                    is_cancel: false,
+                    is_cancel:  false,
                 },
             ],
-            dismiss_on_escape: true,
+            dismiss_on_escape:        true,
             dismiss_on_outside_click: true,
         });
         let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
@@ -847,61 +769,37 @@ mod tests {
 
         {
             let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(
-                &mut cx,
-                &key_event(KeyCode::Tab, false),
-                EventPhase::Target
-            ));
+            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Tab, false), EventPhase::Target));
         }
         assert_eq!(widget.focused_button_index.get(), Some(0));
 
         {
             let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(
-                &mut cx,
-                &key_event(KeyCode::Right, false),
-                EventPhase::Target
-            ));
+            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Right, false), EventPhase::Target));
         }
         assert_eq!(widget.focused_button_index.get(), Some(1));
 
         {
             let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(
-                &mut cx,
-                &key_event(KeyCode::Left, false),
-                EventPhase::Target
-            ));
+            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Left, false), EventPhase::Target));
         }
         assert_eq!(widget.focused_button_index.get(), Some(0));
 
         {
             let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(
-                &mut cx,
-                &key_event(KeyCode::Up, false),
-                EventPhase::Target
-            ));
+            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Up, false), EventPhase::Target));
         }
         assert_eq!(widget.focused_button_index.get(), Some(1));
 
         {
             let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(
-                &mut cx,
-                &key_event(KeyCode::Down, false),
-                EventPhase::Target
-            ));
+            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Down, false), EventPhase::Target));
         }
         assert_eq!(widget.focused_button_index.get(), Some(0));
 
         {
             let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(
-                &mut cx,
-                &key_event(KeyCode::Enter, false),
-                EventPhase::Target
-            ));
+            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Enter, false), EventPhase::Target));
         }
         assert_eq!(pressed.get(), Some(0));
     }
@@ -911,22 +809,20 @@ mod tests {
         let pressed = Rc::new(Cell::new(None));
         let panel_rect_shared = Rc::new(Cell::new(RectF::zero()));
         let config = Rc::new(DialogConfig {
-            title: "Confirm".to_string(),
-            body: "Proceed?".to_string(),
-            buttons: vec![DialogButton {
-                label: "OK".to_string(),
-                key: "ok".to_string(),
+            title:                    "Confirm".to_string(),
+            body:                     "Proceed?".to_string(),
+            buttons:                  vec![DialogButton {
+                label:      "OK".to_string(),
+                key:        "ok".to_string(),
                 is_default: true,
-                is_cancel: false,
+                is_cancel:  false,
             }],
-            dismiss_on_escape: true,
+            dismiss_on_escape:        true,
             dismiss_on_outside_click: true,
         });
         let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
         let widget = DialogWidget::new(config, body, pressed, Rc::clone(&panel_rect_shared));
-        widget
-            .panel_rect
-            .set(RectF::new(220.0, 180.0, 360.0, 120.0));
+        widget.panel_rect.set(RectF::new(220.0, 180.0, 360.0, 120.0));
         *widget.button_rects.borrow_mut() = vec![RectF::new(492.0, 256.0, 72.0, 28.0)];
         *widget.body_lines.borrow_mut() = vec!["Proceed?".to_string()];
 
@@ -963,41 +859,33 @@ mod tests {
             exit_paint_authority();
         }
 
-        assert_eq!(
-            panel_rect_shared.get(),
-            RectF::new(220.0, 208.0, 360.0, 120.0)
-        );
+        assert_eq!(panel_rect_shared.get(), RectF::new(220.0, 208.0, 360.0, 120.0));
         assert_eq!(overlay_hit_regions.len(), 1);
         assert_eq!(overlay_hit_regions[0].owner_abs_rect, owner_rect);
     }
 
     #[test]
     fn dialog_dynamic_body_updates_retained_modal_without_rebuilding_or_retargeting() {
-        use crate::core::app::{AppContext, AppRoot, RetainedSceneTestHarness};
-        use crate::core::event::{InteractionDomains, PointerDevice, PointerId, WindowId};
-        use crate::core::event_router::EventRouter;
-        use crate::core::scene::SceneNode;
-        use crate::runtime::binding_registry::BindingRegistry;
-        use crate::widgets::screen_host::ScreenHost;
-        use std::sync::Arc;
-        use std::time::Instant;
+        use crate::{
+            core::{
+                app::{AppContext, AppRoot, RetainedSceneTestHarness},
+                event::{InteractionDomains, PointerDevice, PointerId, WindowId},
+                event_router::EventRouter,
+                scene::SceneNode,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::screen_host::ScreenHost,
+        };
+        use std::{sync::Arc, time::Instant};
 
         fn mounted(tree: &WidgetTree, node: NodeId) -> &DialogWidget {
-            tree.node(node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<DialogWidget>()
-                .unwrap()
+            tree.node(node).unwrap().widget.as_any().downcast_ref::<DialogWidget>().unwrap()
         }
 
         fn button_center(tree: &WidgetTree, node: NodeId) -> Point {
             let rect = mounted(tree, node).button_rects.borrow()[1];
             let owner = tree.get_absolute_paint_rect(node).unwrap();
-            Point::new(
-                owner.x + rect.x + rect.width * 0.5,
-                owner.y + rect.y + rect.height * 0.5,
-            )
+            Point::new(owner.x + rect.x + rect.width * 0.5, owner.y + rect.y + rect.height * 0.5)
         }
 
         let pending = Rc::new(RefCell::new(None::<String>));
@@ -1005,23 +893,23 @@ mod tests {
         let handle = DialogHandle::new();
         let dialog = Dialog::new(
             DialogConfig {
-                title: "Confirm".into(),
-                body: "Remaining: 10".into(),
-                buttons: vec![
+                title:                    "Confirm".into(),
+                body:                     "Remaining: 10".into(),
+                buttons:                  vec![
                     DialogButton {
-                        label: "Cancel".into(),
-                        key: "cancel".into(),
+                        label:      "Cancel".into(),
+                        key:        "cancel".into(),
                         is_default: false,
-                        is_cancel: true,
+                        is_cancel:  true,
                     },
                     DialogButton {
-                        label: "Keep".into(),
-                        key: "keep".into(),
+                        label:      "Keep".into(),
+                        key:        "keep".into(),
                         is_default: true,
-                        is_cancel: false,
+                        is_cancel:  false,
                     },
                 ],
-                dismiss_on_escape: true,
+                dismiss_on_escape:        true,
                 dismiss_on_outside_click: false,
             },
             handle.clone(),
@@ -1041,12 +929,7 @@ mod tests {
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
         {
-            let mut cx = ScreenContext::new(
-                &mut app.context,
-                &mut app.screens,
-                &mut app.modals,
-                Some(&mut tree),
-            );
+            let mut cx = ScreenContext::new(&mut app.context, &mut app.screens, &mut app.modals, Some(&mut tree));
             cx.nav_open_modal(Box::new(dialog));
         }
         app.process_nav_queue();
@@ -1066,11 +949,7 @@ mod tests {
 
         assert!(tree.any_widget_needs_update());
         assert!(!tree.any_widget_needs_animation());
-        assert!(
-            harness
-                .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
-                .scene_built
-        );
+        assert!(harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons).scene_built);
         assert_eq!(ticks.get(), 1);
         let initial_panel = mounted(&tree, modal).panel_rect.get();
         {
@@ -1082,11 +961,11 @@ mod tests {
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: press,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         press,
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
                 click_count: 1,
             },
             Some(modal),
@@ -1105,10 +984,7 @@ mod tests {
         assert!(changed.scene_built && changed.visual_changed);
         assert!(mounted(&tree, modal).panel_rect.get().height > initial_panel.height);
         assert_eq!(mounted(&tree, modal).config.body, "Remaining: 10");
-        assert_eq!(
-            *mounted(&tree, modal).body_lines.borrow(),
-            ["Remaining: 9", "Additional details"]
-        );
+        assert_eq!(*mounted(&tree, modal).body_lines.borrow(), ["Remaining: 9", "Additional details"]);
         let new_fragment = harness.local_fragment(owner).unwrap();
         assert!(!Arc::ptr_eq(&old_fragment, &new_fragment));
         for expected in ["Remaining: 9", "Additional details"] {
@@ -1130,12 +1006,7 @@ mod tests {
         assert_eq!(state.focus_manager.focused(), Some(owner));
         assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
         assert_eq!(state.pointer_capture.captured_widget, Some(owner));
-        assert_eq!(
-            state
-                .pointer_capture_manager
-                .current_capture(PointerId::MOUSE),
-            Some(owner)
-        );
+        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
         assert!(handle.is_open());
 
         for unchanged in [Some(next), None] {
@@ -1146,10 +1017,7 @@ mod tests {
             assert!(!clean.scene_built && !clean.visual_changed);
             assert!(!clean.needs_next_frame);
             assert!(tree.any_widget_needs_update());
-            assert!(Arc::ptr_eq(
-                &new_fragment,
-                &harness.local_fragment(owner).unwrap()
-            ));
+            assert!(Arc::ptr_eq(&new_fragment, &harness.local_fragment(owner).unwrap()));
         }
 
         let release = button_center(&tree, modal);
@@ -1157,10 +1025,10 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerUp {
                 window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                pos: release,
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
+                time:      Instant::now(),
+                pos:       release,
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
             },
             Some(modal),
             &mut text,

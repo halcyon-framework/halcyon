@@ -1,27 +1,30 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
-use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
+use crate::{
+    core::{
+        app::{layout_tree, test_begin_frame_layout_tracking},
+        event::{
+            Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
+        },
+        layout::Constraints,
+        math::{Point, Size},
+        rect_authority::LayoutAuthorityGuard,
+        theme::Theme,
+        widget::EventContext,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{
+        list_view::{ListView, ListViewBody, ListViewFooter, RowId},
+        scroll_area::ScrollArea,
+        tabular_view::{
+            ViewConfigKey, ViewConfigStore,
+            column::{Column, ColumnId},
+            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            intent_policy::TabularIntentPolicy,
+        },
+    },
 };
-use crate::core::layout::Constraints;
-use crate::core::math::{Point, Size};
-use crate::core::rect_authority::LayoutAuthorityGuard;
-use crate::core::theme::Theme;
-use crate::core::widget::EventContext;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter, RowId};
-use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::column::{Column, ColumnId};
-use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
-};
-use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
-use crate::widgets::tabular_view::{ViewConfigKey, ViewConfigStore};
 
 #[derive(Clone, Default)]
 struct SharedViewConfigStore {
@@ -84,11 +87,7 @@ struct InteractionTree {
     body: NodeId,
 }
 
-fn build_tree(
-    list_view: ListView<InteractionSource>,
-    body: ListViewBody<InteractionSource>,
-    footer: ListViewFooter<InteractionSource>,
-) -> InteractionTree {
+fn build_tree(list_view: ListView<InteractionSource>, body: ListViewBody<InteractionSource>, footer: ListViewFooter<InteractionSource>) -> InteractionTree {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(list_view), None, 0);
     let scroll_area = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
@@ -105,41 +104,16 @@ fn build_tree(
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
     test_begin_frame_layout_tracking();
-    layout_tree(
-        &mut tree,
-        root,
-        Constraints::tight(Size::new(320.0, 192.0)),
-        &theme,
-        &mut text_engine,
-        None,
-    );
+    layout_tree(&mut tree, root, Constraints::tight(Size::new(320.0, 192.0)), &theme, &mut text_engine, None);
 
     InteractionTree { tree, root, body }
 }
 
-fn dispatch(
-    tree: &mut WidgetTree,
-    node: NodeId,
-    event: Event,
-    keyboard_mode: KeyboardAuthorityMode,
-) -> bool {
+fn dispatch(tree: &mut WidgetTree, node: NodeId, event: Event, keyboard_mode: KeyboardAuthorityMode) -> bool {
     let widget_id = tree.node(node).unwrap().id;
     let tree_ptr = tree as *mut WidgetTree;
-    let mut cx = EventContext::new(
-        widget_id,
-        tree_ptr,
-        0,
-        std::ptr::null_mut(),
-        None,
-        None,
-        false,
-        false,
-        keyboard_mode,
-    );
-    tree.node_mut(node)
-        .unwrap()
-        .widget
-        .handle_event(&mut cx, &event, EventPhase::Target)
+    let mut cx = EventContext::new(widget_id, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, keyboard_mode);
+    tree.node_mut(node).unwrap().widget.handle_event(&mut cx, &event, EventPhase::Target)
 }
 
 fn pointer_event(kind: PointerEventKind, pos: Point) -> Event {
@@ -189,42 +163,30 @@ fn committed_column_resize_survives_list_view_reconstruction_through_view_config
         .with_app_namespace("example-app")
         .with_view_id("market-inspector")
         .with_config_store(Box::new(store.clone()));
-    first.add_column_raw(
-        "Value",
-        Column::with_id(column_id, 120.0)
-            .with_min_width(80.0)
-            .with_max_width(220.0),
-    );
+    first.add_column_raw("Value", Column::with_id(column_id, 120.0).with_min_width(80.0).with_max_width(220.0));
     first.finalize_config();
-    assert_eq!(
-        first.test_commit_column_resize(column_id, 184.0),
-        Some(184.0)
-    );
+    assert_eq!(first.test_commit_column_resize(column_id, 184.0), Some(184.0));
     drop(first);
 
     let mut reconstructed = ListView::new(InteractionSource::new(Vec::new()))
         .with_app_namespace("example-app")
         .with_view_id("market-inspector")
         .with_config_store(Box::new(store));
-    reconstructed.add_column_raw(
-        "Value",
-        Column::with_id(column_id, 120.0)
-            .with_min_width(80.0)
-            .with_max_width(220.0),
-    );
+    reconstructed.add_column_raw("Value", Column::with_id(column_id, 120.0).with_min_width(80.0).with_max_width(220.0));
     reconstructed.finalize_config();
 
-    assert_eq!(
-        reconstructed.test_column_preferred_width(column_id),
-        Some(184.0)
-    );
+    assert_eq!(reconstructed.test_column_preferred_width(column_id), Some(184.0));
 }
 
 #[test]
 fn secondary_row_invocation_targets_the_selection_or_selects_the_clicked_row() {
-    use crate::core::event::{FusedInputEvent, InteractionDomains, PhysicalKeyCode, PointerDevice, WindowId};
-    use crate::core::event_router::EventRouter;
-    use crate::runtime::binding_registry::BindingRegistry;
+    use crate::{
+        core::{
+            event::{FusedInputEvent, InteractionDomains, PhysicalKeyCode, PointerDevice, WindowId},
+            event_router::EventRouter,
+        },
+        runtime::binding_registry::BindingRegistry,
+    };
     use std::time::Instant;
 
     let _guard = LayoutAuthorityGuard::enter();
@@ -252,41 +214,76 @@ fn secondary_row_invocation_targets_the_selection_or_selects_the_clicked_row() {
     let press = |button, p| {
         let time = Instant::now();
         let down = FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY, time, pos: p, device: PointerDevice::Mouse,
-            button, click_count: 1,
+            window_id: WindowId::PRIMARY,
+            time,
+            pos: p,
+            device: PointerDevice::Mouse,
+            button,
+            click_count: 1,
         };
         let up = FusedInputEvent::PointerUp {
-            window_id: WindowId::PRIMARY, time, pos: p, device: PointerDevice::Mouse,
+            window_id: WindowId::PRIMARY,
+            time,
+            pos: p,
+            device: PointerDevice::Mouse,
             button,
         };
         [down, up]
     };
-    let mut route = |event| router.route_input_event(&mut fixture.tree, event, Some(fixture.root),
-        &mut text, None, domains.primary_state_mut(), &mut bindings);
+    let mut route = |event| router.route_input_event(&mut fixture.tree, event, Some(fixture.root), &mut text, None, domains.primary_state_mut(), &mut bindings);
     let first = Point::new(rect.x + 12.0, rect.y + 12.0);
     let second = Point::new(rect.x + 12.0, rect.y + 36.0);
     let third = Point::new(rect.x + 12.0, rect.y + 60.0);
     press(PointerButton::Primary, first).into_iter().for_each(&mut route);
-    route(FusedInputEvent::KeyDown { window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Shift,
-        physical_key: PhysicalKeyCode::ShiftLeft, reservation: None, modifiers: Modifiers { shift: true, ..Default::default() }, repeat: false });
+    route(FusedInputEvent::KeyDown {
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Shift,
+        physical_key: PhysicalKeyCode::ShiftLeft,
+        reservation:  None,
+        modifiers:    Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+        repeat:       false,
+    });
     press(PointerButton::Primary, second).into_iter().for_each(&mut route);
-    route(FusedInputEvent::KeyUp { window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Shift,
-        physical_key: PhysicalKeyCode::ShiftLeft, reservation: None, modifiers: Modifiers::default() });
+    route(FusedInputEvent::KeyUp {
+        window_id:    WindowId::PRIMARY,
+        time:         Instant::now(),
+        key_code:     KeyCode::Shift,
+        physical_key: PhysicalKeyCode::ShiftLeft,
+        reservation:  None,
+        modifiers:    Modifiers::default(),
+    });
     press(PointerButton::Secondary, first).into_iter().for_each(&mut route);
     press(PointerButton::Secondary, third).into_iter().for_each(&mut route);
-    for rejected in [Point::new(rect.x + 119.0, rect.y + 36.0),
-        Point::new(rect.x + 12.0, rect.y - 6.0), Point::new(rect.x + 12.0, rect.y + 100.0)]
-    {
+    for rejected in [
+        Point::new(rect.x + 119.0, rect.y + 36.0),
+        Point::new(rect.x + 12.0, rect.y - 6.0),
+        Point::new(rect.x + 12.0, rect.y + 100.0),
+    ] {
         press(PointerButton::Secondary, rejected).into_iter().for_each(&mut route);
     }
-    assert_eq!(&*observed.borrow(), &[(rows[0], first, rows[..2].to_vec(), Some(rows[1])),
-        (rows[2], third, vec![rows[2]], Some(rows[2]))]);
+    assert_eq!(
+        &*observed.borrow(),
+        &[
+            (rows[0], first, rows[..2].to_vec(), Some(rows[1])),
+            (rows[2], third, vec![rows[2]], Some(rows[2]))
+        ]
+    );
     let core = weak.upgrade().unwrap();
     assert!(!core.borrow().is_selected(rows[0]));
     assert!(!core.borrow().is_selected(rows[1]));
     assert!(core.borrow().is_selected(rows[2]));
-    let list = fixture.tree.node_mut(fixture.root).unwrap().widget.as_any_mut()
-        .downcast_mut::<ListView<InteractionSource>>().unwrap();
+    let list = fixture
+        .tree
+        .node_mut(fixture.root)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ListView<InteractionSource>>()
+        .unwrap();
     assert!(list.set_context_row(Some(rows[1])));
     assert!(!list.set_context_row(Some(rows[1])));
     assert!(list.set_context_row(None));
@@ -307,9 +304,7 @@ fn single_primary_click_notifies_focus_after_borrow_release_and_activates_on_cli
     let weak_core = list_view.test_core_weak();
     let focused_log = focused.clone();
     list_view.set_focused_row_callback(move |row_id| {
-        let core = weak_core
-            .upgrade()
-            .expect("ListView core must remain alive");
+        let core = weak_core.upgrade().expect("ListView core must remain alive");
         let core = core.borrow();
         assert_eq!(core.focused_row(), row_id);
         if let Some(row_id) = row_id {
@@ -328,22 +323,12 @@ fn single_primary_click_notifies_focus_after_borrow_release_and_activates_on_cli
     let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
     let first_row = Point::new(body_rect.x + 12.0, body_rect.y + 12.0);
 
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event(PointerEventKind::Down, first_row),
-        KeyboardAuthorityMode::Navigation,
-    );
+    dispatch(&mut fixture.tree, fixture.body, pointer_event(PointerEventKind::Down, first_row), KeyboardAuthorityMode::Navigation);
     assert_eq!(focused_row(&fixture.tree, fixture.root), Some(rows[0]));
     assert_eq!(&*focused.borrow(), &[Some(rows[0])]);
     assert_eq!(&*activated.borrow(), &[rows[0]]);
 
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event(PointerEventKind::Down, first_row),
-        KeyboardAuthorityMode::Navigation,
-    );
+    dispatch(&mut fixture.tree, fixture.body, pointer_event(PointerEventKind::Down, first_row), KeyboardAuthorityMode::Navigation);
     assert_eq!(&*focused.borrow(), &[Some(rows[0])]);
     assert_eq!(&*activated.borrow(), &[rows[0], rows[0]]);
 }
@@ -378,33 +363,13 @@ fn range_drag_routes_through_policy_and_notifies_focused_row() {
     let mut shift = Modifiers::default();
     shift.shift = true;
 
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event_with_modifiers(PointerEventKind::Down, first_row, shift),
-        KeyboardAuthorityMode::Navigation,
-    );
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event_with_modifiers(PointerEventKind::Move, third_row, shift),
-        KeyboardAuthorityMode::Navigation,
-    );
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event_with_modifiers(PointerEventKind::Move, fifth_row, shift),
-        KeyboardAuthorityMode::Navigation,
-    );
+    dispatch(&mut fixture.tree, fixture.body, pointer_event_with_modifiers(PointerEventKind::Down, first_row, shift), KeyboardAuthorityMode::Navigation);
+    dispatch(&mut fixture.tree, fixture.body, pointer_event_with_modifiers(PointerEventKind::Move, third_row, shift), KeyboardAuthorityMode::Navigation);
+    dispatch(&mut fixture.tree, fixture.body, pointer_event_with_modifiers(PointerEventKind::Move, fifth_row, shift), KeyboardAuthorityMode::Navigation);
 
-    assert_eq!(
-        &*focused.borrow(),
-        &[Some(rows[0]), Some(rows[2]), Some(rows[4])]
-    );
+    assert_eq!(&*focused.borrow(), &[Some(rows[0]), Some(rows[2]), Some(rows[4])]);
     assert!(activated.borrow().is_empty());
-    let core = weak_core
-        .upgrade()
-        .expect("ListView core must remain alive");
+    let core = weak_core.upgrade().expect("ListView core must remain alive");
     let core = core.borrow();
     for row_id in rows.iter().take(5) {
         assert!(core.is_selected(*row_id));
@@ -427,12 +392,7 @@ fn intent_policy_configuration_locks_after_first_routed_row_interaction() {
     let mut fixture = build_tree(list_view, body, footer);
     let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
     let first_row = Point::new(body_rect.x + 12.0, body_rect.y + 12.0);
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event(PointerEventKind::Down, first_row),
-        KeyboardAuthorityMode::Navigation,
-    );
+    dispatch(&mut fixture.tree, fixture.body, pointer_event(PointerEventKind::Down, first_row), KeyboardAuthorityMode::Navigation);
 
     assert!(
         weak_core
@@ -490,12 +450,7 @@ fn keyboard_navigation_notifies_focused_row_without_activation() {
     ];
 
     for (index, (key, mode)) in keys.into_iter().enumerate() {
-        assert!(dispatch(
-            &mut fixture.tree,
-            fixture.root,
-            key_event(key),
-            mode,
-        ));
+        assert!(dispatch(&mut fixture.tree, fixture.root, key_event(key), mode,));
         let current = focused_row(&fixture.tree, fixture.root);
         assert_eq!(focused.borrow().len(), index + 1);
         assert_eq!(focused.borrow().last().copied(), Some(current));
@@ -523,27 +478,12 @@ fn double_click_and_enter_activation_callbacks_remain_intact() {
     let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
     let first_row = Point::new(body_rect.x + 12.0, body_rect.y + 12.0);
 
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event(PointerEventKind::Down, first_row),
-        KeyboardAuthorityMode::Navigation,
-    );
+    dispatch(&mut fixture.tree, fixture.body, pointer_event(PointerEventKind::Down, first_row), KeyboardAuthorityMode::Navigation);
     assert!(activated.borrow().is_empty());
 
-    dispatch(
-        &mut fixture.tree,
-        fixture.body,
-        pointer_event(PointerEventKind::DoubleClick, first_row),
-        KeyboardAuthorityMode::Navigation,
-    );
+    dispatch(&mut fixture.tree, fixture.body, pointer_event(PointerEventKind::DoubleClick, first_row), KeyboardAuthorityMode::Navigation);
     assert_eq!(&*activated.borrow(), &[rows[0]]);
 
-    assert!(dispatch(
-        &mut fixture.tree,
-        fixture.root,
-        key_event(KeyCode::Enter),
-        KeyboardAuthorityMode::Navigation,
-    ));
+    assert!(dispatch(&mut fixture.tree, fixture.root, key_event(KeyCode::Enter), KeyboardAuthorityMode::Navigation,));
     assert_eq!(&*activated.borrow(), &[rows[0], rows[0]]);
 }
