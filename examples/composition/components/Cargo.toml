@@ -1,0 +1,8 @@
+[package]
+name = "halcyon-composition-components"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+halcyon = { package = "halcyon-rs", path = "../../..", version = "=0.274.0-beta" }

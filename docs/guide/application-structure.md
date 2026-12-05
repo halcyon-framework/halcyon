@@ -621,3 +621,41 @@ and received HTTP 404.
 This verifies the tested desktop paths with synthesized input. Native
 text and choice interaction, physical input, Linux and Windows runtime,
 mobile, other browsers and shared-memory WASM are outside this coverage.
+
+## Independent components and a native consumer (current source)
+
+The complete [Composition example](../../examples/composition/README.md) is a
+local Cargo workspace with a reusable components library and a separate native
+host package. Both depend on this checkout's Halcyon source; it does not change
+the published-package template or historical qualifications above.
+
+The host constructs a `DocumentEditor` through its public document/service port.
+That composition object contains a reusable two-widget `Summary`, forming three
+ordinary Rust levels without a framework Component trait. Widget handles and
+topology stay private. The host supplies domain inputs, drains owned form outputs,
+binds ordinary semantic commands and retires each declared root explicitly.
+
+Initial construction runs in `Screen::mount`. Dynamic insertion, removal,
+retargeting and candidate cleanup run in `Screen::flush_pending_actions` using
+its existing `cx.tree` and a freshly resolved retained parent handle. The public
+`ScreenFrameContext` can reborrow `cx.app`, that tree and the resolved parent for
+the same constructor. `ScreenContext` itself has no `parent_node` field. There
+is no new structural hook or whole-root rebuild: the scroll content role,
+toolbar, root and established siblings remain mounted. `Screen::update` only
+projects nonstructural values.
+
+The example preserves independent drafts for two editors of one document and
+tracks per-view projection progress separately from domain commit. Its actual
+fallible service port refuses after candidate installation; cleanup removes only
+the candidate. Fresh incarnations get new form storage/session identities, while
+the document owner retains appropriate drafts and independent analysis jobs.
+Controlled owner tests cover the compound retirement/failure/remount sequence,
+late writers/results, seven-view partial progress and bounded transport. See the
+example README for exact native run/test commands, limits and public operations.
+
+The same Screen's lifetime is longer than its current mounted views. AppRoot
+supplies no tree to ordinary leave callbacks: Composition drains owned form
+outputs, retires view sessions and leaves subtree retirement to AppRoot. Its
+document drafts/jobs and transport survive covering; return mounts fresh forms
+for the retained selection. Public component removal borrows its owner mutably,
+so checked wrong-tree refusal preserves cleanup ownership for a correct retry.
