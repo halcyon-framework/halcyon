@@ -230,3 +230,144 @@ fn native_text_baselines_preserve_offsets_and_warm_metal_coverage() {
     }
     std::fs::write(output.join("native-baselines.json"), serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
 }
+
+#[test]
+fn grayscale_text_coverage_preserves_neutral_source_over_gamma_and_intrinsic_backgrounds() {
+    use super::renderer_z_order::{read_compiled_surface, setup_with_size_and_scale};
+    use crate::core::paint::{PaintSink, TextBackgroundSpan};
+    use crate::core::text_engine::TextEngine;
+
+    fn decode(encoded: u8) -> f64 {
+        let value = f64::from(encoded) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    // Both independent GPU readbacks are quantized sRGB. Allow one encoded
+    // step per read, then compare their intervals in linear light. The known
+    // background is the actual already-quantized destination, not its input.
+    fn quantized_interval(encoded: u8) -> (f64, f64) {
+        (decode(encoded.saturating_sub(1)), decode(encoded.saturating_add(1)))
+    }
+
+    fn assert_source_over(actual: &[u8], reference: &[u8], background: &[u8], color: Color) {
+        let coverage = quantized_interval(reference[1]);
+        for (channel, foreground) in [color.r, color.g, color.b].into_iter().enumerate() {
+            let destination = decode(background[channel]);
+            let over = |c| destination + (f64::from(foreground) - destination) * f64::from(color.a) * c;
+            let a = over(coverage.0);
+            let b = over(coverage.1);
+            let observed = quantized_interval(actual[channel]);
+            assert!(observed.1 + 1e-6 >= a.min(b) && observed.0 - 1e-6 <= a.max(b),
+                "premultiplied scalar source-over: channel {channel}, actual {actual:?}, reference {reference:?}, background {background:?}, expected linear interval {:?}, observed {:?}",
+                (a.min(b), a.max(b)), observed);
+        }
+        assert_eq!(actual[3], 255, "opaque destination remains opaque");
+    }
+
+    let scale = 1.25_f32;
+    let (mut renderer, compositor, surface) =
+        setup_with_size_and_scale(360, 80, scale).expect("actual Metal adapter required for grayscale coverage");
+    let adapter = renderer.gpu_resources().adapter.get_info();
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    assert_eq!(renderer.gpu_resources().format, wgpu::TextureFormat::Bgra8UnormSrgb);
+    renderer.text_engine_mut().set_scale(scale);
+    // Separated real glyphs avoid overlapping glyph coverage in the independent
+    // partial-alpha source-over discriminator. All cases share this bound run.
+    let source = "H n o x 2 3";
+    let run = renderer.text_engine_mut().shape(source, 24.0);
+    assert!(run.binding.is_some() && !run.glyphs.is_empty());
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/evidence/grayscale-text-coverage")
+        .join(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string());
+    std::fs::create_dir_all(&output).unwrap();
+    let mut render = |renderer: &mut WgpuRenderer, name: &str, foreground: Color, background: Color,
+                      spans: Vec<TextBackgroundSpan>| {
+        let mut builder = SceneBuilder::with_scale_factor(scale);
+        builder.push_rect(RectF::new(0.0, 0.0, 360.0, 80.0), background.into(), 0, None);
+        PaintSink::push_text_with_backgrounds(
+            &mut builder, &run, 12.25, 10.5, foreground, spans, 1, None,
+        );
+        let scenes = HashMap::from([(surface, builder.build())]);
+        let plan = DrawPlanBuilder::new().build_multi(
+            &scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0,
+        ).unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("complete grayscale text realization");
+        assert!(compiled.text_realization(surface).unwrap().outcome().is_complete());
+        assert!(!compiled.surface_compiled_data(surface).unwrap().text_quads.is_empty());
+        let pixels = read_compiled_surface(renderer, &compiled, surface).expect("actual submitted Metal readback");
+        assert_eq!(pixels.len(), 450 * 100 * 4);
+        std::fs::write(output.join(format!("{name}.rgba")), &pixels).unwrap();
+        pixels
+    };
+    let reference = render(&mut renderer, "white-on-black", Color::WHITE, Color::BLACK, Vec::new());
+    let background = Color::from_linear(0.035, 0.035, 0.035, 1.0);
+    let neutral = Color::from_linear(0.82, 0.82, 0.82, 1.0);
+    let dark = render(&mut renderer, "neutral-on-dark", neutral, background, Vec::new());
+    let fractional = reference.chunks_exact(4).filter(|pixel| pixel[1] > 8 && pixel[1] < 247).count();
+    let maximum_channel_difference = dark.chunks_exact(4)
+        .map(|pixel| pixel[..3].iter().max().unwrap() - pixel[..3].iter().min().unwrap())
+        .max().unwrap();
+    let metadata = serde_json::json!({"adapter":adapter.name,"backend":format!("{:?}",adapter.backend),
+        "target_format":"Bgra8UnormSrgb","readback":"RGBA, still sRGB encoded","scale":scale,
+        "physical_width":450,"physical_height":100,"source":source,"fractional_edge_pixels":fractional,
+        "maximum_neutral_channel_difference":maximum_channel_difference,
+        "neutral_tolerance_encoded_steps":1,"source_over_quantization":"one encoded step per independent read; compare decoded intervals; float allowance 1e-6"});
+    std::fs::write(output.join("coverage.json"), serde_json::to_vec_pretty(&metadata).unwrap()).unwrap();
+    assert!(fractional > 32, "real nonempty fractional glyph edges required: {fractional}");
+    assert!(maximum_channel_difference <= 1,
+        "grayscale coverage must remain neutral on dark: maximum encoded channel difference {maximum_channel_difference}; evidence {}", output.display());
+
+    let zero = render(&mut renderer, "zero-alpha", Color::TRANSPARENT, background, Vec::new());
+    let colored = Color::from_linear(0.15, 0.65, 0.90, 0.37);
+    let translucent = render(&mut renderer, "colored-alpha", colored, background, Vec::new());
+    for ((actual, reference), destination) in translucent.chunks_exact(4)
+        .zip(reference.chunks_exact(4)).zip(zero.chunks_exact(4)) {
+        assert_source_over(actual, reference, destination, colored);
+    }
+    let first_background = &zero[..4];
+    assert!(zero.chunks_exact(4).all(|pixel| pixel == first_background),
+        "zero-alpha glyphs must leave the entire destination unchanged");
+
+    let selection = Color::from_linear(0.10, 0.35, 0.70, 0.45);
+    let caret = Color::from_linear(0.82, 0.82, 0.82, 0.75);
+    let spans = vec![
+        TextBackgroundSpan { x_offset: 0.0, y_offset: 0.0, width: run.width, height: 32.0, color: selection },
+        TextBackgroundSpan { x_offset: run.width, y_offset: 0.0, width: 1.0, height: 32.0, color: caret },
+    ];
+    let solids = render(&mut renderer, "selection-caret", Color::TRANSPARENT, background, spans.clone());
+    for (offset, width, color) in [(0.0, run.width, selection), (run.width, 1.0, caret)] {
+        let mut checked = 0;
+        for y in 0..100 {
+            for x in 0..450 {
+                let lx = (x as f32 + 0.5) / scale - 12.25;
+                let ly = (y as f32 + 0.5) / scale - 10.5;
+                if lx > offset + 0.1 && lx < offset + width - 0.1 && ly > 1.0 && ly < 31.0 {
+                    let index = (y * 450 + x) * 4;
+                    assert_source_over(&solids[index..index + 4], &[255; 4], &zero[index..index + 4], color);
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 10, "real intrinsic selection/caret coverage required");
+    }
+
+    renderer.set_text_gamma(1.0);
+    let changed = render(&mut renderer, "gamma-1-neutral", neutral, background, Vec::new());
+    let changed_edges = dark.chunks_exact(4).zip(changed.chunks_exact(4))
+        .filter(|(before, after)| before[1].abs_diff(after[1]) > 1).count();
+    assert!(changed_edges > 32, "valid gamma change must affect fractional coverage");
+    assert!(changed.chunks_exact(4).all(|pixel| {
+        pixel[..3].iter().max().unwrap() - pixel[..3].iter().min().unwrap() <= 1
+    }), "gamma must not introduce channel tint");
+    let solids_changed = render(&mut renderer, "gamma-1-selection-caret", Color::TRANSPARENT, background, spans);
+    assert_eq!(solids, solids_changed, "negative-control solid backgrounds do not use glyph gamma");
+    std::fs::write(output.join("passed.json"), serde_json::to_vec_pretty(&serde_json::json!({
+        "passed":true,"fractional_edge_pixels":fractional,"gamma_changed_pixels":changed_edges,
+        "neutral_maximum_encoded_difference":maximum_channel_difference,
+        "colored_partial_alpha":true,"zero_alpha":true,"intrinsic_selection_caret":true,
+        "physical_scanout":false})).unwrap()).unwrap();
+}

@@ -1,8 +1,8 @@
-// SPEC-HAL-085: Text Pipeline Shader (macOS)
+// SPEC-HAL-085A: Text Pipeline Shader (macOS)
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 
-// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+// SPEC-HAL-085A Section 5: Canonical Global Uniforms (shared across ALL pipelines)
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
@@ -10,7 +10,8 @@ struct Globals {
     flags: u32,                 // global debug toggles
 }
 
-// R-010C: Text-specific globals uniform for per-channel LCD subpixel rendering
+// HAL-085A: Existing text-parameter ABI. Grayscale contrast uses gamma_g.
+// The other lanes remain in place for buffer-layout compatibility.
 struct TextParams {
     gamma_r: f32,
     gamma_g: f32,
@@ -23,7 +24,7 @@ struct VertexInput {
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
     @location(3) screen_uv: vec2<f32>,  // Unused on macOS but kept for vertex layout compatibility
-    @location(4) downsample_u: f32,     // R-010B FIX: Per-glyph downsample offset
+    @location(4) downsample_u: f32,     // Negative selects solid text backgrounds.
 }
 
 struct VSOut {
@@ -33,11 +34,11 @@ struct VSOut {
     @location(2) downsample_u: f32,
 }
 
-// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085A Section 5.1: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 
-// SPEC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific resources
+// SPEC-HAL-085A Section 6.3: group(1)=pipeline-specific resources
 @group(1) @binding(0)
 var atlas_tex: texture_2d<f32>;
 
@@ -57,57 +58,18 @@ fn vs_main(input: VertexInput) -> VSOut {
     return output;
 }
 
-// R-010C: TRUE SUBPIXEL LCD RENDERING (RGB MASK MODE)
-// Per-channel subpixel sampling matching CoreText / Quartz
-//
-// SPEC-EXIT-A1: Solid color mode for text backgrounds.
-// When downsample_u < 0, render as solid vertex color (no atlas sampling).
-// This enables selection/caret backgrounds to render in the text pass.
-//
-// ALPHA FIX: All outputs must be premultiplied for correct blending.
-// Blend state is One/OneMinusSrcAlpha (premultiplied alpha blending).
+// HAL-085A section 6.3: The atlas contains scalar grayscale coverage.
+// Apply one coverage value to foreground RGB and alpha. Spatially separated
+// RGB taps would invent color fringes from a monochrome mask.
+// The existing negative control value selects solid selection/caret geometry.
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    let offset = in.downsample_u;
-
-    // SPEC-EXIT-A1: Solid color mode for text backgrounds
-    // When downsample_u < 0, skip texture sampling and output solid color
-    // ALPHA FIX: Premultiply for correct blending
-    if (offset < 0.0) {
+    if (in.downsample_u < 0.0) {
         let c = in.color;
         return vec4<f32>(c.rgb * c.a, c.a);
     }
 
-    // Three taps for RGB subpixel structure
-    let left   = textureSample(atlas_tex, atlas_sampler, in.uv - vec2<f32>(offset, 0.0));
-    let center = textureSample(atlas_tex, atlas_sampler, in.uv);
-    let right  = textureSample(atlas_tex, atlas_sampler, in.uv + vec2<f32>(offset, 0.0));
-
-    // The atlas AA mask stores coverage in RGB channels.
-    // We reconstruct LCD coverage by channel:
-    let cov_r = left.r;
-    let cov_g = center.g;
-    let cov_b = right.b;
-
-    // Apply per-channel gamma
-    let gamma_r = text_params.gamma_r;
-    let gamma_g = text_params.gamma_g;
-    let gamma_b = text_params.gamma_b;
-
-    let cov_r2 = pow(cov_r, 1.0 / gamma_r);
-    let cov_g2 = pow(cov_g, 1.0 / gamma_g);
-    let cov_b2 = pow(cov_b, 1.0 / gamma_b);
-
-    // Apply coverage to glyph color
-    // ALPHA FIX: Multiply by input alpha for correct opacity support
-    // Output is premultiplied: (r * a * cov, g * a * cov, b * a * cov, a * max_cov)
-    let a = in.color.a;
-    let final_color = vec4<f32>(
-        in.color.r * a * cov_r2,
-        in.color.g * a * cov_g2,
-        in.color.b * a * cov_b2,
-        a * max(max(cov_r2, cov_g2), cov_b2)
-    );
-
-    return final_color;
+    let coverage = textureSample(atlas_tex, atlas_sampler, in.uv).r;
+    let alpha = in.color.a * pow(coverage, 1.0 / text_params.gamma_g);
+    return vec4<f32>(in.color.rgb * alpha, alpha);
 }

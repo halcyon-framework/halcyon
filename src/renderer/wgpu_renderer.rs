@@ -368,10 +368,8 @@ const INITIAL_PATH_CLIPS_SLAB_CAPACITY: u32 = 4;
 // SPEC-R-004: Path Pipeline Uniform Types
 // ============================================================================
 
-/// Uniform buffer for path pipeline globals.
-/// Must match WGSL: struct Globals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
-/// SPEC-R-004 Stage 14: Added scale_factor for transform pipeline.
-/// R-010C: Text globals uniform for per-channel LCD subpixel rendering
+/// Existing 16-byte text-parameter ABI shared by both grayscale shaders.
+/// Scalar coverage uses gamma_g; the other lanes remain for compatibility.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct TextGlobalsUniform {
@@ -2167,10 +2165,11 @@ impl WgpuRenderer {
         let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
         // SPEC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
         let initial_atlas_texture_id = glyph_atlas.texture_id;
-        // SPEC-HAL-085: Text pipeline uses shared globals layout
+        // SPEC-HAL-085A: Text pipeline uses shared globals layout
         let text_pipeline = create_text_pipeline(&device, surface_format, &rect_globals_layout);
 
-        // R-010C: Create text globals buffer for per-channel LCD subpixel rendering
+        // Grayscale contrast uses the existing center lane, default 1.75.
+        // Keep all three stored lanes unchanged for ABI compatibility.
         let text_globals = TextGlobalsUniform {
             gamma_r: 1.55,
             gamma_g: 1.75,
@@ -3250,13 +3249,13 @@ impl WgpuRenderer {
         self.rounded_clip_aa_radius = radius.clamp(0.25, 4.0);
     }
 
-    /// R-010C: Set text gamma for per-channel LCD subpixel rendering.
+    /// Set scalar grayscale text coverage contrast through the existing UBO.
     ///
     /// Higher values (>1.0) make text appear thicker/bolder.
     /// Lower values (<1.0) make text appear thinner/lighter.
-    /// Default is (1.55, 1.75, 1.65) matching Apple's internal LCD gamma weighting.
+    /// The effective default is the existing gamma_g lane, 1.75.
     pub fn set_text_gamma(&mut self, gamma: f32) {
-        // For API compatibility, apply uniform gamma to all channels
+        // Preserve the three-lane upload; grayscale shaders consume gamma_g.
         let globals = TextGlobalsUniform {
             gamma_r: gamma,
             gamma_g: gamma,
