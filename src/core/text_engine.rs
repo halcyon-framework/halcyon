@@ -639,8 +639,10 @@ pub trait TextEngine {
         None
     }
 
-    /// Measure text dimensions without full shaping
-    /// Returns (width, height) in logical pixels
+    /// Measure text and return its (width, height) in logical pixels.
+    ///
+    /// Implementations may shape the text to obtain these dimensions. Use
+    /// [`Self::font_metrics`] for content-independent font metrics.
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);
 
     /// Get font metrics for accurate layout calculations

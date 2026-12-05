@@ -2,157 +2,506 @@
 doc-id: halcyon-guide-text
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
-verified-at: 2026-07-24
+halcyon-revision: 55494f082ce85c31d2f002aab3f0e6feb53b62d7
+verified-at: 2026-12-05
 governing-specs:
   - SPEC-HAL-002
-  - SPEC-HAL-006
-  - SPEC-HAL-029
-  - SPEC-HAL-034
+  - SPEC-HAL-018
+  - SPEC-HAL-048
+  - SPEC-HAL-049
+  - SPEC-HAL-051
+  - SPEC-HAL-066
+  - SPEC-HAL-085A
+  - SPEC-HAL-309
+  - SPEC-HAL-354
+  - SPEC-HAL-360
+  - SPEC-HAL-406
+  - SPEC-HAL-408
+  - SPEC-HAL-410
 ---
 
-# Text and Typography
+# Text and typography
 
-Shaping → rasterization → atlas → GPU path at revision
-`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`. Two-axis tags per SPEC-HAL-309
-§7. SPEC-HAL-006 (Text & Font System) is `Draft` — intent, not implemented
-truth [authority: draft-intent — SPEC-HAL-006:6].
+Use `Label` for a caption and `TextBlock` for a wrapping paragraph. They use
+the application's text engine and admitted fonts. An ordinary application
+does not need to construct a rasterizer, manage the glyph atlas, or obtain
+the renderer to display text.
 
-## 1. Ownership Map
+This guide describes the exact source revision recorded in its metadata.
+The typed startup-error entry below is an unreleased source addition; the
+published `0.274.0-beta` package does not provide it. The complete program
+below requires
+the current-source application setup in [Getting Started](getting-started.md#current-source-your-first-native-application).
+It does not establish compatibility with a previously published package.
 
-```text
-UI thread: TextShaper (rustybuzz)  — shaping, the ONLY shaping engine
-    src/core/text_shaper.rs:1-14
-TextEngine trait                    — measure/metrics/shape/draw contract
-    src/core/text_engine.rs:221-271
-FontManagerTextEngine               — UI-thread engine, font identity
-    src/platform/font_manager_text_engine.rs:1-25
-Platform font backends              — rasterization ONLY
-    src/platform/native_font_backend_{coretext,directwrite,freetype,glyphon}.rs
-GlyphAtlas                          — GPU-resident glyph storage
-    src/renderer/glyph_atlas.rs:1-40
-Text pipeline                       — batched UV-mapped quads
-    src/renderer/pipelines/mod.rs:7-9, src/renderer/text_vertex.rs
+## A complete screen with a heading and paragraph
+
+The heading requests Medium through default-family selection at 24 logical pixels.
+The paragraph uses 18 logical pixels and wraps at its allocated width.
+Both retain their widget/theme text colors. `TextStyle::color` is not a
+replacement for `Label::with_color` or Button appearance.
+
+In the separate Cargo application created by Getting Started, replace
+`src/main.rs` with this complete program:
+
+```rust
+use halcyon::core::app::{App, AppConfig, Screen, ScreenFrameContext};
+use halcyon::core::composition::{flex, widget};
+use halcyon::core::layout::{EdgeInsets, FlexParams};
+use halcyon::core::paragraph::TextStyle;
+use halcyon::platform::font_manager::FontWeight;
+use halcyon::prelude::{Flex, Label, TextBlock};
+
+fn main() {
+    let config = AppConfig::new("Typography").with_size(640.0, 320.0);
+    App::new(config).run(TypographyScreen { rebuild: true });
+}
+
+struct TypographyScreen {
+    rebuild: bool,
+}
+
+impl Screen for TypographyScreen {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let title_style = TextStyle::new()
+            .with_size(24.0)
+            .with_weight(FontWeight::Medium);
+        let title = Label::new("Experiment summary")
+            .with_typography(title_style)
+            .expect("constant title typography is valid");
+        let body = TextBlock::new(
+            "A Label displays the heading. This TextBlock wraps the description \
+             within its allocated width. Resize the window to see the lines change.\n\n\
+             The Screen constructs these widgets; WidgetTree owns them after mounting.",
+        )
+        .with_size(18.0);
+
+        cx.mount(flex(
+            Flex::column()
+                .with_padding(EdgeInsets::all(24.0))
+                .with_spacing(12.0),
+            (
+                widget(title).with_flex(FlexParams::fixed(36.0)),
+                widget(body).with_flex(FlexParams::fixed(180.0)),
+            ),
+        ))
+        .expect("TypographyScreen constructs one valid root");
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
+    }
+}
 ```
 
-## 2. Shaping — rustybuzz, Single Engine
+Run the application with its existing manifest and lockfile:
 
-Shaping is unified on rustybuzz (`rustybuzz = "0.20"`, `Cargo.toml:19`):
-"This module is the ONLY shaping engine in Halcyon. Native backends
-(DirectWrite, CoreText, FreeType) perform rasterization only"
-[implementation: implemented — `src/core/text_shaper.rs:1-14`, SPEC-HAL-065
-module tag]. Capabilities per module doc: Unicode-correct shaping, RTL/LTR
-with first-strong-character detection, ligatures/contextual forms, cluster
-mapping, complex scripts, ZWJ emoji sequences; horizontal text only (no
-TTB) [implementation: implemented — `src/core/text_shaper.rs:3-25`].
+```sh
+cargo run --locked --bin halcyon-counter
+```
 
-Note for readers of legacy material: the retired top-level overview claims
-"HarfBuzz shaping" — the live engine is rustybuzz (a Rust port of
-HarfBuzz's algorithm, a different dependency). Recorded for audit.
+`mount` installs one Flex root. `WidgetTree` owns the title and paragraph
+after installation; this Screen keeps only its rebuild flag. No widget
+handle is needed because the program does not change their content.
+To make a small change, replace the heading's `.with_size(24.0)` with
+`.with_size(30.0)` and run the same command again. The heading becomes
+larger; the paragraph retains its independently chosen 18-pixel size.
 
-## 3. The TextEngine Contract
+The two `expect` calls check programmer-owned constants and a fixed
+composition recipe. They are not a policy for handling user-supplied
+typography or font files.
 
-`TextEngine` (`src/core/text_engine.rs:221-271`)
-[implementation: implemented]:
+The example reserves 36 logical pixels for the heading and 180 for the
+paragraph. It demonstrates wrapping within a fixed allocation; a very narrow
+or short window can clip content. It does not provide scrolling or a minimum
+window-size policy.
 
-- `measure(text, font_size) -> (w, h)` — dimensions without full shaping.
-- `metrics(text, font_size) -> TextMetrics` — ascent/descent/line height.
-- `font_metrics(font_size)` — font-global metrics independent of content;
-  "use this for layout calculations where metrics must not vary with text
-  content" (defaults to `metrics("")`).
-- `shape(text, font_size) -> GlyphRun` — full layout/BiDi/shaping.
-- `draw(run, x, y, color, sink)` — **x, y are the top-left origin, not the
-  baseline**; per the trait doc, "baseline-origin semantics will be
-  introduced in the typography overhaul"
-  [implementation: implemented, with declared pending change].
-- `draw_with_backgrounds(...)` — SPEC-EXIT-A1: background spans render
-  before glyphs so selection highlights and carets sit behind text without
-  z-index hacks.
-- `shaper()` — optional access to the owned `TextShaper`.
+For mutable text, follow the retained handle and update flow in
+[Getting Started](getting-started.md#mount-settle-update). A typography
+change can affect layout, not just color.
 
-Consumers reach the engine through the renderer
-(`renderer.text_engine_mut()`, e.g. `src/core/app.rs:11118`) or the prelude
-export `platform::font_manager_text_engine` (`src/lib.rs:33`).
+## Choose and change typography
 
-## 4. FontManagerTextEngine and Font Identity
+Import `TextStyle` from `halcyon::core::paragraph` and `FontWeight` from
+`halcyon::platform::font_manager`. The prelude exports the ordinary
+widgets, but not the complete font API.
 
-The UI-thread engine (`src/platform/font_manager_text_engine.rs:1-25`)
-[implementation: implemented]:
+| Task | Existing public API and behavior |
+| --- | --- |
+| Set a Label's size or color | `Label::with_size` and `Label::with_color`; absent overrides use the theme. An explicit typography request supplies its own size. |
+| Request family, size, weight or italic | `TextStyle::new().with_family(...).with_size(...).with_weight(...).with_italic(...)`. Family and weight describe a request; the actual admitted face is resolved later. |
+| Add space between shaped clusters | `TextStyle::with_cluster_gap` returns `Result<TextStyle, TextInputError>`. The gap must be finite and nonnegative. It does not insert characters or add a trailing gap. |
+| Apply a Label request while constructing it | `Label::with_typography` returns `Result<Label, TextInputError>`. It validates the style; it does not prove that a named font is admitted. |
+| Replace a mounted Label request | `Label::set_typography` takes `Option<TextStyle>` and an `UpdateContext`, and returns `Result<bool, TextInputError>`. A change invalidates layout; an equal request returns `false`; `None` restores the ordinary widget/theme path. Use the context supplied by the existing tree update operation. |
+| Style a Button caption | Standalone text Buttons support the corresponding typography methods. A Button with a child receives that child's text projection and rejects its own nonempty typography request. Button appearance continues to own colors and padding. |
+| Wrap and align a paragraph | `TextBlock::with_size`, `with_color`, `with_wrap` and `with_align`. `TextAlign` is exported by the prelude. `TextBlock` does not expose Label's `with_typography` method. |
 
-- SPEC-HAL-103 Stage 2: "single-font text engine with generic font
-  identity"; it "uses the legacy embedded Inter font (until OS font
-  discovery is implemented)" — a self-declared interim state
-  [implementation: partial by its own doc].
-- Font identity is computed from
-  `FontIdentity { family_name, postscript_name, weight, italic }` so that
-  UI-thread shaping and platform-thread rasterization produce identical
-  `font_id`s — the engine "does NOT hold or interact with FontManager at
-  runtime"; it only guarantees `GlyphKey` compatibility
-  [implementation: implemented — `:8-10`, `:31-45`].
-- Shape cache capacity: 4096 entries (`SHAPE_CACHE_CAPACITY`, `:25`).
-- Multi-font with fallback goes through
-  `ParagraphLayoutEngine::layout_with_fonts(&FontManager)` per the module
-  doc (`:12-13`) — the paragraph path, not this engine.
+If a size, gap or family comes from application input, handle the relevant
+`Result` at that input's owner. Successful style validation and successful
+font resolution are separate checks. In particular, a valid positive size
+does not make an unavailable named face available. The fallible resolution
+operation is `TextEngine::resolve_text_style`. Ordinary Label layout and
+paint currently expect that resolution to succeed, so the constructor
+alone does not provide a recoverable path for an unavailable family.
 
-Platform inventory (`src/platform/`): `font_manager`, `font_loader`,
-`font_resolver`, `system_font_provider`, `backend_text_engine`, and
-per-OS rasterization backends — CoreText (macOS), DirectWrite (Windows),
-FreeType (Linux), glyphon (WASM fallback per `Cargo.toml:31` comment)
-[implementation: implemented — file list under `src/platform/`]. Backends
-are transport/rasterization; they carry no shaping or layout semantics
-(§2).
+The default family is the empty `TextStyle` family. An upright Medium
+request through that default may use an admitted genuine weight-500
+Inter face when the primary family has no exact Medium face. Explicit
+family requests retain their own resolution rules. Closest-weight
+selection reports the actual resolved face; it does not synthesize weight
+or pretend that a Regular face is Medium.
 
-## 5. Glyph Atlas
+**Sources:** [Label](../../src/widgets/label.rs),
+[Button](../../src/widgets/button.rs),
+[TextBlock](../../src/widgets/text_block.rs),
+[TextStyle](../../src/core/paragraph.rs), and
+[font catalog resolution](../../src/platform/font_manager.rs).
+The scoped typography and default Medium contracts are in
+[HAL-048](../specs/SPEC-HAL-048-Text-Layout-Engine.md).
 
-SPEC-HAL-029 declares `Implemented`, and names the live modules:
-`glyph_atlas.rs` (GlyphAtlas, GlyphKey, AtlasEntry, SkylinePacker) and the
-wgpu text pipeline/bind groups
-[authority: SPEC-HAL-029:5, :13-17 | implementation: implemented].
+## Supply application fonts at startup
 
-Live atlas facts (`src/renderer/glyph_atlas.rs:1-40`):
+`AppConfig::with_font_assets` accepts `Vec<FontAsset>`. The public asset
+type is `halcyon::platform::font_manager::FontAsset`; its fields are:
 
-- GPU-resident storage eliminating per-frame re-rasterization; text reduces
-  to UV-mapped quads (SPEC-HAL-029:23-28).
-- SPEC-HAL-066: dual formats — grayscale `R8` and subpixel `RGBA8` — keyed
-  by `(font_id, glyph_id, px_size, format)` (`:6-7`).
-- SPEC-HAL-066/104: horizontal subpixel phase quantization into 4 bins
-  (`SubpixelBinX`) so different subpixel phases get separate atlas entries
-  (`:33-40`).
-- Upload alignment honors wgpu's 256-byte `bytes_per_row`; glyph bitmaps are
-  padded (1px sides/top, 2px bottom descender headroom) against cut-off and
-  bleeding (`:16-31`).
-- Storage sits in the `GpuResourceArena` with `FrameEpoch`-based lifetimes
-  (`:11-12`; epoch semantics in `rendering-and-compositor.md` §5).
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `family_name` | `String` | Family metadata supplied for admission. |
+| `weight` | `FontWeight` | Face weight metadata. |
+| `italic` | `bool` | Whether the supplied face is italic. |
+| `data` | `Arc<Vec<u8>>` | Owned font bytes shared with the admitted face backing. |
 
-## 6. Batched Text and Its Limits
+Supply real TTF/OTF bytes and truthful metadata in the configuration before
+running the App. Loading those bytes from a file, an embedded resource or
+another application-owned source is the application's responsibility.
+A file-read error occurs before font admission and remains yours to handle.
 
-Text batches through the atlas under the batcher's deterministic rules
-(`rendering-and-compositor.md` §4). What is **not** implemented: the
-SPEC-HAL-034 merging layer — its own status says "Text nodes are collected
-individually in `collect_text_quads`. The advanced merging and path
-optimization described in this SPEC is not implemented"
-[authority: design-intent — SPEC-HAL-034:5 (`Status: Design – Not
-Implemented`) | implementation: absent — SPEC-HAL-034:17-19]. Do not build
-on merged-text assumptions.
+The ordinary renderer admits the configured assets before entering,
+mounting or measuring the Screen. You have already constructed the Rust
+Screen value passed to `run`; successful font admission is required before
+the framework activates it. Omitting assets preserves the normal bootstrap
+fonts. This API does not provide live font replacement after rendering begins.
 
-## 7. Text Editing and Layout Neighbors
+After admission, request an asset's family with `TextStyle::with_family`
+and apply that request to a supporting text widget such as `Label`.
+Registering a family makes it available; it does not change every widget's
+family or replace the application's default binding.
 
-Core text modules beside the engine (`src/core/`): `text_linebreaker.rs`
-(line breaking; prelude export `src/lib.rs:29`), `text_selection.rs`,
-`text_edit_delegate.rs`, `text_edit_policy.rs`
-[implementation: implemented — file list `src/core/text_*.rs`]. The
-`editing` module exposes `EditorBridge` (`src/editing/mod.rs:1-3`). Text
-pipeline ephemerality is constitutional: layout/shaping artifacts must not
-escape their phase [authority: binding — SPEC-HAL-002 §4.8].
+### Handle a refused asset
 
-## 8. What This Document Does Not Claim
+`App::run_with_startup_error_handler` reports the two admitted startup
+failure categories through `halcyon::core::app::AppStartupError`:
 
-- No rendering-latency or shaping-throughput numbers — no measurement was
-  captured at this revision (`unknown`).
-- `GlyphRun` and `TextMetrics` shapes are now verified:
-  `GlyphRun { glyphs: Vec<Glyph>, width, height, text, font_size, ascent,
-  descent }` (`src/core/text_engine.rs:20-34`) and
-  `TextMetrics { ascent, descent, line_gap, line_height }` (`:208-216`)
-  [implementation: implemented]. Paragraph layout and editing-substrate
-  details remain cited only at the entry points above; deeper item
-  documentation belongs to Rustdoc beside the code (SPEC-HAL-309 §2.5).
+| Variant | Original cause |
+| --- | --- |
+| `GpuInitialization(RendererInitError)` | A returned GPU initialization or surface-creation refusal. |
+| `FontAdmission(TextInputError)` | A returned application-font admission refusal. |
+
+Both variants retain the returned error. `std::error::Error::source`
+exposes that original cause. Font admission currently maps an unusable asset
+to `TextInputError::FontUnavailable`; the error does not identify a file
+path or an index within the supplied asset vector.
+
+Choose the entry that matches the errors your application needs to present:
+
+| App entry | Failure handling |
+| --- | --- |
+| `run` | The default diagnostic reports either category. |
+| `run_with_startup_error_handler` | Your `FnOnce(AppStartupError)` callback receives the first returned failure once. It has no `Send` requirement. |
+| `run_with_gpu_init_error_handler` | Your existing callback receives GPU errors only. A font refusal uses the default font diagnostic. |
+
+Successful startup does not invoke an error callback. Native startup keeps
+its blocking run behavior. Web startup remains asynchronous; its callback
+runs from the existing startup continuation after owned canvas/overlay
+cleanup and initiation of bootstrap termination. It does not wait for
+`LoopExiting`. The default report uses an enabled error-tracing subscriber,
+with native stderr or browser console as the fallback. A custom startup
+handler owns its presentation.
+
+Here is a second **complete native program**, using the same Cargo application
+and manifest as the first example. Replace `src/main.rs` with it and run
+the same `cargo run --locked --bin halcyon-counter` command.
+Its empty bytes deliberately exercise font refusal; no external font file
+is required:
+
+```rust
+use std::sync::Arc;
+
+use halcyon::core::app::{App, AppConfig, AppStartupError, Screen, ScreenFrameContext};
+use halcyon::core::composition::widget;
+use halcyon::platform::font_manager::{FontAsset, FontWeight};
+use halcyon::prelude::Label;
+
+fn main() {
+    // Deliberately invalid: this complete example demonstrates a refused asset.
+    let invalid_font = FontAsset {
+        family_name: "Invalid example font".to_owned(),
+        weight: FontWeight::Regular,
+        italic: false,
+        data: Arc::new(Vec::new()),
+    };
+    let config = AppConfig::new("Font startup")
+        .with_size(640.0, 320.0)
+        .with_font_assets(vec![invalid_font]);
+
+    App::new(config).run_with_startup_error_handler(
+        StartupScreen { rebuild: true },
+        |error| match error {
+            AppStartupError::FontAdmission(cause) => {
+                eprintln!("Application fonts were refused: {cause}");
+            }
+            AppStartupError::GpuInitialization(cause) => {
+                eprintln!("Graphics initialization failed: {cause}");
+            }
+        },
+    );
+}
+
+struct StartupScreen {
+    rebuild: bool,
+}
+
+impl Screen for StartupScreen {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        cx.mount(widget(Label::new("Application started")))
+            .expect("StartupScreen constructs one valid root");
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
+    }
+}
+```
+
+With a working GPU, this program reports the font refusal and returns
+without mounting `StartupScreen`. If GPU creation fails first, the
+callback receives that GPU failure instead. The framework does not inspect
+the font ahead of its ordinary startup order. Remove the
+`.with_font_assets(vec![invalid_font])` call to run the same Screen with the
+ordinary default fonts; the heading then comes from its real `Label`.
+
+A refused startup drops the supplied Screen without calling its lifecycle,
+mount, update or input methods. The existing startup owner retires the
+partial native window/loading presentation. On Web it removes its canvas
+and calls the existing removal operation on the touch overlay, which is
+still detached: only successful runtime installation attaches that overlay.
+Refusal initiates bootstrap termination without activating a normal runtime,
+retrying admission or silently discarding the bad font. If an earlier asset
+in the same vector was valid, its partial catalog is not published after a
+later refusal.
+
+This handler covers the returned GPU and application-font admission
+boundaries. It does not turn an unavailable family requested later by a
+widget, a missing glyph during rendering, or an arbitrary window/event-loop
+failure into an `AppStartupError`. Handle input validation and later text
+operations at their existing owners.
+
+### Bootstrap and lookup
+
+Font lookup during layout uses the already admitted immutable catalog.
+A family string does not trigger an arbitrary OS font search. In the
+ordinary source path, Windows attempts Segoe UI and Apple targets attempt
+their system UI font. The current provider returns no system font on
+other targets, which therefore use the bundled fallback. This provider
+does not implement Linux fontconfig discovery.
+
+Both bootstrap branches admit the genuine Medium and dedicated stock
+caption faces. The embedded fallback constructor additionally registers
+its bundled Regular, Bold, Italic and BoldItalic styles; successful
+system-font bootstrap does not run that style loop. These are admitted
+assets with actual identities, not synthetic emboldening or a general
+variable-font API.
+
+**Sources:** [App and AppConfig](../../src/core/app.rs),
+[ordinary startup and its error adapters](../../src/core/app/run.rs),
+[renderer bootstrap and admission](../../src/renderer/wgpu_renderer.rs),
+[bootstrap font owner](../../src/platform/font_manager_text_engine.rs), and
+[system font provider](../../src/platform/system_font_provider.rs).
+[HAL-018 section 22](../specs/SPEC-HAL-018-App-Framework.md#22-application-font-admission-failure--binding-addition-2026-12-05)
+and [HAL-048](../specs/SPEC-HAL-048-Text-Layout-Engine.md) govern this startup
+boundary. Source wiring does not establish an OS runtime result for every target.
+
+## How measurement, fallback and painting fit together
+
+| Owner | Responsibility |
+| --- | --- |
+| Application and `FontManager` | Supply and admit immutable font bytes before use. |
+| `FontFaceCatalog` and existing resolution policy | Resolve requests against admitted faces without carrying native font handles. |
+| `TextEngine` and shared `TextShaper` | Produce metrics and shape complete text using the actual selected backing. The shared shaper calls rustybuzz. |
+| Paragraph layout and its widget consumer | Paragraph layout breaks lines and preserves source ranges, visual order and each resolved face. TextBlock applies its requested line alignment when painting. |
+| Logical scene | Carry text, producer-owned Z, style/effect values and immutable face binding. It does not retain glyph arrays or layout authority. |
+| Renderer Compile and platform rasterizer | Reproduce the bound runs, realize glyph coverage and admit the complete required atlas working set before final lowering. |
+
+The ordinary `BackendTextEngine::measure` calls the same internal shaping
+path as `shape`. Do not assume measuring text avoids shaping because an
+older trait comment says so. `font_metrics` provides content-independent
+ascent, descent and line height. `TextEngine::draw` accepts a **top-left
+origin**, not a baseline, and requires the producer's Z value.
+
+The ordinary renderer selects CoreText on Apple targets, DirectWrite on
+Windows, FreeType on other supported Unix targets and Glyphon on WASM.
+These adapters rasterize using the same admitted bytes and identity as
+the shaper; they are not alternate shaping authorities.
+
+`TextBlock` uses catalog-based paragraph layout when its text engine
+exposes a catalog. Its existing compatibility path uses the engine's
+single shaper when no catalog is available. Registered fallback is bounded
+by the faces already admitted. Painting a mixed-face line must preserve
+its resolved runs rather than join the text and reshape it with the
+primary face.
+
+For a custom paragraph consumer, `ParagraphLayoutEngine::try_layout_with_catalog`
+is the fallible public layout entry, and `shape_laid_out_run` reconstructs
+one final run against the current engine. Preserve its original line
+baseline and visual order. A `GlyphRun` contains ephemeral glyphs and
+source-cluster geometry plus its binding; it is not application state or
+a persistent scene representation.
+
+**Sources:** [text engine contract](../../src/core/text_engine.rs),
+[ordinary backend engine](../../src/platform/backend_text_engine.rs),
+[shared shaper](../../src/core/text_shaper.rs),
+[paragraph layout](../../src/core/paragraph.rs), and
+[TextBlock](../../src/widgets/text_block.rs).
+The relevant contracts are HAL-048, HAL-049, HAL-051 and HAL-354.
+
+## Missing glyphs and atlas failures
+
+Current text realization distinguishes three results:
+
+| Result | Meaning |
+| --- | --- |
+| `Complete` | All requested text was prepared successfully. |
+| `Degraded` | Otherwise valid ordinary text has missing clusters. The framework draws explicit geometric markers for those clusters and preserves the remaining surface. |
+| `Unavailable` | Required realization failed, for example because shaping/backing is invalid, rasterization failed or atlas admission failed. That surface is not ready for ordinary output. |
+
+Missing-cluster markers preserve source bytes, selection, clipboard,
+advances and line breaks. They are neither substitute characters nor a
+successful fallback-font claim. A degraded result is renderable but must
+not be reported as complete.
+
+Compile first gathers the surface's text demand, protects its required
+working set during atlas admission, and only then finishes lowering.
+Atlas identity includes the actual font, size, scale, glyph format and
+horizontal subpixel phase. Phase quantization does not itself establish
+LCD color antialiasing. Likewise, the existence of a `SubpixelRgb` format
+does not establish an active background-aware LCD renderer. The current
+[text](../../src/renderer/shaders/text.wgsl) and
+[Metal text](../../src/renderer/shaders/text_macos.wgsl) shaders apply one
+scalar glyph coverage to the requested foreground RGB and alpha. They do
+not apply a different edge opacity to each color channel.
+
+**Sources:** [text realization](../../src/renderer/text_realization.rs),
+[glyph atlas](../../src/renderer/glyph_atlas.rs), and
+[HAL-360](../specs/SPEC-HAL-360-Complete-Text-Realization.md), especially its
+adopted missing-cluster containment section.
+
+## Advanced: foreground effects on source ranges
+
+The existing source-ink operations apply to a current, fully shaped,
+bound, non-editing run. `qualify_source_range` qualifies a UTF-8 byte
+range at whole grapheme and shaped-cluster boundaries;
+`draw_with_source_range_effects` validates disjoint ranges before emitting
+the complete text run. Foreground scale is restricted to `0.90..=1.15`.
+The effect changes covered ink while preserving advances, baseline,
+layout, clipping, Z and input geometry.
+
+`source_ink_geometry` returns geometry borrowed from the current run.
+`SourceInkEffect::try_new` and `draw_with_source_ink` carry that qualification
+into painting. Geometry from another run or catalog can be refused as
+`StaleGeometry`. Keep these values within their admitted run lifetime;
+do not use substring shaping or a retained glyph cache to bypass the
+qualification.
+
+See [the public TextEngine methods](../../src/core/text_engine.rs),
+[source-ink types](../../src/core/text_engine/source_ink.rs) and HAL-048's
+accepted source-range contract. These operations do not implement the
+inactive GlyphCascade proposal.
+
+## Authority and verification scope
+
+This guide explains the inspected source; it creates no typography or
+rendering contract. HAL-048 and its accepted amendments govern the scoped
+typography operations; HAL-018 section 22 governs the scoped App startup
+failure boundary. HAL-049 and HAL-051 govern registered font owners;
+HAL-354 and HAL-360 govern retained phase boundaries and realization.
+
+Preserve the distinction between declared authority and observed code:
+HAL-006, HAL-047 and HAL-065 are Draft. HAL-034 remains Design – Not
+Implemented; HAL-103's document-wide status also remains Design – Not
+Implemented despite the system-font bootstrap present in source. HAL-379
+is Draft / Inactive / Not Binding. The guide does not upgrade these documents
+or claim the planned text-merging layer exists. HAL-018 remains Draft at the
+document level; its section 22 is Accepted / Binding for this scoped addition.
+HAL-354's pre-existing contract is Binding; its separately marked Proposed
+paired amendment is not activated here.
+
+### Claim classification and source evidence
+
+The following citations all refer to source revision
+`55494f082ce85c31d2f002aab3f0e6feb53b62d7`, also recorded in the metadata.
+The implementation column classifies inspected code. The separate consumer
+qualification below records what was actually compiled and observed.
+
+| Claims in this guide | Authority and declared scope | Implementation and exact source locator |
+| --- | --- | --- |
+| Label/Button requests, paragraph layout and retained typography changes | **binding**: [HAL-048](../specs/SPEC-HAL-048-Text-Layout-Engine.md), accepted scoped UI typography Contract at line 68, sections 3/5/6/9, and registered TextBlock face-run addition at line 580; document-wide status Implemented. [HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md), pre-existing Binding retained phase contract. | **implemented**: [label.rs](../../src/widgets/label.rs), `Label::with_typography` at line 37 and `set_typography` at line 46; [button.rs](../../src/widgets/button.rs), `Button::with_typography` at line 495; [text_block.rs](../../src/widgets/text_block.rs), `TextBlock::layout` at line 227; [backend_text_engine.rs](../../src/platform/backend_text_engine.rs), `BackendTextEngine::measure` at line 576. |
+| Immutable font assets, actual face resolution and default Medium | **binding**: [HAL-048](../specs/SPEC-HAL-048-Text-Layout-Engine.md), scoped Contract at line 68 and real Medium amendment at line 664; [HAL-049](../specs/SPEC-HAL-049-Font-Collections-and-Fallback.md), scoped catalog addition at line 5 and sections 15-16; [HAL-051](../specs/SPEC-HAL-051-Font-Loading-and-Asset-Management.md), scoped bootstrap addition at line 8 and section 5.4. HAL-049/051 declare Implemented. | **implemented**: [font_manager.rs](../../src/platform/font_manager.rs), `FontFaceCatalog::resolve` at line 64 and `FontManager::register_font_asset` at line 631; [wgpu_renderer.rs](../../src/renderer/wgpu_renderer.rs), `WgpuRenderer::admit_font_assets` at line 2564. The bootstrap/source links above establish platform selection; this is not a runtime qualification of every OS. |
+| Typed App startup refusal and preserved existing entries | **binding**: [HAL-018 section 22](../specs/SPEC-HAL-018-App-Framework.md#22-application-font-admission-failure--binding-addition-2026-12-05) and [HAL-048 companion](../specs/SPEC-HAL-048-Text-Layout-Engine.md#app-owned-refusal-for-application-font-admission-2026-12-05), both Accepted / Binding for this scoped addition. | **implemented**: [app.rs](../../src/core/app.rs), `AppStartupError`; [app/run.rs](../../src/core/app/run.rs), `App::run_with_startup_error_handler` at line 226 and the unchanged admission order in `create_event_handler` at line 444; [web/mod.rs](../../src/platform/web/mod.rs), existing `BrowserAppLoop::refuse_startup`. |
+| Complete, degraded and unavailable realization; required atlas working set | **binding**: [HAL-360](../specs/SPEC-HAL-360-Complete-Text-Realization.md), Adopted / Binding sections 2-4, qualified by section 7 at line 233, SELECTED / BINDING. Section 7 supersedes the earlier strict result only for its missing-cluster case. | **implemented**: [text_realization.rs](../../src/renderer/text_realization.rs), `TextRealizationOutcome` at line 36, `SurfaceTextRealization::is_prepared_for_output` at line 85 and the Compile-local demand owner; [glyph_atlas.rs](../../src/renderer/glyph_atlas.rs), required working-set and phase-key owners. |
+| Current scalar grayscale coverage and premultiplied text output | **binding**: [HAL-085A](../specs/SPEC-HAL-085A-Shader-Suite-v2-Binding.md), Binding sections 6.3 and 7; [HAL-066](../specs/SPEC-HAL-066-Unified-Glyph-Raster-Pipeline.md), Implemented, current grayscale stage distinguished from future RGB work at lines 19-26. | **implemented**: [text.wgsl](../../src/renderer/shaders/text.wgsl), `fs_main` at line 68; [text_macos.wgsl](../../src/renderer/shaders/text_macos.wgsl), `fs_main` at line 66. Both use a single scalar coverage; this guide makes no matched-device visual-quality or performance claim. |
+| Qualified source-range foreground effects | **binding**: [HAL-048](../specs/SPEC-HAL-048-Text-Layout-Engine.md), accepted non-editing source-range contract at line 120 and Apple source-range outline realization at line 660. | **implemented**: [text_engine.rs](../../src/core/text_engine.rs), `TextEngine::qualify_source_range` at line 678, `draw_with_source_range_effects` at line 689 and `source_ink_geometry` at line 707; [backend_text_engine.rs](../../src/platform/backend_text_engine.rs), concrete qualification at line 483; [source_ink.rs](../../src/core/text_engine/source_ink.rs), checked run/catalog lifetime. |
+
+The historical "pending source proof" sentences inside scoped amendments
+describe their adoption record. They are not execution evidence. The
+implementation classifications above come from the cited source.
+
+The broader unadopted proposals named above are **draft-intent** for their
+design scope; their full implementation status is **unknown** from this
+guide's bounded review. Observed shaping, backend selection or system-font
+bootstrap does not adopt those documents as a whole. No supported usage
+of the inactive GlyphCascade or planned text-merging layer is claimed.
+
+### Consumer qualification
+
+At the recorded revision, both complete programs and the two documented
+edits were built and run on macOS through
+`cargo run --locked --bin halcyon-counter`, using the Getting Started manifest,
+an independent
+workspace, its own lockfile and target directory, and normal default
+features. All four ordinary runs exited successfully:
+
+- The unchanged typography program displayed the heading and complete
+  paragraph.
+- Changing only the heading request from 24 to 30 visibly enlarged the
+  heading; the paragraph retained its separate 18-pixel request.
+- The unchanged malformed-font program delivered one
+  `AppStartupError::FontAdmission` callback carrying `FontUnavailable`
+  and returned without a GPU-category refusal or panic.
+- Removing only the `with_font_assets` call displayed `Application started`
+  without an error callback.
+
+The qualification used an exclusive application directory named
+`halcyon-typography-qualification` instead of `halcyon-counter`.
+The package name, relative `path = ".."` dependency, program text and Cargo
+commands were unchanged.
+
+A separate same-process AppKit observer included the unchanged typography
+program and `TypographyScreen`, linked against that independent consumer's
+dependency outputs. At a content height of 320 logical pixels and scale
+factor 2, resizing the content width from 640 to 480 and back to 640 changed
+the paragraph's occupied text lines from three to five and back to the same
+three lines. The fixed 36/180 allocations and clipping behavior described
+above remained in effect. These resize observations came from the observer;
+the four ordinary runs used the copied programs with only their stated edits.
+
+This is bounded macOS native qualification with captured output and
+same-process window operations. It does not establish physical input,
+scanout, other-platform runtime behavior, performance or human comprehension.
